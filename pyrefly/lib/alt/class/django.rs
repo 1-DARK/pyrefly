@@ -26,6 +26,7 @@ use pyrefly_types::heap::TypeHeap;
 use pyrefly_types::known_class::KnownClass;
 use pyrefly_types::literal::Lit;
 use pyrefly_types::tuple::Tuple;
+use pyrefly_types::typed_dict::AnonymousTypedDictInner;
 use pyrefly_types::typed_dict::TypedDictField;
 use pyrefly_types::types::AnyStyle;
 use pyrefly_types::types::Overload;
@@ -96,6 +97,7 @@ const NULL: Name = Name::new_static("null");
 const BLANK: Name = Name::new_static("blank");
 const MODEL: Name = Name::new_static("Model");
 const ANNOTATE: Name = Name::new_static("annotate");
+const AGGREGATE: Name = Name::new_static("aggregate");
 const MANYRELATEDMANAGER: Name = Name::new_static("ManyRelatedManager");
 const SYMMETRICAL: Name = Name::new_static("symmetrical");
 const AS_MANAGER: Name = Name::new_static("as_manager");
@@ -151,6 +153,7 @@ enum SqlNullRule {
 #[derive(Clone, Copy)]
 pub(crate) enum DjangoCall {
     Annotate,
+    Aggregate,
     Expression(ExpressionTypeRule),
 }
 
@@ -201,30 +204,112 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         })
     }
 
-    fn is_django_annotate(metadata: &FuncMetadata) -> bool {
-        let Some(symbol) = metadata.kind.to_func_symbol() else {
-            return false;
-        };
-        let Some(cls) = symbol.cls.as_ref() else {
-            return false;
-        };
-        symbol.name == ANNOTATE
-            && (cls.is(KnownClass::DjangoQuerySet) || cls.is(KnownClass::DjangoManager))
+    fn django_query_call(metadata: &FuncMetadata) -> Option<DjangoCall> {
+        let symbol = metadata.kind.to_func_symbol()?;
+        let cls = symbol.cls.as_ref()?;
+        if cls.is(KnownClass::DjangoQuerySet) || cls.is(KnownClass::DjangoManager) {
+            if symbol.name == ANNOTATE {
+                Some(DjangoCall::Annotate)
+            } else if symbol.name == AGGREGATE {
+                Some(DjangoCall::Aggregate)
+            } else {
+                None
+            }
+        } else {
+            None
+        }
     }
 
     /// Identify a Django call before it is checked, so that its arguments are inferred once.
     pub(crate) fn django_call(&self, callee: &Type) -> Option<DjangoCall> {
-        if callee
+        if let Some(call) = callee
             .toplevel_func_metadata()
-            .is_some_and(Self::is_django_annotate)
+            .and_then(Self::django_query_call)
         {
-            return Some(DjangoCall::Annotate);
+            return Some(call);
         }
         let (_, Type::ClassType(cls)) = self.unwrap_class_object_silently(callee)? else {
             return None;
         };
         let (rule, _) = self.django_expression_rule(cls.class_object())?;
         Some(DjangoCall::Expression(rule))
+    }
+
+    /// Resolve aggregate values with the same expression rules as model annotations.
+    pub(crate) fn infer_django_aggregate_call(
+        &self,
+        callee: &Type,
+        args: &[CallArg],
+        keywords: &[CallKeyword],
+        errors: &ErrorCollector,
+    ) -> Option<AnonymousTypedDictInner> {
+        let Type::BoundMethod(method) = callee else {
+            return None;
+        };
+        let (Type::ClassType(receiver) | Type::SelfType(receiver)) = &method.obj else {
+            return None;
+        };
+        // Positional arguments require Django's generated expression aliases.
+        if !args.is_empty() || keywords.is_empty() {
+            return None;
+        }
+        let base = self
+            .django_queryset_base(receiver)
+            .or_else(|| self.django_manager_base(receiver))?;
+        let row = if base.is(KnownClass::DjangoQuerySet) {
+            let [model, row] = base.targs().as_slice() else {
+                return None;
+            };
+            // Model rows retain annotations. values() replaces the row, so only model fields
+            // remain available for reference resolution after that operation.
+            if matches!(row, Type::ClassType(cls) if self.get_metadata_for_class(cls.class_object()).is_django_model())
+            {
+                row.clone()
+            } else {
+                model.clone()
+            }
+        } else {
+            base.targs().as_slice().first()?.clone()
+        };
+        let fields = keywords
+            .iter()
+            .map(|keyword| {
+                let name = keyword.arg?.id.clone();
+                let ty = self.django_expression_type(&keyword.value.infer(self, errors), &row);
+                let ty = self.solver().force(ty, self);
+                if ty.contains_implicit_any() {
+                    return None;
+                }
+                Some((
+                    name,
+                    TypedDictField {
+                        ty,
+                        required: true,
+                        read_only_reason: None,
+                    },
+                ))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(AnonymousTypedDictInner { fields })
+    }
+
+    /// Refine only the dictionary result declared by Django's aggregate stubs.
+    pub(crate) fn apply_django_aggregate_call(
+        &self,
+        result: Type,
+        fields: Option<AnonymousTypedDictInner>,
+    ) -> Type {
+        if let Some(fields) = fields
+            && let Type::ClassType(cls) = &result
+            && cls.is(KnownClass::Dict)
+            && let [Type::ClassType(key), value] = cls.targs().as_slice()
+            && key.is(KnownClass::Str)
+            && value.is_any()
+        {
+            self.heap.mk_anonymous_typed_dict(fields)
+        } else {
+            result
+        }
     }
 
     pub(crate) fn infer_django_annotate_call(
@@ -590,13 +675,16 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 if base.is_none() {
                     return base.clone();
                 }
-                let related_manager = self.is_django_manager_type(base);
-                let base = if related_manager && let Type::ClassType(cls) = base {
-                    self.get_mro_for_class(cls.class_object())
-                        .ancestors(self.stdlib)
-                        .find(|base| base.is(KnownClass::DjangoBaseManager))
-                        .map(|base| base.substitute_with(&cls.substitution(), self))
-                        .and_then(|base| base.targs().as_slice().first().cloned())
+                let related_manager = match base {
+                    Type::ClassType(cls) => self.django_manager_base(cls),
+                    _ => None,
+                };
+                let base = if let Some(manager) = &related_manager {
+                    manager
+                        .targs()
+                        .as_slice()
+                        .first()
+                        .cloned()
                         .unwrap_or_else(|| self.heap.mk_any_implicit())
                 } else {
                     base.clone()
@@ -635,7 +723,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         None,
                     )
                 };
-                if related_manager {
+                if related_manager.is_some() {
                     // A reverse relation can have no matching rows in a left join.
                     self.union(ty, self.heap.mk_none())
                 } else {
@@ -1170,10 +1258,18 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Check manager replacements by nominal type, independently of their attribute names.
     pub(crate) fn is_django_manager_type(&self, ty: &Type) -> bool {
-        matches!(ty, Type::ClassType(cls) if
-            cls.is(KnownClass::DjangoBaseManager)
-            || self.get_mro_for_class(cls.class_object()).ancestors(self.stdlib)
-                .any(|base| base.is(KnownClass::DjangoBaseManager)))
+        matches!(ty, Type::ClassType(cls) if self.django_manager_base(cls).is_some())
+    }
+
+    /// Return the BaseManager type with substituted subclass arguments.
+    fn django_manager_base(&self, cls: &ClassType) -> Option<ClassType> {
+        iter::once(cls)
+            .chain(
+                self.get_mro_for_class(cls.class_object())
+                    .ancestors(self.stdlib),
+            )
+            .find(|base| base.is(KnownClass::DjangoBaseManager))
+            .map(|base| base.substitute_with(&cls.substitution(), self))
     }
 
     /// Resolve generated members through the same path as ordinary instance members.

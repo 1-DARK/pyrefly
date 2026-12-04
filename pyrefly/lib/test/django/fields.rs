@@ -510,14 +510,11 @@ assert_type(card.suit, Literal["CLUBS", "SPADES", "HEARTS", "DIAMONDS"])
 "#,
 );
 
-// We can consider narrowing the type further
-// but it's unclear if it's worth doing so since
-// django stubs give type Any for the aggregate values
 django_testcase!(
     test_int_field,
     r#"
 from django.db import models
-from typing import assert_type, Any
+from typing import assert_type
 
 class Default(models.Model):
     int_field = models.IntegerField(default=0)
@@ -525,7 +522,7 @@ class Default(models.Model):
 total_sum_typed = Default.objects.aggregate(
         total=models.Sum("int_field", output_field=models.IntegerField())
 )
-assert_type(total_sum_typed, dict[str, Any]) 
+assert_type(total_sum_typed["total"], int | None)
 "#,
 );
 
