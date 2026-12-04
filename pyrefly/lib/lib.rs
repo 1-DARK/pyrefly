@@ -78,6 +78,7 @@ pub mod library {
                 pub use crate::commands::check::FullCheckArgs;
                 pub use crate::commands::check::IncrementalCheckResult;
                 pub use crate::commands::check::IncrementalChecker;
+                pub use crate::commands::check::write_capped_errors_to_stdout;
                 pub use crate::commands::check::write_serializable_errors_to_console;
                 pub use crate::commands::config_finder::ConfigConfigurer;
                 pub use crate::commands::config_finder::ConfigConfigurerWrapper;

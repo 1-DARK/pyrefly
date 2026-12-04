@@ -461,7 +461,20 @@ struct OutputArgs {
     /// When unset, warnings and errors are displayed, and only errors cause a nonzero exit code.
     #[arg(long, value_enum)]
     min_severity: Option<Severity>,
+
+    /// Maximum number of diagnostics to print when standard output is a terminal
+    /// and the output format is text. `0` means unlimited. Defaults to 50. This
+    /// flag never caps output to a pipe or a file, or in a machine-readable format.
+    #[arg(long, value_name = "N")]
+    max_errors: Option<usize>,
+
+    /// Print every diagnostic to the terminal. Equivalent to `--max-errors=0`.
+    #[arg(long, conflicts_with = "max_errors")]
+    show_all_errors: bool,
 }
+
+/// The number of errors printed to a terminal when `--max-errors` is not set.
+const DEFAULT_MAX_ERRORS: usize = 50;
 
 /// A diagnostic output format and destination requested on the CLI.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -545,6 +558,8 @@ impl OutputArgs {
             prune_baseline,
             error_stale_baseline,
             min_severity: _,
+            max_errors: _,
+            show_all_errors: _,
         } = self;
 
         let unsupported_output_format = match output_format {
@@ -655,6 +670,14 @@ impl OutputArgs {
                 .only
                 .clone()
                 .or_else(|| config.and_then(|config| config.only.clone())),
+            max_errors: if self.show_all_errors {
+                None
+            } else {
+                match self.max_errors.unwrap_or(DEFAULT_MAX_ERRORS) {
+                    0 => None,
+                    n => Some(n),
+                }
+            },
         }
     }
 
@@ -688,6 +711,8 @@ struct OutputDefaults {
     /// Diagnostics matching the specific kinds are reported.
     /// If `None`, no filtering is applied and all error kinds are processed.
     only: Option<Vec<ErrorKind>>,
+    /// The maximum number of errors to print to a terminal, or `None` for no limit.
+    max_errors: Option<usize>,
 }
 
 #[derive(Clone, Debug, ValueEnum, Default, PartialEq, Eq)]
@@ -778,6 +803,34 @@ pub(crate) fn write_errors_to_console(
         OutputFormat::Sarif => write_error_sarif_to_console(version, relative_to, errors),
         OutputFormat::OmitErrors => Ok(()),
     }
+}
+
+/// Write diagnostics to standard output with `write`. When standard output is a
+/// terminal and the format is text, write at most `max_errors` diagnostics, followed
+/// by the number of diagnostics not shown. Pipes and machine-readable formats always
+/// get every diagnostic, so tools such as `grep` see the complete output.
+pub fn write_capped_errors_to_stdout<T>(
+    format: OutputFormat,
+    errors: &[T],
+    max_errors: Option<usize>,
+    write: impl FnOnce(&[T]) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    let is_text = matches!(format, OutputFormat::MinText | OutputFormat::FullText);
+    let Some(max_errors) = max_errors
+        .filter(|&max_errors| is_text && errors.len() > max_errors && stdout().is_terminal())
+    else {
+        return write(errors);
+    };
+    write(&errors[..max_errors])?;
+    let mut out = stdout();
+    writeln!(
+        out,
+        "... {} not shown. Use `--show-all-errors` to show all {}.",
+        count(errors.len() - max_errors, "more diagnostic"),
+        count(errors.len(), "diagnostic"),
+    )?;
+    out.flush()?;
+    Ok(())
 }
 
 pub fn write_serializable_errors_to_console(
@@ -1892,6 +1945,11 @@ impl CheckArgs {
         self.output.resolve(config).min_severity
     }
 
+    /// Return the maximum number of diagnostics to print to a terminal, or `None` for no limit.
+    pub fn max_errors(&self, config: Option<&ConfigFile>) -> Option<usize> {
+        self.output.resolve(config).max_errors
+    }
+
     /// Run a one-shot type check. Returns the exit status and a `CheckResult` suitable for
     /// telemetry logging.
     pub fn run_once(
@@ -2457,23 +2515,23 @@ impl CheckArgs {
             _ => output_errors.as_slice(),
         };
         transaction.install(|| -> anyhow::Result<()> {
+            let write_to_stdout = |format| {
+                write_capped_errors_to_stdout(
+                    format,
+                    errors_for(format),
+                    defaults.max_errors,
+                    |errors| {
+                        write_errors_to_console(format, version, relative_to.as_path(), errors)
+                    },
+                )
+            };
             if self.output.output.is_empty() {
-                write_errors_to_console(
-                    output_format,
-                    version,
-                    relative_to.as_path(),
-                    errors_for(output_format),
-                )?;
+                write_to_stdout(output_format)?;
             } else {
                 for output in &self.output.output {
                     let format = output.format.unwrap_or(output_format);
                     match &output.destination {
-                        ErrorOutputDestination::Stdout => write_errors_to_console(
-                            format,
-                            version,
-                            relative_to.as_path(),
-                            errors_for(format),
-                        )?,
+                        ErrorOutputDestination::Stdout => write_to_stdout(format)?,
                         ErrorOutputDestination::File(path) => write_errors_to_file(
                             format,
                             path,
@@ -3929,6 +3987,7 @@ def go(w: Widget) -> int:
         assert_eq!(defaults.output_format, OutputFormat::default());
         assert_eq!(defaults.min_severity, Severity::Error);
         assert_eq!(defaults.show_severity, Severity::Warn);
+        assert_eq!(defaults.max_errors, Some(DEFAULT_MAX_ERRORS));
     }
 
     #[test]
@@ -3954,6 +4013,27 @@ def go(w: Widget) -> int:
             "warn",
         ]);
         assert_eq!(warn_flag.resolve(None).show_severity, Severity::Warn);
+    }
+
+    #[test]
+    fn max_errors_resolution() {
+        for (args, expected) in [
+            (&[][..], Some(DEFAULT_MAX_ERRORS)),
+            (&["--max-errors=5"][..], Some(5)),
+            (&["--max-errors=0"][..], None),
+            (&["--show-all-errors"][..], None),
+        ] {
+            let output = OutputArgs::parse_from(["pyrefly-check"].iter().chain(args));
+            assert_eq!(output.resolve(None).max_errors, expected, "args: {args:?}");
+        }
+    }
+
+    #[test]
+    fn show_all_errors_conflicts_with_max_errors() {
+        assert!(
+            OutputArgs::try_parse_from(["pyrefly-check", "--show-all-errors", "--max-errors=5"])
+                .is_err()
+        );
     }
 
     #[test]

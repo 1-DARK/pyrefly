@@ -466,3 +466,11 @@ ERROR */variance.py:34:* [invalid-variance] (glob)
 ERROR */variance.py:41:* [invalid-variance] (glob)
 [1]
 ```
+
+## Errors are not capped when standard output is not a terminal
+
+```scrut
+$ for i in $(seq 25); do echo "x$i: str = $i"; done > $TMPDIR/many.py && \
+> $PYREFLY check --python-version 3.13.0 $TMPDIR/many.py --output-format=min-text --max-errors=5 | grep -c '^ERROR'
+25
+```
