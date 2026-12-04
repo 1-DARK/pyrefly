@@ -1948,8 +1948,6 @@ impl<'a> Transaction<'a> {
                     .strict_callable_subtyping(module_data.handle.path()),
                 strict_partial_subtyping: config
                     .strict_partial_subtyping(module_data.handle.path()),
-                spec_compliant_overloads: config
-                    .spec_compliant_overloads(module_data.handle.path()),
                 legacy_overload_expansion: config
                     .legacy_overload_expansion(module_data.handle.path()),
                 legacy_generator_send_type: config
@@ -3115,7 +3113,6 @@ impl<'a> Transaction<'a> {
                 use_shape_comments_and_stubs: config.use_shape_comments_and_stubs(),
                 strict_callable_subtyping: config.strict_callable_subtyping(m.handle.path()),
                 strict_partial_subtyping: config.strict_partial_subtyping(m.handle.path()),
-                spec_compliant_overloads: config.spec_compliant_overloads(m.handle.path()),
                 legacy_overload_expansion: config.legacy_overload_expansion(m.handle.path()),
                 legacy_generator_send_type: config.legacy_generator_send_type(m.handle.path()),
                 treat_all_caps_as_final: config.treat_all_caps_as_final(m.handle.path()),

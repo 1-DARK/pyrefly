@@ -501,27 +501,6 @@ def unannotated(value) -> None:
 );
 
 testcase!(
-    test_missing_import_overload_gradual_argument_spec,
-    TestEnv::new().enable_spec_compliant_overloads(),
-    r#"
-from typing import Any, assert_type, overload
-from missing_backend import Array  # E: Cannot find module `missing_backend`
-
-@overload
-def alpha(cutoff: Array) -> Array: ...
-@overload
-def alpha(cutoff: float) -> float: ...
-def alpha(cutoff: Any) -> Any:
-    return cutoff
-
-def exercise(value: Any) -> None:
-    assert_type(alpha(value), Any)
-    assert_type(alpha(cutoff=value), Any)
-    assert_type(alpha(1.0), float)
-"#,
-);
-
-testcase!(
     test_missing_import_return_only_fallback,
     r#"
 from typing import Any, Literal, TypedDict, assert_type, overload
@@ -2852,33 +2831,6 @@ def g(x):
     "#,
 );
 
-// In spec-compliant mode, because argument `x` has unknown type in `f1(x)` and `f2(x)`, the calls
-// are considered ambiguous and both overloads match, so we fall back to `Any` for the return type.
-// See test_eliminate_non_ambiguous for the non-spec-compliant behavior.
-testcase!(
-    test_eliminate_non_ambiguous_spec_compliant,
-    TestEnv::new().enable_spec_compliant_overloads(),
-    r#"
-from typing import Any, assert_type, overload
-
-@overload
-def f1(x: str) -> str: ...
-@overload
-def f1(x: str, *args) -> int: ...
-def f1(x, *args) -> str | int: ...
-
-@overload
-def f2(x: str) -> str: ...
-@overload
-def f2(x: str, **kwargs) -> int: ...
-def f2(x, **kwargs) -> str | int: ...
-
-def g(x):
-    assert_type(f1(x), Any)
-    assert_type(f2(x), Any)
-    "#,
-);
-
 testcase!(
     test_do_not_eliminate_variadic,
     r#"
@@ -2932,29 +2884,6 @@ def f(x, y) -> int | str: ...
 
 def g(x: Any):
     assert_type(f(x, 'y'), int)
-    "#,
-);
-
-// In non-spec-compliant mode (see test_match_overload_using_literal_arg), step 5 skips
-// materializing arguments whose parameter type is the same across all candidate overloads, so `x`
-// would not be materialized, and the first overload would win. In spec-compliant mode, `x` is
-// materialized, and the call is ambiguous.
-testcase!(
-    test_match_overload_using_literal_arg_spec_compliant,
-    TestEnv::new().enable_spec_compliant_overloads(),
-    r#"
-from typing import Any, assert_type, Literal, overload
-
-@overload
-def f(x: int, y: Literal['y']) -> int: ...
-@overload
-def f(x: int, y: Literal['n']) -> str: ...
-@overload
-def f(x: int, y: str) -> int | str: ...
-def f(x, y) -> int | str: ...
-
-def g(x: Any):
-    assert_type(f(x, 'y'), Any)
     "#,
 );
 

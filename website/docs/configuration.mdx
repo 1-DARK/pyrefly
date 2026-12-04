@@ -1758,12 +1758,12 @@ The following lints are enabled by this flag:
 
 </Since>
 
+<Since deprecated="1.6.0">
+
 ### `spec-compliant-overloads`
 
 :::warning
-This flag is temporary. It will be removed once the upstream Python typing specification discussion on
-[ambiguous arguments in overload call evaluation](https://discuss.python.org/t/spec-change-ambiguous-arguments-in-overload-call-evaluation/106891)
-is resolved and one of the two overload evaluation modes is removed.
+This option has been a no-op since Pyrefly 1.6.0 and will be removed in a future release.
 :::
 
 Controls whether Pyrefly uses spec-compliant overload evaluation semantics.
@@ -1773,7 +1773,9 @@ falling back to `Any` more frequently.
 
 - Type: `bool`
 - Default: `false`
-- Flag equivalent: none
+- Flag equivalent: `--spec-compliant-overloads` (also deprecated)
+
+</Since>
 
 <Since version="1.2.0">
 

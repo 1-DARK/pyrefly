@@ -303,7 +303,6 @@ pub struct TestEnv {
     unsupported_dynamic_base_error: bool,
     strict_callable_subtyping: bool,
     strict_partial_subtyping: bool,
-    spec_compliant_overloads: bool,
     legacy_overload_expansion: bool,
     legacy_generator_send_type: bool,
     treat_all_caps_as_final: bool,
@@ -402,7 +401,6 @@ impl TestEnv {
             unsupported_dynamic_base_error: false,
             strict_callable_subtyping: false,
             strict_partial_subtyping: false,
-            spec_compliant_overloads: false,
             legacy_overload_expansion: false,
             legacy_generator_send_type: false,
             treat_all_caps_as_final: false,
@@ -767,11 +765,6 @@ impl TestEnv {
         self
     }
 
-    pub fn enable_spec_compliant_overloads(mut self) -> Self {
-        self.spec_compliant_overloads = true;
-        self
-    }
-
     pub fn enable_legacy_generator_send_type(mut self) -> Self {
         self.legacy_generator_send_type = true;
         self
@@ -1022,7 +1015,6 @@ impl TestEnv {
         config.root.recursion_depth_limit = self.recursion_depth_limit;
         config.root.strict_callable_subtyping = Some(self.strict_callable_subtyping);
         config.root.strict_partial_subtyping = Some(self.strict_partial_subtyping);
-        config.root.spec_compliant_overloads = Some(self.spec_compliant_overloads);
         config.root.legacy_overload_expansion = Some(self.legacy_overload_expansion);
         config.root.legacy_generator_send_type = Some(self.legacy_generator_send_type);
         config.root.treat_all_caps_as_final = Some(self.treat_all_caps_as_final);

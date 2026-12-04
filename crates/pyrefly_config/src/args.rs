@@ -461,9 +461,7 @@ pub struct ConfigOverrideArgs {
         num_args = 0..=1
     )]
     strict_partial_subtyping: Option<bool>,
-    /// Whether to use spec-compliant overload evaluation semantics.
-    /// When false (the default), Pyrefly attempts to resolve ambiguous calls precisely.
-    /// When true, overload evaluation follows the typing spec exactly, falling back to `Any` more frequently.
+    /// Deprecated no-op.
     #[arg(
         long,
         default_missing_value = "true",
@@ -749,9 +747,6 @@ impl ConfigOverrideArgs {
         if let Some(x) = &self.strict_partial_subtyping {
             config.root.strict_partial_subtyping = Some(*x);
         }
-        if let Some(x) = &self.spec_compliant_overloads {
-            config.root.spec_compliant_overloads = Some(*x);
-        }
         if let Some(x) = &self.legacy_overload_expansion {
             config.root.legacy_overload_expansion = Some(*x);
         }
@@ -797,6 +792,11 @@ impl ConfigOverrideArgs {
         if self.tensor_shapes.is_some() {
             errors.push(ConfigError::warn(anyhow::anyhow!(
                 "`--tensor-shapes` is deprecated and has no effect. Tensor shape support is enabled when `shape_extensions` is resolvable."
+            )));
+        }
+        if self.spec_compliant_overloads.is_some() {
+            errors.push(ConfigError::warn(anyhow::anyhow!(
+                "`--spec-compliant-overloads` is deprecated and has no effect."
             )));
         }
         if self.pytorch_efficiency_lints.is_some() {

@@ -413,11 +413,6 @@ pub struct ConfigBase {
     /// parameter types and arity are checked precisely.
     pub strict_partial_subtyping: Option<bool>,
 
-    /// Whether to use spec-compliant overload evaluation semantics.
-    /// When false (the default), Pyrefly attempts to resolve ambiguous calls precisely.
-    /// When true, overload evaluation follows the typing spec exactly, falling back to `Any` more frequently.
-    pub spec_compliant_overloads: Option<bool>,
-
     /// Whether to expand union arguments to narrow an already-matched overloaded call.
     /// Off by default; enabled by the `legacy` preset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -474,7 +469,6 @@ impl ConfigBase {
             infer_with_first_use: Some(true),
             strict_callable_subtyping: Some(false),
             strict_partial_subtyping: Some(false),
-            spec_compliant_overloads: Some(false),
             legacy_overload_expansion: Some(false),
             treat_all_caps_as_final: Some(false),
             infer_param_types_from_docstring: Some(false),
@@ -509,7 +503,6 @@ impl ConfigBase {
             recursion_overflow_handler,
             strict_callable_subtyping,
             strict_partial_subtyping,
-            spec_compliant_overloads,
             legacy_overload_expansion,
             treat_all_caps_as_final,
             infer_param_types_from_docstring,
@@ -545,7 +538,6 @@ impl ConfigBase {
             recursion_overflow_handler,
             strict_callable_subtyping,
             strict_partial_subtyping,
-            spec_compliant_overloads,
             legacy_overload_expansion,
             treat_all_caps_as_final,
             infer_param_types_from_docstring,

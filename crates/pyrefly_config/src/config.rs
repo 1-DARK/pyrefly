@@ -1539,13 +1539,6 @@ impl ConfigFile {
             .expect(RESOLVED_SETTING)
     }
 
-    pub fn spec_compliant_overloads(&self, path: &ModulePath) -> bool {
-        self.resolved(path)
-            .settings
-            .spec_compliant_overloads
-            .expect(RESOLVED_SETTING)
-    }
-
     pub fn legacy_generator_send_type(&self, path: &ModulePath) -> bool {
         self.resolved(path)
             .settings
@@ -2336,6 +2329,18 @@ impl ConfigFile {
             {
                 errors.push(ConfigError::warn(anyhow!(
                     "The top-level `pytorch-efficiency-lints` option is deprecated. Set the `pytorch-efficiency-lints` error kind in `[errors]` instead."
+                )));
+            }
+
+            // `spec-compliant-overloads` is a deprecated no-op, so it is dropped rather than stored.
+            let has_spec_compliant_overloads = once(&mut config.root)
+                .chain(config.sub_configs.iter_mut().map(|sub| &mut sub.settings))
+                .filter_map(|settings| settings.extras.0.remove("spec-compliant-overloads"))
+                .count()
+                > 0;
+            if has_spec_compliant_overloads {
+                errors.push(ConfigError::warn(anyhow!(
+                    "The `spec-compliant-overloads` option is deprecated and has no effect."
                 )));
             }
 
@@ -3174,7 +3179,6 @@ mod tests {
                     type_ignore_unknown_tag_behavior: None,
                     recursion_depth_limit: None,
                     recursion_overflow_handler: None,
-                    spec_compliant_overloads: None,
                     legacy_overload_expansion: None,
                     legacy_generator_send_type: None,
                     treat_all_caps_as_final: None,
@@ -3212,7 +3216,6 @@ mod tests {
                         type_ignore_unknown_tag_behavior: None,
                         recursion_depth_limit: None,
                         recursion_overflow_handler: None,
-                        spec_compliant_overloads: None,
                         legacy_overload_expansion: None,
                         legacy_generator_send_type: None,
                         treat_all_caps_as_final: None,
@@ -4062,7 +4065,6 @@ output-format = "omit-errors"
                 type_ignore_unknown_tag_behavior: None,
                 recursion_depth_limit: None,
                 recursion_overflow_handler: None,
-                spec_compliant_overloads: None,
                 legacy_overload_expansion: None,
                 legacy_generator_send_type: None,
                 treat_all_caps_as_final: None,
@@ -5962,7 +5964,6 @@ output-format = "omit-errors"
                 type_ignore_unknown_tag_behavior: None,
                 recursion_depth_limit: None,
                 recursion_overflow_handler: None,
-                spec_compliant_overloads: None,
                 legacy_overload_expansion: None,
                 legacy_generator_send_type: None,
                 treat_all_caps_as_final: None,
@@ -6010,7 +6011,6 @@ output-format = "omit-errors"
                 type_ignore_unknown_tag_behavior: None,
                 recursion_depth_limit: None,
                 recursion_overflow_handler: None,
-                spec_compliant_overloads: None,
                 legacy_overload_expansion: None,
                 legacy_generator_send_type: None,
                 treat_all_caps_as_final: None,

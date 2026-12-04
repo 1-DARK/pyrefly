@@ -1009,7 +1009,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         } else {
             // If there are multiple overloads, use steps 4-6 here to select one:
             // https://typing.python.org/en/latest/spec/overload.html#overload-call-evaluation.
-            let spec_compliant = self.solver().config.spec_compliant_overloads;
             if matched_overloads.len() > 1 {
                 // Step 4: if any arguments supply an unknown number of args and at least one
                 // overload has a corresponding variadic parameter, eliminate overloads without
@@ -1056,9 +1055,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 let owner = Owner::new();
                 let mut changed = false;
                 let should_materialize = |position| {
-                    if spec_compliant {
-                        return true;
-                    }
                     let mut param_types = matched_overloads
                         .iter()
                         .filter_map(|o| o.argmap.arg_to_param.get(&position).map(|p| &p.ty));
