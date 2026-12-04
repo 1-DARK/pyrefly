@@ -144,3 +144,29 @@ $ mkdir -p $TMPDIR/baseline_unused_type_ignore_check && \
 > $PYREFLY check --error=unused-type-ignore --baseline=baseline.json --output-format=min-text
 [0]
 ```
+
+## Each config's baseline applies to the files under that config
+
+Bug: a check of files under several configs applies only the first file's config
+baseline, to every file, with rows relative to the current directory. Here no row
+matches from the parent directory, and from `a` the baseline of `b` is ignored.
+
+```scrut {output_stream: stdout}
+$ mkdir -p $TMPDIR/baseline_multi_config/a $TMPDIR/baseline_multi_config/b && \
+> cd $TMPDIR/baseline_multi_config && \
+> echo "x: str = 1" > a/x.py && echo "y: str = 1" > b/y.py && \
+> echo 'baseline = "baseline.json"' > a/pyrefly.toml && cp a/pyrefly.toml b/pyrefly.toml && \
+> echo '{"errors": [{"column": 10, "path": "x.py", "name": "bad-assignment", "concise_description": "test"}]}' > a/baseline.json && \
+> echo '{"errors": [{"column": 10, "path": "y.py", "name": "bad-assignment", "concise_description": "test"}]}' > b/baseline.json && \
+> $PYREFLY check a/x.py b/y.py --output-format=min-text
+ERROR a/x.py:1:10-11: `Literal[1]` is not assignable to `str` [bad-assignment]
+ERROR b/y.py:1:10-11: `Literal[1]` is not assignable to `str` [bad-assignment]
+[1]
+```
+
+```scrut {output_stream: stdout}
+$ cd $TMPDIR/baseline_multi_config/a && \
+> $PYREFLY check x.py ../b/y.py --output-format=min-text
+ERROR */b/y.py:1:10-11: `Literal[1]` is not assignable to `str` [bad-assignment] (glob)
+[1]
+```
