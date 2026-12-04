@@ -5,6 +5,24 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+// ============================================================================
+// This file implements the typing spec's overload call evaluation algorithm:
+// https://typing.python.org/en/latest/spec/overload.html#overload-call-evaluation
+//
+// Do not change which overload is selected, how arguments are expanded, or
+// how ambiguous matches are resolved unless the change keeps us compliant
+// with the spec. Changes that look like local improvements can break
+// real-world code that depends on consistent behavior across type checkers.
+//
+// If you believe a deviation from the spec is justified, discuss it with the
+// Pyrefly maintainers first, and check how other type checkers (mypy, pyright,
+// and ty) behave. Proposals to change the algorithm itself belong in the
+// typing community (discuss.python.org, Typing category), not in this file.
+//
+// Changes that do not affect spec compliance, like error message improvements,
+// are fine.
+// ============================================================================
+
 use std::cmp::max;
 
 use itertools::Either;
