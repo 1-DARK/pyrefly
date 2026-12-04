@@ -937,6 +937,7 @@ impl<'a> SemanticTokenBuilder<'a> {
                     && let Some(parsed) = exact_forward_ref(literal, self.source)
                 {
                     self.process_expr(&parsed, get_attribute_kind, get_name_kind);
+                    self.push_forward_ref_constants(&parsed);
                 }
             }
             Expr::Call(call) => {
@@ -985,6 +986,22 @@ impl<'a> SemanticTokenBuilder<'a> {
             _ => {
                 x.recurse(&mut |x| self.process_expr(x, get_attribute_kind, get_name_kind));
             }
+        }
+    }
+
+    /// Push a `keyword` token with the `builtin` modifier for each `None`, `True`, and `False` in a
+    /// string annotation. A client that colors syntax itself sees these constants only as string
+    /// text, so they need a token to look the same as outside the string.
+    fn push_forward_ref_constants(&mut self, expr: &Expr) {
+        match expr {
+            Expr::NoneLiteral(_) | Expr::BooleanLiteral(_) => {
+                self.push_if_in_range(
+                    expr.range(),
+                    SemanticTokenTypes::Keyword,
+                    vec![BUILTIN_MODIFIER.clone()],
+                );
+            }
+            _ => expr.recurse(&mut |x| self.push_forward_ref_constants(x)),
         }
     }
 

@@ -5775,3 +5775,62 @@ token-type: operator
 "#,
     );
 }
+
+// In a string annotation, `None`, `True`, and `False` get a `keyword` token with the `builtin`
+// modifier, so that they look the same as outside the string. Outside a string they get no token,
+// and the client colors them.
+#[test]
+fn forward_ref_constant_test() {
+    let code = r#"
+from typing import Literal
+def f(x: 'None', y: "int | None" = None) -> "Literal[True, False]": ...
+z: "list[None]" = [None]
+"#;
+    assert_full_semantic_tokens(
+        &[("main", code)],
+        r#"
+# main.py
+line: 1, column: 5, length: 6, text: typing
+token-type: namespace
+
+line: 1, column: 19, length: 7, text: Literal
+token-type: class, token-modifiers: [defaultLibrary]
+
+line: 2, column: 4, length: 1, text: f
+token-type: function, token-modifiers: [declaration, definition]
+
+line: 2, column: 6, length: 1, text: x
+token-type: parameter, token-modifiers: [declaration]
+
+line: 2, column: 10, length: 4, text: None
+token-type: keyword, token-modifiers: [builtin]
+
+line: 2, column: 17, length: 1, text: y
+token-type: parameter, token-modifiers: [declaration]
+
+line: 2, column: 21, length: 3, text: int
+token-type: class, token-modifiers: [builtin, defaultLibrary]
+
+line: 2, column: 27, length: 4, text: None
+token-type: keyword, token-modifiers: [builtin]
+
+line: 2, column: 45, length: 7, text: Literal
+token-type: class, token-modifiers: [defaultLibrary]
+
+line: 2, column: 53, length: 4, text: True
+token-type: keyword, token-modifiers: [builtin]
+
+line: 2, column: 59, length: 5, text: False
+token-type: keyword, token-modifiers: [builtin]
+
+line: 3, column: 0, length: 1, text: z
+token-type: variable, token-modifiers: [declaration]
+
+line: 3, column: 4, length: 4, text: list
+token-type: class, token-modifiers: [builtin, defaultLibrary]
+
+line: 3, column: 9, length: 4, text: None
+token-type: keyword, token-modifiers: [builtin]
+"#,
+    );
+}

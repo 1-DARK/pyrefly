@@ -135,6 +135,9 @@
                     "string.rawString.templateString": [
                         "string.interpolated.python"
                     ],
+                    "keyword.builtin": [
+                        "constant.language.python"
+                    ],
                     "variable.readonly": [
                         "variable.other.constant.python"
                     ]
