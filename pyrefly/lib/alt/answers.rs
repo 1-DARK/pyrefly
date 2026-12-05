@@ -137,11 +137,12 @@ pub struct IndexedAttributeReference {
     pub attribute: IndexedAttribute,
     /// The range of the reference in the current module.
     pub range: TextRange,
-    /// Whether the access may dispatch to an override of the attribute in a subclass. This
-    /// holds only for an access through a receiver whose class resolves the name to this
-    /// attribute, and that is not statically bound as `super().f` and `Base.f` are. Slot names,
-    /// constructor keywords and constructor calls do not access the attribute through a receiver.
-    pub may_dispatch_to_override: bool,
+    /// The receiver's class, if the access may dispatch to an override of the attribute in a
+    /// subclass of that class. This holds only for an access through a receiver whose class
+    /// resolves the name to this attribute, and that is not statically bound as `super().f` and
+    /// `Base.f` are. Slot names, constructor keywords and constructor calls do not access the
+    /// attribute through a receiver.
+    pub dispatch_receiver: Option<Class>,
 }
 
 /// An attribute definition, identified by its class and name. The index does not store the
@@ -2190,7 +2191,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     is_reexport: _,
                     is_from_object: _,
                 },
-                may_dispatch_to_override,
+                dispatch_receiver,
             ) in self.completions_with_dispatch(base.clone(), attribute_name)
             {
                 match definition {
@@ -2229,8 +2230,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                                     name,
                                 },
                                 range: attribute_reference_range,
-                                may_dispatch_to_override: may_dispatch_to_override
-                                    && matches!(reference_kind, AttributeReferenceKind::Textual),
+                                dispatch_receiver: dispatch_receiver.filter(|_| {
+                                    matches!(reference_kind, AttributeReferenceKind::Textual)
+                                }),
                             });
                     }
                     AttrDefinition::PartiallyResolvedImportedModuleAttribute { module_name } => {

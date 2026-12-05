@@ -517,6 +517,7 @@ fn build_callsite_edits(
                 include_reassignments: false,
                 ..ReferenceOptions::textual_only(true)
             },
+            None,
         ) else {
             continue;
         };

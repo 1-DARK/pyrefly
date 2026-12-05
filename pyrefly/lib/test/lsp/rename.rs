@@ -195,6 +195,56 @@ fn references_ignore_deleted_calls_in_buffered_import_cycles() {
     }
 }
 
+/// A call through a base class in another file reaches an override in a file that is open in
+/// the editor, although that file and its importers see different copies of the base class.
+#[test]
+fn overridden_method_references_from_unsaved_file() {
+    let root = TempDir::new().unwrap();
+    let shapes_path = root.path().join("shapes.py");
+    let usage_path = root.path().join("usage.py");
+    let shapes = "class Base:\n    def f(self) -> None: ...\n\nclass Child(Base):\n    def f(self) -> None: ...\n";
+    fs::write(&shapes_path, shapes).unwrap();
+    fs::write(
+        &usage_path,
+        "from shapes import Base\n\ndef g(x: Base) -> None:\n    x.f()\n",
+    )
+    .unwrap();
+    let mut env = TestEnv::new().with_default_require_level(Require::Everything);
+    env.add_real_path("shapes", shapes_path.clone());
+    env.add_real_path("usage", usage_path.clone());
+    let (state, handle) = env.to_state();
+    let shapes_handle = handle("shapes").for_module(
+        handle("shapes").module(),
+        ModulePath::memory(shapes_path.clone()),
+    );
+    let mut transaction = state.transaction();
+    transaction.set_memory(vec![(
+        shapes_path,
+        Some(Arc::new(FileContents::from_source(shapes.to_owned()))),
+    )]);
+    transaction.run(&[shapes_handle.dupe()], Require::Everything, None);
+    let child_f = TextSize::new(shapes.rfind("f(").unwrap() as u32);
+    let definition = transaction
+        .find_definition(&shapes_handle, child_f, FindPreference::default())
+        .unwrap()
+        .first()
+        .clone();
+    let references = transaction
+        .find_global_references_from_definition(
+            *shapes_handle.sys_info(),
+            definition.metadata,
+            TextRangeWithModule::new(definition.module, definition.definition_range),
+            ReferenceOptions::all(false),
+        )
+        .unwrap();
+    assert!(
+        references
+            .iter()
+            .any(|(module, ranges)| module.path().as_path() == usage_path && !ranges.is_empty()),
+        "{references:?}"
+    );
+}
+
 /// Applies the reference edits used by rename to a source file, its stub, and a consumer.
 ///
 /// The rename starts in `lib.py` unless `shadowing_source` is given. In that case, the rename

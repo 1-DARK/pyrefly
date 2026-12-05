@@ -3840,32 +3840,71 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// The declarations of `attribute_name` reachable from `base`, as `completions` lists them,
-    /// each paired with whether an access on `base` may dispatch to an override of it in a
-    /// subclass. That holds for the declaration the receiver's class resolves the name to, unless
-    /// the access is statically bound, as `super().f` and `Base.f` are.
+    /// each paired with the receiver's class if an access on `base` may dispatch to an override
+    /// of the declaration in a subclass of that class. That holds for the declaration that the
+    /// receiver's class resolves the name to, unless the access is statically bound, as
+    /// `super().f` and `Base.f` are.
     pub fn completions_with_dispatch(
         &self,
         base: Type,
         attribute_name: &Name,
-    ) -> Vec<(AttrInfo, bool)> {
-        match base {
-            Type::Union(union) => union
-                .members
-                .into_iter()
-                .flat_map(|member| self.completions_with_dispatch(member, attribute_name))
-                .collect(),
-            Type::SuperInstance(_) | Type::ClassDef(_) => self
-                .completions(base, Some(attribute_name), false, false)
-                .into_iter()
-                .map(|info| (info, false))
-                .collect(),
-            _ => self
-                .completions(base, Some(attribute_name), false, false)
-                .into_iter()
-                .enumerate()
-                .map(|(index, info)| (info, index == 0))
-                .collect(),
+    ) -> Vec<(AttrInfo, Option<Class>)> {
+        let mut res = Vec::new();
+        if let Some(base) = self.as_attribute_base(base) {
+            for base1 in &base.0 {
+                self.completions_with_dispatch_inner1(base1, attribute_name, &mut res);
+            }
         }
+        res
+    }
+
+    fn completions_with_dispatch_inner1(
+        &self,
+        base1: &AttributeBase1,
+        attribute_name: &Name,
+        res: &mut Vec<(AttrInfo, Option<Class>)>,
+    ) {
+        let receiver = match base1 {
+            AttributeBase1::ClassInstance(cls)
+            | AttributeBase1::SelfType(cls)
+            | AttributeBase1::Quantified(_, cls)
+            | AttributeBase1::EnumLiteral(LitEnum { class: cls, .. }) => Some(*cls.class_object()),
+            AttributeBase1::ClassObject(ClassBase::ClassDef(_)) => None,
+            AttributeBase1::ClassObject(cls) => Some(*cls.class_object()),
+            AttributeBase1::Composite { bases, .. } => {
+                for base1 in bases {
+                    self.completions_with_dispatch_inner1(base1, attribute_name, res);
+                }
+                return;
+            }
+            AttributeBase1::ProtocolSubset(protocol_base) => {
+                return self.completions_with_dispatch_inner1(protocol_base, attribute_name, res);
+            }
+            AttributeBase1::LiteralString
+            | AttributeBase1::WrappedFunction(..)
+            | AttributeBase1::Module(_)
+            | AttributeBase1::QuantifiedValue(_)
+            | AttributeBase1::Any(_)
+            | AttributeBase1::Never
+            | AttributeBase1::TypeAny(_)
+            | AttributeBase1::TypeNever
+            | AttributeBase1::Property(_)
+            | AttributeBase1::SuperInstance(..)
+            | AttributeBase1::TypedDict(_)
+            | AttributeBase1::GenericAlias(_)
+            | AttributeBase1::BoundMethod(_) => None,
+        };
+        let mut infos = Vec::new();
+        self.completions_inner1(base1, Some(attribute_name), &mut infos);
+        // Within one base, `completions_mro` lists the declarations in MRO order, so the first
+        // one is the declaration that the receiver's class resolves the name to.
+        res.extend(
+            infos
+                .into_iter()
+                .filter(|info| !info.is_from_object)
+                .enumerate()
+                .map(|(i, info)| (info, receiver.filter(|_| i == 0))),
+        );
     }
 
     fn completions_inner1(

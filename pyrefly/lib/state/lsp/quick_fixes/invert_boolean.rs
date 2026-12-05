@@ -80,6 +80,7 @@ pub(crate) fn invert_boolean_code_actions(
         definition.definition_range,
         &definition.module,
         ReferenceOptions::textual_only(true),
+        None,
     )?;
     let reference_set: HashSet<TextRange> = references.into_iter().collect();
 

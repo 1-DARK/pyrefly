@@ -1353,3 +1353,121 @@ References:
         report.trim(),
     );
 }
+
+// A receiver can reach `Child.f` only if its class is an ancestor of `Child`, whether or not that
+// class declares `f` itself.
+#[test]
+fn overridden_method_requires_receiver_to_be_ancestor() {
+    let code = r#"
+class Base:
+    def f(self) -> None: ...
+
+class Mid(Base):
+    pass
+
+class Child(Mid):
+    def f(self) -> None: ...
+    #   ^
+
+class Other(Base):
+    pass
+
+def via_mid(x: Mid) -> None:
+    x.f()
+
+def via_other(x: Other) -> None:
+    x.f()
+"#;
+    let report = get_batched_lsp_operations_report(&[("main", code)], get_global_test_report);
+    assert_eq!(
+        r#"
+# main.py
+9 |     def f(self) -> None: ...
+            ^
+References:
+16 |     x.f()
+           ^
+"#
+        .trim(),
+        report.trim(),
+    );
+}
+
+// The same, when the receiver's access is recorded in the index of another module.
+#[test]
+fn overridden_method_requires_indexed_receiver_to_be_ancestor() {
+    let base = r#"
+class Base:
+    def f(self) -> None: ...
+
+class Other(Base):
+    pass
+"#;
+    let main = r#"
+from base import Base, Other
+
+class Child(Base):
+    def f(self) -> None: ...
+    #   ^
+
+def via_other(x: Other) -> None:
+    x.f()
+
+def via_base(x: Base) -> None:
+    x.f()
+"#;
+    let report = get_batched_lsp_operations_report(
+        &[("base", base), ("main", main)],
+        get_global_test_report,
+    );
+    assert_eq!(
+        r#"
+# base.py
+
+# main.py
+5 |     def f(self) -> None: ...
+            ^
+References:
+12 |     x.f()
+           ^
+"#
+        .trim(),
+        report.trim(),
+    );
+}
+
+// Each constraint of a TypeVar is a separate receiver, so a value of type `T` may be a `Base`.
+#[test]
+fn overridden_method_keeps_constrained_typevar_receivers() {
+    let code = r#"
+from typing import TypeVar
+
+class Base:
+    def f(self) -> None: ...
+
+class Child(Base):
+    def f(self) -> None: ...
+    #   ^
+
+class Unrelated:
+    def f(self) -> None: ...
+
+T = TypeVar("T", Unrelated, Base)
+
+def g(x: T) -> None:
+    x.f()
+"#;
+    let report = get_batched_lsp_operations_report(&[("main", code)], get_global_test_report);
+    assert_eq!(
+        r#"
+# main.py
+8 |     def f(self) -> None: ...
+            ^
+References:
+17 |     x.f()
+           ^
+"#
+        .trim(),
+        report.trim(),
+    );
+}
