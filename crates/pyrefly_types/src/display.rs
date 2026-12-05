@@ -206,6 +206,9 @@ pub struct TypeDisplayContext<'a> {
     /// quantified by an enclosing Forall), but shown for free variables from outer scopes
     /// (e.g. `F1@bar.f1` inside a nested function `f2[F2]` — F1 is free, F2 is bound).
     forall_tparam_uniques: RefCell<Vec<QuantifiedIdentity>>,
+    /// The type parameters whose bounds and defaults have been added, so that each is added once
+    /// however many times it occurs, including in the bounds and defaults of others.
+    added_tparams: SmallSet<QuantifiedIdentity>,
 }
 
 impl<'a> TypeDisplayContext<'a> {
@@ -222,6 +225,7 @@ impl<'a> TypeDisplayContext<'a> {
             render_source_annotation: false,
             stdlib: None,
             forall_tparam_uniques: RefCell::new(Vec::new()),
+            added_tparams: SmallSet::new(),
         };
         for x in xs {
             res.add(x);
@@ -277,6 +281,7 @@ impl<'a> TypeDisplayContext<'a> {
 
     pub fn add(&mut self, t: &'a Type) {
         let env = self.env;
+        let mut bounds_and_defaults = Vec::new();
         t.universe(&mut |t| {
             if let Type::DataFrame(schema) = t {
                 self.add_qname(schema.underlying.qname(env));
@@ -303,6 +308,22 @@ impl<'a> TypeDisplayContext<'a> {
             } else if let Some(qname) = t.qname(env) {
                 self.add_qname(qname);
             }
+            // Type parameters are displayed with their bounds and defaults, which the type does
+            // not always contain.
+            let mut add_bounds_and_default = |q: &'a Quantified| {
+                if self.added_tparams.insert(q.identity().clone()) {
+                    bounds_and_defaults.extend(q.restriction(env).as_types());
+                    bounds_and_defaults.extend(q.default(env));
+                }
+            };
+            if let Type::Quantified(q) | Type::QuantifiedValue(q) = t {
+                add_bounds_and_default(q);
+            }
+            if let Type::Forall(forall) = t {
+                for q in forall.tparams.iter() {
+                    add_bounds_and_default(q);
+                }
+            }
             if let Type::SuperInstance(s) = t {
                 let (cls, obj) = &**s;
                 self.add_qname(cls.qname(env));
@@ -311,7 +332,11 @@ impl<'a> TypeDisplayContext<'a> {
                 };
                 self.add_qname(obj_qname);
             }
-        })
+        });
+        // Each type parameter's bounds and default are added once, so this terminates.
+        for t in bounds_and_defaults {
+            self.add(t);
+        }
     }
 
     /// Force that we always display at least the module name for qualified names.

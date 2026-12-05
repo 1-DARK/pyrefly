@@ -10,7 +10,6 @@ use std::sync::Arc;
 use pyrefly_graph::index::Idx;
 use pyrefly_python::ast::Ast;
 use pyrefly_python::keywords::is_valid_identifier;
-use pyrefly_types::dimension::gradual_size;
 use pyrefly_types::function::FuncDefIndex;
 use pyrefly_types::quantified::AnchorIndex;
 use pyrefly_types::quantified::Quantified;
@@ -18,11 +17,9 @@ use pyrefly_types::quantified::QuantifiedAnchor;
 use pyrefly_types::quantified::QuantifiedIdentity;
 use pyrefly_types::quantified::QuantifiedKind;
 use pyrefly_types::quantified::QuantifiedOrigin;
-use pyrefly_types::shaped_array::IntTuple;
 use pyrefly_types::type_level_dsl::ParsedTypeShapeDslFunction;
 use pyrefly_types::type_var::PreInferenceVariance;
 use pyrefly_types::type_var::Restriction;
-use pyrefly_types::types::Type;
 use ruff_python_ast::Decorator;
 use ruff_python_ast::Expr;
 use ruff_python_ast::ExprCall;
@@ -880,19 +877,11 @@ impl BindingsBuilder<'_> {
         // they meet inside one shape string. That case is rejected at the use site.
         let mut dims: Vec<Quantified> = Vec::new();
         for (index, token) in kind.split(declaration).enumerate() {
-            let (quantified_kind, name, restriction, gradual) = match token.strip_prefix('*') {
-                Some(name) => (
-                    QuantifiedKind::TypeVar,
-                    name,
-                    Restriction::Bound(Type::IntTuple(Box::new(IntTuple::shapeless()))),
-                    Type::IntTuple(Box::new(IntTuple::shapeless())),
-                ),
-                None => (
-                    QuantifiedKind::IntVar,
-                    token,
-                    Restriction::Unrestricted,
-                    gradual_size(),
-                ),
+            // A variadic shape is bounded by `IntTuple`. The origin determines its bound and its
+            // gradual default.
+            let (quantified_kind, name) = match token.strip_prefix('*') {
+                Some(name) => (QuantifiedKind::TypeVar, name),
+                None => (QuantifiedKind::IntVar, token),
             };
             if kind == ShapeDeclarationKind::ShapeVars && name.contains(char::is_whitespace) {
                 self.error(
@@ -938,8 +927,8 @@ impl BindingsBuilder<'_> {
                 ),
                 name,
                 quantified_kind,
-                (!required).then_some(gradual),
-                restriction,
+                None,
+                Restriction::Unrestricted,
                 variance,
             ));
         }

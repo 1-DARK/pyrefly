@@ -2414,6 +2414,21 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     );
                 }
             }
+            if tparam.has_default()
+                && tparam.is_type_var()
+                && let Some(tvt) = &typevartuple
+            {
+                self.error(
+                    errors,
+                    range,
+                    ErrorKind::InvalidTypeVar,
+                    format!(
+                        "TypeVar `{}` with a default cannot follow TypeVarTuple `{}`",
+                        tparam.name(),
+                        tvt
+                    ),
+                );
+            }
             if let Some(default) = tparam.default_mut() {
                 let mut out_of_scope_names = Vec::new();
                 // Legacy references are resolved by name; quantified references below use identity.
@@ -2457,20 +2472,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             tparam.name(),
                             pluralize(out_of_scope_names.len(), "type parameter"),
                             out_of_scope_names.map(|n| format!("`{n}`")).join(", "),
-                        ),
-                    );
-                }
-                if tparam.is_type_var()
-                    && let Some(tvt) = &typevartuple
-                {
-                    self.error(
-                        errors,
-                        range,
-                        ErrorKind::InvalidTypeVar,
-                        format!(
-                            "TypeVar `{}` with a default cannot follow TypeVarTuple `{}`",
-                            tparam.name(),
-                            tvt
                         ),
                     );
                 }

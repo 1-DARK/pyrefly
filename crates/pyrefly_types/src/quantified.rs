@@ -10,6 +10,7 @@ use std::fmt;
 use std::fmt::Display;
 use std::hash::Hash;
 use std::hash::Hasher;
+use std::sync::LazyLock;
 
 use dupe::Dupe;
 use parse_display::Display;
@@ -35,6 +36,7 @@ use crate::equality::TypeEq;
 use crate::function::FuncDefId;
 use crate::function::FuncDefIndex;
 use crate::heap::TypeHeap;
+use crate::shaped_array::IntTuple;
 use crate::stdlib::Stdlib;
 use crate::type_alias::TypeAliasIndex;
 use crate::type_alias::cmp_type_aliases;
@@ -103,6 +105,15 @@ impl QuantifiedOrigin {
         Self::Synthetic
     }
 }
+
+static UNRESTRICTED: Restriction = Restriction::Unrestricted;
+static SHAPE_BOUND: LazyLock<Restriction> =
+    LazyLock::new(|| Restriction::Bound(Type::IntTuple(Box::new(IntTuple::shapeless()))));
+static MAPPER_BOUND: LazyLock<Restriction> =
+    LazyLock::new(|| Restriction::Bound(IntTuple::shapeless().to_shape_arg_type()));
+static GRADUAL_SHAPE: LazyLock<Type> =
+    LazyLock::new(|| Type::IntTuple(Box::new(IntTuple::shapeless())));
+static GRADUAL_SIZE: LazyLock<Type> = LazyLock::new(gradual_size);
 
 /// The definition that a quantified belongs to, named within its module rather than by a source
 /// position, so that an edit that only moves code keeps every identity: by the id of the class,
@@ -509,12 +520,57 @@ impl Quantified {
 
     /// The bound or constraints of this type parameter.
     pub fn restriction<'a, E: TypeEnv + ?Sized>(&'a self, env: &'a E) -> &'a Restriction {
-        env.type_var_restriction(self)
+        match &self.identity.origin {
+            QuantifiedOrigin::ShapeDeclaration { .. } if self.kind == QuantifiedKind::TypeVar => {
+                &SHAPE_BOUND
+            }
+            QuantifiedOrigin::MapIntTuplesParameter => &MAPPER_BOUND,
+            QuantifiedOrigin::ShapeDeclaration { .. } => &UNRESTRICTED,
+            QuantifiedOrigin::Pep695(_)
+            | QuantifiedOrigin::ScopedLegacy(_)
+            | QuantifiedOrigin::InferredLegacy(_)
+            | QuantifiedOrigin::Synthetic
+            | QuantifiedOrigin::SelfOf
+            | QuantifiedOrigin::UnboundMethodSelf
+            | QuantifiedOrigin::MethodReceiver
+            | QuantifiedOrigin::NormalizedMapIntTuplesParameter => env.type_var_restriction(self),
+        }
+    }
+
+    /// Whether this type parameter declares a default, which needs no lookup.
+    pub fn has_default(&self) -> bool {
+        match &self.identity.origin {
+            QuantifiedOrigin::Pep695(decl)
+            | QuantifiedOrigin::ScopedLegacy(decl)
+            | QuantifiedOrigin::InferredLegacy(decl) => decl.has_default,
+            QuantifiedOrigin::ShapeDeclaration { required } => !required,
+            QuantifiedOrigin::SelfOf
+            | QuantifiedOrigin::UnboundMethodSelf
+            | QuantifiedOrigin::MethodReceiver
+            | QuantifiedOrigin::Synthetic
+            | QuantifiedOrigin::MapIntTuplesParameter
+            | QuantifiedOrigin::NormalizedMapIntTuplesParameter => false,
+        }
     }
 
     /// The default of this type parameter, if it declares one.
     pub fn default<'a, E: TypeEnv + ?Sized>(&'a self, env: &'a E) -> Option<&'a Type> {
-        env.type_var_default(self)
+        match &self.identity.origin {
+            QuantifiedOrigin::ShapeDeclaration { required: false } => match self.kind {
+                QuantifiedKind::TypeVar => Some(&GRADUAL_SHAPE),
+                _ => Some(&GRADUAL_SIZE),
+            },
+            QuantifiedOrigin::ShapeDeclaration { required: true }
+            | QuantifiedOrigin::SelfOf
+            | QuantifiedOrigin::UnboundMethodSelf
+            | QuantifiedOrigin::MethodReceiver
+            | QuantifiedOrigin::MapIntTuplesParameter => None,
+            QuantifiedOrigin::Pep695(_)
+            | QuantifiedOrigin::ScopedLegacy(_)
+            | QuantifiedOrigin::InferredLegacy(_)
+            | QuantifiedOrigin::Synthetic
+            | QuantifiedOrigin::NormalizedMapIntTuplesParameter => env.type_var_default(self),
+        }
     }
 
     pub fn variance_in<E: TypeEnv + ?Sized>(&self, _env: &E) -> PreInferenceVariance {

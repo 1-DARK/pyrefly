@@ -286,7 +286,7 @@ pub fn map_int_tuples_mapper_binder(
             QuantifiedOrigin::MapIntTuplesParameter,
         ),
         None,
-        Restriction::Bound(IntTuple::shapeless().to_shape_arg_type()),
+        Restriction::Unrestricted,
         PreInferenceVariance::Invariant,
     )
 }

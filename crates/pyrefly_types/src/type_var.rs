@@ -73,6 +73,15 @@ pub enum Restriction {
 }
 
 impl Restriction {
+    /// The types that this restriction mentions.
+    pub fn as_types(&self) -> &[Type] {
+        match self {
+            Self::Bound(t) => std::slice::from_ref(t),
+            Self::Constraints(ts) => ts,
+            Self::ShapeExtension(_) | Self::Unrestricted => &[],
+        }
+    }
+
     pub fn is_restricted(&self) -> bool {
         matches!(
             self,
