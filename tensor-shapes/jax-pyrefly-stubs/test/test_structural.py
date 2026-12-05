@@ -383,7 +383,7 @@ def test_splitting() -> None:
     except ValueError:
         pass
     try:
-        # E: Argument `Array[[]]` is not assignable to parameter `x`
+        # E: Argument `Array[[], dtype[floating]]` is not assignable to parameter `x`
         jnp.unstack(jnp.ones(()))
     except ValueError:
         pass

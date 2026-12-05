@@ -1420,6 +1420,23 @@ def scan[Carry, N: IntVar, InShape: _Shape, OutShape: _Shape](
     unroll: int | bool = 1,
     _split_transpose: bool = False,
 ) -> tuple[Carry, _Array[[N, *OutShape]]]: ...
+
+# Fallback for array carries when `f` uses a gradual dtype (`Array[Shape]`)
+# while `init` carries a known dtype, preventing overload resolution from
+# falling through to the trailing `tuple[Any, Any]` catch-all.
+@overload
+def scan[CarryShape: _Shape, N: IntVar, InShape: _Shape, OutShape: _Shape](
+    f: Callable[
+        [_Array[CarryShape], _Array[InShape]],
+        tuple[_Array[CarryShape], _Array[OutShape]],
+    ],
+    init: _Array[CarryShape],
+    xs: _ShapedArrayLike[[N, *InShape]],
+    length: int | None = None,
+    reverse: bool = False,
+    unroll: int | bool = 1,
+    _split_transpose: bool = False,
+) -> tuple[_Array[CarryShape], _Array[[N, *OutShape]]]: ...
 @overload
 def scan[Carry, InShapes: IntTuples, OutShape: _Shape](
     f: Callable[
@@ -1433,6 +1450,22 @@ def scan[Carry, InShapes: IntTuples, OutShape: _Shape](
     unroll: int | bool = 1,
     _split_transpose: bool = False,
 ) -> tuple[Carry, _Array[lax_scan_stacked_shape(InShapes, OutShape)]]: ...
+@overload
+def scan[CarryShape: _Shape, InShapes: IntTuples, OutShape: _Shape](
+    f: Callable[
+        [
+            _Array[CarryShape],
+            MapIntTuples[lambda S: _Array[lax_scan_slice_shape(S)], InShapes],
+        ],
+        tuple[_Array[CarryShape], _Array[OutShape]],
+    ],
+    init: _Array[CarryShape],
+    xs: MapIntTuples[lambda S: _Array[S], InShapes],
+    length: int | None = None,
+    reverse: bool = False,
+    unroll: int | bool = 1,
+    _split_transpose: bool = False,
+) -> tuple[_Array[CarryShape], _Array[lax_scan_stacked_shape(InShapes, OutShape)]]: ...
 @overload
 def scan[Carry, X, Y](
     f: Callable[[Carry, X], tuple[Carry, Y]],

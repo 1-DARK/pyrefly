@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import assert_type, TYPE_CHECKING
 
 import jax.numpy as jnp
+import numpy as np
 from jax import Array
 from shape_extensions import assert_shape, Int, IntTuple, IntVar
 
@@ -51,15 +52,15 @@ def test_basic_indexing() -> None:
 
 def test_bounded_slice_end() -> None:
     x = jnp.ones((5, 4))
-    assert_type(x[:-1], Array[[4, 4]])
+    assert_type(x[:-1], Array[[4, 4], np.dtype[np.floating]])
     assert_shape(x[:-1].shape, (4, 4))
 
 
 def test_bounded_slice_start_and_range() -> None:
     x = jnp.ones((5, 4))
-    assert_type(x[1:], Array[[4, 4]])
+    assert_type(x[1:], Array[[4, 4], np.dtype[np.floating]])
     assert_shape(x[1:].shape, (4, 4))
-    assert_type(x[1:3], Array[[2, 4]])
+    assert_type(x[1:3], Array[[2, 4], np.dtype[np.floating]])
     assert_shape(x[1:3].shape, (2, 4))
 
 
@@ -94,7 +95,7 @@ def test_list_indexing_is_statically_accepted_for_compatibility() -> None:
 
     if TYPE_CHECKING:
         # TODO(stroxler): Preserve the length of list-literal indices in annotations.
-        assert_type(x[[0, 1]], Array[IntTuple[int, 3, 4]])
+        assert_type(x[[0, 1]], Array[IntTuple[int, 3, 4], np.dtype[np.floating]])
     else:
         try:
             x[[0, 1]]
@@ -109,13 +110,13 @@ def test_gradual_and_fallback_indexing() -> None:
 
     array_index = jnp.arange(2)
     if TYPE_CHECKING:
-        assert_type(x[array_index], Array[IntTuple])
-        assert_type(x[:, array_index], Array[IntTuple])
-        assert_type(x[True], Array[IntTuple])
-        assert_type(x[:, array_index, (0, 1)], Array[IntTuple])
-        assert_type(x[IndexScalar()], Array[IntTuple])
-        assert_type(x[ArrayLikeIndex()], Array[IntTuple])
-        assert_type(x[[[0, 1], [1, 0]]], Array[IntTuple])
+        assert_type(x[array_index], Array[IntTuple, np.dtype[np.floating]])
+        assert_type(x[:, array_index], Array[IntTuple, np.dtype[np.floating]])
+        assert_type(x[True], Array[IntTuple, np.dtype[np.floating]])
+        assert_type(x[:, array_index, (0, 1)], Array[IntTuple, np.dtype[np.floating]])
+        assert_type(x[IndexScalar()], Array[IntTuple, np.dtype[np.floating]])
+        assert_type(x[ArrayLikeIndex()], Array[IntTuple, np.dtype[np.floating]])
+        assert_type(x[[[0, 1], [1, 0]]], Array[IntTuple, np.dtype[np.floating]])
     else:
         assert_shape(x[array_index].shape, (2, 3, 4))
         assert_shape(x[:, array_index].shape, (2, 2, 4))
@@ -437,47 +438,47 @@ def test_index_concatenation_and_slice_objects() -> None:
 def test_array_at_updates() -> None:
     x = jnp.ones((2, 3, 4))
 
-    assert_type(x.at[0].set(0.0), Array[[2, 3, 4]])
+    assert_type(x.at[0].set(0.0), Array[[2, 3, 4], np.dtype[np.floating]])
     assert_shape(x.at[0].set(0.0).shape, (2, 3, 4))
 
-    assert_type(x.at[0].add(1.0), Array[[2, 3, 4]])
+    assert_type(x.at[0].add(1.0), Array[[2, 3, 4], np.dtype[np.floating]])
     assert_shape(x.at[0].add(1.0).shape, (2, 3, 4))
 
-    assert_type(x.at[:, 1:].subtract(1.0), Array[[2, 3, 4]])
+    assert_type(x.at[:, 1:].subtract(1.0), Array[[2, 3, 4], np.dtype[np.floating]])
     assert_shape(x.at[:, 1:].subtract(1.0).shape, (2, 3, 4))
 
-    assert_type(x.at[..., 0].multiply(2.0), Array[[2, 3, 4]])
+    assert_type(x.at[..., 0].multiply(2.0), Array[[2, 3, 4], np.dtype[np.floating]])
     assert_shape(x.at[..., 0].multiply(2.0).shape, (2, 3, 4))
 
-    assert_type(x.at[0].divide(2.0), Array[[2, 3, 4]])
+    assert_type(x.at[0].divide(2.0), Array[[2, 3, 4], np.dtype[np.inexact]])
     assert_shape(x.at[0].divide(2.0).shape, (2, 3, 4))
 
-    assert_type(x.at[0].power(2.0), Array[[2, 3, 4]])
+    assert_type(x.at[0].power(2.0), Array[[2, 3, 4], np.dtype[np.floating]])
     assert_shape(x.at[0].power(2.0).shape, (2, 3, 4))
 
-    assert_type(x.at[0].min(0.0), Array[[2, 3, 4]])
+    assert_type(x.at[0].min(0.0), Array[[2, 3, 4], np.dtype[np.floating]])
     assert_shape(x.at[0].min(0.0).shape, (2, 3, 4))
 
-    assert_type(x.at[0].max(1.0), Array[[2, 3, 4]])
+    assert_type(x.at[0].max(1.0), Array[[2, 3, 4], np.dtype[np.floating]])
     assert_shape(x.at[0].max(1.0).shape, (2, 3, 4))
 
-    assert_type(x.at[0].apply(lambda y: y * 2), Array[[2, 3, 4]])
+    assert_type(x.at[0].apply(lambda y: y * 2), Array[[2, 3, 4], np.dtype[np.floating]])
     assert_shape(x.at[0].apply(lambda y: y * 2).shape, (2, 3, 4))
 
 
 def test_array_at_get() -> None:
     x = jnp.ones((2, 3, 4))
 
-    assert_type(x.at[0].get(), Array[[3, 4]])
+    assert_type(x.at[0].get(), Array[[3, 4], np.dtype[np.floating]])
     assert_shape(x.at[0].get().shape, (3, 4))
 
-    assert_type(x.at[:, 1:].get(), Array[[2, 2, 4]])
+    assert_type(x.at[:, 1:].get(), Array[[2, 2, 4], np.dtype[np.floating]])
     assert_shape(x.at[:, 1:].get().shape, (2, 2, 4))
 
-    assert_type(x.at[..., 0].get(), Array[[2, 3]])
+    assert_type(x.at[..., 0].get(), Array[[2, 3], np.dtype[np.floating]])
     assert_shape(x.at[..., 0].get().shape, (2, 3))
 
-    assert_type(x.at[None, ...].get(), Array[[1, 2, 3, 4]])
+    assert_type(x.at[None, ...].get(), Array[[1, 2, 3, 4], np.dtype[np.floating]])
     assert_shape(x.at[None, ...].get().shape, (1, 2, 3, 4))
 
 
@@ -496,8 +497,8 @@ def test_array_at_gradual_indexing() -> None:
     array_index = jnp.arange(2)
 
     if TYPE_CHECKING:
-        assert_type(x.at[array_index].set(0), Array[[2, 3, 4]])
-        assert_type(x.at[array_index].get(), Array[IntTuple])
+        assert_type(x.at[array_index].set(0), Array[[2, 3, 4], np.dtype[np.floating]])
+        assert_type(x.at[array_index].get(), Array[IntTuple, np.dtype[np.floating]])
     else:
         assert_shape(x.at[array_index].set(0).shape, (2, 3, 4))
         assert_shape(x.at[array_index].get().shape, (2, 3, 4))

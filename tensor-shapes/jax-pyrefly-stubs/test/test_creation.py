@@ -19,7 +19,9 @@ def check_array_and_asarray_list_literal_types() -> None:
     assert_type(jnp.array([1, 2, 3]), jax.Array[[3]])
     assert_type(jnp.asarray([[1, 2], [3, 4]]), jax.Array[[2, 2]])
     assert_type(jnp.asarray([[], []]), jax.Array[[2, 0]])
-    assert_type(jnp.array([1, 2], dtype=jnp.float32), jax.Array[[2]])
+    assert_type(
+        jnp.array([1, 2], dtype=jnp.float32), jax.Array[[2], np.dtype[np.float32]]
+    )
 
 
 def check_context_does_not_override_scalar_shape(_x: jax.Array[[2, 2]]) -> None:

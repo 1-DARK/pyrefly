@@ -63,17 +63,17 @@ def test_dtype_like() -> None:
 
 
 def test_scalar_type_protocol() -> None:
-    assert_type(jnp.float32.dtype, np.dtype[Any])
-    assert_type(jnp.float32.__numpy_dtype__, np.dtype[Any])
+    assert_type(jnp.float32.dtype, np.dtype[np.float32])
+    assert_type(jnp.float32.__numpy_dtype__, np.dtype[np.float32])
     assert jnp.float32.dtype == np.dtype("float32")
     assert jnp.float32.__numpy_dtype__ == np.dtype("float32")
 
     x = jnp.float32(1.5)
-    assert_type(x, jax.Array)
+    assert_type(x, jax.Array[IntTuple, np.dtype[np.float32]])
     assert_shape(x.shape, IntTuple, runtime=())
 
     y = jnp.int32([1, 2, 3])
-    assert_type(y, jax.Array)
+    assert_type(y, jax.Array[IntTuple, np.dtype[np.int32]])
     assert_shape(y.shape, IntTuple, runtime=(3,))
 
     assert_type(hash(jnp.float32), int)

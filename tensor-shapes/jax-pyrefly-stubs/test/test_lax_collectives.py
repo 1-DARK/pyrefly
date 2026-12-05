@@ -9,6 +9,7 @@ from typing import Any, assert_type, Hashable, NamedTuple
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 from jax import Array, lax
 from shape_extensions import assert_raises, assert_shape, IntTuple
 
@@ -102,11 +103,11 @@ def test_empty_axis_collectives_return_input() -> None:
     matrix = jnp.ones((4, 3))
     scalar = jnp.asarray(2.0)
     gathered = lax.all_gather(matrix, (), axis=99, tiled=True)
-    assert_type(gathered, Array[[4, 3]])
+    assert_type(gathered, Array[[4, 3], np.dtype[np.floating]])
     assert_shape(gathered.shape, (4, 3))
     assert gathered is matrix
     scattered = lax.psum_scatter(matrix, (), scatter_dimension=99)
-    assert_type(scattered, Array[[4, 3]])
+    assert_type(scattered, Array[[4, 3], np.dtype[np.floating]])
     assert_shape(scattered.shape, (4, 3))
     assert scattered is matrix
     gathered_scalar = lax.all_gather(scalar, ())

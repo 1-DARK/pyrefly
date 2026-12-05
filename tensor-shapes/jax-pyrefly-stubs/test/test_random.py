@@ -22,7 +22,7 @@ def test_key_operations() -> None:
     assert_shape(legacy_key.shape, IntTuple, runtime=(2,))
 
     try:
-        # E: Argument `Array[[2]]` is not assignable to parameter `seed`
+        # E: Argument `Array[[2], dtype[int32]]` is not assignable to parameter `seed`
         random.key(jnp.ones((2,), dtype=jnp.int32))
     except TypeError:
         pass

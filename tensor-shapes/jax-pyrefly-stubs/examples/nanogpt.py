@@ -30,6 +30,7 @@ from typing import Any, assert_type, Literal, overload, TYPE_CHECKING
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 from jax import Array
 from shape_extensions import assert_shape, Int, IntTuple, IntVar
 
@@ -369,7 +370,7 @@ class GPT[
             f"Cannot forward sequence of length {t}, block size is only {self.config.block_size}"
         )
         pos = jnp.arange(t, dtype=jnp.int32)
-        assert_type(pos, Array[[T]])
+        assert_type(pos, Array[[T], np.dtype[np.int32]])
 
         tok_emb = self.wte(idx)
         assert_type(tok_emb, Array[[B, T, NEmbedding]])

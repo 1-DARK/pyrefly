@@ -16,7 +16,12 @@ from typing import (
 )
 
 import numpy as np
-from jax._array import Array as _Array, Array as ndarray, ArrayLike as _ArrayLike
+from jax._array import (
+    _TypedDType,
+    Array as _Array,
+    Array as ndarray,
+    ArrayLike as _ArrayLike,
+)
 from jax._shapes import (
     append_shape,
     arange_size,
@@ -148,6 +153,7 @@ from shape_extensions import (
 from . import fft as fft, linalg as linalg
 
 type _Shape = IntTuple
+type _DType = np.dtype[Any]
 type _Axis = int | tuple[int, ...] | None
 type _SingleAxis = int | None
 # The trailing `None` is not a legal argument to `broadcast_to`. It is present because
@@ -156,7 +162,32 @@ type _SingleAxis = int | None
 type _NewShape = int | tuple[int, ...] | None
 type _Scalar = bool | int | float | complex | np.number
 type _ShapedArrayLike[Shape: _Shape] = _Array[Shape] | np.ndarray[Shape]
+type _TypedArrayLike[Shape: _Shape, DType: _DType] = (
+    _Array[Shape, DType] | np.ndarray[Shape, DType]
+)
 
+@overload
+def array[Shape: _Shape, DType: _DType](
+    object: _TypedArrayLike[Shape, DType],
+    dtype: None = None,
+    copy: bool | None = ...,
+    order: str | None = ...,
+    ndmin: Literal[0] = 0,
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[Shape, DType]: ...
+@overload
+def array[ScalarT: np.generic, Shape: _Shape = []](
+    object: _Scalar | _ShapedArrayLike[Shape] | RegularNestedList[Shape, _Scalar],
+    dtype: _TypedDType[ScalarT],
+    copy: bool | None = ...,
+    order: str | None = ...,
+    ndmin: Literal[0] = 0,
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[Shape, np.dtype[ScalarT]]: ...
 @overload
 def array[Shape: _Shape = []](
     object: _Scalar | _ShapedArrayLike[Shape] | RegularNestedList[Shape, _Scalar],
@@ -169,6 +200,17 @@ def array[Shape: _Shape = []](
     out_sharding: _NamedSharding | _PartitionSpec | None = ...,
 ) -> _Array[Shape]: ...
 @overload
+def array[ScalarT: np.generic](
+    object: Any,
+    dtype: _TypedDType[ScalarT],
+    copy: bool | None = ...,
+    order: str | None = ...,
+    ndmin: int = 0,
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[IntTuple, np.dtype[ScalarT]]: ...
+@overload
 def array(
     object: Any,
     dtype: DTypeLike | None = ...,
@@ -180,6 +222,26 @@ def array(
     out_sharding: _NamedSharding | _PartitionSpec | None = ...,
 ) -> _Array[IntTuple]: ...
 @overload
+def asarray[Shape: _Shape, DType: _DType](
+    a: _TypedArrayLike[Shape, DType],
+    dtype: None = None,
+    order: str | None = ...,
+    *,
+    copy: bool | None = ...,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[Shape, DType]: ...
+@overload
+def asarray[ScalarT: np.generic, Shape: _Shape = []](
+    a: _Scalar | _ShapedArrayLike[Shape] | RegularNestedList[Shape, _Scalar],
+    dtype: _TypedDType[ScalarT],
+    order: str | None = ...,
+    *,
+    copy: bool | None = ...,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[Shape, np.dtype[ScalarT]]: ...
+@overload
 def asarray[Shape: _Shape = []](
     a: _Scalar | _ShapedArrayLike[Shape] | RegularNestedList[Shape, _Scalar],
     dtype: DTypeLike | None = ...,
@@ -190,6 +252,16 @@ def asarray[Shape: _Shape = []](
     out_sharding: _NamedSharding | _PartitionSpec | None = ...,
 ) -> _Array[Shape]: ...
 @overload
+def asarray[ScalarT: np.generic](
+    a: Any,
+    dtype: _TypedDType[ScalarT],
+    order: str | None = ...,
+    *,
+    copy: bool | None = ...,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[IntTuple, np.dtype[ScalarT]]: ...
+@overload
 def asarray(
     a: Any,
     dtype: DTypeLike | None = ...,
@@ -199,6 +271,11 @@ def asarray(
     device: _Device | _Sharding | None = ...,
     out_sharding: _NamedSharding | _PartitionSpec | None = ...,
 ) -> _Array[IntTuple]: ...
+@overload
+def copy[Shape: _Shape, DType: _DType](
+    a: _TypedArrayLike[Shape, DType], order: str | None = None
+) -> _Array[Shape, DType]: ...
+@overload
 def copy[Shape: _Shape = []](
     a: _ArrayLike[Shape], order: str | None = None
 ) -> _Array[Shape]: ...
@@ -209,10 +286,62 @@ def copy[Shape: _Shape = []](
 # single `Shape: tuple[int, ...]` overload once whole-shape parameters flow
 # through downstream array operations without degrading to unknown. The NumPy
 # stubs carry the same limitation.
+# TODO: Explicitly requested 64-bit dtypes (`float64`, `int64`, `uint64`,
+# `complex128`) are truncated to 32-bit with a `UserWarning` at runtime unless
+# `jax_enable_x64` is enabled. Model `jax_enable_x64`-dependent dtype truncation
+# and environment-default dtypes once the type system can represent them.
+@overload
+def zeros[N: IntVar, ScalarT: np.generic](
+    shape: Int[N],
+    dtype: _TypedDType[ScalarT],
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[[N], np.dtype[ScalarT]]: ...
+@overload
+def zeros[Shape: _Shape, ScalarT: np.generic](
+    shape: Shape,
+    dtype: _TypedDType[ScalarT],
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[Shape, np.dtype[ScalarT]]: ...
+@overload
+def zeros[ScalarT: np.generic](
+    shape: Sequence[int] | int,
+    dtype: _TypedDType[ScalarT],
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[IntTuple, np.dtype[ScalarT]]: ...
 @overload
 def zeros[N: IntVar](
     shape: Int[N],
-    dtype: DTypeLike | None = ...,
+    dtype: None = ...,
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[[N], np.dtype[np.floating]]: ...
+@overload
+def zeros[Shape: _Shape](
+    shape: Shape,
+    dtype: None = ...,
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[Shape, np.dtype[np.floating]]: ...
+@overload
+def zeros(
+    shape: Sequence[int] | int,
+    dtype: None = ...,
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[IntTuple, np.dtype[np.floating]]: ...
+@overload
+def zeros[N: IntVar](
+    shape: Int[N],
+    dtype: DTypeLike,
     *,
     device: _Device | _Sharding | None = ...,
     out_sharding: _NamedSharding | _PartitionSpec | None = ...,
@@ -220,7 +349,7 @@ def zeros[N: IntVar](
 @overload
 def zeros[Shape: _Shape](
     shape: Shape,
-    dtype: DTypeLike | None = ...,
+    dtype: DTypeLike,
     *,
     device: _Device | _Sharding | None = ...,
     out_sharding: _NamedSharding | _PartitionSpec | None = ...,
@@ -228,15 +357,63 @@ def zeros[Shape: _Shape](
 @overload
 def zeros(
     shape: Sequence[int] | int,
-    dtype: DTypeLike | None = ...,
+    dtype: DTypeLike,
     *,
     device: _Device | _Sharding | None = ...,
     out_sharding: _NamedSharding | _PartitionSpec | None = ...,
 ) -> _Array[IntTuple]: ...
 @overload
+def ones[N: IntVar, ScalarT: np.generic](
+    shape: Int[N],
+    dtype: _TypedDType[ScalarT],
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[[N], np.dtype[ScalarT]]: ...
+@overload
+def ones[Shape: _Shape, ScalarT: np.generic](
+    shape: Shape,
+    dtype: _TypedDType[ScalarT],
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[Shape, np.dtype[ScalarT]]: ...
+@overload
+def ones[ScalarT: np.generic](
+    shape: Sequence[int] | int,
+    dtype: _TypedDType[ScalarT],
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[IntTuple, np.dtype[ScalarT]]: ...
+@overload
 def ones[N: IntVar](
     shape: Int[N],
-    dtype: DTypeLike | None = ...,
+    dtype: None = ...,
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[[N], np.dtype[np.floating]]: ...
+@overload
+def ones[Shape: _Shape](
+    shape: Shape,
+    dtype: None = ...,
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[Shape, np.dtype[np.floating]]: ...
+@overload
+def ones(
+    shape: Sequence[int] | int,
+    dtype: None = ...,
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[IntTuple, np.dtype[np.floating]]: ...
+@overload
+def ones[N: IntVar](
+    shape: Int[N],
+    dtype: DTypeLike,
     *,
     device: _Device | _Sharding | None = ...,
     out_sharding: _NamedSharding | _PartitionSpec | None = ...,
@@ -244,7 +421,7 @@ def ones[N: IntVar](
 @overload
 def ones[Shape: _Shape](
     shape: Shape,
-    dtype: DTypeLike | None = ...,
+    dtype: DTypeLike,
     *,
     device: _Device | _Sharding | None = ...,
     out_sharding: _NamedSharding | _PartitionSpec | None = ...,
@@ -252,15 +429,63 @@ def ones[Shape: _Shape](
 @overload
 def ones(
     shape: Sequence[int] | int,
-    dtype: DTypeLike | None = ...,
+    dtype: DTypeLike,
     *,
     device: _Device | _Sharding | None = ...,
     out_sharding: _NamedSharding | _PartitionSpec | None = ...,
 ) -> _Array[IntTuple]: ...
 @overload
+def empty[N: IntVar, ScalarT: np.generic](
+    shape: Int[N],
+    dtype: _TypedDType[ScalarT],
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[[N], np.dtype[ScalarT]]: ...
+@overload
+def empty[Shape: _Shape, ScalarT: np.generic](
+    shape: Shape,
+    dtype: _TypedDType[ScalarT],
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[Shape, np.dtype[ScalarT]]: ...
+@overload
+def empty[ScalarT: np.generic](
+    shape: Sequence[int] | int,
+    dtype: _TypedDType[ScalarT],
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[IntTuple, np.dtype[ScalarT]]: ...
+@overload
 def empty[N: IntVar](
     shape: Int[N],
-    dtype: DTypeLike | None = ...,
+    dtype: None = ...,
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[[N], np.dtype[np.floating]]: ...
+@overload
+def empty[Shape: _Shape](
+    shape: Shape,
+    dtype: None = ...,
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[Shape, np.dtype[np.floating]]: ...
+@overload
+def empty(
+    shape: Sequence[int] | int,
+    dtype: None = ...,
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[IntTuple, np.dtype[np.floating]]: ...
+@overload
+def empty[N: IntVar](
+    shape: Int[N],
+    dtype: DTypeLike,
     *,
     device: _Device | _Sharding | None = ...,
     out_sharding: _NamedSharding | _PartitionSpec | None = ...,
@@ -268,7 +493,7 @@ def empty[N: IntVar](
 @overload
 def empty[Shape: _Shape](
     shape: Shape,
-    dtype: DTypeLike | None = ...,
+    dtype: DTypeLike,
     *,
     device: _Device | _Sharding | None = ...,
     out_sharding: _NamedSharding | _PartitionSpec | None = ...,
@@ -276,11 +501,38 @@ def empty[Shape: _Shape](
 @overload
 def empty(
     shape: Sequence[int] | int,
-    dtype: DTypeLike | None = ...,
+    dtype: DTypeLike,
     *,
     device: _Device | _Sharding | None = ...,
     out_sharding: _NamedSharding | _PartitionSpec | None = ...,
 ) -> _Array[IntTuple]: ...
+@overload
+def full[N: IntVar, ScalarT: np.generic](
+    shape: Int[N],
+    fill_value: Any,
+    dtype: _TypedDType[ScalarT],
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[[N], np.dtype[ScalarT]]: ...
+@overload
+def full[Shape: _Shape, ScalarT: np.generic](
+    shape: Shape,
+    fill_value: Any,
+    dtype: _TypedDType[ScalarT],
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[Shape, np.dtype[ScalarT]]: ...
+@overload
+def full[ScalarT: np.generic](
+    shape: Sequence[int] | int,
+    fill_value: Any,
+    dtype: _TypedDType[ScalarT],
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[IntTuple, np.dtype[ScalarT]]: ...
 @overload
 def full[N: IntVar](
     shape: Int[N],
@@ -311,6 +563,22 @@ def full(
 
 # `_like` constructors
 @overload
+def empty_like[Shape: _Shape, DType: _DType](
+    prototype: _TypedArrayLike[Shape, DType],
+    dtype: None = None,
+    shape: None = None,
+    *,
+    device: _Device | _Sharding | None = ...,
+) -> _Array[Shape, DType]: ...
+@overload
+def empty_like[ScalarT: np.generic, Shape: _Shape = []](
+    prototype: _ArrayLike[Shape],
+    dtype: _TypedDType[ScalarT],
+    shape: None = None,
+    *,
+    device: _Device | _Sharding | None = ...,
+) -> _Array[Shape, np.dtype[ScalarT]]: ...
+@overload
 def empty_like[Shape: _Shape = []](
     prototype: _ArrayLike[Shape],
     dtype: DTypeLike | None = ...,
@@ -319,6 +587,14 @@ def empty_like[Shape: _Shape = []](
     device: _Device | _Sharding | None = ...,
 ) -> _Array[Shape]: ...
 @overload
+def empty_like[ScalarT: np.generic](
+    prototype: _ArrayLike[Any] | _DuckTypedArray,
+    dtype: _TypedDType[ScalarT],
+    shape: None = None,
+    *,
+    device: _Device | _Sharding | None = ...,
+) -> _Array[IntTuple, np.dtype[ScalarT]]: ...
+@overload
 def empty_like(
     prototype: _ArrayLike[Any] | _DuckTypedArray,
     dtype: DTypeLike | None = ...,
@@ -326,6 +602,22 @@ def empty_like(
     *,
     device: _Device | _Sharding | None = ...,
 ) -> _Array[IntTuple]: ...
+@overload
+def empty_like[N: IntVar, ScalarT: np.generic](
+    prototype: _ArrayLike[Any] | _DuckTypedArray,
+    dtype: _TypedDType[ScalarT],
+    shape: Int[N],
+    *,
+    device: _Device | _Sharding | None = ...,
+) -> _Array[[N], np.dtype[ScalarT]]: ...
+@overload
+def empty_like[Shape: _Shape, ScalarT: np.generic](
+    prototype: _ArrayLike[Any] | _DuckTypedArray,
+    dtype: _TypedDType[ScalarT],
+    shape: Shape,
+    *,
+    device: _Device | _Sharding | None = ...,
+) -> _Array[Shape, np.dtype[ScalarT]]: ...
 @overload
 def empty_like[N: IntVar](
     prototype: _ArrayLike[Any] | _DuckTypedArray,
@@ -351,6 +643,24 @@ def empty_like(
     device: _Device | _Sharding | None = ...,
 ) -> _Array[IntTuple]: ...
 @overload
+def zeros_like[Shape: _Shape, DType: _DType](
+    a: _TypedArrayLike[Shape, DType],
+    dtype: None = None,
+    shape: None = None,
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[Shape, DType]: ...
+@overload
+def zeros_like[ScalarT: np.generic, Shape: _Shape = []](
+    a: _ArrayLike[Shape],
+    dtype: _TypedDType[ScalarT],
+    shape: None = None,
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[Shape, np.dtype[ScalarT]]: ...
+@overload
 def zeros_like[Shape: _Shape = []](
     a: _ArrayLike[Shape],
     dtype: DTypeLike | None = ...,
@@ -360,6 +670,15 @@ def zeros_like[Shape: _Shape = []](
     out_sharding: _NamedSharding | _PartitionSpec | None = ...,
 ) -> _Array[Shape]: ...
 @overload
+def zeros_like[ScalarT: np.generic](
+    a: _ArrayLike[Any] | _DuckTypedArray,
+    dtype: _TypedDType[ScalarT],
+    shape: None = None,
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[IntTuple, np.dtype[ScalarT]]: ...
+@overload
 def zeros_like(
     a: _ArrayLike[Any] | _DuckTypedArray,
     dtype: DTypeLike | None = ...,
@@ -368,6 +687,24 @@ def zeros_like(
     device: _Device | _Sharding | None = ...,
     out_sharding: _NamedSharding | _PartitionSpec | None = ...,
 ) -> _Array[IntTuple]: ...
+@overload
+def zeros_like[N: IntVar, ScalarT: np.generic](
+    a: _ArrayLike[Any] | _DuckTypedArray,
+    dtype: _TypedDType[ScalarT],
+    shape: Int[N],
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[[N], np.dtype[ScalarT]]: ...
+@overload
+def zeros_like[Shape: _Shape, ScalarT: np.generic](
+    a: _ArrayLike[Any] | _DuckTypedArray,
+    dtype: _TypedDType[ScalarT],
+    shape: Shape,
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[Shape, np.dtype[ScalarT]]: ...
 @overload
 def zeros_like[N: IntVar](
     a: _ArrayLike[Any] | _DuckTypedArray,
@@ -396,6 +733,24 @@ def zeros_like(
     out_sharding: _NamedSharding | _PartitionSpec | None = ...,
 ) -> _Array[IntTuple]: ...
 @overload
+def ones_like[Shape: _Shape, DType: _DType](
+    a: _TypedArrayLike[Shape, DType],
+    dtype: None = None,
+    shape: None = None,
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[Shape, DType]: ...
+@overload
+def ones_like[ScalarT: np.generic, Shape: _Shape = []](
+    a: _ArrayLike[Shape],
+    dtype: _TypedDType[ScalarT],
+    shape: None = None,
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[Shape, np.dtype[ScalarT]]: ...
+@overload
 def ones_like[Shape: _Shape = []](
     a: _ArrayLike[Shape],
     dtype: DTypeLike | None = ...,
@@ -405,6 +760,15 @@ def ones_like[Shape: _Shape = []](
     out_sharding: _NamedSharding | _PartitionSpec | None = ...,
 ) -> _Array[Shape]: ...
 @overload
+def ones_like[ScalarT: np.generic](
+    a: _ArrayLike[Any] | _DuckTypedArray,
+    dtype: _TypedDType[ScalarT],
+    shape: None = None,
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[IntTuple, np.dtype[ScalarT]]: ...
+@overload
 def ones_like(
     a: _ArrayLike[Any] | _DuckTypedArray,
     dtype: DTypeLike | None = ...,
@@ -413,6 +777,24 @@ def ones_like(
     device: _Device | _Sharding | None = ...,
     out_sharding: _NamedSharding | _PartitionSpec | None = ...,
 ) -> _Array[IntTuple]: ...
+@overload
+def ones_like[N: IntVar, ScalarT: np.generic](
+    a: _ArrayLike[Any] | _DuckTypedArray,
+    dtype: _TypedDType[ScalarT],
+    shape: Int[N],
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[[N], np.dtype[ScalarT]]: ...
+@overload
+def ones_like[Shape: _Shape, ScalarT: np.generic](
+    a: _ArrayLike[Any] | _DuckTypedArray,
+    dtype: _TypedDType[ScalarT],
+    shape: Shape,
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[Shape, np.dtype[ScalarT]]: ...
 @overload
 def ones_like[N: IntVar](
     a: _ArrayLike[Any] | _DuckTypedArray,
@@ -441,6 +823,26 @@ def ones_like(
     out_sharding: _NamedSharding | _PartitionSpec | None = ...,
 ) -> _Array[IntTuple]: ...
 @overload
+def full_like[Shape: _Shape, DType: _DType](
+    a: _TypedArrayLike[Shape, DType],
+    fill_value: Any,
+    dtype: None = None,
+    shape: None = None,
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[Shape, DType]: ...
+@overload
+def full_like[ScalarT: np.generic, Shape: _Shape = []](
+    a: _ArrayLike[Shape],
+    fill_value: Any,
+    dtype: _TypedDType[ScalarT],
+    shape: None = None,
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[Shape, np.dtype[ScalarT]]: ...
+@overload
 def full_like[Shape: _Shape = []](
     a: _ArrayLike[Shape],
     fill_value: Any,
@@ -451,6 +853,16 @@ def full_like[Shape: _Shape = []](
     out_sharding: _NamedSharding | _PartitionSpec | None = ...,
 ) -> _Array[Shape]: ...
 @overload
+def full_like[ScalarT: np.generic](
+    a: _ArrayLike[Any] | _DuckTypedArray,
+    fill_value: Any,
+    dtype: _TypedDType[ScalarT],
+    shape: None = None,
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[IntTuple, np.dtype[ScalarT]]: ...
+@overload
 def full_like(
     a: _ArrayLike[Any] | _DuckTypedArray,
     fill_value: Any,
@@ -460,6 +872,26 @@ def full_like(
     device: _Device | _Sharding | None = ...,
     out_sharding: _NamedSharding | _PartitionSpec | None = ...,
 ) -> _Array[IntTuple]: ...
+@overload
+def full_like[N: IntVar, ScalarT: np.generic](
+    a: _ArrayLike[Any] | _DuckTypedArray,
+    fill_value: Any,
+    dtype: _TypedDType[ScalarT],
+    shape: Int[N],
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[[N], np.dtype[ScalarT]]: ...
+@overload
+def full_like[Shape: _Shape, ScalarT: np.generic](
+    a: _ArrayLike[Any] | _DuckTypedArray,
+    fill_value: Any,
+    dtype: _TypedDType[ScalarT],
+    shape: Shape,
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[Shape, np.dtype[ScalarT]]: ...
 @overload
 def full_like[N: IntVar](
     a: _ArrayLike[Any] | _DuckTypedArray,
@@ -493,13 +925,37 @@ def full_like(
 
 # `arange`, `linspace`, `logspace`, `geomspace`
 @overload
+def arange[N: IntVar, ScalarT: np.generic](
+    start: Int[N],
+    *,
+    dtype: _TypedDType[ScalarT],
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[[arange_stop(Int[N])], np.dtype[ScalarT]]: ...
+@overload
 def arange[N: IntVar](
     start: Int[N],
     *,
-    dtype: DTypeLike | None = ...,
+    dtype: None = ...,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[[arange_stop(Int[N])], np.dtype[np.integer]]: ...
+@overload
+def arange[N: IntVar](
+    start: Int[N],
+    *,
+    dtype: DTypeLike,
     device: _Device | _Sharding | None = ...,
     out_sharding: _NamedSharding | _PartitionSpec | None = ...,
 ) -> _Array[[arange_stop(Int[N])]]: ...
+@overload
+def arange[ScalarT: np.generic](
+    start: float,
+    *,
+    dtype: _TypedDType[ScalarT],
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[[int], np.dtype[ScalarT]]: ...
 @overload
 def arange(
     start: float,
@@ -508,6 +964,36 @@ def arange(
     device: _Device | _Sharding | None = ...,
     out_sharding: _NamedSharding | _PartitionSpec | None = ...,
 ) -> _Array[[int]]: ...
+@overload
+def arange[Start: Flag[int], Stop: Flag[int], ScalarT: np.generic](
+    start: Start,
+    stop: Stop,
+    step: Literal[1] = ...,
+    *,
+    dtype: _TypedDType[ScalarT],
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[[arange_size(Start, Stop, 1)], np.dtype[ScalarT]]: ...
+@overload
+def arange[Start: Flag[int], Stop: Flag[int], ScalarT: np.generic](
+    start: Start,
+    stop: Stop,
+    step: Literal[1],
+    dtype: _TypedDType[ScalarT],
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[[arange_size(Start, Stop, 1)], np.dtype[ScalarT]]: ...
+@overload
+def arange[Start: Flag[int], Stop: Flag[int]](
+    start: Start,
+    stop: Stop,
+    step: Literal[1] = ...,
+    dtype: None = ...,
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[[arange_size(Start, Stop, 1)], np.dtype[np.integer]]: ...
 @overload
 def arange[Start: Flag[int], Stop: Flag[int]](
     start: Start,
@@ -519,6 +1005,26 @@ def arange[Start: Flag[int], Stop: Flag[int]](
     out_sharding: _NamedSharding | _PartitionSpec | None = ...,
 ) -> _Array[[arange_size(Start, Stop, 1)]]: ...
 @overload
+def arange[Start: Flag[int], Stop: Flag[int], Step: Flag[int], ScalarT: np.generic](
+    start: Start,
+    stop: Stop,
+    step: Step,
+    dtype: _TypedDType[ScalarT],
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[[arange_size(Start, Stop, Step)], np.dtype[ScalarT]]: ...
+@overload
+def arange[Start: Flag[int], Stop: Flag[int], Step: Flag[int]](
+    start: Start,
+    stop: Stop,
+    step: Step,
+    dtype: None = ...,
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[[arange_size(Start, Stop, Step)], np.dtype[np.integer]]: ...
+@overload
 def arange[Start: Flag[int], Stop: Flag[int], Step: Flag[int]](
     start: Start,
     stop: Stop,
@@ -528,6 +1034,26 @@ def arange[Start: Flag[int], Stop: Flag[int], Step: Flag[int]](
     device: _Device | _Sharding | None = ...,
     out_sharding: _NamedSharding | _PartitionSpec | None = ...,
 ) -> _Array[[arange_size(Start, Stop, Step)]]: ...
+@overload
+def arange[ScalarT: np.generic](
+    start: int | float,
+    stop: int | float,
+    step: int | float = ...,
+    *,
+    dtype: _TypedDType[ScalarT],
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[[int], np.dtype[ScalarT]]: ...
+@overload
+def arange[ScalarT: np.generic](
+    start: int | float,
+    stop: int | float,
+    step: int | float,
+    dtype: _TypedDType[ScalarT],
+    *,
+    device: _Device | _Sharding | None = ...,
+    out_sharding: _NamedSharding | _PartitionSpec | None = ...,
+) -> _Array[[int], np.dtype[ScalarT]]: ...
 @overload
 def arange(
     start: int | float,
@@ -643,6 +1169,33 @@ def geomspace(
 
 # `eye`, `identity`, `diag`, `diagflat`, `tri`, `tril`, `triu`, `vander`
 @overload
+def eye[N: IntVar, ScalarT: np.generic](
+    N: Int[N],
+    M: None = ...,
+    k: int = ...,
+    *,
+    dtype: _TypedDType[ScalarT],
+    device: _Device | _Sharding | None = ...,
+) -> _Array[[N, N], np.dtype[ScalarT]]: ...
+@overload
+def eye[N: IntVar, ScalarT: np.generic](
+    N: Int[N],
+    M: None,
+    k: int,
+    dtype: _TypedDType[ScalarT],
+    *,
+    device: _Device | _Sharding | None = ...,
+) -> _Array[[N, N], np.dtype[ScalarT]]: ...
+@overload
+def eye[N: IntVar](
+    N: Int[N],
+    M: None = ...,
+    k: int = ...,
+    dtype: None = ...,
+    *,
+    device: _Device | _Sharding | None = ...,
+) -> _Array[[N, N], np.dtype[np.floating]]: ...
+@overload
 def eye[N: IntVar](
     N: Int[N],
     M: None = ...,
@@ -652,6 +1205,33 @@ def eye[N: IntVar](
     device: _Device | _Sharding | None = ...,
 ) -> _Array[[N, N]]: ...
 @overload
+def eye[N: IntVar, M: IntVar, ScalarT: np.generic](
+    N: Int[N],
+    M: Int[M],
+    k: int = ...,
+    *,
+    dtype: _TypedDType[ScalarT],
+    device: _Device | _Sharding | None = ...,
+) -> _Array[[N, M], np.dtype[ScalarT]]: ...
+@overload
+def eye[N: IntVar, M: IntVar, ScalarT: np.generic](
+    N: Int[N],
+    M: Int[M],
+    k: int,
+    dtype: _TypedDType[ScalarT],
+    *,
+    device: _Device | _Sharding | None = ...,
+) -> _Array[[N, M], np.dtype[ScalarT]]: ...
+@overload
+def eye[N: IntVar, M: IntVar](
+    N: Int[N],
+    M: Int[M],
+    k: int = ...,
+    dtype: None = ...,
+    *,
+    device: _Device | _Sharding | None = ...,
+) -> _Array[[N, M], np.dtype[np.floating]]: ...
+@overload
 def eye[N: IntVar, M: IntVar](
     N: Int[N],
     M: Int[M],
@@ -660,9 +1240,24 @@ def eye[N: IntVar, M: IntVar](
     *,
     device: _Device | _Sharding | None = ...,
 ) -> _Array[[N, M]]: ...
+@overload
+def identity[N: IntVar, ScalarT: np.generic](
+    n: Int[N],
+    dtype: _TypedDType[ScalarT],
+    *,
+    device: _Device | _Sharding | None = ...,
+) -> _Array[[N, N], np.dtype[ScalarT]]: ...
+@overload
 def identity[N: IntVar](
     n: Int[N],
-    dtype: DTypeLike | None = ...,
+    dtype: None = ...,
+    *,
+    device: _Device | _Sharding | None = ...,
+) -> _Array[[N, N], np.dtype[np.floating]]: ...
+@overload
+def identity[N: IntVar](
+    n: Int[N],
+    dtype: DTypeLike,
     *,
     device: _Device | _Sharding | None = ...,
 ) -> _Array[[N, N]]: ...
@@ -3807,55 +4402,76 @@ def roots(p: _ArrayLike[Any], *, strip_zeros: bool = True) -> _Array[IntTuple]: 
 
 # Scalar constructors
 
-class _ScalarType(Protocol):
+class _int1(np.signedinteger): ...
+class _int2(np.signedinteger): ...
+class _int4(np.signedinteger): ...
+class _uint1(np.unsignedinteger): ...
+class _uint2(np.unsignedinteger): ...
+class _uint4(np.unsignedinteger): ...
+class _bfloat16(np.floating): ...
+class _bcomplex32(np.complexfloating): ...
+class _complex32(np.complexfloating): ...
+class _float4_e2m1fn(np.floating): ...
+class _float6_e2m3fn(np.floating): ...
+class _float6_e3m2fn(np.floating): ...
+class _float8_e3m4(np.floating): ...
+class _float8_e4m3(np.floating): ...
+class _float8_e4m3b11fnuz(np.floating): ...
+class _float8_e4m3fn(np.floating): ...
+class _float8_e4m3fnuz(np.floating): ...
+class _float8_e5m2(np.floating): ...
+class _float8_e5m2fnuz(np.floating): ...
+class _float8_e8m0fnu(np.floating): ...
+
+class _ScalarType[ScalarT: np.generic = Any](Protocol):
     @property
-    def dtype(self) -> np.dtype: ...
+    def dtype(self) -> np.dtype[ScalarT]: ...
     @property
-    def __numpy_dtype__(self) -> np.dtype: ...
-    def __call__(self, x: Any, /) -> _Array: ...
+    def __numpy_dtype__(self) -> np.dtype[ScalarT]: ...
+    def __call__(self, x: Any, /) -> _Array[IntTuple, np.dtype[ScalarT]]: ...
     def __hash__(self, /) -> int: ...
     def __eq__(self, other: Any, /) -> bool: ...
 
-bool: _ScalarType
-bool_: _ScalarType
-int_: _ScalarType
-int8: _ScalarType
-int16: _ScalarType
-int32: _ScalarType
-int64: _ScalarType
-uint: _ScalarType
-uint8: _ScalarType
-uint16: _ScalarType
-uint32: _ScalarType
-uint64: _ScalarType
-int1: _ScalarType
-int2: _ScalarType
-int4: _ScalarType
-uint1: _ScalarType
-uint2: _ScalarType
-uint4: _ScalarType
-float_: _ScalarType
-float16: _ScalarType
-float32: _ScalarType
-float64: _ScalarType
-bfloat16: _ScalarType
-single: _ScalarType
-double: _ScalarType
-csingle: _ScalarType
-cdouble: _ScalarType
-complex_: _ScalarType
-bcomplex32: _ScalarType
-complex32: _ScalarType
-complex64: _ScalarType
-complex128: _ScalarType
-float4_e2m1fn: _ScalarType
-float6_e2m3fn: _ScalarType
-float6_e3m2fn: _ScalarType
-float8_e3m4: _ScalarType
-float8_e4m3: _ScalarType
-float8_e4m3b11fnuz: _ScalarType
-float8_e4m3fn: _ScalarType
-float8_e4m3fnuz: _ScalarType
-float8_e5m2: _ScalarType
-float8_e5m2fnuz: _ScalarType
-float8_e8m0fnu: _ScalarType
+bool: _ScalarType[np.bool_]
+bool_: _ScalarType[np.bool_]
+int_: _ScalarType[np.signedinteger]
+int8: _ScalarType[np.int8]
+int16: _ScalarType[np.int16]
+int32: _ScalarType[np.int32]
+int64: _ScalarType[np.int64]
+uint: _ScalarType[np.unsignedinteger]
+uint8: _ScalarType[np.uint8]
+uint16: _ScalarType[np.uint16]
+uint32: _ScalarType[np.uint32]
+uint64: _ScalarType[np.uint64]
+int1: _ScalarType[_int1]
+int2: _ScalarType[_int2]
+int4: _ScalarType[_int4]
+uint1: _ScalarType[_uint1]
+uint2: _ScalarType[_uint2]
+uint4: _ScalarType[_uint4]
+float_: _ScalarType[np.floating]
+float16: _ScalarType[np.float16]
+float32: _ScalarType[np.float32]
+float64: _ScalarType[np.float64]
+bfloat16: _ScalarType[_bfloat16]
+single: _ScalarType[np.float32]
+double: _ScalarType[np.float64]
+csingle: _ScalarType[np.complex64]
+cdouble: _ScalarType[np.complex128]
+complex_: _ScalarType[np.complexfloating]
+bcomplex32: _ScalarType[_bcomplex32]
+complex32: _ScalarType[_complex32]
+complex64: _ScalarType[np.complex64]
+complex128: _ScalarType[np.complex128]
+float4_e2m1fn: _ScalarType[_float4_e2m1fn]
+float6_e2m3fn: _ScalarType[_float6_e2m3fn]
+float6_e3m2fn: _ScalarType[_float6_e3m2fn]
+float8_e3m4: _ScalarType[_float8_e3m4]
+float8_e4m3: _ScalarType[_float8_e4m3]
+float8_e4m3b11fnuz: _ScalarType[_float8_e4m3b11fnuz]
+float8_e4m3fn: _ScalarType[_float8_e4m3fn]
+float8_e4m3fnuz: _ScalarType[_float8_e4m3fnuz]
+float8_e5m2: _ScalarType[_float8_e5m2]
+float8_e5m2fnuz: _ScalarType[_float8_e5m2fnuz]
+float8_e8m0fnu: _ScalarType[_float8_e8m0fnu]
