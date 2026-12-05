@@ -379,6 +379,7 @@ use crate::lsp::wasm::provide_type::ProvideTypeResponse;
 use crate::lsp::wasm::provide_type::provide_type;
 use crate::module::bundled::BundledStub;
 use crate::state::errors::BaselineApplyResult;
+use crate::state::errors::BaselineGroup;
 use crate::state::ide::prepare_import_insertion_in_range;
 use crate::state::load::Load;
 use crate::state::load::LspFile;
@@ -4246,12 +4247,6 @@ impl Server {
 
         let transaction = self.state.transaction();
         for (baseline_path, (config, handles)) in groups {
-            let relative_to = config
-                .source
-                .root_from_file()
-                .or_else(|| baseline_path.parent())
-                .unwrap_or_else(|| Path::new(""));
-
             // Match the given files against the baseline, returning the rows that survive
             // alongside the files that still hold diagnostics the baseline does not cover.
             let prune = |handles: &[Handle]| {
@@ -4264,12 +4259,14 @@ impl Server {
                 collected.ordinary.extend(unused_ignores.ordinary);
                 collected.ordinary.extend(unused_ignores.hints);
                 collected.ordinary.append(&mut collected.hints);
+                let group: BaselineGroup<Error> = BaselineGroup::for_config(&config)
+                    .expect("only configs with a baseline are grouped");
                 let applied = errors.apply_baseline(
                     &mut collected.ordinary,
                     &mut collected.baseline,
-                    Some(&baseline_path),
-                    relative_to,
-                    config.baseline_matching_mode,
+                    Some(group.path),
+                    group.relative_to,
+                    group.matching_mode,
                     Some(StaleRowScope::CheckedOnly),
                 );
                 let BaselineApplyResult::Applied {
