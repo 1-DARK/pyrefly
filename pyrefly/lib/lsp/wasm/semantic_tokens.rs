@@ -26,6 +26,7 @@ use ruff_text_size::TextRange;
 use starlark_map::Hashed;
 
 use crate::alt::answers_solver::AnswersSolver;
+use crate::binding::binding::Binding;
 use crate::binding::binding::Key;
 use crate::binding::binding::KeyClass;
 use crate::state::ide::find_definition_key_from;
@@ -225,6 +226,18 @@ impl Transaction<'_> {
                         // a constant, like the export of an implicit global, and the runtime
                         // provides it, like a name from `builtins`.
                         (ModuleName::builtins(), SymbolKind::Constant)
+                    } else if let Some(idx) =
+                        solver.bindings().key_to_idx_hashed_opt(Hashed::new(key))
+                        && matches!(
+                            solver.bindings().get(idx),
+                            Binding::LambdaParameter(..)
+                                | Binding::StaticLambdaParameter(_)
+                                | Binding::TypeLevelLambdaParameter(_)
+                        )
+                    {
+                        // A read of a lambda parameter binds to a copy of the parameter's binding,
+                        // which has no definition to follow.
+                        (handle.module(), SymbolKind::Parameter)
                     } else {
                         return None;
                     };

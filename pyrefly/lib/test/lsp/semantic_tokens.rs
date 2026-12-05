@@ -5867,8 +5867,7 @@ token-type: method, token-modifiers: [builtin, defaultLibrary]
     );
 }
 
-// BUG: Lambda parameters should be `parameter` tokens, with `declaration` where the lambda
-// defines them.
+// Lambda parameters are `parameter` tokens, with `declaration` where the lambda defines them.
 #[test]
 fn lambda_parameter_test() {
     let code = r#"
@@ -5880,6 +5879,24 @@ f = lambda x, *args, k=1, **kwargs: x + k
 # main.py
 line: 1, column: 0, length: 1, text: f
 token-type: function, token-modifiers: [declaration]
+
+line: 1, column: 11, length: 1, text: x
+token-type: parameter, token-modifiers: [declaration]
+
+line: 1, column: 15, length: 4, text: args
+token-type: parameter, token-modifiers: [declaration]
+
+line: 1, column: 21, length: 1, text: k
+token-type: parameter, token-modifiers: [declaration]
+
+line: 1, column: 28, length: 6, text: kwargs
+token-type: parameter, token-modifiers: [declaration]
+
+line: 1, column: 36, length: 1, text: x
+token-type: parameter
+
+line: 1, column: 40, length: 1, text: k
+token-type: parameter
 "#,
     );
 }

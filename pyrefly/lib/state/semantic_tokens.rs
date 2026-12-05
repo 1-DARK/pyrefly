@@ -954,6 +954,22 @@ impl<'a> SemanticTokenBuilder<'a> {
                 attr.value
                     .visit(&mut |x| self.process_expr(x, get_attribute_kind, get_name_kind));
             }
+            Expr::Lambda(lambda) => {
+                for param in lambda
+                    .parameters
+                    .iter()
+                    .flat_map(|parameters| parameters.iter())
+                {
+                    let mut modifiers = vec![SemanticTokenModifiers::Declaration];
+                    maybe_add_self_parameter_modifier(param.name().as_str(), &mut modifiers);
+                    self.push_if_in_range(
+                        param.name().range,
+                        SemanticTokenTypes::Parameter,
+                        modifiers,
+                    );
+                }
+                x.recurse(&mut |x| self.process_expr(x, get_attribute_kind, get_name_kind));
+            }
             // Comprehensions need special handling because the Visit trait doesn't visit targets
             Expr::ListComp(list_comp) => {
                 for comp in &list_comp.generators {
