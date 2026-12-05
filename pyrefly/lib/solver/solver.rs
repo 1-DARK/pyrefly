@@ -67,6 +67,7 @@ use crate::solver::shape::has_int_tuple_bound;
 use crate::solver::shape::normalize_shape_int_bound_solution;
 use crate::solver::shape::normalize_shape_tuple_bound_candidate;
 use crate::solver::shape::quantified_gradual_type;
+use crate::solver::shape::quantified_gradual_type_without_default;
 use crate::solver::shape::simplify_shape_type;
 use crate::solver::shape::type_as_intvar_solution;
 use crate::solver::type_order::TypeOrder;
@@ -295,6 +296,9 @@ enum Variable {
         bounds: Bounds,
         /// A restriction that replaces the declared one while a hint is decomposed.
         bound_override: Option<Box<Restriction>>,
+        /// Whether an unsolved variable becomes the gradual form of its parameter rather than
+        /// its default, as when narrowing to a class object.
+        ignore_default: bool,
     },
     /// A variable caused by general recursion, e.g. `x = f(); def f(): return x`.
     Recursive,
@@ -585,6 +589,16 @@ fn effective_restriction<'a>(
         .unwrap_or_else(|| quantified.restriction(env))
 }
 
+/// The type that an unsolved quantified variable becomes: the gradual form of its parameter,
+/// ignoring the parameter's default if the variable was created to ignore it.
+fn unsolved_quantified_type(q: &Quantified, ignore_default: bool, env: &dyn TypeEnv) -> Type {
+    if ignore_default {
+        quantified_gradual_type_without_default(q, env)
+    } else {
+        quantified_gradual_type(q, env)
+    }
+}
+
 #[derive(Debug)]
 pub struct Solver {
     /// On cache lines of its own, like every lock that solves write: solves on many threads
@@ -732,13 +746,17 @@ impl Solver {
                 // which do not represent placeholder types.
                 None
             }
-            Variable::Quantified { quantified: q, .. } => {
+            Variable::Quantified {
+                quantified: q,
+                ignore_default,
+                ..
+            } => {
                 // A Variable::Quantified should always be finished (see `finish_quantified`) by
                 // the code that creates it, because we need to know when we're done collecting
                 // constraints. If we see a Quantified while pinning other placeholder types, that
                 // means we forgot to finish it.
                 let result = Some(PinError::UnfinishedQuantified(q.clone()));
-                *variable = Variable::answer(quantified_gradual_type(q, env));
+                *variable = Variable::answer(unsolved_quantified_type(q, *ignore_default, env));
                 result
             }
             Variable::PartialQuantified(q) => {
@@ -848,6 +866,7 @@ impl Solver {
                 quantified,
                 bounds,
                 bound_override,
+                ..
             } if bounds.is_empty() => {
                 match effective_restriction(quantified, bound_override, env) {
                     Restriction::Bound(bound) => Some(bound.clone()),
@@ -975,6 +994,7 @@ impl Solver {
                         quantified,
                         bounds,
                         bound_override,
+                        ignore_default: _,
                     } => {
                         pending.extend(
                             Type::Quantified(Box::new(quantified.clone())).collect_all_vars(),
@@ -1258,12 +1278,7 @@ impl Solver {
                             env,
                         );
                     }
-                    Variable::Quantified {
-                        quantified: _,
-                        bounds,
-                        ..
-                    }
-                    | Variable::Unwrap(bounds)
+                    Variable::Quantified { bounds, .. } | Variable::Unwrap(bounds)
                         if policy == VarExpansionPolicy::ExpandWithBounds
                             && let Some(bound) = self.solve_bounds(bounds.clone(), env) =>
                     {
@@ -1286,10 +1301,13 @@ impl Solver {
                             Variable::Quantified {
                                 quantified: q,
                                 bounds,
+                                ignore_default,
                                 ..
                             } => self
                                 .solve_bounds(mem::take(bounds), env)
-                                .unwrap_or_else(|| quantified_gradual_type(q, env)),
+                                .unwrap_or_else(|| {
+                                    unsolved_quantified_type(q, *ignore_default, env)
+                                }),
                             Variable::PartialQuantified(q) => quantified_gradual_type(q, env),
                             Variable::Unwrap(bounds) => self
                                 .solve_bounds(mem::take(bounds), env)
@@ -1361,10 +1379,11 @@ impl Solver {
                     Variable::Quantified {
                         quantified: q,
                         bounds,
+                        ignore_default,
                         ..
                     } => self
                         .solve_bounds(mem::take(bounds), env)
-                        .unwrap_or_else(|| quantified_gradual_type(q, env)),
+                        .unwrap_or_else(|| unsolved_quantified_type(q, *ignore_default, env)),
                     Variable::PartialQuantified(q) => quantified_gradual_type(q, env),
                     Variable::Unwrap(bounds) => self
                         .solve_bounds(mem::take(bounds), env)
@@ -1567,6 +1586,15 @@ impl Solver {
         qs: &[&Quantified],
         uniques: &UniqueFactory,
     ) -> QuantifiedHandle {
+        self.fresh_quantified_vars_with(qs, uniques, false)
+    }
+
+    fn fresh_quantified_vars_with(
+        &self,
+        qs: &[&Quantified],
+        uniques: &UniqueFactory,
+        ignore_default: bool,
+    ) -> QuantifiedHandle {
         let vs = qs.map(|_| Var::new(uniques));
         let mut lock = self.variables.lock();
         for (v, q) in vs.iter().zip(qs.iter()) {
@@ -1576,6 +1604,7 @@ impl Solver {
                     quantified: (*q).clone(),
                     bounds: Bounds::new(),
                     bound_override: None,
+                    ignore_default,
                 },
             );
         }
@@ -1595,6 +1624,24 @@ impl Solver {
 
         let qs = params.iter().collect::<Vec<_>>();
         let vs = self.fresh_quantified_vars(&qs, uniques);
+        let ts = vs.0.map(|v| v.to_type(&self.heap));
+        let t = t.subst(&qs.into_iter().zip(&ts).collect());
+        (vs, t)
+    }
+
+    /// Like `fresh_quantified`, but a variable left unsolved becomes the gradual form of its
+    /// parameter rather than its default.
+    pub fn fresh_quantified_ignoring_defaults(
+        &self,
+        params: &TParams,
+        t: Type,
+        uniques: &UniqueFactory,
+    ) -> (QuantifiedHandle, Type) {
+        if params.is_empty() {
+            return (QuantifiedHandle::empty(), t);
+        }
+        let qs = params.iter().collect::<Vec<_>>();
+        let vs = self.fresh_quantified_vars_with(&qs, uniques, true);
         let ts = vs.0.map(|v| v.to_type(&self.heap));
         let t = t.subst(&qs.into_iter().zip(&ts).collect());
         (vs, t)
@@ -1851,12 +1898,7 @@ impl Solver {
         };
         let lock = self.variables.lock();
         match &mut *lock.get_mut(v) {
-            Variable::Quantified {
-                quantified: _,
-                bounds,
-                ..
-            }
-            | Variable::Unwrap(bounds) => self.add_bound(
+            Variable::Quantified { bounds, .. } | Variable::Unwrap(bounds) => self.add_bound(
                 if is_upper {
                     &mut bounds.upper
                 } else {
@@ -1969,7 +2011,10 @@ impl Solver {
         match value {
             Variable::Answer { ty, .. } => ty.clone(),
             Variable::Quantified {
-                quantified, bounds, ..
+                quantified,
+                bounds,
+                ignore_default,
+                ..
             } => {
                 if let Some(bound) = self.solve_bounds(bounds.clone(), env) {
                     return bound;
@@ -1979,7 +2024,7 @@ impl Solver {
                         .heap
                         .mk_quantified(quantified.clone().with_needs_finalization());
                 }
-                quantified_gradual_type(quantified, env)
+                unsolved_quantified_type(quantified, *ignore_default, env)
             }
             Variable::PartialQuantified(q) => quantified_gradual_type(q, env),
             Variable::PartialContained(_) | Variable::Recursive => self.heap.mk_any_implicit(),
@@ -2561,9 +2606,11 @@ impl Solver {
             if let Variable::Quantified {
                 quantified: q,
                 bounds,
+                ignore_default,
                 ..
             } = &mut *e
             {
+                let ignore_default = *ignore_default;
                 let solved_bound = self.solve_bounds(mem::take(bounds), env);
 
                 let in_rows = solved_bound.is_none()
@@ -2588,6 +2635,8 @@ impl Solver {
                     Variable::answer(self.union_from_rows(v, &overload_rows, env))
                 } else if may_be_free_quantified == Some(true) {
                     Variable::answer(self.heap.mk_quantified(q.clone().with_needs_finalization()))
+                } else if ignore_default {
+                    Variable::answer(quantified_gradual_type_without_default(q, env))
                 } else if may_be_free_quantified.is_some() || vars_over_row_limit.contains(&v) {
                     Variable::answer(q.as_gradual_type(env))
                 } else if infer_with_first_use {
@@ -2647,6 +2696,7 @@ impl Solver {
                         quantified: param.clone(),
                         bounds: Bounds::new(),
                         bound_override: None,
+                        ignore_default: false,
                     },
                 );
             }
@@ -4291,15 +4341,11 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                     match (&mut *v1_mut, &mut *v2_mut) {
                         (
                             Variable::Quantified {
-                                quantified: _,
-                                bounds: v1_bounds,
-                                ..
+                                bounds: v1_bounds, ..
                             }
                             | Variable::Unwrap(v1_bounds),
                             Variable::Quantified {
-                                quantified: _,
-                                bounds: v2_bounds,
-                                ..
+                                bounds: v2_bounds, ..
                             }
                             | Variable::Unwrap(v2_bounds),
                         ) => {
@@ -4650,6 +4696,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                         quantified: q,
                         bounds,
                         bound_override,
+                        ..
                     } => {
                         let q = q.clone();
                         let bound_override = bound_override.clone();
@@ -5130,6 +5177,7 @@ mod tests {
                         upper: vec![Type::Var(upper_inner)],
                     },
                     bound_override: None,
+                    ignore_default: false,
                 },
             );
         }
@@ -5530,6 +5578,7 @@ mod tests {
                         quantified: q1,
                         bounds: Bounds::new(),
                         bound_override: None,
+                        ignore_default: false,
                     }
                 } else {
                     Variable::PartialQuantified(q1)
@@ -5542,6 +5591,7 @@ mod tests {
                         quantified: q2,
                         bounds: Bounds::new(),
                         bound_override: None,
+                        ignore_default: false,
                     }
                 } else {
                     Variable::PartialQuantified(q2)

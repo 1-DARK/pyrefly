@@ -18,7 +18,6 @@ use pyrefly_types::facet::FacetKind;
 use pyrefly_types::facet::UnresolvedFacetChain;
 use pyrefly_types::facet::UnresolvedFacetKind;
 use pyrefly_types::known_class::KnownClass;
-use pyrefly_types::quantified::Quantified;
 use pyrefly_types::simplify::intersect;
 use pyrefly_types::simplify::simplify_tuples;
 use pyrefly_types::type_alias::TypeAliasData;
@@ -858,13 +857,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         } else {
             self.unwrap_class_object_silently(right)
         }?;
-        let tparams = TParams::new(
-            tparams
-                .iter()
-                .cloned()
-                .map(Quantified::without_default)
-                .collect(),
-        );
         Some((tparams, target))
     }
 
@@ -876,9 +868,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         f: impl FnOnce(Type) -> Type,
     ) -> Option<Type> {
         let (tparams, right) = self.unwrap_class_info_target(left, right)?;
-        let (vs, right) = self
-            .solver()
-            .fresh_quantified(&tparams, right, self.uniques);
+        let (vs, right) =
+            self.solver()
+                .fresh_quantified_ignoring_defaults(&tparams, right, self.uniques);
         let result = f(right);
         // These are safe to ignore, as the only possible specialization errors are handled elsewhere:
         // * If `left` is an invalid specialization, the error has already been reported at its definition site.
@@ -1089,9 +1081,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     continue;
                 }
                 if let Some((tparams, right)) = self.unwrap_class_info_target(&result, right) {
-                    let (vs, right) = self
-                        .solver()
-                        .fresh_quantified(&tparams, right, self.uniques);
+                    let (vs, right) = self.solver().fresh_quantified_ignoring_defaults(
+                        &tparams,
+                        right,
+                        self.uniques,
+                    );
                     result = self.subtract(&result, &right);
                     // These are safe to ignore, as the only possible specialization errors are handled elsewhere:
                     // * If `left` is an invalid specialization, the error has already been reported at its definition site.
@@ -1150,9 +1144,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         {
             self.distribute_over_union(left, |l| {
                 if let Some((tparams, unwrapped)) = self.unwrap_class_info_target(l, &right) {
-                    let (vs, unwrapped) =
-                        self.solver()
-                            .fresh_quantified(&tparams, unwrapped, self.uniques);
+                    let (vs, unwrapped) = self.solver().fresh_quantified_ignoring_defaults(
+                        &tparams,
+                        unwrapped,
+                        self.uniques,
+                    );
                     let result = self.subtract(l, &unwrapped);
                     let _specialization_errors = self.finish_quantified(vs, false);
                     result
