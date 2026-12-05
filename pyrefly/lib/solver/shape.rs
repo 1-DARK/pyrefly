@@ -71,14 +71,14 @@ pub(crate) fn has_int_tuple_bound(q: &Quantified) -> bool {
 }
 
 /// Preserve the shape domain when an `IntTuple`-bounded variable has no precise solution.
-pub(crate) fn quantified_gradual_type(q: &Quantified) -> Type {
+pub(crate) fn quantified_gradual_type(q: &Quantified, env: &dyn TypeEnv) -> Type {
     if q.default().is_none()
         && q.kind() == QuantifiedKind::TypeVar
         && let Restriction::Bound(bound @ Type::IntTuple(_)) = q.restriction()
     {
         bound.clone()
     } else {
-        q.as_gradual_type()
+        q.as_gradual_type(env)
     }
 }
 

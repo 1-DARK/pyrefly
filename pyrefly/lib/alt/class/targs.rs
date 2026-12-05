@@ -440,7 +440,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     {
                         f(x);
                     }
-                    x.as_gradual_type()
+                    x.as_gradual_type(self)
                 })
                 .collect();
             TArgs::new(tparams, tys)
@@ -835,7 +835,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 // A default may refer to the parameters declared before it.
                 Substitution::for_prefix(tparams, checked_targs).substitute_into(default.clone())
             } else {
-                x.as_gradual_type()
+                x.as_gradual_type(self)
             };
             checked_targs.push(targ);
         }

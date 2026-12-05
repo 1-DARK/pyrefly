@@ -2426,7 +2426,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         Some(q) => (**q).clone().to_type(self.heap),
                         None => {
                             out_of_scope_names.push(name.clone());
-                            Quantified::as_gradual_type_helper(kind, None)
+                            Quantified::as_gradual_type_helper(kind, None, self)
                         }
                     };
                 });
@@ -2437,7 +2437,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         Some(previous) if *previous == q => (**previous).clone().to_type(self.heap),
                         _ => {
                             out_of_scope_names.push(q.name().clone());
-                            Quantified::as_gradual_type_helper(q.kind(), None)
+                            Quantified::as_gradual_type_helper(q.kind(), None, self)
                         }
                     };
                     quantified_replacements.insert(q.clone(), replacement);
@@ -5278,10 +5278,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Type::Union(u) => u.members.iter().any(Type::is_any),
             _ => got.is_any(),
         };
-        let materialized = got.materialize();
+        let materialized = got.materialize(self);
         if top_level_any
             || materialized == *got
-            || *want != want.materialize()
+            || *want != want.materialize(self)
             || got.any(|ty| matches!(ty, Type::Any(style) if style.is_error()))
             || !self.is_subset_eq(got, want)
             || self.is_subset_eq(&materialized, want)

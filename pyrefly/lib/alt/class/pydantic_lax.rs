@@ -330,7 +330,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 }
                 let mut instance_ty = cls.clone();
                 for (param, targ) in instance_ty.targs_mut().iter_paired_mut() {
-                    *targ = Quantified::as_gradual_type_helper(param.kind(), None);
+                    *targ = Quantified::as_gradual_type_helper(param.kind(), None, self);
                 }
                 self.heap.mk_class_type(instance_ty)
             }

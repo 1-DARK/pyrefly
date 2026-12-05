@@ -20,6 +20,7 @@ use starlark_map::small_map::SmallMap;
 
 use crate::class::Class;
 use crate::class::ClassType;
+use crate::env::TypeEnv;
 use crate::heap::TypeHeap;
 use crate::types::TArgs;
 use crate::types::TParams;
@@ -144,19 +145,32 @@ pub struct Stdlib {
 }
 
 impl Stdlib {
+    /// Builds the stdlib from its classes. `env` gives the defaults of their type parameters; its
+    /// own stdlib is never read.
     pub fn new(
         version: PythonVersion,
         lookup_class: &dyn Fn(ModuleName, &Name) -> Option<(Class, Option<Arc<TParams>>)>,
         lookup_export_location: &dyn Fn(ModuleName, &Name) -> Option<(Module, TextRange)>,
+        env: &dyn TypeEnv,
     ) -> Self {
-        Self::new_with_bootstrapping(false, version, lookup_class, lookup_export_location)
+        Self::new_with_bootstrapping(
+            false,
+            version,
+            lookup_class,
+            lookup_export_location,
+            Some(env),
+        )
     }
 
+    /// Like `new`, but a class that is missing or has the wrong number of type parameters is an
+    /// error in the stdlib's field rather than a panic. Without an `env`, no type parameter has a
+    /// default, so a generic class is never accepted where a concrete one is expected.
     pub fn new_with_bootstrapping(
         bootstrapping: bool,
         version: PythonVersion,
         lookup_class: &dyn Fn(ModuleName, &Name) -> Option<(Class, Option<Arc<TParams>>)>,
         lookup_export_location: &dyn Fn(ModuleName, &Name) -> Option<(Module, TextRange)>,
+        env: Option<&dyn TypeEnv>,
     ) -> Self {
         let builtins = ModuleName::builtins();
         let types = ModuleName::types();
@@ -180,20 +194,17 @@ impl Stdlib {
             module,
             &Name::new_static(name),
         ) {
-            Some((cls, tparams))
-                if tparams.as_ref().is_none_or(|tparams| {
-                    tparams.iter().all(|param| param.default().is_some())
-                }) =>
+            Some((cls, None)) => Ok(ClassType::new(cls, TArgs::default())),
+            // Some typeshed versions define MethodType with defaulted type parameters.
+            Some((cls, Some(tparams)))
+                if let Some(env) = env
+                    && tparams.iter().all(|param| param.default_in(env).is_some()) =>
             {
-                // Some typeshed versions define MethodType with defaulted type parameters.
-                let targs = tparams.map_or_else(TArgs::default, |tparams| {
-                    let args = tparams
-                        .iter()
-                        .map(|param| param.as_gradual_type())
-                        .collect();
-                    TArgs::new(tparams, args)
-                });
-                Ok(ClassType::new(cls, targs))
+                let args = tparams
+                    .iter()
+                    .map(|param| param.as_gradual_type(env))
+                    .collect();
+                Ok(ClassType::new(cls, TArgs::new(tparams, args)))
             }
             _ if bootstrapping => Err(StdlibError { name }),
             _ => panic!("Stdlib class `{module}.{name}` is missing or generic"),
@@ -319,7 +330,13 @@ impl Stdlib {
     /// It works because the lookups only need a tiny subset of all `AnswersSolver` functionality,
     /// none of which actually depends on `Stdlib`.
     pub fn for_bootstrapping() -> Stdlib {
-        Self::new_with_bootstrapping(true, PythonVersion::default(), &|_, _| None, &|_, _| None)
+        Self::new_with_bootstrapping(
+            true,
+            PythonVersion::default(),
+            &|_, _| None,
+            &|_, _| None,
+            None,
+        )
     }
 
     fn unwrap<T>(x: &StdlibResult<T>) -> &T {
@@ -687,6 +704,7 @@ mod tests {
             PythonVersion::default(),
             &|module, name| Some((env.class(module.as_str(), name.as_str()), None)),
             &|_, _| None,
+            None,
         );
 
         assert!(
@@ -702,7 +720,12 @@ mod tests {
     #[test]
     #[should_panic(expected = "Stdlib class `builtins.str` is missing or generic")]
     fn normal_stdlib_fails_eagerly_when_a_class_is_missing() {
-        Stdlib::new(PythonVersion::default(), &|_, _| None, &|_, _| None);
+        Stdlib::new(
+            PythonVersion::default(),
+            &|_, _| None,
+            &|_, _| None,
+            &TestTypeEnv::new(),
+        );
     }
 
     #[test]
@@ -715,6 +738,7 @@ mod tests {
             PythonVersion::default(),
             &|module, name| Some((env.class(module.as_str(), name.as_str()), None)),
             &|_, _| None,
+            &TestTypeEnv::new(),
         );
     }
 }

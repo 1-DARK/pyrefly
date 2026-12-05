@@ -1130,7 +1130,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             {
                 Some(model.clone())
             } else {
-                Some(q.as_gradual_type())
+                Some(q.as_gradual_type(self))
             }
         });
         let Type::ClassType(queryset) = queryset_type else {

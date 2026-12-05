@@ -212,7 +212,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             // Results inside an object stay deferred because a later method call can resolve them.
             Some(
                 self.resolve_var(ty, var)
-                    .finalize_exposed_free_quantifieds(),
+                    .finalize_exposed_free_quantifieds(self),
             )
         } else {
             None

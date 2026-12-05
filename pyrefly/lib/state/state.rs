@@ -2542,6 +2542,19 @@ impl<'a> Transaction<'a> {
             self.data
                 .stdlib
                 .insert_hashed(k.to_owned(), Arc::new(Stdlib::for_bootstrapping()));
+            // Built by hand rather than with `type_env`, which would register `context` as a
+            // module of this transaction before the run does.
+            let context = handles
+                .iter()
+                .find(|h| h.sys_info() == &*k)
+                .expect("at least one handle has this SysInfo");
+            let type_env = TransactionTypeEnv {
+                transaction: self,
+                handle: context.dupe(),
+                stdlib: self.get_stdlib(context),
+                thread_state: ThreadState::new(None),
+                answer_scope: AnswerScope::new(),
+            };
             let v = Arc::new(Stdlib::new(
                 k.version(),
                 &|module, name| {
@@ -2557,7 +2570,9 @@ impl<'a> Transaction<'a> {
                     let handle = Handle::new(module, path, (*k).dupe());
                     self.lookup_export_location(&handle, name)
                 },
+                &type_env,
             ));
+            drop(type_env);
             self.data.stdlib.insert_hashed(k, v);
         }
         false

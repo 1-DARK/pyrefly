@@ -75,6 +75,7 @@ use crate::types::callable::Param;
 use crate::types::callable::ParamList;
 use crate::types::callable::Params;
 use crate::types::callable::Required;
+use crate::types::env::TypeEnv;
 use crate::types::quantified::Quantified;
 use crate::types::types::AnyStyle;
 use crate::types::types::Type;
@@ -394,6 +395,7 @@ impl<'a> CallKeyword<'a> {
         solver: &AnswersSolver<Ans>,
         errors: &ErrorCollector,
         owner: &'a Owner<Type>,
+        env: &dyn TypeEnv,
     ) -> (Self, bool) {
         let transformation = |ty: &Type| {
             if self.arg.is_none() && ty.is_any() {
@@ -405,9 +407,9 @@ impl<'a> CallKeyword<'a> {
                         solver.heap.mk_class_type(solver.stdlib.str().clone()),
                         ty.clone(),
                     ))
-                    .materialize()
+                    .materialize(env)
             } else {
-                ty.materialize()
+                ty.materialize(env)
             }
         };
         let (materialized, changed) = self.value.transform(solver, errors, owner, transformation);
@@ -475,11 +477,12 @@ impl<'a> CallArg<'a> {
         solver: &AnswersSolver<Ans>,
         errors: &ErrorCollector,
         owner: &'a Owner<Type>,
+        env: &dyn TypeEnv,
     ) -> (Self, bool) {
         match self {
             Self::Arg(value) => {
                 let (materialized, changed) =
-                    value.transform(solver, errors, owner, |ty| ty.materialize());
+                    value.transform(solver, errors, owner, |ty| ty.materialize(env));
                 (Self::Arg(materialized), changed)
             }
             Self::Star(value, range) => {
@@ -490,9 +493,9 @@ impl<'a> CallArg<'a> {
                         solver
                             .heap
                             .mk_class_type(solver.stdlib.iterable(ty.clone()))
-                            .materialize()
+                            .materialize(env)
                     } else {
-                        ty.materialize()
+                        ty.materialize(env)
                     }
                 });
                 (Self::Star(materialized, *range), changed)

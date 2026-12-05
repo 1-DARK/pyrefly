@@ -351,9 +351,9 @@ impl Variable {
         }
     }
 
-    fn finished(q: &Quantified) -> Self {
+    fn finished(q: &Quantified, env: &dyn TypeEnv) -> Self {
         if q.default().is_some() {
-            Variable::answer(q.as_gradual_type())
+            Variable::answer(q.as_gradual_type(env))
         } else {
             Variable::PartialQuantified(q.clone())
         }
@@ -737,12 +737,12 @@ impl Solver {
                 // constraints. If we see a Quantified while pinning other placeholder types, that
                 // means we forgot to finish it.
                 let result = Some(PinError::UnfinishedQuantified(q.clone()));
-                *variable = Variable::answer(quantified_gradual_type(q));
+                *variable = Variable::answer(quantified_gradual_type(q, env));
                 result
             }
             Variable::PartialQuantified(q) => {
                 if pin_partial_types {
-                    *variable = Variable::answer(quantified_gradual_type(q));
+                    *variable = Variable::answer(quantified_gradual_type(q, env));
                 }
                 None
             }
@@ -1186,7 +1186,7 @@ impl Solver {
     /// Finish the type returned from a function call.
     pub fn for_return_boundary(&self, mut t: Type, env: &dyn TypeEnv) -> (Type, Vec<ShapeError>) {
         self.resolve_vars(&mut t, VarExpansionPolicy::Expand, &VarRecurser::new(), env);
-        t = t.finalize_exposed_free_quantifieds();
+        t = t.finalize_exposed_free_quantifieds(env);
         let type_level_dsl_errors = t.finalize_type_level_dsl_at_boundary(env);
         self.erase_unsolved_variables(&mut t);
         self.simplify_mut(&mut t, env);
@@ -1286,8 +1286,8 @@ impl Solver {
                                 ..
                             } => self
                                 .solve_bounds(mem::take(bounds), env)
-                                .unwrap_or_else(|| quantified_gradual_type(q)),
-                            Variable::PartialQuantified(q) => quantified_gradual_type(q),
+                                .unwrap_or_else(|| quantified_gradual_type(q, env)),
+                            Variable::PartialQuantified(q) => quantified_gradual_type(q, env),
                             Variable::Unwrap(bounds) => self
                                 .solve_bounds(mem::take(bounds), env)
                                 .unwrap_or_else(|| self.heap.mk_any_implicit()),
@@ -1361,8 +1361,8 @@ impl Solver {
                         ..
                     } => self
                         .solve_bounds(mem::take(bounds), env)
-                        .unwrap_or_else(|| quantified_gradual_type(q)),
-                    Variable::PartialQuantified(q) => quantified_gradual_type(q),
+                        .unwrap_or_else(|| quantified_gradual_type(q, env)),
+                    Variable::PartialQuantified(q) => quantified_gradual_type(q, env),
                     Variable::Unwrap(bounds) => self
                         .solve_bounds(mem::take(bounds), env)
                         .unwrap_or_else(|| self.heap.mk_any_implicit()),
@@ -1707,11 +1707,11 @@ impl Solver {
             if !can_absorb(&first) || !can_absorb(&bound) {
                 let _ = is_subset(&bound, &first); // Ignore the result, just pin vars
                 None
-            } else if is_subset(&bound.materialize(), &first).is_ok() {
+            } else if is_subset(&bound.materialize(env), &first).is_ok() {
                 // `bound <: first`: lower bounds keep `first` (the supertype), upper
                 // bounds keep `bound` (the subtype).
                 Some(if is_upper { bound.clone() } else { first })
-            } else if is_subset(&first.materialize(), &bound).is_ok() {
+            } else if is_subset(&first.materialize(env), &bound).is_ok() {
                 // `first <: bound`: lower bounds adopt `bound` (the supertype), upper
                 // bounds keep `first` (the subtype).
                 Some(if is_upper { first } else { bound.clone() })
@@ -1976,9 +1976,9 @@ impl Solver {
                         .heap
                         .mk_quantified(quantified.clone().with_needs_finalization());
                 }
-                quantified_gradual_type(quantified)
+                quantified_gradual_type(quantified, env)
             }
-            Variable::PartialQuantified(q) => quantified_gradual_type(q),
+            Variable::PartialQuantified(q) => quantified_gradual_type(q, env),
             Variable::PartialContained(_) | Variable::Recursive => self.heap.mk_any_implicit(),
             Variable::Unwrap(_) => {
                 unreachable!("an overload branch cannot bind an unwrap var")
@@ -2076,7 +2076,7 @@ impl Solver {
         env: &dyn TypeEnv,
     ) -> Vec<(Type, Type)> {
         let passed_ty = if materialize {
-            solved_ty.materialize()
+            solved_ty.materialize(env)
         } else {
             solved_ty.clone()
         };
@@ -2586,17 +2586,17 @@ impl Solver {
                 } else if may_be_free_quantified == Some(true) {
                     Variable::answer(self.heap.mk_quantified(q.clone().with_needs_finalization()))
                 } else if may_be_free_quantified.is_some() || vars_over_row_limit.contains(&v) {
-                    Variable::answer(q.as_gradual_type())
+                    Variable::answer(q.as_gradual_type(env))
                 } else if infer_with_first_use {
                     if q.default().is_some() {
                         defaults_used.insert(q.clone());
                     }
-                    Variable::finished(q)
+                    Variable::finished(q, env)
                 } else {
                     if q.default().is_some() {
                         defaults_used.insert(q.clone());
                     }
-                    Variable::answer(quantified_gradual_type(q))
+                    Variable::answer(quantified_gradual_type(q, env))
                 };
             }
         }
@@ -2732,7 +2732,7 @@ impl Solver {
                         // If the variable has bounds, finalize its type now.
                         let solved = self
                             .solve_bounds(mem::take(bounds), env)
-                            .unwrap_or_else(|| quantified_gradual_type(q));
+                            .unwrap_or_else(|| quantified_gradual_type(q, env));
                         // A restriction that rejects nothing needs no further checking, so only a
                         // parameter that can reject is worth carrying on the answer.
                         *e = if constructor_hint && param.restriction().is_restricted() {
@@ -2751,7 +2751,12 @@ impl Solver {
     /// Finalize the tparam instantiations. Any targs which don't yet have an instantiation
     /// will resolve to their default, if one exists. Otherwise, create a "partial" var and
     /// try to find an instantiation at the first use, like finish_quantified.
-    pub fn finish_class_targs(&self, targs: &mut TArgs, uniques: &UniqueFactory) {
+    pub fn finish_class_targs(
+        &self,
+        targs: &mut TArgs,
+        uniques: &UniqueFactory,
+        env: &dyn TypeEnv,
+    ) {
         let (tparams, args) = targs.split_mut();
         for (i, param) in tparams.iter().enumerate() {
             let Type::Quantified(q) = &args[i] else {
@@ -2765,10 +2770,12 @@ impl Solver {
                 Substitution::for_prefix(tparams, &args[..i]).substitute_into(default.clone())
             } else if self.config.infer_with_first_use {
                 let v = Var::new(uniques);
-                self.variables.lock().insert_fresh(v, Variable::finished(q));
+                self.variables
+                    .lock()
+                    .insert_fresh(v, Variable::finished(q, env));
                 v.to_type(&self.heap)
             } else {
-                quantified_gradual_type(q)
+                quantified_gradual_type(q, env)
             };
             args[i] = new_targ;
         }
@@ -3910,8 +3917,8 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
     }
 
     pub fn is_equivalent(&mut self, got: &Type, want: &Type) -> Result<(), SubsetError> {
-        self.is_consistent(&got.materialize(), want)?;
-        self.is_consistent(got, &want.materialize())
+        self.is_consistent(&got.materialize(&self.type_order), want)?;
+        self.is_consistent(got, &want.materialize(&self.type_order))
     }
 
     pub fn is_subset_eq(&mut self, got: &Type, want: &Type) -> Result<(), SubsetError> {
@@ -5243,12 +5250,15 @@ mod tests {
         let unrestricted = quantified(QuantifiedKind::TypeVar, 3);
 
         assert_eq!(
-            quantified_gradual_type(&int_tuple),
+            quantified_gradual_type(&int_tuple, env),
             IntTuple::shapeless().to_shape_arg_type(),
         );
-        assert_eq!(quantified_gradual_type(&precise_int_tuple), precise_bound);
-        assert!(quantified_gradual_type(&ordinary_bound).is_any());
-        assert!(quantified_gradual_type(&unrestricted).is_any());
+        assert_eq!(
+            quantified_gradual_type(&precise_int_tuple, env),
+            precise_bound
+        );
+        assert!(quantified_gradual_type(&ordinary_bound, env).is_any());
+        assert!(quantified_gradual_type(&unrestricted, env).is_any());
     }
 
     #[test]

@@ -710,9 +710,7 @@ impl Callable {
         let mut callable = self.clone();
         callable.visit_mut(&mut |ty: &mut Type| {
             ty.subst_mut_fn(&mut |param| {
-                tparams
-                    .contains(&param)
-                    .then(|| Quantified::as_gradual_type_helper(param.kind(), None))
+                tparams.contains(&param).then(|| param.kind().empty_value())
             })
         });
         callable

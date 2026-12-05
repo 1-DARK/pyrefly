@@ -401,10 +401,11 @@ impl VisitMut<Type> for TypeLambda {
     }
 }
 
+// Every mapper parameter comes from `map_int_tuples_mapper_binder` and has the same bound, so a
+// lambda is identified by its parameter's kind and its normalized body.
 impl PartialEq for TypeLambda {
     fn eq(&self, other: &Self) -> bool {
         self.parameter.kind() == other.parameter.kind()
-            && self.parameter.restriction() == other.parameter.restriction()
             && self.normalized_body == other.normalized_body
     }
 }
@@ -414,7 +415,6 @@ impl Eq for TypeLambda {}
 impl Hash for TypeLambda {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.parameter.kind().hash(state);
-        self.parameter.restriction().hash(state);
         self.normalized_body.hash(state);
     }
 }
@@ -424,11 +424,6 @@ impl Ord for TypeLambda {
         self.parameter
             .kind()
             .cmp(&other.parameter.kind())
-            .then_with(|| {
-                self.parameter
-                    .restriction()
-                    .cmp(other.parameter.restriction())
-            })
             .then_with(|| self.normalized_body.cmp(&other.normalized_body))
     }
 }
@@ -442,10 +437,6 @@ impl PartialOrd for TypeLambda {
 impl TypeEq for TypeLambda {
     fn type_eq(&self, other: &Self, ctx: &mut TypeEqCtx) -> bool {
         self.parameter.kind() == other.parameter.kind()
-            && self
-                .parameter
-                .restriction()
-                .type_eq(other.parameter.restriction(), ctx)
             && self
                 .normalized_body
                 .as_ref()
@@ -517,11 +508,6 @@ impl TypeOrd for TypeLambda {
         self.parameter
             .kind()
             .cmp(&other.parameter.kind())
-            .then_with(|| {
-                self.parameter
-                    .restriction()
-                    .type_cmp(other.parameter.restriction(), ctx)
-            })
             .then_with(|| self.normalized_body.type_cmp(&other.normalized_body, ctx))
     }
 }

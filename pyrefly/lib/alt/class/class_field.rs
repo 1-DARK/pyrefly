@@ -873,6 +873,7 @@ impl ClassField {
     fn class_args_for_unspecialized_access<'a>(
         &self,
         tparams: Option<&'a TParams>,
+        env: &dyn TypeEnv,
     ) -> SmallMap<&'a Quantified, Type> {
         match (&self.0, tparams) {
             (
@@ -884,7 +885,7 @@ impl ClassField {
             ) if descriptor_class.partialmethod_signature().is_some() => SmallMap::new(),
             (ClassFieldInner::Descriptor { .. }, Some(tparams)) => tparams
                 .iter()
-                .filter_map(|param| param.default().map(|_| (param, param.as_gradual_type())))
+                .filter_map(|param| param.default().map(|_| (param, param.as_gradual_type(env))))
                 .collect(),
             _ => SmallMap::new(),
         }
@@ -3981,7 +3982,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // An attribute's type is the last boundary a free type parameter passes through: nothing
         // downstream can give it a home. Settling those first keeps the check below about type
         // variables the attribute really depends on, rather than ones a call left undetermined.
-        let ty = ty.finalize_free_quantifieds();
+        let ty = ty.finalize_free_quantifieds(self);
         let mut qs = SmallSet::new();
         ty.collect_quantifieds(&mut qs);
         if qs.is_empty() {
@@ -4048,7 +4049,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         class.name(self),
                     ),
                 );
-                (qs_owner.push((*q).clone()), ts.push(q.as_gradual_type()))
+                (qs_owner.push((*q).clone()), ts.push(q.as_gradual_type(self)))
             })
             .collect::<SmallMap<_, _>>();
         drop(qs);
@@ -4098,7 +4099,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     fn normalize_attr_ty(&self, mut ty: Type) -> Type {
         self.expand_mut(&mut ty);
-        ty.finalize_free_quantifieds()
+        ty.finalize_free_quantifieds(self)
     }
 
     /// Filter out overload signatures whose explicit `self:` annotation is not
@@ -4379,8 +4380,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Some(targs) => field.instantiate_for_class_targs(targs, self_type, &mut ambiguous),
             None => {
                 let tparams = self.get_class_tparams(cls.class_object());
-                let class_args = field
-                    .class_args_for_unspecialized_access(tparams.map(|params| params.as_ref()));
+                let class_args = field.class_args_for_unspecialized_access(
+                    tparams.map(|params| params.as_ref()),
+                    self,
+                );
                 field.instantiate_for_class_tparams(
                     tparams.map(Dupe::dupe),
                     self_type,

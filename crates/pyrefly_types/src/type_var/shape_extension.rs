@@ -226,6 +226,7 @@ mod tests {
             PythonVersion::default(),
             &|module, name| Some((env.class(module.as_str(), name.as_str()), None)),
             &|_, _| None,
+            None,
         );
         let members = extension.upper_bound_members(&stdlib);
         assert_eq!(members.len(), 1);
@@ -251,6 +252,7 @@ mod tests {
             PythonVersion::default(),
             &|module, name| Some((env.class(module.as_str(), name.as_str()), None)),
             &|_, _| None,
+            None,
         );
         let members = extension.upper_bound_members(&stdlib);
         assert_eq!(members.len(), 1);

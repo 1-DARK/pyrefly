@@ -156,6 +156,7 @@ impl TestTypeEnv {
                 Some((cls, tparams))
             },
             &|_, _| None,
+            &env,
         );
         env.stdlib = stdlib;
         env

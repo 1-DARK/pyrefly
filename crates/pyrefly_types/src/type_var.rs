@@ -99,7 +99,7 @@ impl Restriction {
 impl Quantified {
     /// The upper bound of this type parameter as a type.
     pub fn upper_bound(&self, env: &dyn TypeEnv, heap: &TypeHeap) -> Type {
-        self.restriction.as_type(env, heap, self.kind)
+        self.restriction_in(env).as_type(env, heap, self.kind)
     }
 }
 

@@ -1099,7 +1099,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     .map(|(i, arg)| {
                         let (materialized_arg, arg_changed) =
                             if should_materialize(ArgumentKey::Positional(self_offset + i)) {
-                                arg.materialize(self, &materialize_errors, &owner)
+                                arg.materialize(self, &materialize_errors, &owner, self)
                             } else {
                                 (arg.clone(), false)
                             };
@@ -1113,7 +1113,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     .map(|(i, kw)| {
                         let (materialized_kw, kw_changed) =
                             if should_materialize(ArgumentKey::Keyword(i)) {
-                                kw.materialize(self, &materialize_errors, &owner)
+                                kw.materialize(self, &materialize_errors, &owner, self)
                             } else {
                                 (kw.clone(), false)
                             };
@@ -1232,14 +1232,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // First, find a candidate return type.
         let mut candidate = 0;
         for (i, result) in results.iter().enumerate().skip(1) {
-            if !self.is_consistent(&result.materialize(), &results[candidate]) {
+            if !self.is_consistent(&result.materialize(self), &results[candidate]) {
                 candidate = i;
             }
         }
         // We've already checked every return type after the candidate.
         // Check every return type before the candidate.
         for result in results.iter().take(candidate) {
-            if !self.is_consistent(&result.materialize(), &results[candidate]) {
+            if !self.is_consistent(&result.materialize(self), &results[candidate]) {
                 return None;
             }
         }

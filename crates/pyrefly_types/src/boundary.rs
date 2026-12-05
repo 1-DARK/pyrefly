@@ -58,13 +58,13 @@ use crate::types::Type;
 impl Type {
     /// Scope each free quantified to the outermost callable whose parameter types contain it.
     /// Replace quantifieds with no possible scope with their gradual fallback.
-    pub fn finalize_free_quantifieds(mut self) -> Type {
-        self.finalize_free_quantifieds_mut();
+    pub fn finalize_free_quantifieds(mut self, env: &dyn TypeEnv) -> Type {
+        self.finalize_free_quantifieds_mut(env);
         self
     }
 
-    fn finalize_free_quantifieds_mut(&mut self) {
-        fn go(ty: &mut Type, in_scope: &mut Vec<Quantified>) {
+    fn finalize_free_quantifieds_mut(&mut self, env: &dyn TypeEnv) {
+        fn go(ty: &mut Type, in_scope: &mut Vec<Quantified>, env: &dyn TypeEnv) {
             if let Type::Quantified(q) = ty {
                 if q.needs_finalization {
                     if in_scope.contains(q) {
@@ -73,7 +73,7 @@ impl Type {
                         q.needs_finalization = false
                     } else {
                         // We failed to find a callable to scope this free quantified to.
-                        *ty = q.as_gradual_type();
+                        *ty = q.as_gradual_type(env);
                     }
                 }
                 return;
@@ -90,26 +90,28 @@ impl Type {
                     }
                 }
             });
-            ty.recurse_with_type_parameter_scopes_mut(in_scope, &mut go);
+            ty.recurse_with_type_parameter_scopes_mut(in_scope, &mut |ty, in_scope| {
+                go(ty, in_scope, env)
+            });
         }
-        go(self, &mut Vec::new())
+        go(self, &mut Vec::new(), env)
     }
 
     /// Finalize free quantifieds (see `Type::finalize_free_quantifieds`) exposed outside a class instance.
-    pub fn finalize_exposed_free_quantifieds(mut self) -> Type {
-        self.finalize_exposed_free_quantifieds_mut();
+    pub fn finalize_exposed_free_quantifieds(mut self, env: &dyn TypeEnv) -> Type {
+        self.finalize_exposed_free_quantifieds_mut(env);
         self
     }
 
-    fn finalize_exposed_free_quantifieds_mut(&mut self) {
+    fn finalize_exposed_free_quantifieds_mut(&mut self, env: &dyn TypeEnv) {
         match self {
-            Type::Quantified(q) if q.needs_finalization => *self = q.as_gradual_type(),
+            Type::Quantified(q) if q.needs_finalization => *self = q.as_gradual_type(env),
             Type::ClassType(_) => {} // Skip finalizing free quantifieds in class instances.
             _ => {
                 if self.is_toplevel_callable() {
-                    self.finalize_free_quantifieds_mut()
+                    self.finalize_free_quantifieds_mut(env)
                 } else {
-                    self.recurse_mut(&mut Type::finalize_exposed_free_quantifieds_mut)
+                    self.recurse_mut(&mut |ty| ty.finalize_exposed_free_quantifieds_mut(env))
                 }
             }
         }

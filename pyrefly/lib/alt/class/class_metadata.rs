@@ -339,9 +339,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 if targ.contains_type_variable() {
                     targ.transform_mut(&mut |ty| {
                         if let Type::Quantified(q) = ty {
-                            *ty = q.as_gradual_type();
+                            *ty = q.as_gradual_type(self);
                         } else if let Some(x) = ty.as_type_var_like() {
-                            *ty = Quantified::as_gradual_type_helper(x.kind(), x.default());
+                            *ty = Quantified::as_gradual_type_helper(x.kind(), x.default(), self);
                         }
                     });
                 }

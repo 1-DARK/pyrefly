@@ -442,7 +442,7 @@ impl<'a> TypeDisplayContext<'a> {
         if let Type::IntTuple(shape) = arg
             && !shape.is_shapeless()
             && matches!(
-                param.restriction(),
+                param.restriction_in(self.env),
                 Restriction::Bound(Type::IntTuple(bound)) if bound.is_shapeless()
             )
         {
@@ -491,7 +491,7 @@ impl<'a> TypeDisplayContext<'a> {
             write!(f, "*")?;
         }
         write!(f, "{}", param.name)?;
-        match param.restriction() {
+        match param.restriction_in(self.env) {
             Restriction::Bound(ty) => write!(f, ": {}", self.display_internal(ty))?,
             Restriction::Constraints(tys) if !tys.is_empty() => {
                 write!(
@@ -503,14 +503,14 @@ impl<'a> TypeDisplayContext<'a> {
             Restriction::ShapeExtension(extension) => write!(f, ": {extension}")?,
             _ => {}
         }
-        if let Some(default) = param.default() {
+        if let Some(default) = param.default_in(self.env) {
             write!(f, " = {}", self.display_internal(default))?;
         }
         Ok(())
     }
 
     pub(crate) fn fmt_targs(&self, targs: &TArgs, output: &mut impl TypeOutput) -> fmt::Result {
-        let display_count = targs.display_count();
+        let display_count = targs.display_count(self.env);
         if display_count == 0 {
             return Ok(());
         }

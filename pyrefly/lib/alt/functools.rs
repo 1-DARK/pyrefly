@@ -305,7 +305,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             tparams
                                 .as_ref()
                                 .is_some_and(|tparams| tparams.iter().any(|tp| tp == q))
-                                .then(|| q.as_gradual_type())
+                                .then(|| q.as_gradual_type(self))
                         });
                         ret
                     })
@@ -490,7 +490,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         tparams
                             .iter()
                             .any(|tp| tp == q)
-                            .then(|| q.as_gradual_type())
+                            .then(|| q.as_gradual_type(self))
                     });
                     me.specialize(cls, vec![ret], callee_range, errors)
                 }
@@ -596,7 +596,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Some(
                 self.heap
                     .mk_callable_from(callable)
-                    .finalize_exposed_free_quantifieds(),
+                    .finalize_exposed_free_quantifieds(self),
             )
         };
         // The arguments can't be reduced to a precise signature (e.g. too many bound positionals); hand
@@ -633,7 +633,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     tparams
                         .iter()
                         .any(|tp| tp == q)
-                        .then(|| q.as_gradual_type())
+                        .then(|| q.as_gradual_type(self))
                 });
             }
         }

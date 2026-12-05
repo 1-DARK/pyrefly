@@ -592,10 +592,10 @@ impl TArgs {
 
     /// Returns the number of type arguments to display, stripping trailing args
     /// that match their parameter defaults (WYSIWYG display per issue #2461).
-    pub fn display_count(&self) -> usize {
+    pub fn display_count(&self, env: &dyn TypeEnv) -> usize {
         let mut last_non_default = 0;
         for (i, (param, arg)) in self.iter_paired().enumerate() {
-            if param.default().is_none() || arg != &param.as_gradual_type() {
+            if param.default_in(env).is_none() || arg != &param.as_gradual_type(env) {
                 last_non_default = i + 1;
             }
         }
@@ -2903,24 +2903,24 @@ impl Type {
         })
     }
 
-    pub fn materialize(&self) -> Self {
+    pub fn materialize(&self, env: &dyn TypeEnv) -> Self {
         let mut ty = self.clone();
-        ty.materialize_mut();
+        ty.materialize_mut(env);
         ty
     }
 
     /// Materializes `self` in place, children first.
-    fn materialize_mut(&mut self) {
+    fn materialize_mut(&mut self, env: &dyn TypeEnv) {
         if self.is_any() {
             *self = Type::Materialization;
             return;
         }
         if let Type::ClassType(cls) = self {
             for (tparam, targ) in cls.targs_mut().iter_paired_mut() {
-                match tparam.restriction() {
+                match tparam.restriction_in(env) {
                     Restriction::Bound(bound) => {
                         let original = targ.clone();
-                        targ.materialize_mut();
+                        targ.materialize_mut(env);
                         // A well-formed type argument satisfies its parameter's bound, so only
                         // subtypes of the (unmaterialized) bound are possible. The shapeless
                         // `IntTuple` is the top of the shape domain, so intersecting with it is a
@@ -2934,11 +2934,11 @@ impl Type {
                             )));
                         }
                     }
-                    _ => targ.materialize_mut(),
+                    _ => targ.materialize_mut(env),
                 }
             }
         } else {
-            self.recurse_type_variable_positions_mut(&mut |ty| ty.materialize_mut());
+            self.recurse_type_variable_positions_mut(&mut |ty| ty.materialize_mut(env));
         }
         // Gradual shape dimensions are the shape analog of `Any`, but they
         // are stored as `Int` rather than `Type`, so the traversal above

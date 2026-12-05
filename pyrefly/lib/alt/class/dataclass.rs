@@ -1110,7 +1110,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         self.solver()
             .generalize_class_targs(class_type.targs_mut(), &SmallSet::new(), self);
         self.solver()
-            .finish_class_targs(class_type.targs_mut(), self.uniques);
+            .finish_class_targs(class_type.targs_mut(), self.uniques, self);
         // Finalizing the fresh vars is required; its specialization errors are dropped because this
         // is best-effort param inference with no call site to report them against.
         let _ = self.finish_quantified(vs, self.solver().config.infer_with_first_use);

@@ -1410,7 +1410,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Some(&mut ctor_targs),
         );
         self.solver()
-            .finish_class_targs(&mut ctor_targs, self.uniques);
+            .finish_class_targs(&mut ctor_targs, self.uniques, self);
         ret.ty.subst_mut(&ctor_targs.substitution_map());
         Some(ret)
     }
@@ -1942,7 +1942,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     // an unavailable or inferred return annotation should not erase the known
                     // constructed class. Those cases continue to `__init__` below.
                     self.solver()
-                        .finish_class_targs(cls.targs_mut(), self.uniques);
+                        .finish_class_targs(cls.targs_mut(), self.uniques, self);
                     let specialization_errors = self
                         .finish_quantified(vs, self.solver().config.infer_with_first_use)
                         .err();
@@ -2038,7 +2038,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             );
         }
         self.solver()
-            .finish_class_targs(cls.targs_mut(), self.uniques);
+            .finish_class_targs(cls.targs_mut(), self.uniques, self);
         let specialization_errors = self
             .finish_quantified(vs, self.solver().config.infer_with_first_use)
             .err();
@@ -2176,7 +2176,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Some(typed_dict.targs_mut()),
         );
         self.solver()
-            .finish_class_targs(typed_dict.targs_mut(), self.uniques);
+            .finish_class_targs(typed_dict.targs_mut(), self.uniques, self);
         let specialization_errors = self
             .finish_quantified(vs, self.solver().config.infer_with_first_use)
             .err();
@@ -3652,7 +3652,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 .visit(&mut |ty| ty.collect_quantifieds(&mut parameter_tparams));
             for q in class_tparams.iter() {
                 if !parameter_tparams.contains(q) {
-                    let gradual = q.as_gradual_type();
+                    let gradual = q.as_gradual_type(self);
                     callable
                         .ret
                         .subst_mut_fn(&mut |candidate| (candidate == q).then(|| gradual.clone()));

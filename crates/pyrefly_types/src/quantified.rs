@@ -288,7 +288,8 @@ pub enum QuantifiedKind {
 }
 
 impl QuantifiedKind {
-    fn empty_value(self) -> Type {
+    /// The gradual form of a type parameter of this kind that has no default.
+    pub fn empty_value(self) -> Type {
         match self {
             QuantifiedKind::TypeVar => Type::any_implicit(),
             QuantifiedKind::IntVar => gradual_size(),
@@ -431,7 +432,7 @@ impl Quantified {
     pub fn display_with_bounds<'a>(&'a self, env: &'a dyn TypeEnv) -> impl Display + 'a {
         Fmt(move |f| {
             write!(f, "{}", self.display_name_with_prefix())?;
-            match self.restriction() {
+            match self.restriction_in(env) {
                 Restriction::Bound(t) => write!(f, ": {}", t.display_with(env))?,
                 Restriction::Constraints(ts) => {
                     write!(f, ": (")?;
@@ -446,7 +447,7 @@ impl Quantified {
                 Restriction::ShapeExtension(extension) => write!(f, ": {extension}")?,
                 Restriction::Unrestricted => {}
             }
-            if let Some(default) = self.default() {
+            if let Some(default) = self.default_in(env) {
                 write!(f, " = {}", default.display_with(env))?;
             }
             Ok(())
@@ -506,25 +507,37 @@ impl Quantified {
             .then_some(self.identity.anchor.index)
     }
 
-    pub fn as_gradual_type_helper(kind: QuantifiedKind, default: Option<&Type>) -> Type {
+    /// The gradual form of a type parameter of kind `kind` whose default is `default`: the default
+    /// with every type variable in it replaced by its own gradual form.
+    pub fn as_gradual_type_helper<E: TypeEnv + ?Sized>(
+        kind: QuantifiedKind,
+        default: Option<&Type>,
+        env: &E,
+    ) -> Type {
         default.map_or_else(
             || kind.empty_value(),
             |default| {
                 default.clone().transform(&mut |default| match default {
                     Type::TypeVar(t) => {
                         *default =
-                            Self::as_gradual_type_helper(QuantifiedKind::TypeVar, t.default())
+                            Self::as_gradual_type_helper(QuantifiedKind::TypeVar, t.default(), env)
                     }
                     Type::TypeVarTuple(t) => {
-                        *default =
-                            Self::as_gradual_type_helper(QuantifiedKind::TypeVarTuple, t.default())
+                        *default = Self::as_gradual_type_helper(
+                            QuantifiedKind::TypeVarTuple,
+                            t.default(),
+                            env,
+                        )
                     }
                     Type::ParamSpec(p) => {
-                        *default =
-                            Self::as_gradual_type_helper(QuantifiedKind::ParamSpec, p.default())
+                        *default = Self::as_gradual_type_helper(
+                            QuantifiedKind::ParamSpec,
+                            p.default(),
+                            env,
+                        )
                     }
                     Type::Quantified(q) => {
-                        *default = q.as_gradual_type();
+                        *default = q.as_gradual_type(env);
                     }
                     _ => {}
                 })
@@ -532,7 +545,7 @@ impl Quantified {
         )
     }
 
-    pub fn as_gradual_type(&self) -> Type {
-        Self::as_gradual_type_helper(self.kind(), self.default())
+    pub fn as_gradual_type<E: TypeEnv + ?Sized>(&self, env: &E) -> Type {
+        Self::as_gradual_type_helper(self.kind(), self.default_in(env), env)
     }
 }

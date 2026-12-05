@@ -264,7 +264,7 @@ struct DecoratorParamHints {
 }
 
 impl DecoratorParamHints {
-    fn from_callable(callable: Callable) -> Option<Self> {
+    fn from_callable(callable: Callable, env: &dyn TypeEnv) -> Option<Self> {
         match callable.params {
             Params::List(params) => {
                 let positional = params
@@ -279,7 +279,7 @@ impl DecoratorParamHints {
                             // function's unannotated parameters — they're unbound type
                             // variables that would cause false positive errors at call
                             // sites. Replace them with their gradual form (typically Any).
-                            ty.subst_mut_fn(&mut |q| Some(q.as_gradual_type()));
+                            ty.subst_mut_fn(&mut |q| Some(q.as_gradual_type(env)));
                             Some(ty)
                         }
                         _ => None,
@@ -332,7 +332,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         .next()
                         .map(|(sig, _)| sig.clone())
                 })
-                .and_then(DecoratorParamHints::from_callable)
+                .and_then(|x| DecoratorParamHints::from_callable(x, self))
         })
     }
 
@@ -673,7 +673,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 let mut instance = self.heap.mk_class_type(self.as_class_type_unchecked(cls));
                 // The bound accepts every specialization of the defining class.
                 instance.subst_mut_fn(&mut |q| {
-                    Some(Quantified::as_gradual_type_helper(q.kind(), None))
+                    Some(Quantified::as_gradual_type_helper(q.kind(), None, self))
                 });
                 let class = self.heap.mk_type_of(instance.clone());
                 let receiver = Quantified::type_var(
@@ -2320,7 +2320,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             // the type isn't callable.
             let substitution_map: SmallMap<_, _> = new_tparams
                 .iter()
-                .map(|p| (p, p.as_gradual_type()))
+                .map(|p| (p, p.as_gradual_type(self)))
                 .collect();
             return inferred_ty.subst(&substitution_map.iter().map(|(k, v)| (*k, v)).collect());
         }
