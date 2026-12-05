@@ -40,10 +40,12 @@ $ mkdir -p $TMPDIR/baseline_override && \
 
 ## Baseline path is resolved relative to config file
 
+Rows in the baseline are relative to the config's directory, not the current directory.
+
 ```scrut {output_stream: stderr}
 $ mkdir -p $TMPDIR/baseline_relative/subdir && \
 > echo "b: str = 1" > $TMPDIR/baseline_relative/subdir/bad.py && \
-> echo '{"errors": [{"line": 1, "column": 10, "stop_line": 1, "stop_column": 11, "path": "bad.py", "code": -2, "name": "bad-assignment", "description": "test", "concise_description": "test"}]}' > $TMPDIR/baseline_relative/my_baseline.json && \
+> echo '{"errors": [{"line": 1, "column": 10, "stop_line": 1, "stop_column": 11, "path": "subdir/bad.py", "code": -2, "name": "bad-assignment", "description": "test", "concise_description": "test"}]}' > $TMPDIR/baseline_relative/my_baseline.json && \
 > echo 'baseline = "my_baseline.json"' > $TMPDIR/baseline_relative/pyrefly.toml && \
 > cd $TMPDIR/baseline_relative/subdir && $PYREFLY check bad.py
  INFO 0 errors
@@ -147,10 +149,10 @@ $ mkdir -p $TMPDIR/baseline_unused_type_ignore_check && \
 
 ## Each config's baseline applies to the files under that config
 
-Bug: a check of files under several configs applies the baseline of one file's
-config to every file, with rows relative to the current directory. Which config
-is used depends on the order in which the files load. Here each baseline lists the
-error of its project relative to the config's directory, and no row matches.
+A check of files under several configs applies each config's baseline to the files
+of that config, with rows relative to the config's directory. Here each baseline
+lists the error of its project relative to the config's directory, and every row
+matches.
 
 ```scrut {output_stream: stdout}
 $ mkdir -p $TMPDIR/baseline_multi_config/a $TMPDIR/baseline_multi_config/b && \
@@ -160,23 +162,19 @@ $ mkdir -p $TMPDIR/baseline_multi_config/a $TMPDIR/baseline_multi_config/b && \
 > echo '{"errors": [{"column": 10, "path": "x.py", "name": "bad-assignment", "concise_description": "test"}]}' > a/baseline.json && \
 > echo '{"errors": [{"column": 10, "path": "y.py", "name": "bad-assignment", "concise_description": "test"}]}' > b/baseline.json && \
 > $PYREFLY check a/x.py b/y.py --output-format=min-text
-ERROR a/x.py:1:10-11: `Literal[1]` is not assignable to `str` [bad-assignment]
-ERROR b/y.py:1:10-11: `Literal[1]` is not assignable to `str` [bad-assignment]
-[1]
+[0]
 ```
 
-Bug: a project checked with `--config` from another directory matches rows relative
-to the current directory.
+A project checked with `--config` from another directory also matches rows relative
+to the config's directory.
 
 ```scrut {output_stream: stdout}
 $ cd $TMPDIR/baseline_multi_config && \
 > $PYREFLY check --config b/pyrefly.toml --output-format=min-text
-ERROR b/y.py:1:10-11: `Literal[1]` is not assignable to `str` [bad-assignment]
-[1]
+[0]
 ```
 
-Bug: with rows relative to the current directory, only one baseline applies, so one
-of the two errors is reported.
+Rows relative to the current directory do not match.
 
 ```scrut {output_stream: stdout}
 $ mkdir -p $TMPDIR/baseline_multi_config_cwd/a $TMPDIR/baseline_multi_config_cwd/b && \
@@ -186,14 +184,15 @@ $ mkdir -p $TMPDIR/baseline_multi_config_cwd/a $TMPDIR/baseline_multi_config_cwd
 > echo '{"errors": [{"column": 10, "path": "a/x.py", "name": "bad-assignment", "concise_description": "test"}]}' > a/baseline.json && \
 > echo '{"errors": [{"column": 10, "path": "b/y.py", "name": "bad-assignment", "concise_description": "test"}]}' > b/baseline.json && \
 > $PYREFLY check a/x.py b/y.py --output-format=min-text
-ERROR ?/?.py:1:10-11: `Literal[1]` is not assignable to `str` [bad-assignment] (glob)
+ERROR a/x.py:1:10-11: `Literal[1]` is not assignable to `str` [bad-assignment]
+ERROR b/y.py:1:10-11: `Literal[1]` is not assignable to `str` [bad-assignment]
 [1]
 ```
 
 ## `--update-baseline` writes each config's baseline
 
-Bug: `--update-baseline` writes the baseline of one config only, with rows for every
-file relative to the current directory.
+`--update-baseline` writes the baseline of each config, with the rows of that
+config's files relative to the config's directory.
 
 ```scrut {output_stream: stdout}
 $ mkdir -p $TMPDIR/baseline_multi_update/a $TMPDIR/baseline_multi_update/b && \
@@ -208,24 +207,23 @@ ERROR b/y.py:1:10-11: `Literal[1]` is not assignable to `str` [bad-assignment]
 
 ```scrut {output_stream: stdout}
 $ cd $TMPDIR/baseline_multi_update && cat */baseline.json | $JQ -c '[.errors[].path]'
-["a/x.py","b/y.py"]
+["x.py"]
+["y.py"]
 [0]
 ```
 
-Bug: a later check can use the other config, whose baseline was not written.
+A later check matches every row of both baselines.
 
 ```scrut {output_stream: stderr}
 $ cd $TMPDIR/baseline_multi_update && \
 > $PYREFLY check a/x.py b/y.py --error-stale-baseline --summary=none || echo "exit $?" >&2
-`--error-stale-baseline` requires an existing baseline file, but `*/baseline.json` does not exist (glob?)
-exit 1 (glob?)
 [0]
 ```
 
 ## Baseline actions use the baselines of all checked configs
 
-Bug: when only one of two configs sets a baseline, `--update-baseline` fails or
-writes rows for every file, depending on which config is used.
+When only one of two configs sets a baseline, `--update-baseline` writes that
+baseline with the rows of that config's files.
 
 ```scrut {output_stream: stderr}
 $ mkdir -p $TMPDIR/baseline_multi_one/a $TMPDIR/baseline_multi_one/b && \
@@ -233,18 +231,17 @@ $ mkdir -p $TMPDIR/baseline_multi_one/a $TMPDIR/baseline_multi_one/b && \
 > echo "x: str = 1" > a/x.py && echo "y: str = 1" > b/y.py && \
 > touch a/pyrefly.toml && echo 'baseline = "baseline.json"' > b/pyrefly.toml && \
 > $PYREFLY check a/x.py b/y.py --update-baseline --summary=none --output-format=omit-errors
-`--update-baseline` requires a baseline file set by `--baseline` or configuration (glob?)
 [1]
 ```
 
 ```scrut {output_stream: stdout}
 $ cd $TMPDIR/baseline_multi_one && cat */baseline.json 2>/dev/null | $JQ -c '[.errors[].path]'
-\["a/x\.py","b/y\.py"\] (re?)
+["y.py"]
 [0]
 ```
 
-Bug: when the baseline file of one of two configs is missing, `--error-stale-baseline`
-and `--prune-baseline` fail or go on, depending on which config is used.
+When the baseline file of one of two configs is missing, `--error-stale-baseline`
+and `--prune-baseline` fail.
 
 ```scrut {output_stream: stderr}
 $ mkdir -p $TMPDIR/baseline_multi_missing/a $TMPDIR/baseline_multi_missing/b && \
@@ -253,14 +250,33 @@ $ mkdir -p $TMPDIR/baseline_multi_missing/a $TMPDIR/baseline_multi_missing/b && 
 > echo 'baseline = "baseline.json"' > a/pyrefly.toml && cp a/pyrefly.toml b/pyrefly.toml && \
 > echo '{"errors": [{"column": 10, "path": "a/x.py", "name": "bad-assignment", "concise_description": "test"}]}' > a/baseline.json && \
 > $PYREFLY check a/x.py b/y.py --error-stale-baseline --summary=none --output-format=omit-errors
-`--error-stale-baseline` requires an existing baseline file, but `*/b/baseline.json` does not exist (glob?)
+`--error-stale-baseline` requires an existing baseline file, but `*/b/baseline.json` does not exist (glob)
 [1]
 ```
 
 ```scrut {output_stream: stderr}
 $ cd $TMPDIR/baseline_multi_missing && \
 > $PYREFLY check a/x.py b/y.py --prune-baseline --summary=none --output-format=omit-errors
-`--prune-baseline` requires an existing baseline file, but `*/b/baseline.json` does not exist (glob?)
- INFO Skipped baseline pruning because new errors remain (glob?)
+`--prune-baseline` requires an existing baseline file, but `*/b/baseline.json` does not exist (glob)
 [1]
+```
+
+Each config writes its baseline in its own `baseline-format`.
+
+```scrut {output_stream: stdout}
+$ mkdir -p $TMPDIR/baseline_multi_format/a $TMPDIR/baseline_multi_format/b && \
+> cd $TMPDIR/baseline_multi_format && \
+> echo "x: str = 1" > a/x.py && echo "y: str = 1" > b/y.py && \
+> echo 'baseline = "baseline.json"' > a/pyrefly.toml && \
+> printf 'baseline = "baseline.json"\nbaseline-format = "minimal"\n' > b/pyrefly.toml && \
+> $PYREFLY check a/x.py b/y.py --update-baseline --summary=none --output-format=omit-errors
+[1]
+```
+
+```scrut {output_stream: stdout}
+$ cd $TMPDIR/baseline_multi_format && \
+> $JQ -c '.errors[] | [.path, keys]' a/baseline.json b/baseline.json
+["x.py",["column","concise_description","name","path","severity"]]
+["y.py",["column","name","path"]]
+[0]
 ```

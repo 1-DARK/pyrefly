@@ -645,10 +645,6 @@ impl OutputArgs {
             .or_else(|| config.and_then(|config| config.min_severity))
             .or_else(|| self.report_pysa.is_some().then_some(Severity::Error));
         OutputDefaults {
-            baseline: self
-                .baseline
-                .clone()
-                .or_else(|| config.and_then(|config| config.baseline.clone())),
             baseline_error_level: self
                 .baseline_error_level
                 .or_else(|| config.and_then(|config| config.baseline_error_level))
@@ -698,7 +694,6 @@ impl OutputArgs {
 /// The effective values of the output settings that a project configuration can supply.
 #[derive(Clone, Debug, PartialEq)]
 struct OutputDefaults {
-    baseline: Option<PathBuf>,
     baseline_error_level: Severity,
     baseline_matching_mode: BaselineMatchingMode,
     baseline_format: BaselineFormat,
@@ -1799,7 +1794,7 @@ impl IncrementalCheckCommand {
             )
         });
         let defaults = args.output.resolve(config.as_deref());
-        let run = args.prepare_cli_run(timings, transaction, version, handles, &defaults)?;
+        let run = args.prepare_cli_run(timings, transaction, version, handles)?;
         check.run(|transaction, handles, sourcedb_errors| {
             let result = args.finish_cli_run(
                 run,
@@ -2154,7 +2149,7 @@ impl CheckArgs {
         upsell: UpsellDecision,
         inspect: impl FnOnce(&[CollectedDiagnostic<'_>], &Path) -> R,
     ) -> anyhow::Result<(CommandExitStatus, R)> {
-        let run = self.prepare_cli_run(timings, transaction, version, handles, defaults)?;
+        let run = self.prepare_cli_run(timings, transaction, version, handles)?;
         transaction.run(handles, require, None);
         self.finish_cli_run(
             run,
@@ -2174,7 +2169,6 @@ impl CheckArgs {
         transaction: &mut Transaction,
         version: &str,
         handles: &[Handle],
-        defaults: &OutputDefaults,
     ) -> anyhow::Result<PreparedCliRun> {
         // Baseline maintenance actions are mutually exclusive.
         let baseline_action = if self.output.update_baseline {
@@ -2187,24 +2181,38 @@ impl CheckArgs {
             None
         };
         if let Some(flag) = baseline_action {
+            let baselines: SmallSet<PathBuf> = match &self.output.baseline {
+                Some(path) => SmallSet::from_iter([path.clone()]),
+                None => handles
+                    .iter()
+                    .filter_map(|handle| {
+                        transaction
+                            .config_finder()
+                            .python_file(
+                                ModuleNameWithKind::guaranteed(handle.module()),
+                                handle.path(),
+                            )
+                            .baseline
+                            .clone()
+                    })
+                    .collect(),
+            };
             ensure!(
-                defaults.baseline.is_some(),
+                !baselines.is_empty(),
                 "`{flag}` requires a baseline file set by `--baseline` or configuration"
             );
-        }
-        // `--update-baseline` regenerates the baseline from the current run, so a
-        // missing file is fine. The other actions operate on the existing baseline,
-        // so a missing file is a user error (typically a
-        // wrong `--baseline` path) rather than a silent success.
-        if let Some(flag) = baseline_action
-            && !self.output.update_baseline
-            && let Some(baseline_path) = defaults.baseline.as_deref()
-        {
-            ensure!(
-                baseline_path.exists(),
-                "`{flag}` requires an existing baseline file, but `{}` does not exist",
-                baseline_path.display()
-            );
+            // `--update-baseline` regenerates the baseline from the current run, so a
+            // missing file is fine. The other actions operate on the existing baseline,
+            // so a missing file is a user error (typically a
+            // wrong `--baseline` path) rather than a silent success.
+            if !self.output.update_baseline
+                && let Some(missing) = baselines.iter().find(|path| !path.exists())
+            {
+                bail!(
+                    "`{flag}` requires an existing baseline file, but `{}` does not exist",
+                    missing.display()
+                );
+            }
         }
         let memory_trace = MemoryUsageTrace::start(Duration::from_secs_f32(0.1));
 
@@ -2338,8 +2346,9 @@ impl CheckArgs {
         diagnostics.extend(collected.hints);
         diagnostics.extend(collected.directives);
 
-        // The baseline, if any, covers every checked file, with paths relative to `relative_to`.
-        let (mut ungrouped, groups) = match defaults.baseline.as_deref() {
+        // An explicit `--baseline` covers every checked file, with paths relative to
+        // `relative_to`. Otherwise each config's baseline covers the files of that config.
+        let (mut ungrouped, groups) = match self.output.baseline.as_deref() {
             Some(path) => (
                 Vec::new(),
                 vec![BaselineGroup {
@@ -2352,7 +2361,7 @@ impl CheckArgs {
                     errors: diagnostics,
                 }],
             ),
-            None => (diagnostics, Vec::new()),
+            None => loads.group_by_config_baseline(diagnostics),
         };
 
         let only_filter = defaults
@@ -4018,7 +4027,6 @@ def go(w: Widget) -> int:
         let output = OutputArgs::parse_from(["pyrefly-check"]);
         let defaults = output.resolve(None);
 
-        assert_eq!(defaults.baseline, None);
         assert_eq!(defaults.baseline_error_level, Severity::Ignore);
         assert_eq!(
             defaults.baseline_matching_mode,
