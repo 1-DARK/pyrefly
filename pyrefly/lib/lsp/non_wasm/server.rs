@@ -4259,14 +4259,17 @@ impl Server {
                 collected.ordinary.extend(unused_ignores.ordinary);
                 collected.ordinary.extend(unused_ignores.hints);
                 collected.ordinary.append(&mut collected.hints);
-                let group: BaselineGroup<Error> = BaselineGroup::for_config(&config)
-                    .expect("only configs with a baseline are grouped");
+                // `errors` holds only the saved files of this group, so the baseline covers
+                // every module in it.
+                let mut group = BaselineGroup {
+                    config: None,
+                    errors: collected.ordinary,
+                    ..BaselineGroup::for_config(&config)
+                        .expect("only configs with a baseline are grouped")
+                };
                 let applied = errors.apply_baseline(
-                    &mut collected.ordinary,
+                    &mut group,
                     &mut collected.baseline,
-                    Some(group.path),
-                    group.relative_to,
-                    group.matching_mode,
                     Some(StaleRowScope::CheckedOnly),
                 );
                 let BaselineApplyResult::Applied {
@@ -4277,17 +4280,13 @@ impl Server {
                 else {
                     return None;
                 };
-                // `apply_baseline` leaves the diagnostics that matched no row in `ordinary`.
+                // `apply_baseline` leaves the diagnostics that matched no row in the group.
                 // Judge them against the threshold the baseline was written at, so one the
                 // baseline would never have recorded — a warning, say, under a default
                 // error-only baseline — does not block maintenance for as long as it lasts.
                 let threshold = retained.min_severity.unwrap_or(Severity::Error);
                 let mut unfixed: HashSet<PathBuf> = HashSet::new();
-                for error in collected
-                    .ordinary
-                    .iter()
-                    .filter(|e| e.severity() >= threshold)
-                {
+                for error in group.errors.iter().filter(|e| e.severity() >= threshold) {
                     // A diagnostic whose path does not resolve cannot be attributed to any
                     // of the saved files, so there is no telling which of them is mid-fix.
                     // Skip the baseline rather than risk dropping a row that still matches.

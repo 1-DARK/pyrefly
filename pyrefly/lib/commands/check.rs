@@ -110,6 +110,7 @@ use crate::error::suppress::UnusedIgnoreKind;
 use crate::module::typeshed::typeshed;
 use crate::module::typeshed_third_party::typeshed_third_party;
 use crate::report;
+use crate::state::errors::BaselineGroup;
 use crate::state::load::FileContents;
 use crate::state::require::Require;
 use crate::state::require::RequireLevels;
@@ -2328,35 +2329,32 @@ impl CheckArgs {
         let (collected, unused_ignores) =
             transaction.install(|| loads.collect_error_refs_with_unused_ignores());
         let shown_unused_ignores = loads.shown_unused_ignore_errors(&unused_ignores);
-        let mut ordinary = collected.ordinary;
-        ordinary.reserve_exact(shown_unused_ignores.len() + collected.hints.len());
-        ordinary.extend(shown_unused_ignores);
-        // Hints go through baselines and `--min-severity` like other diagnostics.
-        ordinary.extend(collected.hints);
-        let mut baseline = Vec::new();
-
-        let baseline_apply_result = loads.apply_baseline(
-            &mut ordinary,
-            &mut baseline,
-            defaults.baseline.as_deref(),
-            relative_to.as_path(),
-            defaults.baseline_matching_mode,
-            // A CLI check covers the whole project, so a row whose file is gone really is
-            // stale rather than merely out of scope.
-            (self.output.prune_baseline || self.output.error_stale_baseline)
-                .then_some(StaleRowScope::CheckedOrMissing),
+        let mut diagnostics = collected.ordinary;
+        diagnostics.reserve_exact(
+            shown_unused_ignores.len() + collected.hints.len() + collected.directives.len(),
         );
+        diagnostics.extend(shown_unused_ignores);
+        // Hints go through baselines and `--min-severity` like other diagnostics.
+        diagnostics.extend(collected.hints);
+        diagnostics.extend(collected.directives);
 
-        let (baseline_status, unused_baseline_entries, retained_baseline_entries) =
-            baseline_apply_result.resolve(self.output.update_baseline)?;
-        // New errors can hide existing diagnostics, so their absence does not prove a row
-        // stale. Display filters must not make an incomplete check safe to prune.
-        let baseline_prune_blocked = self.output.prune_baseline
-            && (config_errors_count > 0
-                || ordinary
-                    .iter()
-                    .chain(&collected.directives)
-                    .any(|e| e.severity() >= defaults.min_severity));
+        // The baseline, if any, covers every checked file, with paths relative to `relative_to`.
+        let (mut ungrouped, groups) = match defaults.baseline.as_deref() {
+            Some(path) => (
+                Vec::new(),
+                vec![BaselineGroup {
+                    path,
+                    relative_to: &relative_to,
+                    matching_mode: defaults.baseline_matching_mode,
+                    format: defaults.baseline_format,
+                    error_level: Some(defaults.baseline_error_level),
+                    config: None,
+                    errors: diagnostics,
+                }],
+            ),
+            None => (diagnostics, Vec::new()),
+        };
+
         let only_filter = defaults
             .only
             .as_ref()
@@ -2374,36 +2372,77 @@ impl CheckArgs {
                 .map(|e| e.with_baseline_status(status))
                 .collect::<Vec<_>>()
         };
-
-        let directives = with_status(collected.directives, baseline_status);
-        let mut ordinary_errors = with_status(ordinary, baseline_status);
-
-        // Baseline matches are displayed at a capped severity. Baseline maintenance uses
-        // the original severity and baseline representation.
-        let baseline_error_level = defaults.baseline_error_level;
-        let mut baseline_errors = if baseline_error_level == Severity::Ignore {
-            Vec::new()
-        } else {
-            baseline
-                .iter()
-                .filter(|e| shown_kind(e))
-                .map(|e| {
-                    e.with_severity(e.severity().min(baseline_error_level))
-                        .with_baseline_status(BaselineStatus::Matched)
-                })
-                .collect()
-        };
-
         let min_severity = defaults.min_severity;
         let fails = |e: &&CollectedDiagnostic| e.severity() >= min_severity;
-        // The baseline only tracks errors that meet the min-severity threshold.
-        let new_baseline = self.output.update_baseline.then(|| {
-            let mut rows = baseline;
-            rows.retain(|e| e.severity() >= min_severity);
-            rows.extend(ordinary_errors.iter().filter(fails).copied());
-            prepare_baseline_rows(&mut rows, defaults.baseline_matching_mode);
-            rows
-        });
+        // Directives bypass the baseline.
+        let is_directive = |e: &mut CollectedDiagnostic| e.error().error_kind().is_directive();
+
+        let mut directives = Vec::new();
+        // New errors can hide existing diagnostics, so their absence does not prove a row
+        // stale. Display filters must not make an incomplete check safe to prune.
+        let mut new_errors_remain = config_errors_count > 0;
+        // Record the directives and the diagnostics that no baseline row matched, and
+        // return those diagnostics as they are displayed.
+        let mut add_unmatched = |group_directives: Vec<_>, unmatched: Vec<_>, status| {
+            new_errors_remain |= unmatched
+                .iter()
+                .chain(&group_directives)
+                .any(|e: &CollectedDiagnostic| e.severity() >= min_severity);
+            directives.extend(with_status(group_directives, status));
+            with_status(unmatched, status)
+        };
+
+        // A CLI check covers the whole project, so a row whose file is gone really is
+        // stale rather than merely out of scope.
+        let stale_rows = (self.output.prune_baseline || self.output.error_stale_baseline)
+            .then_some(StaleRowScope::CheckedOrMissing);
+        let mut ordinary_errors = Vec::new();
+        let mut baseline_errors = Vec::new();
+        let mut unused_baseline_entries = 0;
+        let mut updated_baselines = Vec::new();
+        let mut pruned_baselines = Vec::new();
+        for mut group in groups {
+            let group_directives = group.errors.extract_if(.., is_directive).collect();
+            let mut matched = Vec::new();
+            let (status, unused_entry_count, retained) = loads
+                .apply_baseline(&mut group, &mut matched, stale_rows)
+                .resolve(self.output.update_baseline)?;
+            unused_baseline_entries += unused_entry_count;
+
+            // Baseline matches are displayed at a capped severity. Baseline maintenance uses
+            // the original severity and baseline representation.
+            let error_level = self
+                .output
+                .baseline_error_level
+                .or(group.error_level)
+                .unwrap_or(Severity::Ignore);
+            if error_level != Severity::Ignore {
+                baseline_errors.extend(matched.iter().filter(|e| shown_kind(e)).map(|e| {
+                    e.with_severity(e.severity().min(error_level))
+                        .with_baseline_status(BaselineStatus::Matched)
+                }));
+            }
+
+            let unmatched = add_unmatched(group_directives, group.errors, status);
+            if self.output.update_baseline {
+                // The baseline only tracks errors that meet the min-severity threshold.
+                matched.retain(|e| e.severity() >= min_severity);
+                matched.extend(unmatched.iter().filter(fails).copied());
+                prepare_baseline_rows(&mut matched, group.matching_mode);
+                group.errors = matched;
+                updated_baselines.push(group);
+            } else if self.output.prune_baseline && unused_entry_count > 0 {
+                pruned_baselines.push((group.path, retained));
+            }
+            ordinary_errors.extend(unmatched);
+        }
+        let ungrouped_directives = ungrouped.extract_if(.., is_directive).collect();
+        ordinary_errors.extend(add_unmatched(
+            ungrouped_directives,
+            ungrouped,
+            BaselineStatus::NotConfigured,
+        ));
+        let baseline_prune_blocked = self.output.prune_baseline && new_errors_remain;
 
         // Filter by the shown severity. Directives are not subject to this
         // filter — they are merged separately in the output step below.
@@ -2441,26 +2480,21 @@ impl CheckArgs {
         // `--prune-baseline` rewrites only when the check is safe and there is something to drop.
         let rewriting_baseline =
             self.output.prune_baseline && !baseline_prune_blocked && unused_baseline_entries > 0;
-        if let Some(new_baseline) = new_baseline {
-            let baseline_path = defaults
-                .baseline
-                .as_ref()
-                .expect("a baseline action requires a baseline path");
+        for group in &updated_baselines {
             write_baseline_errors_to_file(
-                baseline_path,
-                relative_to.as_path(),
-                &new_baseline,
-                defaults.baseline_matching_mode,
-                defaults.baseline_format,
+                group.path,
+                group.relative_to,
+                &group.errors,
+                group.matching_mode,
+                group.format,
                 min_severity,
             )?;
-        } else if rewriting_baseline {
-            let baseline_path = defaults
-                .baseline
-                .as_ref()
-                .expect("a baseline action requires a baseline path");
+        }
+        if rewriting_baseline {
             // Pruning removes entries and preserves the format of remaining ones.
-            write_baseline_file(baseline_path, &retained_baseline_entries, None)?;
+            for (path, retained) in &pruned_baselines {
+                write_baseline_file(path, retained, None)?;
+            }
         }
         if rewriting_baseline {
             info!(

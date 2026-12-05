@@ -40,6 +40,7 @@ use ruff_text_size::TextSize;
 use starlark_map::small_map::SmallMap;
 use starlark_map::small_set::SmallSet;
 
+use crate::config::config::BaselineFormat;
 use crate::config::config::BaselineMatchingMode;
 use crate::config::config::ConfigFile;
 use crate::error::baseline::BaselineProcessor;
@@ -305,13 +306,17 @@ pub struct Errors {
     loads: Vec<LoadErrors>,
 }
 
-/// A baseline file, the settings it is read with, and the diagnostics it governs.
+/// A baseline file, the settings it is read and written with, and the diagnostics it governs.
 pub(crate) struct BaselineGroup<'a, E> {
     pub(crate) path: &'a Path,
     /// The directory that relative paths in the baseline resolve against.
     pub(crate) relative_to: &'a Path,
     pub(crate) matching_mode: BaselineMatchingMode,
+    pub(crate) format: BaselineFormat,
     pub(crate) error_level: Option<Severity>,
+    /// The config whose checked modules the baseline covers, or `None` if it covers every
+    /// checked module.
+    pub(crate) config: Option<&'a ArcId<ConfigFile>>,
     pub(crate) errors: Vec<E>,
 }
 
@@ -328,7 +333,9 @@ impl<'a, E> BaselineGroup<'a, E> {
                 .or_else(|| path.parent())
                 .unwrap_or_else(|| Path::new("")),
             matching_mode: config.baseline_matching_mode,
+            format: config.baseline_format,
             error_level: config.baseline_error_level,
+            config: Some(config),
             errors: Vec::new(),
         })
     }
@@ -337,8 +344,6 @@ impl<'a, E> BaselineGroup<'a, E> {
 /// Outcome of applying a baseline file.
 #[derive(Debug)]
 pub enum BaselineApplyResult {
-    /// No baseline path was configured.
-    NotConfigured,
     /// A path was configured but no file exists on disk. Tolerated as
     /// `NotCompared` in ordinary `check`; `--prune`/`--error-stale-baseline`
     /// require an existing file elsewhere.
@@ -369,9 +374,6 @@ impl BaselineApplyResult {
         tolerate_read_error: bool,
     ) -> anyhow::Result<(BaselineStatus, usize, BaselineErrors)> {
         match self {
-            Self::NotConfigured => {
-                Ok((BaselineStatus::NotConfigured, 0, BaselineErrors::default()))
-            }
             Self::NotFound => Ok((BaselineStatus::NotCompared, 0, BaselineErrors::default())),
             Self::Applied {
                 unused_entry_count,
@@ -509,29 +511,21 @@ impl Errors {
         Some(errors)
     }
 
-    /// Apply baseline filtering to already-collected errors in place.
-    /// `relative_to` resolves relative paths stored in the baseline file.
-    /// A missing file is mapped to `NotFound` (benign), not `FailedToRead`,
+    /// Match the diagnostics of `group` against its baseline file, moving the matched ones to
+    /// `baseline`. A missing file is mapped to `NotFound` (benign), not `FailedToRead`,
     /// so there is no TOCTOU race between `exists()` and reading the file.
-    pub fn apply_baseline<E: ReportedError>(
+    pub(crate) fn apply_baseline<E: ReportedError>(
         &self,
-        ordinary: &mut Vec<E>,
+        group: &mut BaselineGroup<'_, E>,
         baseline: &mut Vec<E>,
-        baseline_path: Option<&Path>,
-        relative_to: &Path,
-        matching_mode: BaselineMatchingMode,
         stale_rows: Option<StaleRowScope>,
     ) -> BaselineApplyResult {
-        let Some(baseline_path) = baseline_path else {
-            return BaselineApplyResult::NotConfigured;
-        };
-
-        let fail_ctx = || format!("failed to read baseline file `{}`", baseline_path.display());
+        let fail_ctx = || format!("failed to read baseline file `{}`", group.path.display());
 
         // Read via `std::fs` rather than `fs_anyhow` so that a missing baseline is
         // identified by the `ErrorKind` of this exact call, rather than by searching
         // an `anyhow` chain where an unrelated `NotFound` could be mistaken for it.
-        let content = match fs::read_to_string(baseline_path) {
+        let content = match fs::read_to_string(group.path) {
             Ok(content) => content,
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 return BaselineApplyResult::NotFound;
@@ -544,35 +538,49 @@ impl Errors {
         };
 
         if let Some(scope) = stale_rows {
-            let processor =
-                match TrackedBaselineProcessor::from_json(&content, relative_to, matching_mode)
-                    .with_context(fail_ctx)
-                {
-                    Ok(p) => p,
-                    Err(e) => return BaselineApplyResult::FailedToRead(e),
-                };
+            let processor = match TrackedBaselineProcessor::from_json(
+                &content,
+                group.relative_to,
+                group.matching_mode,
+            )
+            .with_context(fail_ctx)
+            {
+                Ok(p) => p,
+                Err(e) => return BaselineApplyResult::FailedToRead(e),
+            };
             let checked_paths: HashSet<_> = self
                 .loads
                 .iter()
-                .filter(|module| module.load.error_style != ErrorStyle::Never)
+                .filter(|module| {
+                    module.load.error_style != ErrorStyle::Never
+                        && group.config.is_none_or(|config| &module.config == config)
+                })
                 .map(|module| {
-                    normalize_baseline_path(module.load.module_info.path().as_path(), relative_to)
+                    normalize_baseline_path(
+                        module.load.module_info.path().as_path(),
+                        group.relative_to,
+                    )
                 })
                 .collect();
-            let result = processor.process_errors(ordinary, baseline, &checked_paths, scope);
+            let result =
+                processor.process_errors(&mut group.errors, baseline, &checked_paths, scope);
             BaselineApplyResult::Applied {
                 unused_entry_count: result.unused_entry_count,
                 retained: result.retained,
                 source: content,
             }
         } else {
-            let processor = match BaselineProcessor::from_json(&content, relative_to, matching_mode)
-                .with_context(fail_ctx)
+            let processor = match BaselineProcessor::from_json(
+                &content,
+                group.relative_to,
+                group.matching_mode,
+            )
+            .with_context(fail_ctx)
             {
                 Ok(p) => p,
                 Err(e) => return BaselineApplyResult::FailedToRead(e),
             };
-            processor.process_errors(ordinary, baseline);
+            processor.process_errors(&mut group.errors, baseline);
             BaselineApplyResult::Applied {
                 unused_entry_count: 0,
                 retained: BaselineErrors::default(),
