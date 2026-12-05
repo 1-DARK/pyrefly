@@ -33,6 +33,8 @@ use pyrefly_graph::index::Idx;
 use pyrefly_python::module_key::ModuleKey;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModulePath;
+use pyrefly_types::declaration::DeclarationId;
+use pyrefly_types::declaration::DeclarationPosition;
 use pyrefly_types::type_alias::TypeAliasDef;
 use pyrefly_types::type_alias::TypeAliasIndex;
 use pyrefly_util::display::DisplayWith;
@@ -1526,6 +1528,13 @@ pub trait LookupAnswer: Sized {
 
     /// The row of a type alias of another module in its module's metadata.
     fn get_type_alias_def(&self, module: ModuleKey, index: TypeAliasIndex) -> &TypeAliasDef;
+
+    /// Look up where another module has its declaration at `declaration`, as `TypeEnv::declaration_position` does.
+    fn get_declaration_position(
+        &self,
+        module: ModuleKey,
+        declaration: DeclarationId,
+    ) -> Option<DeclarationPosition<'_>>;
 }
 
 impl Answers {

@@ -1,0 +1,64 @@
+/*
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ */
+
+use dupe::Dupe;
+use pyrefly_python::module::Module;
+use ruff_text_size::TextRange;
+
+use crate::def_path::DefId;
+use crate::def_path::DefPath;
+use crate::equality::TypeEq;
+use crate::type_ord::TypeOrd;
+
+/// Which declaration of a type variable, `ParamSpec`, `TypeVarTuple` or sentinel in its module a
+/// type refers to: a `DefId`, a hash of the declaration's path (see `DefPath`). Only renaming the
+/// declaration or a scope that encloses it, or adding or removing an earlier definition with the
+/// same name in one of those scopes, changes the id, so an edit elsewhere in the
+/// module changes no type, and a type from before the edit can still look up where its
+/// declaration is now: the binding phase records the position of each declaration in the module's
+/// metadata under its id, which `TypeEnv::declaration_position` reads. The id does not order
+/// declarations: their qualified names, which compare first, order them by name and then by
+/// location.
+#[derive(Debug, Clone, Copy, Dupe, Eq, PartialEq, Hash, PartialOrd, Ord)]
+pub struct DeclarationId(DefId);
+
+impl DeclarationId {
+    /// The id of the declaration of `path`, if no earlier declaration of its module has the same
+    /// hash (see `disambiguate`).
+    pub fn new(path: DefPath) -> Self {
+        Self(DefId::new(path))
+    }
+
+    /// The id of this declaration given which ids the earlier declarations of its module have
+    /// taken (see `DefId::disambiguate`).
+    pub fn disambiguate(self, taken: impl Fn(Self) -> bool) -> Self {
+        Self(self.0.disambiguate(|id| taken(Self(id))))
+    }
+}
+
+impl TypeEq for DeclarationId {}
+impl TypeOrd for DeclarationId {}
+
+/// Where a declaration is in the current version of its module.
+#[derive(Debug, Clone, Copy)]
+pub struct DeclarationPosition<'a> {
+    pub module: &'a Module,
+    pub range: TextRange,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_ids_depend_on_path() {
+        let t = |index| DefPath::top_level().child("T", index);
+        let f_t = DefPath::top_level().child("f", 0).child("T", 0);
+        assert_ne!(DeclarationId::new(t(0)), DeclarationId::new(t(1)));
+        assert_ne!(DeclarationId::new(t(0)), DeclarationId::new(f_t));
+    }
+}

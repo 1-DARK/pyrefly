@@ -5277,15 +5277,15 @@ impl<'a> Transaction<'a> {
                 let binding = bindings.get(bindings.key_to_idx(&key));
                 let call = match binding {
                     Binding::TypeVar(inner) => {
-                        let (_, _, call, _) = inner.as_ref();
+                        let (_, _, call, _, _) = inner.as_ref();
                         Some(call)
                     }
                     Binding::ParamSpec(inner) => {
-                        let (_, _, call) = inner.as_ref();
+                        let (_, _, call, _) = inner.as_ref();
                         Some(call)
                     }
                     Binding::TypeVarTuple(inner) => {
-                        let (_, _, call) = inner.as_ref();
+                        let (_, _, call, _) = inner.as_ref();
                         Some(call)
                     }
                     _ => None,

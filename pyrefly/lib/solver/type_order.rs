@@ -11,6 +11,8 @@ use dupe::Clone_;
 use dupe::Copy_;
 use dupe::Dupe_;
 use pyrefly_python::module_key::ModuleKey;
+use pyrefly_types::declaration::DeclarationId;
+use pyrefly_types::declaration::DeclarationPosition;
 use pyrefly_types::type_alias::TypeAlias;
 use pyrefly_types::type_alias::TypeAliasData;
 use pyrefly_types::type_alias::TypeAliasDef;
@@ -76,6 +78,14 @@ impl<Ans: LookupAnswer> TypeEnv for TypeOrder<'_, Ans> {
 
     fn type_alias_def(&self, module: ModuleKey, index: TypeAliasIndex) -> &TypeAliasDef {
         self.0.type_alias_def(module, index)
+    }
+
+    fn declaration_position(
+        &self,
+        module: ModuleKey,
+        declaration: DeclarationId,
+    ) -> Option<DeclarationPosition<'_>> {
+        self.0.declaration_position(module, declaration)
     }
 
     fn type_var_restriction<'a>(&'a self, q: &'a Quantified) -> &'a Restriction {

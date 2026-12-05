@@ -1064,6 +1064,8 @@ mod tests {
 
     use super::*;
     use crate::class::ClassType;
+    use crate::declaration::DeclarationId;
+    use crate::def_path::DefPath;
     use crate::identity::IdentityIgnored;
     use crate::lit_int::LitInt;
     use crate::quantified::AnchorIndex;
@@ -1229,6 +1231,7 @@ mod tests {
         TypeVar::new_with_kind(
             Identifier::new(Name::new(name), TextRange::empty(TextSize::new(0))),
             fake_module("__test__"),
+            DeclarationId::new(DefPath::top_level().child(name, 0)),
             kind,
             Restriction::Unrestricted,
             None,

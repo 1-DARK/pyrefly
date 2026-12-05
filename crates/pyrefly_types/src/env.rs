@@ -11,6 +11,8 @@ use pyrefly_python::module_key::ModuleKey;
 
 use crate::class::Class;
 use crate::class::ClassDef;
+use crate::declaration::DeclarationId;
+use crate::declaration::DeclarationPosition;
 use crate::function::FuncDef;
 use crate::function::FuncDefId;
 use crate::quantified::Quantified;
@@ -43,6 +45,14 @@ pub trait TypeEnv {
     /// metadata. An id that the module no longer has, because the module was rebuilt without the
     /// alias, reads a placeholder row.
     fn type_alias_def(&self, module: ModuleKey, index: TypeAliasIndex) -> &TypeAliasDef;
+
+    /// Where the current version of `module` has its declaration at `declaration` (see
+    /// `DeclarationId`), or `None` if the module was rebuilt without it.
+    fn declaration_position(
+        &self,
+        module: ModuleKey,
+        declaration: DeclarationId,
+    ) -> Option<DeclarationPosition<'_>>;
 
     /// A class's type parameters, which are empty if the class is not generic.
     fn class_tparams<'a>(&'a self, cls: &'a Class) -> &'a TParams;

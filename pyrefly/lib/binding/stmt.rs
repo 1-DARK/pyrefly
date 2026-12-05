@@ -13,6 +13,7 @@ use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::nesting_context::NestingContext;
 use pyrefly_python::short_identifier::ShortIdentifier;
 use pyrefly_python::sys_info::SysInfo;
+use pyrefly_types::declaration::DeclarationId;
 use ruff_python_ast::Arguments;
 use ruff_python_ast::AtomicNodeIndex;
 use ruff_python_ast::ExceptHandler;
@@ -668,12 +669,14 @@ impl<'a> BindingsBuilder<'a> {
                 self.ensure_expr(&mut kw.value, static_type_usage);
             }
         }
+        let declaration = self.push_declaration(name, name.range);
         self.bind_static_assignment(name, |ann| {
             Binding::TypeVar(Box::new((
                 ann,
                 Ast::expr_name_identifier(name.clone()),
                 Box::new(call.clone()),
                 kind,
+                declaration,
             )))
         })
     }
@@ -696,24 +699,35 @@ impl<'a> BindingsBuilder<'a> {
         }
     }
 
+    /// Record the declaration at `range` of the variable `name` in the current scope.
+    fn push_declaration(&mut self, name: &ExprName, range: TextRange) -> DeclarationId {
+        let (path, _) = self.def_path(&Ast::expr_name_identifier(name.clone()));
+        self.metadata
+            .push_declaration(DeclarationId::new(path), range)
+    }
+
     fn assign_param_spec(&mut self, name: &ExprName, call: &mut ExprCall) {
         self.ensure_type_var_tuple_and_param_spec_args(call);
+        let declaration = self.push_declaration(name, name.range);
         self.bind_static_assignment(name, |ann| {
             Binding::ParamSpec(Box::new((
                 ann,
                 Ast::expr_name_identifier(name.clone()),
                 Box::new(call.clone()),
+                declaration,
             )))
         })
     }
 
     fn assign_type_var_tuple(&mut self, name: &ExprName, call: &mut ExprCall) {
         self.ensure_type_var_tuple_and_param_spec_args(call);
+        let declaration = self.push_declaration(name, name.range);
         self.bind_static_assignment(name, |ann| {
             Binding::TypeVarTuple(Box::new((
                 ann,
                 Ast::expr_name_identifier(name.clone()),
                 Box::new(call.clone()),
+                declaration,
             )))
         })
     }
@@ -729,6 +743,14 @@ impl<'a> BindingsBuilder<'a> {
             self.ensure_expr(&mut kw.value, static_type_usage);
         }
         let nesting_context = self.scopes.nesting_context(&self.def_paths);
+        // A sentinel is at the string literal that gives its name, or else at the assigned name.
+        let declaration = self.push_declaration(
+            name,
+            match call.arguments.args.first() {
+                Some(arg @ Expr::StringLiteral(_)) => arg.range(),
+                _ => name.range,
+            },
+        );
         // Like legacy type var, Sentinel can only be created with a single Sentinel binding to a
         // single variable (https://peps.python.org/pep-0661/#typing). Thus we bind it in the same
         // way legacy type vars are bound.
@@ -738,6 +760,7 @@ impl<'a> BindingsBuilder<'a> {
                 Ast::expr_name_identifier(name.clone()),
                 nesting_context,
                 Box::new(call.clone()),
+                declaration,
             )))
         })
     }

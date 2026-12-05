@@ -590,6 +590,8 @@ mod tests {
     use ruff_text_size::TextSize;
 
     use super::*;
+    use crate::declaration::DeclarationId;
+    use crate::def_path::DefPath;
     use crate::test_type_env::TestTypeEnv;
     use crate::type_var::PreInferenceVariance;
     use crate::type_var_tuple::TypeVarTuple;
@@ -637,6 +639,7 @@ mod tests {
                 ModulePath::filesystem(PathBuf::from("__test__")),
                 Arc::new("fake module contents".to_owned()),
             ),
+            DeclarationId::new(DefPath::top_level().child(name, 0)),
             None,
             PreInferenceVariance::Invariant,
         ))

@@ -1194,11 +1194,13 @@ fn builtin(name: &str) -> TspType {
 mod tests {
     use pyrefly_python::module::Module;
     use pyrefly_python::module_name::ModuleName;
+    use pyrefly_python::qname::QName;
     use pyrefly_tsp_types::SynthesizedType;
     use pyrefly_tsp_types::SynthesizedTypeMetadata;
     use pyrefly_types::callable::Param;
     use pyrefly_types::callable::ParamList;
     use pyrefly_types::callable::Required;
+    use pyrefly_types::declaration::DeclarationId;
     use pyrefly_types::def_path::DefPath;
     use pyrefly_types::function::FuncFlags;
     use pyrefly_types::function::FuncMetadata;
@@ -1390,6 +1392,7 @@ mod tests {
         let middle = PyreflyType::TypeVarTuple(TypeVarTuple::new(
             Identifier::new(Name::new("Ts"), TextRange::default()),
             module,
+            DeclarationId::new(DefPath::top_level().child("Ts", 0)),
             None,
             PreInferenceVariance::Invariant,
         ));
@@ -1501,9 +1504,12 @@ mod tests {
             Arc::new(String::new()),
         );
         let sentinel = Sentinel::new(
-            Identifier::new(Name::new("_MISSING_TYPE"), TextRange::default()),
-            NestingContext::toplevel(),
-            module,
+            QName::new(
+                Identifier::new(Name::new("_MISSING_TYPE"), TextRange::default()),
+                NestingContext::toplevel(),
+                module,
+            ),
+            DeclarationId::new(DefPath::top_level().child("_MISSING_TYPE", 0)),
         );
         match convert_type(&env, &PyreflyType::Sentinel(sentinel)) {
             TspType::Class(c) => {

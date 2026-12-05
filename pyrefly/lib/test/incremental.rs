@@ -2929,6 +2929,26 @@ fn test_type_alias_added_before_another_type_alias() {
     i.check(&["foo"], &["foo"]);
 }
 
+/// A declaration of a type variable that is added above another one, or inside a function, does not
+/// change the other type variable, so a module that uses only the other one is not rechecked.
+#[test]
+fn test_type_var_added_before_another_type_var() {
+    let mut i = Incremental::new();
+    i.set(
+        "foo",
+        "from typing import TypeVar\nT = TypeVar(\"T\")\nX = (T,)\n",
+    );
+    i.set("main", "from foo import X\nz: int = X\n");
+    i.check_ignoring_expectations(&["main", "foo"], &["main", "foo"]);
+
+    i.set(
+        "foo",
+        "from typing import TypeVar\nU = TypeVar(\"U\")\ndef f():\n    T = TypeVar(\"T\")\nT = TypeVar(\"T\")\nX = (T,)\n",
+    );
+    i.check_ignoring_expectations(&["main", "foo"], &["foo"]);
+    i.check_matches_fresh_check(&["main", "foo"]);
+}
+
 /// A function added before another function with the same name in the same scope, such as an
 /// overload, changes the other one's id, so a module that reads it is rechecked.
 #[test]

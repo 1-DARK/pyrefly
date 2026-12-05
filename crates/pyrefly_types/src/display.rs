@@ -34,6 +34,8 @@ use crate::callable::Required;
 use crate::class::Class;
 use crate::class::ClassType;
 use crate::data_frame::SchemaCompleteness;
+use crate::declaration::DeclarationId;
+use crate::declaration::DeclarationPosition;
 use crate::env::TypeEnv;
 use crate::function::Function;
 use crate::function::FunctionKind;
@@ -103,9 +105,9 @@ struct QNameInfo {
 }
 
 impl QNameInfo {
-    fn new(qname: &QName) -> Self {
+    fn new(module: ModuleName, range: TextRange) -> Self {
         Self {
-            info: smallmap! {qname.module_name() => Some(qname.range())},
+            info: smallmap! {module => Some(range)},
         }
     }
 
@@ -115,13 +117,13 @@ impl QNameInfo {
         }
     }
 
-    fn update(&mut self, qname: &QName) {
-        match self.info.entry(qname.module_name()) {
+    fn update(&mut self, module: ModuleName, range: TextRange) {
+        match self.info.entry(module) {
             Entry::Vacant(e) => {
-                e.insert(Some(qname.range()));
+                e.insert(Some(range));
             }
             Entry::Occupied(mut e) => {
-                if e.get() != &Some(qname.range()) {
+                if e.get() != &Some(range) {
                     *e.get_mut() = None;
                 }
             }
@@ -132,15 +134,32 @@ impl QNameInfo {
         !matches!(self.info.get(&qname.module_name()), Some(Some(_))) || self.info.len() > 1
     }
 
-    fn fmt(&self, qname: &QName, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    /// Write `qname`, with `position` if it needs one.
+    fn fmt(
+        &self,
+        qname: &QName,
+        position: DeclarationPosition,
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
         if !self.needs_qualification(qname) {
             return qname.fmt_name(f);
         }
-        let module_name = qname.module_name();
-        match self.info.get(&module_name) {
-            Some(None) | None => qname.fmt_with_location(f),
-            Some(Some(_)) => qname.fmt_with_module(f),
+        qname.fmt_with_module(f)?;
+        match self.info.get(&qname.module_name()) {
+            Some(None) | None => write!(f, "@{}", position.module.display_range(position.range)),
+            Some(Some(_)) => Ok(()),
         }
+    }
+}
+
+/// The qualified name of a type variable or sentinel type, and its declaration.
+fn declared(t: &Type) -> Option<(&QName, DeclarationId)> {
+    match t {
+        Type::TypeVar(t) => Some((t.qname(), t.declaration())),
+        Type::TypeVarTuple(t) => Some((t.qname(), t.declaration())),
+        Type::ParamSpec(t) => Some((t.qname(), t.declaration())),
+        Type::Sentinel(t) => Some((t.qname(), t.declaration())),
+        _ => None,
     }
 }
 
@@ -215,12 +234,45 @@ impl<'a> TypeDisplayContext<'a> {
     }
 
     fn add_qname(&mut self, qname: &'a QName) {
+        self.add_at(qname, qname.range());
+    }
+
+    fn add_declared(&mut self, qname: &'a QName, declaration: DeclarationId) {
+        let range = self.declared_position(qname, declaration).range;
+        self.add_at(qname, range);
+    }
+
+    fn add_at(&mut self, qname: &'a QName, range: TextRange) {
         match self.qnames.entry(qname.id()) {
             Entry::Vacant(e) => {
-                e.insert(QNameInfo::new(qname));
+                e.insert(QNameInfo::new(qname.module_name(), range));
             }
-            Entry::Occupied(mut e) => e.get_mut().update(qname),
+            Entry::Occupied(mut e) => e.get_mut().update(qname.module_name(), range),
         }
+    }
+
+    /// Where the definition that `qname` names is. A class's or a function's qualified name comes
+    /// from its module's current metadata, so its position is current.
+    pub(crate) fn qname_position<'b>(&self, qname: &'b QName) -> DeclarationPosition<'b> {
+        DeclarationPosition {
+            module: qname.module(),
+            range: qname.range(),
+        }
+    }
+
+    /// Where the type variable or sentinel that `qname` names, declared at `declaration`, is now. A
+    /// type holds a copy of its qualified name, whose position is out of date after an edit that
+    /// only moves the declaration, so the env reads the current position.
+    pub(crate) fn declared_position<'b>(
+        &'b self,
+        qname: &'b QName,
+        declaration: DeclarationId,
+    ) -> DeclarationPosition<'b> {
+        // The env has no position for a declaration it cannot see, such as in a test env, or for
+        // one that its module no longer has, until the module of the type is rechecked.
+        self.env
+            .declaration_position(qname.module().key(), declaration)
+            .unwrap_or_else(|| self.qname_position(qname))
     }
 
     pub fn add(&mut self, t: &'a Type) {
@@ -246,7 +298,9 @@ impl<'a> TypeDisplayContext<'a> {
             {
                 self.add_qname(cls.qname(env));
             }
-            if let Some(qname) = t.qname(env) {
+            if let Some((qname, declaration)) = declared(t) {
+                self.add_declared(qname, declaration);
+            } else if let Some(qname) = t.qname(env) {
                 self.add_qname(qname);
             }
             if let Type::SuperInstance(s) = t {
@@ -535,9 +589,28 @@ impl<'a> TypeDisplayContext<'a> {
     }
 
     pub(crate) fn fmt_qname(&self, qname: &QName, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.fmt_at(qname, self.qname_position(qname), f)
+    }
+
+    /// Write the qualified name of a type variable or sentinel, which has `declaration`.
+    pub(crate) fn fmt_declared(
+        &self,
+        qname: &QName,
+        declaration: DeclarationId,
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
+        self.fmt_at(qname, self.declared_position(qname, declaration), f)
+    }
+
+    fn fmt_at(
+        &self,
+        qname: &QName,
+        position: DeclarationPosition<'_>,
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
         match self.qnames.get(&qname.id()) {
-            Some(info) => info.fmt(qname, f),
-            None => QNameInfo::qualified().fmt(qname, f), // we should not get here, if we do, be safe
+            Some(info) => info.fmt(qname, position, f),
+            None => QNameInfo::qualified().fmt(qname, position, f), // we should not get here, if we do, be safe
         }
     }
 
@@ -1100,22 +1173,22 @@ impl<'a> TypeDisplayContext<'a> {
                 let type_var_qname = self.stdlib.map(|s| s.type_var().qname(self.env));
                 output.write_builtin("TypeVar", type_var_qname)?;
                 output.write_str("[")?;
-                output.write_qname(t.qname())?;
+                output.write_declared(t.qname(), t.declaration())?;
                 output.write_str("]")
             }
-            Type::Sentinel(t) => output.write_qname(t.qname()),
+            Type::Sentinel(t) => output.write_declared(t.qname(), t.declaration()),
             Type::TypeVarTuple(t) => {
                 let type_var_tuple_qname = self.stdlib.map(|s| s.type_var_tuple().qname(self.env));
                 output.write_builtin("TypeVarTuple", type_var_tuple_qname)?;
                 output.write_str("[")?;
-                output.write_qname(t.qname())?;
+                output.write_declared(t.qname(), t.declaration())?;
                 output.write_str("]")
             }
             Type::ParamSpec(t) => {
                 let param_spec_qname = self.stdlib.map(|s| s.param_spec().qname(self.env));
                 output.write_builtin("ParamSpec", param_spec_qname)?;
                 output.write_str("[")?;
-                output.write_qname(t.qname())?;
+                output.write_declared(t.qname(), t.declaration())?;
                 output.write_str("]")
             }
             Type::SelfType(cls) => {
@@ -2005,6 +2078,7 @@ pub mod tests {
     use crate::data_frame::DataFrameKind;
     use crate::data_frame::DataFrameSchema;
     use crate::data_frame::SchemaRole;
+    use crate::declaration::DeclarationId;
     use crate::def_path::DefPath;
     use crate::dimension::Int;
     use crate::dimension::canonicalize;
@@ -2080,6 +2154,7 @@ pub mod tests {
         TypeVar::new(
             Identifier::new(Name::new(name), TextRange::empty(TextSize::new(range))),
             mi,
+            DeclarationId::new(DefPath::top_level().child(name, 0)),
             Restriction::Unrestricted,
             None,
             PreInferenceVariance::Invariant,
@@ -3922,6 +3997,7 @@ def overloaded_func[T](
         let tv_tuple = crate::type_var_tuple::TypeVarTuple::new(
             Identifier::new(Name::new("Ts"), TextRange::empty(TextSize::new(70))),
             mi,
+            DeclarationId::new(DefPath::top_level().child("Ts", 0)),
             None,
             PreInferenceVariance::Invariant,
         );
@@ -3966,6 +4042,7 @@ def overloaded_func[T](
         let param_spec = crate::param_spec::ParamSpec::new(
             Identifier::new(Name::new("P"), TextRange::empty(TextSize::new(75))),
             mi,
+            DeclarationId::new(DefPath::top_level().child("P", 0)),
             None,
             PreInferenceVariance::Invariant,
         );

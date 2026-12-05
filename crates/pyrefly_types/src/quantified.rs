@@ -27,6 +27,7 @@ use ruff_python_ast::name::Name;
 use crate::class::Class;
 use crate::class::ClassDefId;
 use crate::class::ClassType;
+use crate::declaration::DeclarationId;
 use crate::dimension::gradual_size;
 use crate::env::TypeEnv;
 use crate::function::FuncDefId;
@@ -321,6 +322,9 @@ impl Display for QuantifiedIdentity {
 /// A legacy type variable, declared with `TypeVar(...)`, `ParamSpec(...)`, or `TypeVarTuple(...)`.
 pub trait TypeVarLike {
     fn qname(&self) -> &QName;
+    /// The declaration of the variable in its module.
+    fn declaration(&self) -> DeclarationId;
+
     fn kind(&self) -> QuantifiedKind;
     fn default(&self) -> Option<&Type>;
     fn restriction(&self) -> &Restriction;

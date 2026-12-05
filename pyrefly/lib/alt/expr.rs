@@ -19,7 +19,9 @@ use pyrefly_python::ast::Ast;
 use pyrefly_python::dunder;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::nesting_context::NestingContext;
+use pyrefly_python::qname::QName;
 use pyrefly_python::short_identifier::ShortIdentifier;
+use pyrefly_types::declaration::DeclarationId;
 use pyrefly_types::dimension::Int;
 use pyrefly_types::dimension::canonicalize;
 use pyrefly_types::dimension::gradual_size;
@@ -3510,12 +3512,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     pub fn sentinel_from_call(
         &self,
-        assignment_name: Identifier,
+        assignment_name: &Name,
         nesting_context: NestingContext,
         x: &ExprCall,
+        declaration: DeclarationId,
         errors: &ErrorCollector,
     ) -> Sentinel {
-        let mut sentinel_name = assignment_name;
+        let mut sentinel_name = assignment_name.clone();
         let mut iargs = x.arguments.args.iter();
         if let Some(arg) = iargs.next() {
             let expected_ty = self.stdlib.str().clone().to_type();
@@ -3542,7 +3545,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     value: Lit::Str(s), ..
                 } = *lit
             {
-                sentinel_name = Identifier::new(s.to_string(), arg.range());
+                sentinel_name = Name::new(s.as_str());
             }
         } else {
             self.error(
@@ -3611,7 +3614,16 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             }
         }
 
-        Sentinel::new(sentinel_name, nesting_context, self.module().dupe())
+        // The binding records where the sentinel's name is.
+        let range = self.bindings().metadata().declaration_range(declaration);
+        Sentinel::new(
+            QName::new(
+                Identifier::new(sentinel_name, range),
+                nesting_context,
+                self.module().dupe(),
+            ),
+            declaration,
+        )
     }
 
     /// Infer an ordinary list after contextual-hint decomposition.

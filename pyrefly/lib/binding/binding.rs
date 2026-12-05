@@ -22,6 +22,7 @@ use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::nesting_context::NestingContext;
 use pyrefly_python::short_identifier::ShortIdentifier;
 use pyrefly_python::symbol_kind::SymbolKind;
+use pyrefly_types::declaration::DeclarationId;
 use pyrefly_types::function::BodyKind;
 use pyrefly_types::function::Deprecation;
 use pyrefly_types::heap::TypeHeap;
@@ -2768,10 +2769,25 @@ pub enum Binding {
             Identifier,
             Box<ExprCall>,
             QuantifiedKind,
+            DeclarationId,
         )>,
     ),
-    ParamSpec(Box<(Option<Idx<KeyAnnotation>>, Identifier, Box<ExprCall>)>),
-    TypeVarTuple(Box<(Option<Idx<KeyAnnotation>>, Identifier, Box<ExprCall>)>),
+    ParamSpec(
+        Box<(
+            Option<Idx<KeyAnnotation>>,
+            Identifier,
+            Box<ExprCall>,
+            DeclarationId,
+        )>,
+    ),
+    TypeVarTuple(
+        Box<(
+            Option<Idx<KeyAnnotation>>,
+            Identifier,
+            Box<ExprCall>,
+            DeclarationId,
+        )>,
+    ),
     /// An expression returned from a function.
     ReturnExplicit(Box<ReturnExplicit>),
     /// The implicit return from a function.
@@ -2978,6 +2994,7 @@ pub enum Binding {
             Identifier,
             NestingContext,
             Box<ExprCall>,
+            DeclarationId,
         )>,
     ),
 }
@@ -3012,19 +3029,19 @@ impl DisplayWith<Bindings> for Binding {
                 write!(f, ")")
             }
             Self::TypeVar(x) => {
-                let (a, name, call, kind) = x.as_ref();
+                let (a, name, call, kind, _) = x.as_ref();
                 write!(f, "{kind}({}, {name}, {})", ann(a), m.display(call))
             }
             Self::ParamSpec(x) => {
-                let (a, name, call) = x.as_ref();
+                let (a, name, call, _) = x.as_ref();
                 write!(f, "ParamSpec({}, {name}, {})", ann(a), m.display(call))
             }
             Self::TypeVarTuple(x) => {
-                let (a, name, call) = x.as_ref();
+                let (a, name, call, _) = x.as_ref();
                 write!(f, "TypeVarTuple({}, {name}, {})", ann(a), m.display(call))
             }
             Self::Sentinel(x) => {
-                let (a, name, _, call) = x.as_ref();
+                let (a, name, _, call, _) = x.as_ref();
                 write!(f, "sentinel({}, {name}, {})", ann(a), m.display(call))
             }
             Self::FunctoolsWrapperMutation(b) => write!(f, "FunctoolsWrapperMutation({b})"),

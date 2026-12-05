@@ -10,14 +10,13 @@ use std::fmt::Display;
 use std::hash::Hash;
 
 use dupe::Dupe;
-use pyrefly_python::module::Module;
-use pyrefly_python::nesting_context::NestingContext;
+use pyrefly_derive::TypeEq;
 use pyrefly_python::qname::QName;
 use pyrefly_util::arc_id::ArcId;
 use pyrefly_util::visit::Visit;
 use pyrefly_util::visit::VisitMut;
-use ruff_python_ast::Identifier;
 
+use crate::declaration::DeclarationId;
 use crate::equality::TypeEq;
 use crate::equality::TypeEqCtx;
 use crate::heap::TypeHeap;
@@ -25,7 +24,13 @@ use crate::types::Type;
 
 /// Used to represent Sentinel calls. Each Sentinel is unique, so use the ArcId to separate them.
 #[derive(Clone, Dupe, Debug, PartialEq, Eq, Hash, Ord, PartialOrd)]
-pub struct Sentinel(ArcId<QName>);
+pub struct Sentinel(ArcId<SentinelInner>);
+
+#[derive(Debug, PartialEq, TypeEq, Eq, Ord, PartialOrd)]
+struct SentinelInner {
+    qname: QName,
+    declaration: DeclarationId,
+}
 
 impl Visit<Type> for Sentinel {
     const RECURSE_CONTAINS: bool = false;
@@ -39,17 +44,22 @@ impl VisitMut<Type> for Sentinel {
 
 impl Display for Sentinel {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0.id())
+        write!(f, "{}", self.0.qname.id())
     }
 }
 
 impl Sentinel {
-    pub fn new(name: Identifier, nesting_context: NestingContext, module: Module) -> Self {
-        Self(ArcId::new(QName::new(name, nesting_context, module)))
+    pub fn new(qname: QName, declaration: DeclarationId) -> Self {
+        Self(ArcId::new(SentinelInner { qname, declaration }))
     }
 
     pub fn qname(&self) -> &QName {
-        &self.0
+        &self.0.qname
+    }
+
+    /// The declaration of the sentinel in its module.
+    pub fn declaration(&self) -> DeclarationId {
+        self.0.declaration
     }
 
     pub fn to_type(&self, heap: &TypeHeap) -> Type {

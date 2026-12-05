@@ -25,6 +25,7 @@ pub mod boundary;
 pub mod callable;
 pub mod class;
 pub mod data_frame;
+pub mod declaration;
 pub mod def_path;
 pub mod dimension;
 pub mod display;

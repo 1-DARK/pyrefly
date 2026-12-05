@@ -16,6 +16,7 @@ use pyrefly_python::module_key::ModuleKey;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::short_identifier::ShortIdentifier;
 use pyrefly_python::sys_info::SysInfo;
+use pyrefly_types::declaration::DeclarationId;
 use pyrefly_types::dimension::Int;
 use pyrefly_types::dimension::gradual_size;
 use pyrefly_types::facet::FacetKind;
@@ -6286,12 +6287,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         ann: Option<Idx<KeyAnnotation>>,
         name: &Identifier,
         x: &ExprCall,
+        declaration: DeclarationId,
         errors: &ErrorCollector,
     ) -> Type {
         let args = self.type_var_like_args_from_call(name, x, QuantifiedKind::TypeVarTuple, errors);
         let ty = TypeVarTuple::new(
             name.clone(),
             self.module().dupe(),
+            declaration,
             args.default,
             args.variance,
         )
@@ -7735,11 +7738,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 errors,
             ),
             Binding::TypeVar(x) => {
-                let (ann, name, call, kind) = x.as_ref();
+                let (ann, name, call, kind, declaration) = x.as_ref();
                 let args = self.type_var_like_args_from_call(name, call, *kind, errors);
                 let ty = TypeVar::new_with_kind(
                     name.clone(),
                     self.module().dupe(),
+                    *declaration,
                     *kind,
                     args.restriction,
                     args.default,
@@ -7765,7 +7769,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 ty
             }
             Binding::ParamSpec(x) => {
-                let (ann, name, call) = x.as_ref();
+                let (ann, name, call, declaration) = x.as_ref();
                 let args = self.type_var_like_args_from_call(
                     name,
                     call,
@@ -7775,6 +7779,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 let ty = ParamSpec::new(
                     name.clone(),
                     self.module().dupe(),
+                    *declaration,
                     args.default,
                     args.variance,
                 )
@@ -7798,8 +7803,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 ty
             }
             Binding::TypeVarTuple(x) => {
-                let (ann, name, call) = x.as_ref();
-                self.binding_to_type_type_var_tuple(*ann, name, call, errors)
+                let (ann, name, call, declaration) = x.as_ref();
+                self.binding_to_type_type_var_tuple(*ann, name, call, *declaration, errors)
             }
             Binding::ReturnType(x) => self.binding_to_type_return_type(x),
             Binding::ReturnExplicit(x) => self.binding_to_type_return_explicit(x, errors),
@@ -7924,9 +7929,15 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 self.heap.mk_none()
             }
             Binding::Sentinel(x) => {
-                let (ann, name, nesting_context, call) = x.as_ref();
+                let (ann, name, nesting_context, call, declaration) = x.as_ref();
                 let ty = self
-                    .sentinel_from_call(name.clone(), nesting_context.dupe(), call, errors)
+                    .sentinel_from_call(
+                        &name.id,
+                        nesting_context.dupe(),
+                        call,
+                        *declaration,
+                        errors,
+                    )
                     .to_type(self.heap);
                 if let Some(k) = ann
                     && let AnnotationWithTarget {

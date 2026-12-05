@@ -1720,6 +1720,8 @@ mod tests {
     use ruff_text_size::TextSize;
 
     use super::*;
+    use crate::declaration::DeclarationId;
+    use crate::def_path::DefPath;
     use crate::lit_int::LitInt;
     use crate::literal::Lit;
     use crate::literal::LitStyle;
@@ -1828,6 +1830,7 @@ mod tests {
                 TextRange::empty(TextSize::new(0)),
             ),
             module,
+            DeclarationId::new(DefPath::top_level().child("LegacyN", 0)),
             QuantifiedKind::TypeVar,
             Restriction::Bound(bound),
             None,

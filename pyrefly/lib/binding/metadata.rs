@@ -9,7 +9,8 @@
 //! without going through the solve/calculation code paths.
 //!
 //! This module stores per-class metadata (the class definition and its fields),
-//! found by `ClassDefId`, and per-function metadata, found by `FuncDefIndex`.
+//! found by `ClassDefId`, per-function metadata, found by `FuncDefIndex`, and the positions of the
+//! declarations of type variables and sentinels, found by `DeclarationId`.
 
 use dupe::Dupe;
 use pyrefly_python::module::Module;
@@ -18,6 +19,8 @@ use pyrefly_python::qname::QName;
 use pyrefly_types::class::ClassDef;
 use pyrefly_types::class::ClassDefId;
 use pyrefly_types::class::ClassFields;
+use pyrefly_types::declaration::DeclarationId;
+use pyrefly_types::declaration::DeclarationPosition;
 use pyrefly_types::function::FuncDef;
 use pyrefly_types::function::FuncDefIndex;
 use pyrefly_types::type_alias::TypeAliasDef;
@@ -74,7 +77,8 @@ pub struct ClassRowChange {
     pub def: bool,
 }
 
-/// Metadata collected during the binding phase for all classes and functions in a module.
+/// Metadata collected during the binding phase for all classes, functions and declarations of type
+/// variables and sentinels in a module.
 ///
 /// Stored in an `Arc` so it can be shared between `Answers` and `Solutions`
 /// without copying. During access, callers hold a `Guard` or
@@ -84,6 +88,12 @@ pub struct ClassRowChange {
 pub struct BindingsMetadata {
     /// The row of each class.
     classes: DefRows<ClassDefId, ClassMetadata>,
+    /// The module, which gives the lines and columns of the positions in `declarations`.
+    module: Module,
+    /// The position of the name of each declaration of a type variable, `ParamSpec`,
+    /// `TypeVarTuple` or sentinel. The type of the declared variable holds the rest of its
+    /// qualified name.
+    declarations: DefRows<DeclarationId, TextRange>,
     /// The row of a class that has an id but whose definition is not bound yet, and the row that
     /// `get_class_or_placeholder` returns for an id that the module does not have. The binding of
     /// every class definition replaces its row, so no row is a placeholder once the module is
@@ -104,6 +114,8 @@ impl BindingsMetadata {
     pub fn new(module: &Module) -> Self {
         Self {
             classes: DefRows::new(),
+            module: module.dupe(),
+            declarations: DefRows::new(),
             placeholder: ClassMetadata::placeholder(module),
             functions: DefRows::new(),
             function_placeholder: FuncDef::placeholder(module),
@@ -119,6 +131,29 @@ impl BindingsMetadata {
         let id = id.disambiguate(|id| self.classes.position(id).is_some());
         self.classes.push(id, self.placeholder.clone());
         id
+    }
+
+    /// Record the declaration at `range` under `id`, told apart from the earlier declarations with
+    /// the same id (see `DeclarationId::disambiguate`), and return the id it is recorded under.
+    pub fn push_declaration(&mut self, id: DeclarationId, range: TextRange) -> DeclarationId {
+        let id = id.disambiguate(|id| self.declarations.position(id).is_some());
+        self.declarations.push(id, range);
+        id
+    }
+
+    pub fn declaration_range(&self, id: DeclarationId) -> TextRange {
+        *self
+            .declarations
+            .get(id)
+            .expect("the binding records every declaration of its module")
+    }
+
+    /// Where the declaration with `id` is, or `None` if the module was rebuilt without it.
+    pub fn declaration_position(&self, id: DeclarationId) -> Option<DeclarationPosition<'_>> {
+        Some(DeclarationPosition {
+            module: &self.module,
+            range: *self.declarations.get(id)?,
+        })
     }
 
     pub fn get_class(&self, id: ClassDefId) -> &ClassMetadata {
@@ -187,6 +222,7 @@ impl BindingsMetadata {
         self.classes.shrink_to_fit();
         self.functions.shrink_to_fit();
         self.type_aliases.shrink_to_fit();
+        self.declarations.shrink_to_fit();
     }
 
     pub fn get_function_mut(&mut self, id: FuncDefIndex) -> &mut FuncDef {

@@ -22,6 +22,7 @@ use pyrefly_util::visit::Visit;
 use pyrefly_util::visit::VisitMut;
 use ruff_python_ast::Identifier;
 
+use crate::declaration::DeclarationId;
 use crate::dimension::gradual_size;
 use crate::env::TypeEnv;
 use crate::equality::TypeEq;
@@ -177,6 +178,7 @@ impl Display for Variance {
 #[derive(Debug, PartialEq, TypeEq, TypeOrd, Eq, Ord, PartialOrd)]
 struct TypeVarInner {
     qname: QName,
+    declaration: DeclarationId,
     kind: QuantifiedKind,
     restriction: Restriction,
     default: Option<Type>,
@@ -187,6 +189,10 @@ struct TypeVarInner {
 impl TypeVarLike for TypeVar {
     fn qname(&self) -> &QName {
         &self.0.qname
+    }
+
+    fn declaration(&self) -> DeclarationId {
+        self.0.declaration
     }
 
     fn kind(&self) -> QuantifiedKind {
@@ -210,6 +216,7 @@ impl TypeVar {
     pub fn new(
         name: Identifier,
         module: Module,
+        declaration: DeclarationId,
         restriction: Restriction,
         default: Option<Type>,
         variance: PreInferenceVariance,
@@ -217,6 +224,7 @@ impl TypeVar {
         Self::new_with_kind(
             name,
             module,
+            declaration,
             QuantifiedKind::TypeVar,
             restriction,
             default,
@@ -227,6 +235,7 @@ impl TypeVar {
     pub fn new_with_kind(
         name: Identifier,
         module: Module,
+        declaration: DeclarationId,
         kind: QuantifiedKind,
         restriction: Restriction,
         default: Option<Type>,
@@ -235,6 +244,7 @@ impl TypeVar {
         Self(ArcId::new(TypeVarInner {
             // TODO: properly take parent from caller of new()
             qname: QName::new(name, NestingContext::toplevel(), module),
+            declaration,
             kind,
             restriction,
             default,

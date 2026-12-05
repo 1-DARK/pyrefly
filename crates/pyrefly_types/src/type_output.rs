@@ -12,6 +12,8 @@ use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::qname::QName;
 use pyrefly_util::display::DisplayWithCtx;
 
+use crate::declaration::DeclarationId;
+use crate::declaration::DeclarationPosition;
 use crate::display::TypeDisplayContext;
 use crate::env::TypeEnv;
 use crate::literal::Lit;
@@ -27,6 +29,8 @@ pub trait TypeOutput {
     fn write_str(&mut self, s: &str) -> fmt::Result;
     fn write_fmt(&mut self, args: fmt::Arguments<'_>) -> fmt::Result;
     fn write_qname(&mut self, qname: &QName) -> fmt::Result;
+    /// Write the qualified name of a type variable or sentinel, which has `declaration`.
+    fn write_declared(&mut self, qname: &QName, declaration: DeclarationId) -> fmt::Result;
     fn write_reference(&mut self, module: ModuleName, name: &str) -> fmt::Result;
     fn write_lit(&mut self, lit: &Lit) -> fmt::Result;
     fn write_targs(&mut self, targs: &TArgs) -> fmt::Result;
@@ -67,6 +71,11 @@ impl<'a, 'b, 'f> TypeOutput for DisplayOutput<'a, 'b, 'f> {
 
     fn write_qname(&mut self, q: &QName) -> fmt::Result {
         self.context.fmt_qname(q, self.formatter)
+    }
+
+    fn write_declared(&mut self, qname: &QName, declaration: DeclarationId) -> fmt::Result {
+        self.context
+            .fmt_declared(qname, declaration, self.formatter)
     }
 
     fn write_reference(&mut self, module: ModuleName, name: &str) -> fmt::Result {
@@ -159,6 +168,10 @@ impl TypeOutput for AnnotationOutput<'_> {
         }
     }
 
+    fn write_declared(&mut self, qname: &QName, _: DeclarationId) -> fmt::Result {
+        self.write_qname(qname)
+    }
+
     fn write_reference(&mut self, module: ModuleName, name: &str) -> fmt::Result {
         self.parts.push(AnnotationPart::Reference {
             module,
@@ -220,6 +233,12 @@ impl<'a> OutputWithLocations<'a> {
     pub fn parts(&self) -> &[(String, Option<TextRangeWithModule>)] {
         &self.parts
     }
+
+    fn write_at(&mut self, qname: &QName, position: DeclarationPosition<'_>) -> fmt::Result {
+        let location = TextRangeWithModule::new(position.module.clone(), position.range);
+        self.parts.push((qname.id().to_string(), Some(location)));
+        Ok(())
+    }
 }
 
 impl TypeOutput for OutputWithLocations<'_> {
@@ -241,9 +260,13 @@ impl TypeOutput for OutputWithLocations<'_> {
     }
 
     fn write_qname(&mut self, qname: &QName) -> fmt::Result {
-        let location = TextRangeWithModule::new(qname.module().clone(), qname.range());
-        self.parts.push((qname.id().to_string(), Some(location)));
-        Ok(())
+        let position = self.context.qname_position(qname);
+        self.write_at(qname, position)
+    }
+
+    fn write_declared(&mut self, qname: &QName, declaration: DeclarationId) -> fmt::Result {
+        let position = self.context.declared_position(qname, declaration);
+        self.write_at(qname, position)
     }
 
     fn write_reference(&mut self, module: ModuleName, name: &str) -> fmt::Result {
