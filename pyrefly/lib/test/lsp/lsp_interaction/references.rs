@@ -7,6 +7,8 @@
 
 use std::fs;
 
+use lsp_types::Position;
+use lsp_types::Range;
 use lsp_types::Uri;
 use pyrefly_lsp_test::IndexingMode;
 use pyrefly_lsp_test::LspArgs;
@@ -1435,24 +1437,32 @@ fn test_references_for_metaclass_call_priority() {
     interaction.client.did_open("singleton_meta.py");
     interaction.client.did_open("usage.py");
 
-    // Find references for SingletonMeta.__call__
+    // Find references for SingletonMeta.__call__. Besides the project locations, the results
+    // include `type.__call__` in the bundled typeshed, which `Meta.__call__` overrides; its line
+    // depends on the typeshed version, so only its file is checked.
+    let singleton_meta_uri = Uri::from_file_path(singleton_meta_py).unwrap();
+    let usage_uri = Uri::from_file_path(usage_py).unwrap();
+    let range = |line, start, end| Range::new(Position::new(line, start), Position::new(line, end));
+    let expected = vec![
+        (singleton_meta_uri, range(7, 8, 16)),
+        (usage_uri.clone(), range(7, 5, 14)),
+        (usage_uri, range(8, 5, 14)),
+    ];
     interaction
         .client
         .references("singleton_meta.py", 7, 12, true)
-        .expect_response(json!([
-            {
-                "range": {"start":{"line":7,"character":8},"end":{"line":7,"character":16}},
-                "uri": Uri::from_file_path(singleton_meta_py.clone()).unwrap().to_string()
-            },
-            {
-                "range": {"start":{"line":7,"character":5},"end":{"line":7,"character":14}},
-                "uri": Uri::from_file_path(usage_py.clone()).unwrap().to_string()
-            },
-            {
-                "range": {"start":{"line":8,"character":5},"end":{"line":8,"character":14}},
-                "uri": Uri::from_file_path(usage_py.clone()).unwrap().to_string()
-            },
-        ]))
+        .expect_response_with(|locations| {
+            let (typeshed, project): (Vec<_>, Vec<_>) = locations
+                .unwrap_or_default()
+                .into_iter()
+                .partition(|location| location.uri.as_str().ends_with("/builtins.pyi"));
+            typeshed.len() == 1
+                && project
+                    .into_iter()
+                    .map(|location| (location.uri, location.range))
+                    .collect::<Vec<_>>()
+                    == expected
+        })
         .unwrap();
 
     interaction.shutdown().unwrap();

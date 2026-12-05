@@ -472,11 +472,14 @@ impl ReferenceOptions {
         }
     }
 
-    /// The options for searching a definition that the original one overrides: only calls
-    /// count, not the overridden declaration or the constructor protocol.
+    /// The options for searching a definition that the original one overrides: calls count, and
+    /// so does the overridden declaration where child implementations do, but the constructor
+    /// protocol does not.
     pub fn for_overridden(self) -> Self {
         Self {
-            include_declaration: false,
+            // An overridden declaration relates to the original one as the original relates to
+            // its child implementations.
+            include_declaration: self.include_child_implementations,
             include_constructor_call_sites: false,
             // An overridden definition's other children are not references to this one.
             include_child_implementations: false,

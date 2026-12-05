@@ -1155,6 +1155,8 @@ def child_call(x: Child) -> None:
 6 |     def f(self) -> None: ...
             ^
 References:
+3 |     def f(self) -> None: ...
+            ^
 10 |     x.f()
            ^
 13 |     x.f()
@@ -1187,6 +1189,8 @@ def read(b: Base) -> int:
 6 |     x: int = 1
         ^
 References:
+3 |     x: int = 0
+        ^
 10 |     return b.x
                   ^
 "#
@@ -1217,6 +1221,8 @@ class Child(Base):
 6 |     def f(self) -> None:
             ^
 References:
+3 |     def f(self) -> None: ...
+            ^
 "#
         .trim(),
         report.trim(),
@@ -1281,6 +1287,8 @@ def via_base(x: Base) -> None:
 6 |     def f(self) -> None: ...
             ^
 References:
+3 |     def f(self) -> None: ...
+            ^
 16 |     x.f()
            ^
 "#
@@ -1350,6 +1358,8 @@ def via_base(x: Base) -> None:
 5 |     def f(self) -> None:
             ^
 References:
+3 |     def f(self) -> None: ...
+            ^
 14 |     x.f()
            ^
 "#
@@ -1389,6 +1399,8 @@ def via_other(x: Other) -> None:
 9 |     def f(self) -> None: ...
             ^
 References:
+3 |     def f(self) -> None: ...
+            ^
 16 |     x.f()
            ^
 "#
@@ -1432,6 +1444,8 @@ def via_base(x: Base) -> None:
 5 |     def f(self) -> None: ...
             ^
 References:
+3 |     def f(self) -> None: ...
+            ^
 12 |     x.f()
            ^
 "#
@@ -1468,6 +1482,8 @@ def g(x: T) -> None:
 8 |     def f(self) -> None: ...
             ^
 References:
+5 |     def f(self) -> None: ...
+            ^
 17 |     x.f()
            ^
 "#
