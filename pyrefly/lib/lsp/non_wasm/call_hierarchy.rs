@@ -32,12 +32,14 @@ use ruff_python_ast::StmtFunctionDef;
 use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
+use starlark_map::small_map::SmallMap;
 use tracing::debug;
 use vec1::Vec1;
 
 use crate::lsp::non_wasm::module_helpers::PathRemapper;
 use crate::lsp::non_wasm::module_helpers::module_info_to_uri;
 use crate::state::lsp::DefinitionMetadata;
+use crate::state::lsp::DefinitionToSearch;
 use crate::state::lsp::FindPreference;
 use crate::state::lsp::ReferenceOptions;
 use crate::state::require::Require;
@@ -358,31 +360,47 @@ impl CancellableTransaction<'_> {
         // Pass 1: work out which files reference the target at all. This is answered from
         // the index, which every rdep carries at `Require::Indexing`, so a file that never
         // mentions the target costs nothing beyond the lookup.
-        let files_with_refs = self.process_rdeps_with_definition(
+        let definitions = self.definitions_to_search(
             sys_info,
-            target_definition,
-            |transaction, handle, patched_definition| {
-                let references = transaction
-                    .as_ref()
-                    .local_references_from_definition(
-                        handle,
-                        definition_kind.clone(),
-                        patched_definition.range,
-                        &patched_definition.module,
-                        ReferenceOptions {
-                            include_reassignments: false,
-                            ..ReferenceOptions::all(true)
-                        },
-                    )
-                    .unwrap_or_default();
-
-                if references.is_empty() {
-                    None
-                } else {
-                    Some((handle.dupe(), references))
-                }
+            &definition_kind,
+            target_definition.clone(),
+            ReferenceOptions {
+                include_reassignments: false,
+                ..ReferenceOptions::all(true)
             },
         )?;
+        let mut references_by_handle: SmallMap<Handle, Vec<TextRange>> = SmallMap::new();
+        for DefinitionToSearch {
+            definition,
+            options,
+            ..
+        } in definitions
+        {
+            for (handle, references) in self.process_rdeps_with_definition(
+                sys_info,
+                &definition,
+                |transaction, handle, patched_definition| {
+                    let references = transaction
+                        .as_ref()
+                        .local_references_from_definition(
+                            handle,
+                            definition_kind.clone(),
+                            patched_definition.range,
+                            &patched_definition.module,
+                            options,
+                        )
+                        .unwrap_or_default();
+
+                    (!references.is_empty()).then(|| (handle.dupe(), references))
+                },
+            )? {
+                references_by_handle
+                    .entry(handle)
+                    .or_default()
+                    .extend(references);
+            }
+        }
+        let files_with_refs = references_by_handle.into_iter().collect::<Vec<_>>();
 
         // Attributing a call site to its enclosing function needs the AST, and the AST is
         // only retained at `Require::Everything`. A file the client never opened is held at

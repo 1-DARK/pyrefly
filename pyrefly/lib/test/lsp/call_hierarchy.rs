@@ -366,6 +366,70 @@ def call_class():
     assert!(report.contains("Caller: main.call_class"));
 }
 
+// A call through an overridden method may dispatch to the override, so its caller counts.
+#[test]
+fn find_callers_of_override_include_calls_through_base_test() {
+    let code = r#"
+class Base:
+    def f(self) -> None: ...
+
+class Child(Base):
+    def f(self) -> None: ...
+#       ^
+
+def base_call(x: Base) -> None:
+    x.f()
+
+def child_call(x: Child) -> None:
+    x.f()
+"#;
+    let report = get_batched_lsp_operations_report(&[("main", code)], get_callers_report);
+    assert!(report.contains("Caller: main.base_call"));
+    assert!(report.contains("Caller: main.child_call"));
+}
+
+// `super().f()` and `Base.f(self)` cannot reach the override, so it is not its own caller.
+#[test]
+fn find_callers_of_override_ignore_statically_bound_calls_test() {
+    let code = r#"
+class Base:
+    def f(self) -> None: ...
+
+class Child(Base):
+    def f(self) -> None:
+#       ^
+        super().f()
+        Base.f(self)
+"#;
+    let report = get_batched_lsp_operations_report(&[("main", code)], get_callers_report);
+    assert!(!report.contains("Caller:"), "{report}");
+}
+
+// A receiver whose class overrides `f` itself cannot reach a sibling's override.
+#[test]
+fn find_callers_of_override_ignore_sibling_override_receivers_test() {
+    let code = r#"
+class Base:
+    def f(self) -> None: ...
+
+class Child(Base):
+    def f(self) -> None: ...
+#       ^
+
+class Other(Base):
+    def f(self) -> None: ...
+
+def via_other(x: Other) -> None:
+    x.f()
+
+def via_base(x: Base) -> None:
+    x.f()
+"#;
+    let report = get_batched_lsp_operations_report(&[("main", code)], get_callers_report);
+    assert!(report.contains("Caller: main.via_base"));
+    assert!(!report.contains("Caller: main.via_other"));
+}
+
 #[test]
 fn find_callers_method_at_call_site_test() {
     let code = r#"

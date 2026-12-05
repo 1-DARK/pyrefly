@@ -80,7 +80,7 @@ use vec1::vec1;
 
 use crate::ModuleInfo;
 use crate::alt::answers::Index;
-use crate::alt::answers::IndexedAttribute;
+use crate::alt::answers::IndexedAttributeReference;
 use crate::alt::answers_solver::AnswersSolver;
 use crate::alt::attr::AttrDefinition;
 use crate::alt::attr::AttrInfo;
@@ -446,6 +446,17 @@ pub struct ReferenceOptions {
     /// call hierarchy). Consumers that *rewrite* them — rename — must set this to false, or
     /// they would turn `Foo()` into `<new name>()`.
     pub include_constructor_call_sites: bool,
+    /// Include references to the class members that a member overrides, e.g. `base.f()` as a
+    /// reference to `Child.f`, since the call may dispatch to the override.
+    ///
+    /// Like constructor call sites, rename must set this to false, or it would rewrite the
+    /// overridden member's references.
+    pub include_overridden_references: bool,
+    /// Only include attribute accesses that may dispatch to an override of the definition in a
+    /// subclass. This leaves out `super().f()`, `Base.f(self)`, and receivers whose class
+    /// resolves the name to a different declaration. The search for an overridden member sets
+    /// it, because those accesses cannot reach the override.
+    pub only_dispatching_references: bool,
     /// Include other assignments to the same symbol and the uses reaching those assignments.
     /// Value-sensitive consumers must disable this to keep references to one definition.
     pub include_reassignments: bool,
@@ -458,7 +469,20 @@ impl ReferenceOptions {
             include_declaration,
             include_interface_declaration: true,
             include_constructor_call_sites: true,
+            include_overridden_references: true,
+            only_dispatching_references: false,
             include_reassignments: true,
+        }
+    }
+
+    /// The options for searching a definition that the original one overrides: only calls
+    /// count, not the overridden declaration or the constructor protocol.
+    pub fn for_overridden(self) -> Self {
+        Self {
+            include_declaration: false,
+            include_constructor_call_sites: false,
+            only_dispatching_references: true,
+            ..self
         }
     }
 
@@ -469,6 +493,8 @@ impl ReferenceOptions {
             include_declaration,
             include_interface_declaration: true,
             include_constructor_call_sites: false,
+            include_overridden_references: false,
+            only_dispatching_references: false,
             include_reassignments: true,
         }
     }
@@ -2225,9 +2251,10 @@ impl<'a> Transaction<'a> {
     fn recorded_attribute_references(
         &self,
         handle: &Handle,
-        references_by_module: &SmallMap<ModulePath, Vec<(IndexedAttribute, TextRange)>>,
+        references_by_module: &SmallMap<ModulePath, Vec<IndexedAttributeReference>>,
         module: &Module,
         definition_range: TextRange,
+        options: ReferenceOptions,
     ) -> Vec<TextRange> {
         let Some(references) = references_by_module.get(module.path()) else {
             return Vec::new();
@@ -2242,12 +2269,16 @@ impl<'a> Transaction<'a> {
         let matches_definition = definition_matcher(module, definition_range);
         references
             .iter()
-            .filter(|(attribute, _)| {
-                attribute
-                    .current_range(&metadata)
-                    .is_some_and(|range| matches_definition(range, attribute.name.as_str()))
+            .filter(|reference| {
+                (reference.may_dispatch_to_override || !options.only_dispatching_references)
+                    && reference
+                        .attribute
+                        .current_range(&metadata)
+                        .is_some_and(|range| {
+                            matches_definition(range, reference.attribute.name.as_str())
+                        })
             })
-            .map(|(_, reference_range)| *reference_range)
+            .map(|reference| reference.range)
             .collect()
     }
 
@@ -5116,6 +5147,7 @@ impl<'a> Transaction<'a> {
         handle: &Handle,
         definition_range: TextRange,
         module: &Module,
+        options: ReferenceOptions,
     ) -> Option<Vec<TextRange>> {
         let index = self.get_solutions(handle)?.get_index()?;
         let index = index.lock();
@@ -5143,6 +5175,7 @@ impl<'a> Transaction<'a> {
             &index.externally_defined_attribute_references,
             module,
             definition_range,
+            options,
         ));
         Some(references)
     }
@@ -5160,6 +5193,7 @@ impl<'a> Transaction<'a> {
                 handle,
                 definition_range,
                 definition_name,
+                options,
             ),
             DefinitionMetadata::Module => Vec::new(),
             DefinitionMetadata::Variable(_) => self
@@ -5175,6 +5209,7 @@ impl<'a> Transaction<'a> {
                     handle,
                     definition_range,
                     definition_name,
+                    options,
                 ),
                 self.local_variable_references_from_local_definition(
                     handle,
@@ -5298,7 +5333,12 @@ impl<'a> Transaction<'a> {
             DefinitionMetadata::Attribute | DefinitionMetadata::VariableOrAttribute(_)
         );
         let mut references = if handle.path() != module.path() {
-            self.local_references_from_external_definition(handle, definition_range, module)?
+            self.local_references_from_external_definition(
+                handle,
+                definition_range,
+                module,
+                options,
+            )?
         } else {
             self.local_references_from_local_definition(
                 handle,
@@ -5326,6 +5366,7 @@ impl<'a> Transaction<'a> {
                 handle,
                 &literals,
                 &TextRangeWithModule::new(module.dupe(), definition_range),
+                options,
             ));
         }
         // Constructor call sites are indexed separately because the AST scan for
@@ -5336,6 +5377,7 @@ impl<'a> Transaction<'a> {
                 &definition_metadata,
                 definition_range,
                 module,
+                options,
             ));
         }
         // Only callable parameters need an AST scan for keyword arguments.
@@ -5361,6 +5403,7 @@ impl<'a> Transaction<'a> {
                     attribute_references,
                     module,
                     definition_range,
+                    options,
                 ));
             }
         }
@@ -5382,6 +5425,7 @@ impl<'a> Transaction<'a> {
         definition_metadata: &DefinitionMetadata,
         definition_range: TextRange,
         module: &Module,
+        options: ReferenceOptions,
     ) -> Vec<TextRange> {
         // `find_definition` identifies methods as `Attribute`, while callers that do not have
         // identifier context may conservatively use `VariableOrAttribute`.
@@ -5402,6 +5446,7 @@ impl<'a> Transaction<'a> {
             &index.lock().constructor_references,
             module,
             definition_range,
+            options,
         )
     }
 
@@ -5410,6 +5455,7 @@ impl<'a> Transaction<'a> {
         handle: &Handle,
         definition_range: TextRange,
         expected_name: &Name,
+        options: ReferenceOptions,
     ) -> Vec<TextRange> {
         // Attributes with this name are candidates; receiver types determine their definitions.
         let relevant_attributes = if let Some(mod_module) = self.get_ast(handle) {
@@ -5434,6 +5480,7 @@ impl<'a> Transaction<'a> {
             handle,
             &relevant_attributes,
             &TextRangeWithModule::new(module, definition_range),
+            options,
         )
     }
 
@@ -5443,6 +5490,7 @@ impl<'a> Transaction<'a> {
         handle: &Handle,
         attributes: &[(Identifier, TextRange)],
         target: &TextRangeWithModule,
+        options: ReferenceOptions,
     ) -> Vec<TextRange> {
         if attributes.is_empty() {
             return Vec::new();
@@ -5453,22 +5501,26 @@ impl<'a> Transaction<'a> {
                 if let Some(answers) = self.get_answers(handle)
                     && let Some(base_type) = answers.get_type_trace(*receiver_range)
                 {
-                    for AttrInfo {
-                        name,
-                        ty: _,
-                        is_deprecated: _,
-                        definition,
-                        is_reexport: _,
-                        is_from_object: _,
-                    } in solver.completions(base_type, Some(&attribute.id), false, false)
+                    for (
+                        AttrInfo {
+                            name,
+                            ty: _,
+                            is_deprecated: _,
+                            definition,
+                            is_reexport: _,
+                            is_from_object: _,
+                        },
+                        may_dispatch_to_override,
+                    ) in solver.completions_with_dispatch(base_type, &attribute.id)
                     {
-                        if let Some((TextRangeWithModule { module, range }, _)) = self
-                            .resolve_attribute_definition(
-                                handle,
-                                &name,
-                                definition,
-                                FindPreference::default(),
-                            )
+                        if (may_dispatch_to_override || !options.only_dispatching_references)
+                            && let Some((TextRangeWithModule { module, range }, _)) = self
+                                .resolve_attribute_definition(
+                                    handle,
+                                    &name,
+                                    definition,
+                                    FindPreference::default(),
+                                )
                             && module.path() == target.module.path()
                             && range == target.range
                         {
@@ -6134,6 +6186,7 @@ trait RdepTransaction {
         sys_info: SysInfo,
         definition: &TextRangeWithModule,
     ) -> Option<TextRangeWithModule>;
+    fn parent_declarations(&self, handle: &Handle, range: TextRange) -> Vec<TextRangeWithModule>;
     fn local_references_from_definition(
         &self,
         handle: &Handle,
@@ -6186,6 +6239,10 @@ impl<'a> RdepTransaction for Transaction<'a> {
     ) -> Option<TextRangeWithModule> {
         self.find_corresponding_interface_definition(sys_info, definition)
             .map(|(definition, _)| definition)
+    }
+
+    fn parent_declarations(&self, handle: &Handle, range: TextRange) -> Vec<TextRangeWithModule> {
+        self.parent_declarations(handle, range)
     }
 
     fn local_references_from_definition(
@@ -6243,6 +6300,10 @@ impl<'a> RdepTransaction for CancellableTransaction<'a> {
         self.as_ref()
             .find_corresponding_interface_definition(sys_info, definition)
             .map(|(definition, _)| definition)
+    }
+
+    fn parent_declarations(&self, handle: &Handle, range: TextRange) -> Vec<TextRangeWithModule> {
+        self.as_ref().parent_declarations(handle, range)
     }
 
     fn local_references_from_definition(
@@ -6450,13 +6511,27 @@ fn canonical_reference_definition_impl<T: RdepTransaction>(
     Ok(definition)
 }
 
-fn find_global_references_from_definition_impl<T: RdepTransaction>(
+/// One definition to search when finding the references to another.
+pub(crate) struct DefinitionToSearch {
+    /// The definition whose references are collected, after canonicalization.
+    pub definition: TextRangeWithModule,
+    /// The definition as requested, before canonicalization.
+    pub requested_definition: TextRangeWithModule,
+    pub options: ReferenceOptions,
+    /// Whether the child implementations of this definition count as references.
+    pub include_child_implementations: bool,
+}
+
+/// The definitions to search for references to `definition`: the corresponding interface
+/// definition, the declarations that the class member at `definition` overrides (calls through
+/// them may dispatch to the override, so they are references to it), and `definition` itself.
+fn definitions_to_search_impl<T: RdepTransaction>(
     transaction: &mut T,
     sys_info: SysInfo,
-    definition_kind: DefinitionMetadata,
+    definition_kind: &DefinitionMetadata,
     definition: TextRangeWithModule,
     options: ReferenceOptions,
-) -> Result<Vec<(Module, Vec<TextRange>)>, Cancelled> {
+) -> Result<Vec<DefinitionToSearch>, Cancelled> {
     let requested_definition = definition.clone();
     let definition = if options.include_reassignments {
         canonical_reference_definition_impl(transaction, sys_info, definition)?
@@ -6471,25 +6546,71 @@ fn find_global_references_from_definition_impl<T: RdepTransaction>(
         } else {
             requested_interface.clone()
         };
-        Some((
-            interface,
-            requested_interface,
-            ReferenceOptions {
+        Some(DefinitionToSearch {
+            definition: interface,
+            requested_definition: requested_interface,
+            options: ReferenceOptions {
                 include_declaration: options.include_declaration
                     && options.include_interface_declaration,
                 ..options
             },
-        ))
+            include_child_implementations: true,
+        })
     } else {
         None
     };
-    let definitions = interface_definition.into_iter().chain(iter::once((
+    let overridden_definitions = if options.include_overridden_references
+        && matches!(
+            definition_kind,
+            DefinitionMetadata::Attribute | DefinitionMetadata::VariableOrAttribute(_)
+        ) {
+        let handle = Handle::new(
+            definition.module.name(),
+            definition.module.path().dupe(),
+            sys_info,
+        );
+        transaction.parent_declarations(&handle, definition.range)
+    } else {
+        Vec::new()
+    };
+    Ok(interface_definition
+        .into_iter()
+        .chain(
+            overridden_definitions
+                .into_iter()
+                .map(|definition| DefinitionToSearch {
+                    definition: definition.clone(),
+                    requested_definition: definition,
+                    options: options.for_overridden(),
+                    include_child_implementations: false,
+                }),
+        )
+        .chain(iter::once(DefinitionToSearch {
+            definition,
+            requested_definition,
+            options,
+            include_child_implementations: true,
+        }))
+        .collect())
+}
+
+fn find_global_references_from_definition_impl<T: RdepTransaction>(
+    transaction: &mut T,
+    sys_info: SysInfo,
+    definition_kind: DefinitionMetadata,
+    definition: TextRangeWithModule,
+    options: ReferenceOptions,
+) -> Result<Vec<(Module, Vec<TextRange>)>, Cancelled> {
+    let definitions =
+        definitions_to_search_impl(transaction, sys_info, &definition_kind, definition, options)?;
+    let mut results = Vec::new();
+    for DefinitionToSearch {
         definition,
         requested_definition,
         options,
-    )));
-    let mut results = Vec::new();
-    for (definition, requested_definition, options) in definitions {
+        include_child_implementations,
+    } in definitions
+    {
         let candidate_handles =
             compute_transitive_rdeps_for_definition_impl(transaction, sys_info, &definition)?;
         if definition_kind.symbol_kind() == Some(SymbolKind::Parameter) {
@@ -6534,8 +6655,12 @@ fn find_global_references_from_definition_impl<T: RdepTransaction>(
                     module_refs.push((module_info, references));
                 }
 
-                let child_implementations =
-                    find_child_implementations_impl(transaction, handle, patched_definition);
+                // An overridden definition's other children are not references to this one.
+                let child_implementations = if include_child_implementations {
+                    find_child_implementations_impl(transaction, handle, patched_definition)
+                } else {
+                    Vec::new()
+                };
                 if !child_implementations.is_empty()
                     && let Some(module_info) = transaction.module_info(handle)
                 {
@@ -6606,6 +6731,17 @@ pub struct OverrideTargets {
 }
 
 impl<'a> CancellableTransaction<'a> {
+    /// See `definitions_to_search_impl`.
+    pub(crate) fn definitions_to_search(
+        &mut self,
+        sys_info: SysInfo,
+        definition_kind: &DefinitionMetadata,
+        definition: TextRangeWithModule,
+        options: ReferenceOptions,
+    ) -> Result<Vec<DefinitionToSearch>, Cancelled> {
+        definitions_to_search_impl(self, sys_info, definition_kind, definition, options)
+    }
+
     /// Batches override navigation for one document into one reverse-dependency search.
     pub fn override_code_lens_targets(
         &mut self,

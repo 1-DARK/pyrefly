@@ -112,22 +112,36 @@ pub struct Index {
     /// A map from (import specifier (ModuleName), imported symbol (Name)) to all references to it
     /// in the current module.
     pub renamed_imports: SmallMap<(ModuleName, Name), Vec<TextRange>>,
-    /// A map from (attribute definition module) to a list of pairs of
-    /// (attribute definition, range of reference in the current module).
+    /// A map from (attribute definition module) to the references in the current module to
+    /// attributes defined there.
     pub externally_defined_attribute_references:
-        SmallMap<ModulePath, Vec<(IndexedAttribute, TextRange)>>,
-    /// A map from (constructor definition module) to a list of pairs of
-    /// (constructor definition, range of the call site in the current module).
+        SmallMap<ModulePath, Vec<IndexedAttributeReference>>,
+    /// A map from (constructor definition module) to the implicit constructor call sites in the
+    /// current module.
     /// The call-site range spells the class name, not the definition's own name, so these are
     /// gated behind `ReferenceOptions::include_constructor_call_sites`.
-    pub constructor_references: SmallMap<ModulePath, Vec<(IndexedAttribute, TextRange)>>,
+    pub constructor_references: SmallMap<ModulePath, Vec<IndexedAttributeReference>>,
     /// Literal slot occurrences, including attributes declared in this module.
-    pub slot_references: SmallMap<ModulePath, Vec<(IndexedAttribute, TextRange)>>,
+    pub slot_references: SmallMap<ModulePath, Vec<IndexedAttributeReference>>,
     /// Constructor keywords that refer to class fields, including fields defined in this module.
-    pub keyword_argument_references: SmallMap<ModulePath, Vec<(IndexedAttribute, TextRange)>>,
+    pub keyword_argument_references: SmallMap<ModulePath, Vec<IndexedAttributeReference>>,
     /// A map from (child method range) to a list of parent method definitions (ModulePath, parent method).
     /// This is used to find reimplementations when doing find-references on parent methods.
     pub parent_methods_map: SmallMap<TextRange, Vec<(ModulePath, IndexedAttribute)>>,
+}
+
+/// A reference to an attribute, recorded in the index.
+#[derive(Debug, Clone)]
+pub struct IndexedAttributeReference {
+    /// The attribute that the reference resolves to.
+    pub attribute: IndexedAttribute,
+    /// The range of the reference in the current module.
+    pub range: TextRange,
+    /// Whether the access may dispatch to an override of the attribute in a subclass. This
+    /// holds only for an access through a receiver whose class resolves the name to this
+    /// attribute, and that is not statically bound as `super().f` and `Base.f` are. Slot names,
+    /// constructor keywords and constructor calls do not access the attribute through a receiver.
+    pub may_dispatch_to_override: bool,
 }
 
 /// An attribute definition, identified by its class and name. The index does not store the
@@ -2167,77 +2181,58 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     return;
                 }
             }
-            for AttrInfo {
-                name,
-                ty: _,
-                is_deprecated: _,
-                definition,
-                is_reexport: _,
-                is_from_object: _,
-            } in self.completions(base.clone(), Some(attribute_name), false, false)
+            for (
+                AttrInfo {
+                    name,
+                    ty: _,
+                    is_deprecated: _,
+                    definition,
+                    is_reexport: _,
+                    is_from_object: _,
+                },
+                may_dispatch_to_override,
+            ) in self.completions_with_dispatch(base.clone(), attribute_name)
             {
                 match definition {
                     AttrDefinition::FullyResolved {
                         cls,
                         range: _,
                         doc_ranges: _,
-                    } => match reference_kind {
-                        AttributeReferenceKind::Slot => index
-                            .lock()
-                            .slot_references
-                            .entry(cls.module_path().dupe())
-                            .or_default()
-                            .push((
-                                IndexedAttribute {
-                                    cls: cls.index(),
-                                    name,
-                                },
-                                attribute_reference_range,
-                            )),
-                        AttributeReferenceKind::KeywordArgument => index
-                            .lock()
-                            .keyword_argument_references
-                            .entry(cls.module_path().dupe())
-                            .or_default()
-                            .push((
-                                IndexedAttribute {
-                                    cls: cls.index(),
-                                    name,
-                                },
-                                attribute_reference_range,
-                            )),
-                        AttributeReferenceKind::ConstructorCall => index
-                            .lock()
-                            .constructor_references
-                            .entry(cls.module_path().dupe())
-                            .or_default()
-                            .push((
-                                IndexedAttribute {
-                                    cls: cls.index(),
-                                    name,
-                                },
-                                attribute_reference_range,
-                            )),
-                        AttributeReferenceKind::Textual => {
+                    } => {
+                        let mut index = index.lock();
+                        let references = match reference_kind {
+                            AttributeReferenceKind::Slot => &mut index.slot_references,
+                            AttributeReferenceKind::KeywordArgument => {
+                                &mut index.keyword_argument_references
+                            }
+                            AttributeReferenceKind::ConstructorCall => {
+                                &mut index.constructor_references
+                            }
                             // Textual references to an attribute defined in this module are
                             // recovered by scanning the AST for `<expr>.<name>`, so only
                             // out-of-module definitions need an index entry.
-                            if cls.module_path() != self.bindings().module().path() {
-                                index
-                                    .lock()
-                                    .externally_defined_attribute_references
-                                    .entry(cls.module_path().dupe())
-                                    .or_default()
-                                    .push((
-                                        IndexedAttribute {
-                                            cls: cls.index(),
-                                            name,
-                                        },
-                                        attribute_reference_range,
-                                    ))
+                            AttributeReferenceKind::Textual
+                                if cls.module_path() == self.bindings().module().path() =>
+                            {
+                                continue;
                             }
-                        }
-                    },
+                            AttributeReferenceKind::Textual => {
+                                &mut index.externally_defined_attribute_references
+                            }
+                        };
+                        references
+                            .entry(cls.module_path().dupe())
+                            .or_default()
+                            .push(IndexedAttributeReference {
+                                attribute: IndexedAttribute {
+                                    cls: cls.index(),
+                                    name,
+                                },
+                                range: attribute_reference_range,
+                                may_dispatch_to_override: may_dispatch_to_override
+                                    && matches!(reference_kind, AttributeReferenceKind::Textual),
+                            });
+                    }
                     AttrDefinition::PartiallyResolvedImportedModuleAttribute { module_name } => {
                         index
                             .lock()

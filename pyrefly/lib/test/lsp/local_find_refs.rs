@@ -1095,3 +1095,261 @@ References:
         report.trim(),
     );
 }
+
+fn get_global_test_report(state: &State, handle: &Handle, position: TextSize) -> String {
+    let mut transaction = state.transaction();
+    let definition = transaction
+        .find_definition(handle, position, FindPreference::default())
+        .unwrap()
+        .into_vec()
+        .remove(0);
+    let references = transaction
+        .find_global_references_from_definition(
+            *handle.sys_info(),
+            definition.metadata,
+            TextRangeWithModule::new(definition.module, definition.definition_range),
+            ReferenceOptions::all(false),
+        )
+        .unwrap();
+    format!(
+        "References:\n{}",
+        references
+            .into_iter()
+            .flat_map(|(module, ranges)| {
+                ranges
+                    .into_iter()
+                    .map(|range| code_frame_of_source_at_range(module.contents(), range))
+                    .collect::<Vec<_>>()
+            })
+            .join("\n")
+    )
+}
+
+// A call through an overridden method may dispatch to the override, so it is a reference.
+#[test]
+fn overridden_method_calls() {
+    let code = r#"
+class Base:
+    def f(self) -> None: ...
+
+class Child(Base):
+    def f(self) -> None: ...
+    #   ^
+
+def base_call(x: Base) -> None:
+    x.f()
+
+def child_call(x: Child) -> None:
+    x.f()
+"#;
+    let report = get_batched_lsp_operations_report(&[("main", code)], |state, handle, position| {
+        get_global_test_report(state, handle, position)
+    });
+    assert_eq!(
+        r#"
+# main.py
+6 |     def f(self) -> None: ...
+            ^
+References:
+10 |     x.f()
+           ^
+13 |     x.f()
+           ^
+"#
+        .trim(),
+        report.trim(),
+    );
+}
+
+#[test]
+fn overridden_attribute_reads() {
+    let code = r#"
+class Base:
+    x: int = 0
+
+class Child(Base):
+    x: int = 1
+#   ^
+
+def read(b: Base) -> int:
+    return b.x
+"#;
+    let report = get_batched_lsp_operations_report(&[("main", code)], |state, handle, position| {
+        get_global_test_report(state, handle, position)
+    });
+    assert_eq!(
+        r#"
+# main.py
+6 |     x: int = 1
+        ^
+References:
+10 |     return b.x
+                  ^
+"#
+        .trim(),
+        report.trim(),
+    );
+}
+
+// `super().f()` and `Base.f(self)` are bound to `Base.f`, so they cannot reach `Child.f`.
+#[test]
+fn overridden_method_ignores_statically_bound_calls() {
+    let code = r#"
+class Base:
+    def f(self) -> None: ...
+
+class Child(Base):
+    def f(self) -> None:
+    #   ^
+        super().f()
+        Base.f(self)
+"#;
+    let report = get_batched_lsp_operations_report(&[("main", code)], |state, handle, position| {
+        get_global_test_report(state, handle, position)
+    });
+    assert_eq!(
+        r#"
+# main.py
+6 |     def f(self) -> None:
+            ^
+References:
+"#
+        .trim(),
+        report.trim(),
+    );
+}
+
+// The same, when the overridden method is defined in another module.
+#[test]
+fn overridden_method_ignores_statically_bound_calls_across_modules() {
+    let base = r#"
+class Base:
+    def f(self) -> None: ...
+"#;
+    let main = r#"
+from base import Base
+
+class Child(Base):
+    def f(self) -> None:
+    #   ^
+        super().f()
+        Base.f(self)
+"#;
+    let report = get_batched_lsp_operations_report(
+        &[("base", base), ("main", main)],
+        |state, handle, position| get_global_test_report(state, handle, position),
+    );
+    assert!(
+        report.contains("References:\n")
+            && !report.contains("super()")
+            && !report.contains("Base.f"),
+        "{report}"
+    );
+}
+
+// A receiver of a sibling class resolves `f` to its own override, so it cannot reach `Child.f`.
+// A receiver of the base class can.
+#[test]
+fn overridden_method_ignores_sibling_override_receivers() {
+    let code = r#"
+class Base:
+    def f(self) -> None: ...
+
+class Child(Base):
+    def f(self) -> None: ...
+    #   ^
+
+class Other(Base):
+    def f(self) -> None: ...
+
+def via_other(x: Other) -> None:
+    x.f()
+
+def via_base(x: Base) -> None:
+    x.f()
+"#;
+    let report = get_batched_lsp_operations_report(&[("main", code)], |state, handle, position| {
+        get_global_test_report(state, handle, position)
+    });
+    assert_eq!(
+        r#"
+# main.py
+6 |     def f(self) -> None: ...
+            ^
+References:
+16 |     x.f()
+           ^
+"#
+        .trim(),
+        report.trim(),
+    );
+}
+
+// A union receiver may hold the base class, so the access counts.
+#[test]
+fn overridden_method_keeps_union_receivers_with_base() {
+    let code = r#"
+class Base:
+    def f(self) -> None: ...
+
+class Child(Base):
+    def f(self) -> None: ...
+    #   ^
+
+class Other(Base):
+    def f(self) -> None: ...
+
+def via_union(x: Base | Other) -> None:
+    x.f()
+"#;
+    let report = get_batched_lsp_operations_report(&[("main", code)], |state, handle, position| {
+        get_global_test_report(state, handle, position)
+    });
+    assert!(report.contains("13 |     x.f()"), "{report}");
+}
+
+// Calls in another module than the overridden method go through the index, which must also
+// leave out statically bound calls and sibling-override receivers.
+#[test]
+fn overridden_method_filters_indexed_references() {
+    let base = r#"
+class Base:
+    def f(self) -> None: ...
+
+class Other(Base):
+    def f(self) -> None: ...
+"#;
+    let main = r#"
+from base import Base, Other
+
+class Child(Base):
+    def f(self) -> None:
+    #   ^
+        super().f()
+        Base.f(self)
+
+def via_other(x: Other) -> None:
+    x.f()
+
+def via_base(x: Base) -> None:
+    x.f()
+"#;
+    let report = get_batched_lsp_operations_report(
+        &[("base", base), ("main", main)],
+        |state, handle, position| get_global_test_report(state, handle, position),
+    );
+    assert_eq!(
+        r#"
+# base.py
+
+# main.py
+5 |     def f(self) -> None:
+            ^
+References:
+14 |     x.f()
+           ^
+"#
+        .trim(),
+        report.trim(),
+    );
+}

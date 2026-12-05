@@ -3839,6 +3839,35 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
+    /// The declarations of `attribute_name` reachable from `base`, as `completions` lists them,
+    /// each paired with whether an access on `base` may dispatch to an override of it in a
+    /// subclass. That holds for the declaration the receiver's class resolves the name to, unless
+    /// the access is statically bound, as `super().f` and `Base.f` are.
+    pub fn completions_with_dispatch(
+        &self,
+        base: Type,
+        attribute_name: &Name,
+    ) -> Vec<(AttrInfo, bool)> {
+        match base {
+            Type::Union(union) => union
+                .members
+                .into_iter()
+                .flat_map(|member| self.completions_with_dispatch(member, attribute_name))
+                .collect(),
+            Type::SuperInstance(_) | Type::ClassDef(_) => self
+                .completions(base, Some(attribute_name), false, false)
+                .into_iter()
+                .map(|info| (info, false))
+                .collect(),
+            _ => self
+                .completions(base, Some(attribute_name), false, false)
+                .into_iter()
+                .enumerate()
+                .map(|(index, info)| (info, index == 0))
+                .collect(),
+        }
+    }
+
     fn completions_inner1(
         &self,
         base1: &AttributeBase1,
