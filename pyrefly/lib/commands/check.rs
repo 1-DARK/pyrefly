@@ -2394,17 +2394,29 @@ impl CheckArgs {
                 .collect()
         };
 
+        let min_severity = defaults.min_severity;
+        let fails = |e: &&CollectedDiagnostic| e.severity() >= min_severity;
+        // The baseline only tracks errors that meet the min-severity threshold.
+        let new_baseline = self.output.update_baseline.then(|| {
+            let mut rows = baseline;
+            rows.retain(|e| e.severity() >= min_severity);
+            rows.extend(ordinary_errors.iter().filter(fails).copied());
+            prepare_baseline_rows(&mut rows, defaults.baseline_matching_mode);
+            rows
+        });
+
         // Filter by the shown severity. Directives are not subject to this
         // filter — they are merged separately in the output step below.
         // Suppression, the baseline and the exit code act only on diagnostics
         // at or above `min_severity`: a finding the user didn't ask to fail on
         // should not get a suppression comment written into source.
-        let min_severity = defaults.min_severity;
         let show_severity = defaults.show_severity;
+        // Hiding drops only diagnostics below `min_severity`, so it never changes the exit
+        // code, suppressions or baseline rows.
+        debug_assert!(show_severity <= min_severity);
         let hidden = |e: &mut CollectedDiagnostic| e.severity() < show_severity;
         let mut hidden_errors: Vec<_> = ordinary_errors.extract_if(.., hidden).collect();
         hidden_errors.extend(baseline_errors.extract_if(.., hidden));
-        let fails = |e: &&CollectedDiagnostic| e.severity() >= min_severity;
 
         // Suppress operates on ordinary diagnostics only — directives are
         // structurally excluded since they live in `directives`, not `ordinary_errors`.
@@ -2429,16 +2441,11 @@ impl CheckArgs {
         // `--prune-baseline` rewrites only when the check is safe and there is something to drop.
         let rewriting_baseline =
             self.output.prune_baseline && !baseline_prune_blocked && unused_baseline_entries > 0;
-        if self.output.update_baseline {
+        if let Some(new_baseline) = new_baseline {
             let baseline_path = defaults
                 .baseline
                 .as_ref()
                 .expect("a baseline action requires a baseline path");
-            // The baseline only tracks errors that meet the min-severity threshold.
-            let mut new_baseline = baseline;
-            new_baseline.retain(|e| e.severity() >= min_severity);
-            new_baseline.extend(ordinary_errors.iter().filter(fails).copied());
-            prepare_baseline_rows(&mut new_baseline, defaults.baseline_matching_mode);
             write_baseline_errors_to_file(
                 baseline_path,
                 relative_to.as_path(),
