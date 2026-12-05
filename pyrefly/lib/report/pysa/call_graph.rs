@@ -1638,23 +1638,25 @@ impl<'a> CallGraphVisitor<'a> {
                 )),
                 is_class_def: false,
             },
-            Type::Quantified(quantified) => match quantified.restriction() {
-                Restriction::Bound(bound) => {
-                    // Use the bound of the type var as the base class.
-                    self.receiver_class_from_type(bound, is_class_method)
-                }
-                Restriction::ShapeExtension(extension) => self.receiver_class_from_type(
-                    &extension.upper_bound(
-                        self.module_context.resolver.type_env(),
-                        self.module_answers_context.answers.heap(),
+            Type::Quantified(quantified) => {
+                match quantified.restriction_in(self.module_context.resolver.type_env()) {
+                    Restriction::Bound(bound) => {
+                        // Use the bound of the type var as the base class.
+                        self.receiver_class_from_type(bound, is_class_method)
+                    }
+                    Restriction::ShapeExtension(extension) => self.receiver_class_from_type(
+                        &extension.upper_bound(
+                            self.module_context.resolver.type_env(),
+                            self.module_answers_context.answers.heap(),
+                        ),
+                        is_class_method,
                     ),
-                    is_class_method,
-                ),
-                _ => ReceiverClassResult {
-                    class: None,
-                    is_class_def: false,
-                },
-            },
+                    _ => ReceiverClassResult {
+                        class: None,
+                        is_class_def: false,
+                    },
+                }
+            }
             _ => ReceiverClassResult {
                 class: None,
                 is_class_def: false,

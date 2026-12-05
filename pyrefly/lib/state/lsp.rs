@@ -1951,7 +1951,7 @@ impl<'a> Transaction<'a> {
                 }
             }
             Type::Type(inner) => Self::callable_from_type(solver, *inner),
-            Type::Quantified(quantified) => match quantified.restriction {
+            Type::Quantified(quantified) => match quantified.restriction_in(solver).clone() {
                 Restriction::Bound(bound) => Self::callable_from_type(solver, bound),
                 Restriction::Constraints(options) => Self::callable_from_types(solver, options),
                 Restriction::ShapeExtension(extension) => {

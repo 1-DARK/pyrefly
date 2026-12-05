@@ -974,6 +974,8 @@ class Box[N: IntVar](Generic[N]): ...
     let (state, handle) = env.to_state();
     let main = handle("main");
     let reader = state.reader();
+    let transaction = state.transaction();
+    let type_env = transaction.type_env(&main);
     let cls = get_class("Box", &main, &reader);
     let solutions = reader.get_solutions(&main).unwrap();
     let tparams = solutions.get(&KeyTParams(cls.index()));
@@ -984,7 +986,7 @@ class Box[N: IntVar](Generic[N]): ...
     assert_eq!(param.kind(), QuantifiedKind::TypeVar);
     let other_int_var = get_class("IntVar", &handle("other"), &reader);
     assert!(matches!(
-        param.restriction(),
+        param.restriction_in(&type_env),
         Restriction::Bound(Type::ClassType(cls)) if *cls.class_object() == other_int_var
     ));
 }
@@ -1004,6 +1006,8 @@ class Box[Shape: IntTuple](Generic[Shape]): ...
     let (state, handle) = env.to_state();
     let main = handle("main");
     let reader = state.reader();
+    let transaction = state.transaction();
+    let type_env = transaction.type_env(&main);
     let cls = get_class("Box", &main, &reader);
     let solutions = reader.get_solutions(&main).unwrap();
     let tparams = solutions.get(&KeyTParams(cls.index()));
@@ -1014,7 +1018,7 @@ class Box[Shape: IntTuple](Generic[Shape]): ...
     assert_eq!(param.kind(), QuantifiedKind::TypeVar);
     assert!(
         matches!(
-            param.restriction(),
+            param.restriction_in(&type_env),
             Restriction::Bound(Type::IntTuple(shape)) if shape.is_shapeless()
         ),
         "the shape_extensions.IntTuple bound should retain shape provenance"
@@ -1037,6 +1041,8 @@ class Box[Shape: IntTuple](Generic[Shape]): ...
     let (state, handle) = env.to_state();
     let main = handle("main");
     let reader = state.reader();
+    let transaction = state.transaction();
+    let type_env = transaction.type_env(&main);
     let cls = get_class("Box", &main, &reader);
     let solutions = reader.get_solutions(&main).unwrap();
     let ordinary_tparams = solutions.get(&KeyTParams(cls.index()));
@@ -1048,7 +1054,7 @@ class Box[Shape: IntTuple](Generic[Shape]): ...
     let lookalike_int_tuple = get_class("IntTuple", &handle("lookalike"), &reader);
     assert!(
         matches!(
-            ordinary_param.restriction(),
+            ordinary_param.restriction_in(&type_env),
             Restriction::Bound(Type::ClassType(bound_cls))
                 if *bound_cls.class_object() == lookalike_int_tuple
         ),

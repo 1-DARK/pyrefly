@@ -204,10 +204,10 @@ enum TypeVariableRestriction {
     ShapeExtension(ShapeExtensionRestriction),
 }
 
-fn strip_typevar(type_: &Type) -> Option<TypeVariableRestriction> {
+fn strip_typevar(type_: &Type, env: &dyn TypeEnv) -> Option<TypeVariableRestriction> {
     match type_ {
         Type::Quantified(quantified) if Quantified::is_type_var(quantified) => {
-            match &quantified.restriction {
+            match quantified.restriction_in(env) {
                 Restriction::Bound(type_) => Some(TypeVariableRestriction::Bound(type_.clone())),
                 Restriction::Constraints(constraints) => {
                     Some(TypeVariableRestriction::Constraints(constraints.clone()))
@@ -241,7 +241,7 @@ fn is_scalar_type(get: &Type, want: &Class, context: &ModuleContext) -> bool {
     if let Some(inner) = strip_coroutine(get, context) {
         return is_scalar_type(inner, want, context);
     }
-    if let Some(type_variable_restriction) = strip_typevar(get) {
+    if let Some(type_variable_restriction) = strip_typevar(get, context.resolver.type_env()) {
         return match type_variable_restriction {
             TypeVariableRestriction::Bound(inner) => is_scalar_type(&inner, want, context),
             TypeVariableRestriction::Constraints(inners) => inners
@@ -272,7 +272,7 @@ fn get_classes_of_type(type_: &Type, context: &ModuleContext) -> ClassNamesFromT
     if let Some(inner) = strip_coroutine(type_, context) {
         return get_classes_of_type(inner, context).prepend_coroutine();
     }
-    if let Some(type_variable_restriction) = strip_typevar(type_) {
+    if let Some(type_variable_restriction) = strip_typevar(type_, context.resolver.type_env()) {
         return match type_variable_restriction {
             TypeVariableRestriction::Bound(inner) => {
                 get_classes_of_type(&inner, context).prepend_typevar_bound()

@@ -125,7 +125,7 @@ fn assert_mapper_parameter(env: &dyn TypeEnv, parameter: Type, expected_name: &s
         parameter.identity().origin,
         QuantifiedOrigin::MapIntTuplesParameter
     );
-    let Restriction::Bound(bound) = parameter.restriction() else {
+    let Restriction::Bound(bound) = parameter.restriction_in(env) else {
         panic!("mapper parameter should be bounded by IntTuple");
     };
     assert_eq!(bound, &IntTuple::shapeless().to_shape_arg_type());
