@@ -14,6 +14,7 @@ use pyrefly_python::ast::Ast;
 use pyrefly_python::docstring::DocRanges;
 use pyrefly_python::keywords::is_valid_identifier;
 use pyrefly_python::nesting_context::NestingContext;
+use pyrefly_python::qname::QName;
 use pyrefly_python::short_identifier::ShortIdentifier;
 use pyrefly_util::prelude::SliceExt;
 use ruff_python_ast::Expr;
@@ -127,9 +128,11 @@ fn apply_adjacent_defaults(default_elts: &[Expr], n_members: usize, defaults: &m
 }
 
 impl<'a> BindingsBuilder<'a> {
-    fn def_index(&mut self, class_name: &Identifier) -> ClassDefId {
-        let (path, _) = self.def_path(class_name);
-        self.metadata.push_class(ClassDefId::new(path))
+    /// The id of the class `class_name` and which of the definitions with its name in its scope
+    /// it is.
+    fn def_index(&mut self, class_name: &Identifier) -> (ClassDefId, u32) {
+        let (path, index) = self.def_path(class_name);
+        (self.metadata.push_class(ClassDefId::new(path)), index)
     }
 
     /// Shared helper that allocates class indices and declares the class object with the given key.
@@ -138,10 +141,11 @@ impl<'a> BindingsBuilder<'a> {
         class_name: &Identifier,
         key: Key,
     ) -> (CurrentIdx, ClassIndices) {
-        let def_index = self.def_index(class_name);
+        let (def_index, path_index) = self.def_index(class_name);
         let class_object = self.declare_current_idx(key);
         let class_indices = ClassIndices {
             def_index,
+            path_index,
             class_idx: self.idx_for_promise(KeyClass(ShortIdentifier::new(class_name))),
             class_object_idx: class_object.idx(),
             base_type_idx: self.idx_for_promise(KeyClassBaseType(def_index)),
@@ -500,7 +504,11 @@ impl<'a> BindingsBuilder<'a> {
         self.init_static_scope(&body, false);
         self.stmts(
             body,
-            &NestingContext::class(ShortIdentifier::new(&x.name), parent.dupe()),
+            &NestingContext::class(
+                ShortIdentifier::new(&x.name),
+                class_indices.path_index,
+                parent.dupe(),
+            ),
         );
         self.finish_classmethod_receivers();
         let (field_definitions, nn_module_registrations, redefinitions) =
@@ -691,9 +699,8 @@ impl<'a> BindingsBuilder<'a> {
         );
         *self.metadata.get_class_mut(class_indices.def_index) = ClassMetadata {
             def: ClassDef::new(
-                x.name.clone(),
-                parent.dupe(),
-                self.module_info.dupe(),
+                QName::new(x.name.clone(), parent.dupe(), self.module_info.dupe()),
+                class_indices.path_index,
                 has_tparams,
                 has_protocol_base,
                 deprecation,
@@ -1245,9 +1252,8 @@ impl<'a> BindingsBuilder<'a> {
         );
         *self.metadata.get_class_mut(class_indices.def_index) = ClassMetadata {
             def: ClassDef::new(
-                class_name.clone(),
-                parent.dupe(),
-                self.module_info.dupe(),
+                QName::new(class_name.clone(), parent.dupe(), self.module_info.dupe()),
+                class_indices.path_index,
                 false,
                 false,
                 None,

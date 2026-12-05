@@ -76,6 +76,7 @@ use crate::binding::bindings::InitializedInClass;
 use crate::binding::bindings::UnsetNodeId;
 use crate::binding::bindings::UnsetNodes;
 use crate::binding::classmethod::ClassmethodReceiverState;
+use crate::binding::def_paths::DefPaths;
 use crate::binding::expr::Evaluation;
 use crate::binding::expr::Usage;
 use crate::binding::function::SelfAssignments;
@@ -1179,6 +1180,8 @@ impl FlowStyle {
 #[derive(Debug, Clone)]
 pub struct ClassIndices {
     pub def_index: ClassDefId,
+    /// Which of the classes with the same path the class is, in source order.
+    pub path_index: u32,
     pub class_idx: Idx<KeyClass>,
     pub class_object_idx: Idx<Key>,
     pub base_type_idx: Idx<KeyClassBaseType>,
@@ -2229,19 +2232,34 @@ impl Scopes {
             .any(|scope| matches!(scope.kind, ScopeKind::Function(_) | ScopeKind::Method(_)))
     }
 
-    /// Reconstruct the current `NestingContext` from the scope stack.
-    pub fn nesting_context(&self) -> NestingContext {
+    /// Reconstruct the current `NestingContext` from the scope stack, with the indices that
+    /// `def_paths` gave the classes and functions.
+    pub(crate) fn nesting_context(&self, def_paths: &DefPaths) -> NestingContext {
+        let index = |name: &Identifier| {
+            def_paths
+                .get(name.range)
+                .expect("a class, function or lambda gets its path before its body is bound")
+                .1
+        };
         let mut ctx = NestingContext::toplevel();
         for node in self.scopes.iter() {
             match &node.scope.kind {
                 ScopeKind::Class(c) => {
-                    ctx = NestingContext::class(ShortIdentifier::new(&c.name), ctx);
+                    ctx = NestingContext::class(ShortIdentifier::new(&c.name), index(&c.name), ctx);
                 }
                 ScopeKind::Function(f) => {
-                    ctx = NestingContext::function(ShortIdentifier::new(&f.name), ctx);
+                    ctx = NestingContext::function(
+                        ShortIdentifier::new(&f.name),
+                        index(&f.name),
+                        ctx,
+                    );
                 }
                 ScopeKind::Method(m) => {
-                    ctx = NestingContext::function(ShortIdentifier::new(&m.name), ctx);
+                    ctx = NestingContext::function(
+                        ShortIdentifier::new(&m.name),
+                        index(&m.name),
+                        ctx,
+                    );
                 }
                 _ => {}
             }

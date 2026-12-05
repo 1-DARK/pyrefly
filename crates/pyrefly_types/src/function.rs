@@ -823,10 +823,13 @@ mod tests {
         );
         let parent = NestingContext::class(
             ShortIdentifier::new(&identifier(source, "Inner")),
+            0,
             NestingContext::function(
                 ShortIdentifier::new(&identifier(source, "factory")),
+                0,
                 NestingContext::class(
                     ShortIdentifier::new(&identifier(source, "Outer")),
+                    0,
                     NestingContext::toplevel(),
                 ),
             ),

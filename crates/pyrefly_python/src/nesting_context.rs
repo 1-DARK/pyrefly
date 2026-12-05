@@ -23,11 +23,13 @@ use crate::short_identifier::ShortIdentifier;
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Dupe)]
 pub struct NestingContext(Arc<NestingContextInner>);
 
+/// A class or function holds its name and which of the definitions with that name in its parent
+/// it is, in source order, whatever their kinds.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum NestingContextInner {
     Toplevel,
-    Class(ShortIdentifier, NestingContext),
-    Function(ShortIdentifier, NestingContext),
+    Class(ShortIdentifier, u32, NestingContext),
+    Function(ShortIdentifier, u32, NestingContext),
 }
 
 impl NestingContext {
@@ -35,12 +37,20 @@ impl NestingContext {
         Self(Arc::new(NestingContextInner::Toplevel))
     }
 
-    pub fn class(identifier: ShortIdentifier, parent: NestingContext) -> Self {
-        Self(Arc::new(NestingContextInner::Class(identifier, parent)))
+    /// The class named `identifier` that is the definition at `index` among the definitions with
+    /// its name in `parent`.
+    pub fn class(identifier: ShortIdentifier, index: u32, parent: NestingContext) -> Self {
+        Self(Arc::new(NestingContextInner::Class(
+            identifier, index, parent,
+        )))
     }
 
-    pub fn function(identifier: ShortIdentifier, parent: NestingContext) -> Self {
-        Self(Arc::new(NestingContextInner::Function(identifier, parent)))
+    /// The function named `identifier` that is the definition at `index` among the definitions
+    /// with its name in `parent`.
+    pub fn function(identifier: ShortIdentifier, index: u32, parent: NestingContext) -> Self {
+        Self(Arc::new(NestingContextInner::Function(
+            identifier, index, parent,
+        )))
     }
 
     pub fn is_toplevel(&self) -> bool {
@@ -48,17 +58,17 @@ impl NestingContext {
     }
 
     pub fn is_class(&self) -> bool {
-        matches!(self.0.as_ref(), NestingContextInner::Class(_, _))
+        matches!(self.0.as_ref(), NestingContextInner::Class(..))
     }
 
     pub fn is_function(&self) -> bool {
-        matches!(self.0.as_ref(), NestingContextInner::Function(_, _))
+        matches!(self.0.as_ref(), NestingContextInner::Function(..))
     }
 
     pub fn identifier(&self) -> Option<&ShortIdentifier> {
         match self.0.as_ref() {
-            NestingContextInner::Class(id, _) => Some(id),
-            NestingContextInner::Function(id, _) => Some(id),
+            NestingContextInner::Class(id, _, _) => Some(id),
+            NestingContextInner::Function(id, _, _) => Some(id),
             _ => None,
         }
     }
@@ -66,8 +76,8 @@ impl NestingContext {
     pub fn parent(&self) -> Option<&NestingContext> {
         match self.0.as_ref() {
             NestingContextInner::Toplevel => None,
-            NestingContextInner::Class(_, parent) => Some(parent),
-            NestingContextInner::Function(_, parent) => Some(parent),
+            NestingContextInner::Class(_, _, parent) => Some(parent),
+            NestingContextInner::Function(_, _, parent) => Some(parent),
         }
     }
 
@@ -97,11 +107,11 @@ impl NestingContext {
         loop {
             match ctx.0.as_ref() {
                 NestingContextInner::Toplevel => break,
-                NestingContextInner::Function(id, parent) => {
+                NestingContextInner::Function(id, _, parent) => {
                     parts.push(module.code_at(id.range()));
                     ctx = parent;
                 }
-                NestingContextInner::Class(_, parent) => {
+                NestingContextInner::Class(_, _, parent) => {
                     ctx = parent;
                 }
             }
@@ -112,6 +122,21 @@ impl NestingContext {
             parts.reverse();
             Some(ruff_python_ast::name::Name::new(parts.join(".")))
         }
+    }
+
+    /// The name of each class or function that is or encloses this context, outermost first, with
+    /// which of the definitions with that name in its parent it is.
+    pub fn path<'a>(&'a self, module: &'a Module) -> Vec<(&'a str, u32)> {
+        let mut components = Vec::new();
+        let mut current = self;
+        while let NestingContextInner::Class(id, index, parent)
+        | NestingContextInner::Function(id, index, parent) = current.0.as_ref()
+        {
+            components.push((module.code_at(id.range()), *index));
+            current = parent;
+        }
+        components.reverse();
+        components
     }
 
     pub fn has_function_ancestor(&self) -> bool {
@@ -133,11 +158,8 @@ impl DisplayWith<Module> for NestingContext {
         loop {
             current = match current.0.as_ref() {
                 NestingContextInner::Toplevel => break,
-                NestingContextInner::Function(id, parent) => {
-                    components.push(id);
-                    parent
-                }
-                NestingContextInner::Class(id, parent) => {
+                NestingContextInner::Function(id, _, parent)
+                | NestingContextInner::Class(id, _, parent) => {
                     components.push(id);
                     parent
                 }
@@ -180,8 +202,8 @@ mod tests {
         let func_id = ShortIdentifier::new(&Identifier::new("test_func", func_range));
 
         let toplevel = NestingContext::toplevel();
-        let class_context = NestingContext::class(class_id, toplevel.clone());
-        let function_context = NestingContext::function(func_id, class_context.clone());
+        let class_context = NestingContext::class(class_id, 0, toplevel.clone());
+        let function_context = NestingContext::function(func_id, 0, class_context.clone());
 
         assert_eq!(module.display(&toplevel).to_string(), "");
         assert_eq!(module.display(&class_context).to_string(), "TestClass");

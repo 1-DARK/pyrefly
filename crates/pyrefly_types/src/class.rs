@@ -23,12 +23,10 @@ use pyrefly_python::module::Module;
 use pyrefly_python::module_key::ModuleKey;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModulePath;
-use pyrefly_python::nesting_context::NestingContext;
 use pyrefly_python::qname::QName;
 use pyrefly_util::assert_bytes;
 use pyrefly_util::visit::Visit;
 use pyrefly_util::visit::VisitMut;
-use ruff_python_ast::Identifier;
 use ruff_python_ast::name::Name;
 use ruff_text_size::TextRange;
 use starlark_map::small_map::SmallMap;
@@ -36,6 +34,7 @@ use starlark_map::small_map::SmallMap;
 use crate::def_path::DefId;
 use crate::def_path::DefPath;
 use crate::def_path::TaggedDefId;
+use crate::def_path::cmp_def_paths;
 use crate::env::TypeEnv;
 use crate::equality::TypeEq;
 use crate::function::Deprecation;
@@ -83,19 +82,23 @@ impl Debug for Class {
 /// invalidates every computation that read the row, so `TypeEq` does not compare it.
 impl TypeEq for Class {}
 
-/// Classes are ordered by name, read through the env, and then by identity (`Ord`): the module,
-/// then the id. A recheck tracks both: a new name is a new definition (`ClassDef::same_definition`),
-/// and identity is what `TypeEq` compares, so a recheck orders a union as a fresh check does. The
-/// name is the only part read from a row, and a class and its copy in the other version of an open
-/// file, which are one class, have the same name, so this is a total order.
+/// Classes are ordered by what identifies them: their name, then their module, then their path in
+/// the module (see `cmp_def_paths`). Classes with the same name print with their module and path, so
+/// they come in the order of their printed names, and redefinitions come in source order. The id is
+/// a hash of the name and the path, so a change to anything compared here is a change to the class's
+/// identity, and a recheck orders a union as a fresh check does. Neither positions nor hashes are
+/// compared.
 impl TypeOrd for Class {
     fn type_cmp(&self, other: &Self, ctx: &TypeOrdCtx) -> Ordering {
         if self == other {
             return Ordering::Equal;
         }
-        self.name(ctx.env())
-            .cmp(other.name(ctx.env()))
-            .then_with(|| self.cmp(other))
+        let (x, y) = (self.def(ctx.env()), other.def(ctx.env()));
+        x.qname
+            .id()
+            .cmp(y.qname.id())
+            .then_with(|| self.module.cmp(&other.module))
+            .then_with(|| cmp_def_paths(&x.qname, x.path_index, &y.qname, y.path_index))
     }
 }
 
@@ -395,6 +398,9 @@ impl ClassFields {
 #[derive(Clone)]
 pub struct ClassDef {
     qname: QName,
+    /// Which of the definitions with the class's name in its scope the class is, in source order,
+    /// whatever their kinds. It is part of the class's path (see `DefPath`).
+    path_index: u32,
     /// Only set for top-level classes.
     known: Option<KnownClass>,
     is_protocol: bool,
@@ -408,22 +414,22 @@ pub struct ClassDef {
 
 impl ClassDef {
     pub fn new(
-        name: Identifier,
-        parent: NestingContext,
-        module: Module,
+        qname: QName,
+        path_index: u32,
         has_tparams: bool,
         is_protocol: bool,
         deprecation: Option<Box<Deprecation>>,
         has_decorators: bool,
     ) -> Self {
-        let known = if parent.is_toplevel() {
-            KnownClass::lookup(module.name(), name.id.as_str())
+        let known = if qname.parent().is_toplevel() {
+            KnownClass::lookup(qname.module_name(), qname.id().as_str())
         } else {
             None
         };
         Self {
             known,
-            qname: QName::new(name, parent, module),
+            qname,
+            path_index,
             is_protocol,
             deprecation,
             has_tparams,

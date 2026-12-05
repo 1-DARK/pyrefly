@@ -585,9 +585,13 @@ impl<'a> BindingsBuilder<'a> {
             );
             self.bind_name(&dunder_class_identifier.id, idx, FlowStyle::Other);
         }
+        let (_, index) = self
+            .def_paths
+            .get(func_name.range)
+            .expect("a function gets its path before its body is bound");
         self.stmts(
             body,
-            &NestingContext::function(ShortIdentifier::new(func_name), parent.dupe()),
+            &NestingContext::function(ShortIdentifier::new(func_name), index, parent.dupe()),
         );
         let (yields_and_returns, self_assignments, unused_parameters, unused_variables) =
             self.scopes.pop_function_scope();

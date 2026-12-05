@@ -19,6 +19,7 @@ use pyrefly_python::module_key::ModuleKey;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModulePath;
 use pyrefly_python::nesting_context::NestingContext;
+use pyrefly_python::qname::QName;
 use pyrefly_python::sys_info::PythonVersion;
 use ruff_python_ast::Identifier;
 use ruff_python_ast::name::Name;
@@ -307,9 +308,8 @@ impl TestTypeEnv {
         let index = ClassDefId::new(DefPath::top_level().child(&key.name.id, *count));
         *count += 1;
         let def = ClassDef::new(
-            key.name.clone(),
-            key.parent.dupe(),
-            module,
+            QName::new(key.name.clone(), key.parent.dupe(), module),
+            *count - 1,
             !tparams.is_empty(),
             false,
             None,

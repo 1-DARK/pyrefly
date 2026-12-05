@@ -8,11 +8,13 @@
 //! Ids of the definitions in a module that stay the same across edits that do not touch the
 //! definitions.
 
+use std::cmp::Ordering;
 use std::fmt;
 use std::fmt::Debug;
 
 use dupe::Dupe;
 use parse_display::Display;
+use pyrefly_python::qname::QName;
 use xxhash_rust::xxh64::Xxh64;
 
 /// A hash of the path of a definition: for each class or function that encloses it, and then for
@@ -40,6 +42,19 @@ impl DefPath {
         hasher.update(&index.to_le_bytes());
         Self(hasher.digest())
     }
+}
+
+/// Compares two definitions by their paths: the name and index of each class or function that
+/// encloses them, outermost first, and then their own names and indices (see `DefPath`), where
+/// `x_index` and `y_index` are the definitions' own indices. The names are read from the modules of
+/// the definitions, and hashes are never compared, so the order follows the names and the source.
+pub fn cmp_def_paths(x: &QName, x_index: u32, y: &QName, y_index: u32) -> Ordering {
+    fn path(qname: &QName, index: u32) -> Vec<(&str, u32)> {
+        let mut path = qname.parent().path(qname.module());
+        path.push((qname.id().as_str(), index));
+        path
+    }
+    path(x, x_index).cmp(&path(y, y_index))
 }
 
 /// The number of bits of an id that hold the hash of a definition, at the bottom of a `u64`. Two of

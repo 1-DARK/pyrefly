@@ -728,7 +728,7 @@ impl<'a> BindingsBuilder<'a> {
         for kw in call.arguments.keywords.iter_mut() {
             self.ensure_expr(&mut kw.value, static_type_usage);
         }
-        let nesting_context = self.scopes.nesting_context();
+        let nesting_context = self.scopes.nesting_context(&self.def_paths);
         // Like legacy type var, Sentinel can only be created with a single Sentinel binding to a
         // single variable (https://peps.python.org/pep-0661/#typing). Thus we bind it in the same
         // way legacy type vars are bound.

@@ -3942,3 +3942,39 @@ assert_type(bar.c.x, str)
     );
     assert!(errors.is_empty(), "unexpected errors: {errors:?}");
 }
+
+// Classes with the same name are ordered by their paths, never by position or hash: a redefinition
+// after the definition it replaces, and a class in the second of two functions named `f` after the
+// class in the first.
+#[test]
+fn test_union_orders_classes_with_the_same_name_by_path() {
+    let code = r#"
+def f():
+    class C: ...
+    return C()
+class C: ...
+c = C()
+class C: ...
+def g():
+    return f()
+def f():
+    class C: ...
+    return C()
+x: int = [C(), f(), c, g()]
+"#;
+    let (state, handle) = TestEnv::one("main", code).to_state();
+    let errors = state
+        .transaction()
+        .get_errors([&handle("main")])
+        .collect_errors()
+        .ordinary
+        .iter()
+        .map(|e| e.msg())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        errors,
+        [
+            "`list[main.C@5:7-8 | main.C@7:7-8 | main.f.C@3:11-12 | main.f.C@11:11-12]` is not assignable to `int`"
+        ]
+    );
+}

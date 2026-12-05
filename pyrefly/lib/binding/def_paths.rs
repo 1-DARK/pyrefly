@@ -12,11 +12,11 @@ use ruff_text_size::TextRange;
 use starlark_map::small_map::SmallMap;
 
 /// The paths of the definitions of a module, as the binder reaches them in source order: the path
-/// of each definition by the range of its name, and how many definitions with each name the binder
-/// has reached so far in each scope.
+/// and index of each definition by the range of its name, and how many definitions with each name
+/// the binder has reached so far in each scope.
 #[derive(Debug, Default)]
 pub(crate) struct DefPaths {
-    paths: SmallMap<TextRange, DefPath>,
+    paths: SmallMap<TextRange, (DefPath, u32)>,
     counts: SmallMap<(DefPath, Name), u32>,
 }
 
@@ -28,12 +28,12 @@ impl DefPaths {
         let index = *count;
         *count += 1;
         let path = scope.child(&name.id, index);
-        self.paths.insert(name.range, path);
+        self.paths.insert(name.range, (path, index));
         (path, index)
     }
 
-    /// The path of the definition whose name is at `name`.
-    pub(crate) fn get(&self, name: TextRange) -> Option<DefPath> {
+    /// The path and index of the definition whose name is at `name`.
+    pub(crate) fn get(&self, name: TextRange) -> Option<(DefPath, u32)> {
         self.paths.get(&name).copied()
     }
 }
@@ -54,7 +54,7 @@ mod tests {
         let top = DefPath::top_level();
         let a = identifier("A", 0);
         assert_eq!(paths.next(top, &a), (top.child("A", 0), 0));
-        let a_path = paths.get(a.range).unwrap();
+        let (a_path, _) = paths.get(a.range).unwrap();
         assert_eq!(a_path, top.child("A", 0));
         assert_eq!(
             paths.next(a_path, &identifier("B", 4)),

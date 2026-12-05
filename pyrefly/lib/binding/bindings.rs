@@ -554,7 +554,7 @@ pub struct BindingsBuilder<'a> {
     pub lookup: &'a dyn LookupExport,
     pub sys_info: SysInfo,
     pub metadata: BindingsMetadata,
-    def_paths: DefPaths,
+    pub(crate) def_paths: DefPaths,
     pub func_count: u32,
     type_alias_count: u32,
     errors: ErrorCollector,
@@ -3803,6 +3803,7 @@ impl<'a> BindingsBuilder<'a> {
                 self.def_paths
                     .get(name)
                     .expect("a class, function or lambda gets its path before its body is bound")
+                    .0
             });
         self.def_paths.next(scope, name)
     }

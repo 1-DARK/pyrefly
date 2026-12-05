@@ -715,7 +715,7 @@ impl<'a> BindingsBuilder<'a> {
             return None;
         };
         let class_name = Identifier::new(Name::new(name.value.to_str()), name.range());
-        let parent = self.scopes.nesting_context();
+        let parent = self.scopes.nesting_context(&self.def_paths);
         let (_arg_name, members) = call
             .arguments
             .args

@@ -254,29 +254,36 @@ mod tests {
     }
 
     #[test]
-    fn test_classes_order_by_name_then_identity() {
+    fn test_classes_order_by_name_then_module_then_path() {
         let env = TestTypeEnv::new();
         let ctx = TypeOrdCtx::new(&env);
         let foo_zed = class(&env, "foo", "Zed", 0);
         let bar_abc = class(&env, "bar", "Abc", 9);
         let bar_zed = class(&env, "bar", "Zed", 5);
-        // A later class of `bar` with the same name, whose name starts earlier.
-        let bar_zed_again = env.define_class(
+        // A class of `bar` with the same name in a class `Outer`, whose name starts earlier.
+        let bar_outer_zed = env.define_class(
             identifier("Zed", 0),
             NestingContext::class(
                 ShortIdentifier::new(&identifier("Outer", 20)),
+                0,
                 NestingContext::toplevel(),
             ),
             module("bar"),
         );
+        // A redefinition of the top-level `Zed` of `bar`, with the same path.
+        let bar_zed_again = class(&env, "bar", "Zed", 30);
         // The name comes first.
         assert_eq!(foo_zed.type_cmp(&bar_abc, &ctx), Ordering::Greater);
-        // Then `Ord`: the module, then the id. The position is not read.
+        // Then the module.
         assert_eq!(bar_zed.type_cmp(&foo_zed, &ctx), Ordering::Less);
-        assert_eq!(
-            bar_zed.type_cmp(&bar_zed_again, &ctx),
-            bar_zed.cmp(&bar_zed_again)
-        );
+        assert_eq!(bar_outer_zed.type_cmp(&foo_zed, &ctx), Ordering::Less);
+        // Then the path in the module, whatever the positions: the enclosing classes and functions,
+        // outermost first, then the index among the definitions with the same name in the scope.
+        assert_eq!(bar_outer_zed.type_cmp(&bar_zed, &ctx), Ordering::Less);
+        // A redefinition comes after the definition it replaces.
+        assert_ne!(bar_zed, bar_zed_again);
+        assert_eq!(bar_zed.type_cmp(&bar_zed_again, &ctx), Ordering::Less);
+        assert_eq!(bar_zed_again.type_cmp(&bar_zed, &ctx), Ordering::Greater);
         assert_ne!(
             bar_zed.type_cmp(&bar_zed_again, &ctx),
             Ordering::Equal,

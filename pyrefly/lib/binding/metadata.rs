@@ -14,6 +14,7 @@
 use dupe::Dupe;
 use pyrefly_python::module::Module;
 use pyrefly_python::nesting_context::NestingContext;
+use pyrefly_python::qname::QName;
 use pyrefly_types::class::ClassDef;
 use pyrefly_types::class::ClassDefId;
 use pyrefly_types::class::ClassFields;
@@ -44,9 +45,12 @@ impl ClassMetadata {
     fn placeholder(module: &Module) -> Self {
         Self {
             def: ClassDef::new(
-                Identifier::new(Name::new_static("<placeholder>"), TextRange::default()),
-                NestingContext::toplevel(),
-                module.dupe(),
+                QName::new(
+                    Identifier::new(Name::new_static("<placeholder>"), TextRange::default()),
+                    NestingContext::toplevel(),
+                    module.dupe(),
+                ),
+                0,
                 false,
                 false,
                 None,

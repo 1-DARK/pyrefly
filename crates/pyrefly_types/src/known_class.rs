@@ -362,7 +362,7 @@ mod tests {
         let outer = Identifier::new(Name::new("Foo"), TextRange::default());
         let nested = env.define_class(
             Identifier::new(Name::new("int"), TextRange::default()),
-            NestingContext::class(ShortIdentifier::new(&outer), NestingContext::toplevel()),
+            NestingContext::class(ShortIdentifier::new(&outer), 0, NestingContext::toplevel()),
             module,
         );
         assert_eq!(
