@@ -249,7 +249,8 @@ impl Transaction<'_> {
         // A module without answers has no solver, so it gets no tokens.
         self.ad_hoc_solve(handle, "semantic_tokens", |solver| {
             let is_forward_ref = |range| solver.bindings().is_forward_ref(range);
-            let is_redefinition = |name: &ExprName| solver.bindings().is_redefinition(name);
+            let is_redefinition =
+                |name: &Name, range| solver.bindings().is_redefinition(name, range);
             let mut builder = SemanticTokenBuilder::new(
                 module_info.contents().as_str(),
                 &is_forward_ref,

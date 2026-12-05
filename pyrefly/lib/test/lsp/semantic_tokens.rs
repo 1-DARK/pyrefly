@@ -2555,7 +2555,7 @@ fn attribute_range_skips_classification_but_visits_receiver() {
         let mut builder = SemanticTokenBuilder::new(
             code,
             &|_| false,
-            &|_| false,
+            &|_, _| false,
             Some(TextRange::new(TextSize::new(start), TextSize::new(end))),
             Vec::new(),
         );
@@ -6346,8 +6346,8 @@ token-type: variable, token-modifiers: [readonly]
     );
 }
 
-// BUG: A `with ... as`, `except ... as`, or `match` capture target that rebinds a name should not
-// have the `declaration` modifier; only the first definition of a name declares it.
+// A `with ... as`, `except ... as`, or `match` capture target that rebinds a name does not have the
+// `declaration` modifier; only the first definition of a name declares it.
 #[test]
 fn rebinding_target_declaration_test() {
     let code = r#"
@@ -6369,16 +6369,16 @@ line: 2, column: 5, length: 4, text: open
 token-type: function, token-modifiers: [builtin, defaultLibrary]
 
 line: 2, column: 18, length: 1, text: f
-token-type: variable, token-modifiers: [declaration]
+token-type: variable
 
 line: 4, column: 7, length: 9, text: Exception
 token-type: class, token-modifiers: [builtin, defaultLibrary]
 
 line: 4, column: 20, length: 1, text: f
-token-type: variable, token-modifiers: [declaration]
+token-type: variable
 
 line: 6, column: 9, length: 1, text: f
-token-type: variable, token-modifiers: [declaration]
+token-type: variable
 "#,
     );
 }

@@ -33,7 +33,6 @@ use ruff_python_ast::ExceptHandler;
 use ruff_python_ast::Expr;
 use ruff_python_ast::ExprAttribute;
 use ruff_python_ast::ExprContext;
-use ruff_python_ast::ExprName;
 use ruff_python_ast::Identifier;
 use ruff_python_ast::InterpolatedElement;
 use ruff_python_ast::InterpolatedStringElement;
@@ -588,7 +587,7 @@ pub struct SemanticTokenBuilder<'a> {
     is_forward_ref: &'a dyn Fn(TextRange) -> bool,
     /// Whether a name in `Store` context rebinds a name that an earlier definition in the same
     /// scope binds. Only the first definition gets the `declaration` modifier.
-    is_redefinition: &'a dyn Fn(&ExprName) -> bool,
+    is_redefinition: &'a dyn Fn(&Name, TextRange) -> bool,
     tokens: Vec<SemanticTokenWithFullRange>,
     limit_range: Option<TextRange>,
     disabled_ranges: Vec<TextRange>,
@@ -603,7 +602,7 @@ impl<'a> SemanticTokenBuilder<'a> {
     pub fn new(
         source: &'a str,
         is_forward_ref: &'a dyn Fn(TextRange) -> bool,
-        is_redefinition: &'a dyn Fn(&ExprName) -> bool,
+        is_redefinition: &'a dyn Fn(&Name, TextRange) -> bool,
         limit_range: Option<TextRange>,
         mut disabled_ranges: Vec<TextRange>,
     ) -> Self {
@@ -650,6 +649,17 @@ impl<'a> SemanticTokenBuilder<'a> {
                 token_modifiers,
             })
         }
+    }
+
+    /// Push a `variable` token for a name that a statement binds, with `declaration` only if it is
+    /// the first definition of the name in its scope.
+    fn push_variable_definition(&mut self, name: &Name, range: TextRange) {
+        let modifiers = if (self.is_redefinition)(name, range) {
+            Vec::new()
+        } else {
+            vec![SemanticTokenModifiers::Declaration]
+        };
+        self.push_if_in_range(range, SemanticTokenTypes::Variable, modifiers);
     }
 
     fn is_disabled(&self, range: TextRange) -> bool {
@@ -883,11 +893,7 @@ impl<'a> SemanticTokenBuilder<'a> {
     fn process_pattern(&mut self, pattern: &Pattern) {
         Ast::pattern_lvalue(pattern, &mut |name| {
             if !Ast::is_synthesized_empty_identifier(name) {
-                self.push_if_in_range(
-                    name.range(),
-                    SemanticTokenTypes::Variable,
-                    vec![SemanticTokenModifiers::Declaration],
-                );
+                self.push_variable_definition(&name.id, name.range);
             }
         });
         self.process_class_pattern_keywords(pattern);
@@ -930,7 +936,9 @@ impl<'a> SemanticTokenBuilder<'a> {
                         &token_type,
                         &mut token_modifiers,
                     );
-                    if name.ctx == ExprContext::Store && !(self.is_redefinition)(name) {
+                    if name.ctx == ExprContext::Store
+                        && !(self.is_redefinition)(&name.id, name.range)
+                    {
                         token_modifiers.push(SemanticTokenModifiers::Declaration);
                     }
                     self.push_if_in_range(name.range, token_type, token_modifiers);
@@ -1228,11 +1236,7 @@ impl<'a> SemanticTokenBuilder<'a> {
             Stmt::Try(stmt_try) => {
                 for ExceptHandler::ExceptHandler(handler) in stmt_try.handlers.iter() {
                     if let Some(name) = &handler.name {
-                        self.push_if_in_range(
-                            name.range(),
-                            SemanticTokenTypes::Variable,
-                            vec![SemanticTokenModifiers::Declaration],
-                        );
+                        self.push_variable_definition(&name.id, name.range);
                     }
                 }
                 x.recurse(&mut |x| {
@@ -1247,12 +1251,8 @@ impl<'a> SemanticTokenBuilder<'a> {
             }
             Stmt::With(with) => {
                 for with_item in with.items.iter() {
-                    if let Some(name) = &with_item.optional_vars {
-                        self.push_if_in_range(
-                            name.range(),
-                            SemanticTokenTypes::Variable,
-                            vec![SemanticTokenModifiers::Declaration],
-                        );
+                    if let Some(Expr::Name(name)) = with_item.optional_vars.as_deref() {
+                        self.push_variable_definition(&name.id, name.range);
                     }
                 }
                 x.recurse(&mut |x| {

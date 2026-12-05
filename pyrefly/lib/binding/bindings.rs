@@ -902,11 +902,11 @@ impl Bindings {
 
     /// Whether a name in `Store` context rebinds a name that an earlier definition in the same
     /// scope binds. Without a scope trace, no definition counts as a redefinition.
-    pub fn is_redefinition(&self, name: &ExprName) -> bool {
+    pub fn is_redefinition(&self, name: &Name, range: TextRange) -> bool {
         self.scope_trace.as_ref().is_some_and(|trace| {
             trace
-                .first_definition_range(&name.id, name.range.start())
-                .is_some_and(|first| first != name.range)
+                .first_definition_range(name, range.start())
+                .is_some_and(|first| first != range)
         })
     }
 
