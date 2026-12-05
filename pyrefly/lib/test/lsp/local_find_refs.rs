@@ -1237,7 +1237,7 @@ class Child(Base):
 "#;
     let report = get_batched_lsp_operations_report(
         &[("base", base), ("main", main)],
-        |state, handle, position| get_global_test_report(state, handle, position),
+        get_global_test_report,
     );
     assert!(
         report.contains("References:\n")
@@ -1336,7 +1336,7 @@ def via_base(x: Base) -> None:
 "#;
     let report = get_batched_lsp_operations_report(
         &[("base", base), ("main", main)],
-        |state, handle, position| get_global_test_report(state, handle, position),
+        get_global_test_report,
     );
     assert_eq!(
         r#"
