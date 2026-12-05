@@ -425,12 +425,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             if candidates.next().is_some() {
                 return None;
             }
-            let has_dependent_default = base_class
-                .tparams()
-                .iter()
-                .enumerate()
-                .filter(|(index, _)| *index != shape_arg_index)
-                .filter_map(|(_, param)| param.default(self))
+            let tparams = base_class.tparams();
+            let has_dependent_default = (0..tparams.len())
+                .filter(|index| *index != shape_arg_index)
+                .filter_map(|index| tparams.default_in_scope(index, self, self.heap, &mut |_| {}))
                 .any(|default| {
                     let mut depends_on_shape = false;
                     default.for_each_quantified(&mut |q| depends_on_shape |= q == shape_param);

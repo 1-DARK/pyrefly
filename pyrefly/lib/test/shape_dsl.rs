@@ -8083,6 +8083,32 @@ def f(
 "#,
 );
 
+// A legacy default that depends on the shape parameter rules out the class as a jaxtyping target,
+// as a PEP 695 one does.
+testcase!(
+    test_jaxtyping_legacy_dependent_default,
+    {
+        let mut env = shape_extensions_env();
+        add_jaxtyping_stubs(&mut env);
+        env
+    },
+    r#"
+from jaxtyping import Float
+from shape_extensions import IntTuple, static_jaxtyping
+from typing import Generic, assert_type
+from typing_extensions import TypeVar
+
+Shape = TypeVar("Shape", bound=IntTuple)
+Copy = TypeVar("Copy", default=Shape)
+
+class LegacyDependent(Generic[Shape, Copy]): ...
+
+@static_jaxtyping("")
+def f(dependent: Float[LegacyDependent[IntTuple], "3 4"]) -> None:
+    assert_type(dependent, LegacyDependent[IntTuple])
+"#,
+);
+
 testcase!(
     test_jaxtyping_ordinary_generic_requires_one_gradual_inttuple_argument,
     {

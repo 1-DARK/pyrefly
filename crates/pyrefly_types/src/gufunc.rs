@@ -647,7 +647,6 @@ mod tests {
             Identifier::new(Name::new(name), TextRange::empty(TextSize::new(0))),
             module.dupe(),
             test_decl(module.key(), name),
-            None,
             PreInferenceVariance::Invariant,
         ))
     }

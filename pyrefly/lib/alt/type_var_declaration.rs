@@ -21,19 +21,16 @@ use crate::alt::answers_solver::AnswersSolver;
 use crate::alt::solve::TypeFormContext;
 use crate::config::error_kind::ErrorKind;
 use crate::error::collector::ErrorCollector;
-use crate::types::env::TypeEnv;
 use crate::types::literal::Lit;
 use crate::types::quantified::QuantifiedKind;
-use crate::types::quantified::TParamDecl;
 use crate::types::quantified::TypeVarLike;
 use crate::types::type_var::PreInferenceVariance;
 use crate::types::type_var::Restriction;
 use crate::types::types::Type;
 
 /// The arguments to a legacy `TypeVar`, `ParamSpec`, or `TypeVarTuple` call, except for the bound
-/// or constraints, which the declaration's own key evaluates.
+/// or constraints and the default, which the declaration's own keys evaluate.
 pub struct TypeVarLikeArgs {
-    pub default: Option<Type>,
     pub variance: PreInferenceVariance,
 }
 
@@ -58,20 +55,17 @@ fn quantified_kind_error(kind: QuantifiedKind) -> ErrorKind {
 }
 
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
-    /// Parse the arguments to a legacy `TypeVar`, `ParamSpec`, or `TypeVarTuple` call that
-    /// declares `decl`.
+    /// Parse the arguments to a legacy `TypeVar`, `ParamSpec`, or `TypeVarTuple` call.
     pub fn type_var_like_args_from_call(
         &self,
         name: &Identifier,
         x: &ExprCall,
         kind: QuantifiedKind,
-        decl: &TParamDecl,
         errors: &ErrorCollector,
     ) -> TypeVarLikeArgs {
         let error_kind = quantified_kind_error(kind);
         let accepts_restriction = matches!(kind, QuantifiedKind::TypeVar | QuantifiedKind::IntVar);
         let mut arg_name = false;
-        let mut default: Option<&Expr> = None;
         let mut variance = None;
 
         let check_name_arg = |arg: &Expr| {
@@ -103,7 +97,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             arg_name = true;
         }
 
-        // The constraints and the bound are evaluated by the declaration's own key.
+        // The constraints, the bound and the default are evaluated by the declaration's own keys.
         if !accepts_restriction {
             for arg in iargs {
                 self.error(
@@ -128,9 +122,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     {
                         self.expr_untype(&kw.value, TypeFormContext::TypeVarConstraint, errors);
                     }
-                    "default" => {
-                        default = Some(&kw.value);
-                    }
+                    "default" => {}
                     keyword if let Some(new_variance) = keyword_variance(keyword) => {
                         if self.literal_bool_infer(&kw.value, errors) {
                             if variance.is_some() {
@@ -186,35 +178,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 "Missing `name` argument".to_owned(),
             );
         }
-        let default = default.map(|default_expr| {
-            // The default has to satisfy the restriction, so evaluating it forces the restriction.
-            let restriction = if decl.has_restriction {
-                self.declared_restriction(decl)
-            } else {
-                Restriction::unrestricted_ref()
-            };
-            let default_ty = if let Some(default) =
-                self.parse_int_tuple_type_var_default(default_expr, restriction, errors)
-            {
-                default
-            } else {
-                self.expr_untype(
-                    default_expr,
-                    TypeFormContext::quantified_kind_default(kind),
-                    errors,
-                )
-            };
-            self.validate_type_var_default(
-                &name.id,
-                kind,
-                &default_ty,
-                default_expr.range(),
-                restriction,
-                errors,
-            )
-        });
         TypeVarLikeArgs {
-            default,
             variance: variance.unwrap_or(PreInferenceVariance::Invariant),
         }
     }

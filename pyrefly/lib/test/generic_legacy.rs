@@ -1036,3 +1036,117 @@ y: Bar = Bar()
 z: Qux[str] = Qux()
 "#,
 );
+
+// A default that names its own type variable, directly or through another default, is reported,
+// and the gradual form of the parameter stops at the type variable that it reaches again.
+testcase!(
+    test_legacy_default_naming_itself,
+    r#"
+from typing import Generic, reveal_type
+from typing_extensions import TypeVar
+T = TypeVar("T", default=list["T"])
+U = TypeVar("U", default="V")
+V = TypeVar("V", default="U")
+class A(Generic[T]): ...  # E: Default of type parameter `T` refers to out-of-scope type parameter `T`
+class B(Generic[U, V]): ...  # E: Default of type parameter `U` refers to out-of-scope type parameter `V`
+reveal_type(A())  # E: revealed type: A
+reveal_type(B())  # E: revealed type: B
+"#,
+);
+
+// A metaclass's unresolved type variable becomes its gradual form, which stops at the variable when
+// its default names the variable itself.
+testcase!(
+    test_metaclass_type_argument_with_default_naming_itself,
+    r#"
+from typing import Generic, assert_type, Any
+from typing_extensions import TypeVar
+T = TypeVar("T", default=list["T"])
+class Meta(type, Generic[T]):  # E: Default of type parameter `T` refers to out-of-scope type parameter `T`
+    def get(cls) -> T: ...
+class C(metaclass=Meta[T]): ...  # E: Metaclass may not be an unbound generic
+assert_type(C.get(), list[Any])
+"#,
+);
+
+// A legacy default and a type parameter of the class whose scope declares the other name each
+// other, through a type variable on one side and the class's own parameter on the other. The
+// gradual form stops where it reaches a declaration whose default it is already replacing.
+testcase!(
+    test_legacy_default_cycle_through_a_class_parameter,
+    r#"
+from typing import Generic
+from typing_extensions import TypeVar
+T = TypeVar("T", default="C.U")
+class C(Generic[T]):  # E: Default of type parameter `T` refers to out-of-scope type parameter `U`
+    U = TypeVar("U", default=T)
+x: C
+"#,
+);
+
+// Finishing the call turns `T2` into its default, which needs `T1`'s default, whose check against
+// `T1`'s bound needs the solver's variables. Creating the call's variable forces both defaults, so
+// nothing is solved while the solver holds its variables.
+testcase!(
+    test_unsolved_default_naming_another_type_variable_with_a_checked_default,
+    r#"
+from typing import Protocol, assert_type
+from typing_extensions import TypeVar
+
+class P(Protocol):
+    def m(self, x: int) -> int: ...
+
+class Impl:
+    def m[K](self, x: K) -> K: ...
+
+T1 = TypeVar("T1", bound=P, default=Impl)
+T2 = TypeVar("T2", default=T1)
+
+def f(x: T2 | None = None) -> T2: ...  # E: Default of type parameter `T2` refers to out-of-scope type parameter `T1`
+assert_type(f(), Impl)
+"#,
+);
+
+fn env_alias_with_out_of_scope_default() -> TestEnv {
+    TestEnv::one(
+        "a",
+        r#"
+from typing import TypeAlias
+from typing_extensions import TypeVar
+T1 = TypeVar("T1")
+T2 = TypeVar("T2", default=T1)
+BadAlias: TypeAlias = list[T2]  # E: Default of type parameter `T2` refers to out-of-scope type parameter `T1`
+"#,
+    )
+}
+
+// Only the assignment that defines an alias reports an out-of-scope default of its type
+// parameters, not one that copies an alias, in its own module or another.
+testcase!(
+    test_copied_alias_reports_no_out_of_scope_default,
+    env_alias_with_out_of_scope_default(),
+    r#"
+from a import BadAlias
+from a import BadAlias as Renamed
+Copy = BadAlias
+BadAlias = Renamed
+def f() -> None:
+    local = BadAlias
+    again = local
+"#,
+);
+
+testcase!(
+    test_alias_copied_in_its_module_reports_out_of_scope_default_once,
+    r#"
+from typing import Generic
+from typing_extensions import TypeVar
+T1 = TypeVar("T1")
+T2 = TypeVar("T2", default=T1)
+class Box(Generic[T2]): ...  # E: Default of type parameter `T2` refers to out-of-scope type parameter `T1`
+Alias = Box[T2]  # E: Default of type parameter `T2` refers to out-of-scope type parameter `T1`
+Alias2 = Alias
+if True:
+    Alias = Alias
+"#,
+);

@@ -834,16 +834,18 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 ),
             );
         }
-        for x in tparams.iter().skip(param_idx) {
+        for (index, x) in tparams.iter().enumerate().skip(param_idx) {
             // A TypeVarTuple with no remaining args captures zero types when
             // the specialization is otherwise valid. In error recovery (not
             // enough args for non-defaulted params), keep the gradual type
             // to avoid cascading errors.
             let targ = if all_remaining_params_can_be_empty && x.is_type_var_tuple() {
                 self.heap.mk_concrete_tuple(Vec::new())
-            } else if let Some(default) = x.default(self) {
+            } else if let Some(default) =
+                tparams.default_in_scope(index, self, self.heap, &mut |_| {})
+            {
                 // A default may refer to the parameters declared before it.
-                Substitution::for_prefix(tparams, checked_targs).substitute_into(default.clone())
+                Substitution::for_prefix(tparams, checked_targs).substitute_into(default)
             } else {
                 x.as_gradual_type(self)
             };

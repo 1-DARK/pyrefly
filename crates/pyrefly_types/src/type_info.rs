@@ -1025,11 +1025,16 @@ fn dedup_compatible_type_vars(mut types: Vec<Type>, env: &dyn TypeEnv) -> Vec<Ty
     let mut seen_type_vars: Vec<TypeVar> = Vec::new();
     types.retain(|ty| {
         if let Type::TypeVar(tv) = ty {
+            // Two declarations that both leave out a bound or a default agree on it without
+            // solving it.
             if seen_type_vars.iter().any(|seen| {
+                let (seen_decl, decl) = (seen.decl(), tv.decl());
                 seen.qname().id() == tv.qname().id()
-                    && seen.restriction(env) == tv.restriction(env)
                     && seen.variance() == tv.variance()
-                    && seen.default() == tv.default()
+                    && (!(seen_decl.has_restriction || decl.has_restriction)
+                        || seen.restriction(env) == tv.restriction(env))
+                    && (!(seen_decl.has_default || decl.has_default)
+                        || seen.default(env) == tv.default(env))
             }) {
                 return false;
             }

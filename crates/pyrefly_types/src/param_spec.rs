@@ -19,7 +19,6 @@ use pyrefly_util::visit::Visit;
 use pyrefly_util::visit::VisitMut;
 use ruff_python_ast::Identifier;
 
-use crate::env::TypeEnv;
 use crate::equality::TypeEq;
 use crate::equality::TypeEqCtx;
 use crate::heap::TypeHeap;
@@ -27,7 +26,6 @@ use crate::quantified::QuantifiedKind;
 use crate::quantified::TParamDecl;
 use crate::quantified::TypeVarLike;
 use crate::type_var::PreInferenceVariance;
-use crate::type_var::Restriction;
 use crate::types::Type;
 
 /// Used to represent ParamSpec calls. Each ParamSpec is unique, so use the ArcId to separate them.
@@ -53,8 +51,8 @@ impl Display for ParamSpec {
 #[derive(Debug, PartialEq, TypeEq, TypeOrd, Eq, Ord, PartialOrd)]
 struct ParamSpecInner {
     qname: QName,
+    /// The declaration, which holds the default.
     decl: TParamDecl,
-    default: Option<Type>,
     variance: PreInferenceVariance,
 }
 
@@ -63,20 +61,12 @@ impl TypeVarLike for ParamSpec {
         &self.0.qname
     }
 
-    fn decl(&self) -> TParamDecl {
-        self.0.decl
+    fn decl(&self) -> &TParamDecl {
+        &self.0.decl
     }
 
     fn kind(&self) -> QuantifiedKind {
         QuantifiedKind::ParamSpec
-    }
-
-    fn default(&self) -> Option<&Type> {
-        self.0.default.as_ref()
-    }
-
-    fn restriction<'a>(&'a self, _env: &'a dyn TypeEnv) -> &'a Restriction {
-        &Restriction::Unrestricted
     }
 
     fn variance(&self) -> PreInferenceVariance {
@@ -89,14 +79,12 @@ impl ParamSpec {
         name: Identifier,
         module: Module,
         decl: TParamDecl,
-        default: Option<Type>,
         variance: PreInferenceVariance,
     ) -> Self {
         Self(ArcId::new(ParamSpecInner {
             // TODO: properly take parent from caller of new()
             qname: QName::new(name, NestingContext::toplevel(), module),
             decl,
-            default,
             variance,
         }))
     }

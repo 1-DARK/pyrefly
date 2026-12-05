@@ -1419,9 +1419,11 @@ pub struct BindingTParamDefault {
     /// Where an invalid default is reported.
     pub default_range: TextRange,
     pub restriction: Option<Idx<KeyTParamRestriction>>,
-    /// The parameter's definition and position, which tell which quantifieds the default may name:
-    /// the parameters before it in the same list.
-    pub anchor: AnchorIndex,
+    /// The definition and position of a PEP 695 parameter, which tell which quantifieds its default
+    /// may name: the parameters before it in the same list. `None` for a legacy `TypeVar`,
+    /// `ParamSpec` or `TypeVarTuple` call, whose default names other type variables as declared
+    /// and accepts fewer special forms.
+    pub pep695_anchor: Option<AnchorIndex>,
     pub range: TextRange,
 }
 

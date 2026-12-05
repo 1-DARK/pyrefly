@@ -128,6 +128,7 @@ use crate::binding::binding::KeyAnnotation;
 use crate::binding::binding::KeyClass;
 use crate::binding::binding::KeyExport;
 use crate::binding::binding::KeyLegacyTypeParam;
+use crate::binding::binding::KeyTParams;
 use crate::binding::binding::KeyTypeAlias;
 use crate::binding::binding::KeyUndecoratedFunction;
 use crate::binding::binding::Keyed;
@@ -242,7 +243,7 @@ impl LegacyTypeParamCollector {
                 let identity = QuantifiedIdentity::new(
                     self.module,
                     AnchorIndex::new(self.alias_anchor, self.tparams.len() as u32),
-                    QuantifiedOrigin::InferredLegacy(x.decl()),
+                    QuantifiedOrigin::InferredLegacy(*x.decl()),
                 );
                 let q = Quantified::from_type_var_like(x, identity);
                 e.insert(q.clone());
@@ -495,7 +496,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 let identity = QuantifiedIdentity::new(
                     self.module().key(),
                     binding.anchor,
-                    QuantifiedOrigin::ScopedLegacy(x.decl()),
+                    QuantifiedOrigin::ScopedLegacy(*x.decl()),
                 );
                 LegacyTypeParameterLookup::Parameter(Quantified::from_type_var_like(x, identity))
             }
@@ -2325,12 +2326,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             matches!(ty, Type::Int(_))
                 || matches!(ty, Type::ClassType(cls) if cls.is(KnownClass::ShapeExtensionsInt))
         };
-        let default = if matches!(
-            &restriction,
-            Restriction::ShapeExtension(extension) if extension.infer_default_as_value()
-        ) {
+        let default = if binding.pep695_anchor.is_some()
+            && matches!(
+                &restriction,
+                Restriction::ShapeExtension(extension) if extension.infer_default_as_value()
+            ) {
             self.expr_infer(default_expr, errors)
-        } else if self.solver().config.tensor_shapes
+        } else if binding.pep695_anchor.is_some()
+            && self.solver().config.tensor_shapes
             && matches!(&restriction, Restriction::Bound(bound) if is_size_bound(bound))
             && let Expr::NumberLiteral(ruff_python_ast::ExprNumberLiteral { value, .. }) =
                 default_expr
@@ -2357,51 +2360,140 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             &restriction,
             errors,
         );
-        // A legacy type variable is never one of a PEP 695 parameter's siblings.
-        let mut out_of_scope_names = Vec::new();
-        default.transform_types_in_type_variable_positions(&mut |ty| {
-            let (name, kind) = match &*ty {
-                Type::TypeVar(t) => (t.qname().id(), QuantifiedKind::TypeVar),
-                Type::TypeVarTuple(t) => (t.qname().id(), QuantifiedKind::TypeVarTuple),
-                Type::ParamSpec(p) => (p.qname().id(), QuantifiedKind::ParamSpec),
-                _ => return,
-            };
-            out_of_scope_names.push(name.clone());
-            *ty = kind.empty_value();
-        });
-        // Of the quantifieds, the default may name only the parameters before it in its list.
-        let mut quantified_replacements = SmallMap::new();
-        default.for_each_free_quantified(&mut |q| {
-            let identity = q.identity();
-            let is_earlier_sibling = matches!(identity.origin, QuantifiedOrigin::Pep695(_))
-                && identity.module == self.module().key()
-                && identity.anchor.anchor == binding.anchor.anchor
-                && identity.anchor.index < binding.anchor.index;
-            let replacement = if is_earlier_sibling {
-                q.clone().to_type(self.heap)
-            } else {
-                out_of_scope_names.push(q.name().clone());
-                q.kind().empty_value()
-            };
-            quantified_replacements.insert(q.clone(), replacement);
-        });
-        if !quantified_replacements.is_empty() {
-            default.subst_mut_fn(&mut |q| quantified_replacements.get(q).cloned());
-        }
-        if !out_of_scope_names.is_empty() {
-            self.error(
-                errors,
-                binding.range,
-                ErrorKind::InvalidTypeVar,
-                format!(
-                    "Default of type parameter `{}` refers to out-of-scope {} {}",
-                    binding.name,
-                    pluralize(out_of_scope_names.len(), "type parameter"),
-                    out_of_scope_names.map(|n| format!("`{n}`")).join(", "),
-                ),
-            );
+        if let Some(anchor) = binding.pep695_anchor {
+            // A legacy type variable is never one of a PEP 695 parameter's siblings.
+            let mut out_of_scope_names = Vec::new();
+            default.transform_types_in_type_variable_positions(&mut |ty| {
+                let (name, kind) = match &*ty {
+                    Type::TypeVar(t) => (t.qname().id(), QuantifiedKind::TypeVar),
+                    Type::TypeVarTuple(t) => (t.qname().id(), QuantifiedKind::TypeVarTuple),
+                    Type::ParamSpec(p) => (p.qname().id(), QuantifiedKind::ParamSpec),
+                    _ => return,
+                };
+                out_of_scope_names.push(name.clone());
+                *ty = kind.empty_value();
+            });
+            // Of the quantifieds, the default may name only the parameters before it in its list.
+            let mut quantified_replacements = SmallMap::new();
+            default.for_each_free_quantified(&mut |q| {
+                let identity = q.identity();
+                let is_earlier_sibling = matches!(identity.origin, QuantifiedOrigin::Pep695(_))
+                    && identity.module == self.module().key()
+                    && identity.anchor.anchor == anchor.anchor
+                    && identity.anchor.index < anchor.index;
+                let replacement = if is_earlier_sibling {
+                    q.clone().to_type(self.heap)
+                } else {
+                    out_of_scope_names.push(q.name().clone());
+                    q.kind().empty_value()
+                };
+                quantified_replacements.insert(q.clone(), replacement);
+            });
+            if !quantified_replacements.is_empty() {
+                default.subst_mut_fn(&mut |q| quantified_replacements.get(q).cloned());
+            }
+            if !out_of_scope_names.is_empty() {
+                self.error(
+                    errors,
+                    binding.range,
+                    ErrorKind::InvalidTypeVar,
+                    format!(
+                        "Default of type parameter `{}` refers to out-of-scope {} {}",
+                        binding.name,
+                        pluralize(out_of_scope_names.len(), "type parameter"),
+                        out_of_scope_names.map(|n| format!("`{n}`")).join(", "),
+                    ),
+                );
+            }
         }
         default
+    }
+
+    /// Report each default of a legacy type parameter of a definition in this module that names a
+    /// type variable other than a type parameter before it in the same definition. A definition
+    /// whose legacy type parameters declare no default costs only a look at its type parameters,
+    /// which solving the module computes anyway.
+    pub fn check_legacy_tparam_defaults(&self, errors: &ErrorCollector) {
+        let bindings = self.bindings();
+        for idx in bindings.keys::<KeyTParams>() {
+            let range = bindings.get(idx).name.range;
+            self.check_legacy_tparam_defaults_of(self.get_idx(idx), range, errors);
+        }
+        for idx in bindings.keys::<KeyUndecoratedFunction>() {
+            let range = bindings.get(idx).def.range;
+            self.check_legacy_tparam_defaults_of(&self.get_idx(idx).tparams, range, errors);
+        }
+        for idx in bindings.keys::<Key>() {
+            let binding = bindings.get(idx);
+            let range = match binding {
+                Binding::TypeAlias(alias) => alias.range,
+                // An assignment defines an implicit alias only in a module or class body and
+                // without an annotation (see `binding_to_type_name_assign`).
+                Binding::NameAssign(assign)
+                    if !assign.is_in_function_scope && !assign.is_pinned() =>
+                {
+                    assign.expr.range()
+                }
+                _ => continue,
+            };
+            let answer = self.get_idx(idx);
+            let Type::Forall(forall) = answer.ty() else {
+                continue;
+            };
+            let Forallable::TypeAlias(alias) = &forall.body else {
+                continue;
+            };
+            // An assignment whose value is already an alias only copies it (`Copy = Alias`,
+            // `Alias = Alias`, or an alias imported under another name), and the alias it copies
+            // carries its own name and the type parameters of its own module.
+            if let Binding::NameAssign(assign) = binding
+                && !(matches!(alias, TypeAliasData::Value(ta)
+                        if ta.style == TypeAliasStyle::LegacyImplicit && *ta.name == assign.name)
+                    && !matches!(&*assign.expr, Expr::Name(name) if name.id == assign.name)
+                    && forall
+                        .tparams
+                        .iter()
+                        .all(|q| q.identity().module == self.module().key()))
+            {
+                continue;
+            }
+            self.check_legacy_tparam_defaults_of(&forall.tparams, range, errors);
+        }
+    }
+
+    fn check_legacy_tparam_defaults_of(
+        &self,
+        tparams: &TParams,
+        range: TextRange,
+        errors: &ErrorCollector,
+    ) {
+        for (index, tparam) in tparams.iter().enumerate() {
+            if !tparam.has_default()
+                || !matches!(
+                    tparam.identity().origin,
+                    QuantifiedOrigin::ScopedLegacy(_) | QuantifiedOrigin::InferredLegacy(_)
+                )
+            {
+                continue;
+            }
+            let mut out_of_scope_names = Vec::new();
+            tparams.default_in_scope(index, self, self.heap, &mut |name| {
+                out_of_scope_names.push(name.clone())
+            });
+            if !out_of_scope_names.is_empty() {
+                self.error(
+                    errors,
+                    range,
+                    ErrorKind::InvalidTypeVar,
+                    format!(
+                        "Default of type parameter `{}` refers to out-of-scope {} {}",
+                        tparam.name(),
+                        pluralize(out_of_scope_names.len(), "type parameter"),
+                        out_of_scope_names.map(|n| format!("`{n}`")).join(", "),
+                    ),
+                );
+            }
+        }
     }
 
     fn quantified_from_type_parameter(&self, tp: &TypeParameter) -> Quantified {
@@ -2446,24 +2538,21 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    /// Validates `tparams` and returns a validated `TParams`.
-    /// Free type variable references in defaults must belong to earlier parameters in `tparams`.
-    /// Out-of-scope references are reported and replaced with gradual fallbacks.
+    /// Validates `tparams` and returns a validated `TParams`. Only reads which parameters
+    /// declare defaults, not the defaults themselves, so computing a definition's type parameters
+    /// never evaluates a default.
     pub fn validated_tparams(
         &self,
         range: TextRange,
-        mut tparams: Vec<Quantified>,
+        tparams: Vec<Quantified>,
         source: TParamsSource,
         errors: &ErrorCollector,
     ) -> TParams {
         self.validate_shape_extension_type_parameter_scope(&tparams, &source, range, errors);
         let mut last_tparam: Option<&Quantified> = None;
-        let mut seen: SmallMap<&Name, &Quantified> = SmallMap::new();
         let mut typevartuple = None;
         let mut typevartuple_count = 0;
-        for tparam in tparams.iter_mut() {
-            // Only which parameters declare defaults is read here, not the defaults themselves,
-            // so computing a definition's type parameters never evaluates a PEP 695 default.
+        for tparam in tparams.iter() {
             if let Some(p) = last_tparam
                 && p.has_default()
                 && !tparam.has_default()
@@ -2494,54 +2583,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     ),
                 );
             }
-            if let Some(default) = tparam.default_mut() {
-                let mut out_of_scope_names = Vec::new();
-                // Legacy references are resolved by name; quantified references below use identity.
-                default.transform_types_in_type_variable_positions(&mut |ty| {
-                    let (name, kind) = match &*ty {
-                        Type::TypeVar(t) => (t.qname().id(), QuantifiedKind::TypeVar),
-                        Type::TypeVarTuple(t) => (t.qname().id(), QuantifiedKind::TypeVarTuple),
-                        Type::ParamSpec(p) => (p.qname().id(), QuantifiedKind::ParamSpec),
-                        _ => return,
-                    };
-                    *ty = match seen.get(name) {
-                        Some(q) => (**q).clone().to_type(self.heap),
-                        None => {
-                            out_of_scope_names.push(name.clone());
-                            Quantified::as_gradual_type_helper(kind, None, self)
-                        }
-                    };
-                });
-                // Select written dependencies without inspecting implicit `Self` or class metadata.
-                let mut quantified_replacements = SmallMap::new();
-                default.for_each_free_quantified(&mut |q| {
-                    let replacement = match seen.get(q.name()) {
-                        Some(previous) if *previous == q => (**previous).clone().to_type(self.heap),
-                        _ => {
-                            out_of_scope_names.push(q.name().clone());
-                            Quantified::as_gradual_type_helper(q.kind(), None, self)
-                        }
-                    };
-                    quantified_replacements.insert(q.clone(), replacement);
-                });
-                if !quantified_replacements.is_empty() {
-                    default.subst_mut_fn(&mut |q| quantified_replacements.get(q).cloned());
-                }
-                if !out_of_scope_names.is_empty() {
-                    self.error(
-                        errors,
-                        range,
-                        ErrorKind::InvalidTypeVar,
-                        format!(
-                            "Default of type parameter `{}` refers to out-of-scope {} {}",
-                            tparam.name(),
-                            pluralize(out_of_scope_names.len(), "type parameter"),
-                            out_of_scope_names.map(|n| format!("`{n}`")).join(", "),
-                        ),
-                    );
-                }
-            }
-            seen.insert(tparam.name(), tparam);
             if tparam.is_type_var_tuple() {
                 typevartuple = Some(tparam.name().clone());
                 typevartuple_count += 1;
@@ -2559,7 +2600,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     .to_owned(),
             );
         }
-        drop(seen);
         TParams::new(tparams)
     }
 
@@ -6358,16 +6398,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         decl: TParamDecl,
         errors: &ErrorCollector,
     ) -> Type {
-        let args =
-            self.type_var_like_args_from_call(name, x, QuantifiedKind::TypeVarTuple, &decl, errors);
-        let ty = TypeVarTuple::new(
-            name.clone(),
-            self.module().dupe(),
-            decl,
-            args.default,
-            args.variance,
-        )
-        .to_type(self.heap);
+        let args = self.type_var_like_args_from_call(name, x, QuantifiedKind::TypeVarTuple, errors);
+        let ty = TypeVarTuple::new(name.clone(), self.module().dupe(), decl, args.variance)
+            .to_type(self.heap);
         if let Some(k) = ann
             && let AnnotationWithTarget {
                 target,
@@ -7486,7 +7519,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             let identity = QuantifiedIdentity::new(
                                 module,
                                 AnchorIndex::new(QuantifiedAnchor::None, *next_index),
-                                QuantifiedOrigin::InferredLegacy(tv.decl()),
+                                QuantifiedOrigin::InferredLegacy(*tv.decl()),
                             );
                             *next_index += 1;
                             let q = Quantified::from_type_var_like(tv, identity);
@@ -7810,13 +7843,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             ),
             Binding::TypeVar(x) => {
                 let (ann, name, call, kind, decl) = x.as_ref();
-                let args = self.type_var_like_args_from_call(name, call, *kind, decl, errors);
+                let args = self.type_var_like_args_from_call(name, call, *kind, errors);
                 let ty = TypeVar::new_with_kind(
                     name.clone(),
                     self.module().dupe(),
                     *decl,
                     *kind,
-                    args.default,
                     args.variance,
                 )
                 .to_type(self.heap);
@@ -7844,17 +7876,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     name,
                     call,
                     QuantifiedKind::ParamSpec,
-                    decl,
                     errors,
                 );
-                let ty = ParamSpec::new(
-                    name.clone(),
-                    self.module().dupe(),
-                    *decl,
-                    args.default,
-                    args.variance,
-                )
-                .to_type(self.heap);
+                let ty = ParamSpec::new(name.clone(), self.module().dupe(), *decl, args.variance)
+                    .to_type(self.heap);
                 if let Some(k) = ann
                     && let AnnotationWithTarget {
                         target,
@@ -7952,14 +7977,17 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 }
                 self.binding_to_type_module(x.0, &x.1, x.2)
             }
-            Binding::TypeAlias(x) => self.wrap_type_alias(
-                &x.name,
-                (*self.get_idx(x.key_type_alias)).clone(),
-                &x.tparams,
-                Some(self.bindings().idx_to_key(x.key_type_alias).0),
-                x.range,
-                errors,
-            ),
+            Binding::TypeAlias(x) => {
+                let index = self.bindings().idx_to_key(x.key_type_alias).0;
+                self.wrap_type_alias(
+                    &x.name,
+                    (*self.get_idx(x.key_type_alias)).clone(),
+                    &x.tparams,
+                    Some(index),
+                    x.range,
+                    errors,
+                )
+            }
             Binding::TypeAliasRef(x) => {
                 let index = self.bindings().idx_to_key(x.key_type_alias).0;
                 let r = TypeAliasRef {

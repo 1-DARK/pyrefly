@@ -580,8 +580,10 @@ pub struct SolverConfig {
 /// Solve the restrictions and defaults of `qs` now. Solving one may need this solver's
 /// variables lock, which is not reentrant, so the two functions that create quantified variables
 /// (`fresh_quantified_vars_with` and `freshen_class_targs`) call this before taking the lock, and
-/// code that later reads them while holding it finds cached answers. Variables that ignore their
-/// parameters' defaults never read them, so their defaults are not solved.
+/// code that later reads them while holding it finds cached answers. An unsolved variable becomes
+/// its parameter's gradual form, which reads the defaults of the type variables that its default
+/// names too, so this computes that form. Variables that ignore their parameters' defaults never
+/// read them, so their defaults are not solved.
 fn force_declarations<'a>(
     qs: impl IntoIterator<Item = &'a Quantified>,
     ignore_default: bool,
@@ -590,7 +592,7 @@ fn force_declarations<'a>(
     for q in qs {
         q.restriction(env);
         if !ignore_default {
-            q.default(env);
+            quantified_gradual_type(q, env);
         }
     }
 }
@@ -2849,18 +2851,19 @@ impl Solver {
             if **q != *param {
                 continue;
             }
-            let new_targ = if let Some(default) = param.default(env) {
-                // The default can refer to a tparam from earlier in the list.
-                Substitution::for_prefix(tparams, &args[..i]).substitute_into(default.clone())
-            } else if self.config.infer_with_first_use {
-                let v = Var::new(uniques);
-                self.variables
-                    .lock()
-                    .insert_fresh(v, Variable::finished(q, env));
-                v.to_type(&self.heap)
-            } else {
-                quantified_gradual_type(q, env)
-            };
+            let new_targ =
+                if let Some(default) = tparams.default_in_scope(i, env, &self.heap, &mut |_| {}) {
+                    // The default can refer to a tparam from earlier in the list.
+                    Substitution::for_prefix(tparams, &args[..i]).substitute_into(default)
+                } else if self.config.infer_with_first_use {
+                    let v = Var::new(uniques);
+                    self.variables
+                        .lock()
+                        .insert_fresh(v, Variable::finished(q, env));
+                    v.to_type(&self.heap)
+                } else {
+                    quantified_gradual_type(q, env)
+                };
             args[i] = new_targ;
         }
     }

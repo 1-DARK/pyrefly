@@ -63,6 +63,25 @@ pub struct TParamDecl {
 impl TypeEq for TParamDecl {}
 impl TypeOrd for TParamDecl {}
 
+impl TParamDecl {
+    /// The bound or constraints that the declaration writes.
+    pub fn restriction<'a, E: TypeEnv + ?Sized>(&'a self, env: &'a E) -> &'a Restriction {
+        if self.has_restriction {
+            env.declared_restriction(self)
+        } else {
+            Restriction::unrestricted_ref()
+        }
+    }
+
+    /// The default that the declaration writes. A legacy declaration's default names other type
+    /// variables as declared.
+    pub fn default<'a, E: TypeEnv + ?Sized>(&'a self, env: &'a E) -> Option<&'a Type> {
+        self.has_default
+            .then(|| env.declared_default(self))
+            .flatten()
+    }
+}
+
 /// Discriminator for the origin of a `Quantified`, making collisions structurally impossible
 /// between quantifieds that share the same anchor but have different origins. It also identifies
 /// the declaration or the role that determines the quantified's bound and default.
@@ -395,12 +414,27 @@ impl Display for QuantifiedIdentity {
 pub trait TypeVarLike {
     fn qname(&self) -> &QName;
     /// The declaration of the variable.
-    fn decl(&self) -> TParamDecl;
+    fn decl(&self) -> &TParamDecl;
 
     fn kind(&self) -> QuantifiedKind;
-    fn default(&self) -> Option<&Type>;
+    /// The default of the variable, which its declaration's answer holds.
+    fn default<'a>(&'a self, env: &'a dyn TypeEnv) -> Option<&'a Type> {
+        self.decl().default(env)
+    }
+    /// The gradual form of the variable: its default with every type variable in it replaced by
+    /// its own gradual form, stopping at this variable, as `Quantified::as_gradual_type` does.
+    fn as_gradual_type(&self, env: &dyn TypeEnv) -> Type {
+        Quantified::gradual_type_of_default(
+            self.kind(),
+            self.default(env),
+            &mut vec![*self.decl()],
+            env,
+        )
+    }
     /// The bound or constraints of the variable, which its declaration's answer holds.
-    fn restriction<'a>(&'a self, env: &'a dyn TypeEnv) -> &'a Restriction;
+    fn restriction<'a>(&'a self, env: &'a dyn TypeEnv) -> &'a Restriction {
+        self.decl().restriction(env)
+    }
     fn variance(&self) -> PreInferenceVariance;
 }
 
@@ -452,7 +486,7 @@ impl Quantified {
             identity,
             x.qname().id().clone(),
             x.kind(),
-            x.default().cloned(),
+            None,
             Restriction::Unrestricted,
             x.variance(),
         )
@@ -491,9 +525,13 @@ impl Quantified {
         })
     }
 
-    /// Display this type parameter with its bounds/constraints and default,
-    /// in the format used for type parameter lists (e.g. `T: int = str`).
-    pub fn display_with_bounds<'a>(&'a self, env: &'a dyn TypeEnv) -> impl Display + 'a {
+    /// Display this type parameter with its bounds/constraints and `default`, in the format used
+    /// for type parameter lists (e.g. `T: int = str`).
+    pub fn display_with_bounds<'a>(
+        &'a self,
+        default: Option<&'a Type>,
+        env: &'a dyn TypeEnv,
+    ) -> impl Display + 'a {
         Fmt(move |f| {
             write!(f, "{}", self.display_name_with_prefix())?;
             match self.restriction(env) {
@@ -511,7 +549,7 @@ impl Quantified {
                 Restriction::ShapeExtension(extension) => write!(f, ": {extension}")?,
                 Restriction::Unrestricted => {}
             }
-            if let Some(default) = self.default(env) {
+            if let Some(default) = default {
                 write!(f, " = {}", default.display_with(env))?;
             }
             Ok(())
@@ -531,13 +569,7 @@ impl Quantified {
         match &self.identity.origin {
             QuantifiedOrigin::Pep695(decl)
             | QuantifiedOrigin::ScopedLegacy(decl)
-            | QuantifiedOrigin::InferredLegacy(decl) => {
-                if decl.has_restriction {
-                    env.declared_restriction(decl)
-                } else {
-                    &UNRESTRICTED
-                }
-            }
+            | QuantifiedOrigin::InferredLegacy(decl) => decl.restriction(env),
             QuantifiedOrigin::ShapeDeclaration { .. } if self.kind == QuantifiedKind::TypeVar => {
                 &SHAPE_BOUND
             }
@@ -567,13 +599,14 @@ impl Quantified {
         }
     }
 
-    /// The default of this type parameter, if it declares one.
+    /// The default of this type parameter, if it declares one. The default of a legacy type
+    /// variable names other type variables as declared; `TParams::default_in_scope` gives it in
+    /// terms of the other type parameters of a definition.
     pub fn default<'a, E: TypeEnv + ?Sized>(&'a self, env: &'a E) -> Option<&'a Type> {
         match &self.identity.origin {
-            QuantifiedOrigin::Pep695(decl) => decl
-                .has_default
-                .then(|| env.declared_default(decl))
-                .flatten(),
+            QuantifiedOrigin::Pep695(decl)
+            | QuantifiedOrigin::ScopedLegacy(decl)
+            | QuantifiedOrigin::InferredLegacy(decl) => decl.default(env),
             QuantifiedOrigin::ShapeDeclaration { required: false } => match self.kind {
                 QuantifiedKind::TypeVar => Some(&GRADUAL_SHAPE),
                 _ => Some(&GRADUAL_SIZE),
@@ -583,10 +616,9 @@ impl Quantified {
             | QuantifiedOrigin::UnboundMethodSelf
             | QuantifiedOrigin::MethodReceiver
             | QuantifiedOrigin::MapIntTuplesParameter => None,
-            QuantifiedOrigin::ScopedLegacy(_)
-            | QuantifiedOrigin::InferredLegacy(_)
-            | QuantifiedOrigin::Synthetic
-            | QuantifiedOrigin::NormalizedMapIntTuplesParameter => env.type_var_default(self),
+            QuantifiedOrigin::Synthetic | QuantifiedOrigin::NormalizedMapIntTuplesParameter => {
+                env.type_var_default(self)
+            }
         }
     }
 
@@ -634,38 +666,59 @@ impl Quantified {
         default: Option<&Type>,
         env: &E,
     ) -> Type {
-        default.map_or_else(
-            || kind.empty_value(),
-            |default| {
-                default.clone().transform(&mut |default| match default {
-                    Type::TypeVar(t) => {
-                        *default =
-                            Self::as_gradual_type_helper(QuantifiedKind::TypeVar, t.default(), env)
+        Self::gradual_type_of_default(kind, default, &mut Vec::new(), env)
+    }
+
+    /// Like `as_gradual_type_helper`, where `expanding` holds the declarations whose defaults are
+    /// being replaced. A legacy default can name its own type variable or one whose default names
+    /// it back (`T = TypeVar("T", default=list["T"])`), so a type variable whose default is being
+    /// replaced gets the gradual form of its kind rather than its default again.
+    pub(crate) fn gradual_type_of_default<E: TypeEnv + ?Sized>(
+        kind: QuantifiedKind,
+        default: Option<&Type>,
+        expanding: &mut Vec<TParamDecl>,
+        env: &E,
+    ) -> Type {
+        let Some(default) = default else {
+            return kind.empty_value();
+        };
+        default.clone().transform(&mut |ty| {
+            let (kind, decl) = match ty {
+                Type::TypeVar(t) => (QuantifiedKind::TypeVar, *t.decl()),
+                Type::TypeVarTuple(t) => (QuantifiedKind::TypeVarTuple, *t.decl()),
+                Type::ParamSpec(p) => (QuantifiedKind::ParamSpec, *p.decl()),
+                // A declared type parameter shares `expanding` with type variables, since a cycle
+                // can pass through both.
+                Type::Quantified(q) => match &q.identity.origin {
+                    QuantifiedOrigin::Pep695(decl)
+                    | QuantifiedOrigin::ScopedLegacy(decl)
+                    | QuantifiedOrigin::InferredLegacy(decl) => (q.kind(), *decl),
+                    _ => {
+                        *ty = q.as_gradual_type(env);
+                        return;
                     }
-                    Type::TypeVarTuple(t) => {
-                        *default = Self::as_gradual_type_helper(
-                            QuantifiedKind::TypeVarTuple,
-                            t.default(),
-                            env,
-                        )
-                    }
-                    Type::ParamSpec(p) => {
-                        *default = Self::as_gradual_type_helper(
-                            QuantifiedKind::ParamSpec,
-                            p.default(),
-                            env,
-                        )
-                    }
-                    Type::Quantified(q) => {
-                        *default = q.as_gradual_type(env);
-                    }
-                    _ => {}
-                })
-            },
-        )
+                },
+                _ => return,
+            };
+            *ty = if expanding.contains(&decl) {
+                kind.empty_value()
+            } else {
+                expanding.push(decl);
+                let gradual =
+                    Self::gradual_type_of_default(kind, decl.default(env), expanding, env);
+                expanding.pop();
+                gradual
+            };
+        })
     }
 
     pub fn as_gradual_type<E: TypeEnv + ?Sized>(&self, env: &E) -> Type {
-        Self::as_gradual_type_helper(self.kind(), self.default(env), env)
+        let mut expanding = match &self.identity.origin {
+            QuantifiedOrigin::Pep695(decl)
+            | QuantifiedOrigin::ScopedLegacy(decl)
+            | QuantifiedOrigin::InferredLegacy(decl) => vec![*decl],
+            _ => Vec::new(),
+        };
+        Self::gradual_type_of_default(self.kind(), self.default(env), &mut expanding, env)
     }
 }

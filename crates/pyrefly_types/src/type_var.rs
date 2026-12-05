@@ -205,9 +205,9 @@ impl Display for Variance {
 #[derive(Debug, PartialEq, TypeEq, TypeOrd, Eq, Ord, PartialOrd)]
 struct TypeVarInner {
     qname: QName,
+    /// The declaration, which holds the bound or constraints and the default.
     decl: TParamDecl,
     kind: QuantifiedKind,
-    default: Option<Type>,
     /// The variance if known, or None for infer_variance=True
     variance: PreInferenceVariance,
 }
@@ -217,24 +217,12 @@ impl TypeVarLike for TypeVar {
         &self.0.qname
     }
 
-    fn decl(&self) -> TParamDecl {
-        self.0.decl
+    fn decl(&self) -> &TParamDecl {
+        &self.0.decl
     }
 
     fn kind(&self) -> QuantifiedKind {
         self.0.kind
-    }
-
-    fn default(&self) -> Option<&Type> {
-        self.0.default.as_ref()
-    }
-
-    fn restriction<'a>(&'a self, env: &'a dyn TypeEnv) -> &'a Restriction {
-        if self.0.decl.has_restriction {
-            env.declared_restriction(&self.0.decl)
-        } else {
-            Restriction::unrestricted_ref()
-        }
     }
 
     fn variance(&self) -> PreInferenceVariance {
@@ -247,17 +235,9 @@ impl TypeVar {
         name: Identifier,
         module: Module,
         decl: TParamDecl,
-        default: Option<Type>,
         variance: PreInferenceVariance,
     ) -> Self {
-        Self::new_with_kind(
-            name,
-            module,
-            decl,
-            QuantifiedKind::TypeVar,
-            default,
-            variance,
-        )
+        Self::new_with_kind(name, module, decl, QuantifiedKind::TypeVar, variance)
     }
 
     pub fn new_with_kind(
@@ -265,7 +245,6 @@ impl TypeVar {
         module: Module,
         decl: TParamDecl,
         kind: QuantifiedKind,
-        default: Option<Type>,
         variance: PreInferenceVariance,
     ) -> Self {
         Self(ArcId::new(TypeVarInner {
@@ -273,7 +252,6 @@ impl TypeVar {
             qname: QName::new(name, NestingContext::toplevel(), module),
             decl,
             kind,
-            default,
             variance,
         }))
     }

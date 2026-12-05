@@ -45,6 +45,7 @@ use crate::literal::Lit;
 use crate::quantified::Quantified;
 use crate::quantified::QuantifiedIdentity;
 use crate::quantified::QuantifiedKind;
+use crate::quantified::QuantifiedOrigin;
 use crate::quantified::TypeVarLike;
 use crate::shaped_array::IntTuple;
 use crate::shaped_array::IntTupleView;
@@ -280,6 +281,13 @@ impl<'a> TypeDisplayContext<'a> {
     }
 
     pub fn add(&mut self, t: &'a Type) {
+        self.add_names(t, true);
+    }
+
+    /// Record the names in `t`. `type_variables` is false in the declared default of a legacy type
+    /// parameter, whose type variables are displayed as the type parameters they stand for, which
+    /// need no name.
+    fn add_names(&mut self, t: &'a Type, type_variables: bool) {
         let env = self.env;
         let mut bounds_and_defaults = Vec::new();
         t.universe(&mut |t| {
@@ -304,7 +312,9 @@ impl<'a> TypeDisplayContext<'a> {
                 self.add_qname(cls.qname(env));
             }
             if let Some((qname, declaration)) = declared(t) {
-                self.add_declared(qname, declaration);
+                if type_variables || matches!(t, Type::Sentinel(_)) {
+                    self.add_declared(qname, declaration);
+                }
             } else if let Some(qname) = t.qname(env) {
                 self.add_qname(qname);
             }
@@ -312,8 +322,13 @@ impl<'a> TypeDisplayContext<'a> {
             // not always contain.
             let mut add_bounds_and_default = |q: &'a Quantified| {
                 if self.added_tparams.insert(q.identity().clone()) {
-                    bounds_and_defaults.extend(q.restriction(env).as_types());
-                    bounds_and_defaults.extend(q.default(env));
+                    bounds_and_defaults
+                        .extend(q.restriction(env).as_types().iter().map(|t| (t, true)));
+                    let legacy = matches!(
+                        q.identity().origin,
+                        QuantifiedOrigin::ScopedLegacy(_) | QuantifiedOrigin::InferredLegacy(_)
+                    );
+                    bounds_and_defaults.extend(q.default(env).map(|t| (t, !legacy)));
                 }
             };
             if let Type::Quantified(q) | Type::QuantifiedValue(q) = t {
@@ -334,8 +349,8 @@ impl<'a> TypeDisplayContext<'a> {
             }
         });
         // Each type parameter's bounds and default are added once, so this terminates.
-        for t in bounds_and_defaults {
-            self.add(t);
+        for (t, type_variables) in bounds_and_defaults {
+            self.add_names(t, type_variables);
         }
     }
 
@@ -507,9 +522,15 @@ impl<'a> TypeDisplayContext<'a> {
         }
     }
 
-    /// Formats a `TParam` with its restriction and default.
-    /// e.g. `T: int = bool`
-    fn fmt_tparam(&self, param: &Quantified, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    /// Formats `param`, the type parameter at `index` of `tparams`, with its restriction and
+    /// default. e.g. `T: int = bool`
+    fn fmt_tparam(
+        &self,
+        tparams: &TParams,
+        index: usize,
+        param: &Quantified,
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
         if param.is_param_spec() {
             write!(f, "**")?;
         } else if param.is_type_var_tuple() {
@@ -528,8 +549,10 @@ impl<'a> TypeDisplayContext<'a> {
             Restriction::ShapeExtension(extension) => write!(f, ": {extension}")?,
             _ => {}
         }
-        if let Some(default) = param.default(self.env) {
-            write!(f, " = {}", self.display_internal(default))?;
+        if let Some(default) =
+            tparams.default_in_scope(index, self.env, &TypeHeap::new(), &mut |_| {})
+        {
+            write!(f, " = {}", self.display_internal(&default))?;
         }
         Ok(())
     }
@@ -956,11 +979,7 @@ impl<'a> TypeDisplayContext<'a> {
                     return self.fmt_helper_generic(t, is_toplevel, output);
                 };
                 output.write_str("[")?;
-                write!(
-                    output,
-                    "{}",
-                    commas_iter(|| tparams.iter().map(|q| q.display_with_bounds(self.env)))
-                )?;
+                write!(output, "{}", tparams.display_with_bounds(self.env))?;
                 output.write_str("]")?;
                 self.fmt_callable_hover(c, output, indent)
             }
@@ -1452,9 +1471,11 @@ impl<'a> TypeDisplayContext<'a> {
                                 write!(
                                     output,
                                     "{}",
-                                    commas_iter(|| tparams
-                                        .iter()
-                                        .map(|q| Fmt(|f| self.fmt_tparam(q, f))))
+                                    commas_iter(|| tparams.iter().enumerate().map(
+                                        |(index, param)| Fmt(
+                                            move |f| self.fmt_tparam(tparams, index, param, f)
+                                        )
+                                    ))
                                 )?;
                                 output.write_str("]")?;
                                 let effective_sig = if self.lsp_display_mode
@@ -1637,24 +1658,12 @@ impl<'a> TypeDisplayContext<'a> {
                     Forallable::Callable(c) => {
                         if self.lsp_display_mode == LspDisplayMode::Hover && is_toplevel {
                             output.write_str("[")?;
-                            write!(
-                                output,
-                                "{}",
-                                commas_iter(|| tparams
-                                    .iter()
-                                    .map(|q| q.display_with_bounds(self.env)))
-                            )?;
+                            write!(output, "{}", tparams.display_with_bounds(self.env))?;
                             output.write_str("]")?;
                             self.fmt_callable_hover(c, output, 0)
                         } else {
                             output.write_str("[")?;
-                            write!(
-                                output,
-                                "{}",
-                                commas_iter(|| tparams
-                                    .iter()
-                                    .map(|q| q.display_with_bounds(self.env)))
-                            )?;
+                            write!(output, "{}", tparams.display_with_bounds(self.env))?;
                             output.write_str("]")?;
                             self.fmt_helper_generic(&body.clone().as_type(), false, output)
                         }
@@ -1675,9 +1684,9 @@ impl<'a> TypeDisplayContext<'a> {
                             write!(
                                 output,
                                 "{}",
-                                commas_iter(|| tparams
-                                    .iter()
-                                    .map(|q| Fmt(|f| self.fmt_tparam(q, f))))
+                                commas_iter(|| tparams.iter().enumerate().map(|(index, param)| {
+                                    Fmt(move |f| self.fmt_tparam(tparams, index, param, f))
+                                }))
                             )?;
                             output.write_str("]")?;
                             let _scope = self.push_forall_scope(tparams.iter());
@@ -1700,9 +1709,9 @@ impl<'a> TypeDisplayContext<'a> {
                             write!(
                                 output,
                                 "{}",
-                                commas_iter(|| tparams
-                                    .iter()
-                                    .map(|q| Fmt(|f| self.fmt_tparam(q, f))))
+                                commas_iter(|| tparams.iter().enumerate().map(|(index, param)| {
+                                    Fmt(move |f| self.fmt_tparam(tparams, index, param, f))
+                                }))
                             )?;
                             output.write_str("]")?;
                             let _scope = self.push_forall_scope(tparams.iter());
@@ -2183,7 +2192,6 @@ pub mod tests {
             Identifier::new(Name::new(name), TextRange::empty(TextSize::new(range))),
             mi.dupe(),
             test_decl(mi.key(), name),
-            None,
             PreInferenceVariance::Invariant,
         )
     }
@@ -4104,7 +4112,6 @@ def overloaded_func[T](
             Identifier::new(Name::new("Ts"), TextRange::empty(TextSize::new(70))),
             mi.dupe(),
             test_decl(mi.key(), "Ts"),
-            None,
             PreInferenceVariance::Invariant,
         );
         let t = Type::TypeVarTuple(tv_tuple);
@@ -4149,7 +4156,6 @@ def overloaded_func[T](
             Identifier::new(Name::new("P"), TextRange::empty(TextSize::new(75))),
             mi.dupe(),
             test_decl(mi.key(), "P"),
-            None,
             PreInferenceVariance::Invariant,
         );
         let t = Type::ParamSpec(param_spec);

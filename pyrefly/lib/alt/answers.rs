@@ -1778,6 +1778,12 @@ impl Answers {
             &answers_solver,
             compute_everything
         ));
+        // The defaults of legacy type parameters are checked once every binding is solved, like
+        // the bindings that only report errors. Nothing is bound for the check, and importers,
+        // which never solve this module, never read a default because of it.
+        if compute_everything || errors.style() != ErrorStyle::Never {
+            answers_solver.check_legacy_tparam_defaults(errors);
+        }
         // Every binding is solved, so every variable a trace mentions now has an answer. Force
         // them here, once, rather than on every read. This must precede any trace consumer below.
         if let Some(trace_store) = &self.trace {

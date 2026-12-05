@@ -73,6 +73,8 @@ pub trait TypeEnv {
     /// The bound or constraints written by a type parameter declaration that writes one.
     fn declared_restriction<'a>(&'a self, decl: &'a TParamDecl) -> &'a Restriction;
 
-    /// The default written by a type parameter declaration that writes one.
+    /// The default written by a type parameter declaration that writes one. A legacy
+    /// declaration's default names other legacy type variables as declared, not as the type
+    /// parameters of any definition (see `TParams::default_in_scope`).
     fn declared_default<'a>(&'a self, decl: &'a TParamDecl) -> Option<&'a Type>;
 }

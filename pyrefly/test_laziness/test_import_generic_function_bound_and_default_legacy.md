@@ -61,8 +61,4 @@ a -> b::KeyExport(Name("f"))
   b -> c::Exports(get_deprecated)
   b -> c::KeyExport(Name("Bound"))
 a -> b::KeyExport(Name("g"))
-  b -> c::Exports(export_exists)
-  b -> c::Exports(is_implicit_reexport)
-  b -> c::Exports(get_deprecated)
-  b -> c::KeyExport(Name("Default"))
 ```

@@ -25,7 +25,7 @@ use pyrefly_python::qname::QName;
 use pyrefly_util::assert_bytes;
 use pyrefly_util::assert_words;
 use pyrefly_util::display::DisplayWith;
-use pyrefly_util::display::commas_iter;
+use pyrefly_util::display::Fmt;
 use pyrefly_util::uniques::Unique;
 use pyrefly_util::uniques::UniqueFactory;
 use pyrefly_util::visit::Visit;
@@ -68,6 +68,7 @@ use crate::named_ints::NamedInts;
 use crate::param_spec::ParamSpec;
 use crate::quantified::Quantified;
 use crate::quantified::QuantifiedAnchor;
+use crate::quantified::QuantifiedKind;
 use crate::quantified::QuantifiedOrigin;
 use crate::quantified::TypeVarLike;
 use crate::sentinel::Sentinel;
@@ -172,15 +173,80 @@ impl Visit<Type> for Arc<TParams> {
 
 impl<'e> DisplayWith<dyn TypeEnv + 'e> for TParams {
     fn fmt(&self, f: &mut fmt::Formatter<'_>, env: &(dyn TypeEnv + 'e)) -> fmt::Result {
-        write!(
-            f,
-            "[{}]",
-            commas_iter(|| self.0.iter().map(|q| q.display_with_bounds(env)))
-        )
+        write!(f, "[{}]", self.display_with_bounds(env))
     }
 }
 
 impl TParams {
+    /// The default of the type parameter at `index`, in terms of the type parameters of this list.
+    /// A legacy type variable's declared default names other type variables as declared; each
+    /// must be a type parameter before `index`, which replaces it. Any other is out of scope: it
+    /// is passed to `out_of_scope` and replaced with its empty value. The defaults of other type
+    /// parameters already name the type parameters of their definition.
+    pub fn default_in_scope(
+        &self,
+        index: usize,
+        env: &dyn TypeEnv,
+        heap: &TypeHeap,
+        out_of_scope: &mut dyn FnMut(&Name),
+    ) -> Option<Type> {
+        let param = &self.0[index];
+        let declared = param.default(env)?;
+        if !matches!(
+            param.identity().origin,
+            QuantifiedOrigin::ScopedLegacy(_) | QuantifiedOrigin::InferredLegacy(_)
+        ) {
+            return Some(declared.clone());
+        }
+        // A later parameter with the same name takes the place of an earlier one.
+        let earlier = |name: &Name| self.0[..index].iter().rev().find(|q| q.name() == name);
+        let mut default = declared.clone();
+        // Legacy references are resolved by name; quantified references below use identity.
+        default.transform_types_in_type_variable_positions(&mut |ty| {
+            let (name, kind) = match &*ty {
+                Type::TypeVar(t) => (t.qname().id(), QuantifiedKind::TypeVar),
+                Type::TypeVarTuple(t) => (t.qname().id(), QuantifiedKind::TypeVarTuple),
+                Type::ParamSpec(p) => (p.qname().id(), QuantifiedKind::ParamSpec),
+                _ => return,
+            };
+            *ty = match earlier(name) {
+                Some(q) => q.clone().to_type(heap),
+                None => {
+                    out_of_scope(name);
+                    kind.empty_value()
+                }
+            };
+        });
+        // Select written dependencies without inspecting implicit `Self` or class metadata.
+        let mut quantified_replacements = SmallMap::new();
+        default.for_each_free_quantified(&mut |q| {
+            if earlier(q.name()) != Some(q) {
+                out_of_scope(q.name());
+                quantified_replacements.insert(q.clone(), q.kind().empty_value());
+            }
+        });
+        if !quantified_replacements.is_empty() {
+            default.subst_mut_fn(&mut |q| quantified_replacements.get(q).cloned());
+        }
+        Some(default)
+    }
+
+    /// The type parameters with their bounds or constraints and their defaults, separated by
+    /// commas (e.g. `T: int, U = T`).
+    pub fn display_with_bounds<'a>(&'a self, env: &'a dyn TypeEnv) -> impl Display + 'a {
+        Fmt(move |f| {
+            let heap = TypeHeap::new();
+            for (index, q) in self.0.iter().enumerate() {
+                if index > 0 {
+                    write!(f, ", ")?;
+                }
+                let default = self.default_in_scope(index, env, &heap, &mut |_| {});
+                write!(f, "{}", q.display_with_bounds(default.as_ref(), env))?;
+            }
+            Ok(())
+        })
+    }
+
     pub fn new(tparams: Vec<Quantified>) -> TParams {
         Self(tparams)
     }

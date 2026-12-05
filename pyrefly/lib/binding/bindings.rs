@@ -3304,7 +3304,7 @@ impl<'a> BindingsBuilder<'a> {
                         default_range: default.range(),
                         default,
                         restriction,
-                        anchor,
+                        pep695_anchor: Some(anchor),
                         range: name.range,
                     },
                 )

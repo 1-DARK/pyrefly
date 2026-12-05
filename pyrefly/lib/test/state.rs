@@ -548,6 +548,29 @@ fn test_ad_hoc_solve_does_not_persist_diagnostics() {
     }
 }
 
+/// Whether an assignment is an implicit type alias is only known when it is solved, and nothing
+/// about the type parameters of such an alias is bound ahead of that: an assignment whose value is
+/// a subscript or a union has no more bindings than one whose value is a name.
+#[test]
+fn test_subscript_assignment_binds_no_more_than_a_name() {
+    let binding_count = |value: &str| {
+        let (state, handle) =
+            TestEnv::one("foo", &format!("d: dict[int, int] = {{}}\nx = {value}\n")).to_state();
+        // The bindings display one per line.
+        state
+            .transaction()
+            .get_answers(&handle("foo"))
+            .expect("`foo` is checked")
+            .bindings()
+            .to_string()
+            .lines()
+            .count()
+    };
+    let name = binding_count("d");
+    assert_eq!(binding_count("d[0]"), name);
+    assert_eq!(binding_count("d[0] | None"), name);
+}
+
 #[test]
 fn test_protocol_check_in_cycle_is_cached() {
     let mut env = TestEnv::new();

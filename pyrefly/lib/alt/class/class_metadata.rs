@@ -15,7 +15,6 @@ use pyrefly_python::short_identifier::ShortIdentifier;
 use pyrefly_python::sys_info::PythonVersion;
 use pyrefly_types::annotation::Annotation;
 use pyrefly_types::known_class::KnownClass;
-use pyrefly_types::quantified::Quantified;
 use pyrefly_types::type_var::Restriction;
 use pyrefly_types::typed_dict::ExtraItem;
 use pyrefly_types::typed_dict::ExtraItems;
@@ -341,7 +340,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         if let Type::Quantified(q) = ty {
                             *ty = q.as_gradual_type(self);
                         } else if let Some(x) = ty.as_type_var_like() {
-                            *ty = Quantified::as_gradual_type_helper(x.kind(), x.default(), self);
+                            *ty = x.as_gradual_type(self);
                         }
                     });
                 }

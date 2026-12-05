@@ -50,6 +50,7 @@ use crate::binding::binding::AnnotationTarget;
 use crate::binding::binding::Binding;
 use crate::binding::binding::BindingAnnotation;
 use crate::binding::binding::BindingExpect;
+use crate::binding::binding::BindingTParamDefault;
 use crate::binding::binding::BindingTParamRestriction;
 use crate::binding::binding::BindingTypeAlias;
 use crate::binding::binding::BranchEnd;
@@ -66,6 +67,7 @@ use crate::binding::binding::IsAsync;
 use crate::binding::binding::Key;
 use crate::binding::binding::KeyAnnotation;
 use crate::binding::binding::KeyExpect;
+use crate::binding::binding::KeyTParamDefault;
 use crate::binding::binding::KeyTParamRestriction;
 use crate::binding::binding::KeyTypeAlias;
 use crate::binding::binding::LinkedKey;
@@ -687,8 +689,8 @@ impl<'a> BindingsBuilder<'a> {
     }
 
     /// The declaration of the legacy type variable declared by `name = call`. Its bound or
-    /// constraints are bound to their own key, so that they are evaluated only when something
-    /// asks for them.
+    /// constraints and its default are bound to their own keys, so that they are evaluated only
+    /// when something asks for them.
     fn legacy_tparam_decl(
         &mut self,
         name: &ExprName,
@@ -708,13 +710,32 @@ impl<'a> BindingsBuilder<'a> {
                 && (call.arguments.args.len() > 1 || has_keyword("bound")),
             has_default: has_keyword("default"),
         };
-        if decl.has_restriction {
+        let restriction = decl.has_restriction.then(|| {
             self.insert_binding(
                 KeyTParamRestriction(decl.id),
                 BindingTParamRestriction {
                     name: name.id.clone(),
                     kind,
                     syntax: TParamRestrictionSyntax::Legacy(Box::new(call.clone())),
+                    range: name.range,
+                },
+            )
+        });
+        if let Some(default) = call
+            .arguments
+            .keywords
+            .iter()
+            .find(|kw| kw.arg.as_ref().is_some_and(|arg| arg.id == "default"))
+        {
+            self.insert_binding(
+                KeyTParamDefault(decl.id),
+                BindingTParamDefault {
+                    name: name.id.clone(),
+                    kind,
+                    default: default.value.clone(),
+                    default_range: default.value.range(),
+                    restriction,
+                    pep695_anchor: None,
                     range: name.range,
                 },
             );
