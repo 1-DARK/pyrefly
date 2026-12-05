@@ -5834,3 +5834,457 @@ token-type: keyword, token-modifiers: [builtin]
 "#,
     );
 }
+
+// BUG: A method of a `str` literal, like `"a".join`, should have the `builtin` and
+// `defaultLibrary` modifiers, like a method of a `str` variable or of a `bytes` literal.
+#[test]
+fn str_literal_method_test() {
+    let code = r#"
+s = "a"
+s.join([])
+"b".upper()
+b"c".decode()
+"#;
+    assert_full_semantic_tokens(
+        &[("main", code)],
+        r#"
+# main.py
+line: 1, column: 0, length: 1, text: s
+token-type: variable, token-modifiers: [declaration]
+
+line: 2, column: 0, length: 1, text: s
+token-type: variable
+
+line: 2, column: 2, length: 4, text: join
+token-type: method
+
+line: 3, column: 4, length: 5, text: upper
+token-type: method
+
+line: 4, column: 5, length: 6, text: decode
+token-type: method, token-modifiers: [builtin, defaultLibrary]
+"#,
+    );
+}
+
+// BUG: Lambda parameters should be `parameter` tokens, with `declaration` where the lambda
+// defines them.
+#[test]
+fn lambda_parameter_test() {
+    let code = r#"
+f = lambda x, *args, k=1, **kwargs: x + k
+"#;
+    assert_full_semantic_tokens(
+        &[("main", code)],
+        r#"
+# main.py
+line: 1, column: 0, length: 1, text: f
+token-type: function, token-modifiers: [declaration]
+"#,
+    );
+}
+
+// BUG: A comparison, augmented assignment, or unary operator that calls a dunder method defined
+// outside `builtins` should have the `overridden` modifier, like a binary operator. `in` and
+// `not in` are keywords. `is` calls no dunder method.
+#[test]
+fn overridden_comparison_operator_test() {
+    let code = r#"
+class V:
+    def __eq__(self, other: object) -> bool: ...
+    def __lt__(self, other: "V") -> bool: ...
+    def __contains__(self, x: int) -> bool: ...
+    def __iadd__(self, other: "V") -> "V": ...
+    def __neg__(self) -> "V": ...
+v = V()
+a = v == v
+b = v < v
+c = 1 in v
+d = 1 not in v
+v += v
+e = -v
+f = 1 == 2
+g = 1 in [1]
+h = v is v
+"#;
+    assert_full_semantic_tokens(
+        &[("main", code)],
+        r#"
+# main.py
+line: 1, column: 6, length: 1, text: V
+token-type: class, token-modifiers: [declaration, definition]
+
+line: 2, column: 8, length: 6, text: __eq__
+token-type: method, token-modifiers: [declaration, definition, magicFunction]
+
+line: 2, column: 15, length: 4, text: self
+token-type: parameter, token-modifiers: [declaration, selfParameter]
+
+line: 2, column: 21, length: 5, text: other
+token-type: parameter, token-modifiers: [declaration]
+
+line: 2, column: 28, length: 6, text: object
+token-type: class, token-modifiers: [builtin, defaultLibrary]
+
+line: 2, column: 39, length: 4, text: bool
+token-type: class, token-modifiers: [builtin, defaultLibrary]
+
+line: 3, column: 8, length: 6, text: __lt__
+token-type: method, token-modifiers: [declaration, definition, magicFunction]
+
+line: 3, column: 15, length: 4, text: self
+token-type: parameter, token-modifiers: [declaration, selfParameter]
+
+line: 3, column: 21, length: 5, text: other
+token-type: parameter, token-modifiers: [declaration]
+
+line: 3, column: 29, length: 1, text: V
+token-type: class
+
+line: 3, column: 36, length: 4, text: bool
+token-type: class, token-modifiers: [builtin, defaultLibrary]
+
+line: 4, column: 8, length: 12, text: __contains__
+token-type: method, token-modifiers: [declaration, definition, magicFunction]
+
+line: 4, column: 21, length: 4, text: self
+token-type: parameter, token-modifiers: [declaration, selfParameter]
+
+line: 4, column: 27, length: 1, text: x
+token-type: parameter, token-modifiers: [declaration]
+
+line: 4, column: 30, length: 3, text: int
+token-type: class, token-modifiers: [builtin, defaultLibrary]
+
+line: 4, column: 38, length: 4, text: bool
+token-type: class, token-modifiers: [builtin, defaultLibrary]
+
+line: 5, column: 8, length: 8, text: __iadd__
+token-type: method, token-modifiers: [declaration, definition, magicFunction]
+
+line: 5, column: 17, length: 4, text: self
+token-type: parameter, token-modifiers: [declaration, selfParameter]
+
+line: 5, column: 23, length: 5, text: other
+token-type: parameter, token-modifiers: [declaration]
+
+line: 5, column: 31, length: 1, text: V
+token-type: class
+
+line: 5, column: 39, length: 1, text: V
+token-type: class
+
+line: 6, column: 8, length: 7, text: __neg__
+token-type: method, token-modifiers: [declaration, definition, magicFunction]
+
+line: 6, column: 16, length: 4, text: self
+token-type: parameter, token-modifiers: [declaration, selfParameter]
+
+line: 6, column: 26, length: 1, text: V
+token-type: class
+
+line: 7, column: 0, length: 1, text: v
+token-type: variable, token-modifiers: [declaration]
+
+line: 7, column: 4, length: 1, text: V
+token-type: class
+
+line: 8, column: 0, length: 1, text: a
+token-type: variable, token-modifiers: [declaration]
+
+line: 8, column: 4, length: 1, text: v
+token-type: variable
+
+line: 8, column: 9, length: 1, text: v
+token-type: variable
+
+line: 9, column: 0, length: 1, text: b
+token-type: variable, token-modifiers: [declaration]
+
+line: 9, column: 4, length: 1, text: v
+token-type: variable
+
+line: 9, column: 8, length: 1, text: v
+token-type: variable
+
+line: 10, column: 0, length: 1, text: c
+token-type: variable, token-modifiers: [declaration]
+
+line: 10, column: 9, length: 1, text: v
+token-type: variable
+
+line: 11, column: 0, length: 1, text: d
+token-type: variable, token-modifiers: [declaration]
+
+line: 11, column: 13, length: 1, text: v
+token-type: variable
+
+line: 12, column: 0, length: 1, text: v
+token-type: variable
+
+line: 12, column: 5, length: 1, text: v
+token-type: variable
+
+line: 13, column: 0, length: 1, text: e
+token-type: variable, token-modifiers: [declaration]
+
+line: 13, column: 5, length: 1, text: v
+token-type: variable
+
+line: 14, column: 0, length: 1, text: f
+token-type: variable, token-modifiers: [declaration]
+
+line: 15, column: 0, length: 1, text: g
+token-type: variable, token-modifiers: [declaration]
+
+line: 16, column: 0, length: 1, text: h
+token-type: variable, token-modifiers: [declaration]
+
+line: 16, column: 4, length: 1, text: v
+token-type: variable
+
+line: 16, column: 9, length: 1, text: v
+token-type: variable
+"#,
+    );
+}
+
+// BUG: A call of a `builtins` function or class that calls a dunder method of its argument
+// defined outside `builtins`, like `len` calling `__len__`, should have the `overridden` modifier.
+// `isinstance` calls `__instancecheck__` of the class's metaclass.
+#[test]
+fn overridden_builtin_call_test() {
+    let code = r#"
+from abc import ABC
+class C:
+    def __len__(self) -> int: ...
+    def __str__(self) -> str: ...
+class A(ABC): ...
+c = C()
+len(c)
+str(c)
+isinstance(c, A)
+len([1])
+str(1)
+isinstance(c, C)
+"#;
+    assert_full_semantic_tokens(
+        &[("main", code)],
+        r#"
+# main.py
+line: 1, column: 5, length: 3, text: abc
+token-type: namespace
+
+line: 1, column: 16, length: 3, text: ABC
+token-type: class
+
+line: 2, column: 6, length: 1, text: C
+token-type: class, token-modifiers: [declaration, definition]
+
+line: 3, column: 8, length: 7, text: __len__
+token-type: method, token-modifiers: [declaration, definition, magicFunction]
+
+line: 3, column: 16, length: 4, text: self
+token-type: parameter, token-modifiers: [declaration, selfParameter]
+
+line: 3, column: 25, length: 3, text: int
+token-type: class, token-modifiers: [builtin, defaultLibrary]
+
+line: 4, column: 8, length: 7, text: __str__
+token-type: method, token-modifiers: [declaration, definition, magicFunction]
+
+line: 4, column: 16, length: 4, text: self
+token-type: parameter, token-modifiers: [declaration, selfParameter]
+
+line: 4, column: 25, length: 3, text: str
+token-type: class, token-modifiers: [builtin, defaultLibrary]
+
+line: 5, column: 6, length: 1, text: A
+token-type: class, token-modifiers: [declaration, definition]
+
+line: 5, column: 8, length: 3, text: ABC
+token-type: class
+
+line: 6, column: 0, length: 1, text: c
+token-type: variable, token-modifiers: [declaration]
+
+line: 6, column: 4, length: 1, text: C
+token-type: class
+
+line: 7, column: 0, length: 3, text: len
+token-type: function, token-modifiers: [builtin, defaultLibrary]
+
+line: 7, column: 4, length: 1, text: c
+token-type: variable
+
+line: 8, column: 0, length: 3, text: str
+token-type: class, token-modifiers: [builtin, defaultLibrary]
+
+line: 8, column: 4, length: 1, text: c
+token-type: variable
+
+line: 9, column: 0, length: 10, text: isinstance
+token-type: function, token-modifiers: [builtin, defaultLibrary]
+
+line: 9, column: 11, length: 1, text: c
+token-type: variable
+
+line: 9, column: 14, length: 1, text: A
+token-type: class
+
+line: 10, column: 0, length: 3, text: len
+token-type: function, token-modifiers: [builtin, defaultLibrary]
+
+line: 11, column: 0, length: 3, text: str
+token-type: class, token-modifiers: [builtin, defaultLibrary]
+
+line: 12, column: 0, length: 10, text: isinstance
+token-type: function, token-modifiers: [builtin, defaultLibrary]
+
+line: 12, column: 11, length: 1, text: c
+token-type: variable
+
+line: 12, column: 14, length: 1, text: C
+token-type: class
+"#,
+    );
+}
+
+// BUG: A variable with a constant name should have the `readonly` modifier however it is bound:
+// by an import, an augmented assignment, unpacking, or a loop.
+#[test]
+fn constant_name_readonly_test() {
+    let code = r#"
+from os import SEEK_SET
+A = 1
+A += 1
+B, C = 1, 2
+for D in [1]: ...
+x = SEEK_SET
+"#;
+    assert_full_semantic_tokens(
+        &[("main", code)],
+        r#"
+# main.py
+line: 1, column: 5, length: 2, text: os
+token-type: namespace
+
+line: 1, column: 15, length: 8, text: SEEK_SET
+token-type: variable, token-modifiers: [readonly]
+
+line: 2, column: 0, length: 1, text: A
+token-type: variable, token-modifiers: [declaration, readonly]
+
+line: 3, column: 0, length: 1, text: A
+token-type: variable
+
+line: 4, column: 0, length: 1, text: B
+token-type: variable, token-modifiers: [declaration]
+
+line: 4, column: 3, length: 1, text: C
+token-type: variable, token-modifiers: [declaration]
+
+line: 5, column: 4, length: 1, text: D
+token-type: variable, token-modifiers: [declaration]
+
+line: 6, column: 0, length: 1, text: x
+token-type: variable, token-modifiers: [declaration]
+
+line: 6, column: 4, length: 8, text: SEEK_SET
+token-type: variable, token-modifiers: [readonly]
+"#,
+    );
+}
+
+// BUG: A `with ... as`, `except ... as`, or `match` capture target that rebinds a name should not
+// have the `declaration` modifier; only the first definition of a name declares it.
+#[test]
+fn rebinding_target_declaration_test() {
+    let code = r#"
+f = None
+with open("x") as f: ...
+try: ...
+except Exception as f: ...
+match 1:
+    case f: ...
+"#;
+    assert_full_semantic_tokens(
+        &[("main", code)],
+        r#"
+# main.py
+line: 1, column: 0, length: 1, text: f
+token-type: variable, token-modifiers: [declaration]
+
+line: 2, column: 5, length: 4, text: open
+token-type: function, token-modifiers: [builtin, defaultLibrary]
+
+line: 2, column: 18, length: 1, text: f
+token-type: variable, token-modifiers: [declaration]
+
+line: 4, column: 7, length: 9, text: Exception
+token-type: class, token-modifiers: [builtin, defaultLibrary]
+
+line: 4, column: 20, length: 1, text: f
+token-type: variable, token-modifiers: [declaration]
+
+line: 6, column: 9, length: 1, text: f
+token-type: variable, token-modifiers: [declaration]
+"#,
+    );
+}
+
+// BUG: An `async def` should have the `async` modifier even when a decorator, like an unresolved
+// one, makes the type of the function unknown.
+#[test]
+fn async_unresolved_decorator_test() {
+    let code = r#"
+from typing import Any
+def deco(f: Any) -> Any: ...
+@deco
+async def f() -> None: ...
+class C:
+    @deco
+    async def m(self) -> None: ...
+"#;
+    assert_full_semantic_tokens(
+        &[("main", code)],
+        r#"
+# main.py
+line: 1, column: 5, length: 6, text: typing
+token-type: namespace
+
+line: 1, column: 19, length: 3, text: Any
+token-type: class, token-modifiers: [defaultLibrary]
+
+line: 2, column: 4, length: 4, text: deco
+token-type: function, token-modifiers: [declaration, definition]
+
+line: 2, column: 9, length: 1, text: f
+token-type: parameter, token-modifiers: [declaration]
+
+line: 2, column: 12, length: 3, text: Any
+token-type: class, token-modifiers: [defaultLibrary]
+
+line: 2, column: 20, length: 3, text: Any
+token-type: class, token-modifiers: [defaultLibrary]
+
+line: 3, column: 1, length: 4, text: deco
+token-type: function, token-modifiers: [decorator]
+
+line: 4, column: 10, length: 1, text: f
+token-type: function, token-modifiers: [declaration, definition]
+
+line: 5, column: 6, length: 1, text: C
+token-type: class, token-modifiers: [declaration, definition]
+
+line: 6, column: 5, length: 4, text: deco
+token-type: function, token-modifiers: [decorator]
+
+line: 7, column: 14, length: 1, text: m
+token-type: method, token-modifiers: [declaration, definition]
+
+line: 7, column: 16, length: 4, text: self
+token-type: parameter, token-modifiers: [declaration, selfParameter]
+"#,
+    );
+}
