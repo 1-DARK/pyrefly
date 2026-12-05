@@ -5,7 +5,6 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-use std::borrow::Cow;
 use std::iter;
 
 use dupe::Dupe;
@@ -2807,52 +2806,31 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         Vec1::try_from_vec(acc).map(AttributeBase).ok()
     }
 
-    /// Resolve effective members of supported class receivers or a direct `super()` lookup.
-    /// Results retain the defining class without binding descriptors or invoking getters.
-    /// Return `None` if a receiver branch is unsupported or any member is missing.
+    /// The class members that a lookup of the attribute `name` on `base` finds, one for each
+    /// receiver branch, with the class that declares each. Return `None` if a branch lacks the
+    /// attribute or finds something that no class member declares, like a module attribute or
+    /// `Any`. Unlike an attribute read, this does not bind descriptors or invoke getters.
     pub(crate) fn lookup_attribute_members(
         &self,
         base: &Type,
         name: &Name,
-    ) -> Option<Vec<WithDefiningClass<Cow<'_, ClassField>>>> {
-        match base {
-            Type::SuperInstance(super_instance) => {
-                let (start_lookup_cls, obj) = super_instance.as_ref();
-                let cls = match obj {
-                    SuperObj::Instance(cls) | SuperObj::Class(cls) => cls.class_object(),
-                };
-                self.get_super_class_member(cls, Some(start_lookup_cls), name)
-                    .map(|member| vec![member])
-            }
-            _ => self
-                .attribute_lookup_classes(base)
-                .filter(|classes| !classes.is_empty())
-                .and_then(|classes| {
-                    classes
-                        .iter()
-                        .map(|cls| self.get_class_member_with_defining_class(cls, name))
-                        .collect()
-                }),
+    ) -> Option<Vec<WithDefiningClass<&ClassField>>> {
+        let result = self.lookup_attr_static(self.as_attribute_base(base.clone())?, name);
+        if !result.not_found.is_empty() || !result.internal_error.is_empty() {
+            return None;
         }
-    }
-
-    /// The classes that an attribute lookup on `base` searches, or `None` if the lookup searches
-    /// anything other than classes, such as a module or `Any`.
-    pub(crate) fn attribute_lookup_classes(&self, base: &Type) -> Option<Vec<Class>> {
-        let mut bases = self.as_attribute_base(base.clone())?.0.into_vec();
-        let mut classes = Vec::new();
-        while let Some(base) = bases.pop() {
-            match base {
-                AttributeBase1::ClassInstance(cls)
-                | AttributeBase1::SelfType(cls)
-                | AttributeBase1::Quantified(_, cls) => classes.push(cls.class_object().dupe()),
-                AttributeBase1::EnumLiteral(lit) => classes.push(lit.class.class_object().dupe()),
-                AttributeBase1::ClassObject(cls) => classes.push(cls.class_object().dupe()),
-                AttributeBase1::Composite { bases: more, .. } => bases.extend(more),
-                _ => return None,
-            }
-        }
-        Some(classes)
+        let members = result
+            .found
+            .into_iter()
+            .map(|(_, _, declaring_class)| {
+                let declaring_class = declaring_class?;
+                Some(WithDefiningClass {
+                    value: self.get_field_from_current_class_only(&declaring_class, name)?,
+                    defining_class: declaring_class,
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        (!members.is_empty()).then_some(members)
     }
 
     fn as_attribute_base1(&self, ty: Type, acc: &mut Vec<AttributeBase1>) {

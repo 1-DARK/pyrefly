@@ -2967,23 +2967,24 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 // through a descriptor returns what its `__get__` returns. An enum member's
                 // `value` is the type of the expression assigned to the member, which is
                 // inferred.
-                let classes = self.attribute_lookup_classes(&base)?;
+                let members = self.lookup_attribute_members(&base, &attr.attr.id)?;
                 if matches!(attr.attr.id.as_str(), "value" | "_value_")
-                    && classes
-                        .iter()
-                        .any(|cls| self.get_metadata_for_class(cls).is_enum())
+                    && members.iter().any(|member| {
+                        self.get_metadata_for_class(&member.defining_class)
+                            .is_enum()
+                    })
                 {
                     return None;
                 }
-                let declared = classes.iter().all(|cls| {
-                    self.get_class_member(cls, &attr.attr.id)
-                        .is_some_and(|field| match field.descriptor_getter_class() {
+                let declared =
+                    members
+                        .iter()
+                        .all(|member| match member.value.descriptor_getter_class() {
                             Some(descriptor) => self
                                 .get_class_member(descriptor.class_object(), &dunder::GET)
                                 .is_some_and(|getter| !returns_inferred(&getter.ty())),
-                            None => field.has_declared_type(),
-                        })
-                });
+                            None => member.value.has_declared_type(),
+                        });
                 if !declared {
                     return None;
                 }

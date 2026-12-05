@@ -2513,7 +2513,7 @@ impl<'a> Transaction<'a> {
                     members.iter().all(|member| member.value.is_property()),
                     members
                         .iter()
-                        .all(|member| is_readonly_property(&member.value)),
+                        .all(|member| is_readonly_property(member.value)),
                 )
             } else {
                 (false, false, false, false, false)

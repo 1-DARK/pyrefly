@@ -5892,8 +5892,8 @@ token-type: keyword, token-modifiers: [builtin]
     );
 }
 
-// BUG: A method of a `str` literal, like `"a".join`, should have the `builtin` and
-// `defaultLibrary` modifiers, like a method of a `str` variable or of a `bytes` literal.
+// A method of a `str` literal, like `"a".join`, has the `builtin` and `defaultLibrary` modifiers,
+// like a method of a `bytes` literal.
 #[test]
 fn str_literal_method_test() {
     let code = r#"
@@ -5913,10 +5913,10 @@ line: 2, column: 0, length: 1, text: s
 token-type: variable
 
 line: 2, column: 2, length: 4, text: join
-token-type: method
+token-type: method, token-modifiers: [builtin, defaultLibrary]
 
 line: 3, column: 4, length: 5, text: upper
-token-type: method
+token-type: method, token-modifiers: [builtin, defaultLibrary]
 
 line: 4, column: 5, length: 6, text: decode
 token-type: method, token-modifiers: [builtin, defaultLibrary]
