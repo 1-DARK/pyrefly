@@ -2396,10 +2396,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let mut typevartuple_count = 0;
         for tparam in tparams.iter_mut() {
             if let Some(p) = last_tparam
-                && p.default().is_some()
+                && p.default_in(self).is_some()
             {
                 // Check for missing default
-                if tparam.default().is_none() {
+                if tparam.default_in(self).is_none() {
                     self.error(
                         errors,
                         range,
@@ -2412,7 +2412,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     );
                 }
             }
-            if let Some(default) = &mut tparam.default {
+            if let Some(default) = tparam.default_mut() {
                 let mut out_of_scope_names = Vec::new();
                 // Legacy references are resolved by name; quantified references below use identity.
                 default.transform_types_in_type_variable_positions(&mut |ty| {
@@ -5040,7 +5040,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             let Some((q, Some(narrowed))) = param_ty.as_quantified() else {
                 continue;
             };
-            let Restriction::Constraints(constraints) = q.restriction() else {
+            let Restriction::Constraints(constraints) = q.restriction_in(self) else {
                 continue;
             };
             if let [c] = constraints

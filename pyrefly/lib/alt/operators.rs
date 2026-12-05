@@ -622,7 +622,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         narrowed_type: Option<&Type>,
         f: &dyn Fn(&Type) -> Type,
     ) -> Type {
-        if let Restriction::Constraints(constraints) = &q.restriction {
+        if let Restriction::Constraints(constraints) = q.restriction_in(self) {
             let cur_constraints = if let Some(narrowed_type) = narrowed_type {
                 vec![narrowed_type]
             } else {
@@ -656,16 +656,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         f: &dyn Fn(&Type, &Type) -> Type,
     ) -> Option<Type> {
         match (left.as_quantified(), right.as_quantified()) {
-            (
-                Some((
-                    left_q @ Quantified {
-                        restriction: Restriction::Constraints(constraints),
-                        ..
-                    },
-                    left_narrow,
-                )),
-                Some((right_q, right_narrow)),
-            ) if left_q == right_q => {
+            (Some((left_q, left_narrow)), Some((right_q, right_narrow)))
+                if left_q == right_q
+                    && let Restriction::Constraints(constraints) = left_q.restriction_in(self) =>
+            {
                 if left_narrow.is_none() && right_narrow.is_none() {
                     return Some(
                         self.on_quantified(left_q, None, &|constraint| f(constraint, constraint)),
@@ -717,7 +711,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             // We skip non-union bounds to avoid accidentally erasing `Self` typevars.
             (Some((left_q, left_narrow)), _)
                 if matches!(
-                    left_q.restriction(),
+                    left_q.restriction_in(self),
                     Restriction::Constraints(_) | Restriction::Bound(Type::Union(_))
                 ) =>
             {
@@ -729,7 +723,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             }
             (_, Some((right_q, right_narrow)))
                 if matches!(
-                    right_q.restriction(),
+                    right_q.restriction_in(self),
                     Restriction::Constraints(_) | Restriction::Bound(Type::Union(_))
                 ) =>
             {

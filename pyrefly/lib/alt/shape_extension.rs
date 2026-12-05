@@ -43,6 +43,7 @@ use crate::binding::binding::FunctionDefData;
 use crate::binding::shape_type::TypeParameterBound;
 use crate::config::error_kind::ErrorKind;
 use crate::error::collector::ErrorCollector;
+use crate::types::env::TypeEnv;
 
 /// Returns whether `ty` is the normalized upper bound for an `IntTuple`-bounded `TypeVar`.
 ///
@@ -55,7 +56,11 @@ pub(crate) fn is_int_tuple_bound(ty: &Type, int_type: &Type) -> bool {
     }
 }
 
-pub(crate) fn shape_extension_vars(tparams: &TParams, vars: &[Var]) -> Option<Arc<SmallSet<Var>>> {
+pub(crate) fn shape_extension_vars(
+    tparams: &TParams,
+    vars: &[Var],
+    env: &dyn TypeEnv,
+) -> Option<Arc<SmallSet<Var>>> {
     assert_eq!(
         tparams.len(),
         vars.len(),
@@ -66,7 +71,7 @@ pub(crate) fn shape_extension_vars(tparams: &TParams, vars: &[Var]) -> Option<Ar
         .zip(vars)
         .filter_map(|(tparam, var)| {
             tparam
-                .restriction()
+                .restriction_in(env)
                 .uses_direct_value_source()
                 .then_some(*var)
         })
@@ -77,9 +82,10 @@ pub(crate) fn shape_extension_vars(tparams: &TParams, vars: &[Var]) -> Option<Ar
 pub(crate) fn extend_shape_extension_vars_from_targs(
     vars: &mut Option<Arc<SmallSet<Var>>>,
     targs: &TArgs,
+    env: &dyn TypeEnv,
 ) {
     let class_vars = targs.iter_paired().filter_map(|(tparam, ty)| {
-        if tparam.restriction().uses_direct_value_source()
+        if tparam.restriction_in(env).uses_direct_value_source()
             && let Type::Var(var) = ty
         {
             Some(*var)
@@ -218,7 +224,7 @@ impl<Ans: LookupAnswer> AnswersSolver<'_, '_, Ans> {
         let named_ints_tparams = tparams
             .iter()
             .flat_map(|tparams| tparams.iter())
-            .filter(|tparam| tparam.restriction().is_named_ints())
+            .filter(|tparam| tparam.restriction_in(self).is_named_ints())
             .collect::<Vec<_>>();
         if named_ints_tparams.is_empty() {
             return;
@@ -317,7 +323,7 @@ impl<Ans: LookupAnswer> AnswersSolver<'_, '_, Ans> {
         self.validate_shape_index_function_parameters(stmt, params, tparams, errors);
         for tparam in tparams
             .iter()
-            .filter(|tparam| tparam.restriction().is_named_ints())
+            .filter(|tparam| tparam.restriction_in(self).is_named_ints())
         {
             let sources = params
                 .iter()
@@ -368,7 +374,7 @@ impl<Ans: LookupAnswer> AnswersSolver<'_, '_, Ans> {
                 );
                 continue;
             };
-            if !matches!(source, Type::Quantified(q) if q.restriction().is_named_ints()) {
+            if !matches!(source, Type::Quantified(q) if q.restriction_in(self).is_named_ints()) {
                 self.error(
                     errors,
                     range,
@@ -495,7 +501,10 @@ impl<Ans: LookupAnswer> AnswersSolver<'_, '_, Ans> {
         errors: &ErrorCollector,
     ) {
         if matches!(source, TParamsSource::TypeAlias) {
-            if tparams.iter().any(|tparam| tparam.restriction().is_flag()) {
+            if tparams
+                .iter()
+                .any(|tparam| tparam.restriction_in(self).is_flag())
+            {
                 self.error(
                     errors,
                     range,
@@ -505,7 +514,7 @@ impl<Ans: LookupAnswer> AnswersSolver<'_, '_, Ans> {
             }
             if tparams
                 .iter()
-                .any(|tparam| tparam.restriction().is_named_ints())
+                .any(|tparam| tparam.restriction_in(self).is_named_ints())
             {
                 self.error(
                     errors,
@@ -521,7 +530,9 @@ impl<Ans: LookupAnswer> AnswersSolver<'_, '_, Ans> {
             TParamsSource::TypeAlias => Some("type aliases"),
         };
         if let Some(source_name) = index_source
-            && tparams.iter().any(|tparam| tparam.restriction().is_index())
+            && tparams
+                .iter()
+                .any(|tparam| tparam.restriction_in(self).is_index())
         {
             self.error(
                 errors,

@@ -171,7 +171,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     .copied()
                     .unwrap_or_else(|| self.stdlib.object().class_object().dupe())
             }
-            Type::Quantified(q) if q.is_type_var() => match q.restriction() {
+            Type::Quantified(q) if q.is_type_var() => match q.restriction_in(self) {
                 Restriction::Bound(bound) => self.disjoint_base(bound),
                 Restriction::ShapeExtension(extension) => {
                     self.disjoint_base(&extension.upper_bound(self, self.heap))

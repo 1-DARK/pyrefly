@@ -1706,7 +1706,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             }
                             && let Some(quantified) = quantified
                             && quantified.is_type_var()
-                            && matches!(quantified.restriction(), Restriction::Unrestricted)
+                            && matches!(
+                                quantified.restriction_in(self),
+                                Restriction::Unrestricted
+                            )
                             && let Some(tparam) = forall.tparams.as_vec().first()
                             && *quantified == *tparam
                             && let [argument] = Ast::unpack_slice(slice)

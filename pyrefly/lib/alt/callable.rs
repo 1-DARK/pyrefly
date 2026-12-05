@@ -2603,7 +2603,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let (callable_qs, mut callable, mut shape_extension_vars) = if let Some(tparams) = tparams {
             let instantiate = |callable| {
                 let (qs, callable) = self.instantiate_fresh_callable(tparams, callable);
-                let extension_vars = shape_extension_vars(tparams, qs.vars());
+                let extension_vars = shape_extension_vars(tparams, qs.vars(), self);
                 (qs, callable, extension_vars)
             };
             // If we have a hint, we want to try to instantiate against it first, so we can contextually type
@@ -2680,7 +2680,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let implicit_receiver_count = usize::from(self_obj.is_some());
         if let Some(targs) = ctor_targs.as_mut() {
             let qs = self.solver().freshen_class_targs(targs, self.uniques);
-            extend_shape_extension_vars_from_targs(&mut shape_extension_vars, targs);
+            extend_shape_extension_vars_from_targs(&mut shape_extension_vars, targs, self);
             let mp = targs.substitution_map();
             callable.params.visit_mut(&mut |t| t.subst_mut(&mp));
             if let Some(obj) = self_obj.as_mut() {

@@ -1560,7 +1560,7 @@ fn make_bound_method<Ans: LookupAnswer>(
         |meta: &FuncMetadata| !meta.flags.is_staticmethod && !meta.flags.is_classmethod;
     make_bound_method_helper(heap, instance.to_type(heap, solver), attr, &should_bind, solver).map(|mut method| {
         if let InstanceKind::TypeVar(q) = &instance.kind
-            && let Restriction::Constraints(constraints) = q.restriction()
+            && let Restriction::Constraints(constraints) = q.restriction_in(solver)
         {
             let is_constraint = |ty: &Type| {
                 matches!(ty, Type::ClassType(cls) if cls.class_object() == instance.class && cls.targs() == instance.targs)

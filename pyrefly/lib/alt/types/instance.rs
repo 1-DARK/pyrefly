@@ -112,7 +112,7 @@ impl<'a> Instance<'a> {
             }
             InstanceKind::TypeVar(q) => {
                 let quantified_ty = q.clone().to_type(heap);
-                let ub = match q.restriction() {
+                let ub = match q.restriction_in(env) {
                     Restriction::Unrestricted => return quantified_ty,
                     Restriction::Bound(b) => b.clone(),
                     Restriction::Constraints(cs) => unions(cs.clone(), env, heap),

@@ -212,6 +212,11 @@ impl Quantified {
         }
     }
 
+    /// The default stored in this parameter, for rewriting while the parameter is being built.
+    pub fn default_mut(&mut self) -> Option<&mut Type> {
+        self.default.as_mut()
+    }
+
     /// Return this parameter without its declared default.
     pub fn without_default(mut self) -> Self {
         self.default = None;

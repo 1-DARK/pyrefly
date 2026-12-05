@@ -413,7 +413,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     .enumerate()
                     .filter(|(_, (param, arg))| {
                         param.kind() == QuantifiedKind::TypeVar
-                            && matches!(param.restriction(), Restriction::Bound(Type::IntTuple(_)))
+                            && matches!(
+                                param.restriction_in(self),
+                                Restriction::Bound(Type::IntTuple(_))
+                            )
                             && (matches!(arg, Type::Any(AnyStyle::Explicit | AnyStyle::Implicit))
                                 || IntTuple::from_shape_arg_or_tuple_carrier(arg, self)
                                     .is_some_and(|shape| shape.is_shapeless()))
@@ -427,7 +430,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 .iter()
                 .enumerate()
                 .filter(|(index, _)| *index != shape_arg_index)
-                .filter_map(|(_, param)| param.default())
+                .filter_map(|(_, param)| param.default_in(self))
                 .any(|default| {
                     let mut depends_on_shape = false;
                     default.for_each_quantified(&mut |q| depends_on_shape |= q == shape_param);

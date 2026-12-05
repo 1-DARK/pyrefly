@@ -112,7 +112,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         };
         let declared = declaration.dims();
         debug_assert!(
-            declared.iter().all(|dim| dim.default().is_none()),
+            declared.iter().all(|dim| dim.default_in(self).is_none()),
             "shape declarations cannot specify defaults"
         );
 
@@ -148,7 +148,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // Existing parameters were already validated, and declared dimensions
         // never have defaults, so only the boundary between the two can be invalid.
         if let Some(previous) = tparams.iter().last()
-            && previous.default().is_some()
+            && previous.default_in(self).is_some()
         {
             self.error(
                 errors,

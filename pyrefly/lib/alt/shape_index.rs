@@ -200,7 +200,7 @@ impl<Ans: LookupAnswer> AnswersSolver<'_, '_, Ans> {
     ) {
         for tparam in tparams
             .iter()
-            .filter(|tparam| tparam.restriction().is_index())
+            .filter(|tparam| tparam.restriction_in(self).is_index())
         {
             let sources = direct_function_parameter_sources(stmt, params, tparam);
             if sources.len() != 1 {
