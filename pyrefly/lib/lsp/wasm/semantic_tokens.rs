@@ -379,6 +379,18 @@ impl Transaction<'_> {
                         && let Some(info) = solver.current().get_idx(idx)
                     {
                         add_function_modifiers(info.ty(), &mut modifiers);
+                        // A decorator of unknown type, like an unresolved one, hides the `async` of
+                        // the function it decorates, but the `def` statement still has it.
+                        let bindings = solver.bindings();
+                        if info.ty().is_any()
+                            && let Binding::Function { decorated_idx, .. } = bindings.get(idx)
+                            && bindings
+                                .get(bindings.get(*decorated_idx).undecorated_idx)
+                                .def
+                                .is_async
+                        {
+                            modifiers.push(SemanticTokenModifiers::Async);
+                        }
                     }
                     Some((token_type, modifiers))
                 },

@@ -6383,8 +6383,9 @@ token-type: variable
     );
 }
 
-// BUG: An `async def` should have the `async` modifier even when a decorator, like an unresolved
-// one, makes the type of the function unknown.
+// An `async def` has the `async` modifier even when a decorator, like an unresolved one, makes the
+// type of the function unknown. A decorator that returns something other than a function, like
+// `Wrapper`, removes it.
 #[test]
 fn async_unresolved_decorator_test() {
     let code = r#"
@@ -6395,6 +6396,10 @@ async def f() -> None: ...
 class C:
     @deco
     async def m(self) -> None: ...
+class Wrapper: ...
+def wrap(f: Any) -> Wrapper: ...
+@wrap
+async def g() -> None: ...
 "#;
     assert_full_semantic_tokens(
         &[("main", code)],
@@ -6422,7 +6427,7 @@ line: 3, column: 1, length: 4, text: deco
 token-type: function, token-modifiers: [decorator]
 
 line: 4, column: 10, length: 1, text: f
-token-type: function, token-modifiers: [declaration, definition]
+token-type: function, token-modifiers: [async, declaration, definition]
 
 line: 5, column: 6, length: 1, text: C
 token-type: class, token-modifiers: [declaration, definition]
@@ -6431,10 +6436,31 @@ line: 6, column: 5, length: 4, text: deco
 token-type: function, token-modifiers: [decorator]
 
 line: 7, column: 14, length: 1, text: m
-token-type: method, token-modifiers: [declaration, definition]
+token-type: method, token-modifiers: [async, declaration, definition]
 
 line: 7, column: 16, length: 4, text: self
 token-type: parameter, token-modifiers: [declaration, selfParameter]
+
+line: 8, column: 6, length: 7, text: Wrapper
+token-type: class, token-modifiers: [declaration, definition]
+
+line: 9, column: 4, length: 4, text: wrap
+token-type: function, token-modifiers: [declaration, definition]
+
+line: 9, column: 9, length: 1, text: f
+token-type: parameter, token-modifiers: [declaration]
+
+line: 9, column: 12, length: 3, text: Any
+token-type: class, token-modifiers: [defaultLibrary]
+
+line: 9, column: 20, length: 7, text: Wrapper
+token-type: class
+
+line: 10, column: 1, length: 4, text: wrap
+token-type: function, token-modifiers: [decorator]
+
+line: 11, column: 10, length: 1, text: g
+token-type: function, token-modifiers: [declaration, definition]
 "#,
     );
 }
