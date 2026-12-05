@@ -4385,6 +4385,26 @@ fn test_tparams_bound_change_rechecks_only_readers() {
     i.check_ignoring_expectations(&["foo", "main", "bar"], &["foo", "main"]);
 }
 
+/// Inserting a type variable declaration above another leaves the other's declaration, and so the
+/// key of its bound, unchanged: only the edited module is rechecked, not the module that reads the
+/// other's bound or the module that only imports its function.
+#[test]
+fn test_insert_type_var_above_another_keeps_its_bound() {
+    let mut i = Incremental::new();
+    i.set(
+        "foo",
+        "from typing import TypeVar\nT = TypeVar('T', bound=int)\ndef f(x: T) -> T: ...",
+    );
+    i.set("main", "from foo import f\nf(True)");
+    i.set("bar", "from foo import f");
+    i.check(&["foo", "main", "bar"], &["foo", "main", "bar"]);
+    i.set(
+        "foo",
+        "from typing import TypeVar\nS = TypeVar('S', bound=str)\nT = TypeVar('T', bound=int)\ndef f(x: T) -> T: ...",
+    );
+    i.check(&["foo", "main", "bar"], &["foo"]);
+}
+
 /// The messages of the errors in the last check.
 fn error_messages(res: &IncrementalResult) -> Vec<String> {
     res.errors

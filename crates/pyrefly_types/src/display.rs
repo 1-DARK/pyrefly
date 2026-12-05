@@ -2183,7 +2183,6 @@ pub mod tests {
             Identifier::new(Name::new(name), TextRange::empty(TextSize::new(range))),
             mi.dupe(),
             test_decl(mi.key(), name),
-            Restriction::Unrestricted,
             None,
             PreInferenceVariance::Invariant,
         )

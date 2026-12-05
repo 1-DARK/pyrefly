@@ -1302,7 +1302,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 return call.result_domain(self) == Some(TypeShapeDslDomain::IntTuple);
             }
             Type::Quantified(q) if q.kind == QuantifiedKind::TypeVar => q.restriction(self),
-            Type::TypeVar(type_var) => type_var.restriction(),
+            Type::TypeVar(type_var) => type_var.restriction(self),
             _ => return false,
         };
         match restriction {
@@ -1326,7 +1326,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 return call.result_domain(self) == Some(TypeShapeDslDomain::IntTuples);
             }
             Type::Quantified(q) if q.kind == QuantifiedKind::TypeVar => q.restriction(self),
-            Type::TypeVar(type_var) => type_var.restriction(),
+            Type::TypeVar(type_var) => type_var.restriction(self),
             _ => return false,
         };
         match restriction {
@@ -1380,7 +1380,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 Type::Quantified(q) if q.kind == QuantifiedKind::TypeVar => {
                     q.restriction(self).is_named_ints()
                 }
-                Type::TypeVar(type_var) => type_var.restriction().is_named_ints(),
+                Type::TypeVar(type_var) => type_var.restriction(self).is_named_ints(),
                 _ => false,
             },
         }
@@ -1408,7 +1408,7 @@ fn type_shape_dsl_input_domain(ty: &Type, env: &dyn TypeEnv) -> Option<TypeShape
     ) || matches!(
         ty,
         Type::Quantified(q) if q.restriction(env).is_named_ints()
-    ) || matches!(ty, Type::TypeVar(type_var) if type_var.restriction().is_named_ints())
+    ) || matches!(ty, Type::TypeVar(type_var) if type_var.restriction(env).is_named_ints())
     {
         return Some(TypeShapeDslInputDomain::NamedInts);
     }

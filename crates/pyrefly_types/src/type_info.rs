@@ -177,6 +177,7 @@ impl TypeInfo {
         mut branches: Vec<Self>,
         union_types: &impl Fn(Vec<Type>) -> Type,
         is_subset_eq: &impl Fn(&Type, &Type) -> bool,
+        env: &dyn TypeEnv,
         join_style: JoinStyle<&TypeInfo>,
     ) -> Self {
         match branches.len() {
@@ -200,6 +201,7 @@ impl TypeInfo {
                         tys,
                         union_types,
                         is_subset_eq,
+                        env,
                         join_style.map(|base_type_info| base_type_info.ty.clone()),
                     ),
                 };
@@ -209,6 +211,7 @@ impl TypeInfo {
                         branches,
                         union_types,
                         is_subset_eq,
+                        env,
                         join_style.map(|base_type_info| {
                             base_type_info.facets.as_ref().map(|f| f.as_ref().clone())
                         }),
@@ -562,6 +565,7 @@ impl NarrowedFacets {
         mut branches: Vec<Self>,
         union_types: &impl Fn(Vec<Type>) -> Type,
         is_subset_eq: &impl Fn(&Type, &Type) -> bool,
+        env: &dyn TypeEnv,
         join_style: JoinStyle<Option<NarrowedFacets>>,
     ) -> Option<Self> {
         match branches.len() {
@@ -584,6 +588,7 @@ impl NarrowedFacets {
                                 facet_branches,
                                 union_types,
                                 is_subset_eq,
+                                env,
                                 join_style.map(|base_facets| {
                                     base_facets.as_ref().and_then(|f| f.get(&facet)).cloned()
                                 }),
@@ -855,6 +860,7 @@ impl NarrowedFacet {
         branches: Vec<Self>,
         union_types: &impl Fn(Vec<Type>) -> Type,
         is_subset_eq: &impl Fn(&Type, &Type) -> bool,
+        env: &dyn TypeEnv,
         join_style: JoinStyle<Option<NarrowedFacet>>,
     ) -> Option<Self> {
         fn monadic_push_option<T>(acc: &mut Option<Vec<T>>, item: Option<T>) {
@@ -902,13 +908,14 @@ impl NarrowedFacet {
                 }
                 style => style,
             };
-            join_types(tys, union_types, is_subset_eq, join_style)
+            join_types(tys, union_types, is_subset_eq, env, join_style)
         });
         let facets = facets_branches.and_then(|branches| {
             NarrowedFacets::join(
                 branches,
                 union_types,
                 is_subset_eq,
+                env,
                 join_style.map(|base_facet| {
                     base_facet.as_ref().and_then(|facet| match facet {
                         NarrowedFacet::WithRoot(_, facets)
@@ -943,15 +950,16 @@ fn join_types(
     types: Vec<Type>,
     union_types: &impl Fn(Vec<Type>) -> Type,
     is_subset_eq: &impl Fn(&Type, &Type) -> bool,
+    env: &dyn TypeEnv,
     join_style: JoinStyle<Type>,
 ) -> Type {
     match join_style {
-        JoinStyle::SimpleMerge => union_types(dedup_compatible_type_vars(types)),
+        JoinStyle::SimpleMerge => union_types(dedup_compatible_type_vars(types, env)),
         JoinStyle::NarrowOf(base_ty) => {
-            join_types_impl(types, base_ty, true, union_types, is_subset_eq)
+            join_types_impl(types, base_ty, true, union_types, is_subset_eq, env)
         }
         JoinStyle::ReassignmentOf(base_ty) => {
-            join_types_impl(types, base_ty, false, union_types, is_subset_eq)
+            join_types_impl(types, base_ty, false, union_types, is_subset_eq, env)
         }
     }
 }
@@ -974,6 +982,7 @@ fn join_types_impl(
     is_narrow: bool,
     union_types: &impl Fn(Vec<Type>) -> Type,
     is_subset_eq: &impl Fn(&Type, &Type) -> bool,
+    env: &dyn TypeEnv,
 ) -> Type {
     if matches!(base_ty, Type::Any(AnyStyle::Explicit | AnyStyle::Implicit))
         && types.iter().any(|t| t.is_any())
@@ -1006,19 +1015,19 @@ fn join_types_impl(
             }
         }
     } else {
-        union_types(dedup_compatible_type_vars(types))
+        union_types(dedup_compatible_type_vars(types, env))
     }
 }
 
 /// Deduplicate TypeVars that have the same short name, restriction, variance, and default.
 /// When duplicates are found, the first TypeVar encountered is kept.
-fn dedup_compatible_type_vars(mut types: Vec<Type>) -> Vec<Type> {
+fn dedup_compatible_type_vars(mut types: Vec<Type>, env: &dyn TypeEnv) -> Vec<Type> {
     let mut seen_type_vars: Vec<TypeVar> = Vec::new();
     types.retain(|ty| {
         if let Type::TypeVar(tv) = ty {
             if seen_type_vars.iter().any(|seen| {
                 seen.qname().id() == tv.qname().id()
-                    && seen.restriction() == tv.restriction()
+                    && seen.restriction(env) == tv.restriction(env)
                     && seen.variance() == tv.variance()
                     && seen.default() == tv.default()
             }) {
@@ -1187,6 +1196,7 @@ mod tests {
                 }
             },
             &|_, _| false,
+            &env,
             JoinStyle::SimpleMerge,
         );
         assert_eq!(type_info.display_with(&env).to_string(), "Never");

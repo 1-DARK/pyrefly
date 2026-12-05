@@ -21,16 +21,18 @@ use crate::alt::answers_solver::AnswersSolver;
 use crate::alt::solve::TypeFormContext;
 use crate::config::error_kind::ErrorKind;
 use crate::error::collector::ErrorCollector;
+use crate::types::env::TypeEnv;
 use crate::types::literal::Lit;
 use crate::types::quantified::QuantifiedKind;
+use crate::types::quantified::TParamDecl;
 use crate::types::quantified::TypeVarLike;
 use crate::types::type_var::PreInferenceVariance;
 use crate::types::type_var::Restriction;
 use crate::types::types::Type;
 
-/// The arguments to a legacy `TypeVar`, `ParamSpec`, or `TypeVarTuple` call.
+/// The arguments to a legacy `TypeVar`, `ParamSpec`, or `TypeVarTuple` call, except for the bound
+/// or constraints, which the declaration's own key evaluates.
 pub struct TypeVarLikeArgs {
-    pub restriction: Restriction,
     pub default: Option<Type>,
     pub variance: PreInferenceVariance,
 }
@@ -56,18 +58,19 @@ fn quantified_kind_error(kind: QuantifiedKind) -> ErrorKind {
 }
 
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
-    /// Parse the arguments to a legacy `TypeVar`, `ParamSpec`, or `TypeVarTuple` call.
+    /// Parse the arguments to a legacy `TypeVar`, `ParamSpec`, or `TypeVarTuple` call that
+    /// declares `decl`.
     pub fn type_var_like_args_from_call(
         &self,
         name: &Identifier,
         x: &ExprCall,
         kind: QuantifiedKind,
+        decl: &TParamDecl,
         errors: &ErrorCollector,
     ) -> TypeVarLikeArgs {
         let error_kind = quantified_kind_error(kind);
         let accepts_restriction = matches!(kind, QuantifiedKind::TypeVar | QuantifiedKind::IntVar);
         let mut arg_name = false;
-        let mut restriction = None;
         let mut default: Option<&Expr> = None;
         let mut variance = None;
 
@@ -100,14 +103,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             arg_name = true;
         }
 
-        if accepts_restriction {
-            let constraints: Vec<Type> = iargs
-                .map(|arg| self.expr_untype(arg, TypeFormContext::TypeVarConstraint, errors))
-                .collect();
-            if !constraints.is_empty() {
-                restriction = Some(Restriction::Constraints(constraints));
-            }
-        } else {
+        // The constraints and the bound are evaluated by the declaration's own key.
+        if !accepts_restriction {
             for arg in iargs {
                 self.error(
                     errors,
@@ -121,27 +118,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         for kw in &x.arguments.keywords {
             match &kw.arg {
                 Some(id) => match id.id.as_str() {
-                    "bound" if accepts_restriction => {
-                        let bound =
-                            self.expr_untype(&kw.value, TypeFormContext::TypeVarConstraint, errors);
-                        if restriction.is_some() {
-                            self.error(
-                                errors,
-                                kw.range,
-                                error_kind,
-                                format!("{kind} cannot have both constraints and bound"),
-                            );
-                            restriction = Some(Restriction::Unrestricted);
-                        } else if self.reject_legacy_shape_extension_bound(
-                            &bound,
-                            kw.value.range(),
-                            errors,
-                        ) {
-                            restriction = Some(Restriction::Unrestricted);
-                        } else {
-                            restriction = Some(Restriction::Bound(bound));
-                        }
-                    }
+                    "bound" if accepts_restriction => {}
                     // Python 3.15 adds `bound` to `TypeVarTuple`. The typing spec does not define
                     // what a `TypeVarTuple` bound means, so pyrefly checks that it is a type and
                     // otherwise ignores it.
@@ -209,26 +186,15 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 "Missing `name` argument".to_owned(),
             );
         }
-        // If we ended up with a single constraint, emit an error and treat as unrestricted.
-        if let Some(Restriction::Constraints(cs)) = &restriction
-            && cs.len() < 2
-        {
-            self.error(
-                errors,
-                x.range(),
-                error_kind,
-                format!(
-                    "Expected at least 2 constraints in {kind} `{}`, got {}",
-                    name.id,
-                    cs.len(),
-                ),
-            );
-            restriction = Some(Restriction::Unrestricted);
-        }
-        let restriction = restriction.unwrap_or(Restriction::Unrestricted);
         let default = default.map(|default_expr| {
+            // The default has to satisfy the restriction, so evaluating it forces the restriction.
+            let restriction = if decl.has_restriction {
+                self.declared_restriction(decl)
+            } else {
+                Restriction::unrestricted_ref()
+            };
             let default_ty = if let Some(default) =
-                self.parse_int_tuple_type_var_default(default_expr, &restriction, errors)
+                self.parse_int_tuple_type_var_default(default_expr, restriction, errors)
             {
                 default
             } else {
@@ -243,15 +209,69 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 kind,
                 &default_ty,
                 default_expr.range(),
-                &restriction,
+                restriction,
                 errors,
             )
         });
         TypeVarLikeArgs {
-            restriction,
             default,
             variance: variance.unwrap_or(PreInferenceVariance::Invariant),
         }
+    }
+
+    /// The constraints or the bound that a legacy `TypeVar` call `x` declares for `name`.
+    pub fn legacy_type_var_restriction(
+        &self,
+        name: &Name,
+        x: &ExprCall,
+        kind: QuantifiedKind,
+        errors: &ErrorCollector,
+    ) -> Restriction {
+        let error_kind = quantified_kind_error(kind);
+        let constraints: Vec<Type> = x
+            .arguments
+            .args
+            .iter()
+            .skip(1)
+            .map(|arg| self.expr_untype(arg, TypeFormContext::TypeVarConstraint, errors))
+            .collect();
+        let mut restriction =
+            (!constraints.is_empty()).then(|| Restriction::Constraints(constraints));
+        for kw in &x.arguments.keywords {
+            if kw.arg.as_ref().is_some_and(|id| id.id == "bound") {
+                let bound = self.expr_untype(&kw.value, TypeFormContext::TypeVarConstraint, errors);
+                if restriction.is_some() {
+                    self.error(
+                        errors,
+                        kw.range,
+                        error_kind,
+                        format!("{kind} cannot have both constraints and bound"),
+                    );
+                    restriction = Some(Restriction::Unrestricted);
+                } else if self.reject_legacy_shape_extension_bound(&bound, kw.value.range(), errors)
+                {
+                    restriction = Some(Restriction::Unrestricted);
+                } else {
+                    restriction = Some(Restriction::Bound(bound));
+                }
+            }
+        }
+        // If we ended up with a single constraint, emit an error and treat as unrestricted.
+        if let Some(Restriction::Constraints(cs)) = &restriction
+            && cs.len() < 2
+        {
+            self.error(
+                errors,
+                x.range(),
+                error_kind,
+                format!(
+                    "Expected at least 2 constraints in {kind} `{name}`, got {}",
+                    cs.len(),
+                ),
+            );
+            restriction = Some(Restriction::Unrestricted);
+        }
+        restriction.unwrap_or(Restriction::Unrestricted)
     }
 
     fn literal_bool_infer(&self, x: &Expr, errors: &ErrorCollector) -> bool {
@@ -328,7 +348,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             // be a valid default for a constrained TypeVar since it can't guarantee an
             // exact constraint match.
             let valid = match default {
-                Type::TypeVar(tv) => match tv.restriction() {
+                Type::TypeVar(tv) => match tv.restriction(self) {
                     Restriction::Constraints(default_constraints) => default_constraints
                         .iter()
                         .all(|dc| constraints.iter().any(|c| self.is_consistent(c, dc))),

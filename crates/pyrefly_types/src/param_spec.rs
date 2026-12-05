@@ -19,6 +19,7 @@ use pyrefly_util::visit::Visit;
 use pyrefly_util::visit::VisitMut;
 use ruff_python_ast::Identifier;
 
+use crate::env::TypeEnv;
 use crate::equality::TypeEq;
 use crate::equality::TypeEqCtx;
 use crate::heap::TypeHeap;
@@ -74,7 +75,7 @@ impl TypeVarLike for ParamSpec {
         self.0.default.as_ref()
     }
 
-    fn restriction(&self) -> &Restriction {
+    fn restriction<'a>(&'a self, _env: &'a dyn TypeEnv) -> &'a Restriction {
         &Restriction::Unrestricted
     }
 

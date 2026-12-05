@@ -50,6 +50,7 @@ use crate::binding::binding::AnnotationTarget;
 use crate::binding::binding::Binding;
 use crate::binding::binding::BindingAnnotation;
 use crate::binding::binding::BindingExpect;
+use crate::binding::binding::BindingTParamRestriction;
 use crate::binding::binding::BindingTypeAlias;
 use crate::binding::binding::BranchEnd;
 use crate::binding::binding::BranchSuite;
@@ -65,6 +66,7 @@ use crate::binding::binding::IsAsync;
 use crate::binding::binding::Key;
 use crate::binding::binding::KeyAnnotation;
 use crate::binding::binding::KeyExpect;
+use crate::binding::binding::KeyTParamRestriction;
 use crate::binding::binding::KeyTypeAlias;
 use crate::binding::binding::LinkedKey;
 use crate::binding::binding::ModuleDiagnostic;
@@ -72,6 +74,7 @@ use crate::binding::binding::NNModuleRegistrationKind;
 use crate::binding::binding::NarrowUseLocation;
 use crate::binding::binding::RaisedException;
 use crate::binding::binding::SuppressedException;
+use crate::binding::binding::TParamRestrictionSyntax;
 use crate::binding::binding::TypeAliasBinding;
 use crate::binding::binding::TypeAliasParams;
 use crate::binding::bindings::BindingsBuilder;
@@ -683,8 +686,9 @@ impl<'a> BindingsBuilder<'a> {
         })
     }
 
-    /// Record the declaration of the legacy type variable `name`, of kind `kind`, that `call`
-    /// declares.
+    /// The declaration of the legacy type variable declared by `name = call`. Its bound or
+    /// constraints are bound to their own key, so that they are evaluated only when something
+    /// asks for them.
     fn legacy_tparam_decl(
         &mut self,
         name: &ExprName,
@@ -697,13 +701,25 @@ impl<'a> BindingsBuilder<'a> {
                 .iter()
                 .any(|kw| kw.arg.as_ref().is_some_and(|arg| arg.id == id))
         };
-        TParamDecl {
+        let decl = TParamDecl {
             module: self.module_info.key(),
             id: self.push_declaration(name, name.range),
             has_restriction: matches!(kind, QuantifiedKind::TypeVar | QuantifiedKind::IntVar)
                 && (call.arguments.args.len() > 1 || has_keyword("bound")),
             has_default: has_keyword("default"),
+        };
+        if decl.has_restriction {
+            self.insert_binding(
+                KeyTParamRestriction(decl.id),
+                BindingTParamRestriction {
+                    name: name.id.clone(),
+                    kind,
+                    syntax: TParamRestrictionSyntax::Legacy(Box::new(call.clone())),
+                    range: name.range,
+                },
+            );
         }
+        decl
     }
 
     fn ensure_type_var_tuple_and_param_spec_args(&mut self, call: &mut ExprCall) {

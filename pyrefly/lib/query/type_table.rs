@@ -380,7 +380,8 @@ pub(super) fn type_to_indexed_shape(
             quantified_to_indexed_shape(context, quantified, table)
         }
         Type::TypeVar(type_var) => {
-            let bounds = restriction_indexed_bounds(context, type_var.restriction(), table);
+            let bounds =
+                restriction_indexed_bounds(context, type_var.restriction(&context.type_env), table);
             insert_indexed_type_variable(table, type_var.qname().id().to_string(), bounds)
         }
         Type::ParamSpec(param_spec) => {

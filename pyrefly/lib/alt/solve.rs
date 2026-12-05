@@ -2273,7 +2273,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         binding: &BindingTParamRestriction,
         errors: &ErrorCollector,
     ) -> Restriction {
-        let TParamRestrictionSyntax::Pep695 { bound, constraints } = &binding.syntax;
+        let (bound, constraints) = match &binding.syntax {
+            TParamRestrictionSyntax::Pep695 { bound, constraints } => (bound, constraints),
+            TParamRestrictionSyntax::Legacy(call) => {
+                return self.legacy_type_var_restriction(&binding.name, call, binding.kind, errors);
+            }
+        };
         if matches!(binding.kind, QuantifiedKind::IntVar) {
             Restriction::Unrestricted
         } else if let Some(bound) = bound {
@@ -6353,7 +6358,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         decl: TParamDecl,
         errors: &ErrorCollector,
     ) -> Type {
-        let args = self.type_var_like_args_from_call(name, x, QuantifiedKind::TypeVarTuple, errors);
+        let args =
+            self.type_var_like_args_from_call(name, x, QuantifiedKind::TypeVarTuple, &decl, errors);
         let ty = TypeVarTuple::new(
             name.clone(),
             self.module().dupe(),
@@ -6734,6 +6740,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 .collect(),
             &|ts| self.unions(ts),
             &|got, want| self.is_subset_eq(got, want),
+            self,
             join_style.map(|idx| self.get_idx(*idx)),
         )
     }
@@ -6789,6 +6796,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 type_infos,
                 &|ts| self.unions(ts),
                 &|got, want| self.is_subset_eq(got, want),
+                self,
                 JoinStyle::SimpleMerge,
             )
         }
@@ -7802,13 +7810,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             ),
             Binding::TypeVar(x) => {
                 let (ann, name, call, kind, decl) = x.as_ref();
-                let args = self.type_var_like_args_from_call(name, call, *kind, errors);
+                let args = self.type_var_like_args_from_call(name, call, *kind, decl, errors);
                 let ty = TypeVar::new_with_kind(
                     name.clone(),
                     self.module().dupe(),
                     *decl,
                     *kind,
-                    args.restriction,
                     args.default,
                     args.variance,
                 )
@@ -7837,6 +7844,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     name,
                     call,
                     QuantifiedKind::ParamSpec,
+                    decl,
                     errors,
                 );
                 let ty = ParamSpec::new(

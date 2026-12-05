@@ -399,7 +399,8 @@ pub trait TypeVarLike {
 
     fn kind(&self) -> QuantifiedKind;
     fn default(&self) -> Option<&Type>;
-    fn restriction(&self) -> &Restriction;
+    /// The bound or constraints of the variable, which its declaration's answer holds.
+    fn restriction<'a>(&'a self, env: &'a dyn TypeEnv) -> &'a Restriction;
     fn variance(&self) -> PreInferenceVariance;
 }
 
@@ -452,7 +453,7 @@ impl Quantified {
             x.qname().id().clone(),
             x.kind(),
             x.default().cloned(),
-            x.restriction().clone(),
+            Restriction::Unrestricted,
             x.variance(),
         )
     }
@@ -528,7 +529,9 @@ impl Quantified {
     /// The bound or constraints of this type parameter.
     pub fn restriction<'a, E: TypeEnv + ?Sized>(&'a self, env: &'a E) -> &'a Restriction {
         match &self.identity.origin {
-            QuantifiedOrigin::Pep695(decl) => {
+            QuantifiedOrigin::Pep695(decl)
+            | QuantifiedOrigin::ScopedLegacy(decl)
+            | QuantifiedOrigin::InferredLegacy(decl) => {
                 if decl.has_restriction {
                     env.declared_restriction(decl)
                 } else {
@@ -540,9 +543,7 @@ impl Quantified {
             }
             QuantifiedOrigin::MapIntTuplesParameter => &MAPPER_BOUND,
             QuantifiedOrigin::ShapeDeclaration { .. } => &UNRESTRICTED,
-            QuantifiedOrigin::ScopedLegacy(_)
-            | QuantifiedOrigin::InferredLegacy(_)
-            | QuantifiedOrigin::Synthetic
+            QuantifiedOrigin::Synthetic
             | QuantifiedOrigin::SelfOf
             | QuantifiedOrigin::UnboundMethodSelf
             | QuantifiedOrigin::MethodReceiver

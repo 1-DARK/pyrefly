@@ -971,11 +971,10 @@ Foo[Bar[Base]]()
 "#,
 );
 
-// When the bounds of two classes name each other, the class type that closes the cycle loses its
-// type arguments: `T`'s bound is `Bar`, not `Bar[Base]`.
+// When the bounds of two classes name each other, the bounds keep their type arguments: `T`'s
+// bound is `Bar[Base]`.
 testcase!(
-    bug = "A bound in a cycle loses the type arguments that close the cycle",
-    test_legacy_bound_cycle_loses_targs,
+    test_legacy_bound_cycle_keeps_targs,
     r#"
 from typing import Any, Generic, TypeVar
 class Base: ...
@@ -984,8 +983,8 @@ T = TypeVar("T", bound="Bar[Base]")
 U = TypeVar("U", bound="Foo[Any] | Base")
 class Foo(Generic[T]): ...
 class Bar(Generic[U]): ...
-Foo[Bar[Sub]]()  # Should be an error: `Bar[Sub]` is not assignable to `Bar[Base]`
-Foo[int]()  # E: `int` is not assignable to upper bound `Bar` of type variable `T`
+Foo[Bar[Sub]]()  # E: `Bar[Sub]` is not assignable to upper bound `Bar[Base]` of type variable `T`
+Foo[int]()  # E: `int` is not assignable to upper bound `Bar[Base]` of type variable `T`
 "#,
 );
 

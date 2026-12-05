@@ -137,6 +137,8 @@ pub struct TestTypeEnv {
     type_params: AppendOnlyVec<(Restriction, Option<Type>)>,
     /// The position of each declared type parameter in `type_params`, by its declaration.
     type_param_indices: RefCell<SmallMap<DeclarationId, usize>>,
+    /// The declarations of the standard library's type variables, by module and name.
+    stdlib_type_vars: RefCell<SmallMap<(ModuleKey, Name), TParamDecl>>,
 }
 
 /// What a `TestTypeEnv` knows about a class it defined: the row that a module's metadata would
@@ -169,6 +171,7 @@ impl TestTypeEnv {
             function_indices: RefCell::new(SmallMap::new()),
             type_params: AppendOnlyVec::new(),
             type_param_indices: RefCell::new(SmallMap::new()),
+            stdlib_type_vars: RefCell::new(SmallMap::new()),
         };
         let stdlib = Stdlib::new(
             PythonVersion::default(),
@@ -207,26 +210,31 @@ impl TestTypeEnv {
         // Like typeshed's module-level type variables, a type variable is identified by its
         // module and name, so classes that share one (`list` and `set` share `_T`) agree.
         let module = self.namespace_module(module).key();
-        let tparam = |name: &str, variance, bound: Option<Type>, default: Option<Type>| {
+        let tparam = |name: &'static str, variance, bound: Option<Type>, default: Option<Type>| {
             let index = STDLIB_TYPE_VARS
                 .iter()
                 .position(|type_var| *type_var == name)
                 .expect("every standard library type variable is in `STDLIB_TYPE_VARS`");
-            let decl = TParamDecl {
-                has_restriction: bound.is_some(),
-                has_default: default.is_some(),
-                ..test_decl(module, name)
-            };
+            let decl = *self
+                .stdlib_type_vars
+                .borrow_mut()
+                .entry((module, Name::new(name)))
+                .or_insert_with(|| {
+                    self.declare(
+                        bound.map_or(Restriction::Unrestricted, Restriction::Bound),
+                        default,
+                    )
+                });
             Quantified::new(
                 QuantifiedIdentity::new(
                     module,
                     AnchorIndex::new(QuantifiedAnchor::None, index as u32),
-                    QuantifiedOrigin::ScopedLegacy(decl),
+                    QuantifiedOrigin::Pep695(decl),
                 ),
                 Name::new(name),
                 QuantifiedKind::TypeVar,
-                default,
-                bound.map_or(Restriction::Unrestricted, Restriction::Bound),
+                None,
+                Restriction::Unrestricted,
                 variance,
             )
         };

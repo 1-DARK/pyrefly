@@ -277,9 +277,9 @@ fn bound_of_type_var<'a>(env: &'a dyn TypeEnv, ty: &'a Type) -> Option<&'a Type>
     }
 }
 
-fn bound_of_type_var_decl(ty: &Type) -> Option<(&QName, &Type)> {
+fn bound_of_type_var_decl<'a>(env: &'a dyn TypeEnv, ty: &'a Type) -> Option<(&'a QName, &'a Type)> {
     if let Type::TypeVar(tv) = ty
-        && let Restriction::Bound(bound) = tv.restriction()
+        && let Restriction::Bound(bound) = tv.restriction(env)
     {
         Some((tv.qname(), bound))
     } else {
@@ -309,7 +309,7 @@ fn type_to_string(env: &dyn TypeEnv, ty: &Type) -> String {
             ctx.display(ty),
             type_to_string(env, bound)
         )
-    } else if let Some((qname, bound)) = bound_of_type_var_decl(ty) {
+    } else if let Some((qname, bound)) = bound_of_type_var_decl(env, ty) {
         // pyre1 compatibility: return bound for type variable
         format!(
             "Variable[{} (bound to {})]",

@@ -153,7 +153,7 @@ fn lower_integer_type(ty: &Type, env: &dyn TypeEnv) -> IntegerTypeLowering {
     }
     let restriction = match ty {
         Type::Quantified(q) => Some(q.restriction(env)),
-        Type::TypeVar(tv) => Some(tv.restriction()),
+        Type::TypeVar(tv) => Some(tv.restriction(env)),
         _ => None,
     };
     restriction.map_or(IntegerTypeLowering::Invalid, |x| {
@@ -173,7 +173,7 @@ fn lower_slice_component(ty: &Type, env: &dyn TypeEnv) -> SliceComponent {
     }
     let restriction = match ty {
         Type::Quantified(q) => Some(q.restriction(env)),
-        Type::TypeVar(tv) => Some(tv.restriction()),
+        Type::TypeVar(tv) => Some(tv.restriction(env)),
         _ => None,
     };
     if let Some(restriction) = restriction {
@@ -421,9 +421,9 @@ fn lower_index_type_in_position(
             Some(q.restriction(env))
         }
         Type::TypeVar(tv)
-            if tv.restriction().is_index() || tv.restriction().flag_domain().is_some() =>
+            if tv.restriction(env).is_index() || tv.restriction(env).flag_domain().is_some() =>
         {
-            Some(tv.restriction())
+            Some(tv.restriction(env))
         }
         _ => None,
     };
@@ -441,7 +441,7 @@ fn lower_index_type_in_position(
         Type::Quantified(q) => {
             return lower_index_restriction(q.restriction(env), position, env);
         }
-        Type::TypeVar(tv) => return lower_index_restriction(tv.restriction(), position, env),
+        Type::TypeVar(tv) => return lower_index_restriction(tv.restriction(env), position, env),
         _ => {}
     }
     if matches!(ty, Type::None) {
@@ -1268,7 +1268,6 @@ mod tests {
             fake_module("__test__"),
             test_decl(fake_module("__test__").key(), name),
             kind,
-            Restriction::Unrestricted,
             None,
             PreInferenceVariance::Invariant,
         )

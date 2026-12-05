@@ -207,7 +207,6 @@ struct TypeVarInner {
     qname: QName,
     decl: TParamDecl,
     kind: QuantifiedKind,
-    restriction: Restriction,
     default: Option<Type>,
     /// The variance if known, or None for infer_variance=True
     variance: PreInferenceVariance,
@@ -230,8 +229,12 @@ impl TypeVarLike for TypeVar {
         self.0.default.as_ref()
     }
 
-    fn restriction(&self) -> &Restriction {
-        &self.0.restriction
+    fn restriction<'a>(&'a self, env: &'a dyn TypeEnv) -> &'a Restriction {
+        if self.0.decl.has_restriction {
+            env.declared_restriction(&self.0.decl)
+        } else {
+            Restriction::unrestricted_ref()
+        }
     }
 
     fn variance(&self) -> PreInferenceVariance {
@@ -244,7 +247,6 @@ impl TypeVar {
         name: Identifier,
         module: Module,
         decl: TParamDecl,
-        restriction: Restriction,
         default: Option<Type>,
         variance: PreInferenceVariance,
     ) -> Self {
@@ -253,7 +255,6 @@ impl TypeVar {
             module,
             decl,
             QuantifiedKind::TypeVar,
-            restriction,
             default,
             variance,
         )
@@ -264,7 +265,6 @@ impl TypeVar {
         module: Module,
         decl: TParamDecl,
         kind: QuantifiedKind,
-        restriction: Restriction,
         default: Option<Type>,
         variance: PreInferenceVariance,
     ) -> Self {
@@ -273,7 +273,6 @@ impl TypeVar {
             qname: QName::new(name, NestingContext::toplevel(), module),
             decl,
             kind,
-            restriction,
             default,
             variance,
         }))
@@ -285,7 +284,7 @@ impl TypeVar {
 
     /// The upper bound of this legacy TypeVar as a type.
     pub fn upper_bound(&self, env: &dyn TypeEnv, heap: &TypeHeap) -> Type {
-        self.restriction().as_type(env, heap, self.kind())
+        self.restriction(env).as_type(env, heap, self.kind())
     }
 
     pub fn type_eq_inner(&self, other: &Self, ctx: &mut TypeEqCtx) -> bool {

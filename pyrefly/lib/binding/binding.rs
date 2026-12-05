@@ -1387,6 +1387,8 @@ pub enum TParamRestrictionSyntax {
         bound: Option<TypeParameterBound>,
         constraints: Option<(Vec<Expr>, TextRange)>,
     },
+    /// The arguments of a legacy `TypeVar(...)` call.
+    Legacy(Box<ExprCall>),
 }
 
 /// The syntax of a type parameter's bound or constraints, evaluated behind its own key so

@@ -197,7 +197,7 @@ fn is_gradual_size_bound(restriction: &Restriction) -> bool {
 fn type_var_restriction<'a>(ty: &'a Type, env: &'a dyn TypeEnv) -> Option<&'a Restriction> {
     let (kind, restriction) = match ty {
         Type::Quantified(q) => (q.kind(), q.restriction(env)),
-        Type::TypeVar(type_var) => (type_var.kind(), type_var.restriction()),
+        Type::TypeVar(type_var) => (type_var.kind(), type_var.restriction(env)),
         _ => return None,
     };
     (kind == QuantifiedKind::TypeVar).then_some(restriction)
@@ -1723,7 +1723,6 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::Arc;
 
-    use dupe::Dupe;
     use pyrefly_python::module::Module;
     use pyrefly_python::module_name::ModuleName;
     use pyrefly_python::module_path::ModulePath;
@@ -1745,7 +1744,6 @@ mod tests {
     use crate::quantified::QuantifiedIdentity;
     use crate::quantified::QuantifiedOrigin;
     use crate::test_type_env::TestTypeEnv;
-    use crate::test_type_env::test_decl;
     use crate::test_type_env::test_module_key;
     use crate::type_var::PreInferenceVariance;
     use crate::type_var::TypeVar;
@@ -1847,7 +1845,7 @@ mod tests {
         )))
     }
 
-    fn legacy_type_var(bound: Type) -> Type {
+    fn legacy_type_var(bound: Type, env: &TestTypeEnv) -> Type {
         let module = Module::new(
             ModuleName::from_str("__test__"),
             ModulePath::filesystem(PathBuf::from("__test__")),
@@ -1858,10 +1856,9 @@ mod tests {
                 Name::new_static("LegacyN"),
                 TextRange::empty(TextSize::new(0)),
             ),
-            module.dupe(),
-            test_decl(module.key(), "LegacyN"),
+            module,
+            env.declare(Restriction::Bound(bound), None),
             QuantifiedKind::TypeVar,
-            Restriction::Bound(bound),
             None,
             PreInferenceVariance::Invariant,
         ))
@@ -1876,7 +1873,7 @@ mod tests {
         ));
 
         assert!(is_gradual_size_bound_type_var(
-            &legacy_type_var(gradual_size()),
+            &legacy_type_var(gradual_size(), env),
             env
         ));
 
@@ -1899,7 +1896,7 @@ mod tests {
                 env
             ));
             assert!(is_optional_int_bound_type_var(
-                &legacy_type_var(optional),
+                &legacy_type_var(optional, env),
                 env
             ));
         }
@@ -1911,7 +1908,7 @@ mod tests {
             env
         ));
         assert!(!is_optional_int_bound_type_var(
-            &legacy_type_var(narrow),
+            &legacy_type_var(narrow, env),
             env
         ));
         assert!(!is_optional_int(&Type::union(vec![

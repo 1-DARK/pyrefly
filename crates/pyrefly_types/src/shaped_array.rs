@@ -1646,7 +1646,6 @@ mod tests {
             fake_module("__test__"),
             test_decl(fake_module("__test__").key(), name),
             kind,
-            Restriction::Unrestricted,
             None,
             PreInferenceVariance::Invariant,
         )
@@ -1694,13 +1693,12 @@ mod tests {
     }
 
     /// A legacy `Name = TypeVar("Name", bound=...)` type variable.
-    fn legacy_type_var(name: &str, restriction: Restriction) -> Type {
+    fn legacy_type_var(name: &str, restriction: Restriction, env: &TestTypeEnv) -> Type {
         Type::TypeVar(TypeVar::new_with_kind(
             Identifier::new(Name::new(name), TextRange::empty(TextSize::new(0))),
             fake_module("__test__"),
-            test_decl(fake_module("__test__").key(), name),
+            env.declare(restriction, None),
             QuantifiedKind::TypeVar,
-            restriction,
             None,
             PreInferenceVariance::Invariant,
         ))
@@ -2367,7 +2365,7 @@ mod tests {
         let env = &TestTypeEnv::new();
         for type_var in [
             pep695_type_var("N", Restriction::Bound(gradual_size())),
-            legacy_type_var("N", Restriction::Bound(gradual_size())),
+            legacy_type_var("N", Restriction::Bound(gradual_size()), env),
         ] {
             let shape_arg = concrete_carrier(vec![type_var.clone()]);
             assert_eq!(
@@ -2392,7 +2390,7 @@ mod tests {
         let env = &TestTypeEnv::new();
         for type_var in [
             pep695_type_var("N", Restriction::Bound(gradual_size())),
-            legacy_type_var("N", Restriction::Bound(gradual_size())),
+            legacy_type_var("N", Restriction::Bound(gradual_size()), env),
         ] {
             assert!(!is_tuple_carrier_shape_middle(&type_var, env));
             assert_eq!(tuple_carrier_to_shape(&type_var, env), None);
@@ -2411,7 +2409,7 @@ mod tests {
         ] {
             for type_var in [
                 pep695_type_var("T", restriction.clone()),
-                legacy_type_var("T", restriction.clone()),
+                legacy_type_var("T", restriction.clone(), &env),
             ] {
                 assert_eq!(
                     tuple_carrier_to_shape(&concrete_carrier(vec![type_var]), &env),
