@@ -42,6 +42,7 @@ use pyrefly_types::type_level_dsl::type_shape_dsl_narrowable_flag_domain;
 use pyrefly_types::type_var::FlagDomain;
 use pyrefly_types::type_var::FlagMember;
 use pyrefly_types::type_var::Restriction;
+use pyrefly_types::type_var::RestrictionKind;
 use pyrefly_types::types::CalleeKind;
 use pyrefly_types::types::Type;
 use pyrefly_util::display::pluralize;
@@ -1378,9 +1379,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 Type::Any(_) => true,
                 Type::NamedInts(_) => true,
                 Type::Quantified(q) if q.kind == QuantifiedKind::TypeVar => {
-                    q.restriction(self).is_named_ints()
+                    q.restriction_kind() == RestrictionKind::NamedInts
                 }
-                Type::TypeVar(type_var) => type_var.restriction(self).is_named_ints(),
+                Type::TypeVar(type_var) => {
+                    type_var.restriction_kind() == RestrictionKind::NamedInts
+                }
                 _ => false,
             },
         }
@@ -1407,8 +1410,8 @@ fn type_shape_dsl_input_domain(ty: &Type, env: &dyn TypeEnv) -> Option<TypeShape
         Type::ClassType(cls) if cls.is(KnownClass::ShapeExtensionsNamedInts)
     ) || matches!(
         ty,
-        Type::Quantified(q) if q.restriction(env).is_named_ints()
-    ) || matches!(ty, Type::TypeVar(type_var) if type_var.restriction(env).is_named_ints())
+        Type::Quantified(q) if q.restriction_kind() == RestrictionKind::NamedInts
+    ) || matches!(ty, Type::TypeVar(type_var) if type_var.restriction_kind() == RestrictionKind::NamedInts)
     {
         return Some(TypeShapeDslInputDomain::NamedInts);
     }

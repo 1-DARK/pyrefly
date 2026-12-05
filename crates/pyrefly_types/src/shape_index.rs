@@ -24,6 +24,7 @@ use crate::tuple::Tuple;
 use crate::type_var::FlagDomain;
 use crate::type_var::FlagMember;
 use crate::type_var::Restriction;
+use crate::type_var::RestrictionKind;
 use crate::types::Type;
 
 /// A single index operation, pre-classified by the type checker.
@@ -416,12 +417,12 @@ fn lower_index_type_in_position(
     }
     let shape_extension_restriction = match ty {
         Type::Quantified(q)
-            if q.restriction(env).is_index() || q.restriction(env).flag_domain().is_some() =>
+            if q.restriction_kind() == RestrictionKind::Index || q.flag_domain(env).is_some() =>
         {
             Some(q.restriction(env))
         }
         Type::TypeVar(tv)
-            if tv.restriction(env).is_index() || tv.restriction(env).flag_domain().is_some() =>
+            if tv.restriction_kind() == RestrictionKind::Index || tv.flag_domain(env).is_some() =>
         {
             Some(tv.restriction(env))
         }

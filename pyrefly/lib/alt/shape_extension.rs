@@ -21,6 +21,7 @@ use pyrefly_types::quantified::Quantified;
 use pyrefly_types::tuple::Tuple;
 use pyrefly_types::type_var::FlagDomain;
 use pyrefly_types::type_var::Restriction;
+use pyrefly_types::type_var::RestrictionKind;
 use pyrefly_types::types::BoundMethodType;
 use pyrefly_types::types::Forallable;
 use pyrefly_types::types::OverloadType;
@@ -69,12 +70,7 @@ pub(crate) fn shape_extension_vars(
     let vars = tparams
         .iter()
         .zip(vars)
-        .filter_map(|(tparam, var)| {
-            tparam
-                .restriction(env)
-                .uses_direct_value_source()
-                .then_some(*var)
-        })
+        .filter_map(|(tparam, var)| tparam.uses_direct_value_source(env).then_some(*var))
         .collect::<SmallSet<_>>();
     (!vars.is_empty()).then(|| Arc::new(vars))
 }
@@ -85,7 +81,7 @@ pub(crate) fn extend_shape_extension_vars_from_targs(
     env: &dyn TypeEnv,
 ) {
     let class_vars = targs.iter_paired().filter_map(|(tparam, ty)| {
-        if tparam.restriction(env).uses_direct_value_source()
+        if tparam.uses_direct_value_source(env)
             && let Type::Var(var) = ty
         {
             Some(*var)
@@ -224,7 +220,7 @@ impl<Ans: LookupAnswer> AnswersSolver<'_, '_, Ans> {
         let named_ints_tparams = tparams
             .iter()
             .flat_map(|tparams| tparams.iter())
-            .filter(|tparam| tparam.restriction(self).is_named_ints())
+            .filter(|tparam| tparam.restriction_kind() == RestrictionKind::NamedInts)
             .collect::<Vec<_>>();
         if named_ints_tparams.is_empty() {
             return;
@@ -323,7 +319,7 @@ impl<Ans: LookupAnswer> AnswersSolver<'_, '_, Ans> {
         self.validate_shape_index_function_parameters(stmt, params, tparams, errors);
         for tparam in tparams
             .iter()
-            .filter(|tparam| tparam.restriction(self).is_named_ints())
+            .filter(|tparam| tparam.restriction_kind() == RestrictionKind::NamedInts)
         {
             let sources = params
                 .iter()
@@ -374,7 +370,8 @@ impl<Ans: LookupAnswer> AnswersSolver<'_, '_, Ans> {
                 );
                 continue;
             };
-            if !matches!(source, Type::Quantified(q) if q.restriction(self).is_named_ints()) {
+            if !matches!(source, Type::Quantified(q) if q.restriction_kind() == RestrictionKind::NamedInts)
+            {
                 self.error(
                     errors,
                     range,
@@ -503,7 +500,7 @@ impl<Ans: LookupAnswer> AnswersSolver<'_, '_, Ans> {
         if matches!(source, TParamsSource::TypeAlias) {
             if tparams
                 .iter()
-                .any(|tparam| tparam.restriction(self).is_flag())
+                .any(|tparam| tparam.flag_domain(self).is_some())
             {
                 self.error(
                     errors,
@@ -514,7 +511,7 @@ impl<Ans: LookupAnswer> AnswersSolver<'_, '_, Ans> {
             }
             if tparams
                 .iter()
-                .any(|tparam| tparam.restriction(self).is_named_ints())
+                .any(|tparam| tparam.restriction_kind() == RestrictionKind::NamedInts)
             {
                 self.error(
                     errors,
@@ -532,7 +529,7 @@ impl<Ans: LookupAnswer> AnswersSolver<'_, '_, Ans> {
         if let Some(source_name) = index_source
             && tparams
                 .iter()
-                .any(|tparam| tparam.restriction(self).is_index())
+                .any(|tparam| tparam.restriction_kind() == RestrictionKind::Index)
         {
             self.error(
                 errors,

@@ -43,22 +43,25 @@ use crate::type_alias::TypeAliasIndex;
 use crate::type_alias::cmp_type_aliases;
 use crate::type_ord::TypeOrd;
 use crate::type_ord::TypeOrdCtx;
+use crate::type_var::FlagDomain;
 use crate::type_var::PreInferenceVariance;
 use crate::type_var::Restriction;
+use crate::type_var::RestrictionKind;
 use crate::types::Type;
 
 /// A type parameter declaration: a PEP 695 type parameter, or the assignment of a legacy
 /// `TypeVar`, `ParamSpec` or `TypeVarTuple`, named by its module and its id there. The module is
 /// identified by its path as well as its name, because two files can have the same module name,
 /// and a type can refer to declarations in a file that its own module name does not resolve to.
-/// It also records the kind of type parameter it declares, and whether it writes a bound or
-/// constraints, a default and a variance, so that a declaration without them needs no lookup.
+/// It also records the kind of type parameter it declares, the kind of restriction it writes, and
+/// whether it writes a default and a variance, so that a declaration without them needs no lookup,
+/// and the shape-extension kinds of restriction need none either.
 #[derive(Debug, Clone, Copy, Dupe, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TParamDecl {
     pub module: ModuleKey,
     pub id: DeclarationId,
     pub kind: QuantifiedKind,
-    pub has_restriction: bool,
+    pub restriction_kind: RestrictionKind,
     pub has_default: bool,
     pub has_variance: bool,
 }
@@ -78,10 +81,20 @@ impl TParamDecl {
 
     /// The bound or constraints that the declaration writes.
     pub fn restriction<'a, E: TypeEnv + ?Sized>(&'a self, env: &'a E) -> &'a Restriction {
-        if self.has_restriction {
+        if self.restriction_kind.is_restricted() {
             env.declared_restriction(self)
         } else {
             Restriction::unrestricted_ref()
+        }
+    }
+
+    /// The domain of the declaration's `Flag` bound, if it writes a valid one. A declaration
+    /// without a `Flag` bound needs no lookup.
+    pub fn flag_domain<E: TypeEnv + ?Sized>(&self, env: &E) -> Option<FlagDomain> {
+        if self.restriction_kind == RestrictionKind::Flag {
+            self.restriction(env).flag_domain()
+        } else {
+            None
         }
     }
 
@@ -476,6 +489,14 @@ pub trait TypeVarLike {
     fn restriction<'a>(&'a self, env: &'a dyn TypeEnv) -> &'a Restriction {
         self.decl().restriction(env)
     }
+    /// The kind of restriction that the variable's declaration writes, which needs no lookup.
+    fn restriction_kind(&self) -> RestrictionKind {
+        self.decl().restriction_kind
+    }
+    /// The domain of the variable's `Flag` bound, if it has a valid one.
+    fn flag_domain(&self, env: &dyn TypeEnv) -> Option<FlagDomain> {
+        self.decl().flag_domain(env)
+    }
     /// The variance of the variable, which its declaration's answer holds if it declares one.
     fn variance(&self, env: &dyn TypeEnv) -> PreInferenceVariance {
         self.decl().variance(env)
@@ -630,6 +651,47 @@ impl Quantified {
             QuantifiedOrigin::ShapeDeclaration { .. }
             | QuantifiedOrigin::Synthetic
             | QuantifiedOrigin::NormalizedMapIntTuplesParameter => &UNRESTRICTED,
+        }
+    }
+
+    /// The kind of this quantified's restriction, which needs no lookup.
+    pub fn restriction_kind(&self) -> RestrictionKind {
+        match &self.identity.origin {
+            QuantifiedOrigin::Pep695(decl)
+            | QuantifiedOrigin::ScopedLegacy(decl)
+            | QuantifiedOrigin::InferredLegacy(decl) => decl.restriction_kind,
+            QuantifiedOrigin::SelfOf
+            | QuantifiedOrigin::UnboundMethodSelf
+            | QuantifiedOrigin::MethodReceiver
+            | QuantifiedOrigin::MapIntTuplesParameter => RestrictionKind::Ordinary,
+            QuantifiedOrigin::ShapeDeclaration { .. } if self.kind == QuantifiedKind::TypeVar => {
+                RestrictionKind::Ordinary
+            }
+            QuantifiedOrigin::ShapeDeclaration { .. }
+            | QuantifiedOrigin::Synthetic
+            | QuantifiedOrigin::NormalizedMapIntTuplesParameter => RestrictionKind::Unrestricted,
+        }
+    }
+
+    /// The domain of this quantified's `Flag` bound, if it has a valid one. A quantified without
+    /// a `Flag` bound needs no lookup.
+    pub fn flag_domain<E: TypeEnv + ?Sized>(&self, env: &E) -> Option<FlagDomain> {
+        if self.restriction_kind() == RestrictionKind::Flag {
+            self.restriction(env).flag_domain()
+        } else {
+            None
+        }
+    }
+
+    /// Whether this quantified needs one direct runtime parameter as its specialization source
+    /// (see `Restriction::uses_direct_value_source`). A quantified without a shape-extension
+    /// bound needs no lookup.
+    pub fn uses_direct_value_source<E: TypeEnv + ?Sized>(&self, env: &E) -> bool {
+        match self.restriction_kind() {
+            RestrictionKind::Unrestricted | RestrictionKind::Ordinary => false,
+            RestrictionKind::Flag | RestrictionKind::Index | RestrictionKind::NamedInts => {
+                self.restriction(env).uses_direct_value_source()
+            }
         }
     }
 

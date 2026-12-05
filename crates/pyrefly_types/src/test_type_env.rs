@@ -51,6 +51,7 @@ use crate::type_alias::TypeAliasDef;
 use crate::type_alias::TypeAliasIndex;
 use crate::type_var::PreInferenceVariance;
 use crate::type_var::Restriction;
+use crate::type_var::RestrictionKind;
 use crate::types::TArgs;
 use crate::types::TParams;
 use crate::types::Type;
@@ -88,7 +89,7 @@ pub fn test_decl(module: ModuleKey, name: &str) -> TParamDecl {
         module,
         id: DeclarationId::new(DefPath::top_level().child(name, 0)),
         kind: QuantifiedKind::TypeVar,
-        has_restriction: false,
+        restriction_kind: RestrictionKind::Unrestricted,
         has_default: false,
         has_variance: false,
     }
@@ -328,7 +329,7 @@ impl TestTypeEnv {
         restriction: Restriction,
         default: Option<Type>,
     ) -> TParamDecl {
-        let has_restriction = restriction.is_restricted();
+        let restriction_kind = restriction.kind();
         let has_default = default.is_some();
         let qname = QName::new(
             Identifier::new(Name::new(name), TextRange::default()),
@@ -337,7 +338,7 @@ impl TestTypeEnv {
         );
         let kind = DeclarationKind::TypeParameter {
             kind: QuantifiedKind::TypeVar,
-            has_restriction,
+            restriction_kind,
             has_default,
             has_variance: false,
         };
@@ -345,7 +346,7 @@ impl TestTypeEnv {
             module: test_module_key(TYPE_PARAM_MODULE),
             id: self.define_declaration(qname, kind),
             kind: QuantifiedKind::TypeVar,
-            has_restriction,
+            restriction_kind,
             has_default,
             has_variance: false,
         };
@@ -493,7 +494,7 @@ impl TestTypeEnv {
         let module = qname.module().key();
         let declaration_kind = DeclarationKind::TypeParameter {
             kind,
-            has_restriction: false,
+            restriction_kind: RestrictionKind::Unrestricted,
             has_default: false,
             has_variance: false,
         };

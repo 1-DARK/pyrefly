@@ -28,6 +28,7 @@ use crate::display::TypeDisplayContext;
 use crate::env::TypeEnv;
 use crate::facet::FacetKind;
 use crate::quantified::TypeVarLike;
+use crate::type_var::RestrictionKind;
 use crate::type_var::TypeVar;
 use crate::types::AnyStyle;
 use crate::types::Type;
@@ -1032,7 +1033,8 @@ fn dedup_compatible_type_vars(mut types: Vec<Type>, env: &dyn TypeEnv) -> Vec<Ty
                 seen.name(env) == tv.name(env)
                     && (!(seen_decl.has_variance || decl.has_variance)
                         || seen.variance(env) == tv.variance(env))
-                    && (!(seen_decl.has_restriction || decl.has_restriction)
+                    && (seen_decl.restriction_kind == RestrictionKind::Unrestricted
+                        && decl.restriction_kind == RestrictionKind::Unrestricted
                         || seen.restriction(env) == tv.restriction(env))
                     && (!(seen_decl.has_default || decl.has_default)
                         || seen.default(env) == tv.default(env))

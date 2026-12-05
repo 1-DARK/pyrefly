@@ -17,6 +17,7 @@ use pyrefly_python::sys_info::SysInfo;
 use pyrefly_types::declaration::DeclarationId;
 use pyrefly_types::declaration::DeclarationKind;
 use pyrefly_types::declaration::DeclarationRow;
+use pyrefly_types::type_var::RestrictionKind;
 use ruff_python_ast::Arguments;
 use ruff_python_ast::AtomicNodeIndex;
 use ruff_python_ast::ExceptHandler;
@@ -710,8 +711,13 @@ impl<'a> BindingsBuilder<'a> {
                 .iter()
                 .any(|kw| kw.arg.as_ref().is_some_and(|arg| arg.id == id))
         };
-        let has_restriction = matches!(kind, QuantifiedKind::TypeVar | QuantifiedKind::IntVar)
-            && (call.arguments.args.len() > 1 || has_keyword("bound"));
+        let restriction_kind = if matches!(kind, QuantifiedKind::TypeVar | QuantifiedKind::IntVar)
+            && (call.arguments.args.len() > 1 || has_keyword("bound"))
+        {
+            RestrictionKind::Ordinary
+        } else {
+            RestrictionKind::Unrestricted
+        };
         let has_default = has_keyword("default");
         let has_variance = ["covariant", "contravariant", "invariant", "infer_variance"]
             .into_iter()
@@ -723,7 +729,7 @@ impl<'a> BindingsBuilder<'a> {
         );
         let declaration_kind = DeclarationKind::TypeParameter {
             kind,
-            has_restriction,
+            restriction_kind,
             has_default,
             has_variance,
         };
@@ -731,7 +737,7 @@ impl<'a> BindingsBuilder<'a> {
             module: self.module_info.key(),
             id: self.push_declaration(name, qname, declaration_kind),
             kind,
-            has_restriction,
+            restriction_kind,
             has_default,
             has_variance,
         };
@@ -745,7 +751,7 @@ impl<'a> BindingsBuilder<'a> {
                 },
             );
         }
-        let restriction = decl.has_restriction.then(|| {
+        let restriction = decl.restriction_kind.is_restricted().then(|| {
             self.insert_binding(
                 KeyTParamRestriction(decl.id),
                 BindingTParamRestriction {

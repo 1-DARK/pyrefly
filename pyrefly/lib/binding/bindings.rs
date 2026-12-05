@@ -38,6 +38,7 @@ use pyrefly_types::function::FuncDefIndex;
 use pyrefly_types::type_alias::TypeAliasDef;
 use pyrefly_types::type_alias::TypeAliasIndex;
 use pyrefly_types::type_info::JoinStyle;
+use pyrefly_types::type_var::RestrictionKind;
 use pyrefly_util::display::DisplayWithCtx;
 use pyrefly_util::gas::Gas;
 use pyrefly_util::suggest::Candidate;
@@ -3280,11 +3281,15 @@ impl<'a> BindingsBuilder<'a> {
             // parameter does not evaluate either of them. A parameter with neither allocates
             // no key at all, which is the common case.
             let anchor = AnchorIndex::new(owner.anchor(), index as u32);
-            let has_restriction = bound.is_some() || constraints.is_some();
+            let restriction_kind = match &bound {
+                Some(bound) => bound.restriction_kind(),
+                None if constraints.is_some() => RestrictionKind::Ordinary,
+                None => RestrictionKind::Unrestricted,
+            };
             let has_default = default.is_some();
             let declaration_kind = DeclarationKind::TypeParameter {
                 kind,
-                has_restriction,
+                restriction_kind,
                 has_default,
                 has_variance: false,
             };
@@ -3292,11 +3297,11 @@ impl<'a> BindingsBuilder<'a> {
                 module: self.module_info.key(),
                 id: self.type_parameter_declaration(owner_name, &name, declaration_kind),
                 kind,
-                has_restriction,
+                restriction_kind,
                 has_default,
                 has_variance: false,
             };
-            let restriction = decl.has_restriction.then(|| {
+            let restriction = decl.restriction_kind.is_restricted().then(|| {
                 self.insert_binding(
                     KeyTParamRestriction(decl.id),
                     BindingTParamRestriction {

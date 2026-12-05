@@ -16,6 +16,7 @@ use pyrefly_types::shape_index::lower_index_type;
 use pyrefly_types::shaped_array::type_to_dim;
 use pyrefly_types::type_level_dsl::TypeLevelDslCall;
 use pyrefly_types::type_var::Restriction;
+use pyrefly_types::type_var::RestrictionKind;
 use pyrefly_types::types::TParams;
 use pyrefly_types::types::Type;
 use pyrefly_util::display::DisplayWithCtx;
@@ -200,7 +201,7 @@ impl<Ans: LookupAnswer> AnswersSolver<'_, '_, Ans> {
     ) {
         for tparam in tparams
             .iter()
-            .filter(|tparam| tparam.restriction(self).is_index())
+            .filter(|tparam| tparam.restriction_kind() == RestrictionKind::Index)
         {
             let sources = direct_function_parameter_sources(stmt, params, tparam);
             if sources.len() != 1 {

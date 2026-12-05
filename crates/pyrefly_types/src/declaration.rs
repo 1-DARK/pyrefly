@@ -19,6 +19,7 @@ use crate::def_path::DefPath;
 use crate::equality::TypeEq;
 use crate::quantified::QuantifiedKind;
 use crate::type_ord::TypeOrd;
+use crate::type_var::RestrictionKind;
 
 /// Which declaration of a type variable, `ParamSpec`, `TypeVarTuple` or sentinel in its module a
 /// type refers to: a `DefId`, a hash of the declaration's path (see `DefPath`). Only renaming the
@@ -83,11 +84,11 @@ impl DeclarationRow {
 /// What a declaration declares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeclarationKind {
-    /// A type parameter of the given kind, and whether the declaration writes a bound or
-    /// constraints, a default and a variance.
+    /// A type parameter of the given kind, the kind of restriction that the declaration writes,
+    /// and whether it writes a default and a variance.
     TypeParameter {
         kind: QuantifiedKind,
-        has_restriction: bool,
+        restriction_kind: RestrictionKind,
         has_default: bool,
         has_variance: bool,
     },

@@ -21,6 +21,7 @@ use pyrefly_derive::VisitMut;
 
 use super::FlagDomain;
 use super::Restriction;
+use super::RestrictionKind;
 use crate::env::TypeEnv;
 use crate::heap::TypeHeap;
 use crate::shape_index::lower_index_type;
@@ -159,17 +160,25 @@ impl Restriction {
         Self::ShapeExtension(ShapeExtensionRestriction::named_ints())
     }
 
+    /// The kind of this restriction.
+    pub fn kind(&self) -> RestrictionKind {
+        match self {
+            Self::Unrestricted => RestrictionKind::Unrestricted,
+            Self::Bound(_) | Self::Constraints(_) => RestrictionKind::Ordinary,
+            Self::ShapeExtension(extension) => match extension.0 {
+                ShapeExtensionRestrictionKind::Flag(_) => RestrictionKind::Flag,
+                ShapeExtensionRestrictionKind::Index => RestrictionKind::Index,
+                ShapeExtensionRestrictionKind::NamedInts => RestrictionKind::NamedInts,
+            },
+        }
+    }
+
     /// Return the `Flag` domain when this is a `Flag` restriction.
     pub fn flag_domain(&self) -> Option<FlagDomain> {
         match self {
             Self::ShapeExtension(extension) => extension.flag_domain(),
             Self::Constraints(_) | Self::Bound(_) | Self::Unrestricted => None,
         }
-    }
-
-    /// Whether this is a shape-extension `Flag` restriction.
-    pub fn is_flag(&self) -> bool {
-        self.flag_domain().is_some()
     }
 
     /// Whether this is a shape-extension `Index` restriction.
@@ -211,7 +220,6 @@ mod tests {
         let env = TestTypeEnv::new();
         let domain = FlagDomain::of(FlagMember::Int);
         let restriction = Restriction::flag(domain);
-        assert!(restriction.is_flag());
         assert_eq!(restriction.flag_domain(), Some(domain));
 
         let Restriction::ShapeExtension(extension) = restriction else {

@@ -4341,7 +4341,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
     }
 
     fn is_shape_extension_binding_source(&self, q: &Quantified, v: Var) -> bool {
-        q.restriction(&self.type_order).uses_direct_value_source()
+        q.uses_direct_value_source(&self.type_order)
             && self
                 .active_call_context
                 .is_shape_extension_binding_source(v)
@@ -4488,7 +4488,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                         (
                             Variable::PartialContained(_),
                             Variable::Quantified { quantified: q2, .. },
-                        ) if q2.restriction(&self.type_order).uses_direct_value_source() => {
+                        ) if q2.uses_direct_value_source(&self.type_order) => {
                             drop(variable1);
                             drop(variable2);
                             variables.unify(*v1, *v2);
@@ -4497,7 +4497,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                         (
                             Variable::Quantified { quantified: q1, .. },
                             Variable::PartialContained(_),
-                        ) if q1.restriction(&self.type_order).uses_direct_value_source() => {
+                        ) if q1.uses_direct_value_source(&self.type_order) => {
                             drop(variable1);
                             drop(variable2);
                             variables.unify(*v2, *v1);

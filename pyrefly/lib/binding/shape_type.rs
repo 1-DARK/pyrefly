@@ -19,6 +19,7 @@ use pyrefly_types::quantified::QuantifiedKind;
 use pyrefly_types::quantified::QuantifiedOrigin;
 use pyrefly_types::type_level_dsl::ParsedTypeShapeDslFunction;
 use pyrefly_types::type_var::PreInferenceVariance;
+use pyrefly_types::type_var::RestrictionKind;
 use ruff_python_ast::Decorator;
 use ruff_python_ast::Expr;
 use ruff_python_ast::ExprCall;
@@ -59,6 +60,16 @@ impl TypeParameterBound {
     /// exposes the same policy later, after the bound has become a semantic `Restriction`.
     pub fn infer_default_as_value(&self) -> bool {
         matches!(self, Self::ShapeFlag { .. } | Self::ShapeIndex)
+    }
+
+    /// The kind of restriction that this bound evaluates to.
+    pub fn restriction_kind(&self) -> RestrictionKind {
+        match self {
+            Self::Ordinary(_) => RestrictionKind::Ordinary,
+            Self::ShapeFlag { .. } => RestrictionKind::Flag,
+            Self::ShapeIndex => RestrictionKind::Index,
+            Self::ShapeNamedInts => RestrictionKind::NamedInts,
+        }
     }
 }
 

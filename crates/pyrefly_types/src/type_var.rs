@@ -74,6 +74,31 @@ impl<'e> DisplayWith<dyn TypeEnv + 'e> for TypeVar {
     }
 }
 
+/// The kind of restriction that a type parameter declaration writes, which binding finds from the
+/// declaration's syntax. Solving evaluates the restriction itself
+/// (`TypeEnv::declared_restriction`), so the kind tells which restriction a declaration has
+/// without evaluating it.
+#[derive(Debug, Clone, Copy, Dupe, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum RestrictionKind {
+    /// No bound and no constraints.
+    Unrestricted,
+    /// A bound or constraints, which never evaluate to a shape-extension restriction.
+    Ordinary,
+    /// A `shape_extensions.Flag` bound, which evaluates to a `Flag` restriction, or to no
+    /// restriction if its domain is invalid.
+    Flag,
+    /// A `shape_extensions.Index` bound, which evaluates to an `Index` restriction.
+    Index,
+    /// A `shape_extensions.NamedInts` bound, which evaluates to a `NamedInts` restriction.
+    NamedInts,
+}
+
+impl RestrictionKind {
+    pub fn is_restricted(self) -> bool {
+        self != Self::Unrestricted
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Ord, PartialOrd, Hash)]
 #[derive(Visit, VisitMut, TypeEq, TypeOrd)]
 pub enum Restriction {

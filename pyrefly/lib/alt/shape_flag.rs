@@ -101,12 +101,7 @@ impl<Ans: LookupAnswer> AnswersSolver<'_, '_, Ans> {
         let flag_tparams = tparams
             .iter()
             .flat_map(|tparams| tparams.iter())
-            .filter_map(|tparam| {
-                tparam
-                    .restriction(self)
-                    .flag_domain()
-                    .map(|domain| (tparam, domain))
-            })
+            .filter_map(|tparam| tparam.flag_domain(self).map(|domain| (tparam, domain)))
             .collect::<Vec<_>>();
         if flag_tparams.is_empty() {
             return;
@@ -331,12 +326,10 @@ impl<Ans: LookupAnswer> AnswersSolver<'_, '_, Ans> {
         tparams: &TParams,
         errors: &ErrorCollector,
     ) {
-        for (tparam, domain) in tparams.iter().filter_map(|tparam| {
-            tparam
-                .restriction(self)
-                .flag_domain()
-                .map(|domain| (tparam, domain))
-        }) {
+        for (tparam, domain) in tparams
+            .iter()
+            .filter_map(|tparam| tparam.flag_domain(self).map(|domain| (tparam, domain)))
+        {
             let sources = direct_function_parameter_sources(stmt, params, tparam);
             if sources.len() != 1 {
                 self.error(
@@ -389,6 +382,6 @@ impl<Ans: LookupAnswer> AnswersSolver<'_, '_, Ans> {
     }
 
     pub(crate) fn is_shape_flag_parameter_type(&self, ty: &Type) -> bool {
-        matches!(ty, Type::Quantified(q) if q.restriction(self).is_flag())
+        matches!(ty, Type::Quantified(q) if q.flag_domain(self).is_some())
     }
 }
