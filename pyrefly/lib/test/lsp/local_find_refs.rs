@@ -1471,3 +1471,27 @@ References:
         report.trim(),
     );
 }
+
+// Every class inherits from `object`, so a receiver typed as `object` says no more than `Any`.
+#[test]
+fn overridden_method_ignores_object_receivers() {
+    let code = r#"
+class Child:
+    def __repr__(self) -> str: ...
+    #   ^
+
+def via_object(x: object) -> None:
+    x.__repr__()
+"#;
+    let report = get_batched_lsp_operations_report(&[("main", code)], get_global_test_report);
+    assert_eq!(
+        r#"
+# main.py
+3 |     def __repr__(self) -> str: ...
+            ^
+References:
+"#
+        .trim(),
+        report.trim(),
+    );
+}

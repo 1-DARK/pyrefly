@@ -3956,15 +3956,16 @@ impl<'a> Transaction<'a> {
         handle: &Handle,
         range: TextRange,
     ) -> Vec<TextRangeWithModule> {
-        self.overridden_declarations(handle, range).0
+        self.overridden_declarations(handle, range, true).0
     }
 
     /// The declarations that the class member at `range` overrides, and the ancestors of the
-    /// member's class.
+    /// member's class. `object` and its declarations are included only if `include_object` is set.
     fn overridden_declarations(
         &self,
         handle: &Handle,
         range: TextRange,
+        include_object: bool,
     ) -> (Vec<TextRangeWithModule>, HashSet<Class>) {
         let Some(answers) = self.get_answers(handle) else {
             return Default::default();
@@ -3982,9 +3983,13 @@ impl<'a> Transaction<'a> {
                 return Some(Default::default());
             }
             let mro = solver.get_mro_for_class(class);
+            let ancestors = || {
+                mro.ancestors_no_object()
+                    .iter()
+                    .chain(include_object.then(|| solver.stdlib.object()))
+            };
             let mut seen = HashSet::new();
-            let declarations = mro
-                .ancestors(solver.stdlib)
+            let declarations = ancestors()
                 .filter_map(|ancestor| {
                     let class = ancestor.class_object();
                     let range = solver.get_class_fields(class)?.field_decl_range(name)?;
@@ -3993,11 +3998,10 @@ impl<'a> Transaction<'a> {
                         .then(|| TextRangeWithModule::new(module, range))
                 })
                 .collect();
-            let ancestors = mro
-                .ancestors(solver.stdlib)
+            let ancestor_classes = ancestors()
                 .map(|ancestor| *ancestor.class_object())
                 .collect();
-            Some((declarations, ancestors))
+            Some((declarations, ancestor_classes))
         })
         .flatten()
         .unwrap_or_default()
@@ -6214,7 +6218,11 @@ trait RdepTransaction {
         sys_info: SysInfo,
         definition: &TextRangeWithModule,
     ) -> Option<TextRangeWithModule>;
-    fn overridden_declarations(
+    /// The declarations that the class member at `range` overrides, and the ancestors of its
+    /// class, leaving out `object`. Inherited members of `object` are not indexed, so a search
+    /// through `object` finds only receivers typed as `object`, which could be anything, and it
+    /// visits every file.
+    fn overridden_declarations_to_search(
         &self,
         handle: &Handle,
         range: TextRange,
@@ -6274,12 +6282,12 @@ impl<'a> RdepTransaction for Transaction<'a> {
             .map(|(definition, _)| definition)
     }
 
-    fn overridden_declarations(
+    fn overridden_declarations_to_search(
         &self,
         handle: &Handle,
         range: TextRange,
     ) -> (Vec<TextRangeWithModule>, HashSet<Class>) {
-        self.overridden_declarations(handle, range)
+        self.overridden_declarations(handle, range, false)
     }
 
     fn local_references_from_definition(
@@ -6347,12 +6355,12 @@ impl<'a> RdepTransaction for CancellableTransaction<'a> {
             .map(|(definition, _)| definition)
     }
 
-    fn overridden_declarations(
+    fn overridden_declarations_to_search(
         &self,
         handle: &Handle,
         range: TextRange,
     ) -> (Vec<TextRangeWithModule>, HashSet<Class>) {
-        self.as_ref().overridden_declarations(handle, range)
+        self.as_ref().overridden_declarations(handle, range, false)
     }
 
     fn local_references_from_definition(
@@ -6610,7 +6618,7 @@ fn find_global_references_by_handle_impl<T: RdepTransaction>(
             definition.module.path().dupe(),
             sys_info,
         );
-        transaction.overridden_declarations(&handle, definition.range)
+        transaction.overridden_declarations_to_search(&handle, definition.range)
     } else {
         Default::default()
     };
