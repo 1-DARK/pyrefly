@@ -593,8 +593,9 @@ pub struct SemanticTokenBuilder<'a> {
     disabled_ranges: Vec<TextRange>,
     /// The ranges of the names that decorators call, like `cache` in `@functools.cache`.
     decorator_names: HashSet<TextRange>,
-    /// The ranges of the operator tokens that call an overridden dunder method.
-    overridden_operators: HashSet<TextRange>,
+    /// The ranges of the tokens that call an overridden dunder method: operators, and the
+    /// callee names of calls like `len(x)`. They get the `overridden` modifier.
+    overridden: HashSet<TextRange>,
 }
 
 impl<'a> SemanticTokenBuilder<'a> {
@@ -618,7 +619,7 @@ impl<'a> SemanticTokenBuilder<'a> {
             limit_range,
             disabled_ranges,
             decorator_names: HashSet::new(),
-            overridden_operators: HashSet::new(),
+            overridden: HashSet::new(),
         }
     }
 
@@ -631,6 +632,9 @@ impl<'a> SemanticTokenBuilder<'a> {
         if !range.is_empty() && range_overlaps(self.limit_range, range) {
             if self.decorator_names.contains(&range) {
                 token_modifiers.push(DECORATOR_MODIFIER.clone());
+            }
+            if self.overridden.contains(&range) {
+                token_modifiers.push(OVERRIDDEN_MODIFIER.clone());
             }
             self.tokens.push(SemanticTokenWithFullRange {
                 range,
@@ -678,15 +682,19 @@ impl<'a> SemanticTokenBuilder<'a> {
     }
 
     /// Add a token with the `overridden` modifier for each operator that calls an overridden
-    /// dunder method. A client that augments syntax tokens colors operators itself, but it does not know which ones are overridden. Call this
-    /// before `process_syntax_tokens`, which then skips these operators.
-    pub fn process_overridden_operators(
+    /// dunder method, and give the modifier to the tokens of `callees`, the callee names of calls
+    /// that call one, like `len` in `len(x)`. A client that augments syntax tokens colors
+    /// operators itself, but it does not know which ones are overridden. Call this before
+    /// `process_syntax_tokens`, which then skips these operators, and before `process_ast`.
+    pub fn process_overridden(
         &mut self,
         operators: impl IntoIterator<Item = (TextRange, SemanticTokenTypes)>,
+        callees: impl IntoIterator<Item = TextRange>,
     ) {
+        self.overridden.extend(callees);
         for (range, token_type) in operators {
-            self.overridden_operators.insert(range);
-            self.push_if_in_range(range, token_type, vec![OVERRIDDEN_MODIFIER.clone()]);
+            self.overridden.insert(range);
+            self.push_if_in_range(range, token_type, Vec::new());
         }
     }
 
@@ -836,7 +844,7 @@ impl<'a> SemanticTokenBuilder<'a> {
                     self.push_string_range(content_range, modifiers, &token_content_ranges);
                 }
                 _ => {
-                    if self.overridden_operators.contains(&token.range())
+                    if self.overridden.contains(&token.range())
                         || punctuation_ranges
                             .iter()
                             .any(|special| special.range.contains_range(token.range()))

@@ -6157,9 +6157,11 @@ token-type: variable
     );
 }
 
-// BUG: A call of a `builtins` function or class that calls a dunder method of its argument
-// defined outside `builtins`, like `len` calling `__len__`, should have the `overridden` modifier.
-// `isinstance` calls `__instancecheck__` of the class's metaclass.
+// A call of a `builtins` function or class that calls a dunder method of its argument defined
+// outside `builtins`, like `len` calling `__len__`, has the `overridden` modifier. `isinstance`
+// calls `__instancecheck__` of the class's metaclass, and `divmod` calls `__rdivmod__` of its
+// second argument when the first argument has no `__divmod__`. `print` calls `__str__` of every
+// argument.
 #[test]
 fn overridden_builtin_call_test() {
     let code = r#"
@@ -6175,6 +6177,10 @@ isinstance(c, A)
 len([1])
 str(1)
 isinstance(c, C)
+class D:
+    def __rdivmod__(self, other: object) -> int: ...
+divmod(D(), D())
+print(D(), c)
 "#;
     assert_full_semantic_tokens(
         &[("main", code)],
@@ -6220,19 +6226,19 @@ line: 6, column: 4, length: 1, text: C
 token-type: class
 
 line: 7, column: 0, length: 3, text: len
-token-type: function, token-modifiers: [builtin, defaultLibrary]
+token-type: function, token-modifiers: [builtin, defaultLibrary, overridden]
 
 line: 7, column: 4, length: 1, text: c
 token-type: variable
 
 line: 8, column: 0, length: 3, text: str
-token-type: class, token-modifiers: [builtin, defaultLibrary]
+token-type: class, token-modifiers: [builtin, defaultLibrary, overridden]
 
 line: 8, column: 4, length: 1, text: c
 token-type: variable
 
 line: 9, column: 0, length: 10, text: isinstance
-token-type: function, token-modifiers: [builtin, defaultLibrary]
+token-type: function, token-modifiers: [builtin, defaultLibrary, overridden]
 
 line: 9, column: 11, length: 1, text: c
 token-type: variable
@@ -6254,6 +6260,42 @@ token-type: variable
 
 line: 12, column: 14, length: 1, text: C
 token-type: class
+
+line: 13, column: 6, length: 1, text: D
+token-type: class, token-modifiers: [declaration, definition]
+
+line: 14, column: 8, length: 11, text: __rdivmod__
+token-type: method, token-modifiers: [declaration, definition, magicFunction]
+
+line: 14, column: 20, length: 4, text: self
+token-type: parameter, token-modifiers: [declaration, selfParameter]
+
+line: 14, column: 26, length: 5, text: other
+token-type: parameter, token-modifiers: [declaration]
+
+line: 14, column: 33, length: 6, text: object
+token-type: class, token-modifiers: [builtin, defaultLibrary]
+
+line: 14, column: 44, length: 3, text: int
+token-type: class, token-modifiers: [builtin, defaultLibrary]
+
+line: 15, column: 0, length: 6, text: divmod
+token-type: function, token-modifiers: [builtin, defaultLibrary, overridden]
+
+line: 15, column: 7, length: 1, text: D
+token-type: class
+
+line: 15, column: 12, length: 1, text: D
+token-type: class
+
+line: 16, column: 0, length: 5, text: print
+token-type: function, token-modifiers: [builtin, defaultLibrary, overridden]
+
+line: 16, column: 6, length: 1, text: D
+token-type: class
+
+line: 16, column: 11, length: 1, text: c
+token-type: variable
 "#,
     );
 }

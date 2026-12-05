@@ -16,6 +16,7 @@ use pyrefly_python::symbol_kind::SymbolKind;
 use pyrefly_types::types::Type;
 use ruff_python_ast::AnyNodeRef;
 use ruff_python_ast::Expr;
+use ruff_python_ast::ExprCall;
 use ruff_python_ast::ExprContext;
 use ruff_python_ast::ExprName;
 use ruff_python_ast::name::Name;
@@ -69,14 +70,32 @@ fn is_default_dunder_module(module: ModuleName) -> bool {
     is_default_library(module) || matches!(module.as_str(), "_typeshed" | "_collections_abc")
 }
 
-/// Finds the operator tokens that call an overridden dunder method, like the `/` of
-/// `Path("a") / "b"`, with their token types: `in` and the `not` of `not in` are keywords, and
-/// the others are operators. It skips the nodes outside `limit_range`.
+/// How a call of a `builtins` function or class calls a dunder method of its arguments.
+enum BuiltinDunderCall {
+    /// The dunder method of the first argument, like `__len__` for `len(x)`.
+    Unary(&'static str),
+    /// The dunder method of every positional argument, like `__str__` for `print(x, y)`. The call
+    /// is overridden if the dunder method of any argument is.
+    EveryArgument(&'static str),
+    /// The dunder method of the first argument, or else the reflected dunder method of the second
+    /// argument, like `__divmod__` or `__rdivmod__` for `divmod(x, y)`.
+    Binary(&'static str, &'static str),
+    /// The dunder method of the metaclass of the second argument, like `__instancecheck__` for
+    /// `isinstance(x, C)`.
+    Metaclass(&'static str),
+}
+
+/// Finds the tokens that call an overridden dunder method: operators, like the `/` of
+/// `Path("a") / "b"`, and the callee names of calls of `builtins`, like the `len` of `len(x)`.
+/// It skips the nodes outside `limit_range`.
 struct OverriddenOperatorFinder<'a, 't> {
     solver: &'a AnswersSolver<'a, 'a, TransactionHandle<'t>>,
     tokens: &'a Tokens,
     limit_range: Option<TextRange>,
+    /// The operator tokens, with their token types: `in` and the `not` of `not in` are keywords,
+    /// and the others are operators.
     operators: Vec<(TextRange, SemanticTokenTypes)>,
+    callees: Vec<TextRange>,
 }
 
 impl OverriddenOperatorFinder<'_, '_> {
@@ -84,12 +103,88 @@ impl OverriddenOperatorFinder<'_, '_> {
     /// method. On a union, every member must override the method.
     fn overrides(&self, receiver: &Expr, dunder: &Name) -> Option<bool> {
         let ty = self.solver.current().get_type_trace(receiver.range())?;
-        let members = self.solver.lookup_attribute_members(&ty, dunder)?;
+        self.type_overrides(&ty, dunder)
+    }
+
+    /// Whether `ty` overrides `dunder`, or `None` if `ty` has no such method.
+    fn type_overrides(&self, ty: &Type, dunder: &Name) -> Option<bool> {
+        let members = self.solver.lookup_attribute_members(ty, dunder)?;
         (!members.is_empty()).then(|| {
             members
                 .iter()
                 .all(|member| !is_default_dunder_module(member.defining_class.module_name()))
         })
+    }
+
+    /// Whether a call of a `builtins` function or class calls an overridden dunder method, or
+    /// `None` if the callee is not such a function or class. The name decides first, so only calls
+    /// of names like `len` query the callee's type. The type tells whether the name is the
+    /// `builtins` one, so a local that shadows it does not count.
+    fn overrides_builtin_call(&self, call: &ExprCall, func: &ExprName) -> Option<bool> {
+        let dunder_call = match func.id.as_str() {
+            "isinstance" => BuiltinDunderCall::Metaclass("__instancecheck__"),
+            "issubclass" => BuiltinDunderCall::Metaclass("__subclasscheck__"),
+            "divmod" => BuiltinDunderCall::Binary("__divmod__", "__rdivmod__"),
+            "pow" => BuiltinDunderCall::Binary("__pow__", "__rpow__"),
+            "abs" => BuiltinDunderCall::Unary("__abs__"),
+            "bool" => BuiltinDunderCall::Unary("__bool__"),
+            "bytes" => BuiltinDunderCall::Unary("__bytes__"),
+            "complex" => BuiltinDunderCall::Unary("__complex__"),
+            "dir" => BuiltinDunderCall::Unary("__dir__"),
+            "float" => BuiltinDunderCall::Unary("__float__"),
+            "format" => BuiltinDunderCall::Unary("__format__"),
+            "hash" => BuiltinDunderCall::Unary("__hash__"),
+            "int" => BuiltinDunderCall::Unary("__int__"),
+            "iter" => BuiltinDunderCall::Unary("__iter__"),
+            "len" => BuiltinDunderCall::Unary("__len__"),
+            "next" => BuiltinDunderCall::Unary("__next__"),
+            "print" => BuiltinDunderCall::EveryArgument("__str__"),
+            "str" => BuiltinDunderCall::Unary("__str__"),
+            "repr" => BuiltinDunderCall::Unary("__repr__"),
+            "reversed" => BuiltinDunderCall::Unary("__reversed__"),
+            "round" => BuiltinDunderCall::Unary("__round__"),
+            _ => return None,
+        };
+        let callee_module = match self.solver.current().get_type_trace(func.range)? {
+            Type::ClassDef(cls) => cls.module_name(),
+            ty => ty.toplevel_func_metadata()?.kind.module_name(),
+        };
+        if callee_module != ModuleName::builtins() {
+            return None;
+        }
+        let args = &call.arguments.args;
+        match dunder_call {
+            BuiltinDunderCall::Unary(dunder) => {
+                self.overrides(args.first()?, &Name::new_static(dunder))
+            }
+            BuiltinDunderCall::EveryArgument(dunder) => {
+                let dunder = Name::new_static(dunder);
+                Some(
+                    args.iter()
+                        .any(|arg| self.overrides(arg, &dunder) == Some(true)),
+                )
+            }
+            // Like an operator, the first dunder that its receiver has decides.
+            BuiltinDunderCall::Binary(dunder, reflected) => [
+                (args.first()?, Name::new_static(dunder)),
+                (args.get(1)?, Name::new_static(reflected)),
+            ]
+            .iter()
+            .find_map(|(receiver, dunder)| self.overrides(receiver, dunder)),
+            BuiltinDunderCall::Metaclass(dunder) => {
+                let Type::ClassDef(cls) =
+                    self.solver.current().get_type_trace(args.get(1)?.range())?
+                else {
+                    return None;
+                };
+                let metaclass = self
+                    .solver
+                    .get_metadata_for_class(&cls)
+                    .custom_metaclass()?
+                    .clone();
+                self.type_overrides(&Type::ClassType(metaclass), &Name::new_static(dunder))
+            }
+        }
     }
 }
 
@@ -97,6 +192,12 @@ impl<'a> SourceOrderVisitor<'a> for OverriddenOperatorFinder<'_, '_> {
     fn enter_node(&mut self, node: AnyNodeRef<'a>) -> TraversalSignal {
         if !range_overlaps(self.limit_range, node.range()) {
             return TraversalSignal::Skip;
+        }
+        if let AnyNodeRef::ExprCall(call) = node
+            && let Expr::Name(func) = &*call.func
+            && self.overrides_builtin_call(call, func) == Some(true)
+        {
+            self.callees.push(func.range);
         }
         for call in operator_calls(node) {
             // Python calls the first dunder that its receiver has, so that dunder decides.
@@ -162,9 +263,10 @@ impl Transaction<'_> {
                     tokens: &tokens,
                     limit_range,
                     operators: Vec::new(),
+                    callees: Vec::new(),
                 };
                 finder.visit_body(&ast.body);
-                builder.process_overridden_operators(finder.operators);
+                builder.process_overridden(finder.operators, finder.callees);
                 if include_syntax_tokens {
                     builder.process_syntax_tokens(&tokens, &ast);
                 } else {
