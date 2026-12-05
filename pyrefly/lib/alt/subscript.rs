@@ -70,7 +70,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         errors: &ErrorCollector,
         context: Option<&dyn Fn() -> ErrorContext>,
     ) -> Type {
-        let tuple = int_tuple.to_tuple();
+        let tuple = int_tuple.to_tuple(self);
         let fallback =
             || self.infer_tuple_subscript(tuple.clone(), index, index_ty, range, errors, context);
         match index {

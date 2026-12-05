@@ -12,6 +12,7 @@
 use crate::dimension::Int;
 use crate::dimension::ShapeError;
 use crate::dimension::ShapeMessage;
+use crate::env::TypeEnv;
 use crate::known_class::KnownClass;
 use crate::quantified::QuantifiedKind;
 use crate::quantified::TypeVarLike;
@@ -90,16 +91,16 @@ enum IntegerTypeLowering {
     Invalid,
 }
 
-fn lower_integer_restriction(restriction: &Restriction) -> IntegerTypeLowering {
+fn lower_integer_restriction(restriction: &Restriction, env: &dyn TypeEnv) -> IntegerTypeLowering {
     match restriction {
-        Restriction::Bound(bound) => lower_integer_type(bound),
+        Restriction::Bound(bound) => lower_integer_type(bound, env),
         Restriction::Constraints(constraints) => {
             if constraints.is_empty() {
                 return IntegerTypeLowering::Invalid;
             }
             let mut gradual = false;
             for constraint in constraints {
-                match lower_integer_type(constraint) {
+                match lower_integer_type(constraint, env) {
                     IntegerTypeLowering::Invalid => return IntegerTypeLowering::Invalid,
                     IntegerTypeLowering::Gradual => gradual = true,
                     IntegerTypeLowering::Precise(_) => {}
@@ -122,11 +123,11 @@ fn lower_integer_restriction(restriction: &Restriction) -> IntegerTypeLowering {
     }
 }
 
-fn lower_integer_type(ty: &Type) -> IntegerTypeLowering {
+fn lower_integer_type(ty: &Type, env: &dyn TypeEnv) -> IntegerTypeLowering {
     if ty.is_any() || matches!(ty, Type::Var(_)) {
         return IntegerTypeLowering::Gradual;
     }
-    if let Some(value) = Int::from_type(ty) {
+    if let Some(value) = Int::from_type(ty, env) {
         return IntegerTypeLowering::Precise(value);
     }
     if matches!(ty, Type::ClassType(cls) if cls.is(KnownClass::Int)) {
@@ -138,7 +139,7 @@ fn lower_integer_type(ty: &Type) -> IntegerTypeLowering {
         }
         let mut gradual = false;
         for member in &union.members {
-            match lower_integer_type(member) {
+            match lower_integer_type(member, env) {
                 IntegerTypeLowering::Invalid => return IntegerTypeLowering::Invalid,
                 IntegerTypeLowering::Gradual => gradual = true,
                 IntegerTypeLowering::Precise(_) => {}
@@ -151,14 +152,16 @@ fn lower_integer_type(ty: &Type) -> IntegerTypeLowering {
         };
     }
     let restriction = match ty {
-        Type::Quantified(q) => Some(q.restriction()),
+        Type::Quantified(q) => Some(q.restriction_in(env)),
         Type::TypeVar(tv) => Some(tv.restriction()),
         _ => None,
     };
-    restriction.map_or(IntegerTypeLowering::Invalid, lower_integer_restriction)
+    restriction.map_or(IntegerTypeLowering::Invalid, |x| {
+        lower_integer_restriction(x, env)
+    })
 }
 
-fn lower_slice_component(ty: &Type) -> SliceComponent {
+fn lower_slice_component(ty: &Type, env: &dyn TypeEnv) -> SliceComponent {
     if ty.is_any() || matches!(ty, Type::Var(_)) {
         return SliceComponent::Gradual;
     }
@@ -166,31 +169,31 @@ fn lower_slice_component(ty: &Type) -> SliceComponent {
         return SliceComponent::Precise(None);
     }
     if let Type::Union(union) = ty {
-        return lower_slice_members(&union.members);
+        return lower_slice_members(&union.members, env);
     }
     let restriction = match ty {
-        Type::Quantified(q) => Some(q.restriction()),
+        Type::Quantified(q) => Some(q.restriction_in(env)),
         Type::TypeVar(tv) => Some(tv.restriction()),
         _ => None,
     };
     if let Some(restriction) = restriction {
-        return lower_slice_restriction(restriction);
+        return lower_slice_restriction(restriction, env);
     }
-    match lower_integer_type(ty) {
+    match lower_integer_type(ty, env) {
         IntegerTypeLowering::Precise(value) => SliceComponent::Precise(Some(value)),
         IntegerTypeLowering::Gradual => SliceComponent::Gradual,
         IntegerTypeLowering::Invalid => SliceComponent::Invalid,
     }
 }
 
-fn lower_slice_members(members: &[Type]) -> SliceComponent {
+fn lower_slice_members(members: &[Type], env: &dyn TypeEnv) -> SliceComponent {
     if members.is_empty() {
         return SliceComponent::Invalid;
     }
     let mut precise = None;
     let mut gradual = false;
     for member in members {
-        match lower_slice_component(member) {
+        match lower_slice_component(member, env) {
             SliceComponent::Invalid => return SliceComponent::Invalid,
             SliceComponent::Gradual => gradual = true,
             SliceComponent::Precise(value) => match &precise {
@@ -207,10 +210,10 @@ fn lower_slice_members(members: &[Type]) -> SliceComponent {
     }
 }
 
-fn lower_slice_restriction(restriction: &Restriction) -> SliceComponent {
+fn lower_slice_restriction(restriction: &Restriction, env: &dyn TypeEnv) -> SliceComponent {
     match restriction {
-        Restriction::Bound(bound) => lower_slice_component(bound),
-        Restriction::Constraints(constraints) => lower_slice_members(constraints),
+        Restriction::Bound(bound) => lower_slice_component(bound, env),
+        Restriction::Constraints(constraints) => lower_slice_members(constraints, env),
         Restriction::ShapeExtension(_) => {
             let Some(domain) = restriction.flag_domain() else {
                 return SliceComponent::Invalid;
@@ -235,7 +238,7 @@ fn lower_slice_restriction(restriction: &Restriction) -> SliceComponent {
     }
 }
 
-fn lower_slice(ty: &Type) -> IndexTypeLowering {
+fn lower_slice(ty: &Type, env: &dyn TypeEnv) -> IndexTypeLowering {
     let Type::ClassType(cls) = ty else {
         return IndexTypeLowering::Invalid;
     };
@@ -246,9 +249,9 @@ fn lower_slice(ty: &Type) -> IndexTypeLowering {
         return IndexTypeLowering::Gradual;
     };
     let (start, stop, step) = match (
-        lower_slice_component(start),
-        lower_slice_component(stop),
-        lower_slice_component(step),
+        lower_slice_component(start, env),
+        lower_slice_component(stop, env),
+        lower_slice_component(step, env),
     ) {
         (SliceComponent::Invalid, _, _)
         | (_, SliceComponent::Invalid, _)
@@ -278,17 +281,17 @@ fn is_unresolved_tuple_middle(ty: &Type) -> bool {
     }
 }
 
-fn lower_integer_tuple(ty: &Type) -> IntegerTypeLowering {
+fn lower_integer_tuple(ty: &Type, env: &dyn TypeEnv) -> IntegerTypeLowering {
     match ty {
         Type::Var(_) | Type::TypeVarTuple(_) => IntegerTypeLowering::Gradual,
-        Type::Unpack(inner, _) => lower_integer_tuple(inner),
+        Type::Unpack(inner, _) => lower_integer_tuple(inner, env),
         Type::Quantified(q) if q.kind() == QuantifiedKind::TypeVarTuple => {
             IntegerTypeLowering::Gradual
         }
         Type::Tuple(Tuple::Concrete(members)) => {
             let mut gradual = false;
             for member in members {
-                match lower_integer_type(member) {
+                match lower_integer_type(member, env) {
                     IntegerTypeLowering::Invalid => return IntegerTypeLowering::Invalid,
                     IntegerTypeLowering::Gradual => gradual = true,
                     IntegerTypeLowering::Precise(_) => {}
@@ -300,7 +303,7 @@ fn lower_integer_tuple(ty: &Type) -> IntegerTypeLowering {
                 IntegerTypeLowering::Precise(Int::Literal(members.len() as i64))
             }
         }
-        Type::Tuple(Tuple::Unbounded(member)) => match lower_integer_type(member) {
+        Type::Tuple(Tuple::Unbounded(member)) => match lower_integer_type(member, env) {
             IntegerTypeLowering::Precise(_) => IntegerTypeLowering::Precise(Int::Int),
             other => other,
         },
@@ -308,13 +311,13 @@ fn lower_integer_tuple(ty: &Type) -> IntegerTypeLowering {
             let (prefix, middle, suffix) = parts.parts();
             let mut gradual = false;
             for member in prefix.iter().chain(suffix) {
-                match lower_integer_type(member) {
+                match lower_integer_type(member, env) {
                     IntegerTypeLowering::Invalid => return IntegerTypeLowering::Invalid,
                     IntegerTypeLowering::Gradual => gradual = true,
                     IntegerTypeLowering::Precise(_) => {}
                 }
             }
-            match lower_integer_tuple(middle) {
+            match lower_integer_tuple(middle, env) {
                 IntegerTypeLowering::Invalid => IntegerTypeLowering::Invalid,
                 IntegerTypeLowering::Gradual => IntegerTypeLowering::Gradual,
                 IntegerTypeLowering::Precise(_) if gradual => IntegerTypeLowering::Gradual,
@@ -335,13 +338,14 @@ fn ellipsis_count(components: &[IndexComponent]) -> usize {
 fn combine_index_alternatives<'a>(
     alternatives: impl IntoIterator<Item = &'a Type>,
     position: IndexPosition,
+    env: &dyn TypeEnv,
 ) -> IndexTypeLowering {
     let mut precise = None;
     let mut gradual = false;
     let mut saw_alternative = false;
     for alternative in alternatives {
         saw_alternative = true;
-        match lower_index_type_in_position(alternative, position) {
+        match lower_index_type_in_position(alternative, position, env) {
             IndexTypeLowering::Invalid => return IndexTypeLowering::Invalid,
             IndexTypeLowering::Gradual => gradual = true,
             IndexTypeLowering::Precise(components) => match &precise {
@@ -385,10 +389,13 @@ fn lower_flag_domain(domain: FlagDomain, position: IndexPosition) -> IndexTypeLo
 fn lower_index_restriction(
     restriction: &Restriction,
     position: IndexPosition,
+    env: &dyn TypeEnv,
 ) -> IndexTypeLowering {
     match restriction {
-        Restriction::Bound(bound) => lower_index_type_in_position(bound, position),
-        Restriction::Constraints(constraints) => combine_index_alternatives(constraints, position),
+        Restriction::Bound(bound) => lower_index_type_in_position(bound, position, env),
+        Restriction::Constraints(constraints) => {
+            combine_index_alternatives(constraints, position, env)
+        }
         Restriction::ShapeExtension(_) if restriction.is_index() => IndexTypeLowering::Gradual,
         Restriction::ShapeExtension(_) => restriction
             .flag_domain()
@@ -399,15 +406,20 @@ fn lower_index_restriction(
     }
 }
 
-fn lower_index_type_in_position(ty: &Type, position: IndexPosition) -> IndexTypeLowering {
+fn lower_index_type_in_position(
+    ty: &Type,
+    position: IndexPosition,
+    env: &dyn TypeEnv,
+) -> IndexTypeLowering {
     if ty.is_any() || matches!(ty, Type::Var(_)) {
         return IndexTypeLowering::Gradual;
     }
     let shape_extension_restriction = match ty {
         Type::Quantified(q)
-            if q.restriction().is_index() || q.restriction().flag_domain().is_some() =>
+            if q.restriction_in(env).is_index()
+                || q.restriction_in(env).flag_domain().is_some() =>
         {
-            Some(q.restriction())
+            Some(q.restriction_in(env))
         }
         Type::TypeVar(tv)
             if tv.restriction().is_index() || tv.restriction().flag_domain().is_some() =>
@@ -417,9 +429,9 @@ fn lower_index_type_in_position(ty: &Type, position: IndexPosition) -> IndexType
         _ => None,
     };
     if let Some(restriction) = shape_extension_restriction {
-        return lower_index_restriction(restriction, position);
+        return lower_index_restriction(restriction, position, env);
     }
-    match lower_integer_type(ty) {
+    match lower_integer_type(ty, env) {
         IntegerTypeLowering::Precise(_) => {
             return IndexTypeLowering::Precise(vec![IndexComponent::Operation(IndexOp::Int)]);
         }
@@ -427,8 +439,10 @@ fn lower_index_type_in_position(ty: &Type, position: IndexPosition) -> IndexType
         IntegerTypeLowering::Invalid => {}
     }
     match ty {
-        Type::Quantified(q) => return lower_index_restriction(q.restriction(), position),
-        Type::TypeVar(tv) => return lower_index_restriction(tv.restriction(), position),
+        Type::Quantified(q) => {
+            return lower_index_restriction(q.restriction_in(env), position, env);
+        }
+        Type::TypeVar(tv) => return lower_index_restriction(tv.restriction(), position, env),
         _ => {}
     }
     if matches!(ty, Type::None) {
@@ -438,14 +452,14 @@ fn lower_index_type_in_position(ty: &Type, position: IndexPosition) -> IndexType
         return IndexTypeLowering::Precise(vec![IndexComponent::Ellipsis]);
     }
     if matches!(ty, Type::ClassType(cls) if cls.is(KnownClass::Slice)) {
-        return lower_slice(ty);
+        return lower_slice(ty, env);
     }
     if let Type::Union(union) = ty {
-        return combine_index_alternatives(&union.members, position);
+        return combine_index_alternatives(&union.members, position, env);
     }
     if let Type::Tuple(tuple) = ty {
         if matches!(position, IndexPosition::Component) {
-            return match lower_integer_tuple(ty) {
+            return match lower_integer_tuple(ty, env) {
                 IntegerTypeLowering::Precise(dimension) => {
                     IndexTypeLowering::Precise(vec![IndexComponent::Operation(IndexOp::Fancy(
                         dimension,
@@ -460,7 +474,7 @@ fn lower_index_type_in_position(ty: &Type, position: IndexPosition) -> IndexType
                 let mut components = Vec::new();
                 let mut gradual = false;
                 for member in members {
-                    match lower_index_type_in_position(member, IndexPosition::Component) {
+                    match lower_index_type_in_position(member, IndexPosition::Component, env) {
                         IndexTypeLowering::Precise(mut member_components) => {
                             components.append(&mut member_components)
                         }
@@ -475,7 +489,7 @@ fn lower_index_type_in_position(ty: &Type, position: IndexPosition) -> IndexType
                 }
             }
             Tuple::Unbounded(member) => {
-                match lower_index_type_in_position(member, IndexPosition::Component) {
+                match lower_index_type_in_position(member, IndexPosition::Component, env) {
                     // An unbounded tuple whose repeated component is definitely an ellipsis can
                     // contain more than one ellipsis, which is never a legal index.
                     IndexTypeLowering::Precise(components) if ellipsis_count(&components) != 0 => {
@@ -491,7 +505,7 @@ fn lower_index_type_in_position(ty: &Type, position: IndexPosition) -> IndexType
                 let (prefix, middle, suffix) = parts.parts();
                 let mut ellipses = 0;
                 for member in prefix.iter().chain(suffix) {
-                    match lower_index_type_in_position(member, IndexPosition::Component) {
+                    match lower_index_type_in_position(member, IndexPosition::Component, env) {
                         IndexTypeLowering::Precise(components) => {
                             ellipses += ellipsis_count(&components);
                         }
@@ -503,7 +517,7 @@ fn lower_index_type_in_position(ty: &Type, position: IndexPosition) -> IndexType
                     return IndexTypeLowering::Invalid;
                 }
                 if !is_unresolved_tuple_middle(middle) {
-                    match lower_index_type_in_position(middle, IndexPosition::Root) {
+                    match lower_index_type_in_position(middle, IndexPosition::Root, env) {
                         IndexTypeLowering::Precise(components) => {
                             ellipses += ellipsis_count(&components);
                         }
@@ -523,7 +537,7 @@ fn lower_index_type_in_position(ty: &Type, position: IndexPosition) -> IndexType
         && cls.is(KnownClass::List)
         && let [member] = cls.targs().as_slice()
     {
-        return match lower_integer_type(member) {
+        return match lower_integer_type(member, env) {
             IntegerTypeLowering::Precise(_) => {
                 IndexTypeLowering::Precise(vec![IndexComponent::Operation(IndexOp::Fancy(
                     Int::Int,
@@ -541,19 +555,23 @@ fn lower_index_type_in_position(ty: &Type, position: IndexPosition) -> IndexType
 /// A tuple at the root denotes several axis operations, while a tuple nested inside that root is
 /// one integer-sequence operand. Unknown structure is accepted as gradual so typed fallback
 /// overloads do not need a parallel representation for imprecise-but-valid indices.
-pub fn lower_index_type(ty: &Type) -> IndexTypeLowering {
-    lower_index_type_in_position(ty, IndexPosition::Root)
+pub fn lower_index_type(ty: &Type, env: &dyn TypeEnv) -> IndexTypeLowering {
+    lower_index_type_in_position(ty, IndexPosition::Root, env)
 }
 
 /// Apply an ordinary retained index type to a shape.
 ///
 /// The `Index` restriction validates this same lowering before specialization. A gradual lowering
 /// produces a gradual shape, while algebra failures retain their indexing-specific diagnostic.
-pub fn index_shape_from_type(shape: &IntTuple, index: &Type) -> Result<IntTuple, ShapeError> {
+pub fn index_shape_from_type(
+    shape: &IntTuple,
+    index: &Type,
+    env: &dyn TypeEnv,
+) -> Result<IntTuple, ShapeError> {
     let bad_index = |error: ShapeError| ShapeError::BadIndex {
         message: ShapeMessage::default().error(error),
     };
-    let components = match lower_index_type(index) {
+    let components = match lower_index_type(index, env) {
         IndexTypeLowering::Precise(components) => components,
         IndexTypeLowering::Gradual => return Ok(IntTuple::shapeless()),
         IndexTypeLowering::Invalid => {
@@ -577,10 +595,10 @@ pub fn index_shape_from_type(shape: &IntTuple, index: &Type) -> Result<IntTuple,
     }
     match components.as_slice() {
         [IndexComponent::Operation(IndexOp::Int)] => {
-            return index_shape_int(shape).map_err(bad_index);
+            return index_shape_int(shape, env).map_err(bad_index);
         }
         [IndexComponent::Operation(IndexOp::Slice { start, stop, step })] => {
-            return index_shape_slice(shape, start.clone(), stop.clone(), step.clone())
+            return index_shape_slice(shape, start.clone(), stop.clone(), step.clone(), env)
                 .map_err(bad_index);
         }
         [IndexComponent::Ellipsis] => return Ok(shape.clone()),
@@ -607,7 +625,7 @@ pub fn index_shape_from_type(shape: &IntTuple, index: &Type) -> Result<IntTuple,
         ),
         None => (operations(&components), Vec::new()),
     };
-    index_shape_multi(shape, &pre, &post, ellipsis.is_some()).map_err(bad_index)
+    index_shape_multi(shape, &pre, &post, ellipsis.is_some(), env).map_err(bad_index)
 }
 
 // ============================================================================
@@ -616,13 +634,13 @@ pub fn index_shape_from_type(shape: &IntTuple, index: &Type) -> Result<IntTuple,
 
 /// Apply a single integer index — removes first dimension.
 /// E.g. `Tensor[10, 20][i]` -> `Tensor[20]`
-pub fn index_shape_int(shape: &IntTuple) -> Result<IntTuple, ShapeError> {
+pub fn index_shape_int(shape: &IntTuple, env: &dyn TypeEnv) -> Result<IntTuple, ShapeError> {
     match shape.view() {
         IntTupleView::Concrete(dims) => {
             if dims.is_empty() {
                 return Err(ShapeError::ScalarIndex);
             }
-            Ok(IntTuple::from_ints(dims[1..].to_vec()))
+            Ok(IntTuple::from_ints(dims[1..].to_vec(), env))
         }
         IntTupleView::Unpacked {
             prefix,
@@ -632,6 +650,7 @@ pub fn index_shape_int(shape: &IntTuple) -> Result<IntTuple, ShapeError> {
             prefix[1..].to_vec(),
             middle.clone(),
             suffix.to_vec(),
+            env,
         )),
         // First dim is in variadic middle; can't determine result
         IntTupleView::Gradual | IntTupleView::Unpacked { .. } => Ok(shapeless_shape()),
@@ -646,6 +665,7 @@ pub fn index_shape_slice(
     start: Option<Int>,
     stop: Option<Int>,
     step: Option<Int>,
+    env: &dyn TypeEnv,
 ) -> Result<IntTuple, ShapeError> {
     match shape.view() {
         IntTupleView::Concrete(dims) => {
@@ -658,7 +678,7 @@ pub fn index_shape_slice(
             let new_first_dim = apply_step(range_dim, step);
             let mut new_dims = vec![new_first_dim];
             new_dims.extend_from_slice(&dims[1..]);
-            Ok(IntTuple::new(new_dims))
+            Ok(IntTuple::new(new_dims, env))
         }
         IntTupleView::Unpacked {
             prefix,
@@ -675,6 +695,7 @@ pub fn index_shape_slice(
                 new_prefix,
                 middle.clone(),
                 suffix.to_vec(),
+                env,
             ))
         }
         // Empty prefix: dim0 is hidden in the variadic middle
@@ -715,6 +736,7 @@ impl AdvancedIndexPlan {
         pre_ops: &[IndexOp],
         post_ops: &[IndexOp],
         has_ellipsis: bool,
+        env: &dyn TypeEnv,
     ) -> Result<Self, ShapeError> {
         let mut broadcast_shape = None;
         let mut first_advanced = None;
@@ -740,7 +762,7 @@ impl AdvancedIndexPlan {
                 }
             }
             let operand_shape = match op {
-                IndexOp::Fancy(dim) => Some(IntTuple::from_ints(vec![dim.clone()])),
+                IndexOp::Fancy(dim) => Some(IntTuple::from_ints(vec![dim.clone()], env)),
                 IndexOp::Slice { .. } | IndexOp::NewAxis => {
                     if first_advanced.is_some() {
                         separator_since_advanced = true;
@@ -753,8 +775,8 @@ impl AdvancedIndexPlan {
             if let Some(operand_shape) = operand_shape {
                 let accumulated = broadcast_shape
                     .take()
-                    .unwrap_or_else(|| IntTuple::from_ints(Vec::new()));
-                broadcast_shape = Some(broadcast_shapes(&accumulated, &operand_shape)?);
+                    .unwrap_or_else(|| IntTuple::from_ints(Vec::new(), env));
+                broadcast_shape = Some(broadcast_shapes(&accumulated, &operand_shape, env)?);
                 if first_advanced.is_none() {
                     first_advanced = Some((group, op_index));
                 } else if separator_since_advanced {
@@ -807,6 +829,7 @@ pub fn index_shape_multi(
     pre_ops: &[IndexOp],
     post_ops: &[IndexOp],
     has_ellipsis: bool,
+    env: &dyn TypeEnv,
 ) -> Result<IntTuple, ShapeError> {
     let pre_consumed = ops_dims_consumed(pre_ops);
     let post_consumed = ops_dims_consumed(post_ops);
@@ -821,7 +844,7 @@ pub fn index_shape_multi(
         });
     }
 
-    let advanced_plan = AdvancedIndexPlan::build(pre_ops, post_ops, has_ellipsis)?;
+    let advanced_plan = AdvancedIndexPlan::build(pre_ops, post_ops, has_ellipsis, env)?;
     match shape_view {
         IntTupleView::Concrete(shape_dims) => {
             let (pre_result, _) = apply_ops_to_dims(
@@ -859,7 +882,7 @@ pub fn index_shape_multi(
                 new_dims = with_advanced;
             }
 
-            Ok(IntTuple::new(new_dims))
+            Ok(IntTuple::new(new_dims, env))
         }
         IntTupleView::Gradual => {
             if pre_consumed > 0 || post_consumed > 0 {
@@ -874,6 +897,7 @@ pub fn index_shape_multi(
                 pre_result,
                 gradual_shape_middle(),
                 post_result,
+                env,
             ))
         }
         IntTupleView::Unpacked {
@@ -917,6 +941,7 @@ pub fn index_shape_multi(
                 result_prefix,
                 middle.clone(),
                 result_suffix,
+                env,
             ))
         }
     }
@@ -1087,6 +1112,7 @@ mod tests {
 
     #[test]
     fn lowers_root_and_nested_tuples_with_distinct_meanings() {
+        let env = &TestTypeEnv::new();
         let index = Type::Tuple(Tuple::Concrete(vec![
             LitInt::new(0).to_implicit_type(),
             Type::Tuple(Tuple::Concrete(vec![
@@ -1096,7 +1122,7 @@ mod tests {
             Type::None,
         ]));
         assert_eq!(
-            lower_index_type(&index),
+            lower_index_type(&index, env),
             IndexTypeLowering::Precise(vec![
                 IndexComponent::Operation(IndexOp::Int),
                 IndexComponent::Operation(IndexOp::Fancy(Int::Literal(2))),
@@ -1107,24 +1133,27 @@ mod tests {
 
     #[test]
     fn invalid_tuple_member_wins_over_gradual_member() {
+        let env = &TestTypeEnv::new();
         let index = Type::Tuple(Tuple::Concrete(vec![Type::any_implicit(), Type::Ellipsis]));
-        assert_eq!(lower_index_type(&index), IndexTypeLowering::Invalid);
+        assert_eq!(lower_index_type(&index, env), IndexTypeLowering::Invalid);
     }
 
     #[test]
     fn unresolved_tuple_structure_is_valid_but_gradual() {
+        let env = &TestTypeEnv::new();
         let index = Type::Tuple(Tuple::Unbounded(Box::new(Type::Int(Int::Int))));
-        assert_eq!(lower_index_type(&index), IndexTypeLowering::Gradual);
+        assert_eq!(lower_index_type(&index, env), IndexTypeLowering::Gradual);
     }
 
     #[test]
     fn nested_tuple_members_must_be_integers() {
+        let env = &TestTypeEnv::new();
         let nested = Type::Tuple(Tuple::Concrete(vec![Type::Tuple(Tuple::unpacked(
             vec![Type::None],
             Type::unbounded_tuple(Type::Int(Int::Int)),
             Vec::new(),
         ))]));
-        assert_eq!(lower_index_type(&nested), IndexTypeLowering::Invalid);
+        assert_eq!(lower_index_type(&nested, env), IndexTypeLowering::Invalid);
     }
 
     #[test]
@@ -1135,19 +1164,21 @@ mod tests {
             Type::unbounded_tuple(bare_builtin(&env, "str")),
             Vec::new(),
         ));
-        assert_eq!(lower_index_type(&index), IndexTypeLowering::Invalid);
+        assert_eq!(lower_index_type(&index, &env), IndexTypeLowering::Invalid);
     }
 
     #[test]
     fn unresolved_nested_tuple_members_are_gradual() {
+        let env = &TestTypeEnv::new();
         let nested = Type::Tuple(Tuple::Concrete(vec![Type::Tuple(Tuple::Concrete(vec![
             Type::Var(Var::ZERO),
         ]))]));
-        assert_eq!(lower_index_type(&nested), IndexTypeLowering::Gradual);
+        assert_eq!(lower_index_type(&nested, env), IndexTypeLowering::Gradual);
     }
 
     #[test]
     fn integer_unions_are_valid_nested_tuple_members() {
+        let env = &TestTypeEnv::new();
         let nested = Type::Tuple(Tuple::Concrete(vec![Type::Tuple(Tuple::Concrete(vec![
             Type::union(vec![
                 LitInt::new(1).to_implicit_type(),
@@ -1155,7 +1186,7 @@ mod tests {
             ]),
         ]))]));
         assert_eq!(
-            lower_index_type(&nested),
+            lower_index_type(&nested, env),
             IndexTypeLowering::Precise(vec![IndexComponent::Operation(IndexOp::Fancy(
                 Int::Literal(1),
             ))])
@@ -1164,33 +1195,39 @@ mod tests {
 
     #[test]
     fn empty_integer_union_is_invalid() {
+        let env = &TestTypeEnv::new();
         let empty_union = Type::Union(Box::new(Union {
             members: Vec::new(),
             display_name: IdentityIgnored(None),
         }));
-        assert_eq!(lower_index_type(&empty_union), IndexTypeLowering::Invalid);
+        assert_eq!(
+            lower_index_type(&empty_union, env),
+            IndexTypeLowering::Invalid
+        );
     }
 
     #[test]
     fn flag_slice_components_accept_integer_and_none_domains() {
+        let env = &TestTypeEnv::new();
         let integer = FlagDomain::of(FlagMember::Int);
         let none = FlagDomain::of(FlagMember::NoneType);
         assert_eq!(
-            lower_slice_restriction(&Restriction::flag(integer)),
+            lower_slice_restriction(&Restriction::flag(integer), env),
             SliceComponent::Precise(Some(Int::Int))
         );
         assert_eq!(
-            lower_slice_restriction(&Restriction::flag(none)),
+            lower_slice_restriction(&Restriction::flag(none), env),
             SliceComponent::Precise(None)
         );
         assert_eq!(
-            lower_slice_restriction(&Restriction::flag(integer.join(none))),
+            lower_slice_restriction(&Restriction::flag(integer.join(none)), env),
             SliceComponent::Gradual
         );
         assert_eq!(
-            lower_slice_restriction(&Restriction::flag(
-                integer.join(FlagDomain::of(FlagMember::Bool)),
-            )),
+            lower_slice_restriction(
+                &Restriction::flag(integer.join(FlagDomain::of(FlagMember::Bool)),),
+                env
+            ),
             SliceComponent::Invalid
         );
     }
@@ -1222,7 +1259,7 @@ mod tests {
     fn bare_slice_is_valid_but_gradual() {
         let env = TestTypeEnv::new();
         assert_eq!(
-            lower_index_type(&bare_builtin(&env, "slice")),
+            lower_index_type(&bare_builtin(&env, "slice"), &env),
             IndexTypeLowering::Gradual
         );
     }
@@ -1239,9 +1276,12 @@ mod tests {
         )
     }
 
-    fn scalar_symbol(name: &str) -> Int {
-        Int::from_type(&Type::TypeVar(fake_type_var(name, QuantifiedKind::IntVar)))
-            .expect("IntVar should construct a symbolic dimension")
+    fn scalar_symbol(name: &str, env: &dyn TypeEnv) -> Int {
+        Int::from_type(
+            &Type::TypeVar(fake_type_var(name, QuantifiedKind::IntVar)),
+            env,
+        )
+        .expect("IntVar should construct a symbolic dimension")
     }
 
     fn fake_tparam(name: &str, kind: QuantifiedKind) -> Quantified {
@@ -1281,7 +1321,7 @@ mod tests {
         ] {
             let index = Type::Tuple(Tuple::Concrete(vec![Type::None, sequence, size(0)]));
             assert_eq!(
-                lower_index_type(&index),
+                lower_index_type(&index, &env),
                 IndexTypeLowering::Precise(vec![
                     IndexComponent::Operation(IndexOp::NewAxis),
                     IndexComponent::Operation(IndexOp::Fancy(Int::Int)),
@@ -1293,6 +1333,7 @@ mod tests {
 
     #[test]
     fn fancy_groups_broadcast_and_preserve_placement() {
+        let env = &TestTypeEnv::new();
         let full_slice = || IndexOp::Slice {
             start: None,
             stop: None,
@@ -1392,10 +1433,10 @@ mod tests {
                 vec![3, 10, 30, 40],
             ),
         ] {
-            let source = IntTuple::new((1..=rank).map(|i| dim(i * 10)).collect());
+            let source = IntTuple::new((1..=rank).map(|i| dim(i * 10)).collect(), env);
             assert_eq!(
-                index_shape_multi(&source, &pre_ops, &post_ops, has_ellipsis).unwrap(),
-                IntTuple::new(expected.into_iter().map(dim).collect()),
+                index_shape_multi(&source, &pre_ops, &post_ops, has_ellipsis, env).unwrap(),
+                IntTuple::new(expected.into_iter().map(dim).collect(), env),
                 "{case}",
             );
         }
@@ -1403,43 +1444,53 @@ mod tests {
 
     #[test]
     fn fancy_groups_keep_symbolic_shapes_and_error_precedence() {
+        let env = &TestTypeEnv::new();
         let middle = Type::Quantified(Box::new(fake_tparam("Ts", QuantifiedKind::TypeVarTuple)));
         let source = IntTuple::unpacked_from_parts(
             vec![dim(10), dim(20)],
             middle.clone(),
             vec![dim(30), dim(40)],
+            env,
         );
-        let symbol = scalar_symbol("N");
+        let symbol = scalar_symbol("N", env);
         assert_eq!(
             index_shape_multi(
                 &source,
                 &[IndexOp::Fancy(symbol.clone()), IndexOp::Fancy(dim(1))],
                 &[],
-                false
+                false,
+                env,
             )
             .unwrap(),
-            IntTuple::unpacked_from_parts(vec![symbol], middle, vec![dim(30), dim(40)]),
+            IntTuple::unpacked_from_parts(vec![symbol], middle, vec![dim(30), dim(40)], env),
         );
         let incompatible = [IndexOp::Fancy(dim(2)), IndexOp::Fancy(dim(3))];
         assert!(matches!(
-            index_shape_multi(&IntTuple::shapeless(), &incompatible, &[], false),
+            index_shape_multi(&IntTuple::shapeless(), &incompatible, &[], false, env),
             Err(ShapeError::ShapeComputation { .. }),
         ));
         assert!(matches!(
-            index_shape_multi(&IntTuple::new(vec![dim(10)]), &incompatible, &[], false),
+            index_shape_multi(
+                &IntTuple::new(vec![dim(10)], env),
+                &incompatible,
+                &[],
+                false,
+                env
+            ),
             Err(ShapeError::TooManyIndices { got: 2, max: 1 }),
         ));
     }
 
     #[test]
     fn fancy_index_payload_preserves_output_shape() {
-        let shape = IntTuple::new(vec![dim(10), dim(20)]);
+        let env = &TestTypeEnv::new();
+        let shape = IntTuple::new(vec![dim(10), dim(20)], env);
         for (index_dim, expected) in [
-            (Int::Literal(3), IntTuple::new(vec![dim(3), dim(20)])),
-            (Int::Int, IntTuple::new(vec![Int::Int, dim(20)])),
+            (Int::Literal(3), IntTuple::new(vec![dim(3), dim(20)], env)),
+            (Int::Int, IntTuple::new(vec![Int::Int, dim(20)], env)),
         ] {
             assert_eq!(
-                index_shape_multi(&shape, &[IndexOp::Fancy(index_dim)], &[], false).unwrap(),
+                index_shape_multi(&shape, &[IndexOp::Fancy(index_dim)], &[], false, env).unwrap(),
                 expected
             );
         }
@@ -1447,16 +1498,20 @@ mod tests {
 
     #[test]
     fn slice_steps_and_negative_forms_remain_distinct() {
-        let shape = IntTuple::new(vec![dim(10), dim(20)]);
-        assert_eq!(index_shape_slice(&shape, None, None, None).unwrap(), shape);
+        let env = &TestTypeEnv::new();
+        let shape = IntTuple::new(vec![dim(10), dim(20)], env);
         assert_eq!(
-            index_shape_slice(&shape, None, None, Some(dim(3))).unwrap(),
-            IntTuple::new(vec![dim(4), dim(20)])
+            index_shape_slice(&shape, None, None, None, env).unwrap(),
+            shape
+        );
+        assert_eq!(
+            index_shape_slice(&shape, None, None, Some(dim(3)), env).unwrap(),
+            IntTuple::new(vec![dim(4), dim(20)], env)
         );
         for step in [dim(0), dim(-1)] {
             assert_eq!(
-                index_shape_slice(&shape, None, None, Some(step)).unwrap(),
-                IntTuple::new(vec![Int::Int, dim(20)])
+                index_shape_slice(&shape, None, None, Some(step), env).unwrap(),
+                IntTuple::new(vec![Int::Int, dim(20)], env)
             );
         }
 
@@ -1469,8 +1524,8 @@ mod tests {
             Box::new(symbolic.clone()),
         );
         assert_eq!(
-            index_shape_slice(&shape, None, None, Some(symbolic.clone())).unwrap(),
-            IntTuple::new(vec![symbolic_step, dim(20)])
+            index_shape_slice(&shape, None, None, Some(symbolic.clone()), env).unwrap(),
+            IntTuple::new(vec![symbolic_step, dim(20)], env)
         );
 
         let raw_subtraction = Int::Sub(Box::new(dim(0)), Box::new(symbolic.clone()));
@@ -1487,7 +1542,8 @@ mod tests {
 
     #[test]
     fn multi_indexing_preserves_ellipsis_and_unpacked_middle() {
-        let concrete = IntTuple::new(vec![dim(10), dim(20), dim(30), dim(40)]);
+        let env = &TestTypeEnv::new();
+        let concrete = IntTuple::new(vec![dim(10), dim(20), dim(30), dim(40)], env);
         let pre_ops = [
             IndexOp::Slice {
                 start: Some(dim(1)),
@@ -1497,15 +1553,16 @@ mod tests {
             IndexOp::NewAxis,
         ];
         assert_eq!(
-            index_shape_multi(&concrete, &pre_ops, &[IndexOp::Int], true).unwrap(),
-            IntTuple::new(vec![dim(4), dim(1), dim(20), dim(30)])
+            index_shape_multi(&concrete, &pre_ops, &[IndexOp::Int], true, env).unwrap(),
+            IntTuple::new(vec![dim(4), dim(1), dim(20), dim(30)], env)
         );
 
         match index_shape_multi(
-            &IntTuple::new(vec![dim(10), dim(20)]),
+            &IntTuple::new(vec![dim(10), dim(20)], env),
             &[IndexOp::Int, IndexOp::NewAxis, IndexOp::Int, IndexOp::Int],
             &[],
             false,
+            env,
         ) {
             Err(crate::dimension::ShapeError::TooManyIndices { got, max }) => {
                 assert_eq!((got, max), (3, 2));
@@ -1518,6 +1575,7 @@ mod tests {
             vec![dim(10), dim(20)],
             middle.clone(),
             vec![dim(30), dim(40)],
+            env,
         );
         let canonicalized_stop = Int::Add(Box::new(dim(4)), Box::new(dim(6)));
         let slice = IndexOp::Slice {
@@ -1526,8 +1584,8 @@ mod tests {
             step: Some(dim(2)),
         };
         assert_eq!(
-            index_shape_multi(&unpacked, &[slice], &[IndexOp::Int], true).unwrap(),
-            IntTuple::unpacked_from_parts(vec![dim(5), dim(20)], middle, vec![dim(30)],)
+            index_shape_multi(&unpacked, &[slice], &[IndexOp::Int], true, env).unwrap(),
+            IntTuple::unpacked_from_parts(vec![dim(5), dim(20)], middle, vec![dim(30)], env,)
         );
     }
 }

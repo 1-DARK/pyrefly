@@ -23,6 +23,7 @@ use crate::dimension::Int;
 use crate::dimension::ShapeError;
 use crate::einops::split_einops_arrow;
 use crate::einops::valid_einops_axis;
+use crate::env::TypeEnv;
 use crate::shaped_array::IntTuple;
 use crate::shaped_array::IntTupleView;
 use crate::shaped_array::broadcast_dim;
@@ -268,6 +269,7 @@ pub(crate) fn parse_einops_einsum_equation(spec: &str) -> EinopsEinsumClassifica
 pub(crate) fn evaluate_einops_einsum(
     equation: &EinopsEinsumEquation,
     operands: &[IntTuple],
+    env: &dyn TypeEnv,
 ) -> Result<IntTuple, ShapeError> {
     if operands.len() != equation.inputs.len() {
         return Err(ShapeError::ShapeComputation {
@@ -281,7 +283,7 @@ pub(crate) fn evaluate_einops_einsum(
     }
 
     let mut extents = vec![Vec::new(); equation.labels.len()];
-    let mut ellipsis_shape = IntTuple::new(Vec::new());
+    let mut ellipsis_shape = IntTuple::new(Vec::new(), env);
     for (input, operand) in equation.inputs.iter().zip(operands) {
         let IntTupleView::Concrete(dimensions) = operand.view() else {
             return Err(ShapeError::Unsupported {
@@ -310,9 +312,11 @@ pub(crate) fn evaluate_einops_einsum(
                     dimension += 1;
                 }
                 None => {
-                    let found =
-                        IntTuple::new(dimensions[dimension..dimension + ellipsis_rank].to_vec());
-                    ellipsis_shape = broadcast_shapes(&ellipsis_shape, &found)?;
+                    let found = IntTuple::new(
+                        dimensions[dimension..dimension + ellipsis_rank].to_vec(),
+                        env,
+                    );
+                    ellipsis_shape = broadcast_shapes(&ellipsis_shape, &found, env)?;
                     dimension += ellipsis_rank;
                 }
             }
@@ -342,7 +346,7 @@ pub(crate) fn evaluate_einops_einsum(
             },
         }
     }
-    Ok(IntTuple::new(output))
+    Ok(IntTuple::new(output, env))
 }
 
 /// One lexical unit of an einsum equation. Whitespace is insignificant.
@@ -484,6 +488,7 @@ pub(crate) fn parse_einsum_equation(spec: &str) -> EinsumClassification {
 pub(crate) fn evaluate_einsum(
     equation: &EinsumEquation,
     operands: &[IntTuple],
+    env: &dyn TypeEnv,
 ) -> Result<IntTuple, ShapeError> {
     if operands.len() != equation.input_ranks.len() {
         return Err(ShapeError::ShapeComputation {
@@ -535,7 +540,7 @@ pub(crate) fn evaluate_einsum(
                 };
                 extent = Some(match extent {
                     None => found,
-                    Some(previous) => match broadcast_dim(&previous, &found, 0) {
+                    Some(previous) => match broadcast_dim(&previous, &found, 0, env) {
                         Ok(broadcasted) => broadcasted,
                         Err(_) => match (&previous, &found) {
                             (Int::Literal(previous), Int::Literal(found)) => {
@@ -563,12 +568,14 @@ pub(crate) fn evaluate_einsum(
             .iter()
             .map(|label| extents[*label].clone().unwrap_or(Int::Int))
             .collect(),
+        env,
     ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_type_env::TestTypeEnv;
 
     fn classify(spec: &str) -> String {
         match parse_einsum_equation(spec) {
@@ -607,22 +614,23 @@ mod tests {
 
     #[test]
     fn repeated_labels_check_literals_across_unknown_dimensions() {
+        let env = &TestTypeEnv::new();
         let EinsumClassification::Supported(equation) = parse_einsum_equation("iii->i") else {
             panic!("`iii->i` should be supported");
         };
-        let conflicting = IntTuple::new(vec![Int::Literal(2), Int::Int, Int::Literal(3)]);
+        let conflicting = IntTuple::new(vec![Int::Literal(2), Int::Int, Int::Literal(3)], env);
         assert_eq!(
-            evaluate_einsum(&equation, &[conflicting]),
+            evaluate_einsum(&equation, &[conflicting], env),
             Err(ShapeError::ShapeComputation {
                 message: "einsum: index 'i' has conflicting dimensions 2 and 3"
                     .to_owned()
                     .into(),
             })
         );
-        let concrete = IntTuple::new(vec![Int::Literal(2); 3]);
+        let concrete = IntTuple::new(vec![Int::Literal(2); 3], env);
         assert_eq!(
-            evaluate_einsum(&equation, &[concrete]),
-            Ok(IntTuple::new(vec![Int::Literal(2)]))
+            evaluate_einsum(&equation, &[concrete], env),
+            Ok(IntTuple::new(vec![Int::Literal(2)], env))
         );
     }
 
@@ -664,6 +672,7 @@ mod tests {
 
     #[test]
     fn parses_named_axis_einops_equations() {
+        let env = &TestTypeEnv::new();
         let EinopsEinsumClassification::Supported(equation) =
             parse_einops_einsum_equation("batch row inner, batch inner col -> batch row col")
         else {
@@ -673,15 +682,15 @@ mod tests {
             evaluate_einops_einsum(
                 &equation,
                 &[
-                    IntTuple::new(vec![Int::Literal(2), Int::Literal(3), Int::Literal(5)]),
-                    IntTuple::new(vec![Int::Literal(2), Int::Literal(5), Int::Literal(7)]),
+                    IntTuple::new(vec![Int::Literal(2), Int::Literal(3), Int::Literal(5)], env),
+                    IntTuple::new(vec![Int::Literal(2), Int::Literal(5), Int::Literal(7)], env),
                 ],
+                env,
             ),
-            Ok(IntTuple::new(vec![
-                Int::Literal(2),
-                Int::Literal(3),
-                Int::Literal(7),
-            ]))
+            Ok(IntTuple::new(
+                vec![Int::Literal(2), Int::Literal(3), Int::Literal(7),],
+                env
+            ))
         );
         let EinopsEinsumClassification::Supported(ellipsis) =
             parse_einops_einsum_equation("... row, ... row -> ...")
@@ -692,11 +701,12 @@ mod tests {
             evaluate_einops_einsum(
                 &ellipsis,
                 &[
-                    IntTuple::new(vec![Int::Literal(2), Int::Literal(1), Int::Literal(5)]),
-                    IntTuple::new(vec![Int::Literal(3), Int::Literal(5)]),
+                    IntTuple::new(vec![Int::Literal(2), Int::Literal(1), Int::Literal(5)], env),
+                    IntTuple::new(vec![Int::Literal(3), Int::Literal(5)], env),
                 ],
+                env,
             ),
-            Ok(IntTuple::new(vec![Int::Literal(2), Int::Literal(3)]))
+            Ok(IntTuple::new(vec![Int::Literal(2), Int::Literal(3)], env))
         );
         assert!(matches!(
             parse_einops_einsum_equation("batch row -> batch missing"),

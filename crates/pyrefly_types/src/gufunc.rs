@@ -17,6 +17,7 @@ use std::iter::repeat_n;
 use crate::dimension::Int;
 use crate::dimension::ShapeError;
 use crate::dimension::ShapeMessage;
+use crate::env::TypeEnv;
 use crate::shaped_array::IntTuple;
 use crate::shaped_array::IntTupleView;
 use crate::shaped_array::broadcast_dim;
@@ -371,6 +372,7 @@ fn split_operand(
     shape: &IntTuple,
     core_rank: usize,
     index: usize,
+    env: &dyn TypeEnv,
 ) -> Result<GufuncOperand, ShapeError> {
     match shape.view() {
         IntTupleView::Concrete(dimensions) => {
@@ -385,7 +387,7 @@ fn split_operand(
             }
             let split = dimensions.len() - core_rank;
             Ok(GufuncOperand {
-                batch: IntTuple::new(dimensions[..split].to_vec()),
+                batch: IntTuple::new(dimensions[..split].to_vec(), env),
                 core: dimensions[split..].iter().cloned().map(Some).collect(),
             })
         }
@@ -404,6 +406,7 @@ fn split_operand(
                     prefix.to_vec(),
                     middle.clone(),
                     suffix[..split].to_vec(),
+                    env,
                 ),
                 core: suffix[split..].iter().cloned().map(Some).collect(),
             })
@@ -431,11 +434,11 @@ fn known_batch_suffix(batch: &IntTuple) -> &[Int] {
 /// Broadcast three or more batches collectively so abstract precision and errors do not depend on
 /// operand order. A variadic operand makes the leading rank gradual, while all known right-aligned
 /// dimensions remain available for reconciliation.
-fn broadcast_batches(batches: &[IntTuple]) -> Result<IntTuple, ShapeError> {
+fn broadcast_batches(batches: &[IntTuple], env: &dyn TypeEnv) -> Result<IntTuple, ShapeError> {
     match batches {
         [] => unreachable!("a parsed gufunc signature has at least one input"),
         [batch] => return Ok(batch.clone()),
-        [left, right] => return broadcast_shapes(left, right),
+        [left, right] => return broadcast_shapes(left, right, env),
         _ => {}
     }
     if batches.windows(2).all(|pair| pair[0] == pair[1]) {
@@ -451,7 +454,7 @@ fn broadcast_batches(batches: &[IntTuple]) -> Result<IntTuple, ShapeError> {
         {
             for concrete in batches {
                 if matches!(concrete.view(), IntTupleView::Concrete(_)) {
-                    broadcast_shapes(batch, concrete)?;
+                    broadcast_shapes(batch, concrete, env)?;
                 }
             }
         }
@@ -485,7 +488,7 @@ fn broadcast_batches(batches: &[IntTuple]) -> Result<IntTuple, ShapeError> {
             dimensions
                 .into_iter()
                 .try_fold(Int::Literal(1), |result, dimension| {
-                    broadcast_dim(&result, &dimension, suffix_rank - offset - 1)
+                    broadcast_dim(&result, &dimension, suffix_rank - offset - 1, env)
                 })
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -495,9 +498,10 @@ fn broadcast_batches(batches: &[IntTuple]) -> Result<IntTuple, ShapeError> {
             Vec::new(),
             IntTuple::shapeless().to_shape_arg_type(),
             result,
+            env,
         )
     } else {
-        IntTuple::new(result)
+        IntTuple::new(result, env)
     })
 }
 
@@ -505,6 +509,7 @@ fn broadcast_batches(batches: &[IntTuple]) -> Result<IntTuple, ShapeError> {
 pub(crate) fn evaluate_gufunc(
     signature: &GufuncSignature,
     operands: &[IntTuple],
+    env: &dyn TypeEnv,
 ) -> Result<IntTuple, ShapeError> {
     if operands.len() != signature.inputs.len() {
         return Err(ShapeError::ShapeComputation {
@@ -523,14 +528,14 @@ pub(crate) fn evaluate_gufunc(
         && signature.inputs.iter().all(Vec::is_empty)
         && signature.output.is_empty()
     {
-        return broadcast_shapes(&operands[0], &operands[1]);
+        return broadcast_shapes(&operands[0], &operands[1], env);
     }
 
     let operands = operands
         .iter()
         .zip(&signature.inputs)
         .enumerate()
-        .map(|(index, (shape, dimensions))| split_operand(shape, dimensions.len(), index))
+        .map(|(index, (shape, dimensions))| split_operand(shape, dimensions.len(), index, env))
         .collect::<Result<Vec<_>, _>>()?;
 
     let mut extents: HashMap<&str, Int> = HashMap::new();
@@ -539,7 +544,7 @@ pub(crate) fn evaluate_gufunc(
             let Some(dimension) = dimension else {
                 continue;
             };
-            let dimension = canonicalize_int_dim(dimension.clone());
+            let dimension = canonicalize_int_dim(dimension.clone(), env);
             match extents.get_mut(name.as_str()) {
                 Some(extent) if *extent == dimension || dimension == Int::Int => {}
                 Some(extent) if *extent == Int::Int => *extent = dimension,
@@ -567,12 +572,13 @@ pub(crate) fn evaluate_gufunc(
             .iter()
             .map(|name| extents.get(name.as_str()).cloned().unwrap_or(Int::Int))
             .collect(),
+        env,
     );
     let batches = operands
         .iter()
         .map(|operand| operand.batch.clone())
         .collect::<Vec<_>>();
-    Ok(broadcast_batches(&batches)?.concat(&output_core))
+    Ok(broadcast_batches(&batches, env)?.concat(&output_core, env))
 }
 
 #[cfg(test)]
@@ -619,8 +625,8 @@ mod tests {
         signature
     }
 
-    fn shape(dimensions: &[i64]) -> IntTuple {
-        IntTuple::new(dimensions.iter().copied().map(Int::Literal).collect())
+    fn shape(dimensions: &[i64], env: &dyn TypeEnv) -> IntTuple {
+        IntTuple::new(dimensions.iter().copied().map(Int::Literal).collect(), env)
     }
 
     fn symbolic(ty: Type) -> Int {
@@ -782,49 +788,58 @@ mod tests {
 
     #[test]
     fn evaluates_scalar_core_and_batched_matrix_multiplication() {
+        let env = &TestTypeEnv::new();
         assert_eq!(
-            evaluate_gufunc(&signature("(),()->()"), &[shape(&[2, 1]), shape(&[3])])
-                .expect("the batch dimensions should broadcast"),
-            shape(&[2, 3])
+            evaluate_gufunc(
+                &signature("(),()->()"),
+                &[shape(&[2, 1], env), shape(&[3], env)],
+                env
+            )
+            .expect("the batch dimensions should broadcast"),
+            shape(&[2, 3], env)
         );
         assert_eq!(
             evaluate_gufunc(
                 &signature("(m,n),(n,p)->(m,p)"),
-                &[shape(&[5, 2, 3]), shape(&[1, 3, 4])],
+                &[shape(&[5, 2, 3], env), shape(&[1, 3, 4], env)],
+                env,
             )
             .expect("the batch and core dimensions should be compatible"),
-            shape(&[5, 2, 4])
+            shape(&[5, 2, 4], env)
         );
     }
 
     #[test]
     fn binary_scalar_core_evaluation_is_exactly_broadcast_shapes() {
+        let env = &TestTypeEnv::new();
         let signature = signature("(),()->()");
         let gradual = IntTuple::shapeless();
         let unpacked = IntTuple::unpacked(
             vec![Int::Literal(2)],
             gradual_middle(),
             vec![Int::Literal(3)],
+            env,
         );
         let cases = [
-            (gradual.clone(), shape(&[2, 3])),
-            (shape(&[4, 1]), unpacked.clone()),
+            (gradual.clone(), shape(&[2, 3], env)),
+            (shape(&[4, 1], env), unpacked.clone()),
             (unpacked.clone(), gradual),
-            (unpacked, shape(&[5, 3])),
-            (shape(&[2]), shape(&[3])),
+            (unpacked, shape(&[5, 3], env)),
+            (shape(&[2], env), shape(&[3], env)),
         ];
         for (left, right) in cases {
             assert_eq!(
-                evaluate_gufunc(&signature, &[left.clone(), right.clone()]),
-                broadcast_shapes(&left, &right)
+                evaluate_gufunc(&signature, &[left.clone(), right.clone()], env),
+                broadcast_shapes(&left, &right, env)
             );
         }
     }
 
     #[test]
     fn validates_operand_count_and_minimum_concrete_rank() {
+        let env = &TestTypeEnv::new();
         assert_eq!(
-            evaluate_gufunc(&signature("(),()->()"), &[shape(&[2])])
+            evaluate_gufunc(&signature("(),()->()"), &[shape(&[2], env)], env)
                 .expect_err("one operand is missing")
                 .display_with(&TestTypeEnv::new())
                 .to_string(),
@@ -833,7 +848,8 @@ mod tests {
         assert_eq!(
             evaluate_gufunc(
                 &signature("(m,n),(n,p)->(m,p)"),
-                &[shape(&[3]), shape(&[3, 4])],
+                &[shape(&[3], env), shape(&[3, 4], env)],
+                env,
             )
             .expect_err("the first operand has insufficient rank")
             .display_with(&TestTypeEnv::new())
@@ -844,15 +860,20 @@ mod tests {
 
     #[test]
     fn core_dimensions_are_exact_and_do_not_broadcast() {
+        let env = &TestTypeEnv::new();
         assert_eq!(
-            evaluate_gufunc(&signature("(n),(n)->()"), &[shape(&[1]), shape(&[5])])
-                .expect_err("core dimension one must not broadcast")
-                .display_with(&TestTypeEnv::new())
-                .to_string(),
+            evaluate_gufunc(
+                &signature("(n),(n)->()"),
+                &[shape(&[1], env), shape(&[5], env)],
+                env
+            )
+            .expect_err("core dimension one must not broadcast")
+            .display_with(&TestTypeEnv::new())
+            .to_string(),
             "gufunc: core dimension 'n' has conflicting extents 1 and 5"
         );
         assert_eq!(
-            evaluate_gufunc(&signature("(n,n)->(n)"), &[shape(&[3, 4])])
+            evaluate_gufunc(&signature("(n,n)->(n)"), &[shape(&[3, 4], env)], env)
                 .expect_err("repeated core dimensions must agree")
                 .display_with(&TestTypeEnv::new())
                 .to_string(),
@@ -862,6 +883,7 @@ mod tests {
 
     #[test]
     fn reconciles_symbolic_core_dimensions_independently() {
+        let env = &TestTypeEnv::new();
         let n = symbolic(Type::None);
         let p = symbolic(Type::Materialization);
 
@@ -869,36 +891,40 @@ mod tests {
             evaluate_gufunc(
                 &signature("(m,n),(n,p)->(m,p)"),
                 &[
-                    IntTuple::new(vec![Int::Literal(2), n.clone()]),
-                    IntTuple::new(vec![n.clone(), p.clone()]),
+                    IntTuple::new(vec![Int::Literal(2), n.clone()], env),
+                    IntTuple::new(vec![n.clone(), p.clone()], env),
                 ],
+                env,
             )
             .expect("equal symbolic dimensions should remain precise"),
-            IntTuple::new(vec![Int::Literal(2), p.clone()])
+            IntTuple::new(vec![Int::Literal(2), p.clone()], env)
         );
         assert_eq!(
             evaluate_gufunc(
                 &signature("(m,n),(n,p)->(m,n,p)"),
                 &[
-                    IntTuple::new(vec![Int::Literal(2), n.clone()]),
-                    IntTuple::new(vec![n, p.clone()]),
+                    IntTuple::new(vec![Int::Literal(2), n.clone()], env),
+                    IntTuple::new(vec![n, p.clone()], env),
                 ],
+                env,
             )
             .expect("matching symbolic dimensions remain exact"),
-            IntTuple::new(vec![Int::Literal(2), symbolic(Type::None), p])
+            IntTuple::new(vec![Int::Literal(2), symbolic(Type::None), p], env)
         );
     }
 
     #[test]
     fn rejects_conflicting_symbolic_core_dimensions() {
+        let env = &TestTypeEnv::new();
         let equation = signature("(m,n),(n,p)->(m,p)");
         for right_inner in [Int::Literal(3), symbolic(Type::Ellipsis)] {
             let result = evaluate_gufunc(
                 &equation,
                 &[
-                    IntTuple::new(vec![Int::Literal(2), symbolic(Type::None)]),
-                    IntTuple::new(vec![right_inner, Int::Literal(6)]),
+                    IntTuple::new(vec![Int::Literal(2), symbolic(Type::None)], env),
+                    IntTuple::new(vec![right_inner, Int::Literal(6)], env),
                 ],
+                env,
             );
             assert!(
                 result.is_err(),
@@ -909,9 +935,10 @@ mod tests {
             evaluate_gufunc(
                 &equation,
                 &[
-                    shape(&[2, 3]),
-                    IntTuple::new(vec![symbolic(Type::None), Int::Literal(6)])
+                    shape(&[2, 3], env),
+                    IntTuple::new(vec![symbolic(Type::None), Int::Literal(6)], env)
                 ],
+                env,
             )
             .is_err(),
             "a symbolic core dimension cannot silently match a literal"
@@ -920,15 +947,17 @@ mod tests {
 
     #[test]
     fn rejects_symbolic_core_dimension_plus_one() {
+        let env = &TestTypeEnv::new();
         let n = symbolic(Type::None);
         let next_n = Int::Add(Box::new(n.clone()), Box::new(Int::Literal(1)));
         assert!(
             evaluate_gufunc(
                 &signature("(m,n),(n,p)->(m,p)"),
                 &[
-                    IntTuple::new(vec![Int::Literal(2), n]),
-                    IntTuple::new(vec![next_n, Int::Literal(3)]),
+                    IntTuple::new(vec![Int::Literal(2), n], env),
+                    IntTuple::new(vec![next_n, Int::Literal(3)], env),
                 ],
+                env,
             )
             .is_err(),
             "N and N + 1 cannot be equal core dimensions"
@@ -937,21 +966,24 @@ mod tests {
 
     #[test]
     fn gradual_core_dimensions_preserve_known_extents() {
+        let env = &TestTypeEnv::new();
         assert_eq!(
             evaluate_gufunc(
                 &signature("(m,n),(n,p)->(m,p)"),
                 &[
-                    IntTuple::new(vec![Int::Literal(2), Int::Int]),
-                    shape(&[3, 6]),
+                    IntTuple::new(vec![Int::Literal(2), Int::Int], env),
+                    shape(&[3, 6], env),
                 ],
+                env,
             )
             .expect("a gradual core dimension is compatible with a literal"),
-            shape(&[2, 6])
+            shape(&[2, 6], env)
         );
     }
 
     #[test]
     fn preserves_known_core_suffix_with_gradual_or_variadic_rank() {
+        let env = &TestTypeEnv::new();
         let equation = signature("(m,n),(n,p)->(m,p)");
         assert_eq!(
             evaluate_gufunc(
@@ -961,15 +993,18 @@ mod tests {
                         vec![Int::Literal(7)],
                         gradual_middle(),
                         vec![Int::Literal(8), Int::Literal(2), Int::Literal(3)],
+                        env,
                     ),
-                    shape(&[3, 4]),
+                    shape(&[3, 4], env),
                 ],
+                env,
             )
             .expect("the known variadic suffix contains the full core"),
             IntTuple::unpacked(
                 vec![Int::Literal(7)],
                 gradual_middle(),
                 vec![Int::Literal(8), Int::Literal(2), Int::Literal(4)],
+                env,
             )
         );
         assert_eq!(
@@ -980,24 +1015,32 @@ mod tests {
                         vec![Int::Literal(2)],
                         gradual_middle(),
                         vec![Int::Literal(3)],
+                        env,
                     ),
-                    shape(&[3, 4]),
+                    shape(&[3, 4], env),
                 ],
+                env,
             )
             .expect("an ambiguous core boundary should fall back conservatively"),
             IntTuple::unpacked(
                 Vec::new(),
                 gradual_middle(),
                 vec![Int::Int, Int::Literal(4)],
+                env,
             )
         );
         assert_eq!(
-            evaluate_gufunc(&equation, &[IntTuple::shapeless(), shape(&[3, 4])])
-                .expect("a gradual operand should preserve core dimensions known elsewhere"),
+            evaluate_gufunc(
+                &equation,
+                &[IntTuple::shapeless(), shape(&[3, 4], env)],
+                env
+            )
+            .expect("a gradual operand should preserve core dimensions known elsewhere"),
             IntTuple::unpacked(
                 Vec::new(),
                 gradual_middle(),
                 vec![Int::Int, Int::Literal(4)],
+                env,
             )
         );
         assert_eq!(
@@ -1007,20 +1050,23 @@ mod tests {
                     Vec::new(),
                     gradual_middle(),
                     vec![Int::Literal(5)],
+                    env,
                 )],
+                env,
             )
             .expect("a short fixed suffix still determines the rightmost core dimension"),
-            IntTuple::unpacked(Vec::new(), gradual_middle(), vec![Int::Literal(5)])
+            IntTuple::unpacked(Vec::new(), gradual_middle(), vec![Int::Literal(5)], env)
         );
     }
 
     #[test]
     fn arbitrary_arity_batch_broadcasting_is_permutation_invariant() {
+        let env = &TestTypeEnv::new();
         let signature = signature("(),(),()->()");
         let operands = [
             IntTuple::shapeless(),
-            IntTuple::unpacked(Vec::new(), gradual_middle(), vec![Int::Literal(3)]),
-            shape(&[1, 3]),
+            IntTuple::unpacked(Vec::new(), gradual_middle(), vec![Int::Literal(3)], env),
+            shape(&[1, 3], env),
         ];
         for permutation in [
             [0, 1, 2],
@@ -1032,35 +1078,40 @@ mod tests {
         ] {
             let permuted = permutation.map(|index| operands[index].clone());
             assert_eq!(
-                evaluate_gufunc(&signature, &permuted)
+                evaluate_gufunc(&signature, &permuted, env)
                     .expect("variadic batch fallback should not depend on operand order"),
                 IntTuple::unpacked(
                     Vec::new(),
                     gradual_middle(),
                     vec![Int::Int, Int::Literal(3)],
+                    env,
                 )
             );
         }
 
         let fixed_rank = [
-            IntTuple::new(vec![Int::Int, Int::Literal(1)]),
-            shape(&[1, 5]),
-            shape(&[7, 1]),
+            IntTuple::new(vec![Int::Int, Int::Literal(1)], env),
+            shape(&[1, 5], env),
+            shape(&[7, 1], env),
         ];
         for permutation in [[0, 1, 2], [2, 0, 1], [1, 2, 0]] {
             let permuted = permutation.map(|index| fixed_rank[index].clone());
             assert_eq!(
-                evaluate_gufunc(&signature, &permuted)
+                evaluate_gufunc(&signature, &permuted, env)
                     .expect("fixed-rank batches should broadcast exactly"),
-                shape(&[7, 5])
+                shape(&[7, 5], env)
             );
         }
 
-        let conflicting = [shape(&[2, 3]), IntTuple::shapeless(), shape(&[4, 3])];
+        let conflicting = [
+            shape(&[2, 3], env),
+            IntTuple::shapeless(),
+            shape(&[4, 3], env),
+        ];
         for permutation in [[0, 1, 2], [2, 0, 1], [1, 2, 0]] {
             let permuted = permutation.map(|index| conflicting[index].clone());
             assert!(
-                evaluate_gufunc(&signature, &permuted).is_err(),
+                evaluate_gufunc(&signature, &permuted, env).is_err(),
                 "known incompatible suffixes must conflict in every operand order"
             );
         }
@@ -1070,21 +1121,24 @@ mod tests {
                 Vec::new(),
                 gradual_middle(),
                 vec![Int::Literal(1), Int::Literal(5)],
+                env,
             ),
             IntTuple::unpacked(
                 Vec::new(),
                 gradual_middle(),
                 vec![Int::Literal(3), Int::Literal(1)],
+                env,
             ),
-            shape(&[4, 3, 5]),
+            shape(&[4, 3, 5], env),
         ];
         assert_eq!(
-            evaluate_gufunc(&signature, &forced_suffix)
+            evaluate_gufunc(&signature, &forced_suffix, env)
                 .expect("known suffix dimensions should constrain gradual dimensions"),
             IntTuple::unpacked(
                 Vec::new(),
                 gradual_middle(),
                 vec![Int::Literal(4), Int::Literal(3), Int::Literal(5)],
+                env,
             )
         );
 
@@ -1092,11 +1146,13 @@ mod tests {
             vec![Int::Literal(2)],
             gradual_middle(),
             vec![Int::Literal(3)],
+            env,
         );
         assert_eq!(
             evaluate_gufunc(
                 &signature,
-                &[identical.clone(), identical.clone(), identical.clone()]
+                &[identical.clone(), identical.clone(), identical.clone()],
+                env
             )
             .expect("identical variadic batches should retain their full representation"),
             identical
@@ -1105,11 +1161,12 @@ mod tests {
 
     #[test]
     fn scalar_operand_does_not_hide_named_variadic_batch_ambiguity() {
+        let env = &TestTypeEnv::new();
         let signature = signature("(),(),()->()");
         let operands = [
-            IntTuple::unpacked(Vec::new(), named_variadic_middle("Batch"), Vec::new()),
-            shape(&[2]),
-            shape(&[]),
+            IntTuple::unpacked(Vec::new(), named_variadic_middle("Batch"), Vec::new(), env),
+            shape(&[2], env),
+            shape(&[], env),
         ];
         for permutation in [
             [0, 1, 2],
@@ -1121,7 +1178,7 @@ mod tests {
         ] {
             let permuted = permutation.map(|index| operands[index].clone());
             assert!(
-                evaluate_gufunc(&signature, &permuted).is_err(),
+                evaluate_gufunc(&signature, &permuted, env).is_err(),
                 "a scalar operand must not hide ambiguous named-variadic alignment"
             );
         }

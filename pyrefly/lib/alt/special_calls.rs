@@ -369,10 +369,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             prefix,
                             middle,
                             suffix,
-                        } if is_tuple_carrier_shape_middle(middle) => IntTuple::unpacked(
+                        } if is_tuple_carrier_shape_middle(middle, self) => IntTuple::unpacked(
                             prefix.to_vec(),
                             IntTuple::shapeless().to_shape_arg_type(),
                             suffix.to_vec(),
+                            self,
                         ),
                         IntTupleView::Concrete(_)
                         | IntTupleView::Gradual

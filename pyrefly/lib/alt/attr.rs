@@ -2862,7 +2862,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 acc.push(AttributeBase1::ClassInstance(self.stdlib.int().clone()))
             }
             Type::IntTuple(int_tuple) => acc.push(AttributeBase1::ClassInstance(
-                self.erase_tuple_type(int_tuple.to_tuple()),
+                self.erase_tuple_type(int_tuple.to_tuple(self)),
             )),
             Type::Tuple(tuple) => {
                 acc.push(AttributeBase1::ClassInstance(self.erase_tuple_type(tuple)))

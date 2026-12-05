@@ -13,6 +13,7 @@ use std::collections::HashSet;
 use crate::dimension::Int;
 use crate::dimension::ShapeError;
 use crate::dimension::ShapeMessage;
+use crate::env::TypeEnv;
 use crate::shaped_array::IntTuple;
 use crate::shaped_array::IntTupleView;
 use crate::shaped_array::canonicalize_int_dim;
@@ -356,10 +357,13 @@ pub(crate) fn parse_einops_pattern(
     })
 }
 
-fn product(dimensions: impl IntoIterator<Item = Int>) -> Int {
-    canonicalize_int_dim(dimensions.into_iter().fold(Int::Literal(1), |left, right| {
-        Int::mul(Type::Int(left), Type::Int(right))
-    }))
+fn product(dimensions: impl IntoIterator<Item = Int>, env: &dyn TypeEnv) -> Int {
+    canonicalize_int_dim(
+        dimensions.into_iter().fold(Int::Literal(1), |left, right| {
+            Int::mul(Type::Int(left), Type::Int(right), env)
+        }),
+        env,
+    )
 }
 
 fn dimensions_compatible(left: &Int, right: &Int) -> bool {
@@ -400,6 +404,7 @@ pub(crate) fn evaluate_einops_pattern(
     pattern: &EinopsPattern,
     input: &IntTuple,
     axis_lengths: &EinopsAxisLengths,
+    env: &dyn TypeEnv,
 ) -> Result<IntTuple, ShapeError> {
     let operation = pattern.operation.name();
     if let Some((name, value)) = axis_lengths
@@ -516,11 +521,14 @@ pub(crate) fn evaluate_einops_pattern(
                 _ => None,
             })
             .collect::<Vec<_>>();
-        let known = product(composition.iter().filter_map(|axis| match axis {
-            Axis::Named(name) => bindings.get(name).cloned(),
-            Axis::Anonymous(value) => Some(Int::Literal(*value)),
-            Axis::Ellipsis | Axis::GroupedEllipsis => None,
-        }));
+        let known = product(
+            composition.iter().filter_map(|axis| match axis {
+                Axis::Named(name) => bindings.get(name).cloned(),
+                Axis::Anonymous(value) => Some(Int::Literal(*value)),
+                Axis::Ellipsis | Axis::GroupedEllipsis => None,
+            }),
+            env,
+        );
         if unresolved.len() > 1 {
             if !axis_lengths.open {
                 return Err(ShapeError::Unsupported {
@@ -554,7 +562,7 @@ pub(crate) fn evaluate_einops_pattern(
             }
             bindings.insert(
                 (*name).clone(),
-                Int::floor_div(Type::Int(dimension.clone()), Type::Int(known)),
+                Int::floor_div(Type::Int(dimension.clone()), Type::Int(known), env),
             );
         } else {
             if !dimensions_compatible(dimension, &known) {
@@ -602,9 +610,9 @@ pub(crate) fn evaluate_einops_pattern(
             Axis::Anonymous(value) => vec![Int::Literal(*value)],
             Axis::Ellipsis | Axis::GroupedEllipsis => ellipsis.clone(),
         });
-        output.push(product(dimensions));
+        output.push(product(dimensions, env));
     }
-    Ok(IntTuple::new(output))
+    Ok(IntTuple::new(output, env))
 }
 
 #[cfg(test)]
@@ -614,7 +622,7 @@ mod tests {
     use super::*;
     use crate::test_type_env::TestTypeEnv;
 
-    fn evaluate(spec: &str, dimensions: &[i64]) -> Result<IntTuple, ShapeError> {
+    fn evaluate(spec: &str, dimensions: &[i64], env: &dyn TypeEnv) -> Result<IntTuple, ShapeError> {
         let EinopsPatternClassification::Supported(pattern) =
             parse_einops_pattern(spec, EinopsPatternOperation::Rearrange)
         else {
@@ -622,41 +630,48 @@ mod tests {
         };
         evaluate_einops_pattern(
             &pattern,
-            &IntTuple::new(dimensions.iter().copied().map(Int::Literal).collect()),
+            &IntTuple::new(dimensions.iter().copied().map(Int::Literal).collect(), env),
             &EinopsAxisLengths::default(),
+            env,
         )
     }
 
     #[test]
     fn evaluates_permutations_compositions_singletons_and_ellipsis() {
+        let env = &TestTypeEnv::new();
         assert_eq!(
-            evaluate("b c h w -> b h w c", &[2, 3, 5, 7]),
+            evaluate("b c h w -> b h w c", &[2, 3, 5, 7], env),
             Ok(IntTuple::new(
-                vec![2, 5, 7, 3].into_iter().map(Int::Literal).collect()
+                vec![2, 5, 7, 3].into_iter().map(Int::Literal).collect(),
+                env
             ))
         );
         assert_eq!(
-            evaluate("b v c h w -> (b v) c (h w)", &[2, 3, 4, 5, 7]),
+            evaluate("b v c h w -> (b v) c (h w)", &[2, 3, 4, 5, 7], env),
             Ok(IntTuple::new(
-                vec![6, 4, 35].into_iter().map(Int::Literal).collect()
+                vec![6, 4, 35].into_iter().map(Int::Literal).collect(),
+                env
             ))
         );
         assert_eq!(
-            evaluate("h w -> () h w", &[5, 7]),
+            evaluate("h w -> () h w", &[5, 7], env),
             Ok(IntTuple::new(
-                vec![1, 5, 7].into_iter().map(Int::Literal).collect()
+                vec![1, 5, 7].into_iter().map(Int::Literal).collect(),
+                env
             ))
         );
         assert_eq!(
-            evaluate("... c -> (...) c", &[2, 3, 5]),
+            evaluate("... c -> (...) c", &[2, 3, 5], env),
             Ok(IntTuple::new(
-                vec![6, 5].into_iter().map(Int::Literal).collect()
+                vec![6, 5].into_iter().map(Int::Literal).collect(),
+                env
             ))
         );
     }
 
     #[test]
     fn evaluates_input_compositions_with_named_lengths() {
+        let env = &TestTypeEnv::new();
         let EinopsPatternClassification::Supported(pattern) =
             parse_einops_pattern("(b v) c -> b v c", EinopsPatternOperation::Rearrange)
         else {
@@ -667,14 +682,14 @@ mod tests {
         assert_eq!(
             evaluate_einops_pattern(
                 &pattern,
-                &IntTuple::new(vec![Int::Literal(6), Int::Literal(5)]),
+                &IntTuple::new(vec![Int::Literal(6), Int::Literal(5)], env),
                 &axis_lengths,
+                env,
             ),
-            Ok(IntTuple::new(vec![
-                Int::Literal(2),
-                Int::Literal(3),
-                Int::Literal(5),
-            ]))
+            Ok(IntTuple::new(
+                vec![Int::Literal(2), Int::Literal(3), Int::Literal(5),],
+                env
+            ))
         );
 
         for (dimension, axis_lengths) in [
@@ -697,8 +712,9 @@ mod tests {
             assert!(matches!(
                 evaluate_einops_pattern(
                     &pattern,
-                    &IntTuple::new(vec![Int::Literal(dimension), Int::Literal(5)]),
+                    &IntTuple::new(vec![Int::Literal(dimension), Int::Literal(5)], env),
                     &axis_lengths,
+                    env,
                 ),
                 Err(ShapeError::ShapeComputation { .. })
             ));
@@ -707,6 +723,7 @@ mod tests {
 
     #[test]
     fn evaluates_reduce_and_repeat_patterns() {
+        let env = &TestTypeEnv::new();
         let EinopsPatternClassification::Supported(reduction) =
             parse_einops_pattern("... bucket -> ... ()", EinopsPatternOperation::Reduce)
         else {
@@ -715,14 +732,14 @@ mod tests {
         assert_eq!(
             evaluate_einops_pattern(
                 &reduction,
-                &IntTuple::new(vec![Int::Literal(2), Int::Literal(3), Int::Literal(5)]),
+                &IntTuple::new(vec![Int::Literal(2), Int::Literal(3), Int::Literal(5)], env),
                 &EinopsAxisLengths::default(),
+                env,
             ),
-            Ok(IntTuple::new(vec![
-                Int::Literal(2),
-                Int::Literal(3),
-                Int::Literal(1)
-            ]))
+            Ok(IntTuple::new(
+                vec![Int::Literal(2), Int::Literal(3), Int::Literal(1)],
+                env
+            ))
         );
 
         let EinopsPatternClassification::Supported(grouped_reduction) =
@@ -733,14 +750,17 @@ mod tests {
         assert_eq!(
             evaluate_einops_pattern(
                 &grouped_reduction,
-                &IntTuple::new(vec![Int::Literal(2), Int::Literal(3), Int::Literal(20)]),
+                &IntTuple::new(
+                    vec![Int::Literal(2), Int::Literal(3), Int::Literal(20)],
+                    env
+                ),
                 &EinopsAxisLengths::default(),
+                env,
             ),
-            Ok(IntTuple::new(vec![
-                Int::Literal(2),
-                Int::Literal(3),
-                Int::Literal(10),
-            ]))
+            Ok(IntTuple::new(
+                vec![Int::Literal(2), Int::Literal(3), Int::Literal(10),],
+                env
+            ))
         );
 
         let EinopsPatternClassification::Supported(repetition) =
@@ -751,17 +771,17 @@ mod tests {
         assert_eq!(
             evaluate_einops_pattern(
                 &repetition,
-                &IntTuple::new(vec![Int::Literal(2), Int::Literal(3)]),
+                &IntTuple::new(vec![Int::Literal(2), Int::Literal(3)], env),
                 &EinopsAxisLengths::required(HashMap::from([(
                     "copies".to_owned(),
                     Int::Literal(4),
                 )])),
+                env,
             ),
-            Ok(IntTuple::new(vec![
-                Int::Literal(2),
-                Int::Literal(3),
-                Int::Literal(4),
-            ]))
+            Ok(IntTuple::new(
+                vec![Int::Literal(2), Int::Literal(3), Int::Literal(4),],
+                env
+            ))
         );
         let EinopsPatternClassification::Supported(anonymous_repetition) =
             parse_einops_pattern("b c -> b c 2", EinopsPatternOperation::Repeat)
@@ -771,19 +791,20 @@ mod tests {
         assert_eq!(
             evaluate_einops_pattern(
                 &anonymous_repetition,
-                &IntTuple::new(vec![Int::Literal(2), Int::Literal(3)]),
+                &IntTuple::new(vec![Int::Literal(2), Int::Literal(3)], env),
                 &EinopsAxisLengths::default(),
+                env,
             ),
-            Ok(IntTuple::new(vec![
-                Int::Literal(2),
-                Int::Literal(3),
-                Int::Literal(2),
-            ]))
+            Ok(IntTuple::new(
+                vec![Int::Literal(2), Int::Literal(3), Int::Literal(2),],
+                env
+            ))
         );
     }
 
     #[test]
     fn preserves_rank_with_optional_and_open_axis_lengths() {
+        let env = &TestTypeEnv::new();
         let EinopsPatternClassification::Supported(repetition) =
             parse_einops_pattern("b c -> b c copies", EinopsPatternOperation::Repeat)
         else {
@@ -794,14 +815,14 @@ mod tests {
         assert_eq!(
             evaluate_einops_pattern(
                 &repetition,
-                &IntTuple::new(vec![Int::Literal(2), Int::Literal(3)]),
+                &IntTuple::new(vec![Int::Literal(2), Int::Literal(3)], env),
                 &optional,
+                env,
             ),
-            Ok(IntTuple::new(vec![
-                Int::Literal(2),
-                Int::Literal(3),
-                Int::Int,
-            ]))
+            Ok(IntTuple::new(
+                vec![Int::Literal(2), Int::Literal(3), Int::Int,],
+                env
+            ))
         );
 
         let EinopsPatternClassification::Supported(rearrangement) = parse_einops_pattern(
@@ -814,15 +835,22 @@ mod tests {
         assert_eq!(
             evaluate_einops_pattern(
                 &rearrangement,
-                &IntTuple::new(vec![
-                    Int::Literal(2),
-                    Int::Literal(3),
-                    Int::Literal(8),
-                    Int::Literal(10),
-                ]),
+                &IntTuple::new(
+                    vec![
+                        Int::Literal(2),
+                        Int::Literal(3),
+                        Int::Literal(8),
+                        Int::Literal(10),
+                    ],
+                    env
+                ),
                 &open,
+                env,
             ),
-            Ok(IntTuple::new(vec![Int::Literal(2), Int::Int, Int::Int]))
+            Ok(IntTuple::new(
+                vec![Int::Literal(2), Int::Int, Int::Int],
+                env
+            ))
         );
 
         let EinopsPatternClassification::Supported(permutation) =
@@ -835,10 +863,11 @@ mod tests {
         assert_eq!(
             evaluate_einops_pattern(
                 &permutation,
-                &IntTuple::new(vec![Int::Literal(2), Int::Literal(3)]),
+                &IntTuple::new(vec![Int::Literal(2), Int::Literal(3)], env),
                 &optional,
+                env,
             ),
-            Ok(IntTuple::new(vec![Int::Literal(3), Int::Literal(2)]))
+            Ok(IntTuple::new(vec![Int::Literal(3), Int::Literal(2)], env))
         );
 
         let optional = EinopsAxisLengths::new(
@@ -849,20 +878,28 @@ mod tests {
         assert_eq!(
             evaluate_einops_pattern(
                 &rearrangement,
-                &IntTuple::new(vec![
-                    Int::Literal(2),
-                    Int::Literal(3),
-                    Int::Literal(8),
-                    Int::Literal(10),
-                ]),
+                &IntTuple::new(
+                    vec![
+                        Int::Literal(2),
+                        Int::Literal(3),
+                        Int::Literal(8),
+                        Int::Literal(10),
+                    ],
+                    env
+                ),
                 &optional,
+                env,
             ),
-            Ok(IntTuple::new(vec![Int::Literal(2), Int::Int, Int::Int]))
+            Ok(IntTuple::new(
+                vec![Int::Literal(2), Int::Int, Int::Int],
+                env
+            ))
         );
     }
 
     #[test]
     fn rejects_invalid_patterns_and_dimensions() {
+        let env = &TestTypeEnv::new();
         assert!(matches!(
             parse_einops_pattern("b c -> b d", EinopsPatternOperation::Rearrange),
             EinopsPatternClassification::Invalid(EinopsPatternError::AxisMismatch)
@@ -884,11 +921,11 @@ mod tests {
             EinopsPatternClassification::Invalid(EinopsPatternError::NonUnitAnonymousAxis(2))
         ));
         assert!(matches!(
-            evaluate("b c -> c b", &[2]),
+            evaluate("b c -> c b", &[2], env),
             Err(ShapeError::ShapeComputation { .. })
         ));
         assert!(matches!(
-            evaluate("(b v) c -> b v c", &[6, 5]),
+            evaluate("(b v) c -> b v c", &[6, 5], env),
             Err(ShapeError::Unsupported { .. })
         ));
         let EinopsPatternClassification::Supported(repetition) =
@@ -901,8 +938,9 @@ mod tests {
         assert!(matches!(
             evaluate_einops_pattern(
                 &repetition,
-                &IntTuple::new(vec![Int::Literal(3)]),
+                &IntTuple::new(vec![Int::Literal(3)], env),
                 &negative,
+                env,
             ),
             Err(ShapeError::ShapeComputation { message })
                 if message.display_with(&TestTypeEnv::new()).to_string()

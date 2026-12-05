@@ -548,7 +548,10 @@ impl<'a> TypeDisplayContext<'a> {
                 middle,
                 suffix,
             } => {
-                if prefix.is_empty() && suffix.is_empty() && is_tuple_carrier_shape_middle(middle) {
+                if prefix.is_empty()
+                    && suffix.is_empty()
+                    && is_tuple_carrier_shape_middle(middle, self.env)
+                {
                     return self.fmt_helper_generic(middle, false, output);
                 }
                 output.write_str("[")?;
@@ -2258,48 +2261,57 @@ pub mod tests {
 
         // Canonical sums read like whiteboard math.
         assert_eq!(
-            canonicalize(Type::Int(Int::add(n.clone(), lit(1))))
+            canonicalize(Type::Int(Int::add(n.clone(), lit(1), &env)), &env)
                 .display_with(&env)
                 .to_string(),
             "Int[N + 1]"
         );
         assert_eq!(
-            canonicalize(Type::Int(Int::sub(n.clone(), lit(1))))
+            canonicalize(Type::Int(Int::sub(n.clone(), lit(1), &env)), &env)
                 .display_with(&env)
                 .to_string(),
             "Int[N - 1]"
         );
         assert_eq!(
-            canonicalize(Type::Int(Int::sub(lit(1), n.clone())))
+            canonicalize(Type::Int(Int::sub(lit(1), n.clone(), &env)), &env)
                 .display_with(&env)
                 .to_string(),
             "Int[1 - N]"
         );
         assert_eq!(
-            canonicalize(Type::Int(Int::add(
-                Type::Int(Int::mul(lit(-1), n.clone())),
-                lit(-8),
-            )))
+            canonicalize(
+                Type::Int(Int::add(
+                    Type::Int(Int::mul(lit(-1), n.clone(), &env)),
+                    lit(-8),
+                    &env,
+                )),
+                &env
+            )
             .display_with(&env)
             .to_string(),
             "Int[-N - 8]"
         );
         // A multi-factor negative coefficient flips fully.
         assert_eq!(
-            canonicalize(Type::Int(Int::mul(
-                lit(-2),
-                Type::Int(Int::add(
-                    k.clone(),
-                    Type::Int(Int::mul(n.clone(), m.clone())),
+            canonicalize(
+                Type::Int(Int::mul(
+                    lit(-2),
+                    Type::Int(Int::add(
+                        k.clone(),
+                        Type::Int(Int::mul(n.clone(), m.clone(), &env)),
+                        &env,
+                    )),
+                    &env,
                 )),
-            )))
+                &env
+            )
             .display_with(&env)
             .to_string(),
             "Int[-2 * K - 2 * N * M]"
         );
         // Negation renders bare.
         assert_eq!(
-            canonicalize(Type::Int(Int::mul(lit(-1), n.clone())))
+            canonicalize(Type::Int(Int::mul(lit(-1), n.clone(), &env)), &env)
                 .display_with(&env)
                 .to_string(),
             "Int[-N]"
@@ -2307,16 +2319,20 @@ pub mod tests {
         // i64::MIN negates safely: literals render the magnitude, while an
         // unrepresentable coefficient keeps the explicit `+` form.
         assert_eq!(
-            canonicalize(Type::Int(Int::add(n.clone(), lit(i64::MIN))))
+            canonicalize(Type::Int(Int::add(n.clone(), lit(i64::MIN), &env)), &env)
                 .display_with(&env)
                 .to_string(),
             "Int[N - 9223372036854775808]"
         );
         assert_eq!(
-            canonicalize(Type::Int(Int::add(
-                m.clone(),
-                Type::Int(Int::mul(lit(i64::MIN), n.clone())),
-            )))
+            canonicalize(
+                Type::Int(Int::add(
+                    m.clone(),
+                    Type::Int(Int::mul(lit(i64::MIN), n.clone(), &env)),
+                    &env,
+                )),
+                &env
+            )
             .display_with(&env)
             .to_string(),
             "Int[M + -9223372036854775808 * N]"
@@ -2324,91 +2340,126 @@ pub mod tests {
         // Bases that render with a leading minus keep their parens, so the
         // text still parses as written.
         assert_eq!(
-            Type::Int(Int::pow(Type::Int(Int::mul(lit(-1), n.clone())), lit(2),))
-                .display_with(&env)
-                .to_string(),
+            Type::Int(Int::pow(
+                Type::Int(Int::mul(lit(-1), n.clone(), &env)),
+                lit(2),
+                &env,
+            ))
+            .display_with(&env)
+            .to_string(),
             "Int[(-N) ** 2]"
         );
         assert_eq!(
-            Type::Int(Int::pow(lit(-2), i.clone()))
+            Type::Int(Int::pow(lit(-2), i.clone(), &env))
                 .display_with(&env)
                 .to_string(),
             "Int[(-2) ** I]"
         );
         // The -1 shortcut skips negative literals to avoid `--`.
         assert_eq!(
-            Type::Int(Int::mul(lit(-1), lit(-2)))
+            Type::Int(Int::mul(lit(-1), lit(-2), &env))
                 .display_with(&env)
                 .to_string(),
             "Int[-1 * -2]"
         );
         // Three-tier sums (literals combine, so these are the maxima).
         assert_eq!(
-            canonicalize(Type::Int(Int::sub(
-                Type::Int(Int::add(m.clone(), lit(5))),
-                n.clone(),
-            )))
+            canonicalize(
+                Type::Int(Int::sub(
+                    Type::Int(Int::add(m.clone(), lit(5), &env)),
+                    n.clone(),
+                    &env,
+                )),
+                &env
+            )
             .display_with(&env)
             .to_string(),
             "Int[M + 5 - N]"
         );
         assert_eq!(
-            canonicalize(Type::Int(Int::sub(
-                Type::Int(Int::sub(m.clone(), n.clone())),
-                lit(8),
-            )))
+            canonicalize(
+                Type::Int(Int::sub(
+                    Type::Int(Int::sub(m.clone(), n.clone(), &env)),
+                    lit(8),
+                    &env,
+                )),
+                &env
+            )
             .display_with(&env)
             .to_string(),
             "Int[M - N - 8]"
         );
         assert_eq!(
-            canonicalize(Type::Int(Int::sub(
-                Type::Int(Int::add(
-                    Type::Int(Int::mul(lit(-1), n.clone())),
-                    Type::Int(Int::mul(lit(-1), m.clone())),
+            canonicalize(
+                Type::Int(Int::sub(
+                    Type::Int(Int::add(
+                        Type::Int(Int::mul(lit(-1), n.clone(), &env)),
+                        Type::Int(Int::mul(lit(-1), m.clone(), &env)),
+                        &env,
+                    )),
+                    lit(8),
+                    &env,
                 )),
-                lit(8),
-            )))
+                &env
+            )
             .display_with(&env)
             .to_string(),
             "Int[-N - M - 8]"
         );
         // A trailing -1 flips in sums too.
         assert_eq!(
-            Type::Int(Int::add(m.clone(), Type::Int(Int::mul(n.clone(), lit(-1))),))
-                .display_with(&env)
-                .to_string(),
+            Type::Int(Int::add(
+                m.clone(),
+                Type::Int(Int::mul(n.clone(), lit(-1), &env)),
+                &env,
+            ))
+            .display_with(&env)
+            .to_string(),
             "Int[M - N]"
         );
         // A trailing -1 takes the same shortcut, without losing `Pow` parens
         // or emitting `--`.
         assert_eq!(
-            Type::Int(Int::pow(Type::Int(Int::mul(n.clone(), lit(-1))), lit(2),))
-                .display_with(&env)
-                .to_string(),
+            Type::Int(Int::pow(
+                Type::Int(Int::mul(n.clone(), lit(-1), &env)),
+                lit(2),
+                &env,
+            ))
+            .display_with(&env)
+            .to_string(),
             "Int[(-N) ** 2]"
         );
         assert_eq!(
-            Type::Int(Int::mul(lit(-1), Type::Int(Int::mul(n.clone(), lit(-1))),))
-                .display_with(&env)
-                .to_string(),
+            Type::Int(Int::mul(
+                lit(-1),
+                Type::Int(Int::mul(n.clone(), lit(-1), &env)),
+                &env,
+            ))
+            .display_with(&env)
+            .to_string(),
             "Int[-1 * -N]"
         );
         // Elided `* 1` and `// 1` operands participate in the leading-minus
         // check too.
         assert_eq!(
-            Type::Int(Int::pow(Type::Int(Int::mul(lit(1), lit(-2))), i.clone(),))
-                .display_with(&env)
-                .to_string(),
+            Type::Int(Int::pow(
+                Type::Int(Int::mul(lit(1), lit(-2), &env)),
+                i.clone(),
+                &env,
+            ))
+            .display_with(&env)
+            .to_string(),
             "Int[(-2) ** I]"
         );
         assert_eq!(
             Type::Int(Int::pow(
                 Type::Int(Int::floor_div(
-                    Type::Int(Int::mul(lit(-1), n.clone())),
+                    Type::Int(Int::mul(lit(-1), n.clone(), &env)),
                     lit(1),
+                    &env,
                 )),
                 lit(2),
+                &env,
             ))
             .display_with(&env)
             .to_string(),
@@ -2416,10 +2467,14 @@ pub mod tests {
         );
         // A sign-unknowable division sorts ahead of a negative literal.
         assert_eq!(
-            canonicalize(Type::Int(Int::sub(
-                Type::Int(Int::floor_div(n.clone(), m.clone())),
-                lit(4),
-            )))
+            canonicalize(
+                Type::Int(Int::sub(
+                    Type::Int(Int::floor_div(n.clone(), m.clone(), &env)),
+                    lit(4),
+                    &env,
+                )),
+                &env
+            )
             .display_with(&env)
             .to_string(),
             "Int[N // M - 4]"
@@ -2427,16 +2482,22 @@ pub mod tests {
         // Cross-diff trace: distribution, literal extraction, nested-division
         // flattening, and subtraction rendering composed.
         assert_eq!(
-            canonicalize(Type::Int(Int::floor_div(
-                Type::Int(Int::mul(
-                    Type::Int(Int::sub(
-                        lit(4),
-                        Type::Int(Int::floor_div(n.clone(), m.clone())),
+            canonicalize(
+                Type::Int(Int::floor_div(
+                    Type::Int(Int::mul(
+                        Type::Int(Int::sub(
+                            lit(4),
+                            Type::Int(Int::floor_div(n.clone(), m.clone(), &env)),
+                            &env,
+                        )),
+                        lit(-1),
+                        &env,
                     )),
-                    lit(-1),
+                    lit(2),
+                    &env,
                 )),
-                lit(2),
-            )))
+                &env
+            )
             .display_with(&env)
             .to_string(),
             "Int[N // (2 * M) - 2]"
@@ -2447,7 +2508,8 @@ pub mod tests {
         assert_eq!(
             Type::Int(Int::sub(
                 n.clone(),
-                Type::Int(Int::sub(m.clone(), k.clone())),
+                Type::Int(Int::sub(m.clone(), k.clone(), &env)),
+                &env,
             ))
             .display_with(&env)
             .to_string(),
@@ -2456,7 +2518,8 @@ pub mod tests {
         assert_eq!(
             Type::Int(Int::add(
                 n.clone(),
-                Type::Int(Int::add(m.clone(), k.clone())),
+                Type::Int(Int::add(m.clone(), k.clone(), &env)),
+                &env,
             ))
             .display_with(&env)
             .to_string(),
@@ -2464,8 +2527,9 @@ pub mod tests {
         );
         assert_eq!(
             Type::Int(Int::floor_div(
-                Type::Int(Int::mul(lit(2), n.clone())),
+                Type::Int(Int::mul(lit(2), n.clone(), &env)),
                 m.clone(),
+                &env,
             ))
             .display_with(&env)
             .to_string(),
@@ -2473,8 +2537,9 @@ pub mod tests {
         );
         assert_eq!(
             Type::Int(Int::mul(
-                Type::Int(Int::add(n.clone(), m.clone())),
+                Type::Int(Int::add(n.clone(), m.clone(), &env)),
                 k.clone(),
+                &env,
             ))
             .display_with(&env)
             .to_string(),
@@ -2482,8 +2547,9 @@ pub mod tests {
         );
         assert_eq!(
             Type::Int(Int::pow(
-                Type::Int(Int::pow(n.clone(), m.clone())),
+                Type::Int(Int::pow(n.clone(), m.clone(), &env)),
                 k.clone(),
+                &env,
             ))
             .display_with(&env)
             .to_string(),
@@ -2492,7 +2558,8 @@ pub mod tests {
         assert_eq!(
             Type::Int(Int::pow(
                 n.clone(),
-                Type::Int(Int::pow(m.clone(), k.clone())),
+                Type::Int(Int::pow(m.clone(), k.clone(), &env)),
+                &env,
             ))
             .display_with(&env)
             .to_string(),
@@ -2501,34 +2568,48 @@ pub mod tests {
         assert_eq!(
             Type::Int(Int::pow(
                 n.clone(),
-                Type::Int(Int::add(m.clone(), k.clone())),
+                Type::Int(Int::add(m.clone(), k.clone(), &env)),
+                &env,
             ))
             .display_with(&env)
             .to_string(),
             "Int[N ** (M + K)]"
         );
         assert_eq!(
-            Type::Int(Int::pow(lit(2), Type::Int(Int::mul(lit(-1), n.clone())),))
-                .display_with(&env)
-                .to_string(),
+            Type::Int(Int::pow(
+                lit(2),
+                Type::Int(Int::mul(lit(-1), n.clone(), &env)),
+                &env,
+            ))
+            .display_with(&env)
+            .to_string(),
             "Int[2 ** -N]"
         );
         assert_eq!(
-            Type::Int(Int::mul(lit(-1), Type::Int(Int::add(n.clone(), m.clone())),))
-                .display_with(&env)
-                .to_string(),
+            Type::Int(Int::mul(
+                lit(-1),
+                Type::Int(Int::add(n.clone(), m.clone(), &env)),
+                &env,
+            ))
+            .display_with(&env)
+            .to_string(),
             "Int[-(N + M)]"
         );
         assert_eq!(
-            Type::Int(Int::mul(lit(-1), Type::Int(Int::pow(n.clone(), lit(2))),))
-                .display_with(&env)
-                .to_string(),
+            Type::Int(Int::mul(
+                lit(-1),
+                Type::Int(Int::pow(n.clone(), lit(2), &env)),
+                &env,
+            ))
+            .display_with(&env)
+            .to_string(),
             "Int[-N ** 2]"
         );
         assert_eq!(
             Type::Int(Int::floor_div(
                 n.clone(),
-                Type::Int(Int::floor_div(m.clone(), k.clone())),
+                Type::Int(Int::floor_div(m.clone(), k.clone(), &env)),
+                &env,
             ))
             .display_with(&env)
             .to_string(),
@@ -2537,7 +2618,8 @@ pub mod tests {
         assert_eq!(
             Type::Int(Int::mul(
                 n.clone(),
-                Type::Int(Int::mul(m.clone(), k.clone())),
+                Type::Int(Int::mul(m.clone(), k.clone(), &env)),
+                &env,
             ))
             .display_with(&env)
             .to_string(),
@@ -2548,10 +2630,10 @@ pub mod tests {
     #[test]
     fn test_display_int_tuple_type() {
         let env = TestTypeEnv::new();
-        let concrete = Type::IntTuple(Box::new(IntTuple::new(vec![
-            Int::Literal(2),
-            Int::Literal(3),
-        ])));
+        let concrete = Type::IntTuple(Box::new(IntTuple::new(
+            vec![Int::Literal(2), Int::Literal(3)],
+            &env,
+        )));
         assert_eq!(concrete.display_with(&env).to_string(), "IntTuple[2, 3]");
 
         let gradual = Type::IntTuple(Box::new(IntTuple::shapeless()));

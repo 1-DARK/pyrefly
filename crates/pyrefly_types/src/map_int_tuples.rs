@@ -136,14 +136,14 @@ impl MapIntTuples {
     }
 
     /// Returns `IntTuples` when every mapped element is structurally an `IntTuple`.
-    pub(crate) fn result_domain(&self) -> Option<TypeShapeDslDomain> {
+    pub(crate) fn result_domain(&self, env: &dyn TypeEnv) -> Option<TypeShapeDslDomain> {
         let result = self.mapper.apply(IntTuple::shapeless().to_shape_arg_type());
         match result {
-            result if IntTuple::from_shape_arg_or_tuple_carrier(&result).is_some() => {
+            result if IntTuple::from_shape_arg_or_tuple_carrier(&result, env).is_some() => {
                 Some(TypeShapeDslDomain::IntTuples)
             }
             Type::TypeLevelDslCall(call)
-                if call.result_domain() == Some(TypeShapeDslDomain::IntTuple) =>
+                if call.result_domain(env) == Some(TypeShapeDslDomain::IntTuple) =>
             {
                 Some(TypeShapeDslDomain::IntTuples)
             }
@@ -161,7 +161,7 @@ impl MapIntTuples {
 
     fn evaluate_source(&self, source: &Type, ctx: &TypeOrdCtx) -> Result<Type, ShapeError> {
         match source {
-            Type::Tuple(tuple) => self.mapper.apply_to_tuple(tuple.clone()),
+            Type::Tuple(tuple) => self.mapper.apply_to_tuple(tuple.clone(), ctx.env()),
             Type::Union(union) => {
                 let mut mapped = union
                     .members
@@ -358,9 +358,9 @@ impl TypeLambda {
     }
 
     /// Applies this function to every `IntTuple` in an eagerly reducible tuple.
-    pub fn apply_to_tuple(&self, tuple: Tuple) -> Result<Type, ShapeError> {
+    pub fn apply_to_tuple(&self, tuple: Tuple, env: &dyn TypeEnv) -> Result<Type, ShapeError> {
         let map = |ty: &Type| {
-            IntTuple::from_shape_arg_or_tuple_carrier(ty)
+            IntTuple::from_shape_arg_or_tuple_carrier(ty, env)
                 .map(|shape| self.apply(shape.to_shape_arg_type()))
                 .ok_or_else(|| ShapeError::ShapeComputation {
                     message:
@@ -575,8 +575,9 @@ mod tests {
         )
     }
 
-    fn int_tuple(dimensions: &[i64]) -> Type {
-        IntTuple::new(dimensions.iter().copied().map(Int::Literal).collect()).to_shape_arg_type()
+    fn int_tuple(dimensions: &[i64], env: &dyn TypeEnv) -> Type {
+        IntTuple::new(dimensions.iter().copied().map(Int::Literal).collect(), env)
+            .to_shape_arg_type()
     }
 
     fn hash(call: &TypeLevelDslCall) -> u64 {
@@ -587,26 +588,28 @@ mod tests {
 
     #[test]
     fn maps_fixed_tuple() {
-        let source = Tuple::Concrete(vec![int_tuple(&[1]), int_tuple(&[2, 3])]);
+        let env = &TestTypeEnv::new();
+        let source = Tuple::Concrete(vec![int_tuple(&[1], env), int_tuple(&[2, 3], env)]);
 
         assert_eq!(
-            tuple_lambda().apply_to_tuple(source).unwrap(),
+            tuple_lambda().apply_to_tuple(source, env).unwrap(),
             Type::concrete_tuple(vec![
-                Type::concrete_tuple(vec![int_tuple(&[1])]),
-                Type::concrete_tuple(vec![int_tuple(&[2, 3])]),
+                Type::concrete_tuple(vec![int_tuple(&[1], env)]),
+                Type::concrete_tuple(vec![int_tuple(&[2, 3], env)]),
             ])
         );
     }
 
     #[test]
     fn maps_structural_tuple_members() {
+        let env = &TestTypeEnv::new();
         let source = Tuple::Concrete(vec![Type::concrete_tuple(vec![
             LitInt::new(1).to_explicit_type(),
         ])]);
 
         assert_eq!(
-            identity_lambda().apply_to_tuple(source).unwrap(),
-            Type::concrete_tuple(vec![int_tuple(&[1])])
+            identity_lambda().apply_to_tuple(source, env).unwrap(),
+            Type::concrete_tuple(vec![int_tuple(&[1], env)])
         );
     }
 
@@ -640,17 +643,19 @@ mod tests {
 
     #[test]
     fn maps_unbounded_tuple() {
-        let source = Tuple::Unbounded(Box::new(int_tuple(&[1, 2])));
+        let env = &TestTypeEnv::new();
+        let source = Tuple::Unbounded(Box::new(int_tuple(&[1, 2], env)));
 
         assert_eq!(
-            identity_lambda().apply_to_tuple(source).unwrap(),
-            Type::unbounded_tuple(int_tuple(&[1, 2]))
+            identity_lambda().apply_to_tuple(source, env).unwrap(),
+            Type::unbounded_tuple(int_tuple(&[1, 2], env))
         );
     }
 
     #[test]
     fn maps_union_with_gradual_source() {
-        let exact_source = Type::concrete_tuple(vec![int_tuple(&[1])]);
+        let env = &TestTypeEnv::new();
+        let exact_source = Type::concrete_tuple(vec![int_tuple(&[1], env)]);
         let gradual_source = Type::any_implicit();
         let call = TypeLevelDslCall::map_int_tuples(
             identity_lambda(),
@@ -660,7 +665,7 @@ mod tests {
         assert_eq!(
             call.evaluate(&TestTypeEnv::new()).unwrap(),
             Type::union(vec![
-                Type::concrete_tuple(vec![int_tuple(&[1])]),
+                Type::concrete_tuple(vec![int_tuple(&[1], env)]),
                 Type::unbounded_tuple(IntTuple::shapeless().to_shape_arg_type()),
             ])
         );
@@ -675,26 +680,28 @@ mod tests {
 
     #[test]
     fn preserves_order_around_unbounded_tuple() {
+        let env = &TestTypeEnv::new();
         let source = Tuple::unpacked(
-            vec![int_tuple(&[1])],
-            Type::unbounded_tuple(int_tuple(&[2])),
-            vec![int_tuple(&[3]), int_tuple(&[4])],
+            vec![int_tuple(&[1], env)],
+            Type::unbounded_tuple(int_tuple(&[2], env)),
+            vec![int_tuple(&[3], env), int_tuple(&[4], env)],
         );
 
         assert_eq!(
-            identity_lambda().apply_to_tuple(source).unwrap(),
+            identity_lambda().apply_to_tuple(source, env).unwrap(),
             Type::unpacked_tuple(
-                vec![int_tuple(&[1])],
-                Type::unbounded_tuple(int_tuple(&[2])),
-                vec![int_tuple(&[3]), int_tuple(&[4])],
+                vec![int_tuple(&[1], env)],
+                Type::unbounded_tuple(int_tuple(&[2], env)),
+                vec![int_tuple(&[3], env), int_tuple(&[4], env)],
             )
         );
     }
 
     #[test]
     fn rejects_non_int_tuple_member() {
+        let env = &TestTypeEnv::new();
         let error = identity_lambda()
-            .apply_to_tuple(Tuple::Concrete(vec![int_tuple(&[1]), Type::None]))
+            .apply_to_tuple(Tuple::Concrete(vec![int_tuple(&[1], env), Type::None]), env)
             .unwrap_err();
 
         assert_eq!(
@@ -705,6 +712,7 @@ mod tests {
 
     #[test]
     fn rejects_unresolved_type_var_tuple() {
+        let env = &TestTypeEnv::new();
         let middle = Type::Quantified(Box::new(Quantified::new(
             QuantifiedIdentity::new(
                 test_module_key("__test__"),
@@ -717,11 +725,11 @@ mod tests {
             Restriction::Unrestricted,
             PreInferenceVariance::Invariant,
         )));
-        let source = Tuple::unpacked(vec![int_tuple(&[1])], middle, Vec::new());
+        let source = Tuple::unpacked(vec![int_tuple(&[1], env)], middle, Vec::new());
 
         assert_eq!(
             identity_lambda()
-                .apply_to_tuple(source)
+                .apply_to_tuple(source, env)
                 .unwrap_err()
                 .display_with(&TestTypeEnv::new())
                 .to_string(),
@@ -819,8 +827,9 @@ mod tests {
 
     #[test]
     fn parameter_pattern_fallback_uses_its_mapped_member() {
+        let env = &TestTypeEnv::new();
         let mut pattern = TypeLevelDslCall::map_int_tuples(identity_lambda(), Type::any_implicit());
-        let member = int_tuple(&[1]);
+        let member = int_tuple(&[1], env);
         let view = Type::unbounded_tuple(member.clone());
         let forward = pattern.clone();
         pattern
@@ -835,6 +844,7 @@ mod tests {
 
     #[test]
     fn substitution_respects_mapper_scope_and_reaches_the_view() {
+        let env = &TestTypeEnv::new();
         let mapper_parameter = identity_lambda().parameter;
         let captured = Quantified::type_var(
             Name::new_static("Captured"),
@@ -861,7 +871,7 @@ mod tests {
             .expect("test call should be a MapIntTuples application")
             .make_parameter_pattern(Type::Quantified(Box::new(captured.clone())));
         call.args.push(Type::Quantified(Box::new(captured.clone())));
-        let replacement = int_tuple(&[7]);
+        let replacement = int_tuple(&[7], env);
         let mut ty = Type::TypeLevelDslCall(Box::new(call));
 
         ty.subst_mut_fn(&mut |candidate| {

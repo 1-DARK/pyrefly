@@ -52,14 +52,15 @@ use crate::binding::shape_type::BoundShapeComment;
 use crate::binding::shape_type::ShapeCommentMode;
 use crate::config::error_kind::ErrorKind;
 use crate::error::collector::ErrorCollector;
+use crate::types::env::TypeEnv;
 use crate::types::types::Type;
 
 /// The rank stated by a tuple carrier; gradual `Any` states no rank.
-fn carrier_int_tuple(base: &Type) -> Option<IntTuple> {
+fn carrier_int_tuple(base: &Type, env: &dyn TypeEnv) -> Option<IntTuple> {
     match base {
         Type::Any(_) => Some(IntTuple::shapeless()),
         Type::IntTuple(shape) => Some((**shape).clone()),
-        Type::Tuple(_) => tuple_carrier_to_shape(base),
+        Type::Tuple(_) => tuple_carrier_to_shape(base, env),
         _ => None,
     }
 }
@@ -220,7 +221,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             mode,
         } = annotation;
         if mode == ShapeCommentMode::Replace
-            && (carrier_int_tuple(&base).is_none() || base_errors.has_hard())
+            && (carrier_int_tuple(&base, self).is_none() || base_errors.has_hard())
         {
             errors.extend_filtered(base_errors, |error| {
                 error.error_kind() != ErrorKind::ImplicitAnyTypeArgument
@@ -284,7 +285,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             }
             _ => errors.extend(base_errors),
         }
-        let Some(carrier) = carrier_int_tuple(&base) else {
+        let Some(carrier) = carrier_int_tuple(&base, self) else {
             self.error(
                 errors,
                 range,

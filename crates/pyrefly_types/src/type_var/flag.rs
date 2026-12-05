@@ -59,15 +59,15 @@ struct IntTupleLength {
 
 /// The length of `tuple`, if every element is an integer. `Type::Int` covers symbolic
 /// `Int[N]` dimensions, which are legitimate entries in a shape-derived tuple.
-fn int_tuple_length(tuple: &Tuple) -> Option<IntTupleLength> {
-    fn is_int(ty: &Type) -> bool {
+fn int_tuple_length(tuple: &Tuple, env: &dyn TypeEnv) -> Option<IntTupleLength> {
+    fn is_int(ty: &Type, env: &dyn TypeEnv) -> bool {
         match ty {
             Type::Any(_) | Type::Int(_) => true,
             Type::ClassType(cls) => cls.is(KnownClass::Int),
             Type::Literal(lit) => matches!(lit.value, Lit::Int(_)),
-            Type::Union(union) => union.members.iter().all(is_int),
+            Type::Union(union) => union.members.iter().all(|member| is_int(member, env)),
             Type::Quantified(q) => q
-                .restriction()
+                .restriction_in(env)
                 .flag_domain()
                 .is_some_and(|domain| domain.is_subset_of(FlagDomain::of(FlagMember::Int))),
             Type::TypeVar(tv) => tv
@@ -79,17 +79,22 @@ fn int_tuple_length(tuple: &Tuple) -> Option<IntTupleLength> {
     }
 
     match tuple {
-        Tuple::Concrete(elements) => elements.iter().all(is_int).then_some(IntTupleLength {
-            minimum: elements.len(),
-            exact: true,
-        }),
-        Tuple::Unbounded(element) => is_int(element).then_some(IntTupleLength {
+        Tuple::Concrete(elements) => {
+            elements
+                .iter()
+                .all(|x| is_int(x, env))
+                .then_some(IntTupleLength {
+                    minimum: elements.len(),
+                    exact: true,
+                })
+        }
+        Tuple::Unbounded(element) => is_int(element, env).then_some(IntTupleLength {
             minimum: 0,
             exact: false,
         }),
         Tuple::Unpacked(unpacked) => {
             let (prefix, middle, suffix) = unpacked.parts();
-            if !prefix.iter().all(is_int) || !suffix.iter().all(is_int) {
+            if !prefix.iter().all(|x| is_int(x, env)) || !suffix.iter().all(|x| is_int(x, env)) {
                 return None;
             }
             let middle = match middle {
@@ -97,7 +102,7 @@ fn int_tuple_length(tuple: &Tuple) -> Option<IntTupleLength> {
                     minimum: 0,
                     exact: false,
                 },
-                Type::Tuple(tuple) => int_tuple_length(tuple)?,
+                Type::Tuple(tuple) => int_tuple_length(tuple, env)?,
                 _ => return None,
             };
             Some(IntTupleLength {
@@ -249,13 +254,13 @@ impl FlagTuple {
         }
     }
 
-    fn accepts(self, ty: &Type) -> bool {
+    fn accepts(self, ty: &Type, env: &dyn TypeEnv) -> bool {
         let length = match ty {
             Type::ClassType(cls) if cls.is(KnownClass::Tuple) => IntTupleLength {
                 minimum: 0,
                 exact: false,
             },
-            Type::Tuple(tuple) => match int_tuple_length(tuple) {
+            Type::Tuple(tuple) => match int_tuple_length(tuple, env) {
                 Some(length) => length,
                 None => return false,
             },
@@ -325,22 +330,22 @@ impl FlagDomain {
     }
 
     /// Accepts the declared domain exactly, rather than applying Python subtyping.
-    pub fn accepts(self, ty: &Type) -> bool {
+    pub fn accepts(self, ty: &Type, env: &dyn TypeEnv) -> bool {
         if ty.is_any() {
             return true;
         }
         match ty {
             Type::Quantified(q) => q
-                .restriction()
+                .restriction_in(env)
                 .flag_domain()
                 .is_some_and(|domain| domain.is_subset_of(self)),
             Type::TypeVar(tv) => tv
                 .restriction()
                 .flag_domain()
                 .is_some_and(|domain| domain.is_subset_of(self)),
-            Type::Union(union) => union.members.iter().all(|member| self.accepts(member)),
+            Type::Union(union) => union.members.iter().all(|member| self.accepts(member, env)),
             _ => self.members().any(|member| match member {
-                FlagMember::IntTuple => self.tuple.accepts(ty),
+                FlagMember::IntTuple => self.tuple.accepts(ty, env),
                 _ => member.accepts(ty),
             }),
         }
@@ -354,8 +359,9 @@ impl FlagDomain {
         self,
         ty: &Type,
         mut is_str_subclass: impl FnMut(&Type) -> bool,
+        env: &dyn TypeEnv,
     ) -> bool {
-        if self.accepts(ty) {
+        if self.accepts(ty, env) {
             return true;
         }
         if !self.contains(FlagMember::Str) {
@@ -367,13 +373,13 @@ impl FlagDomain {
         };
         members
             .iter()
-            .all(|member| self.accepts(member) || is_str_subclass(member))
+            .all(|member| self.accepts(member, env) || is_str_subclass(member))
     }
 
     /// Accepts a literal scalar, `None`, or a tuple of integer literals.
-    pub fn accepts_literal(self, ty: &Type) -> bool {
+    pub fn accepts_literal(self, ty: &Type, env: &dyn TypeEnv) -> bool {
         match ty {
-            Type::Literal(_) | Type::None => self.accepts(ty),
+            Type::Literal(_) | Type::None => self.accepts(ty, env),
             Type::Tuple(Tuple::Concrete(elements)) => {
                 self.tuple.accepts_length(elements.len())
                     && elements.iter().all(|element| {

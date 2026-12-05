@@ -117,9 +117,9 @@ fn is_gradual_shape_bound(ty: &Type) -> bool {
 ///
 /// Takes `Cow` so an owned answer is moved through the pass-through branch while
 /// a borrowed one is only cloned when it must be returned as-is.
-fn normalize_answer_for_kind(kind: QuantifiedKind, ty: Cow<Type>) -> Type {
+fn normalize_answer_for_kind(kind: QuantifiedKind, ty: Cow<Type>, env: &dyn TypeEnv) -> Type {
     if kind == QuantifiedKind::IntVar {
-        type_as_intvar_solution(&ty).unwrap_or_else(gradual_size)
+        type_as_intvar_solution(&ty, env).unwrap_or_else(gradual_size)
     } else {
         ty.into_owned()
     }
@@ -1342,7 +1342,7 @@ impl Solver {
             &VarRecurser::new(),
             env,
         );
-        canonicalize_ints_in_type(dim_ty);
+        canonicalize_ints_in_type(dim_ty, env);
     }
 
     /// Given a `Var`, ensures that the solver has an answer for it (or inserts Any if not already),
@@ -1475,7 +1475,7 @@ impl Solver {
                 }
                 *param_list = ParamList::new(new_params);
             }
-            simplify_shape_type(x);
+            simplify_shape_type(x, env);
         });
     }
 
@@ -1684,11 +1684,12 @@ impl Solver {
         quantified_kind: Option<QuantifiedKind>,
         is_upper: bool,
         is_subset: &mut dyn FnMut(&Type, &Type) -> Result<(), SubsetError>,
+        env: &dyn TypeEnv,
     ) -> NewBound {
         if quantified_kind == Some(QuantifiedKind::IntVar) {
             // `validate_bound_consistency` accepted this bound, so the
             // same IntVar normalization must succeed before storing it.
-            bound = type_as_intvar_solution(&bound)
+            bound = type_as_intvar_solution(&bound, env)
                 .expect("successful IntVar bound check must normalize")
         }
         // Check if the new bound can absorb or be absorbed into the existing bound.
@@ -1745,8 +1746,9 @@ impl Solver {
         bound: &Type,
         existing_bounds: &Vec<Type>,
         kind: QuantifiedKind,
+        env: &dyn TypeEnv,
     ) -> Result<(), SubsetError> {
-        if kind == QuantifiedKind::IntVar && type_as_intvar_solution(bound).is_none() {
+        if kind == QuantifiedKind::IntVar && type_as_intvar_solution(bound, env).is_none() {
             return Err(SubsetError::Other);
         }
         if kind == QuantifiedKind::TypeVarTuple
@@ -1800,6 +1802,7 @@ impl Solver {
                     &bounds.lower
                 },
                 kind,
+                env,
             )
         });
         let (first_bound, opposite_bounds) = if is_upper {
@@ -1831,7 +1834,14 @@ impl Solver {
             consistent.unwrap_or(Ok(()))
         });
         let new_bound = if res.is_ok() {
-            self.get_new_bound(first_bound, bound, quantified_kind, is_upper, is_subset)
+            self.get_new_bound(
+                first_bound,
+                bound,
+                quantified_kind,
+                is_upper,
+                is_subset,
+                env,
+            )
         } else {
             // TODO(https://github.com/pyrefly-org/pyrefly/issues/105): don't throw away the bound.
             NewBound::AddBound(Type::any_error())
@@ -2475,6 +2485,7 @@ impl Solver {
                         Variable::PartialQuantified(q) => normalize_answer_for_kind(
                             q.kind(),
                             Cow::Borrowed(&solved_var.solved_ty),
+                            env,
                         ),
                         Variable::PartialContained(_) | Variable::Recursive => {
                             solved_var.solved_ty.clone()
@@ -4151,13 +4162,19 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                 }
             }
             Restriction::ShapeExtension(extension) if is_shape_extension_binding_source => {
-                let accepted = extension.accepts_specialization(t1, |member| match member {
-                    Type::ClassType(cls) | Type::SelfType(cls) => self.type_order.has_superclass(
-                        cls.class_object(),
-                        self.type_order.stdlib().str().class_object(),
-                    ),
-                    _ => false,
-                });
+                let accepted = extension.accepts_specialization(
+                    t1,
+                    |member| match member {
+                        Type::ClassType(cls) | Type::SelfType(cls) => {
+                            self.type_order.has_superclass(
+                                cls.class_object(),
+                                self.type_order.stdlib().str().class_object(),
+                            )
+                        }
+                        _ => false,
+                    },
+                    &self.type_order,
+                );
                 let specialization_error = if !accepted {
                     Some(
                         TypeVarSpecializationErrorKind::BadShapeExtensionSpecialization {
@@ -4455,7 +4472,11 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                             // unrestricted marker, not constraints; keep this
                             // defensive path normalized in case an internal
                             // quantified value is constructed with constraints.
-                            let answer = normalize_answer_for_kind(kind, Cow::Borrowed(t2));
+                            let answer = normalize_answer_for_kind(
+                                kind,
+                                Cow::Borrowed(t2),
+                                &self.type_order,
+                            );
                             variables.update(*v1, Variable::answer(answer));
                             drop(variables);
                             if let Type::Quantified(q_t2) = t2
@@ -4477,8 +4498,11 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                             } else if let Some(constraint) =
                                 self.find_matching_constraint(t2, &constraints)
                             {
-                                let constraint =
-                                    normalize_answer_for_kind(kind, Cow::Borrowed(constraint));
+                                let constraint = normalize_answer_for_kind(
+                                    kind,
+                                    Cow::Borrowed(constraint),
+                                    &self.type_order,
+                                );
                                 self.solver
                                     .variables
                                     .lock()
@@ -4496,7 +4520,11 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                                 );
                             }
                         } else {
-                            let answer = normalize_answer_for_kind(kind, Cow::Borrowed(t2));
+                            let answer = normalize_answer_for_kind(
+                                kind,
+                                Cow::Borrowed(t2),
+                                &self.type_order,
+                            );
                             variables.update(*v1, Variable::answer(answer));
                             drop(variables);
                             if self.is_subset_eq(t2, &bound).is_err() {
@@ -4568,7 +4596,12 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                     drop(variables);
                     return self.is_subset_tuple_to_int_tuple(
                         tuple,
-                        &IntTuple::unpacked(Vec::new(), Type::Var(*v2), Vec::new()),
+                        &IntTuple::unpacked(
+                            Vec::new(),
+                            Type::Var(*v2),
+                            Vec::new(),
+                            &self.type_order,
+                        ),
                     );
                 }
                 match &*v2_ref {
@@ -4654,7 +4687,11 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                             //
                             // TODO(https://github.com/pyrefly-org/pyrefly/issues/105): figure out
                             // what to do with ParamSpec.
-                            let answer = normalize_answer_for_kind(q.kind(), Cow::Owned(answer));
+                            let answer = normalize_answer_for_kind(
+                                q.kind(),
+                                Cow::Owned(answer),
+                                &self.type_order,
+                            );
                             self.solver
                                 .variables
                                 .lock()
@@ -4682,7 +4719,11 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                             self.is_shape_extension_binding_source(&q, *v2),
                             None,
                         );
-                        let answer = normalize_answer_for_kind(q.kind(), Cow::Owned(answer));
+                        let answer = normalize_answer_for_kind(
+                            q.kind(),
+                            Cow::Owned(answer),
+                            &self.type_order,
+                        );
                         if let Some(specialization_error) = specialization_error {
                             self.solver
                                 .instantiation_errors
@@ -5184,13 +5225,14 @@ mod tests {
 
     #[test]
     fn direct_int_tuple_bound_has_shape_aware_gradual_fallback() {
+        let env = &TestTypeEnv::new();
         let int_tuple = quantified_with_restriction(
             QuantifiedKind::TypeVar,
             0,
             Restriction::Bound(IntTuple::shapeless().to_shape_arg_type()),
         );
         let precise_bound =
-            IntTuple::new(vec![Int::Literal(2), Int::Literal(3)]).to_shape_arg_type();
+            IntTuple::new(vec![Int::Literal(2), Int::Literal(3)], env).to_shape_arg_type();
         let precise_int_tuple = quantified_with_restriction(
             QuantifiedKind::TypeVar,
             1,
@@ -5213,7 +5255,7 @@ mod tests {
     fn expand_with_bounds_canonicalizes_solved_int_literals() {
         let env = &TestTypeEnv::new();
         let (solver, var) = solver_with_answer(LitInt::new(2).to_implicit_type());
-        let mut ty = Type::Int(Int::add(Type::Var(var), Type::Int(Int::Literal(1))));
+        let mut ty = Type::Int(Int::add(Type::Var(var), Type::Int(Int::Literal(1)), env));
 
         solver.expand_with_bounds(&mut ty, env);
 
@@ -5224,7 +5266,7 @@ mod tests {
     fn expand_with_bounds_canonicalizes_solved_gradual_int() {
         let env = &TestTypeEnv::new();
         let (solver, var) = solver_with_answer(Type::Any(AnyStyle::Explicit));
-        let mut ty = Type::Int(Int::mul(Type::Int(Int::Literal(2)), Type::Var(var)));
+        let mut ty = Type::Int(Int::mul(Type::Int(Int::Literal(2)), Type::Var(var), env));
 
         solver.expand_with_bounds(&mut ty, env);
 
@@ -5239,13 +5281,13 @@ mod tests {
             let quantified = quantified(kind, index as u32);
             let quantified_ty = Type::Quantified(Box::new(quantified));
             let (solver, var) = solver_with_answer(quantified_ty.clone());
-            let mut ty = Type::Int(Int::add(Type::Var(var), Type::Int(Int::Literal(1))));
+            let mut ty = Type::Int(Int::add(Type::Var(var), Type::Int(Int::Literal(1)), env));
 
             solver.expand_with_bounds(&mut ty, env);
 
             assert_eq!(
                 ty,
-                Type::Int(Int::add(quantified_ty, Type::Int(Int::Literal(1)))),
+                Type::Int(Int::add(quantified_ty, Type::Int(Int::Literal(1)), env)),
             );
         }
     }
@@ -5254,8 +5296,8 @@ mod tests {
     fn expand_with_bounds_canonicalizes_int_inside_tuple_splice() {
         let env = &TestTypeEnv::new();
         let quantified_ty = Type::Quantified(Box::new(quantified(QuantifiedKind::IntVar, 0)));
-        let raw_compound = Type::Int(Int::add(quantified_ty.clone(), quantified_ty));
-        let expected_compound = canonicalize(raw_compound.clone());
+        let raw_compound = Type::Int(Int::add(quantified_ty.clone(), quantified_ty, env));
+        let expected_compound = canonicalize(raw_compound.clone(), env);
         assert_ne!(raw_compound, expected_compound);
 
         let (solver, var) = solver_with_answer(Type::Tuple(Tuple::Concrete(vec![raw_compound])));
@@ -5323,20 +5365,27 @@ mod tests {
             Type::Int(Int::Literal(2)),
             Type::Int(Int::Literal(3)),
         ])));
-        let mut ty =
-            IntTuple::unpacked(vec![Int::Literal(1)], Type::Var(var), vec![Int::Literal(4)])
-                .to_shape_arg_type();
+        let mut ty = IntTuple::unpacked(
+            vec![Int::Literal(1)],
+            Type::Var(var),
+            vec![Int::Literal(4)],
+            env,
+        )
+        .to_shape_arg_type();
 
         solver.expand_mut(&mut ty, env);
 
         assert_eq!(
             ty,
-            IntTuple::from_types(vec![
-                Type::Int(Int::Literal(1)),
-                Type::Int(Int::Literal(2)),
-                Type::Int(Int::Literal(3)),
-                Type::Int(Int::Literal(4)),
-            ])
+            IntTuple::from_types(
+                vec![
+                    Type::Int(Int::Literal(1)),
+                    Type::Int(Int::Literal(2)),
+                    Type::Int(Int::Literal(3)),
+                    Type::Int(Int::Literal(4)),
+                ],
+                env
+            )
             .to_shape_arg_type()
         );
     }
@@ -5352,20 +5401,27 @@ mod tests {
             UnpackKind::Args,
         );
         let (solver, var) = solver_with_answer(Type::Tuple(Tuple::Concrete(vec![nested])));
-        let mut ty =
-            IntTuple::unpacked(vec![Int::Literal(1)], Type::Var(var), vec![Int::Literal(4)])
-                .to_shape_arg_type();
+        let mut ty = IntTuple::unpacked(
+            vec![Int::Literal(1)],
+            Type::Var(var),
+            vec![Int::Literal(4)],
+            env,
+        )
+        .to_shape_arg_type();
 
         solver.expand_mut(&mut ty, env);
 
         assert_eq!(
             ty,
-            IntTuple::from_types(vec![
-                Type::Int(Int::Literal(1)),
-                Type::Int(Int::Literal(2)),
-                Type::Int(Int::Literal(3)),
-                Type::Int(Int::Literal(4)),
-            ])
+            IntTuple::from_types(
+                vec![
+                    Type::Int(Int::Literal(1)),
+                    Type::Int(Int::Literal(2)),
+                    Type::Int(Int::Literal(3)),
+                    Type::Int(Int::Literal(4)),
+                ],
+                env
+            )
             .to_shape_arg_type()
         );
     }

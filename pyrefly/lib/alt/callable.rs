@@ -1025,7 +1025,7 @@ enum SplatSource {
 
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     fn captured_named_int(&self, ty: &Type) -> Option<Int> {
-        Int::from_type(ty).or_else(|| {
+        Int::from_type(ty, self).or_else(|| {
             (ty.is_any()
                 || self.is_subset_eq(ty, &self.heap.mk_class_type(self.stdlib.int().clone())))
             .then_some(Int::Int)

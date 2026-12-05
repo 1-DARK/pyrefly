@@ -777,7 +777,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 );
                 gradual_size()
             }
-            _ => type_as_intvar_solution(arg).unwrap_or_else(|| {
+            _ => type_as_intvar_solution(arg, self).unwrap_or_else(|| {
                 // Shape argument parsing normally rejects concrete source errors
                 // first; this is the class-targ recovery path for invalid values
                 // that reach specialization directly.

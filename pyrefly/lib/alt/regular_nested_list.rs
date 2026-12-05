@@ -114,7 +114,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         {
                             return Err(SubsetError::Other);
                         }
-                        leaf_shape = Some(IntTuple::new(Vec::new()));
+                        leaf_shape = Some(IntTuple::new(Vec::new(), self));
                         Ok(())
                     });
                     if !projected.is_ok() {
@@ -149,12 +149,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     let mut dims = Vec::with_capacity(child.len() + 1);
                     dims.push(outer);
                     dims.extend(child.iter().cloned());
-                    IntTuple::new(dims)
+                    IntTuple::new(dims, self)
                 }
                 IntTupleView::Gradual => IntTuple::unpacked(
                     vec![outer],
                     IntTuple::shapeless().to_shape_arg_type(),
                     Vec::new(),
+                    self,
                 ),
                 IntTupleView::Unpacked {
                     prefix,
@@ -164,10 +165,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     let mut combined_prefix = Vec::with_capacity(prefix.len() + 1);
                     combined_prefix.push(outer);
                     combined_prefix.extend_from_slice(prefix);
-                    IntTuple::unpacked(combined_prefix, middle.clone(), suffix.to_vec())
+                    IntTuple::unpacked(combined_prefix, middle.clone(), suffix.to_vec(), self)
                 }
             },
-            None => IntTuple::new(vec![outer]),
+            None => IntTuple::new(vec![outer], self),
         };
         projected_lists.push((list.range(), shape.clone()));
         Some(shape)

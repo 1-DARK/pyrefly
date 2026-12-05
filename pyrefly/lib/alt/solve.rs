@@ -433,7 +433,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     fn iterate_int_tuple(&self, int_tuple: &IntTuple) -> Vec<Iterable> {
-        let Type::Tuple(tuple) = int_tuple.to_tuple_type() else {
+        let Type::Tuple(tuple) = int_tuple.to_tuple_type(self) else {
             unreachable!("IntTuple always projects to a tuple")
         };
         match tuple {

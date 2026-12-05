@@ -220,7 +220,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 }
                 _ => return None,
             };
-            return Some(canonicalize(self.heap.mk_int(Int::pow(base, exponent))));
+            return Some(canonicalize(
+                self.heap.mk_int(Int::pow(base, exponent, self)),
+                self,
+            ));
         }
 
         // Extract the dimension type from Int or an integer literal paired with one.
@@ -244,10 +247,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
         // Perform the operation on the dimension types
         let result_ty = match op {
-            Operator::Add => canonicalize(self.heap.mk_int(Int::add(l_type, r_type))),
-            Operator::Sub => canonicalize(self.heap.mk_int(Int::sub(l_type, r_type))),
-            Operator::Mult => canonicalize(self.heap.mk_int(Int::mul(l_type, r_type))),
-            Operator::FloorDiv => canonicalize(self.heap.mk_int(Int::floor_div(l_type, r_type))),
+            Operator::Add => canonicalize(self.heap.mk_int(Int::add(l_type, r_type, self)), self),
+            Operator::Sub => canonicalize(self.heap.mk_int(Int::sub(l_type, r_type, self)), self),
+            Operator::Mult => canonicalize(self.heap.mk_int(Int::mul(l_type, r_type, self)), self),
+            Operator::FloorDiv => {
+                canonicalize(self.heap.mk_int(Int::floor_div(l_type, r_type, self)), self)
+            }
             _ => unreachable!(),
         };
 

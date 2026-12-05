@@ -73,6 +73,7 @@ use crate::types::callable::PrefixParam;
 use crate::types::callable::Required;
 use crate::types::callable::params_are_gradual_variadic;
 use crate::types::class::ClassType;
+use crate::types::env::TypeEnv;
 use crate::types::function::PropertyRole;
 use crate::types::quantified::QuantifiedKind;
 use crate::types::tuple::Tuple;
@@ -1124,21 +1125,24 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
         }
     }
 
-    fn int_tuple_has_carrier_middle(shape: &IntTuple) -> bool {
+    fn int_tuple_has_carrier_middle(shape: &IntTuple, env: &dyn TypeEnv) -> bool {
         match shape.view() {
-            IntTupleView::Unpacked { middle, .. } => is_tuple_carrier_shape_middle(middle),
+            IntTupleView::Unpacked { middle, .. } => is_tuple_carrier_shape_middle(middle, env),
             IntTupleView::Concrete(_) | IntTupleView::Gradual => false,
         }
     }
 
-    fn int_tuple_as_carrier_middle(shape: &IntTuple) -> Option<&Type> {
+    fn int_tuple_as_carrier_middle<'a>(shape: &'a IntTuple, env: &dyn TypeEnv) -> Option<&'a Type> {
         match shape.view() {
             IntTupleView::Unpacked {
                 prefix,
                 middle,
                 suffix,
             } => {
-                if prefix.is_empty() && suffix.is_empty() && is_tuple_carrier_shape_middle(middle) {
+                if prefix.is_empty()
+                    && suffix.is_empty()
+                    && is_tuple_carrier_shape_middle(middle, env)
+                {
                     Some(middle)
                 } else {
                     None
@@ -1153,10 +1157,10 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
         got: &IntTuple,
         want: &Type,
     ) -> Result<(), SubsetError> {
-        if let Some(carrier) = Self::int_tuple_as_carrier_middle(got) {
+        if let Some(carrier) = Self::int_tuple_as_carrier_middle(got, &self.type_order) {
             self.is_subset_eq(carrier, want)
         } else {
-            self.is_subset_eq(&got.to_tuple_type(), want)
+            self.is_subset_eq(&got.to_tuple_type(&self.type_order), want)
         }
     }
 
@@ -1165,22 +1169,25 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
         got: &Type,
         want: &IntTuple,
     ) -> Result<(), SubsetError> {
-        if let Some(carrier) = Self::int_tuple_as_carrier_middle(want) {
+        if let Some(carrier) = Self::int_tuple_as_carrier_middle(want, &self.type_order) {
             self.is_subset_eq(got, carrier)
         } else {
-            self.is_subset_eq(got, &want.to_tuple_type())
+            self.is_subset_eq(got, &want.to_tuple_type(&self.type_order))
         }
     }
 
     fn is_subset_int_tuple(&mut self, got: &IntTuple, want: &IntTuple) -> Result<(), SubsetError> {
         if got.is_shapeless() || want.is_shapeless() {
             Ok(())
-        } else if Self::int_tuple_has_carrier_middle(got)
-            || Self::int_tuple_has_carrier_middle(want)
+        } else if Self::int_tuple_has_carrier_middle(got, &self.type_order)
+            || Self::int_tuple_has_carrier_middle(want, &self.type_order)
         {
             self.bind_tensor_dimensions(got, want)
         } else {
-            self.is_subset_eq(&got.to_tuple_type(), &want.to_tuple_type())
+            self.is_subset_eq(
+                &got.to_tuple_type(&self.type_order),
+                &want.to_tuple_type(&self.type_order),
+            )
         }
     }
 
@@ -1189,12 +1196,15 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
         got: &IntTuple,
         want: &Tuple,
     ) -> Result<(), SubsetError> {
-        if let Some(carrier) = Self::int_tuple_as_carrier_middle(got) {
+        if let Some(carrier) = Self::int_tuple_as_carrier_middle(got, &self.type_order) {
             self.is_subset_eq(carrier, &Type::Tuple(want.clone()))
-        } else if Self::int_tuple_has_carrier_middle(got) {
-            self.bind_tensor_dimensions(got, &IntTuple::from_tuple(want.clone()))
+        } else if Self::int_tuple_has_carrier_middle(got, &self.type_order) {
+            self.bind_tensor_dimensions(got, &IntTuple::from_tuple(want.clone(), &self.type_order))
         } else {
-            self.is_subset_eq(&got.to_tuple_type(), &Type::Tuple(want.clone()))
+            self.is_subset_eq(
+                &got.to_tuple_type(&self.type_order),
+                &Type::Tuple(want.clone()),
+            )
         }
     }
 
@@ -1212,16 +1222,20 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
         {
             return Err(SubsetError::Other);
         }
-        if Self::int_tuple_has_carrier_middle(want) {
+        if Self::int_tuple_has_carrier_middle(want, &self.type_order) {
             // Dimension binding recovers non-size elements to gradual dimensions, so
             // validate the actual structurally first. This must not bind anything:
             // the carrier is still unsolved, and callers can roll this attempt back.
-            let Some(got) = tuple_carrier_to_shape(&Type::Tuple(got.clone())) else {
+            let Some(got) = tuple_carrier_to_shape(&Type::Tuple(got.clone()), &self.type_order)
+            else {
                 return Err(SubsetError::Other);
             };
             self.bind_tensor_dimensions(&got, want)
         } else {
-            self.is_subset_eq(&Type::Tuple(got.clone()), &want.to_tuple_type())
+            self.is_subset_eq(
+                &Type::Tuple(got.clone()),
+                &want.to_tuple_type(&self.type_order),
+            )
         }
     }
 
@@ -2241,8 +2255,8 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                     return Ok(());
                 }
 
-                let got_canonical = got_expanded.clone().canonicalize();
-                let want_canonical = want_expanded.clone().canonicalize();
+                let got_canonical = got_expanded.clone().canonicalize(&self.type_order);
+                let want_canonical = want_expanded.clone().canonicalize(&self.type_order);
                 if is_gradual_size(&got_canonical) || is_gradual_size(&want_canonical) {
                     return Ok(());
                 }
@@ -2287,9 +2301,10 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                 {
                     return self.is_subset_eq(got_symbolic, want);
                 }
-                let got_canonical = got_expanded.canonicalize();
+                let got_canonical = got_expanded.canonicalize(&self.type_order);
                 let want_canonical =
-                    Type::Int(Int::Symbolic(Box::new(Type::Quantified(q.clone())))).canonicalize();
+                    Type::Int(Int::Symbolic(Box::new(Type::Quantified(q.clone()))))
+                        .canonicalize(&self.type_order);
                 if is_gradual_size(&got_canonical) || is_gradual_size(&want_canonical) {
                     return Ok(());
                 }
@@ -2318,9 +2333,9 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                 {
                     return self.is_subset_eq(got, want_symbolic);
                 }
-                let got_canonical =
-                    Type::Int(Int::Symbolic(Box::new(Type::Quantified(q.clone())))).canonicalize();
-                let want_canonical = want_expanded.canonicalize();
+                let got_canonical = Type::Int(Int::Symbolic(Box::new(Type::Quantified(q.clone()))))
+                    .canonicalize(&self.type_order);
+                let want_canonical = want_expanded.canonicalize(&self.type_order);
                 if is_gradual_size(&got_canonical) || is_gradual_size(&want_canonical) {
                     if let Int::Symbolic(inner) = s
                         && let Type::Var(v) = inner.as_ref()
@@ -3320,15 +3335,15 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                     &as_tuple_carrier(want_arg),
                 )?;
             } else if param.kind() == QuantifiedKind::IntVar {
-                let got_arg = Self::intvar_targ_for_compare(got_arg)?;
-                let want_arg = Self::intvar_targ_for_compare(want_arg)?;
+                let got_arg = Self::intvar_targ_for_compare(got_arg, &self.type_order)?;
+                let want_arg = Self::intvar_targ_for_compare(want_arg, &self.type_order)?;
                 self.check_targ_variance(variance, &got_arg, &want_arg)?;
             } else if self.solver.config.tensor_shapes && has_int_tuple_bound(param) {
                 let as_shape = |arg: &Type| {
                     if arg.is_any() {
                         Some(IntTuple::shapeless())
                     } else {
-                        IntTuple::from_shape_arg_or_tuple_carrier(arg)
+                        IntTuple::from_shape_arg_or_tuple_carrier(arg, &self.type_order)
                     }
                 };
                 match (as_shape(got_arg), as_shape(want_arg)) {
@@ -3372,8 +3387,8 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
         }
     }
 
-    fn intvar_targ_for_compare(arg: &Type) -> Result<Type, SubsetError> {
-        type_as_intvar_solution(arg).ok_or(SubsetError::Other)
+    fn intvar_targ_for_compare(arg: &Type, env: &dyn TypeEnv) -> Result<Type, SubsetError> {
+        type_as_intvar_solution(arg, env).ok_or(SubsetError::Other)
     }
 
     /// Check tensor dimensions for compatibility and create Var bindings.
@@ -3431,8 +3446,8 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
             Type::Int(dim.clone())
         }
 
-        fn pack_middle_slice(dims: &[Int]) -> Type {
-            IntTuple::new(dims.to_vec()).to_shape_arg_type()
+        fn pack_middle_slice(dims: &[Int], env: &dyn TypeEnv) -> Type {
+            IntTuple::new(dims.to_vec(), env).to_shape_arg_type()
         }
 
         match (shape_view(got_shape), shape_view(want_shape)) {
@@ -3485,9 +3500,9 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                 let middle_end = got_dims.len().saturating_sub(want_suffix.len());
                 if middle_start <= middle_end {
                     let middle_slice = &got_dims[middle_start..middle_end];
-                    let tuple_ty = pack_middle_slice(middle_slice);
+                    let tuple_ty = pack_middle_slice(middle_slice, &self.type_order);
                     self.is_subset_eq(&tuple_ty, want_middle)?;
-                    if is_tuple_carrier_shape_middle(want_middle) {
+                    if is_tuple_carrier_shape_middle(want_middle, &self.type_order) {
                         self.is_subset_eq(want_middle, &tuple_ty)?;
                     }
                 }
@@ -3561,8 +3576,13 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                     if prefix.is_empty() && suffix.is_empty() {
                         middle.clone()
                     } else {
-                        IntTuple::unpacked(prefix.to_vec(), middle.clone(), suffix.to_vec())
-                            .to_shape_arg_type()
+                        IntTuple::unpacked(
+                            prefix.to_vec(),
+                            middle.clone(),
+                            suffix.to_vec(),
+                            &self.type_order,
+                        )
+                        .to_shape_arg_type()
                     }
                 };
 
@@ -3582,8 +3602,8 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                 }
 
                 self.is_subset_eq(&got_folded, &want_folded)?;
-                if is_tuple_carrier_shape_middle(got_middle)
-                    || is_tuple_carrier_shape_middle(want_middle)
+                if is_tuple_carrier_shape_middle(got_middle, &self.type_order)
+                    || is_tuple_carrier_shape_middle(want_middle, &self.type_order)
                 {
                     self.is_subset_eq(&want_folded, &got_folded)?;
                 }
@@ -3627,9 +3647,9 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
 
                 if middle_start <= middle_end {
                     let middle_slice = &want_dims[middle_start..middle_end];
-                    let tuple_ty = pack_middle_slice(middle_slice);
+                    let tuple_ty = pack_middle_slice(middle_slice, &self.type_order);
                     self.is_subset_eq(got_middle, &tuple_ty)?;
-                    if is_tuple_carrier_shape_middle(got_middle) {
+                    if is_tuple_carrier_shape_middle(got_middle, &self.type_order) {
                         self.is_subset_eq(&tuple_ty, got_middle)?;
                     }
                 }

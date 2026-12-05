@@ -58,6 +58,7 @@ use crate::alt::expr::DimensionExprError;
 use crate::alt::solve::TypeFormContext;
 use crate::config::error_kind::ErrorKind;
 use crate::error::collector::ErrorCollector;
+use crate::types::env::TypeEnv;
 
 impl TypeFormContext<'_> {
     pub(crate) fn allows_type_level_dsl_call(self) -> bool {
@@ -312,7 +313,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         for (index, parameter) in params.iter().enumerate() {
             let domain = dsl
                 .has_parameter_annotation(index)
-                .then(|| type_shape_dsl_input_domain(parameter.as_type()))
+                .then(|| type_shape_dsl_input_domain(parameter.as_type(), self))
                 .flatten();
             if let Some(domain) = domain {
                 parameter_domains.push(domain);
@@ -330,13 +331,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             }
         }
         let return_domain = if dsl.has_return_annotation() {
-            type_shape_dsl_domain(return_type)
+            type_shape_dsl_domain(return_type, self)
         } else {
             None
         };
         if return_domain.is_none() {
             let flag_value = dsl.has_return_annotation()
-                && type_shape_dsl_input_domain(return_type)
+                && type_shape_dsl_input_domain(return_type, self)
                     .is_some_and(|domain| matches!(domain, TypeShapeDslInputDomain::Flag(_)));
             self.error(
                 errors,
@@ -1298,7 +1299,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let restriction = match ty {
             Type::Any(_) | Type::IntTuple(_) => return true,
             Type::TypeLevelDslCall(call) => {
-                return call.result_domain() == Some(TypeShapeDslDomain::IntTuple);
+                return call.result_domain(self) == Some(TypeShapeDslDomain::IntTuple);
             }
             Type::Quantified(q) if q.kind == QuantifiedKind::TypeVar => &q.restriction,
             Type::TypeVar(type_var) => type_var.restriction(),
@@ -1320,18 +1321,18 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     pub(crate) fn is_int_tuples_dsl_argument(&self, ty: &Type) -> bool {
         let restriction = match ty {
             Type::Any(_) => return true,
-            Type::Tuple(_) | Type::Union(_) if is_int_tuples_type(ty) => return true,
+            Type::Tuple(_) | Type::Union(_) if is_int_tuples_type(ty, self) => return true,
             Type::TypeLevelDslCall(call) => {
-                return call.result_domain() == Some(TypeShapeDslDomain::IntTuples);
+                return call.result_domain(self) == Some(TypeShapeDslDomain::IntTuples);
             }
             Type::Quantified(q) if q.kind == QuantifiedKind::TypeVar => &q.restriction,
             Type::TypeVar(type_var) => type_var.restriction(),
             _ => return false,
         };
         match restriction {
-            Restriction::Bound(bound) => is_int_tuples_type(bound),
+            Restriction::Bound(bound) => is_int_tuples_type(bound, self),
             Restriction::Constraints(constraints) => {
-                !constraints.is_empty() && constraints.iter().all(is_int_tuples_type)
+                !constraints.is_empty() && constraints.iter().all(|x| is_int_tuples_type(x, self))
             }
             Restriction::ShapeExtension(_) | Restriction::Unrestricted => false,
         }
@@ -1343,9 +1344,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 Type::Any(_) => true,
                 Type::Int(_) => true,
                 Type::TypeLevelDslCall(call) => {
-                    call.result_domain() == Some(TypeShapeDslDomain::Int)
+                    call.result_domain(self) == Some(TypeShapeDslDomain::Int)
                 }
-                Type::Quantified(_) | Type::TypeVar(_) => is_gradual_size_bound_type_var(ty),
+                Type::Quantified(_) | Type::TypeVar(_) => is_gradual_size_bound_type_var(ty, self),
                 _ => false,
             },
             TypeShapeDslInputDomain::Value(TypeShapeDslDomain::IntTuple) => {
@@ -1357,20 +1358,22 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             TypeShapeDslInputDomain::OptionalInt => match ty {
                 Type::None => true,
                 Type::Union(_) => is_optional_int(ty),
-                _ if is_optional_int_bound_type_var(ty) => true,
+                _ if is_optional_int_bound_type_var(ty, self) => true,
                 _ => self.is_type_shape_dsl_argument(
                     ty,
                     TypeShapeDslInputDomain::Value(TypeShapeDslDomain::Int),
                 ),
             },
-            TypeShapeDslInputDomain::Flag(domain) => {
-                domain.accepts_with_str_subclasses(ty, |member| match member {
+            TypeShapeDslInputDomain::Flag(domain) => domain.accepts_with_str_subclasses(
+                ty,
+                |member| match member {
                     Type::ClassType(cls) | Type::SelfType(cls) => {
                         self.has_superclass(cls.class_object(), self.stdlib.str().class_object())
                     }
                     _ => false,
-                })
-            }
+                },
+                self,
+            ),
             TypeShapeDslInputDomain::NamedInts => match ty {
                 Type::Any(_) => true,
                 Type::NamedInts(_) => true,
@@ -1384,18 +1387,18 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 }
 
-fn type_shape_dsl_domain(ty: &Type) -> Option<TypeShapeDslDomain> {
+fn type_shape_dsl_domain(ty: &Type, env: &dyn TypeEnv) -> Option<TypeShapeDslDomain> {
     match ty {
         Type::Int(_) => Some(TypeShapeDslDomain::Int),
         Type::IntTuple(_) => Some(TypeShapeDslDomain::IntTuple),
-        Type::Tuple(_) | Type::Union(_) if is_int_tuples_type(ty) => {
+        Type::Tuple(_) | Type::Union(_) if is_int_tuples_type(ty, env) => {
             Some(TypeShapeDslDomain::IntTuples)
         }
         _ => None,
     }
 }
 
-fn type_shape_dsl_input_domain(ty: &Type) -> Option<TypeShapeDslInputDomain> {
+fn type_shape_dsl_input_domain(ty: &Type, env: &dyn TypeEnv) -> Option<TypeShapeDslInputDomain> {
     if is_optional_int(ty) {
         return Some(TypeShapeDslInputDomain::OptionalInt);
     }
@@ -1409,7 +1412,7 @@ fn type_shape_dsl_input_domain(ty: &Type) -> Option<TypeShapeDslInputDomain> {
     {
         return Some(TypeShapeDslInputDomain::NamedInts);
     }
-    type_shape_dsl_domain(ty)
+    type_shape_dsl_domain(ty, env)
         .map(TypeShapeDslInputDomain::Value)
         .or_else(|| FlagDomain::from_type(ty).map(TypeShapeDslInputDomain::Flag))
 }

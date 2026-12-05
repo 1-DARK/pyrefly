@@ -2593,8 +2593,8 @@ impl Type {
     /// - Type::Any propagates through the entire expression
     ///
     /// This enables structural equality checking after canonicalization.
-    pub fn canonicalize(self) -> Self {
-        dimension::canonicalize(self)
+    pub fn canonicalize(self, env: &dyn TypeEnv) -> Self {
+        dimension::canonicalize(self, env)
     }
 
     pub fn explicit_any(self) -> Self {
@@ -3168,10 +3168,14 @@ mod tests {
 
     #[test]
     fn type_level_dsl_boundary_normalizes_equivalent_shape_arguments() {
-        let canonical = IntTuple::from_types(vec![LitInt::new(2).to_explicit_type()]);
-        let equivalent = IntTuple::from_types(vec![Type::Int(Int::Symbolic(Box::new(Type::Int(
-            Int::Literal(2),
-        ))))]);
+        let env = &TestTypeEnv::new();
+        let canonical = IntTuple::from_types(vec![LitInt::new(2).to_explicit_type()], env);
+        let equivalent = IntTuple::from_types(
+            vec![Type::Int(Int::Symbolic(Box::new(Type::Int(Int::Literal(
+                2,
+            )))))],
+            env,
+        );
         let shape = Type::union(vec![
             canonical.to_shape_arg_type(),
             equivalent.to_shape_arg_type(),
@@ -3195,7 +3199,8 @@ mod tests {
 
     #[test]
     fn type_level_dsl_boundary_makes_unsolved_shape_arguments_gradual() {
-        let unresolved = IntTuple::unpacked(Vec::new(), Type::Var(Var::ZERO), Vec::new());
+        let env = &TestTypeEnv::new();
+        let unresolved = IntTuple::unpacked(Vec::new(), Type::Var(Var::ZERO), Vec::new(), env);
         let mut result = Type::TypeLevelDslCall(Box::new(TypeLevelDslCall::index_shape(
             unresolved.to_shape_arg_type(),
             LitInt::new(0).to_explicit_type(),
@@ -3209,8 +3214,9 @@ mod tests {
 
     #[test]
     fn type_level_dsl_boundary_makes_unsolved_dimensions_gradual() {
+        let env = &TestTypeEnv::new();
         let unresolved_dimension =
-            IntTuple::new(vec![Int::Symbolic(Box::new(Type::Var(Var::ZERO)))]);
+            IntTuple::new(vec![Int::Symbolic(Box::new(Type::Var(Var::ZERO)))], env);
         let mut result = Type::TypeLevelDslCall(Box::new(TypeLevelDslCall::index_shape(
             unresolved_dimension.to_shape_arg_type(),
             Type::None,
@@ -3221,7 +3227,7 @@ mod tests {
         assert!(errors.is_empty(), "unexpected DSL errors: {errors:?}");
         assert_eq!(
             result,
-            IntTuple::new(vec![Int::Literal(1), Int::Int]).to_shape_arg_type(),
+            IntTuple::new(vec![Int::Literal(1), Int::Int], env).to_shape_arg_type(),
             "an unresolved dimension becomes a gradual Int, not a nested IntTuple",
         );
     }

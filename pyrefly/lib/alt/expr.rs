@@ -4625,8 +4625,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     pub(crate) fn shape_arg_to_int_tuple(&self, shape_arg: &Type) -> Option<IntTuple> {
-        IntTuple::from_shape_arg_type(shape_arg)
-            .or_else(|| tuple_carrier_to_shape(shape_arg))
+        IntTuple::from_shape_arg_type(shape_arg, self)
+            .or_else(|| tuple_carrier_to_shape(shape_arg, self))
             .or_else(|| {
                 let upper_bound = match shape_arg {
                     Type::Quantified(q) if q.is_type_var() => q.upper_bound(self, self.heap),
@@ -4635,7 +4635,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 };
                 let int_type = self.stdlib.int().clone().to_type();
                 is_int_tuple_bound(&upper_bound, &int_type)
-                    .then(|| IntTuple::unpacked(Vec::new(), shape_arg.clone(), Vec::new()))
+                    .then(|| IntTuple::unpacked(Vec::new(), shape_arg.clone(), Vec::new(), self))
             })
     }
 
@@ -4792,7 +4792,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     }
                     Type::ClassDef(cls) if cls.is(KnownClass::Int) => Ok(gradual_size()),
                     _ if context.allows_explicit_int_wrapper()
-                        && let Some(dimension) = type_to_dim(&expr_type) =>
+                        && let Some(dimension) = type_to_dim(&expr_type, self) =>
                     {
                         Ok(self.heap.mk_int(dimension))
                     }
@@ -4858,7 +4858,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     context.operand(),
                     type_form_context,
                 )?;
-                Ok(canonicalize(self.heap.mk_int(Int::abs(operand))))
+                Ok(canonicalize(
+                    self.heap.mk_int(Int::abs(operand, self)),
+                    self,
+                ))
             }
             // Unary negation: -N, -1, -(N + 1), etc.
             Expr::UnaryOp(x) if x.op == UnaryOp::USub => {
@@ -4870,7 +4873,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 )?;
                 Ok(self
                     .heap
-                    .mk_int(Int::sub(self.heap.mk_int(Int::Literal(0)), inner)))
+                    .mk_int(Int::sub(self.heap.mk_int(Int::Literal(0)), inner, self)))
             }
             // Binary operations: N + M, N * M, etc.
             Expr::BinOp(ExprBinOp {
@@ -4908,7 +4911,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     type_form_context,
                 )?;
                 if *op == Operator::Pow {
-                    let right_dim_canon = canonicalize(right_dim.clone());
+                    let right_dim_canon = canonicalize(right_dim.clone(), self);
                     if int_type_is_provably_negative(&right_dim)
                         || int_type_is_provably_negative(&right_dim_canon)
                     {
@@ -4921,10 +4924,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         return Err(DimensionExprError::Invalid);
                     }
                     return Ok(canonicalize(
-                        self.heap.mk_int(Int::pow(left_dim, right_dim_canon)),
+                        self.heap.mk_int(Int::pow(left_dim, right_dim_canon, self)),
+                        self,
                     ));
                 }
-                Ok(self.heap.mk_int(make_int(left_dim, right_dim)))
+                Ok(self.heap.mk_int(make_int(left_dim, right_dim, self)))
             }
             // Anything else is an error
             _ => {
@@ -5042,7 +5046,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 let callee = self.expr_infer(&call.func, &self.error_swallower());
                 let ty = self.parse_type_level_dsl_call(call, &callee, type_form_context, errors);
                 if let Type::TypeLevelDslCall(call) = &ty
-                    && call.result_domain() != Some(TypeShapeDslDomain::Int)
+                    && call.result_domain(self) != Some(TypeShapeDslDomain::Int)
                 {
                     self.error(
                         errors,
@@ -5058,7 +5062,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             } else {
                 self.parse_dimension_expr_with_context(arg, errors, context, type_form_context)?
             };
-            let simplified = canonicalize(dim);
+            let simplified = canonicalize(dim, self);
 
             // Tensor dimensions require non-negative literals; generic integers can be signed.
             if require_nonnegative
@@ -5099,7 +5103,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         match expr {
             Expr::Tuple(ExprTuple { elts, .. }) => self
                 .parse_dimension_list_inner(elts, TypeFormContext::TypeExpression, errors, false)
-                .map(IntTuple::from_types),
+                .map(|x| IntTuple::from_types(x, self)),
             _ => {
                 self.error(
                     errors,
@@ -5321,9 +5325,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             // like a whole shape carrier: non-integer elements such as
             // `tuple[str, ...]` are rejected rather than silently recovered
             // to gradual `int` dimensions.
-            Type::Tuple(_) => return tuple_carrier_to_shape(ty).is_some(),
+            Type::Tuple(_) => return tuple_carrier_to_shape(ty, self).is_some(),
             Type::TypeLevelDslCall(call) => {
-                return call.result_domain() == Some(TypeShapeDslDomain::IntTuple);
+                return call.result_domain(self) == Some(TypeShapeDslDomain::IntTuple);
             }
             Type::Quantified(q) if q.is_type_var() => q.upper_bound(self, self.heap),
             Type::TypeVar(tv) => tv.upper_bound(self, self.heap),
@@ -5505,13 +5509,15 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             };
             if let Type::Tuple(Tuple::Concrete(middle)) = middle_ty {
                 let dims = prefix.into_iter().chain(middle).chain(suffix).collect();
-                return Some(IntTuple::from_types(dims));
+                return Some(IntTuple::from_types(dims, self));
             }
-            return Some(IntTuple::unpacked_from_types(prefix, middle_ty, suffix));
+            return Some(IntTuple::unpacked_from_types(
+                prefix, middle_ty, suffix, self,
+            ));
         }
 
         self.parse_dimension_list(args, type_form_context, errors)
-            .map(IntTuple::from_types)
+            .map(|x| IntTuple::from_types(x, self))
     }
 
     /// Parse a list-form default for an `IntTuple`-bounded type variable.
@@ -5585,10 +5591,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         if matches!(dim, Type::Any(_)) {
             return Ok(dim);
         }
-        let Some(symint) = Int::from_type(&dim) else {
+        let Some(symint) = Int::from_type(&dim, self) else {
             unreachable!("Int::from_type failed on non-Any dimension: {:?}", dim);
         };
-        let size = canonicalize(self.heap.mk_int(symint));
+        let size = canonicalize(self.heap.mk_int(symint), self);
         Ok(self.heap.mk_type_of(size))
     }
 

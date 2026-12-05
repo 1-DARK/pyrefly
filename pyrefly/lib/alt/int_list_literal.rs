@@ -71,7 +71,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             }
             values.push(value);
         }
-        Some(marker.with_values(IntTuple::from_types(values)))
+        Some(marker.with_values(IntTuple::from_types(values, self)))
     }
 
     pub(crate) fn int_list_literal_parameter_body_type(&self, mut ty: Type) -> Type {

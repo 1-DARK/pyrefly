@@ -34,7 +34,7 @@ use pyrefly_types::types::Type;
 /// Existing `IntVar` leaves stay as bare quantified/type-var values so substitution preserves
 /// source-level spellings like `Int[N]`; compound dimension expressions are canonicalized to
 /// `Type::Int`.
-pub(crate) fn type_as_intvar_solution(ty: &Type) -> Option<Type> {
+pub(crate) fn type_as_intvar_solution(ty: &Type, env: &dyn TypeEnv) -> Option<Type> {
     match ty {
         _ if ty.is_any() => Some(gradual_size()),
         Type::ClassType(cls) if cls.is(KnownClass::Int) => Some(gradual_size()),
@@ -43,16 +43,16 @@ pub(crate) fn type_as_intvar_solution(ty: &Type) -> Option<Type> {
         // An unsolved solver variable has no dimension structure for `Int::from_type` to retain.
         // Wrap it as a symbolic dimension so later solving can preserve the eventual value.
         Type::Var(_) => Some(Type::Int(Int::Symbolic(Box::new(ty.clone())))),
-        _ => Int::from_type(ty).map(|dimension| canonicalize(Type::Int(dimension))),
+        _ => Int::from_type(ty, env).map(|dimension| canonicalize(Type::Int(dimension), env)),
     }
 }
 
-fn shape_int_bound_solution(ty: &Type) -> Option<Type> {
+fn shape_int_bound_solution(ty: &Type, env: &dyn TypeEnv) -> Option<Type> {
     match ty {
         Type::Var(_) => None,
         Type::Any(_) => Some(gradual_size()),
         Type::ClassType(cls) if cls.is(KnownClass::Int) => Some(gradual_size()),
-        _ => Int::from_type(ty).map(|dimension| canonicalize(Type::Int(dimension))),
+        _ => Int::from_type(ty, env).map(|dimension| canonicalize(Type::Int(dimension), env)),
     }
 }
 
@@ -82,30 +82,39 @@ pub(crate) fn quantified_gradual_type(q: &Quantified) -> Type {
     }
 }
 
-fn int_tuples_member(ty: &Type) -> Option<Type> {
-    IntTuple::from_shape_arg_type(ty)
-        .or_else(|| tuple_carrier_to_shape(ty))
+fn int_tuples_member(ty: &Type, env: &dyn TypeEnv) -> Option<Type> {
+    IntTuple::from_shape_arg_type(ty, env)
+        .or_else(|| tuple_carrier_to_shape(ty, env))
         .map(|shape| shape.to_shape_arg_type())
 }
 
-fn canonicalize_int_tuples_member(ty: &Type) -> Type {
-    int_tuples_member(ty).unwrap_or_else(|| ty.clone())
+fn canonicalize_int_tuples_member(ty: &Type, env: &dyn TypeEnv) -> Type {
+    int_tuples_member(ty, env).unwrap_or_else(|| ty.clone())
 }
 
 fn canonicalize_int_tuples_sequence(candidate: &Type, env: &dyn TypeEnv, heap: &TypeHeap) -> Type {
     match candidate {
         Type::Tuple(Tuple::Concrete(members)) => Type::Tuple(Tuple::Concrete(
-            members.iter().map(canonicalize_int_tuples_member).collect(),
+            members
+                .iter()
+                .map(|x| canonicalize_int_tuples_member(x, env))
+                .collect(),
         )),
         Type::Tuple(Tuple::Unbounded(member)) => Type::Tuple(Tuple::Unbounded(Box::new(
-            canonicalize_int_tuples_member(member),
+            canonicalize_int_tuples_member(member, env),
         ))),
         Type::Tuple(Tuple::Unpacked(parts)) => {
             let (prefix, middle, suffix) = parts.parts();
             Type::Tuple(Tuple::unpacked(
-                prefix.iter().map(canonicalize_int_tuples_member).collect(),
+                prefix
+                    .iter()
+                    .map(|x| canonicalize_int_tuples_member(x, env))
+                    .collect(),
                 canonicalize_int_tuples_sequence(middle, env, heap),
-                suffix.iter().map(canonicalize_int_tuples_member).collect(),
+                suffix
+                    .iter()
+                    .map(|x| canonicalize_int_tuples_member(x, env))
+                    .collect(),
             ))
         }
         Type::Union(union) => {
@@ -145,7 +154,7 @@ pub(crate) fn normalize_shape_tuple_bound_candidate(
     }
     match quantified.restriction() {
         Restriction::Bound(Type::IntTuple(_)) => Some(candidate.clone()),
-        Restriction::Bound(bound) if is_int_tuples_type(bound) => {
+        Restriction::Bound(bound) if is_int_tuples_type(bound, env) => {
             Some(canonicalize_int_tuples_sequence(candidate, env, heap))
         }
         _ => None,
@@ -176,7 +185,8 @@ pub(crate) fn normalize_shape_int_bound_solution(
         return None;
     }
     let normalize_member = |member: &Type| {
-        shape_int_bound_solution(member).unwrap_or_else(|| member.clone().promote(env.stdlib()))
+        shape_int_bound_solution(member, env)
+            .unwrap_or_else(|| member.clone().promote(env.stdlib()))
     };
     if optional_int_bound {
         let normalize_optional_member = |member: &Type| match member {
@@ -225,9 +235,9 @@ pub(crate) fn normalize_shape_int_bound_solution(
     })
 }
 
-fn canonicalize_int(ty: &mut Type) {
+fn canonicalize_int(ty: &mut Type, env: &dyn TypeEnv) {
     if let Type::Int(_) = ty {
-        let canonical = canonicalize(ty.clone());
+        let canonical = canonicalize(ty.clone(), env);
         if &canonical != ty {
             *ty = canonical;
         }
@@ -235,15 +245,15 @@ fn canonicalize_int(ty: &mut Type) {
 }
 
 /// Canonicalize dimension expressions after the solver expands their variables.
-pub(crate) fn canonicalize_ints_in_type(ty: &mut Type) {
-    ty.transform_mut(&mut canonicalize_int);
+pub(crate) fn canonicalize_ints_in_type(ty: &mut Type, env: &dyn TypeEnv) {
+    ty.transform_mut(&mut |x| canonicalize_int(x, env));
 }
 
 /// Simplify one shape-related node during the solver's post-order type simplification.
-pub(crate) fn simplify_shape_type(ty: &mut Type) {
-    canonicalize_int(ty);
+pub(crate) fn simplify_shape_type(ty: &mut Type, env: &dyn TypeEnv) {
+    canonicalize_int(ty, env);
     if let Type::IntTuple(shape) = ty {
-        **shape = shape.normalize();
+        **shape = shape.normalize(env);
     }
 }
 
@@ -262,19 +272,21 @@ mod tests {
 
     #[test]
     fn unresolved_solver_variable_is_not_a_dimension_solution() {
+        let env = &TestTypeEnv::new();
         let variable = Type::Var(Var::new(&UniqueFactory::new()));
-        assert_eq!(shape_int_bound_solution(&variable), None);
+        assert_eq!(shape_int_bound_solution(&variable, env), None);
     }
 
     #[test]
     fn canonicalizes_int_tuples_sequence_members() {
+        let env = &TestTypeEnv::new();
         let raw_member = Type::Tuple(Tuple::Concrete(vec![LitInt::new(2).to_explicit_type()]));
         let candidate = Type::Tuple(Tuple::Concrete(vec![raw_member.clone()]));
         let expected = Type::Tuple(Tuple::Concrete(vec![
-            IntTuple::new(vec![Int::Literal(2)]).to_shape_arg_type(),
+            IntTuple::new(vec![Int::Literal(2)], env).to_shape_arg_type(),
         ]));
         assert_eq!(
-            canonicalize_int_tuples_sequence(&candidate, &TestTypeEnv::new(), &TypeHeap::new()),
+            canonicalize_int_tuples_sequence(&candidate, env, &TypeHeap::new()),
             expected
         );
 
@@ -283,9 +295,9 @@ mod tests {
             Type::Tuple(Tuple::Unbounded(Box::new(raw_member.clone()))),
             vec![raw_member],
         ));
-        let canonical_member = IntTuple::new(vec![Int::Literal(2)]).to_shape_arg_type();
+        let canonical_member = IntTuple::new(vec![Int::Literal(2)], env).to_shape_arg_type();
         assert_eq!(
-            canonicalize_int_tuples_sequence(&unpacked, &TestTypeEnv::new(), &TypeHeap::new()),
+            canonicalize_int_tuples_sequence(&unpacked, env, &TypeHeap::new()),
             Type::Tuple(Tuple::unpacked(
                 vec![canonical_member.clone()],
                 Type::Tuple(Tuple::Unbounded(Box::new(canonical_member.clone()))),
@@ -296,6 +308,7 @@ mod tests {
 
     #[test]
     fn canonicalizes_union_of_int_tuples_sequences() {
+        let env = &TestTypeEnv::new();
         let raw_shape = |n| Type::Tuple(Tuple::Concrete(vec![LitInt::new(n).to_explicit_type()]));
         let candidate = Type::Union(Box::new(Union {
             members: vec![
@@ -305,14 +318,14 @@ mod tests {
             display_name: IdentityIgnored(None),
         }));
         assert_eq!(
-            canonicalize_int_tuples_sequence(&candidate, &TestTypeEnv::new(), &TypeHeap::new()),
+            canonicalize_int_tuples_sequence(&candidate, env, &TypeHeap::new()),
             Type::Union(Box::new(Union {
                 members: vec![
                     Type::Tuple(Tuple::Concrete(vec![
-                        IntTuple::new(vec![Int::Literal(2)]).to_shape_arg_type(),
+                        IntTuple::new(vec![Int::Literal(2)], env).to_shape_arg_type(),
                     ])),
                     Type::Tuple(Tuple::Concrete(vec![
-                        IntTuple::new(vec![Int::Literal(3)]).to_shape_arg_type(),
+                        IntTuple::new(vec![Int::Literal(3)], env).to_shape_arg_type(),
                     ])),
                 ],
                 display_name: IdentityIgnored(None),

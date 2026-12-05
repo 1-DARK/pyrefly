@@ -9558,16 +9558,18 @@ symbolic: IntTuple[2, *Elements[IntTuple], 3]
     );
     let (state, handle) = env.to_state();
     let main = handle("main");
-    let solutions = state.transaction().get_solutions(&main).unwrap();
+    let transaction = state.transaction();
+    let type_env = transaction.type_env(&main);
+    let solutions = transaction.get_solutions(&main).unwrap();
     for name in ["concrete", "symbolic"] {
         let ty = solutions.get(&KeyExport(Name::new(name)));
         let Type::IntTuple(shape) = ty else {
             panic!(
                 "expected `{name}` to solve to an `IntTuple`, got `{}`",
-                ty.display_with(&state.transaction().type_env(&main))
+                ty.display_with(&type_env)
             );
         };
-        match shape.to_tuple() {
+        match shape.to_tuple(&type_env) {
             // Flattened to a fixed length, so `iterate_int_tuple` never sees a middle.
             Tuple::Concrete(_) | Tuple::Unbounded(_) => {}
             Tuple::Unpacked(unpacked) => {
@@ -9578,7 +9580,7 @@ symbolic: IntTuple[2, *Elements[IntTuple], 3]
                             if elt.is_any() || is_gradual_size(elt)),
                     "`{name}` has non-gradual unpacked middle `{}`; folding the \
                      ends into the element type would now double-count them",
-                    middle.display_with(&state.transaction().type_env(&main))
+                    middle.display_with(&type_env)
                 );
             }
         }

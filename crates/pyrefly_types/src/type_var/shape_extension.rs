@@ -104,12 +104,13 @@ impl ShapeExtensionRestriction {
         &self,
         ty: &Type,
         is_str_subclass: impl FnMut(&Type) -> bool,
+        env: &dyn TypeEnv,
     ) -> bool {
         match self.0 {
             ShapeExtensionRestrictionKind::Flag(domain) => {
-                domain.accepts_with_str_subclasses(ty, is_str_subclass)
+                domain.accepts_with_str_subclasses(ty, is_str_subclass, env)
             }
-            ShapeExtensionRestrictionKind::Index => lower_index_type(ty).is_valid(),
+            ShapeExtensionRestrictionKind::Index => lower_index_type(ty, env).is_valid(),
             ShapeExtensionRestrictionKind::NamedInts => matches!(ty, Type::NamedInts(_)),
         }
     }

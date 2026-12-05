@@ -65,8 +65,8 @@ pub enum IntTupleView<'a> {
 }
 
 impl IntTuple {
-    pub fn new(dims: Vec<Int>) -> Self {
-        Self::from_ints(dims)
+    pub fn new(dims: Vec<Int>, env: &dyn TypeEnv) -> Self {
+        Self::from_ints(dims, env)
     }
 
     /// Materialize gradual dimensions and rank in place (see `Int::materialize`).
@@ -90,35 +90,53 @@ impl IntTuple {
     }
 
     /// Create a concrete shape from dimension types, recovering invalid dimensions to `int`.
-    pub fn from_types(dims: Vec<Type>) -> Self {
-        Self::from_ints(dims.into_iter().map(type_to_dim_recover).collect())
+    pub fn from_types(dims: Vec<Type>, env: &dyn TypeEnv) -> Self {
+        Self::from_ints(
+            dims.into_iter()
+                .map(|x| type_to_dim_recover(x, env))
+                .collect(),
+            env,
+        )
     }
 
-    pub(crate) fn from_ints(dims: Vec<Int>) -> Self {
+    pub(crate) fn from_ints(dims: Vec<Int>, env: &dyn TypeEnv) -> Self {
         Self(IntTupleRepr::Concrete(
-            dims.into_iter().map(canonicalize_int_dim).collect(),
+            dims.into_iter()
+                .map(|x| canonicalize_int_dim(x, env))
+                .collect(),
         ))
     }
 
     /// Rebuild this shape through the canonical constructors.
-    pub fn normalize(&self) -> Self {
+    pub fn normalize(&self, env: &dyn TypeEnv) -> Self {
         match &self.0 {
-            IntTupleRepr::Concrete(dims) => Self::from_ints(dims.clone()),
+            IntTupleRepr::Concrete(dims) => Self::from_ints(dims.clone(), env),
             IntTupleRepr::Gradual => Self::shapeless(),
             IntTupleRepr::Unpacked {
                 prefix,
                 middle,
                 suffix,
-            } => Self::unpacked(prefix.clone(), middle.as_ref().clone(), suffix.clone()),
+            } => Self::unpacked(prefix.clone(), middle.as_ref().clone(), suffix.clone(), env),
         }
     }
 
-    pub(crate) fn unpacked_from_parts(prefix: Vec<Int>, middle: Type, suffix: Vec<Int>) -> Self {
+    pub(crate) fn unpacked_from_parts(
+        prefix: Vec<Int>,
+        middle: Type,
+        suffix: Vec<Int>,
+        env: &dyn TypeEnv,
+    ) -> Self {
         if prefix.is_empty() && suffix.is_empty() && is_gradual_shape_middle(&middle) {
             Self::shapeless()
         } else {
-            let prefix: Vec<Int> = prefix.into_iter().map(canonicalize_int_dim).collect();
-            let suffix: Vec<Int> = suffix.into_iter().map(canonicalize_int_dim).collect();
+            let prefix: Vec<Int> = prefix
+                .into_iter()
+                .map(|x| canonicalize_int_dim(x, env))
+                .collect();
+            let suffix: Vec<Int> = suffix
+                .into_iter()
+                .map(|x| canonicalize_int_dim(x, env))
+                .collect();
             Self(IntTupleRepr::Unpacked {
                 prefix,
                 middle: Box::new(middle),
@@ -127,17 +145,20 @@ impl IntTuple {
         }
     }
 
-    pub fn from_tuple(tuple: Tuple) -> Self {
+    pub fn from_tuple(tuple: Tuple, env: &dyn TypeEnv) -> Self {
         match tuple {
-            Tuple::Concrete(dims) => Self::from_types(dims),
+            Tuple::Concrete(dims) => Self::from_types(dims, env),
             Tuple::Unpacked(unpacked) => {
                 let (prefix, middle, suffix) = unpacked.into_parts();
-                Self::unpacked_from_types(prefix, middle, suffix)
+                Self::unpacked_from_types(prefix, middle, suffix, env)
             }
             Tuple::Unbounded(elt) if elt.is_any() || is_gradual_size(&elt) => Self::shapeless(),
-            Tuple::Unbounded(elt) => {
-                Self::unpacked(Vec::new(), Type::Tuple(Tuple::Unbounded(elt)), Vec::new())
-            }
+            Tuple::Unbounded(elt) => Self::unpacked(
+                Vec::new(),
+                Type::Tuple(Tuple::Unbounded(elt)),
+                Vec::new(),
+                env,
+            ),
         }
     }
 
@@ -167,12 +188,12 @@ impl IntTuple {
 
     /// Concatenate shapes, falling back to a shapeless tuple when the result would require two
     /// variadic middles.
-    pub(crate) fn concat(&self, other: &Self) -> Self {
+    pub(crate) fn concat(&self, other: &Self, env: &dyn TypeEnv) -> Self {
         match (self.view(), other.view()) {
             (IntTupleView::Concrete(left), IntTupleView::Concrete(right)) => {
                 let mut dimensions = left.to_vec();
                 dimensions.extend_from_slice(right);
-                Self::new(dimensions)
+                Self::new(dimensions, env)
             }
             (
                 IntTupleView::Concrete(left),
@@ -184,7 +205,7 @@ impl IntTuple {
             ) => {
                 let mut combined_prefix = left.to_vec();
                 combined_prefix.extend_from_slice(prefix);
-                Self::unpacked(combined_prefix, middle.clone(), suffix.to_vec())
+                Self::unpacked(combined_prefix, middle.clone(), suffix.to_vec(), env)
             }
             (
                 IntTupleView::Unpacked {
@@ -196,7 +217,7 @@ impl IntTuple {
             ) => {
                 let mut combined_suffix = suffix.to_vec();
                 combined_suffix.extend_from_slice(right);
-                Self::unpacked(prefix.to_vec(), middle.clone(), combined_suffix)
+                Self::unpacked(prefix.to_vec(), middle.clone(), combined_suffix, env)
             }
             // A gradual operand contributes one unrepresentable variadic middle, so the known
             // concrete edge of the other operand can still be retained.
@@ -204,11 +225,13 @@ impl IntTuple {
                 left.to_vec(),
                 Self::shapeless().to_shape_arg_type(),
                 Vec::new(),
+                env,
             ),
             (IntTupleView::Gradual, IntTupleView::Concrete(right)) => Self::unpacked(
                 Vec::new(),
                 Self::shapeless().to_shape_arg_type(),
                 right.to_vec(),
+                env,
             ),
             // Two variadic middles cannot be represented by one unpacked shape.
             _ => Self::shapeless(),
@@ -218,7 +241,7 @@ impl IntTuple {
     /// Multiply all dimensions, returning a gradual dimension when a symbolic-rank shape or
     /// overflowing concrete factors prevent an exact result. A definite zero factor wins even
     /// when other dimensions are unknown.
-    pub(crate) fn product(&self) -> Int {
+    pub(crate) fn product(&self, env: &dyn TypeEnv) -> Int {
         let dimensions = match self.view() {
             IntTupleView::Concrete(dimensions) => dimensions,
             IntTupleView::Unpacked { prefix, suffix, .. } => {
@@ -249,11 +272,11 @@ impl IntTuple {
         };
         let factors = factors
             .into_iter()
-            .filter(|(dimension, _)| !product_factor_is_definitely_one(dimension))
+            .filter(|(dimension, _)| !product_factor_is_definitely_one(dimension, env))
             .collect::<Vec<_>>();
         match factors.as_slice() {
             [] => Int::Literal(1),
-            [(factor, _)] => canonicalize_int_dim((*factor).clone()),
+            [(factor, _)] => canonicalize_int_dim((*factor).clone(), env),
             factors => {
                 let expansion_terms = factors.iter().fold(1_usize, |terms, (_, factor_terms)| {
                     terms
@@ -265,11 +288,11 @@ impl IntTuple {
                 }
                 let product = factors
                     .iter()
-                    .map(|(factor, _)| canonicalize_int_dim((*factor).clone()))
+                    .map(|(factor, _)| canonicalize_int_dim((*factor).clone(), env))
                     .fold(Int::Literal(1), |left, right| {
-                        Int::mul(Type::Int(left), Type::Int(right))
+                        Int::mul(Type::Int(left), Type::Int(right), env)
                     });
-                match canonicalize(Type::Int(product)) {
+                match canonicalize(Type::Int(product), env) {
                     Type::Int(product) => product,
                     _ => unreachable!("canonicalized IntTuple product must remain an Int"),
                 }
@@ -278,13 +301,13 @@ impl IntTuple {
     }
 
     /// Add all dimensions, returning a gradual dimension when the shape has symbolic rank.
-    pub(crate) fn sum(&self) -> Int {
+    pub(crate) fn sum(&self, env: &dyn TypeEnv) -> Int {
         let IntTupleView::Concrete(dimensions) = self.view() else {
             return Int::Int;
         };
         let terms = dimensions
             .iter()
-            .map(|dimension| canonicalize_int_dim(dimension.clone()))
+            .map(|dimension| canonicalize_int_dim(dimension.clone(), env))
             .filter(|dimension| !matches!(dimension, Int::Literal(0)))
             .collect::<Vec<_>>();
         match terms.as_slice() {
@@ -292,9 +315,9 @@ impl IntTuple {
             [term] => term.clone(),
             terms => {
                 let sum = terms.iter().cloned().fold(Int::Literal(0), |left, right| {
-                    Int::add(Type::Int(left), Type::Int(right))
+                    Int::add(Type::Int(left), Type::Int(right), env)
                 });
-                match canonicalize(Type::Int(sum)) {
+                match canonicalize(Type::Int(sum), env) {
                     Type::Int(sum) => sum,
                     _ => unreachable!("canonicalized IntTuple sum must remain an Int"),
                 }
@@ -303,7 +326,7 @@ impl IntTuple {
     }
 
     /// Project this shape to the ordinary tuple type it denotes.
-    pub fn to_tuple_type(&self) -> Type {
+    pub fn to_tuple_type(&self, env: &dyn TypeEnv) -> Type {
         match &self.0 {
             IntTupleRepr::Concrete(dims) => Type::Tuple(Tuple::Concrete(dims_to_types(dims))),
             IntTupleRepr::Gradual => Type::Tuple(Tuple::Unbounded(Box::new(gradual_size()))),
@@ -313,8 +336,8 @@ impl IntTuple {
                 suffix,
             } => {
                 let middle = match middle.as_ref() {
-                    Type::IntTuple(shape) => shape.to_tuple_type(),
-                    middle if is_tuple_carrier_shape_middle(middle) => {
+                    Type::IntTuple(shape) => shape.to_tuple_type(env),
+                    middle if is_tuple_carrier_shape_middle(middle, env) => {
                         Type::Tuple(Tuple::Unbounded(Box::new(gradual_size())))
                     }
                     middle => middle.clone(),
@@ -328,8 +351,8 @@ impl IntTuple {
         }
     }
 
-    pub fn to_tuple(&self) -> Tuple {
-        let Type::Tuple(tuple) = self.to_tuple_type() else {
+    pub fn to_tuple(&self, env: &dyn TypeEnv) -> Tuple {
+        let Type::Tuple(tuple) = self.to_tuple_type(env) else {
             unreachable!("IntTuple always projects to a tuple")
         };
         tuple
@@ -343,30 +366,35 @@ impl IntTuple {
 
     /// Recover a shape from an `IntTuple` shape argument, canonicalizing it via
     /// `normalize`. Returns `None` for any other type.
-    pub fn from_shape_arg_type(arg: &Type) -> Option<Self> {
+    pub fn from_shape_arg_type(arg: &Type, env: &dyn TypeEnv) -> Option<Self> {
         match arg {
-            Type::IntTuple(shape) => Some(shape.normalize()),
+            Type::IntTuple(shape) => Some(shape.normalize(env)),
             _ => None,
         }
     }
 
     /// Recover a whole shape from either an `IntTuple` shape argument or a tuple
     /// carrier that has already passed annotation validation.
-    pub fn from_shape_arg_or_tuple_carrier(arg: &Type) -> Option<Self> {
-        Self::from_shape_arg_type(arg).or_else(|| tuple_carrier_to_shape(arg))
+    pub fn from_shape_arg_or_tuple_carrier(arg: &Type, env: &dyn TypeEnv) -> Option<Self> {
+        Self::from_shape_arg_type(arg, env).or_else(|| tuple_carrier_to_shape(arg, env))
     }
 
     /// Create and canonicalize a variadic shape with fixed dimensions around its middle.
-    pub fn unpacked(mut prefix: Vec<Int>, middle: Type, mut suffix: Vec<Int>) -> Self {
+    pub fn unpacked(
+        mut prefix: Vec<Int>,
+        middle: Type,
+        mut suffix: Vec<Int>,
+        env: &dyn TypeEnv,
+    ) -> Self {
         if let Type::IntTuple(shape) = &middle {
             match shape.view() {
                 IntTupleView::Concrete(dims) => {
                     prefix.extend_from_slice(dims);
                     prefix.extend(suffix);
-                    return Self::from_ints(prefix);
+                    return Self::from_ints(prefix, env);
                 }
                 IntTupleView::Gradual => {
-                    return Self::unpacked_from_parts(prefix, gradual_shape_middle(), suffix);
+                    return Self::unpacked_from_parts(prefix, gradual_shape_middle(), suffix, env);
                 }
                 IntTupleView::Unpacked {
                     prefix: inner_prefix,
@@ -376,53 +404,69 @@ impl IntTuple {
                     prefix.extend_from_slice(inner_prefix);
                     let mut combined_suffix = inner_suffix.to_vec();
                     combined_suffix.append(&mut suffix);
-                    return Self::unpacked(prefix, inner_middle.clone(), combined_suffix);
+                    return Self::unpacked(prefix, inner_middle.clone(), combined_suffix, env);
                 }
             }
         }
 
         if let Type::Tuple(Tuple::Concrete(dims)) = &middle {
-            let dims = dims.iter().map(carrier_element_to_dim_recover);
+            let dims = dims.iter().map(|x| carrier_element_to_dim_recover(x, env));
             prefix.extend(dims);
             prefix.extend(suffix);
-            return Self::from_ints(prefix);
+            return Self::from_ints(prefix, env);
         }
 
         if let Type::Tuple(Tuple::Unpacked(unpacked)) = &middle {
             let (inner_prefix, inner_middle, inner_suffix) = unpacked.parts();
-            prefix.extend(inner_prefix.iter().map(carrier_element_to_dim_recover));
+            prefix.extend(
+                inner_prefix
+                    .iter()
+                    .map(|x| carrier_element_to_dim_recover(x, env)),
+            );
             let mut combined_suffix: Vec<Int> = inner_suffix
                 .iter()
-                .map(carrier_element_to_dim_recover)
+                .map(|x| carrier_element_to_dim_recover(x, env))
                 .collect();
             combined_suffix.append(&mut suffix);
-            return Self::unpacked(prefix, inner_middle.clone(), combined_suffix);
+            return Self::unpacked(prefix, inner_middle.clone(), combined_suffix, env);
         }
 
         match middle {
             Type::Tuple(Tuple::Unbounded(elt)) => {
-                let dim = unbounded_middle_element_to_dim(&elt);
+                let dim = unbounded_middle_element_to_dim(&elt, env);
                 if matches!(dim, Int::Int) {
-                    Self::unpacked_from_parts(prefix, gradual_shape_middle(), suffix)
+                    Self::unpacked_from_parts(prefix, gradual_shape_middle(), suffix, env)
                 } else {
                     let middle = Type::Tuple(Tuple::Unbounded(Box::new(dim_to_type(&dim))));
-                    Self::unpacked_from_parts(prefix, middle, suffix)
+                    Self::unpacked_from_parts(prefix, middle, suffix, env)
                 }
             }
-            Type::Any(_) => Self::unpacked_from_parts(prefix, gradual_shape_middle(), suffix),
-            middle if is_unresolved_shape_middle(&middle) => {
-                Self::unpacked_from_parts(prefix, middle, suffix)
+            Type::Any(_) => Self::unpacked_from_parts(prefix, gradual_shape_middle(), suffix, env),
+            middle if is_unresolved_shape_middle(&middle, env) => {
+                Self::unpacked_from_parts(prefix, middle, suffix, env)
             }
             _ => Self::shapeless(),
         }
     }
 
     /// Create an unpacked shape from a boundary that represents fixed dimensions as `Type`s.
-    pub fn unpacked_from_types(prefix: Vec<Type>, middle: Type, suffix: Vec<Type>) -> Self {
+    pub fn unpacked_from_types(
+        prefix: Vec<Type>,
+        middle: Type,
+        suffix: Vec<Type>,
+        env: &dyn TypeEnv,
+    ) -> Self {
         Self::unpacked(
-            prefix.into_iter().map(type_to_dim_recover).collect(),
+            prefix
+                .into_iter()
+                .map(|x| type_to_dim_recover(x, env))
+                .collect(),
             middle,
-            suffix.into_iter().map(type_to_dim_recover).collect(),
+            suffix
+                .into_iter()
+                .map(|x| type_to_dim_recover(x, env))
+                .collect(),
+            env,
         )
     }
 
@@ -624,8 +668,8 @@ fn fmt_unpacked_middle(middle: &Type, env: &dyn TypeEnv) -> String {
 // type. These helpers canonicalize between the two representations so the rest
 // of the type checker only ever deals with the internal form.
 
-pub(crate) fn canonicalize_int_dim(dim: Int) -> Int {
-    match canonicalize(Type::Int(dim)) {
+pub(crate) fn canonicalize_int_dim(dim: Int, env: &dyn TypeEnv) -> Int {
+    match canonicalize(Type::Int(dim), env) {
         Type::Int(dim) => dim,
         _ => unreachable!("canonicalizing a Int dimension should produce a Int"),
     }
@@ -649,11 +693,11 @@ fn product_factor_is_definitely_zero(dimension: &Int) -> bool {
     }
 }
 
-fn product_factor_is_definitely_one(dimension: &Int) -> bool {
+fn product_factor_is_definitely_one(dimension: &Int, env: &dyn TypeEnv) -> bool {
     match dimension {
         Int::Pow(_, exponent) if product_factor_is_definitely_zero(exponent) => true,
         Int::Symbolic(ty) => match ty.as_ref() {
-            Type::Int(dimension) => product_factor_is_definitely_one(dimension),
+            Type::Int(dimension) => product_factor_is_definitely_one(dimension, env),
             Type::Literal(literal) => match &literal.value {
                 Lit::Int(value) => value.as_i64() == Some(1),
                 _ => unreachable!("an Int dimension cannot contain a non-integer literal"),
@@ -669,7 +713,10 @@ fn product_factor_is_definitely_one(dimension: &Int) -> bool {
         | Int::FloorDiv(_, _)
         | Int::Pow(_, _) => {
             product_factor_is_constant(dimension)
-                && matches!(canonicalize_int_dim(dimension.clone()), Int::Literal(1))
+                && matches!(
+                    canonicalize_int_dim(dimension.clone(), env),
+                    Int::Literal(1)
+                )
         }
     }
 }
@@ -745,8 +792,8 @@ fn product_canonicalization_term_count(dimension: &Int) -> Option<usize> {
     }
 }
 
-fn type_to_dim_recover(dim: Type) -> Int {
-    type_to_dim(&dim).unwrap_or(Int::Int)
+fn type_to_dim_recover(dim: Type, env: &dyn TypeEnv) -> Int {
+    type_to_dim(&dim, env).unwrap_or(Int::Int)
 }
 
 fn dim_to_type(dim: &Int) -> Type {
@@ -767,35 +814,37 @@ fn dim_to_carrier_element(dim: &Int) -> Type {
     }
 }
 
-fn is_valid_internal_dim(dim: &Type) -> bool {
+fn is_valid_internal_dim(dim: &Type, env: &dyn TypeEnv) -> bool {
     match dim {
-        Type::Int(expr) => is_valid_internal_int(expr),
+        Type::Int(expr) => is_valid_internal_int(expr, env),
         Type::Quantified(q) => q.kind == QuantifiedKind::IntVar,
         Type::TypeVar(tv) => tv.kind() == QuantifiedKind::IntVar,
         Type::Var(_) | Type::Any(_) => true,
-        Type::TypeLevelDslCall(call) => call.result_domain() == Some(TypeShapeDslDomain::Int),
+        Type::TypeLevelDslCall(call) => call.result_domain(env) == Some(TypeShapeDslDomain::Int),
         _ => false,
     }
 }
 
-fn is_valid_internal_int(expr: &Int) -> bool {
+fn is_valid_internal_int(expr: &Int, env: &dyn TypeEnv) -> bool {
     match expr {
         Int::Literal(_) | Int::Int => true,
-        Int::Symbolic(ty) => is_valid_internal_dim(ty),
-        Int::Abs(value) => is_valid_internal_int(value),
+        Int::Symbolic(ty) => is_valid_internal_dim(ty, env),
+        Int::Abs(value) => is_valid_internal_int(value, env),
         Int::Add(left, right)
         | Int::Sub(left, right)
         | Int::Mul(left, right)
         | Int::FloorDiv(left, right)
-        | Int::Pow(left, right) => is_valid_internal_int(left) && is_valid_internal_int(right),
+        | Int::Pow(left, right) => {
+            is_valid_internal_int(left, env) && is_valid_internal_int(right, env)
+        }
     }
 }
 
 /// Convert a `Type` into an internal shape dimension, accepting only types that
 /// form a valid `Int` dimension. Returns `None` for anything else, so callers
 /// fail cleanly instead of treating an unrelated type as a dimension.
-pub fn type_to_dim(dim: &Type) -> Option<Int> {
-    Int::from_type(dim).filter(is_valid_internal_int)
+pub fn type_to_dim(dim: &Type, env: &dyn TypeEnv) -> Option<Int> {
+    Int::from_type(dim, env).filter(|x| is_valid_internal_int(x, env))
 }
 
 /// Convert a single tuple-carrier element into an internal shape dimension.
@@ -803,7 +852,7 @@ pub fn type_to_dim(dim: &Type) -> Option<Int> {
 /// Returns `None` for elements that are not valid dimensions (e.g. non-int
 /// literals or arbitrary class types) so that conversion fails cleanly instead
 /// of silently treating an unrelated type as a dimension.
-fn carrier_element_to_dim(carrier: &Type) -> Option<Int> {
+fn carrier_element_to_dim(carrier: &Type, env: &dyn TypeEnv) -> Option<Int> {
     match carrier {
         // `Literal[n]` (int) -> internal literal dimension.
         Type::Literal(lit) => match &lit.value {
@@ -811,18 +860,20 @@ fn carrier_element_to_dim(carrier: &Type) -> Option<Int> {
             _ => None,
         },
         // Dimensions already in internal form pass through unchanged.
-        Type::Int(expr) if is_valid_internal_int(expr) => Some(canonicalize_int_dim(expr.clone())),
+        Type::Int(expr) if is_valid_internal_int(expr, env) => {
+            Some(canonicalize_int_dim(expr.clone(), env))
+        }
         Type::Quantified(q) if q.kind == QuantifiedKind::IntVar => {
-            Some(type_to_dim_recover(carrier.clone()))
+            Some(type_to_dim_recover(carrier.clone(), env))
         }
         Type::TypeVar(tv) if tv.kind() == QuantifiedKind::IntVar => {
-            Some(type_to_dim_recover(carrier.clone()))
+            Some(type_to_dim_recover(carrier.clone(), env))
         }
         // The currently supported broad `N: Int` bound stands for one dimension,
         // so `tuple[N]` is a legal tuple-form shape. It projects gradually rather than
         // symbolically: only `IntVar` owns a symbolic leaf. Precision is retained
         // because substitution rewrites the tuple type before it is re-projected.
-        _ if is_gradual_size_bound_type_var(carrier) => Some(Int::Int),
+        _ if is_gradual_size_bound_type_var(carrier, env) => Some(Int::Int),
         Type::Var(_) => Some(Int::Int),
         Type::Any(_) => Some(Int::Int),
         Type::ClassType(cls) if cls.is(KnownClass::Int) => Some(Int::Int),
@@ -830,8 +881,8 @@ fn carrier_element_to_dim(carrier: &Type) -> Option<Int> {
     }
 }
 
-fn carrier_element_to_dim_recover(carrier: &Type) -> Int {
-    carrier_element_to_dim(carrier).unwrap_or(Int::Int)
+fn carrier_element_to_dim_recover(carrier: &Type, env: &dyn TypeEnv) -> Int {
+    carrier_element_to_dim(carrier, env).unwrap_or(Int::Int)
 }
 
 /// Convert an `IntTuple` into the equivalent tuple-carrier `Type`.
@@ -861,14 +912,14 @@ pub fn shape_to_tuple_carrier(shape: &IntTuple) -> Type {
 
 /// Detects a tuple-carrier shape variable occupying the variadic middle of an
 /// unpacked shape.
-pub fn is_tuple_carrier_shape_middle(ty: &Type) -> bool {
+pub fn is_tuple_carrier_shape_middle(ty: &Type, env: &dyn TypeEnv) -> bool {
     // An ordinary TypeVar is legal here only as a whole-shape argument from
     // tuple-form syntax, e.g. `Array[S, DType]` -> `Unpacked([], S, [])`.
     // Scalar symbolic dimensions use `Int`/`IntVar` and must not reach
     // this fallback as bare TypeVars. The supported broad `N: Int` bound denotes
     // a single dimension, so it is admitted inside a tuple-form shape but never as
     // a whole shape: `tuple[N]` is a shape, bare `N` is not.
-    if is_gradual_size_bound_type_var(ty) {
+    if is_gradual_size_bound_type_var(ty, env) {
         return false;
     }
     matches!(ty, Type::Var(_))
@@ -876,7 +927,7 @@ pub fn is_tuple_carrier_shape_middle(ty: &Type) -> bool {
         || matches!(ty, Type::Quantified(q) if q.kind == QuantifiedKind::TypeVar)
 }
 
-fn is_unresolved_shape_middle(ty: &Type) -> bool {
+fn is_unresolved_shape_middle(ty: &Type, env: &dyn TypeEnv) -> bool {
     // Tuple-carrier shape variables are scalar TypeVars syntactically, but in an
     // unpacked shape middle they stand for an unresolved shape tuple. A
     // materialization marker similarly stands for all possible gradual ranks.
@@ -884,14 +935,14 @@ fn is_unresolved_shape_middle(ty: &Type) -> bool {
         ty,
         Type::Var(_) | Type::TypeVarTuple(_) | Type::Materialization
     ) || matches!(ty, Type::Quantified(q) if q.kind == QuantifiedKind::TypeVarTuple)
-        || is_tuple_carrier_shape_middle(ty)
+        || is_tuple_carrier_shape_middle(ty, env)
 }
 
-fn unbounded_middle_element_to_dim(elt: &Type) -> Int {
+fn unbounded_middle_element_to_dim(elt: &Type, env: &dyn TypeEnv) -> Int {
     if elt.is_any() || matches!(elt, Type::ClassType(cls) if cls.is(KnownClass::Int)) {
         Int::Int
     } else {
-        carrier_element_to_dim(elt).unwrap_or(Int::Int)
+        carrier_element_to_dim(elt, env).unwrap_or(Int::Int)
     }
 }
 
@@ -900,14 +951,15 @@ fn unbounded_middle_element_to_dim(elt: &Type) -> Int {
 /// A tuple-carrier `TypeVar` represents the whole shape tuple, so `ndarray[S,
 /// DType]` projects to `Unpacked([], S, [])` but must round-trip back to `S`,
 /// not `tuple[*S]`.
-pub fn shape_to_tuple_carrier_arg(shape: &IntTuple) -> Type {
+pub fn shape_to_tuple_carrier_arg(shape: &IntTuple, env: &dyn TypeEnv) -> Type {
     match shape.view() {
         IntTupleView::Unpacked {
             prefix,
             middle,
             suffix,
         } => {
-            if prefix.is_empty() && suffix.is_empty() && is_tuple_carrier_shape_middle(middle) {
+            if prefix.is_empty() && suffix.is_empty() && is_tuple_carrier_shape_middle(middle, env)
+            {
                 middle.clone()
             } else {
                 shape_to_tuple_carrier(shape)
@@ -926,40 +978,48 @@ pub fn shape_to_tuple_carrier_arg(shape: &IntTuple) -> Type {
 /// intentionally canonicalizes to the shapeless / unknown-rank shape: an
 /// unbounded carrier conveys no recoverable per-dimension information. Its
 /// element must still be a dimension, so `tuple[str, ...]` is not a carrier.
-pub fn tuple_carrier_to_shape(carrier: &Type) -> Option<IntTuple> {
+pub fn tuple_carrier_to_shape(carrier: &Type, env: &dyn TypeEnv) -> Option<IntTuple> {
     match carrier {
         Type::Tuple(Tuple::Concrete(elts)) => {
             let dims = elts
                 .iter()
-                .map(carrier_element_to_dim)
+                .map(|x| carrier_element_to_dim(x, env))
                 .collect::<Option<Vec<_>>>()?;
-            Some(IntTuple::from_ints(dims))
+            Some(IntTuple::from_ints(dims, env))
         }
         Type::Tuple(Tuple::Unpacked(unpacked)) => {
             let (prefix, middle, suffix) = unpacked.parts();
             let prefix = prefix
                 .iter()
-                .map(carrier_element_to_dim)
+                .map(|x| carrier_element_to_dim(x, env))
                 .collect::<Option<Vec<_>>>()?;
             let suffix = suffix
                 .iter()
-                .map(carrier_element_to_dim)
+                .map(|x| carrier_element_to_dim(x, env))
                 .collect::<Option<Vec<_>>>()?;
             if let Type::Tuple(Tuple::Unbounded(elt)) = middle {
-                carrier_element_to_dim(elt)?;
-                return Some(IntTuple::unpacked(prefix, gradual_shape_middle(), suffix));
+                carrier_element_to_dim(elt, env)?;
+                return Some(IntTuple::unpacked(
+                    prefix,
+                    gradual_shape_middle(),
+                    suffix,
+                    env,
+                ));
             }
-            validate_tuple_carrier_unpacked_middle(middle)?;
+            validate_tuple_carrier_unpacked_middle(middle, env)?;
             let middle = recover_unbounded_tuple_carrier_middle(middle.clone());
-            Some(IntTuple::unpacked(prefix, middle, suffix))
+            Some(IntTuple::unpacked(prefix, middle, suffix, env))
         }
         Type::Tuple(Tuple::Unbounded(elt)) => {
-            carrier_element_to_dim(elt)?;
+            carrier_element_to_dim(elt, env)?;
             Some(IntTuple::shapeless())
         }
-        _ if is_tuple_carrier_shape_middle(carrier) => {
-            Some(IntTuple::unpacked(Vec::new(), carrier.clone(), Vec::new()))
-        }
+        _ if is_tuple_carrier_shape_middle(carrier, env) => Some(IntTuple::unpacked(
+            Vec::new(),
+            carrier.clone(),
+            Vec::new(),
+            env,
+        )),
         _ => None,
     }
 }
@@ -969,17 +1029,18 @@ pub fn tuple_carrier_to_shape(carrier: &Type) -> Option<IntTuple> {
 /// Fixed and unbounded tuples contain `IntTuple` values directly. An unpacked tuple is valid when
 /// its fixed members are `IntTuple` values and its middle is itself an `IntTuples` value; unions
 /// are valid when every alternative has that structure.
-pub fn is_int_tuples_type(ty: &Type) -> bool {
-    let is_member = |member: &Type| IntTuple::from_shape_arg_or_tuple_carrier(member).is_some();
+pub fn is_int_tuples_type(ty: &Type, env: &dyn TypeEnv) -> bool {
+    let is_member =
+        |member: &Type| IntTuple::from_shape_arg_or_tuple_carrier(member, env).is_some();
     match ty {
         Type::Tuple(Tuple::Concrete(elements)) => elements.iter().all(is_member),
         Type::Tuple(Tuple::Unbounded(element)) => is_member(element),
         Type::Tuple(Tuple::Unpacked(parts)) => {
             let (prefix, middle, suffix) = parts.parts();
-            prefix.iter().chain(suffix).all(is_member) && is_int_tuples_type(middle)
+            prefix.iter().chain(suffix).all(is_member) && is_int_tuples_type(middle, env)
         }
         Type::Union(union) => {
-            !union.members.is_empty() && union.members.iter().all(is_int_tuples_type)
+            !union.members.is_empty() && union.members.iter().all(|x| is_int_tuples_type(x, env))
         }
         _ => false,
     }
@@ -1000,11 +1061,11 @@ fn recover_unbounded_tuple_carrier_middle(middle: Type) -> Type {
     }
 }
 
-fn validate_tuple_carrier_unpacked_middle(middle: &Type) -> Option<()> {
+fn validate_tuple_carrier_unpacked_middle(middle: &Type, env: &dyn TypeEnv) -> Option<()> {
     match middle {
         Type::Tuple(Tuple::Concrete(elts)) => {
             elts.iter()
-                .map(carrier_element_to_dim)
+                .map(|x| carrier_element_to_dim(x, env))
                 .collect::<Option<Vec<_>>>()?;
             Some(())
         }
@@ -1012,16 +1073,16 @@ fn validate_tuple_carrier_unpacked_middle(middle: &Type) -> Option<()> {
             let (prefix, middle, suffix) = unpacked.parts();
             prefix
                 .iter()
-                .map(carrier_element_to_dim)
+                .map(|x| carrier_element_to_dim(x, env))
                 .collect::<Option<Vec<_>>>()?;
             suffix
                 .iter()
-                .map(carrier_element_to_dim)
+                .map(|x| carrier_element_to_dim(x, env))
                 .collect::<Option<Vec<_>>>()?;
-            validate_tuple_carrier_unpacked_middle(middle)
+            validate_tuple_carrier_unpacked_middle(middle, env)
         }
-        Type::Tuple(Tuple::Unbounded(elt)) => carrier_element_to_dim(elt).map(|_| ()),
-        middle if is_unresolved_shape_middle(middle) => Some(()),
+        Type::Tuple(Tuple::Unbounded(elt)) => carrier_element_to_dim(elt, env).map(|_| ()),
+        middle if is_unresolved_shape_middle(middle, env) => Some(()),
         Type::IntTuple(_) => Some(()),
         _ => None,
     }
@@ -1060,15 +1121,17 @@ pub fn reduce_axis_shape(
     keepdims: bool,
     policy: AxisReductionPolicy,
     axis_is_tuple: bool,
+    env: &dyn TypeEnv,
 ) -> Result<IntTuple, ShapeError> {
     let all = axes.is_none_or(|axes| axes.is_empty() && policy.empty_means_all);
     if all && !keepdims {
-        return Ok(IntTuple::new(Vec::new()));
+        return Ok(IntTuple::new(Vec::new(), env));
     }
     let Some(axes) = axes.filter(|_| !all) else {
         return match shape.view() {
             IntTupleView::Concrete(dimensions) => Ok(IntTuple::new(
                 dimensions.iter().map(|_| Int::Literal(1)).collect(),
+                env,
             )),
             _ => Err(ShapeError::Unsupported {
                 message: "reduction over a symbolic number of axes".to_owned(),
@@ -1163,8 +1226,8 @@ pub fn reduce_axis_shape(
     let prefix = remaining(prefix, &selected_prefix);
     let suffix = remaining(suffix, &selected_suffix);
     Ok(match middle {
-        Some(middle) => IntTuple::unpacked(prefix, middle.clone(), suffix),
-        None => IntTuple::new(prefix),
+        Some(middle) => IntTuple::unpacked(prefix, middle.clone(), suffix, env),
+        None => IntTuple::new(prefix, env),
     })
 }
 
@@ -1182,14 +1245,18 @@ pub fn reduce_axis_shape(
 ///    - unpacked + unpacked → if same TypeVarTuple with no extra suffix, broadcast prefixes;
 ///      if either is gradual, shapeless; otherwise error
 /// 3. Assemble result from step 2 output + broadcast suffix.
-pub fn broadcast_shapes(a: &IntTuple, b: &IntTuple) -> Result<IntTuple, ShapeError> {
+pub fn broadcast_shapes(
+    a: &IntTuple,
+    b: &IntTuple,
+    env: &dyn TypeEnv,
+) -> Result<IntTuple, ShapeError> {
     match (a.view(), b.view()) {
         (IntTupleView::Concrete(a_dims), IntTupleView::Concrete(b_dims)) => {
-            broadcast_concrete(a_dims, b_dims)
+            broadcast_concrete(a_dims, b_dims, env)
         }
         (IntTupleView::Concrete(concrete), IntTupleView::Gradual)
         | (IntTupleView::Gradual, IntTupleView::Concrete(concrete)) => {
-            broadcast_concrete_with_unpacked(concrete, &[], &gradual_shape_middle(), &[])
+            broadcast_concrete_with_unpacked(concrete, &[], &gradual_shape_middle(), &[], env)
         }
         (
             IntTupleView::Concrete(concrete),
@@ -1206,7 +1273,7 @@ pub fn broadcast_shapes(a: &IntTuple, b: &IntTuple) -> Result<IntTuple, ShapeErr
                 suffix,
             },
             IntTupleView::Concrete(concrete),
-        ) => broadcast_concrete_with_unpacked(concrete, prefix, middle, suffix),
+        ) => broadcast_concrete_with_unpacked(concrete, prefix, middle, suffix, env),
         (IntTupleView::Gradual, IntTupleView::Gradual) => Ok(IntTuple::shapeless()),
         (
             IntTupleView::Unpacked {
@@ -1222,6 +1289,7 @@ pub fn broadcast_shapes(a: &IntTuple, b: &IntTuple) -> Result<IntTuple, ShapeErr
             &[],
             &gradual_shape_middle(),
             &[],
+            env,
         ),
         (
             IntTupleView::Gradual,
@@ -1237,6 +1305,7 @@ pub fn broadcast_shapes(a: &IntTuple, b: &IntTuple) -> Result<IntTuple, ShapeErr
             prefix,
             middle,
             suffix,
+            env,
         ),
         (
             IntTupleView::Unpacked {
@@ -1249,7 +1318,7 @@ pub fn broadcast_shapes(a: &IntTuple, b: &IntTuple) -> Result<IntTuple, ShapeErr
                 middle: bm,
                 suffix: b_suf,
             },
-        ) => broadcast_unpacked_with_unpacked(ap, am, a_suf, bp, bm, b_suf),
+        ) => broadcast_unpacked_with_unpacked(ap, am, a_suf, bp, bm, b_suf, env),
     }
 }
 
@@ -1265,6 +1334,7 @@ fn broadcast_concrete_with_unpacked(
     prefix: &[Int],
     middle: &Type,
     suffix: &[Int],
+    env: &dyn TypeEnv,
 ) -> Result<IntTuple, ShapeError> {
     let matched = concrete.len().min(suffix.len());
 
@@ -1274,7 +1344,7 @@ fn broadcast_concrete_with_unpacked(
     for i in 0..matched {
         let c_idx = concrete.len() - matched + i;
         let s_idx = suffix.len() - matched + i;
-        result_suffix.push(broadcast_dim(&concrete[c_idx], &suffix[s_idx], s_idx)?);
+        result_suffix.push(broadcast_dim(&concrete[c_idx], &suffix[s_idx], s_idx, env)?);
     }
 
     // Remaining concrete dims not consumed by suffix matching
@@ -1286,6 +1356,7 @@ fn broadcast_concrete_with_unpacked(
             prefix.to_vec(),
             middle.clone(),
             result_suffix,
+            env,
         ))
     } else if is_gradual_shape_middle(middle) {
         // Can't align remaining concrete with gradual shapeless middle.
@@ -1293,6 +1364,7 @@ fn broadcast_concrete_with_unpacked(
             vec![],
             gradual_shape_middle(),
             result_suffix,
+            env,
         ))
     } else {
         Err(ShapeError::ShapeComputation {
@@ -1316,6 +1388,7 @@ fn broadcast_unpacked_with_unpacked(
     bp: &[Int],
     bm: &Type,
     b_suf: &[Int],
+    env: &dyn TypeEnv,
 ) -> Result<IntTuple, ShapeError> {
     let matched = a_suf.len().min(b_suf.len());
 
@@ -1324,7 +1397,7 @@ fn broadcast_unpacked_with_unpacked(
     for i in 0..matched {
         let a_idx = a_suf.len() - matched + i;
         let b_idx = b_suf.len() - matched + i;
-        result_suffix.push(broadcast_dim(&a_suf[a_idx], &b_suf[b_idx], 0)?);
+        result_suffix.push(broadcast_dim(&a_suf[a_idx], &b_suf[b_idx], 0, env)?);
     }
 
     // Unmatched suffix dims (at most one side has them)
@@ -1332,12 +1405,12 @@ fn broadcast_unpacked_with_unpacked(
     let b_extra = &b_suf[..b_suf.len() - matched];
     let has_extra = !a_extra.is_empty() || !b_extra.is_empty();
 
-    let am_canon = canonicalize(am.clone());
-    let bm_canon = canonicalize(bm.clone());
+    let am_canon = canonicalize(am.clone(), env);
+    let bm_canon = canonicalize(bm.clone(), env);
 
     if !has_extra && am_canon == bm_canon && !is_gradual_shape_middle(am) {
         // Same TypeVarTuple, no extra suffix → cancel middles, broadcast prefixes
-        let prefix = broadcast_concrete(ap, bp)?
+        let prefix = broadcast_concrete(ap, bp, env)?
             .as_concrete()
             .expect("broadcast_concrete returns a concrete shape")
             .to_vec();
@@ -1345,6 +1418,7 @@ fn broadcast_unpacked_with_unpacked(
             prefix,
             am.clone(),
             result_suffix,
+            env,
         ))
     } else if is_gradual_shape_middle(am) || is_gradual_shape_middle(bm) {
         // At least one gradual shapeless middle → can't determine alignment.
@@ -1352,6 +1426,7 @@ fn broadcast_unpacked_with_unpacked(
             vec![],
             gradual_shape_middle(),
             result_suffix,
+            env,
         ))
     } else {
         // Different TypeVarTuples or structural mismatch — degrade to shapeless
@@ -1362,13 +1437,18 @@ fn broadcast_unpacked_with_unpacked(
             vec![],
             gradual_shape_middle(),
             result_suffix,
+            env,
         ))
     }
 }
 
 /// Broadcast two concrete dimension lists following NumPy/PyTorch rules.
 /// Returns a Concrete IntTuple.
-fn broadcast_concrete(a_dims: &[Int], b_dims: &[Int]) -> Result<IntTuple, ShapeError> {
+fn broadcast_concrete(
+    a_dims: &[Int],
+    b_dims: &[Int],
+    env: &dyn TypeEnv,
+) -> Result<IntTuple, ShapeError> {
     let max_rank = a_dims.len().max(b_dims.len());
     let mut result_dims = Vec::with_capacity(max_rank);
 
@@ -1390,7 +1470,7 @@ fn broadcast_concrete(a_dims: &[Int], b_dims: &[Int]) -> Result<IntTuple, ShapeE
         };
 
         let result_dim = match (a_dim, b_dim) {
-            (Some(a_ty), Some(b_ty)) => broadcast_dim(a_ty, b_ty, max_rank - i - 1)?,
+            (Some(a_ty), Some(b_ty)) => broadcast_dim(a_ty, b_ty, max_rank - i - 1, env)?,
             // One shape ran out of dimensions, use the other
             (Some(dim), None) | (None, Some(dim)) => dim.clone(),
             (None, None) => unreachable!(),
@@ -1401,14 +1481,19 @@ fn broadcast_concrete(a_dims: &[Int], b_dims: &[Int]) -> Result<IntTuple, ShapeE
 
     // Reverse to get left-to-right order
     result_dims.reverse();
-    Ok(IntTuple::from_ints(result_dims))
+    Ok(IntTuple::from_ints(result_dims, env))
 }
 
 /// Broadcast a single pair of dimensions.
 /// Canonicalizes both sides so symbolic expressions that reduce to literals are caught.
-pub(crate) fn broadcast_dim(a_ty: &Int, b_ty: &Int, position: usize) -> Result<Int, ShapeError> {
-    let a_ty = canonicalize_int_dim(a_ty.clone());
-    let b_ty = canonicalize_int_dim(b_ty.clone());
+pub(crate) fn broadcast_dim(
+    a_ty: &Int,
+    b_ty: &Int,
+    position: usize,
+    env: &dyn TypeEnv,
+) -> Result<Int, ShapeError> {
+    let a_ty = canonicalize_int_dim(a_ty.clone(), env);
+    let b_ty = canonicalize_int_dim(b_ty.clone(), env);
     match (&a_ty, &b_ty) {
         // Equal dimensions (after canonicalization): compatible
         _ if a_ty == b_ty => Ok(a_ty.clone()),
@@ -1452,6 +1537,7 @@ mod tests {
     use crate::def_path::DefPath;
     use crate::dimension::Int;
     use crate::dimension::gradual_size;
+    use crate::env::TypeEnv;
     use crate::lit_int::LitInt;
     use crate::literal::Lit;
     use crate::literal::LitStyle;
@@ -1507,24 +1593,38 @@ mod tests {
 
     #[test]
     fn int_tuple_concat_preserves_one_variadic_middle() {
+        let env = &TestTypeEnv::new();
         let middle = gradual_shape_middle();
-        let concrete = IntTuple::new(vec![dim(1), dim(2)]);
-        let unpacked = IntTuple::unpacked(vec![dim(3)], middle.clone(), vec![dim(4)]);
+        let concrete = IntTuple::new(vec![dim(1), dim(2)], env);
+        let unpacked = IntTuple::unpacked(vec![dim(3)], middle.clone(), vec![dim(4)], env);
 
         assert_eq!(
-            concrete.concat(&unpacked),
-            IntTuple::unpacked(vec![dim(1), dim(2), dim(3)], middle.clone(), vec![dim(4)],),
+            concrete.concat(&unpacked, env),
+            IntTuple::unpacked(
+                vec![dim(1), dim(2), dim(3)],
+                middle.clone(),
+                vec![dim(4)],
+                env,
+            ),
         );
         assert_eq!(
-            unpacked.concat(&concrete),
-            IntTuple::unpacked(vec![dim(3)], middle.clone(), vec![dim(4), dim(1), dim(2)],),
+            unpacked.concat(&concrete, env),
+            IntTuple::unpacked(
+                vec![dim(3)],
+                middle.clone(),
+                vec![dim(4), dim(1), dim(2)],
+                env,
+            ),
         );
         assert_eq!(
-            unpacked.concat(&IntTuple::unpacked(Vec::new(), middle, Vec::new())),
+            unpacked.concat(
+                &IntTuple::unpacked(Vec::new(), middle, Vec::new(), env),
+                env
+            ),
             IntTuple::shapeless(),
         );
         assert_eq!(
-            IntTuple::shapeless().concat(&IntTuple::shapeless()),
+            IntTuple::shapeless().concat(&IntTuple::shapeless(), env),
             IntTuple::shapeless(),
         );
     }
@@ -1607,9 +1707,12 @@ mod tests {
         ))
     }
 
-    fn scalar_symbol(name: &str) -> Int {
-        Int::from_type(&Type::TypeVar(fake_type_var(name, QuantifiedKind::IntVar)))
-            .expect("IntVar should construct a symbolic dimension")
+    fn scalar_symbol(name: &str, env: &dyn TypeEnv) -> Int {
+        Int::from_type(
+            &Type::TypeVar(fake_type_var(name, QuantifiedKind::IntVar)),
+            env,
+        )
+        .expect("IntVar should construct a symbolic dimension")
     }
 
     fn shape_carrier(name: &str) -> Type {
@@ -1618,7 +1721,8 @@ mod tests {
 
     #[test]
     fn concrete_shape_to_tuple_carrier() {
-        let shape = IntTuple::from_types(vec![size(3), size(4), size(5)]);
+        let env = &TestTypeEnv::new();
+        let shape = IntTuple::from_types(vec![size(3), size(4), size(5)], env);
         assert_eq!(
             shape_to_tuple_carrier(&shape),
             concrete_carrier(vec![literal(3), literal(4), literal(5)])
@@ -1627,31 +1731,42 @@ mod tests {
 
     #[test]
     fn gradual_dimension_broadcast_with_one_preserves_gradual() {
+        let env = &TestTypeEnv::new();
         assert_eq!(
-            broadcast_shapes(&IntTuple::new(vec![Int::Int]), &IntTuple::new(vec![dim(1)]),)
-                .unwrap(),
-            IntTuple::new(vec![Int::Int])
+            broadcast_shapes(
+                &IntTuple::new(vec![Int::Int], env),
+                &IntTuple::new(vec![dim(1)], env),
+                env,
+            )
+            .unwrap(),
+            IntTuple::new(vec![Int::Int], env)
         );
         assert_eq!(
-            broadcast_shapes(&IntTuple::new(vec![Int::Int]), &IntTuple::new(vec![dim(2)]),)
-                .unwrap(),
-            IntTuple::new(vec![dim(2)])
+            broadcast_shapes(
+                &IntTuple::new(vec![Int::Int], env),
+                &IntTuple::new(vec![dim(2)], env),
+                env,
+            )
+            .unwrap(),
+            IntTuple::new(vec![dim(2)], env)
         );
     }
 
     #[test]
     fn prewrapped_invalid_slice_int_recovers_to_gradual() {
+        let env = &TestTypeEnv::new();
         let ordinary = Type::Quantified(Box::new(fake_tparam("T", QuantifiedKind::TypeVar)));
-        let invalid = Type::Int(Int::add(size(1), ordinary));
+        let invalid = Type::Int(Int::add(size(1), ordinary, env));
 
-        assert_eq!(super::type_to_dim(&invalid), None);
+        assert_eq!(super::type_to_dim(&invalid, env), None);
     }
 
     #[test]
     fn valid_slice_int_trees_survive_recursive_recovery() {
+        let env = &TestTypeEnv::new();
         let symbolic_var = Type::Int(Int::Symbolic(Box::new(Type::Var(Var::ZERO))));
         assert_eq!(
-            super::type_to_dim(&symbolic_var),
+            super::type_to_dim(&symbolic_var, env),
             Some(Int::Symbolic(Box::new(Type::Var(Var::ZERO))))
         );
 
@@ -1659,7 +1774,7 @@ mod tests {
             Type::Var(Var::ZERO),
         ))))));
         assert_eq!(
-            super::type_to_dim(&nested),
+            super::type_to_dim(&nested, env),
             Some(Int::Symbolic(Box::new(Type::Int(Int::Symbolic(Box::new(
                 Type::Var(Var::ZERO)
             ))))))
@@ -1668,18 +1783,23 @@ mod tests {
 
     #[test]
     fn shapeless_projects_to_gradual_int_tuple() {
+        let env = &TestTypeEnv::new();
         let shape = IntTuple::shapeless();
         assert!(shape.is_shapeless());
         assert_eq!(
-            shape.to_tuple_type(),
+            shape.to_tuple_type(env),
             Type::Tuple(Tuple::Unbounded(Box::new(gradual_size())))
         );
-        assert_eq!(shape.to_tuple(), Tuple::Unbounded(Box::new(gradual_size())));
+        assert_eq!(
+            shape.to_tuple(env),
+            Tuple::Unbounded(Box::new(gradual_size()))
+        );
     }
 
     #[test]
     fn int_tuple_view_borrows_shape_structure() {
-        let concrete = IntTuple::from_types(vec![size(2), size(3)]);
+        let env = &TestTypeEnv::new();
+        let concrete = IntTuple::from_types(vec![size(2), size(3)], env);
         match concrete.view() {
             IntTupleView::Concrete(dims) => assert_eq!(dims, &[dim(2), dim(3)]),
             _ => panic!("expected concrete shape view"),
@@ -1690,7 +1810,7 @@ mod tests {
         assert!(matches!(shapeless.view(), IntTupleView::Gradual));
 
         let middle = Type::Var(Var::ZERO);
-        let unpacked = IntTuple::unpacked(vec![dim(1)], middle.clone(), vec![dim(4)]);
+        let unpacked = IntTuple::unpacked(vec![dim(1)], middle.clone(), vec![dim(4)], env);
         match unpacked.view() {
             IntTupleView::Unpacked {
                 prefix,
@@ -1707,8 +1827,9 @@ mod tests {
 
     #[test]
     fn from_tuple_wraps_valid_unbounded_shape_middle() {
+        let env = &TestTypeEnv::new();
         let elt = literal(5);
-        let shape = IntTuple::from_tuple(Tuple::Unbounded(Box::new(elt.clone())));
+        let shape = IntTuple::from_tuple(Tuple::Unbounded(Box::new(elt.clone())), env);
 
         assert_eq!(
             shape,
@@ -1716,21 +1837,24 @@ mod tests {
                 Vec::new(),
                 Type::Tuple(Tuple::Unbounded(Box::new(size(5)))),
                 Vec::new(),
+                env,
             )
         );
         assert_eq!(
-            shape.to_tuple_type(),
+            shape.to_tuple_type(env),
             Type::Tuple(Tuple::Unbounded(Box::new(size(5)))),
         );
     }
 
     #[test]
     fn unpacked_nested_shapeless_inttuple_middle_flattens() {
+        let env = &TestTypeEnv::new();
         assert_eq!(
             IntTuple::unpacked(
                 Vec::new(),
                 IntTuple::shapeless().to_shape_arg_type(),
                 Vec::new(),
+                env,
             ),
             IntTuple::shapeless()
         );
@@ -1738,6 +1862,7 @@ mod tests {
 
     #[test]
     fn unpacked_nested_inttuple_affixes_canonicalize_in_order() {
+        let env = &TestTypeEnv::new();
         let middle = shape_carrier("Shape");
         let inner = IntTuple(IntTupleRepr::Unpacked {
             prefix: vec![Int::Add(Box::new(dim(1)), Box::new(dim(1)))],
@@ -1749,15 +1874,16 @@ mod tests {
             middle: Box::new(inner.to_shape_arg_type()),
             suffix: vec![Int::Add(Box::new(dim(2)), Box::new(dim(2)))],
         });
-        let expected = IntTuple::unpacked(vec![dim(1), dim(2)], middle, vec![dim(3), dim(4)]);
-        let normalized = outer.normalize();
+        let expected = IntTuple::unpacked(vec![dim(1), dim(2)], middle, vec![dim(3), dim(4)], env);
+        let normalized = outer.normalize(env);
 
         assert_eq!(normalized, expected);
-        assert_eq!(normalized.normalize(), normalized);
+        assert_eq!(normalized.normalize(env), normalized);
     }
 
     #[test]
     fn unpacked_from_types_recovers_invalid_boundary_affixes() {
+        let env = &TestTypeEnv::new();
         let middle = shape_carrier("Shape");
         let invalid_kind = Type::Quantified(Box::new(fake_tparam("T", QuantifiedKind::TypeVar)));
         let invalid_symbolic = Type::Int(Int::Symbolic(Box::new(bool_literal())));
@@ -1770,8 +1896,9 @@ mod tests {
                 ],
                 middle.clone(),
                 vec![invalid_symbolic],
+                env,
             ),
-            IntTuple::unpacked(vec![dim(3), Int::Int], middle, vec![Int::Int],)
+            IntTuple::unpacked(vec![dim(3), Int::Int], middle, vec![Int::Int], env,)
         );
     }
 
@@ -1779,14 +1906,15 @@ mod tests {
     fn unpacked_invalid_unbounded_middle_recovers_to_gradual() {
         let env = TestTypeEnv::new();
         let elt = Type::ClassType(fake_class_type(&env, "torch", "Materialization"));
-        let shape = IntTuple::from_tuple(Tuple::Unbounded(Box::new(elt)));
+        let shape = IntTuple::from_tuple(Tuple::Unbounded(Box::new(elt)), &env);
 
         assert_eq!(shape, IntTuple::shapeless());
     }
 
     #[test]
     fn from_tuple_valid_unbounded_middle_projects_as_tuple_carrier() {
-        let shape = IntTuple::from_tuple(Tuple::Unbounded(Box::new(size(5))));
+        let env = &TestTypeEnv::new();
+        let shape = IntTuple::from_tuple(Tuple::Unbounded(Box::new(size(5))), env);
 
         assert_eq!(
             shape,
@@ -1794,62 +1922,68 @@ mod tests {
                 Vec::new(),
                 Type::Tuple(Tuple::Unbounded(Box::new(size(5)))),
                 Vec::new(),
+                env,
             )
         );
     }
 
     #[test]
     fn broadcast_accepts_raw_gradual_tuple_middle() {
+        let env = &TestTypeEnv::new();
         let unnormalized = IntTuple(IntTupleRepr::Unpacked {
             prefix: vec![dim(2)],
             middle: Box::new(Type::Tuple(Tuple::Unbounded(Box::new(gradual_size())))),
             suffix: vec![dim(3)],
         });
-        let concrete = IntTuple::from_types(vec![size(4), size(3)]);
+        let concrete = IntTuple::from_types(vec![size(4), size(3)], env);
 
         assert_eq!(
-            broadcast_shapes(&concrete, &unnormalized).unwrap(),
-            IntTuple::unpacked(Vec::new(), gradual_shape_middle(), vec![dim(3)],)
+            broadcast_shapes(&concrete, &unnormalized, env).unwrap(),
+            IntTuple::unpacked(Vec::new(), gradual_shape_middle(), vec![dim(3)], env,)
         );
     }
 
     #[test]
     fn broadcast_missing_leading_dimensions_in_both_orders() {
-        let shorter = IntTuple::new(vec![dim(3)]);
-        let longer = IntTuple::new(vec![dim(2), dim(3)]);
+        let env = &TestTypeEnv::new();
+        let shorter = IntTuple::new(vec![dim(3)], env);
+        let longer = IntTuple::new(vec![dim(2), dim(3)], env);
 
         for (left, right) in [(&shorter, &longer), (&longer, &shorter)] {
-            assert_eq!(broadcast_shapes(left, right).unwrap(), longer);
+            assert_eq!(broadcast_shapes(left, right, env).unwrap(), longer);
         }
     }
 
     #[test]
     fn broadcast_literal_one_with_symbolic_dimensions() {
-        let n = scalar_symbol("N");
-        let left = IntTuple::new(vec![dim(1), n.clone()]);
-        let right = IntTuple::new(vec![n.clone(), dim(1)]);
+        let env = &TestTypeEnv::new();
+        let n = scalar_symbol("N", env);
+        let left = IntTuple::new(vec![dim(1), n.clone()], env);
+        let right = IntTuple::new(vec![n.clone(), dim(1)], env);
 
         assert_eq!(
-            broadcast_shapes(&left, &right).unwrap(),
-            IntTuple::new(vec![n.clone(), n])
+            broadcast_shapes(&left, &right, env).unwrap(),
+            IntTuple::new(vec![n.clone(), n], env)
         );
     }
 
     #[test]
     fn broadcast_gradual_dimension_with_known_non_one_in_both_orders() {
-        let gradual = IntTuple::new(vec![Int::Int]);
-        let known = IntTuple::new(vec![dim(7)]);
+        let env = &TestTypeEnv::new();
+        let gradual = IntTuple::new(vec![Int::Int], env);
+        let known = IntTuple::new(vec![dim(7)], env);
 
         for (left, right) in [(&gradual, &known), (&known, &gradual)] {
-            assert_eq!(broadcast_shapes(left, right).unwrap(), known);
+            assert_eq!(broadcast_shapes(left, right, env).unwrap(), known);
         }
     }
 
     #[test]
     fn broadcast_whole_gradual_shape_dispatch_arms() {
+        let env = &TestTypeEnv::new();
         let gradual = IntTuple::shapeless();
-        let concrete = IntTuple::new(vec![dim(2), dim(3)]);
-        let unpacked = IntTuple::unpacked(vec![dim(2)], shape_carrier("Shape"), vec![dim(3)]);
+        let concrete = IntTuple::new(vec![dim(2), dim(3)], env);
+        let unpacked = IntTuple::unpacked(vec![dim(2)], shape_carrier("Shape"), vec![dim(3)], env);
 
         for (case, left, right) in [
             ("gradual and concrete", &gradual, &concrete),
@@ -1858,13 +1992,18 @@ mod tests {
             ("gradual and unpacked", &gradual, &unpacked),
             ("unpacked and gradual", &unpacked, &gradual),
         ] {
-            assert_eq!(broadcast_shapes(left, right).unwrap(), gradual, "{case}");
+            assert_eq!(
+                broadcast_shapes(left, right, env).unwrap(),
+                gradual,
+                "{case}"
+            );
         }
     }
 
     #[test]
     fn broadcast_canonicalizes_arithmetic_dimensions() {
-        let n = scalar_symbol("N");
+        let env = &TestTypeEnv::new();
+        let n = scalar_symbol("N", env);
         let cases = [
             (Int::Add(Box::new(dim(2)), Box::new(dim(3))), dim(5), dim(5)),
             (
@@ -1875,18 +2014,19 @@ mod tests {
         ];
 
         for (left, right, expected) in cases {
-            assert_eq!(broadcast_dim(&left, &right, 0).unwrap(), expected);
-            assert_eq!(broadcast_dim(&right, &left, 0).unwrap(), expected);
+            assert_eq!(broadcast_dim(&left, &right, 0, env).unwrap(), expected);
+            assert_eq!(broadcast_dim(&right, &left, 0, env).unwrap(), expected);
         }
     }
 
     #[test]
     fn broadcast_fixed_rank_mismatch_reports_absolute_position() {
-        let left = IntTuple::new(vec![dim(2), dim(3), dim(4)]);
-        let right = IntTuple::new(vec![dim(5), dim(4)]);
+        let env = &TestTypeEnv::new();
+        let left = IntTuple::new(vec![dim(2), dim(3), dim(4)], env);
+        let right = IntTuple::new(vec![dim(5), dim(4)], env);
 
         assert_eq!(
-            broadcast_shapes(&left, &right)
+            broadcast_shapes(&left, &right, env)
                 .unwrap_err()
                 .display_with(&TestTypeEnv::new())
                 .to_string(),
@@ -1896,24 +2036,26 @@ mod tests {
 
     #[test]
     fn broadcast_concrete_shorter_than_unpacked_suffix_preserves_leading_suffix() {
-        let concrete = IntTuple::new(vec![dim(4)]);
+        let env = &TestTypeEnv::new();
+        let concrete = IntTuple::new(vec![dim(4)], env);
         let middle = shape_carrier("Shape");
-        let unpacked = IntTuple::unpacked(vec![dim(2)], middle.clone(), vec![dim(3), dim(1)]);
-        let expected = IntTuple::unpacked(vec![dim(2)], middle, vec![dim(3), dim(4)]);
+        let unpacked = IntTuple::unpacked(vec![dim(2)], middle.clone(), vec![dim(3), dim(1)], env);
+        let expected = IntTuple::unpacked(vec![dim(2)], middle, vec![dim(3), dim(4)], env);
 
         for (left, right) in [(&concrete, &unpacked), (&unpacked, &concrete)] {
-            assert_eq!(broadcast_shapes(left, right).unwrap(), expected);
+            assert_eq!(broadcast_shapes(left, right, env).unwrap(), expected);
         }
     }
 
     #[test]
     fn broadcast_concrete_with_whole_shape_carrier_is_ambiguous() {
-        let concrete = IntTuple::new(vec![dim(2), dim(3)]);
-        let unpacked = IntTuple::unpacked(vec![dim(9)], shape_carrier("Shape"), vec![dim(3)]);
+        let env = &TestTypeEnv::new();
+        let concrete = IntTuple::new(vec![dim(2), dim(3)], env);
+        let unpacked = IntTuple::unpacked(vec![dim(9)], shape_carrier("Shape"), vec![dim(3)], env);
 
         for (left, right) in [(&concrete, &unpacked), (&unpacked, &concrete)] {
             assert_eq!(
-                broadcast_shapes(left, right)
+                broadcast_shapes(left, right, env)
                     .unwrap_err()
                     .display_with(&TestTypeEnv::new())
                     .to_string(),
@@ -1924,44 +2066,73 @@ mod tests {
 
     #[test]
     fn broadcast_unpacked_same_middle_combines_prefixes_and_suffixes() {
+        let env = &TestTypeEnv::new();
         let middle = shape_carrier("Shape");
-        let left = IntTuple::unpacked(vec![dim(1), dim(3)], middle.clone(), vec![dim(1), dim(5)]);
-        let right = IntTuple::unpacked(vec![dim(2), dim(1)], middle.clone(), vec![dim(4), dim(1)]);
+        let left = IntTuple::unpacked(
+            vec![dim(1), dim(3)],
+            middle.clone(),
+            vec![dim(1), dim(5)],
+            env,
+        );
+        let right = IntTuple::unpacked(
+            vec![dim(2), dim(1)],
+            middle.clone(),
+            vec![dim(4), dim(1)],
+            env,
+        );
 
         assert_eq!(
-            broadcast_shapes(&left, &right).unwrap(),
-            IntTuple::unpacked(vec![dim(2), dim(3)], middle, vec![dim(4), dim(5)],)
+            broadcast_shapes(&left, &right, env).unwrap(),
+            IntTuple::unpacked(vec![dim(2), dim(3)], middle, vec![dim(4), dim(5)], env,)
         );
     }
 
     #[test]
     fn broadcast_unpacked_different_middles_degrade_to_gradual() {
+        let env = &TestTypeEnv::new();
         let left = IntTuple::unpacked(
             vec![dim(2)],
             shape_carrier("LeftShape"),
             vec![dim(1), dim(5)],
+            env,
         );
         let right = IntTuple::unpacked(
             vec![dim(4)],
             shape_carrier("RightShape"),
             vec![dim(3), dim(1)],
+            env,
         );
 
         assert_eq!(
-            broadcast_shapes(&left, &right).unwrap(),
-            IntTuple::unpacked(Vec::new(), gradual_shape_middle(), vec![dim(3), dim(5)],)
+            broadcast_shapes(&left, &right, env).unwrap(),
+            IntTuple::unpacked(
+                Vec::new(),
+                gradual_shape_middle(),
+                vec![dim(3), dim(5)],
+                env,
+            )
         );
     }
 
     #[test]
     fn broadcast_gradual_middle_absorbs_unmatched_concrete_dimensions() {
-        let concrete = IntTuple::new(vec![dim(8), dim(6), dim(2), dim(3)]);
-        let unpacked =
-            IntTuple::unpacked(vec![dim(7)], gradual_shape_middle(), vec![dim(1), dim(3)]);
-        let expected = IntTuple::unpacked(Vec::new(), gradual_shape_middle(), vec![dim(2), dim(3)]);
+        let env = &TestTypeEnv::new();
+        let concrete = IntTuple::new(vec![dim(8), dim(6), dim(2), dim(3)], env);
+        let unpacked = IntTuple::unpacked(
+            vec![dim(7)],
+            gradual_shape_middle(),
+            vec![dim(1), dim(3)],
+            env,
+        );
+        let expected = IntTuple::unpacked(
+            Vec::new(),
+            gradual_shape_middle(),
+            vec![dim(2), dim(3)],
+            env,
+        );
 
         for (left, right) in [(&concrete, &unpacked), (&unpacked, &concrete)] {
-            assert_eq!(broadcast_shapes(left, right).unwrap(), expected);
+            assert_eq!(broadcast_shapes(left, right, env).unwrap(), expected);
         }
     }
 
@@ -1980,7 +2151,7 @@ mod tests {
             Restriction::Unrestricted,
             PreInferenceVariance::Invariant,
         )));
-        let projected = IntTuple::from_types(vec![size(2), n.clone()]).to_tuple_type();
+        let projected = IntTuple::from_types(vec![size(2), n.clone()], &env).to_tuple_type(&env);
 
         assert_eq!(
             projected,
@@ -1997,8 +2168,9 @@ mod tests {
 
     #[test]
     fn unpacked_projection_preserves_shape() {
-        let projected =
-            IntTuple::unpacked(vec![dim(2)], Type::any_tuple(), vec![dim(3)]).to_tuple_type();
+        let env = &TestTypeEnv::new();
+        let projected = IntTuple::unpacked(vec![dim(2)], Type::any_tuple(), vec![dim(3)], env)
+            .to_tuple_type(env);
 
         assert_eq!(
             projected,
@@ -2012,6 +2184,7 @@ mod tests {
 
     #[test]
     fn unpacked_typevartuple_middle_projects_as_variadic() {
+        let env = &TestTypeEnv::new();
         let s = Type::Quantified(Box::new(Quantified::new(
             QuantifiedIdentity::new(
                 test_module_key("__test__"),
@@ -2024,7 +2197,8 @@ mod tests {
             Restriction::Unrestricted,
             PreInferenceVariance::Invariant,
         )));
-        let projected = IntTuple::unpacked(vec![dim(2)], s.clone(), vec![dim(3)]).to_tuple_type();
+        let projected =
+            IntTuple::unpacked(vec![dim(2)], s.clone(), vec![dim(3)], env).to_tuple_type(env);
 
         assert_eq!(
             projected,
@@ -2034,11 +2208,12 @@ mod tests {
 
     #[test]
     fn affixed_tuple_carrier_middle_projects_to_gradual_tuple_boundary() {
+        let env = &TestTypeEnv::new();
         let middle = Type::Var(Var::ZERO);
-        let shape = IntTuple::unpacked(vec![dim(1)], middle.clone(), vec![dim(2)]);
+        let shape = IntTuple::unpacked(vec![dim(1)], middle.clone(), vec![dim(2)], env);
 
         assert_eq!(
-            shape.to_tuple_type(),
+            shape.to_tuple_type(env),
             Type::Tuple(Tuple::unpacked(
                 vec![size(1)],
                 Type::Tuple(Tuple::Unbounded(Box::new(gradual_size()))),
@@ -2046,16 +2221,16 @@ mod tests {
             ))
         );
         assert_eq!(
-            IntTuple::from_tuple(shape.to_tuple()),
-            IntTuple::unpacked(vec![dim(1)], gradual_shape_middle(), vec![dim(2)])
+            IntTuple::from_tuple(shape.to_tuple(env), env),
+            IntTuple::unpacked(vec![dim(1)], gradual_shape_middle(), vec![dim(2)], env)
         );
         assert_eq!(
-            shape_to_tuple_carrier_arg(&shape),
+            shape_to_tuple_carrier_arg(&shape, env),
             shape_to_tuple_carrier(&shape)
         );
 
-        let whole_shape = IntTuple::unpacked(Vec::new(), middle.clone(), Vec::new());
-        assert_eq!(shape_to_tuple_carrier_arg(&whole_shape), middle);
+        let whole_shape = IntTuple::unpacked(Vec::new(), middle.clone(), Vec::new(), env);
+        assert_eq!(shape_to_tuple_carrier_arg(&whole_shape, env), middle);
     }
 
     #[test]
@@ -2075,7 +2250,7 @@ mod tests {
         )));
 
         assert_eq!(
-            IntTuple::unpacked(vec![dim(1)], middle, vec![dim(2)])
+            IntTuple::unpacked(vec![dim(1)], middle, vec![dim(2)], &env)
                 .display_with(&env)
                 .to_string(),
             "1, *S, 2"
@@ -2113,27 +2288,30 @@ mod tests {
 
     #[test]
     fn literal_carrier_to_concrete_shape() {
+        let env = &TestTypeEnv::new();
         let carrier = concrete_carrier(vec![literal(3), literal(4), literal(5)]);
         assert_eq!(
-            tuple_carrier_to_shape(&carrier),
-            Some(IntTuple::from_types(vec![size(3), size(4), size(5)]))
+            tuple_carrier_to_shape(&carrier, env),
+            Some(IntTuple::from_types(vec![size(3), size(4), size(5)], env))
         );
     }
 
     #[test]
     fn concrete_round_trip_both_directions() {
-        let shape = IntTuple::from_types(vec![size(2), size(3)]);
+        let env = &TestTypeEnv::new();
+        let shape = IntTuple::from_types(vec![size(2), size(3)], env);
         let carrier = shape_to_tuple_carrier(&shape);
-        assert_eq!(tuple_carrier_to_shape(&carrier), Some(shape.clone()));
+        assert_eq!(tuple_carrier_to_shape(&carrier, env), Some(shape.clone()));
 
         let carrier = concrete_carrier(vec![literal(2), literal(3)]);
-        let shape = tuple_carrier_to_shape(&carrier).unwrap();
+        let shape = tuple_carrier_to_shape(&carrier, env).unwrap();
         assert_eq!(shape_to_tuple_carrier(&shape), carrier);
     }
 
     #[test]
     fn explicit_any_internal_dimension_becomes_gradual_int_carrier() {
-        let shape = IntTuple::from_types(vec![Type::Any(AnyStyle::Explicit)]);
+        let env = &TestTypeEnv::new();
+        let shape = IntTuple::from_types(vec![Type::Any(AnyStyle::Explicit)], env);
         assert_eq!(
             shape_to_tuple_carrier(&shape),
             concrete_carrier(vec![gradual_size()])
@@ -2142,7 +2320,8 @@ mod tests {
 
     #[test]
     fn error_any_internal_dimension_becomes_gradual_int_carrier() {
-        let shape = IntTuple::from_types(vec![Type::Any(AnyStyle::Error)]);
+        let env = &TestTypeEnv::new();
+        let shape = IntTuple::from_types(vec![Type::Any(AnyStyle::Error)], env);
         assert_eq!(
             shape_to_tuple_carrier(&shape),
             concrete_carrier(vec![gradual_size()])
@@ -2151,65 +2330,73 @@ mod tests {
 
     #[test]
     fn symbolic_internal_dimension_round_trips_through_size_carrier() {
+        let env = &TestTypeEnv::new();
         let var = Type::Var(Var::ZERO);
-        let shape = IntTuple::from_types(vec![var.clone()]);
+        let shape = IntTuple::from_types(vec![var.clone()], env);
         let carrier = concrete_carrier(vec![Type::Int(Int::Symbolic(Box::new(var)))]);
 
         assert_eq!(shape_to_tuple_carrier(&shape), carrier);
-        assert_eq!(tuple_carrier_to_shape(&carrier), Some(shape));
+        assert_eq!(tuple_carrier_to_shape(&carrier, env), Some(shape));
     }
 
     #[test]
     fn raw_internal_intvar_carrier_elements_pass_through() {
+        let env = &TestTypeEnv::new();
         let quantified = Type::Quantified(Box::new(fake_tparam("N", QuantifiedKind::IntVar)));
         let dims = vec![size(8), Type::Any(AnyStyle::Explicit), quantified];
 
         assert_eq!(
-            tuple_carrier_to_shape(&concrete_carrier(dims.clone())),
-            Some(IntTuple::from_types(dims))
+            tuple_carrier_to_shape(&concrete_carrier(dims.clone()), env),
+            Some(IntTuple::from_types(dims, env))
         );
     }
 
     #[test]
     fn int_carriers_with_internal_operands_pass_through() {
+        let env = &TestTypeEnv::new();
         let quantified = Type::Quantified(Box::new(fake_tparam("N", QuantifiedKind::IntVar)));
-        let symint = Type::Int(Int::add(quantified.clone(), size(1)));
+        let symint = Type::Int(Int::add(quantified.clone(), size(1), env));
 
         assert_eq!(
-            tuple_carrier_to_shape(&concrete_carrier(vec![symint.clone()])),
-            Some(IntTuple::from_types(vec![symint.clone()]))
+            tuple_carrier_to_shape(&concrete_carrier(vec![symint.clone()]), env),
+            Some(IntTuple::from_types(vec![symint.clone()], env))
         );
     }
 
     #[test]
     fn exact_int_bound_tuple_elements_project_gradually() {
+        let env = &TestTypeEnv::new();
         for type_var in [
             pep695_type_var("N", Restriction::Bound(gradual_size())),
             legacy_type_var("N", Restriction::Bound(gradual_size())),
         ] {
             let shape_arg = concrete_carrier(vec![type_var.clone()]);
             assert_eq!(
-                tuple_carrier_to_shape(&shape_arg),
-                Some(IntTuple::from_ints(vec![Int::Int]))
+                tuple_carrier_to_shape(&shape_arg, env),
+                Some(IntTuple::from_ints(vec![Int::Int], env))
             );
         }
 
         // A raw `IntVar` is unaffected and still projects to a symbolic leaf.
         let int_var = Type::Quantified(Box::new(fake_tparam("N", QuantifiedKind::IntVar)));
         assert_eq!(
-            tuple_carrier_to_shape(&concrete_carrier(vec![int_var.clone()])),
-            Some(IntTuple::from_ints(vec![Int::Symbolic(Box::new(int_var))]))
+            tuple_carrier_to_shape(&concrete_carrier(vec![int_var.clone()]), env),
+            Some(IntTuple::from_ints(
+                vec![Int::Symbolic(Box::new(int_var))],
+                env
+            ))
         );
     }
 
     #[test]
     fn bare_int_bound_type_var_is_not_a_whole_shape() {
+        let env = &TestTypeEnv::new();
         for type_var in [
             pep695_type_var("N", Restriction::Bound(gradual_size())),
             legacy_type_var("N", Restriction::Bound(gradual_size())),
         ] {
-            assert!(!is_tuple_carrier_shape_middle(&type_var));
-            assert_eq!(tuple_carrier_to_shape(&type_var), None);
+            assert!(!is_tuple_carrier_shape_middle(&type_var, env));
+            assert_eq!(tuple_carrier_to_shape(&type_var, env), None);
         }
     }
 
@@ -2228,7 +2415,7 @@ mod tests {
                 legacy_type_var("T", restriction.clone()),
             ] {
                 assert_eq!(
-                    tuple_carrier_to_shape(&concrete_carrier(vec![type_var])),
+                    tuple_carrier_to_shape(&concrete_carrier(vec![type_var]), &env),
                     None
                 );
             }
@@ -2237,6 +2424,7 @@ mod tests {
 
     #[test]
     fn raw_typevar_carrier_projects_to_variadic_shape() {
+        let env = &TestTypeEnv::new();
         let carrier = Type::Quantified(Box::new(Quantified::new(
             QuantifiedIdentity::new(
                 test_module_key("__test__"),
@@ -2249,48 +2437,54 @@ mod tests {
             Restriction::Unrestricted,
             PreInferenceVariance::Invariant,
         )));
-        let shape = IntTuple::unpacked(Vec::new(), carrier.clone(), Vec::new());
+        let shape = IntTuple::unpacked(Vec::new(), carrier.clone(), Vec::new(), env);
 
-        assert_eq!(tuple_carrier_to_shape(&carrier), Some(shape.clone()));
-        assert_eq!(shape_to_tuple_carrier_arg(&shape), carrier);
+        assert_eq!(tuple_carrier_to_shape(&carrier, env), Some(shape.clone()));
+        assert_eq!(shape_to_tuple_carrier_arg(&shape, env), carrier);
 
         let carrier = Type::Var(Var::ZERO);
-        let shape = IntTuple::unpacked(Vec::new(), carrier.clone(), Vec::new());
-        assert_eq!(shape_to_tuple_carrier_arg(&shape), carrier);
+        let shape = IntTuple::unpacked(Vec::new(), carrier.clone(), Vec::new(), env);
+        assert_eq!(shape_to_tuple_carrier_arg(&shape, env), carrier);
     }
 
     #[test]
     fn shape_arg_type_is_first_class_int_tuple() {
-        let shape = IntTuple::from_types(vec![size(2), size(3)]);
+        let env = &TestTypeEnv::new();
+        let shape = IntTuple::from_types(vec![size(2), size(3)], env);
         let shape_arg = shape.to_shape_arg_type();
         assert_eq!(shape_arg, Type::IntTuple(Box::new(shape.clone())));
-        assert_eq!(IntTuple::from_shape_arg_type(&shape_arg), Some(shape));
+        assert_eq!(IntTuple::from_shape_arg_type(&shape_arg, env), Some(shape));
     }
 
     #[test]
     fn normalize_rebuilds_raw_representations_and_preserves_middle() {
-        let raw_concrete = IntTuple(IntTupleRepr::Concrete(vec![Int::add(size(1), size(2))]));
-        let concrete = IntTuple::from_types(vec![size(3)]);
+        let env = &TestTypeEnv::new();
+        let raw_concrete = IntTuple(IntTupleRepr::Concrete(vec![Int::add(
+            size(1),
+            size(2),
+            env,
+        )]));
+        let concrete = IntTuple::from_types(vec![size(3)], env);
         assert_ne!(raw_concrete, concrete);
-        assert_eq!(raw_concrete.normalize(), concrete);
+        assert_eq!(raw_concrete.normalize(env), concrete);
         assert_eq!(
-            IntTuple::from_shape_arg_type(&Type::IntTuple(Box::new(raw_concrete))),
+            IntTuple::from_shape_arg_type(&Type::IntTuple(Box::new(raw_concrete)), env),
             Some(concrete.clone())
         );
 
-        let gradual = IntTuple(IntTupleRepr::Gradual).normalize();
+        let gradual = IntTuple(IntTupleRepr::Gradual).normalize(env);
         assert_eq!(gradual, IntTuple::shapeless());
 
         let middle = Type::Var(Var::ZERO);
         let raw_unpacked = IntTuple(IntTupleRepr::Unpacked {
-            prefix: vec![Int::add(size(1), size(2))],
+            prefix: vec![Int::add(size(1), size(2), env)],
             middle: Box::new(middle.clone()),
-            suffix: vec![Int::add(size(3), size(4))],
+            suffix: vec![Int::add(size(3), size(4), env)],
         });
-        let unpacked = raw_unpacked.normalize();
+        let unpacked = raw_unpacked.normalize(env);
         assert_eq!(
             unpacked,
-            IntTuple::unpacked(vec![dim(3)], middle.clone(), vec![dim(7)])
+            IntTuple::unpacked(vec![dim(3)], middle.clone(), vec![dim(7)], env)
         );
         assert!(matches!(
             unpacked.view(),
@@ -2298,40 +2492,43 @@ mod tests {
         ));
 
         for normalized in [concrete, gradual, unpacked] {
-            assert_eq!(normalized.normalize(), normalized);
+            assert_eq!(normalized.normalize(env), normalized);
         }
     }
 
     #[test]
     fn unpacked_first_class_int_tuple_middle_flattens() {
-        let middle = IntTuple::from_types(vec![size(3), size(4)]).to_shape_arg_type();
+        let env = &TestTypeEnv::new();
+        let middle = IntTuple::from_types(vec![size(3), size(4)], env).to_shape_arg_type();
         assert_eq!(
-            IntTuple::unpacked(vec![dim(2)], middle, vec![dim(5)]),
-            IntTuple::from_types(vec![size(2), size(3), size(4), size(5)])
+            IntTuple::unpacked(vec![dim(2)], middle, vec![dim(5)], env),
+            IntTuple::from_types(vec![size(2), size(3), size(4), size(5)], env)
         );
     }
 
     #[test]
     fn from_shape_arg_type_normalizes_raw_nested_int_tuple() {
-        let inner = IntTuple::from_types(vec![size(2), size(3)]);
+        let env = &TestTypeEnv::new();
+        let inner = IntTuple::from_types(vec![size(2), size(3)], env);
         let nested = IntTuple(IntTupleRepr::Unpacked {
             prefix: Vec::new(),
             middle: Box::new(inner.to_shape_arg_type()),
             suffix: Vec::new(),
         })
         .to_shape_arg_type();
-        assert_eq!(IntTuple::from_shape_arg_type(&nested), Some(inner));
+        assert_eq!(IntTuple::from_shape_arg_type(&nested, env), Some(inner));
     }
 
     #[test]
     fn finite_tuple_unpack_flattens() {
+        let env = &TestTypeEnv::new();
         let middle = Type::Tuple(Tuple::Concrete(vec![
             size(2),
             LitInt::new(3).to_explicit_type(),
         ]));
         assert_eq!(
-            IntTuple::unpacked(vec![dim(1)], middle, vec![dim(4)]),
-            IntTuple::from_types(vec![size(1), size(2), size(3), size(4)])
+            IntTuple::unpacked(vec![dim(1)], middle, vec![dim(4)], env),
+            IntTuple::from_types(vec![size(1), size(2), size(3), size(4)], env)
         );
     }
 
@@ -2347,45 +2544,49 @@ mod tests {
             Type::Quantified(Box::new(fake_tparam("P", QuantifiedKind::ParamSpec))),
             Type::Quantified(Box::new(fake_tparam("Ts", QuantifiedKind::TypeVarTuple))),
         ]));
-        let shape = IntTuple::unpacked(vec![dim(1)], middle, vec![dim(4)]);
-        let expected = IntTuple::from_types(vec![
-            size(1),
-            size(2),
-            gradual_size(),
-            size(3),
-            gradual_size(),
-            gradual_size(),
-            gradual_size(),
-            gradual_size(),
-            size(4),
-        ]);
+        let shape = IntTuple::unpacked(vec![dim(1)], middle, vec![dim(4)], &env);
+        let expected = IntTuple::from_types(
+            vec![
+                size(1),
+                size(2),
+                gradual_size(),
+                size(3),
+                gradual_size(),
+                gradual_size(),
+                gradual_size(),
+                gradual_size(),
+                size(4),
+            ],
+            &env,
+        );
 
         assert!(matches!(shape.view(), IntTupleView::Concrete(_)));
         assert_eq!(shape, expected);
-        assert_eq!(shape.to_tuple_type(), expected.to_tuple_type());
-        assert_eq!(IntTuple::from_tuple(shape.to_tuple()), shape);
+        assert_eq!(shape.to_tuple_type(&env), expected.to_tuple_type(&env));
+        assert_eq!(IntTuple::from_tuple(shape.to_tuple(&env), &env), shape);
     }
 
     #[test]
     fn invalid_non_tuple_middle_recovers_as_shapeless() {
         let env = TestTypeEnv::new();
         let middle = Type::ClassType(fake_class_type(&env, "builtins", "str"));
-        let shape = IntTuple::unpacked(vec![dim(1)], middle, vec![dim(2)]);
+        let shape = IntTuple::unpacked(vec![dim(1)], middle, vec![dim(2)], &env);
 
         assert_eq!(shape, IntTuple::shapeless());
         assert_eq!(
-            shape.to_tuple_type(),
+            shape.to_tuple_type(&env),
             Type::Tuple(Tuple::Unbounded(Box::new(gradual_size())))
         );
-        assert_eq!(IntTuple::from_tuple(shape.to_tuple()), shape);
+        assert_eq!(IntTuple::from_tuple(shape.to_tuple(&env), &env), shape);
     }
 
     #[test]
     fn any_middle_recovers_with_gradual_unbounded_middle() {
-        let shapeless = IntTuple::unpacked(Vec::new(), Type::any_implicit(), Vec::new());
+        let env = &TestTypeEnv::new();
+        let shapeless = IntTuple::unpacked(Vec::new(), Type::any_implicit(), Vec::new(), env);
         assert_eq!(shapeless, IntTuple::shapeless());
 
-        let shape = IntTuple::unpacked(vec![dim(1)], Type::any_implicit(), vec![dim(2)]);
+        let shape = IntTuple::unpacked(vec![dim(1)], Type::any_implicit(), vec![dim(2)], env);
 
         assert_eq!(
             shape,
@@ -2393,9 +2594,10 @@ mod tests {
                 vec![dim(1)],
                 IntTuple::shapeless().to_shape_arg_type(),
                 vec![dim(2)],
+                env,
             )
         );
-        assert_eq!(IntTuple::from_tuple(shape.to_tuple()), shape);
+        assert_eq!(IntTuple::from_tuple(shape.to_tuple(env), env), shape);
     }
 
     #[test]
@@ -2404,7 +2606,7 @@ mod tests {
         let middle = Type::Tuple(Tuple::Unbounded(Box::new(Type::ClassType(
             fake_class_type(&env, "builtins", "str"),
         ))));
-        let shape = IntTuple::unpacked(vec![dim(1)], middle, vec![dim(2)]);
+        let shape = IntTuple::unpacked(vec![dim(1)], middle, vec![dim(2)], &env);
 
         assert_eq!(
             shape,
@@ -2412,13 +2614,15 @@ mod tests {
                 vec![dim(1)],
                 IntTuple::shapeless().to_shape_arg_type(),
                 vec![dim(2)],
+                &env,
             )
         );
-        assert_eq!(IntTuple::from_tuple(shape.to_tuple()), shape);
+        assert_eq!(IntTuple::from_tuple(shape.to_tuple(&env), &env), shape);
     }
 
     #[test]
     fn invalid_quantified_unbounded_middle_elements_recover_to_gradual() {
+        let env = &TestTypeEnv::new();
         let invalid_elements = [
             Type::Quantified(Box::new(fake_tparam("T", QuantifiedKind::TypeVar))),
             Type::Quantified(Box::new(fake_tparam("P", QuantifiedKind::ParamSpec))),
@@ -2427,7 +2631,7 @@ mod tests {
         ];
         for elt in invalid_elements {
             let middle = Type::Tuple(Tuple::Unbounded(Box::new(elt)));
-            let shape = IntTuple::unpacked(vec![dim(1)], middle, vec![dim(2)]);
+            let shape = IntTuple::unpacked(vec![dim(1)], middle, vec![dim(2)], env);
 
             assert_eq!(
                 shape,
@@ -2435,9 +2639,10 @@ mod tests {
                     vec![dim(1)],
                     IntTuple::shapeless().to_shape_arg_type(),
                     vec![dim(2)],
+                    env,
                 )
             );
-            assert_eq!(IntTuple::from_tuple(shape.to_tuple()), shape);
+            assert_eq!(IntTuple::from_tuple(shape.to_tuple(env), env), shape);
         }
     }
 
@@ -2460,12 +2665,12 @@ mod tests {
                 Type::Int(Int::Symbolic(Box::new(type_var))),
             ),
             (
-                Type::Int(Int::add(size(1), size(2))),
+                Type::Int(Int::add(size(1), size(2), &env)),
                 Type::Int(Int::Literal(3)),
             ),
         ] {
             let middle = Type::Tuple(Tuple::Unbounded(Box::new(elt)));
-            let shape = IntTuple::unpacked(vec![dim(1)], middle, vec![dim(2)]);
+            let shape = IntTuple::unpacked(vec![dim(1)], middle, vec![dim(2)], &env);
 
             assert_eq!(
                 shape,
@@ -2473,16 +2678,18 @@ mod tests {
                     vec![dim(1)],
                     Type::Tuple(Tuple::Unbounded(Box::new(expected))),
                     vec![dim(2)],
+                    &env,
                 )
             );
-            assert_eq!(IntTuple::from_tuple(shape.to_tuple()), shape);
+            assert_eq!(IntTuple::from_tuple(shape.to_tuple(&env), &env), shape);
         }
     }
 
     #[test]
     fn ordinary_var_unbounded_middle_element_recovers_to_gradual() {
+        let env = &TestTypeEnv::new();
         let middle = Type::Tuple(Tuple::Unbounded(Box::new(Type::Var(Var::ZERO))));
-        let shape = IntTuple::unpacked(vec![dim(1)], middle, vec![dim(2)]);
+        let shape = IntTuple::unpacked(vec![dim(1)], middle, vec![dim(2)], env);
 
         assert_eq!(
             shape,
@@ -2490,88 +2697,96 @@ mod tests {
                 vec![dim(1)],
                 IntTuple::shapeless().to_shape_arg_type(),
                 vec![dim(2)],
+                env,
             )
         );
-        assert_eq!(IntTuple::from_tuple(shape.to_tuple()), shape);
+        assert_eq!(IntTuple::from_tuple(shape.to_tuple(env), env), shape);
     }
 
     #[test]
     fn invalid_quantified_middle_kinds_recover_as_shapeless() {
+        let env = &TestTypeEnv::new();
         for kind in [QuantifiedKind::IntVar, QuantifiedKind::ParamSpec] {
             let middle = Type::Quantified(Box::new(fake_tparam("Invalid", kind)));
-            let shape = IntTuple::unpacked(vec![dim(1)], middle, vec![dim(2)]);
+            let shape = IntTuple::unpacked(vec![dim(1)], middle, vec![dim(2)], env);
 
             assert_eq!(shape, IntTuple::shapeless());
-            assert_eq!(IntTuple::from_tuple(shape.to_tuple()), shape);
+            assert_eq!(IntTuple::from_tuple(shape.to_tuple(env), env), shape);
         }
     }
 
     #[test]
     fn scalar_typevar_middle_is_preserved_as_tuple_carrier() {
+        let env = &TestTypeEnv::new();
         let quantified = Type::Quantified(Box::new(fake_tparam("Shape", QuantifiedKind::TypeVar)));
-        let whole_shape = IntTuple::unpacked(Vec::new(), quantified.clone(), Vec::new());
+        let whole_shape = IntTuple::unpacked(Vec::new(), quantified.clone(), Vec::new(), env);
         assert_eq!(
             whole_shape,
-            IntTuple::unpacked(Vec::new(), quantified.clone(), Vec::new(),)
+            IntTuple::unpacked(Vec::new(), quantified.clone(), Vec::new(), env,)
         );
 
-        let affixed = IntTuple::unpacked(vec![dim(1)], quantified.clone(), vec![dim(2)]);
+        let affixed = IntTuple::unpacked(vec![dim(1)], quantified.clone(), vec![dim(2)], env);
         assert_eq!(
             affixed,
-            IntTuple::unpacked(vec![dim(1)], quantified, vec![dim(2)],)
+            IntTuple::unpacked(vec![dim(1)], quantified, vec![dim(2)], env,)
         );
 
         let direct = Type::TypeVar(fake_type_var("Shape", QuantifiedKind::TypeVar));
-        let whole_shape = IntTuple::unpacked(Vec::new(), direct.clone(), Vec::new());
+        let whole_shape = IntTuple::unpacked(Vec::new(), direct.clone(), Vec::new(), env);
         assert_eq!(
             whole_shape,
-            IntTuple::unpacked(Vec::new(), direct.clone(), Vec::new(),)
+            IntTuple::unpacked(Vec::new(), direct.clone(), Vec::new(), env,)
         );
-        let affixed = IntTuple::unpacked(vec![dim(1)], direct.clone(), vec![dim(2)]);
+        let affixed = IntTuple::unpacked(vec![dim(1)], direct.clone(), vec![dim(2)], env);
         assert_eq!(
             affixed,
-            IntTuple::unpacked(vec![dim(1)], direct, vec![dim(2)],)
+            IntTuple::unpacked(vec![dim(1)], direct, vec![dim(2)], env,)
         );
     }
 
     #[test]
     fn true_unresolved_variadic_middles_are_preserved() {
+        let env = &TestTypeEnv::new();
         for middle in [
             Type::Quantified(Box::new(fake_tparam("Shape", QuantifiedKind::TypeVarTuple))),
             Type::TypeVarTuple(fake_type_var_tuple("Shape")),
             Type::Var(Var::ZERO),
         ] {
-            let shape = IntTuple::unpacked(vec![dim(1)], middle.clone(), vec![dim(2)]);
+            let shape = IntTuple::unpacked(vec![dim(1)], middle.clone(), vec![dim(2)], env);
 
             assert_eq!(
                 shape,
-                IntTuple::unpacked(vec![dim(1)], middle, vec![dim(2)],)
+                IntTuple::unpacked(vec![dim(1)], middle, vec![dim(2)], env,)
             );
-            if is_tuple_carrier_shape_middle(match shape.view() {
-                IntTupleView::Unpacked { middle, .. } => middle,
-                _ => unreachable!("test constructs unpacked shapes"),
-            }) {
+            if is_tuple_carrier_shape_middle(
+                match shape.view() {
+                    IntTupleView::Unpacked { middle, .. } => middle,
+                    _ => unreachable!("test constructs unpacked shapes"),
+                },
+                env,
+            ) {
                 assert_eq!(
-                    IntTuple::from_tuple(shape.to_tuple()),
-                    IntTuple::unpacked(vec![dim(1)], gradual_shape_middle(), vec![dim(2)])
+                    IntTuple::from_tuple(shape.to_tuple(env), env),
+                    IntTuple::unpacked(vec![dim(1)], gradual_shape_middle(), vec![dim(2)], env)
                 );
             } else {
-                assert_eq!(IntTuple::from_tuple(shape.to_tuple()), shape);
+                assert_eq!(IntTuple::from_tuple(shape.to_tuple(env), env), shape);
             }
         }
     }
 
     #[test]
     fn unpacked_carrier_round_trip() {
+        let env = &TestTypeEnv::new();
         // tuple[Literal[2], *Ts, Literal[3]] <-> Unpacked([2], Ts, [3]).
         let middle = Type::Var(Var::ZERO);
-        let shape = IntTuple::unpacked(vec![dim(2)], middle.clone(), vec![dim(3)]);
+        let shape = IntTuple::unpacked(vec![dim(2)], middle.clone(), vec![dim(3)], env);
         let carrier = shape_to_tuple_carrier(&shape);
         assert_eq!(
             carrier,
             Type::Tuple(Tuple::unpacked(vec![literal(2)], middle, vec![literal(3)],))
         );
-        assert_eq!(tuple_carrier_to_shape(&carrier), Some(shape));
+        assert_eq!(tuple_carrier_to_shape(&carrier, env), Some(shape));
     }
 
     #[test]
@@ -2582,14 +2797,14 @@ mod tests {
         let direct = Type::Tuple(Tuple::Unbounded(Box::new(Type::ClassType(
             fake_class_type(&env, "builtins", "str"),
         ))));
-        assert_eq!(tuple_carrier_to_shape(&direct), None);
+        assert_eq!(tuple_carrier_to_shape(&direct, &env), None);
 
         let unpacked = Type::Tuple(Tuple::unpacked(
             vec![literal(1)],
             direct.clone(),
             Vec::new(),
         ));
-        assert_eq!(tuple_carrier_to_shape(&unpacked), None);
+        assert_eq!(tuple_carrier_to_shape(&unpacked, &env), None);
 
         // The same holds for an unbounded tuple nested inside an unpacked middle.
         let nested = Type::Tuple(Tuple::unpacked(
@@ -2597,7 +2812,7 @@ mod tests {
             Type::Tuple(Tuple::unpacked(vec![literal(2)], direct, Vec::new())),
             vec![literal(3)],
         ));
-        assert_eq!(tuple_carrier_to_shape(&nested), None);
+        assert_eq!(tuple_carrier_to_shape(&nested, &env), None);
     }
 
     #[test]
@@ -2612,14 +2827,17 @@ mod tests {
         ))));
         let shapeless = IntTuple::shapeless();
         assert_eq!(
-            tuple_carrier_to_shape(&any_unbounded),
+            tuple_carrier_to_shape(&any_unbounded, &env),
             Some(shapeless.clone())
         );
         assert_eq!(
-            tuple_carrier_to_shape(&internal_unbounded),
+            tuple_carrier_to_shape(&internal_unbounded, &env),
             Some(shapeless.clone())
         );
-        assert_eq!(tuple_carrier_to_shape(&int_unbounded), Some(shapeless));
+        assert_eq!(
+            tuple_carrier_to_shape(&int_unbounded, &env),
+            Some(shapeless)
+        );
     }
 
     #[test]
@@ -2631,8 +2849,8 @@ mod tests {
             vec![literal(2)],
         ));
         assert_eq!(
-            tuple_carrier_to_shape(&valid),
-            Some(IntTuple::from_types(vec![size(1), size(3), size(2)]))
+            tuple_carrier_to_shape(&valid, &env),
+            Some(IntTuple::from_types(vec![size(1), size(3), size(2)], &env))
         );
 
         let invalid = Type::Tuple(Tuple::unpacked(
@@ -2642,11 +2860,12 @@ mod tests {
             ))])),
             vec![literal(2)],
         ));
-        assert_eq!(tuple_carrier_to_shape(&invalid), None);
+        assert_eq!(tuple_carrier_to_shape(&invalid, &env), None);
     }
 
     #[test]
     fn nested_concrete_tuple_carrier_middle_is_recursively_flattened() {
+        let env = &TestTypeEnv::new();
         let carrier = Type::Tuple(Tuple::unpacked(
             vec![literal(1)],
             Type::Tuple(Tuple::unpacked(
@@ -2658,19 +2877,17 @@ mod tests {
         ));
 
         assert_eq!(
-            tuple_carrier_to_shape(&carrier),
-            Some(IntTuple::from_types(vec![
-                size(1),
-                size(2),
-                size(3),
-                size(4),
-                size(5),
-            ]))
+            tuple_carrier_to_shape(&carrier, env),
+            Some(IntTuple::from_types(
+                vec![size(1), size(2), size(3), size(4), size(5),],
+                env
+            ))
         );
     }
 
     #[test]
     fn nested_unbounded_tuple_carrier_middle_recovers_to_gradual() {
+        let env = &TestTypeEnv::new();
         let carrier = Type::Tuple(Tuple::unpacked(
             vec![literal(1)],
             Type::Tuple(Tuple::unpacked(
@@ -2682,11 +2899,12 @@ mod tests {
         ));
 
         assert_eq!(
-            tuple_carrier_to_shape(&carrier),
+            tuple_carrier_to_shape(&carrier, env),
             Some(IntTuple::unpacked(
                 vec![dim(1), dim(2)],
                 gradual_shape_middle(),
                 vec![dim(4), dim(5)],
+                env,
             ))
         );
     }
@@ -2701,11 +2919,12 @@ mod tests {
         ));
 
         assert_eq!(
-            tuple_carrier_to_shape(&carrier),
+            tuple_carrier_to_shape(&carrier, &env),
             Some(IntTuple::unpacked(
                 vec![dim(1)],
                 gradual_shape_middle(),
                 vec![dim(2)],
+                &env,
             ))
         );
 
@@ -2714,39 +2933,43 @@ mod tests {
             Type::Tuple(Tuple::Unbounded(Box::new(literal(5)))),
             vec![literal(2)],
         ));
-        assert_eq!(tuple_carrier_to_shape(&invalid_prefix), None);
+        assert_eq!(tuple_carrier_to_shape(&invalid_prefix, &env), None);
     }
 
     #[test]
     fn bare_var_internal_tuple_middle_scalar_position_recovers_to_gradual_dim() {
+        let env = &TestTypeEnv::new();
         let middle = Type::Tuple(Tuple::Concrete(vec![Type::Var(Var::ZERO)]));
-        let shape = IntTuple::unpacked(vec![dim(1)], middle, vec![dim(2)]);
+        let shape = IntTuple::unpacked(vec![dim(1)], middle, vec![dim(2)], env);
 
         assert_eq!(
             shape,
-            IntTuple::from_types(vec![size(1), gradual_size(), size(2)])
+            IntTuple::from_types(vec![size(1), gradual_size(), size(2)], env)
         );
     }
 
     #[test]
     fn bare_var_tuple_carrier_scalar_position_recovers_to_gradual_dim() {
+        let env = &TestTypeEnv::new();
         assert_eq!(
-            tuple_carrier_to_shape(&concrete_carrier(vec![Type::Var(Var::ZERO)])),
-            Some(IntTuple::from_types(vec![gradual_size()]))
+            tuple_carrier_to_shape(&concrete_carrier(vec![Type::Var(Var::ZERO)]), env),
+            Some(IntTuple::from_types(vec![gradual_size()], env))
         );
     }
 
     #[test]
     fn unsupported_carrier_elements_fail() {
+        let env = &TestTypeEnv::new();
         // A non-int literal element is not a valid dimension.
         let carrier = concrete_carrier(vec![LitInt::new(0).to_explicit_type(), bool_literal()]);
-        assert_eq!(tuple_carrier_to_shape(&carrier), None);
+        assert_eq!(tuple_carrier_to_shape(&carrier, env), None);
         // A non-tuple carrier is not convertible at all.
-        assert_eq!(tuple_carrier_to_shape(&literal(3)), None);
+        assert_eq!(tuple_carrier_to_shape(&literal(3), env), None);
     }
 
     #[test]
     fn invalid_quantified_carrier_elements_fail_front_door() {
+        let env = &TestTypeEnv::new();
         for elt in [
             Type::Quantified(Box::new(fake_tparam("T", QuantifiedKind::TypeVar))),
             Type::Quantified(Box::new(fake_tparam("P", QuantifiedKind::ParamSpec))),
@@ -2754,23 +2977,28 @@ mod tests {
             Type::TypeVar(fake_type_var("T", QuantifiedKind::TypeVar)),
             Type::TypeVarTuple(fake_type_var_tuple("Ts")),
         ] {
-            assert_eq!(tuple_carrier_to_shape(&concrete_carrier(vec![elt])), None);
+            assert_eq!(
+                tuple_carrier_to_shape(&concrete_carrier(vec![elt]), env),
+                None
+            );
         }
     }
 
     #[test]
     fn unsupported_int_operands_fail() {
+        let env = &TestTypeEnv::new();
         let invalid_int = Type::Int(Int::Symbolic(Box::new(literal(1))));
         assert_eq!(
-            tuple_carrier_to_shape(&concrete_carrier(vec![invalid_int.clone()])),
+            tuple_carrier_to_shape(&concrete_carrier(vec![invalid_int.clone()]), env),
             None
         );
     }
 
     #[test]
     fn int_tuple_product_overflow_is_gradual() {
+        let env = &TestTypeEnv::new();
         let symbolic = Int::Symbolic(Box::new(Type::Var(Var::ZERO)));
-        let mut shape = IntTuple::new(vec![symbolic, Int::Literal(2)]);
+        let mut shape = IntTuple::new(vec![symbolic, Int::Literal(2)], env);
         let mut replacements = 0;
         shape.visit_mut(&mut |ty: &mut Type| {
             *ty = Type::Int(Int::Literal(i64::MAX));
@@ -2778,17 +3006,18 @@ mod tests {
         });
 
         assert_eq!(replacements, 1);
-        assert_eq!(shape.product(), Int::Int);
+        assert_eq!(shape.product(env), Int::Int);
     }
 
     #[test]
     fn int_tuple_product_rejects_unrepresentable_symbolic_literals() {
+        let env = &TestTypeEnv::new();
         let too_large = Int::Symbolic(Box::new(
             Lit::Int(LitInt::from_ast(&AstInt::from(i64::MAX as u64 + 1))).to_implicit_type(),
         ));
         let nested = Int::FloorDiv(Box::new(too_large), Box::new(Int::Literal(2)));
 
-        assert_eq!(IntTuple::new(vec![nested]).product(), Int::Int);
+        assert_eq!(IntTuple::new(vec![nested], env).product(env), Int::Int);
     }
 
     #[test]
@@ -2817,7 +3046,8 @@ mod tests {
 
     #[test]
     fn int_tuple_product_preserves_single_complex_factor_after_substitution() {
-        let mut shape = IntTuple::new(vec![Int::Symbolic(Box::new(Type::Var(Var::ZERO)))]);
+        let env = &TestTypeEnv::new();
+        let mut shape = IntTuple::new(vec![Int::Symbolic(Box::new(Type::Var(Var::ZERO)))], env);
         let mut replacements = 0;
         shape.visit_mut(&mut |ty: &mut Type| {
             let atom = || Int::Symbolic(Box::new(Type::Var(Var::ZERO)));
@@ -2830,21 +3060,25 @@ mod tests {
         });
 
         assert_eq!(replacements, 1);
-        assert_ne!(shape.product(), Int::Int);
+        assert_ne!(shape.product(env), Int::Int);
     }
 
     #[test]
     fn int_tuple_product_ignores_unit_factors_before_bounding_expansion() {
+        let env = &TestTypeEnv::new();
         let symbolic = || Int::Symbolic(Box::new(Type::Var(Var::ZERO)));
-        let mut shape = IntTuple::new(vec![
-            symbolic(),
-            symbolic(),
-            symbolic(),
-            symbolic(),
-            symbolic(),
-            symbolic(),
-            symbolic(),
-        ]);
+        let mut shape = IntTuple::new(
+            vec![
+                symbolic(),
+                symbolic(),
+                symbolic(),
+                symbolic(),
+                symbolic(),
+                symbolic(),
+                symbolic(),
+            ],
+            env,
+        );
         let mut replacements = 0;
         shape.visit_mut(&mut |ty: &mut Type| {
             let atom = || Int::Symbolic(Box::new(Type::Var(Var::ZERO)));
@@ -2870,15 +3104,18 @@ mod tests {
             panic!("the test shape is concrete")
         };
         assert!(
-            dimensions[1..].iter().all(product_factor_is_definitely_one),
+            dimensions[1..]
+                .iter()
+                .all(|x| product_factor_is_definitely_one(x, env)),
             "all trailing factors should canonicalize to one: {:?}",
             &dimensions[1..]
         );
-        assert_ne!(shape.product(), Int::Int);
+        assert_ne!(shape.product(env), Int::Int);
     }
 
     #[test]
     fn int_tuple_product_accounts_for_wrapped_expansion() {
+        let env = &TestTypeEnv::new();
         let atom = || Int::Symbolic(Box::new(Type::Var(Var::ZERO)));
         let binomial = || Int::Add(Box::new(atom()), Box::new(Int::Literal(1)));
         let five_terms = || {
@@ -2934,7 +3171,7 @@ mod tests {
             (computed_exponent, binomial()),
         ] {
             let symbolic = || Int::Symbolic(Box::new(Type::Var(Var::ZERO)));
-            let mut shape = IntTuple::new(vec![symbolic(), symbolic()]);
+            let mut shape = IntTuple::new(vec![symbolic(), symbolic()], env);
             let mut replacements = 0;
             shape.visit_mut(&mut |ty: &mut Type| {
                 *ty = if replacements == 0 {
@@ -2946,14 +3183,15 @@ mod tests {
             });
 
             assert_eq!(replacements, 2);
-            assert_eq!(shape.product(), Int::Int);
+            assert_eq!(shape.product(env), Int::Int);
         }
     }
 
     #[test]
     fn int_tuple_product_preserves_zero_exposed_after_construction() {
+        let env = &TestTypeEnv::new();
         let symbolic = || Int::Symbolic(Box::new(Type::Var(Var::ZERO)));
-        let mut shape = IntTuple::new(vec![symbolic(), symbolic()]);
+        let mut shape = IntTuple::new(vec![symbolic(), symbolic()], env);
         let mut replacement = 0;
         shape.visit_mut(&mut |ty: &mut Type| {
             *ty = if replacement == 0 {
@@ -2968,13 +3206,14 @@ mod tests {
         });
 
         assert_eq!(replacement, 2);
-        assert_eq!(shape.product(), Int::Literal(0));
+        assert_eq!(shape.product(env), Int::Literal(0));
     }
 
     #[test]
     fn int_tuple_product_drops_symbolic_identity_exposed_after_construction() {
+        let env = &TestTypeEnv::new();
         let symbolic = || Int::Symbolic(Box::new(Type::Var(Var::ZERO)));
-        let mut shape = IntTuple::new(vec![symbolic(), symbolic()]);
+        let mut shape = IntTuple::new(vec![symbolic(), symbolic()], env);
         let mut replacement = 0;
         shape.visit_mut(&mut |ty: &mut Type| {
             *ty = if replacement == 0 {
@@ -2986,12 +3225,13 @@ mod tests {
         });
 
         assert_eq!(replacement, 2);
-        assert_eq!(shape.product(), Int::Literal(4));
+        assert_eq!(shape.product(env), Int::Literal(4));
     }
 
     #[test]
     fn int_tuple_product_normalizes_a_lone_symbolic_literal() {
-        let mut shape = IntTuple::new(vec![Int::Symbolic(Box::new(Type::Var(Var::ZERO)))]);
+        let env = &TestTypeEnv::new();
+        let mut shape = IntTuple::new(vec![Int::Symbolic(Box::new(Type::Var(Var::ZERO)))], env);
         let mut replacement = 0;
         shape.visit_mut(&mut |ty: &mut Type| {
             *ty = LitInt::new(4).to_implicit_type();
@@ -2999,7 +3239,7 @@ mod tests {
         });
 
         assert_eq!(replacement, 1);
-        assert_eq!(shape.product(), Int::Literal(4));
+        assert_eq!(shape.product(env), Int::Literal(4));
     }
 
     fn bool_literal() -> Type {

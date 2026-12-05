@@ -54,7 +54,7 @@ impl<Ans: LookupAnswer> AnswersSolver<'_, '_, Ans> {
             )
             .ok()
             .and_then(|dimensions| dimensions.into_iter().next())
-            .and_then(|ty| type_to_dim(&ty))
+            .and_then(|ty| type_to_dim(&ty, self))
             .filter(|dimension| !matches!(dimension, Int::Literal(_) | Int::Int))
         };
         let mut base = expr;
@@ -140,7 +140,7 @@ impl<Ans: LookupAnswer> AnswersSolver<'_, '_, Ans> {
             );
             invalid = true;
         }
-        if !lower_index_type(&index).is_valid() {
+        if !lower_index_type(&index, self).is_valid() {
             self.error(
                 errors,
                 call.arguments.args[1].range(),
@@ -175,7 +175,7 @@ impl<Ans: LookupAnswer> AnswersSolver<'_, '_, Ans> {
             Type::Type(inner) => inner.as_ref(),
             _ => default,
         };
-        if lower_index_type(default).is_valid() {
+        if lower_index_type(default, self).is_valid() {
             Some(default.clone())
         } else {
             self.error(
@@ -237,7 +237,7 @@ impl<Ans: LookupAnswer> AnswersSolver<'_, '_, Ans> {
             };
             if let Some(default) = runtime_default
                 && let Some(default_ty) = &default.ty
-                && !lower_index_type(default_ty).is_valid()
+                && !lower_index_type(default_ty, self).is_valid()
             {
                 self.error(
                     errors,

@@ -239,7 +239,7 @@ impl<Ans: LookupAnswer> AnswersSolver<'_, '_, Ans> {
                         let source = &sources[0];
                         if let Required::Optional(Some(default)) = &source.required
                             && let Some(default_ty) = &default.ty
-                            && !domain.accepts_literal(default_ty)
+                            && !domain.accepts_literal(default_ty, self)
                         {
                             self.error(
                                 errors,
@@ -308,7 +308,7 @@ impl<Ans: LookupAnswer> AnswersSolver<'_, '_, Ans> {
             Type::Type(inner) => inner.as_ref(),
             _ => default,
         };
-        if domain.accepts_literal(default) {
+        if domain.accepts_literal(default, self) {
             Some(default.clone())
         } else {
             self.error(
@@ -372,7 +372,7 @@ impl<Ans: LookupAnswer> AnswersSolver<'_, '_, Ans> {
             };
             if let Some(default) = runtime_default
                 && let Some(default_ty) = &default.ty
-                && !domain.accepts_literal(default_ty)
+                && !domain.accepts_literal(default_ty, self)
             {
                 self.error(
                     errors,

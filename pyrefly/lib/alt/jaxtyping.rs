@@ -415,7 +415,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         param.kind() == QuantifiedKind::TypeVar
                             && matches!(param.restriction(), Restriction::Bound(Type::IntTuple(_)))
                             && (matches!(arg, Type::Any(AnyStyle::Explicit | AnyStyle::Implicit))
-                                || IntTuple::from_shape_arg_or_tuple_carrier(arg)
+                                || IntTuple::from_shape_arg_or_tuple_carrier(arg, self)
                                     .is_some_and(|shape| shape.is_shapeless()))
                     });
             let (shape_arg_index, (shape_param, _)) = candidates.next()?;
@@ -511,7 +511,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let prefix = self.jaxtyping_dim_types(&parsed.prefix, shape_range, errors);
         let Some(variadic) = parsed.variadic else {
             // An empty shape string leaves no dimensions, giving a rank-0 array.
-            return self.jaxtyping_target_type(target, IntTuple::from_types(prefix));
+            return self.jaxtyping_target_type(target, IntTuple::from_types(prefix, self));
         };
         let suffix = self.jaxtyping_dim_types(&parsed.suffix, shape_range, errors);
         // On an invalid name, `jaxtyping_declared_dim` returns error `Any`, which
@@ -525,7 +525,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         };
         self.jaxtyping_target_type(
             target,
-            IntTuple::unpacked_from_types(prefix, middle, suffix),
+            IntTuple::unpacked_from_types(prefix, middle, suffix, self),
         )
     }
 
@@ -545,10 +545,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 ShapeDim::Add(left, right) => self.heap.mk_int(Int::add(
                     self.jaxtyping_atom_type(left, range, errors),
                     self.jaxtyping_atom_type(right, range, errors),
+                    self,
                 )),
                 ShapeDim::Sub(left, right) => self.heap.mk_int(Int::sub(
                     self.jaxtyping_atom_type(left, range, errors),
                     self.jaxtyping_atom_type(right, range, errors),
+                    self,
                 )),
             })
             .collect()
