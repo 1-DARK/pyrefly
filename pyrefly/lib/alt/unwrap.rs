@@ -546,7 +546,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // An `Any` in an unconstrained type variable's bound supplies no contextual information.
         // Fresh vars in those positions preserve the bound's structural constraints.
         for var in hint_vars {
-            if let Some(bound) = self.solver().unconstrained_typevar_bound(var) {
+            if let Some(bound) = self.solver().unconstrained_typevar_bound(var, self) {
                 let mut transformed = false;
                 let bound = bound.transform(&mut |ty| {
                     if ty.is_any() {

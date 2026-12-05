@@ -2082,13 +2082,13 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
         got: &Type,
         want: &Type,
     ) -> Result<(), SubsetError> {
+        let type_order = self.type_order;
         match (got, want) {
             (Type::Any(_), _) => {
                 all(want.collect_maybe_placeholder_vars().iter(), |var| {
                     // Variables in `want` now have `Any` as a lower bound.
                     // TODO(https://github.com/pyrefly-org/pyrefly/issues/105): whether to add a lower
                     // or upper bound should depend on variance.
-                    let type_order = self.type_order;
                     self.solver.add_lower_bound(
                         *var,
                         got.clone(),
@@ -2102,7 +2102,6 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                     // Variables in `got` now have `Any` as an upper bound.
                     // TODO(https://github.com/pyrefly-org/pyrefly/issues/105): whether to add a lower
                     // or upper bound should depend on variance.
-                    let type_order = self.type_order;
                     self.solver.add_upper_bound(
                         *var,
                         want.clone(),
@@ -2161,7 +2160,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
             // But given (T@Quantified(bounds = ...), T | Something), we need to split the union.
             // Therefore try these quantified cases, but only pick them if they work.
             (Type::Quantified(q), u)
-                if let Restriction::Bound(bound) = q.restriction()
+                if let Restriction::Bound(bound) = q.restriction_in(&type_order)
                     // A bare inference variable can preserve the quantified type itself. Expanding
                     // it to its bound here would make inference depend on which argument is checked
                     // first (https://github.com/pyrefly-org/pyrefly/issues/4187).
@@ -2175,7 +2174,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                 Ok(())
             }
             (Type::Quantified(q), u)
-                if let Restriction::ShapeExtension(extension) = q.restriction()
+                if let Restriction::ShapeExtension(extension) = q.restriction_in(&type_order)
                     && self
                         .with_snapshot(&u.collect_maybe_placeholder_vars(), |me| {
                             me.is_subset_eq(
@@ -2188,7 +2187,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                 Ok(())
             }
             (Type::Quantified(q), u)
-                if let Restriction::Constraints(constraints) = q.restriction()
+                if let Restriction::Constraints(constraints) = q.restriction_in(&type_order)
                     && self
                         .with_snapshot(&u.collect_maybe_placeholder_vars(), |me| {
                             all(constraints.iter(), |constraint| {
@@ -2414,13 +2413,14 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
             (l, Type::Overload(overload)) => all(overload.signatures.iter(), |u| {
                 self.is_subset_eq(l, &u.as_type())
             }),
-            (Type::Quantified(q), u) if !q.restriction().is_restricted() => self.is_subset_eq(
-                &self
-                    .solver
-                    .heap
-                    .mk_class_type(self.type_order.stdlib().object().clone()),
-                u,
-            ),
+            (Type::Quantified(q), u) if !q.restriction_in(&type_order).is_restricted() => self
+                .is_subset_eq(
+                    &self
+                        .solver
+                        .heap
+                        .mk_class_type(self.type_order.stdlib().object().clone()),
+                    u,
+                ),
             (Type::Module(_), Type::ClassType(cls)) if cls.is(KnownClass::TypesModuleType) => {
                 Ok(())
             }
@@ -3338,7 +3338,9 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                 let got_arg = Self::intvar_targ_for_compare(got_arg, &self.type_order)?;
                 let want_arg = Self::intvar_targ_for_compare(want_arg, &self.type_order)?;
                 self.check_targ_variance(variance, &got_arg, &want_arg)?;
-            } else if self.solver.config.tensor_shapes && has_int_tuple_bound(param) {
+            } else if self.solver.config.tensor_shapes
+                && has_int_tuple_bound(param, &self.type_order)
+            {
                 let as_shape = |arg: &Type| {
                     if arg.is_any() {
                         Some(IntTuple::shapeless())
