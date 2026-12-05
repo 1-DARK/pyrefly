@@ -28,12 +28,6 @@ use crate::types::type_var::PreInferenceVariance;
 use crate::types::type_var::Restriction;
 use crate::types::types::Type;
 
-/// The arguments to a legacy `TypeVar`, `ParamSpec`, or `TypeVarTuple` call, except for the bound
-/// or constraints and the default, which the declaration's own keys evaluate.
-pub struct TypeVarLikeArgs {
-    pub variance: PreInferenceVariance,
-}
-
 /// The variance declared by a variance keyword argument to a legacy type variable.
 fn keyword_variance(keyword: &str) -> Option<PreInferenceVariance> {
     match keyword {
@@ -55,18 +49,19 @@ fn quantified_kind_error(kind: QuantifiedKind) -> ErrorKind {
 }
 
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
-    /// Parse the arguments to a legacy `TypeVar`, `ParamSpec`, or `TypeVarTuple` call.
-    pub fn type_var_like_args_from_call(
+    /// Check the arguments to a legacy `TypeVar`, `ParamSpec`, or `TypeVarTuple` call, except for
+    /// the bound or constraints, the default and the variance, which the declaration's own keys
+    /// evaluate.
+    pub fn check_type_var_like_call(
         &self,
         name: &Identifier,
         x: &ExprCall,
         kind: QuantifiedKind,
         errors: &ErrorCollector,
-    ) -> TypeVarLikeArgs {
+    ) {
         let error_kind = quantified_kind_error(kind);
         let accepts_restriction = matches!(kind, QuantifiedKind::TypeVar | QuantifiedKind::IntVar);
         let mut arg_name = false;
-        let mut variance = None;
 
         let check_name_arg = |arg: &Expr| {
             if let Expr::StringLiteral(lit) = arg {
@@ -97,7 +92,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             arg_name = true;
         }
 
-        // The constraints, the bound and the default are evaluated by the declaration's own keys.
+        // The constraints, the bound, the default and the variance are evaluated by the
+        // declaration's own keys.
         if !accepts_restriction {
             for arg in iargs {
                 self.error(
@@ -123,20 +119,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         self.expr_untype(&kw.value, TypeFormContext::TypeVarConstraint, errors);
                     }
                     "default" => {}
-                    keyword if let Some(new_variance) = keyword_variance(keyword) => {
-                        if self.literal_bool_infer(&kw.value, errors) {
-                            if variance.is_some() {
-                                self.error(
-                                    errors,
-                                    kw.range,
-                                    error_kind,
-                                    "Contradictory variance specifications".to_owned(),
-                                );
-                            } else {
-                                variance = Some(new_variance);
-                            }
-                        }
-                    }
+                    keyword if keyword_variance(keyword).is_some() => {}
                     "name" => {
                         if arg_name {
                             self.error(
@@ -178,9 +161,34 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 "Missing `name` argument".to_owned(),
             );
         }
-        TypeVarLikeArgs {
-            variance: variance.unwrap_or(PreInferenceVariance::Invariant),
+    }
+
+    /// The variance that a legacy type variable call `x` declares with its variance keywords.
+    pub fn legacy_type_var_variance(
+        &self,
+        x: &ExprCall,
+        kind: QuantifiedKind,
+        errors: &ErrorCollector,
+    ) -> PreInferenceVariance {
+        let mut variance = None;
+        for kw in &x.arguments.keywords {
+            if let Some(id) = &kw.arg
+                && let Some(new_variance) = keyword_variance(id.id.as_str())
+                && self.literal_bool_infer(&kw.value, errors)
+            {
+                if variance.is_some() {
+                    self.error(
+                        errors,
+                        kw.range,
+                        quantified_kind_error(kind),
+                        "Contradictory variance specifications".to_owned(),
+                    );
+                } else {
+                    variance = Some(new_variance);
+                }
+            }
         }
+        variance.unwrap_or(PreInferenceVariance::Invariant)
     }
 
     /// The constraints or the bound that a legacy `TypeVar` call `x` declares for `name`.

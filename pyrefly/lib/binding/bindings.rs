@@ -3292,6 +3292,7 @@ impl<'a> BindingsBuilder<'a> {
                     kind,
                     has_restriction,
                     has_default,
+                    has_variance: false,
                 },
             };
             let decl = TParamDecl {
@@ -3299,6 +3300,7 @@ impl<'a> BindingsBuilder<'a> {
                 id: self.type_parameter_declaration(owner_name, &name, row),
                 has_restriction,
                 has_default,
+                has_variance: false,
             };
             let restriction = decl.has_restriction.then(|| {
                 self.insert_binding(

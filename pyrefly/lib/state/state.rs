@@ -114,6 +114,7 @@ use crate::binding::binding::KeyClassSynthesizedFields;
 use crate::binding::binding::KeyExport;
 use crate::binding::binding::KeyTParamDefault;
 use crate::binding::binding::KeyTParamRestriction;
+use crate::binding::binding::KeyTParamVariance;
 use crate::binding::binding::KeyTParams;
 use crate::binding::binding::KeyVariance;
 use crate::binding::binding::Keyed;
@@ -175,6 +176,7 @@ use crate::types::function::FuncDef;
 use crate::types::function::FuncDefId;
 use crate::types::quantified::TParamDecl;
 use crate::types::stdlib::Stdlib;
+use crate::types::type_var::PreInferenceVariance;
 use crate::types::type_var::Restriction;
 use crate::types::types::TParams;
 use crate::types::types::Type;
@@ -573,6 +575,9 @@ impl ModuleDeps {
                 self.tparams.insert(k.0);
             }
             AnyExportedKey::KeyTParamDefault(k) => {
+                self.tparams.insert(k.0);
+            }
+            AnyExportedKey::KeyTParamVariance(k) => {
                 self.tparams.insert(k.0);
             }
             AnyExportedKey::KeyDjangoRelations(_) => {
@@ -3442,6 +3447,12 @@ impl TypeEnv for TransactionTypeEnv<'_> {
 
     fn declared_default<'b>(&'b self, decl: &'b TParamDecl) -> Option<&'b Type> {
         self.lookup_in_declaring_module(decl.module, &KeyTParamDefault(decl.id))
+    }
+
+    fn declared_variance(&self, decl: &TParamDecl) -> PreInferenceVariance {
+        self.lookup_in_declaring_module(decl.module, &KeyTParamVariance(decl.id))
+            .copied()
+            .unwrap_or(PreInferenceVariance::Invariant)
     }
 }
 

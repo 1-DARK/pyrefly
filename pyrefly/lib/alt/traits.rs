@@ -54,6 +54,7 @@ use crate::binding::binding::BindingExport;
 use crate::binding::binding::BindingLegacyTypeParam;
 use crate::binding::binding::BindingTParamDefault;
 use crate::binding::binding::BindingTParamRestriction;
+use crate::binding::binding::BindingTParamVariance;
 use crate::binding::binding::BindingTParams;
 use crate::binding::binding::BindingTypeAlias;
 use crate::binding::binding::BindingUndecoratedFunction;
@@ -82,6 +83,7 @@ use crate::binding::binding::KeyExport;
 use crate::binding::binding::KeyLegacyTypeParam;
 use crate::binding::binding::KeyTParamDefault;
 use crate::binding::binding::KeyTParamRestriction;
+use crate::binding::binding::KeyTParamVariance;
 use crate::binding::binding::KeyTParams;
 use crate::binding::binding::KeyTypeAlias;
 use crate::binding::binding::KeyUndecoratedFunction;
@@ -94,6 +96,7 @@ use crate::binding::binding::NoneIfRecursive;
 use crate::error::collector::ErrorCollector;
 use crate::types::annotation::Annotation;
 use crate::types::type_info::TypeInfo;
+use crate::types::type_var::PreInferenceVariance;
 use crate::types::type_var::Restriction;
 use crate::types::types::TParams;
 use crate::types::types::Type;
@@ -625,6 +628,21 @@ impl<Ans: LookupAnswer> Solve<Ans> for KeyTParamDefault {
 
     fn promote_recursive(heap: &TypeHeap, _: Var) -> Self::Answer {
         heap.mk_any_implicit()
+    }
+}
+
+impl<Ans: LookupAnswer> Solve<Ans> for KeyTParamVariance {
+    fn solve(
+        answers: &AnswersSolver<Ans>,
+        binding: &BindingTParamVariance,
+        _range: TextRange,
+        errors: &ErrorCollector,
+    ) -> SolveResult<Self> {
+        SolveResult::Answer(answers.legacy_type_var_variance(&binding.call, binding.kind, errors))
+    }
+
+    fn promote_recursive(_heap: &TypeHeap, _: Var) -> Self::Answer {
+        PreInferenceVariance::Invariant
     }
 }
 

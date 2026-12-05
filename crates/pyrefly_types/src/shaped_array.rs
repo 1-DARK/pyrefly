@@ -1646,7 +1646,6 @@ mod tests {
             fake_module("__test__"),
             test_decl(fake_module("__test__").key(), name),
             kind,
-            PreInferenceVariance::Invariant,
         )
     }
 
@@ -1655,7 +1654,6 @@ mod tests {
             Identifier::new(Name::new(name), TextRange::empty(TextSize::new(0))),
             fake_module("__test__"),
             test_decl(fake_module("__test__").key(), name),
-            PreInferenceVariance::Invariant,
         )
     }
 
@@ -1693,7 +1691,6 @@ mod tests {
             fake_module("__test__"),
             env.declare(restriction, None),
             QuantifiedKind::TypeVar,
-            PreInferenceVariance::Invariant,
         ))
     }
 

@@ -1268,7 +1268,6 @@ mod tests {
             fake_module("__test__"),
             test_decl(fake_module("__test__").key(), name),
             kind,
-            PreInferenceVariance::Invariant,
         )
     }
 

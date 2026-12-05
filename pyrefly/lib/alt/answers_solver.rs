@@ -50,6 +50,7 @@ use pyrefly_types::type_alias::TypeAlias;
 use pyrefly_types::type_alias::TypeAliasData;
 use pyrefly_types::type_alias::TypeAliasDef;
 use pyrefly_types::type_alias::TypeAliasIndex;
+use pyrefly_types::type_var::PreInferenceVariance;
 use pyrefly_util::arc_id::ArcId;
 use pyrefly_util::display::DisplayWithCtx;
 use pyrefly_util::display::Fmt;
@@ -90,6 +91,7 @@ use crate::binding::binding::KeyDjangoRelations;
 use crate::binding::binding::KeyExport;
 use crate::binding::binding::KeyTParamDefault;
 use crate::binding::binding::KeyTParamRestriction;
+use crate::binding::binding::KeyTParamVariance;
 use crate::binding::binding::KeyTypeAlias;
 use crate::binding::binding::Keyed;
 use crate::binding::binding::LambdaParamId;
@@ -2227,6 +2229,17 @@ impl<Ans: LookupAnswer> TypeEnv for AnswersSolver<'_, '_, Ans> {
             return None;
         }
         default
+    }
+
+    /// May solve the declaration's variance on demand.
+    fn declared_variance(&self, decl: &TParamDecl) -> PreInferenceVariance {
+        // There is no answer only if the declaring module was rebuilt without the declaration.
+        self.get_from_module(
+            LookupModule::Exact(decl.module),
+            &KeyTParamVariance(decl.id),
+        )
+        .copied()
+        .unwrap_or(PreInferenceVariance::Invariant)
     }
 }
 

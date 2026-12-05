@@ -1857,7 +1857,6 @@ mod tests {
             module,
             env.declare(Restriction::Bound(bound), None),
             QuantifiedKind::TypeVar,
-            PreInferenceVariance::Invariant,
         ))
     }
 

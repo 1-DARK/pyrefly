@@ -87,6 +87,7 @@ pub fn test_decl(module: ModuleKey, name: &str) -> TParamDecl {
         id: DeclarationId::new(DefPath::top_level().child(name, 0)),
         has_restriction: false,
         has_default: false,
+        has_variance: false,
     }
 }
 
@@ -317,6 +318,7 @@ impl TestTypeEnv {
             id: DeclarationId::new(DefPath::top_level().child(TYPE_PARAM_MODULE, index as u32)),
             has_restriction,
             has_default,
+            has_variance: false,
         };
         self.type_param_indices.borrow_mut().insert(decl.id, index);
         decl
@@ -488,6 +490,11 @@ impl TypeEnv for TestTypeEnv {
 
     fn declared_default<'a>(&'a self, decl: &'a TParamDecl) -> Option<&'a Type> {
         self.declared(decl).1.as_ref()
+    }
+
+    /// The type variables of a `TestTypeEnv` declare no variance.
+    fn declared_variance(&self, _: &TParamDecl) -> PreInferenceVariance {
+        unreachable!("no declaration of a `TestTypeEnv` writes a variance")
     }
 }
 

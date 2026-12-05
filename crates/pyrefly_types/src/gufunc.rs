@@ -599,7 +599,6 @@ mod tests {
     use super::*;
     use crate::test_type_env::TestTypeEnv;
     use crate::test_type_env::test_decl;
-    use crate::type_var::PreInferenceVariance;
     use crate::type_var_tuple::TypeVarTuple;
     use crate::types::Type;
 
@@ -647,7 +646,6 @@ mod tests {
             Identifier::new(Name::new(name), TextRange::empty(TextSize::new(0))),
             module.dupe(),
             test_decl(module.key(), name),
-            PreInferenceVariance::Invariant,
         ))
     }
 

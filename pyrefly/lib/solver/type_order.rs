@@ -17,6 +17,7 @@ use pyrefly_types::type_alias::TypeAlias;
 use pyrefly_types::type_alias::TypeAliasData;
 use pyrefly_types::type_alias::TypeAliasDef;
 use pyrefly_types::type_alias::TypeAliasIndex;
+use pyrefly_types::type_var::PreInferenceVariance;
 use pyrefly_types::typed_dict::ExtraItems;
 use pyrefly_types::types::BoundMethod;
 use ruff_python_ast::name::Name;
@@ -86,6 +87,10 @@ impl<Ans: LookupAnswer> TypeEnv for TypeOrder<'_, Ans> {
 
     fn declared_restriction<'a>(&'a self, decl: &'a TParamDecl) -> &'a Restriction {
         self.0.declared_restriction(decl)
+    }
+
+    fn declared_variance(&self, decl: &TParamDecl) -> PreInferenceVariance {
+        self.0.declared_variance(decl)
     }
 
     fn declared_default<'a>(&'a self, decl: &'a TParamDecl) -> Option<&'a Type> {

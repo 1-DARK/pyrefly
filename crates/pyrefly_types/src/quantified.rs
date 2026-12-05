@@ -50,20 +50,30 @@ use crate::types::Type;
 /// `TypeVar`, `ParamSpec` or `TypeVarTuple`, named by its module and its id there. The module is
 /// identified by its path as well as its name, because two files can have the same module name,
 /// and a type can refer to declarations in a file that its own module name does not resolve to.
-/// The flags record whether the declaration writes a bound or constraints and whether it writes a
-/// default, so that a declaration without them needs no lookup.
+/// The flags record whether the declaration writes a bound or constraints, a default and a
+/// variance, so that a declaration without them needs no lookup.
 #[derive(Debug, Clone, Copy, Dupe, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TParamDecl {
     pub module: ModuleKey,
     pub id: DeclarationId,
     pub has_restriction: bool,
     pub has_default: bool,
+    pub has_variance: bool,
 }
 
 impl TypeEq for TParamDecl {}
 impl TypeOrd for TParamDecl {}
 
 impl TParamDecl {
+    /// The variance that the declaration declares, or invariance if it declares none.
+    pub fn variance<E: TypeEnv + ?Sized>(&self, env: &E) -> PreInferenceVariance {
+        if self.has_variance {
+            env.declared_variance(self)
+        } else {
+            PreInferenceVariance::Invariant
+        }
+    }
+
     /// The bound or constraints that the declaration writes.
     pub fn restriction<'a, E: TypeEnv + ?Sized>(&'a self, env: &'a E) -> &'a Restriction {
         if self.has_restriction {
@@ -430,7 +440,10 @@ pub trait TypeVarLike {
     fn restriction<'a>(&'a self, env: &'a dyn TypeEnv) -> &'a Restriction {
         self.decl().restriction(env)
     }
-    fn variance(&self) -> PreInferenceVariance;
+    /// The variance of the variable, which its declaration's answer holds if it declares one.
+    fn variance(&self, env: &dyn TypeEnv) -> PreInferenceVariance {
+        self.decl().variance(env)
+    }
 }
 
 impl Quantified {
@@ -482,8 +495,12 @@ impl Quantified {
         Self::new(identity, name, QuantifiedKind::TypeVar, variance)
     }
 
-    pub fn from_type_var_like(x: &dyn TypeVarLike, identity: QuantifiedIdentity) -> Self {
-        Self::new(identity, x.qname().id().clone(), x.kind(), x.variance())
+    pub fn from_type_var_like(
+        x: &dyn TypeVarLike,
+        identity: QuantifiedIdentity,
+        env: &dyn TypeEnv,
+    ) -> Self {
+        Self::new(identity, x.qname().id().clone(), x.kind(), x.variance(env))
     }
 
     pub fn to_type(self, heap: &TypeHeap) -> Type {

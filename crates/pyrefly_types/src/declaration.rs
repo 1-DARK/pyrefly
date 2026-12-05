@@ -61,11 +61,12 @@ pub struct DeclarationRow {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeclarationKind {
     /// A type parameter of the given kind, and whether the declaration writes a bound or
-    /// constraints and whether it writes a default.
+    /// constraints, a default and a variance.
     TypeParameter {
         kind: QuantifiedKind,
         has_restriction: bool,
         has_default: bool,
+        has_variance: bool,
     },
     Sentinel,
 }

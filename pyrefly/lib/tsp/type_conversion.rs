@@ -1394,7 +1394,6 @@ mod tests {
             Identifier::new(Name::new("Ts"), TextRange::default()),
             module.dupe(),
             test_decl(module.key(), "Ts"),
-            PreInferenceVariance::Invariant,
         ));
         let tuple = tuple_json(
             &env,

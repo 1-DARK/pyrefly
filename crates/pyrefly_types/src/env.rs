@@ -19,6 +19,7 @@ use crate::quantified::TParamDecl;
 use crate::stdlib::Stdlib;
 use crate::type_alias::TypeAliasDef;
 use crate::type_alias::TypeAliasIndex;
+use crate::type_var::PreInferenceVariance;
 use crate::type_var::Restriction;
 use crate::types::TParams;
 use crate::types::Type;
@@ -60,4 +61,7 @@ pub trait TypeEnv {
     /// declaration's default names other legacy type variables as declared, not as the type
     /// parameters of any definition (see `TParams::default_in_scope`).
     fn declared_default<'a>(&'a self, decl: &'a TParamDecl) -> Option<&'a Type>;
+
+    /// The variance written by a legacy type variable declaration that writes one.
+    fn declared_variance(&self, decl: &TParamDecl) -> PreInferenceVariance;
 }

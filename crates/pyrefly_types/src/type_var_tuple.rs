@@ -25,7 +25,6 @@ use crate::heap::TypeHeap;
 use crate::quantified::QuantifiedKind;
 use crate::quantified::TParamDecl;
 use crate::quantified::TypeVarLike;
-use crate::type_var::PreInferenceVariance;
 use crate::types::Type;
 
 /// Used to represent TypeVarTuple calls. Each TypeVarTuple is unique, so use the ArcId to separate them.
@@ -53,7 +52,6 @@ struct TypeVarTupleInner {
     qname: QName,
     /// The declaration, which holds the default.
     decl: TParamDecl,
-    variance: PreInferenceVariance,
 }
 
 impl TypeVarLike for TypeVarTuple {
@@ -68,24 +66,14 @@ impl TypeVarLike for TypeVarTuple {
     fn kind(&self) -> QuantifiedKind {
         QuantifiedKind::TypeVarTuple
     }
-
-    fn variance(&self) -> PreInferenceVariance {
-        self.0.variance
-    }
 }
 
 impl TypeVarTuple {
-    pub fn new(
-        name: Identifier,
-        module: Module,
-        decl: TParamDecl,
-        variance: PreInferenceVariance,
-    ) -> Self {
+    pub fn new(name: Identifier, module: Module, decl: TParamDecl) -> Self {
         Self(ArcId::new(TypeVarTupleInner {
             // TODO: properly take parent from caller of new()
             qname: QName::new(name, NestingContext::toplevel(), module),
             decl,
-            variance,
         }))
     }
 

@@ -139,6 +139,12 @@ pub enum PreInferenceVariance {
     Undefined,
 }
 
+impl<'e> DisplayWith<dyn TypeEnv + 'e> for PreInferenceVariance {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, _: &(dyn TypeEnv + 'e)) -> fmt::Result {
+        Display::fmt(self, f)
+    }
+}
+
 impl Display for PreInferenceVariance {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -208,8 +214,6 @@ struct TypeVarInner {
     /// The declaration, which holds the bound or constraints and the default.
     decl: TParamDecl,
     kind: QuantifiedKind,
-    /// The variance if known, or None for infer_variance=True
-    variance: PreInferenceVariance,
 }
 
 impl TypeVarLike for TypeVar {
@@ -224,20 +228,11 @@ impl TypeVarLike for TypeVar {
     fn kind(&self) -> QuantifiedKind {
         self.0.kind
     }
-
-    fn variance(&self) -> PreInferenceVariance {
-        self.0.variance
-    }
 }
 
 impl TypeVar {
-    pub fn new(
-        name: Identifier,
-        module: Module,
-        decl: TParamDecl,
-        variance: PreInferenceVariance,
-    ) -> Self {
-        Self::new_with_kind(name, module, decl, QuantifiedKind::TypeVar, variance)
+    pub fn new(name: Identifier, module: Module, decl: TParamDecl) -> Self {
+        Self::new_with_kind(name, module, decl, QuantifiedKind::TypeVar)
     }
 
     pub fn new_with_kind(
@@ -245,14 +240,12 @@ impl TypeVar {
         module: Module,
         decl: TParamDecl,
         kind: QuantifiedKind,
-        variance: PreInferenceVariance,
     ) -> Self {
         Self(ArcId::new(TypeVarInner {
             // TODO: properly take parent from caller of new()
             qname: QName::new(name, NestingContext::toplevel(), module),
             decl,
             kind,
-            variance,
         }))
     }
 

@@ -2191,7 +2191,6 @@ pub mod tests {
             Identifier::new(Name::new(name), TextRange::empty(TextSize::new(range))),
             mi.dupe(),
             test_decl(mi.key(), name),
-            PreInferenceVariance::Invariant,
         )
     }
 
@@ -4115,7 +4114,6 @@ def overloaded_func[T](
             Identifier::new(Name::new("Ts"), TextRange::empty(TextSize::new(70))),
             mi.dupe(),
             test_decl(mi.key(), "Ts"),
-            PreInferenceVariance::Invariant,
         );
         let t = Type::TypeVarTuple(tv_tuple);
         let parts = get_parts(&env, &t);
@@ -4159,7 +4157,6 @@ def overloaded_func[T](
             Identifier::new(Name::new("P"), TextRange::empty(TextSize::new(75))),
             mi.dupe(),
             test_decl(mi.key(), "P"),
-            PreInferenceVariance::Invariant,
         );
         let t = Type::ParamSpec(param_spec);
         let parts = get_parts(&env, &t);

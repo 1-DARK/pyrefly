@@ -25,7 +25,6 @@ use crate::heap::TypeHeap;
 use crate::quantified::QuantifiedKind;
 use crate::quantified::TParamDecl;
 use crate::quantified::TypeVarLike;
-use crate::type_var::PreInferenceVariance;
 use crate::types::Type;
 
 /// Used to represent ParamSpec calls. Each ParamSpec is unique, so use the ArcId to separate them.
@@ -53,7 +52,6 @@ struct ParamSpecInner {
     qname: QName,
     /// The declaration, which holds the default.
     decl: TParamDecl,
-    variance: PreInferenceVariance,
 }
 
 impl TypeVarLike for ParamSpec {
@@ -68,24 +66,14 @@ impl TypeVarLike for ParamSpec {
     fn kind(&self) -> QuantifiedKind {
         QuantifiedKind::ParamSpec
     }
-
-    fn variance(&self) -> PreInferenceVariance {
-        self.0.variance
-    }
 }
 
 impl ParamSpec {
-    pub fn new(
-        name: Identifier,
-        module: Module,
-        decl: TParamDecl,
-        variance: PreInferenceVariance,
-    ) -> Self {
+    pub fn new(name: Identifier, module: Module, decl: TParamDecl) -> Self {
         Self(ArcId::new(ParamSpecInner {
             // TODO: properly take parent from caller of new()
             qname: QName::new(name, NestingContext::toplevel(), module),
             decl,
-            variance,
         }))
     }
 

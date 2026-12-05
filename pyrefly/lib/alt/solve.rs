@@ -182,6 +182,7 @@ use crate::types::class::AttrsFieldSpecifierKind;
 use crate::types::class::Class;
 use crate::types::class::ClassType;
 use crate::types::display::TypeDisplayContext;
+use crate::types::env::TypeEnv;
 use crate::types::literal::Lit;
 use crate::types::literal::LitStyle;
 use crate::types::module::ModuleType;
@@ -235,7 +236,7 @@ impl LegacyTypeParamCollector {
         }
     }
 
-    fn quantify_type(&mut self, ty: &Type) -> Option<Quantified> {
+    fn quantify_type(&mut self, ty: &Type, env: &dyn TypeEnv) -> Option<Quantified> {
         let x = ty.as_type_var_like()?;
         Some(match self.seen.entry(ty.clone()) {
             Entry::Occupied(e) => e.get().clone(),
@@ -245,7 +246,7 @@ impl LegacyTypeParamCollector {
                     AnchorIndex::new(self.alias_anchor, self.tparams.len() as u32),
                     QuantifiedOrigin::InferredLegacy(*x.decl()),
                 );
-                let q = Quantified::from_type_var_like(x, identity);
+                let q = Quantified::from_type_var_like(x, identity, env);
                 e.insert(q.clone());
                 self.tparams.push((x.qname().range(), q.clone()));
                 q
@@ -498,7 +499,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     binding.anchor,
                     QuantifiedOrigin::ScopedLegacy(*x.decl()),
                 );
-                LegacyTypeParameterLookup::Parameter(Quantified::from_type_var_like(x, identity))
+                LegacyTypeParameterLookup::Parameter(Quantified::from_type_var_like(
+                    x, identity, self,
+                ))
             }
             None => LegacyTypeParameterLookup::NotParameter(ty.clone()),
         }
@@ -1534,7 +1537,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 continue;
             }
             let previous_len = collector.tparams.len();
-            match collector.quantify_type(&ty) {
+            match collector.quantify_type(&ty, self) {
                 Some(q) if collector.tparams.len() == previous_len => {
                     self.error(
                         errors,
@@ -1591,7 +1594,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         ty: &mut Type,
         collector: &mut LegacyTypeParamCollector,
     ) {
-        if let Some(q) = collector.quantify_type(ty) {
+        if let Some(q) = collector.quantify_type(ty, self) {
             *ty = q.to_type(self.heap);
             return;
         }
@@ -6390,9 +6393,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         decl: TParamDecl,
         errors: &ErrorCollector,
     ) -> Type {
-        let args = self.type_var_like_args_from_call(name, x, QuantifiedKind::TypeVarTuple, errors);
-        let ty = TypeVarTuple::new(name.clone(), self.module().dupe(), decl, args.variance)
-            .to_type(self.heap);
+        self.check_type_var_like_call(name, x, QuantifiedKind::TypeVarTuple, errors);
+        let ty = TypeVarTuple::new(name.clone(), self.module().dupe(), decl).to_type(self.heap);
         if let Some(k) = ann
             && let AnnotationWithTarget {
                 target,
@@ -7514,7 +7516,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                                 QuantifiedOrigin::InferredLegacy(*tv.decl()),
                             );
                             *next_index += 1;
-                            let q = Quantified::from_type_var_like(tv, identity);
+                            let q = Quantified::from_type_var_like(tv, identity, self);
                             tparams.push(q.clone());
                             q
                         })
@@ -7835,15 +7837,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             ),
             Binding::TypeVar(x) => {
                 let (ann, name, call, kind, decl) = x.as_ref();
-                let args = self.type_var_like_args_from_call(name, call, *kind, errors);
-                let ty = TypeVar::new_with_kind(
-                    name.clone(),
-                    self.module().dupe(),
-                    *decl,
-                    *kind,
-                    args.variance,
-                )
-                .to_type(self.heap);
+                self.check_type_var_like_call(name, call, *kind, errors);
+                let ty = TypeVar::new_with_kind(name.clone(), self.module().dupe(), *decl, *kind)
+                    .to_type(self.heap);
                 if let Some(k) = ann
                     && let AnnotationWithTarget {
                         target,
@@ -7864,14 +7860,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             }
             Binding::ParamSpec(x) => {
                 let (ann, name, call, decl) = x.as_ref();
-                let args = self.type_var_like_args_from_call(
-                    name,
-                    call,
-                    QuantifiedKind::ParamSpec,
-                    errors,
-                );
-                let ty = ParamSpec::new(name.clone(), self.module().dupe(), *decl, args.variance)
-                    .to_type(self.heap);
+                self.check_type_var_like_call(name, call, QuantifiedKind::ParamSpec, errors);
+                let ty =
+                    ParamSpec::new(name.clone(), self.module().dupe(), *decl).to_type(self.heap);
                 if let Some(k) = ann
                     && let AnnotationWithTarget {
                         target,

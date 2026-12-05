@@ -55,6 +55,7 @@ use crate::binding::binding::BindingAnnotation;
 use crate::binding::binding::BindingExpect;
 use crate::binding::binding::BindingTParamDefault;
 use crate::binding::binding::BindingTParamRestriction;
+use crate::binding::binding::BindingTParamVariance;
 use crate::binding::binding::BindingTypeAlias;
 use crate::binding::binding::BranchEnd;
 use crate::binding::binding::BranchSuite;
@@ -72,6 +73,7 @@ use crate::binding::binding::KeyAnnotation;
 use crate::binding::binding::KeyExpect;
 use crate::binding::binding::KeyTParamDefault;
 use crate::binding::binding::KeyTParamRestriction;
+use crate::binding::binding::KeyTParamVariance;
 use crate::binding::binding::KeyTypeAlias;
 use crate::binding::binding::LinkedKey;
 use crate::binding::binding::ModuleDiagnostic;
@@ -709,6 +711,9 @@ impl<'a> BindingsBuilder<'a> {
         let has_restriction = matches!(kind, QuantifiedKind::TypeVar | QuantifiedKind::IntVar)
             && (call.arguments.args.len() > 1 || has_keyword("bound"));
         let has_default = has_keyword("default");
+        let has_variance = ["covariant", "contravariant", "invariant", "infer_variance"]
+            .into_iter()
+            .any(has_keyword);
         let row = DeclarationRow {
             qname: QName::new(
                 Ast::expr_name_identifier(name.clone()),
@@ -719,6 +724,7 @@ impl<'a> BindingsBuilder<'a> {
                 kind,
                 has_restriction,
                 has_default,
+                has_variance,
             },
         };
         let decl = TParamDecl {
@@ -726,7 +732,18 @@ impl<'a> BindingsBuilder<'a> {
             id: self.push_declaration(name, row),
             has_restriction,
             has_default,
+            has_variance,
         };
+        if has_variance {
+            self.insert_binding(
+                KeyTParamVariance(decl.id),
+                BindingTParamVariance {
+                    kind,
+                    call: Box::new(call.clone()),
+                    range: name.range,
+                },
+            );
+        }
         let restriction = decl.has_restriction.then(|| {
             self.insert_binding(
                 KeyTParamRestriction(decl.id),

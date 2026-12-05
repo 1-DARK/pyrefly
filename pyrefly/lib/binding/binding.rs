@@ -110,6 +110,7 @@ use crate::types::quantified::TParamDecl;
 use crate::types::stdlib::Stdlib;
 use crate::types::type_info::JoinStyle;
 use crate::types::type_info::TypeInfo;
+use crate::types::type_var::PreInferenceVariance;
 use crate::types::type_var::Restriction;
 use crate::types::types::AnyStyle;
 use crate::types::types::TParams;
@@ -120,6 +121,7 @@ assert_bytes!(KeyExpect, 12);
 assert_bytes!(KeyTypeAlias, 8);
 assert_bytes!(KeyTParamRestriction, 8);
 assert_bytes!(KeyTParamDefault, 8);
+assert_bytes!(KeyTParamVariance, 8);
 assert_words!(KeyExport, 2);
 assert_words!(KeyClass, 1);
 assert_bytes!(KeyTParams, 8);
@@ -171,6 +173,7 @@ pub enum AnyIdx {
     KeyTypeAlias(Idx<KeyTypeAlias>),
     KeyTParamRestriction(Idx<KeyTParamRestriction>),
     KeyTParamDefault(Idx<KeyTParamDefault>),
+    KeyTParamVariance(Idx<KeyTParamVariance>),
     KeyClass(Idx<KeyClass>),
     KeyTParams(Idx<KeyTParams>),
     KeyClassBaseType(Idx<KeyClassBaseType>),
@@ -280,6 +283,9 @@ macro_rules! dispatch_anyidx {
             AnyIdx::KeyTParamDefault(idx) => {
                 $self.$method::<$crate::binding::binding::KeyTParamDefault>(*idx)
             }
+            AnyIdx::KeyTParamVariance(idx) => {
+                $self.$method::<$crate::binding::binding::KeyTParamVariance>(*idx)
+            }
             AnyIdx::KeyYield(idx) => $self.$method::<$crate::binding::binding::KeyYield>(*idx),
             AnyIdx::KeyYieldFrom(idx) => {
                 $self.$method::<$crate::binding::binding::KeyYieldFrom>(*idx)
@@ -362,6 +368,9 @@ macro_rules! dispatch_anyidx {
             AnyIdx::KeyTParamDefault(idx) => {
                 $self.$method::<$crate::binding::binding::KeyTParamDefault>(*idx, $($args),+)
             }
+            AnyIdx::KeyTParamVariance(idx) => {
+                $self.$method::<$crate::binding::binding::KeyTParamVariance>(*idx, $($args),+)
+            }
             AnyIdx::KeyYield(idx) => {
                 $self.$method::<$crate::binding::binding::KeyYield>(*idx, $($args),+)
             }
@@ -383,6 +392,7 @@ impl DisplayWith<Bindings> for AnyIdx {
             Self::KeyTypeAlias(idx) => write!(f, "{}", ctx.display(*idx)),
             Self::KeyTParamRestriction(idx) => write!(f, "{}", ctx.display(*idx)),
             Self::KeyTParamDefault(idx) => write!(f, "{}", ctx.display(*idx)),
+            Self::KeyTParamVariance(idx) => write!(f, "{}", ctx.display(*idx)),
             Self::KeyClass(idx) => write!(f, "{}", ctx.display(*idx)),
             Self::KeyTParams(idx) => write!(f, "{}", ctx.display(*idx)),
             Self::KeyClassBaseType(idx) => write!(f, "{}", ctx.display(*idx)),
@@ -428,6 +438,7 @@ pub enum AnyExportedKey {
     KeyTypeAlias(KeyTypeAlias),
     KeyTParamRestriction(KeyTParamRestriction),
     KeyTParamDefault(KeyTParamDefault),
+    KeyTParamVariance(KeyTParamVariance),
 }
 
 /// Any key that sets `EXPORTED` to `true` should not include positions
@@ -961,6 +972,28 @@ impl Exported for KeyTParamDefault {
         AnyExportedKey::KeyTParamDefault(self.clone())
     }
 }
+impl Keyed for KeyTParamVariance {
+    const EXPORTED: bool = true;
+    type Value = BindingTParamVariance;
+    type Answer = PreInferenceVariance;
+    fn to_anyidx(idx: Idx<Self>) -> AnyIdx {
+        AnyIdx::KeyTParamVariance(idx)
+    }
+    fn range_with(idx: Idx<Self>, bindings: &Bindings) -> TextRange
+    where
+        BindingTable: TableKeyed<Self, Value = BindingEntry<Self>>,
+    {
+        bindings.get(idx).range
+    }
+    fn try_to_anykey(&self) -> Option<AnyExportedKey> {
+        Some(AnyExportedKey::KeyTParamVariance(self.clone()))
+    }
+}
+impl Exported for KeyTParamVariance {
+    fn to_anykey(&self) -> AnyExportedKey {
+        AnyExportedKey::KeyTParamVariance(self.clone())
+    }
+}
 impl Keyed for KeyLegacyTypeParam {
     type Value = BindingLegacyTypeParam;
     type Answer = LegacyTypeParameterLookup;
@@ -1376,6 +1409,35 @@ pub struct KeyTParamDefault(pub DeclarationId);
 impl DisplayWith<ModuleInfo> for KeyTParamDefault {
     fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &ModuleInfo) -> fmt::Result {
         write!(f, "KeyTParamDefault({})", self.0)
+    }
+}
+
+/// The variance that a legacy type variable declaration declares with a variance keyword.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct KeyTParamVariance(pub DeclarationId);
+
+impl DisplayWith<ModuleInfo> for KeyTParamVariance {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &ModuleInfo) -> fmt::Result {
+        write!(f, "KeyTParamVariance({})", self.0)
+    }
+}
+
+/// The arguments of a legacy `TypeVar`, `ParamSpec` or `TypeVarTuple` call that passes a variance
+/// keyword, which declare the variable's variance.
+#[derive(Clone, Debug)]
+pub struct BindingTParamVariance {
+    pub kind: QuantifiedKind,
+    pub call: Box<ExprCall>,
+    pub range: TextRange,
+}
+
+impl DisplayWith<Bindings> for BindingTParamVariance {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, ctx: &Bindings) -> fmt::Result {
+        write!(
+            f,
+            "BindingTParamVariance({})",
+            ctx.module().display(&self.range)
+        )
     }
 }
 

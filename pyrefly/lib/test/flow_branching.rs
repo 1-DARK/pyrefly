@@ -7377,3 +7377,32 @@ def check(value: int, cls: type[int]) -> None:
     assert (value, "message")  # E: Assertion is always true because a nonempty tuple is truthy
 "#,
 );
+
+fn env_try_except_explicitly_invariant_typevar() -> TestEnv {
+    let mut t = TestEnv::new();
+    t.add("lib", "from typing import TypeVar\nT = TypeVar(\"T\")\n");
+    t.add(
+        "compat",
+        r#"
+from typing import TypeVar
+try:
+    from lib import T
+except ImportError:
+    T = TypeVar("T", covariant=False)
+__all__ = ["T"]
+"#,
+    );
+    t
+}
+
+// An explicitly invariant type variable is compatible with one that declares no variance.
+testcase!(
+    test_merge_typevars_with_and_without_explicit_invariance,
+    env_try_except_explicitly_invariant_typevar(),
+    r#"
+from compat import T
+
+def f(x: T) -> T:
+    return x
+    "#,
+);
