@@ -2022,6 +2022,7 @@ pub mod tests {
     use crate::quantified::QuantifiedOrigin;
     use crate::shaped_array::IntTuple;
     use crate::test_type_env::TestTypeEnv;
+    use crate::test_type_env::test_module_key;
     use crate::tuple::Tuple;
     use crate::type_alias::TypeAlias;
     use crate::type_alias::TypeAliasData;
@@ -2055,7 +2056,7 @@ pub mod tests {
 
     fn fake_tparam(ordinal: u32, name: &str, kind: QuantifiedKind) -> Quantified {
         let identity = QuantifiedIdentity::new(
-            ModuleName::from_str("__test__"),
+            test_module_key("__test__"),
             AnchorIndex::new(QuantifiedAnchor::None, ordinal),
             QuantifiedOrigin::Pep695,
         );

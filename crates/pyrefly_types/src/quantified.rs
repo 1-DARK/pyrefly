@@ -16,7 +16,7 @@ use pyrefly_derive::TypeEq;
 use pyrefly_derive::TypeOrd;
 use pyrefly_derive::Visit;
 use pyrefly_derive::VisitMut;
-use pyrefly_python::module_name::ModuleName;
+use pyrefly_python::module_key::ModuleKey;
 use pyrefly_python::qname::QName;
 use pyrefly_util::display::DisplayWithCtx;
 use pyrefly_util::display::Fmt;
@@ -111,10 +111,11 @@ impl AnchorIndex {
 ///
 /// Globally unique because `module` distinguishes cross-module collisions, `anchor` pins the
 /// owning definition and index, and `origin` prevents collisions between quantifieds of different
-/// kinds at the same anchor.
+/// kinds at the same anchor. The module is named by its key, its name and path, because two files
+/// can have the same module name.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct QuantifiedIdentity {
-    pub module: ModuleName,
+    pub module: ModuleKey,
     pub anchor: AnchorIndex,
     pub origin: QuantifiedOrigin,
 }
@@ -135,7 +136,7 @@ impl Ord for QuantifiedIdentity {
 }
 
 impl QuantifiedIdentity {
-    pub fn new(module: ModuleName, anchor: AnchorIndex, origin: QuantifiedOrigin) -> Self {
+    pub fn new(module: ModuleKey, anchor: AnchorIndex, origin: QuantifiedOrigin) -> Self {
         Self {
             module,
             anchor,
@@ -276,7 +277,10 @@ impl Display for QuantifiedIdentity {
         write!(
             f,
             "{}@{:?}[{}]:{:?}",
-            self.module, self.anchor.anchor, self.anchor.index, self.origin,
+            self.module.name(),
+            self.anchor.anchor,
+            self.anchor.index,
+            self.origin,
         )
     }
 }

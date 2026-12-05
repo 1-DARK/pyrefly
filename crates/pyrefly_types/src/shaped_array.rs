@@ -1474,6 +1474,7 @@ mod tests {
     use crate::shaped_array::shape_to_tuple_carrier_arg;
     use crate::shaped_array::tuple_carrier_to_shape;
     use crate::test_type_env::TestTypeEnv;
+    use crate::test_type_env::test_module_key;
     use crate::tuple::Tuple;
     use crate::type_var::PreInferenceVariance;
     use crate::type_var::Restriction;
@@ -1561,7 +1562,7 @@ mod tests {
     fn fake_tparam(name: &str, kind: QuantifiedKind) -> Quantified {
         Quantified::new(
             QuantifiedIdentity::new(
-                ModuleName::from_str("__test__"),
+                test_module_key("__test__"),
                 AnchorIndex::first(QuantifiedAnchor::None),
                 QuantifiedOrigin::Pep695,
             ),
@@ -1577,7 +1578,7 @@ mod tests {
     fn pep695_type_var(name: &str, restriction: Restriction) -> Type {
         Type::Quantified(Box::new(Quantified::new(
             QuantifiedIdentity::new(
-                ModuleName::from_str("__test__"),
+                test_module_key("__test__"),
                 AnchorIndex::first(QuantifiedAnchor::None),
                 QuantifiedOrigin::Pep695,
             ),
@@ -1964,7 +1965,7 @@ mod tests {
         let env = TestTypeEnv::new();
         let n = Type::Quantified(Box::new(Quantified::new(
             QuantifiedIdentity::new(
-                ModuleName::from_str("__test__"),
+                test_module_key("__test__"),
                 AnchorIndex::first(QuantifiedAnchor::None),
                 QuantifiedOrigin::Pep695,
             ),
@@ -2008,7 +2009,7 @@ mod tests {
     fn unpacked_typevartuple_middle_projects_as_variadic() {
         let s = Type::Quantified(Box::new(Quantified::new(
             QuantifiedIdentity::new(
-                ModuleName::from_str("__test__"),
+                test_module_key("__test__"),
                 AnchorIndex::first(QuantifiedAnchor::None),
                 QuantifiedOrigin::Pep695,
             ),
@@ -2057,7 +2058,7 @@ mod tests {
         let env = TestTypeEnv::new();
         let middle = Type::Quantified(Box::new(Quantified::new(
             QuantifiedIdentity::new(
-                ModuleName::from_str("__test__"),
+                test_module_key("__test__"),
                 AnchorIndex::first(QuantifiedAnchor::None),
                 QuantifiedOrigin::Pep695,
             ),
@@ -2233,7 +2234,7 @@ mod tests {
     fn raw_typevar_carrier_projects_to_variadic_shape() {
         let carrier = Type::Quantified(Box::new(Quantified::new(
             QuantifiedIdentity::new(
-                ModuleName::from_str("__test__"),
+                test_module_key("__test__"),
                 AnchorIndex::first(QuantifiedAnchor::None),
                 QuantifiedOrigin::Pep695,
             ),

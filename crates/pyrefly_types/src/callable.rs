@@ -1024,7 +1024,6 @@ pub fn unexpected_keyword(error: &dyn Fn(String), func: &str, keyword: &Keyword)
 
 #[cfg(test)]
 mod tests {
-    use pyrefly_python::module_name::ModuleName;
     use pyrefly_util::owner::Owner;
     use pyrefly_util::visit::Visit;
     use pyrefly_util::visit::VisitMut;
@@ -1045,6 +1044,7 @@ mod tests {
     use crate::quantified::QuantifiedIdentity;
     use crate::quantified::QuantifiedKind;
     use crate::quantified::QuantifiedOrigin;
+    use crate::test_type_env::test_module_key;
     use crate::type_var::PreInferenceVariance;
     use crate::type_var::Restriction;
     use crate::types::Type;
@@ -1229,7 +1229,7 @@ mod tests {
     fn test_default_value_visit_delegates_to_ty() {
         let q = Quantified::new(
             QuantifiedIdentity::new(
-                ModuleName::from_str("__test__"),
+                test_module_key("__test__"),
                 AnchorIndex::first(QuantifiedAnchor::None),
                 QuantifiedOrigin::Pep695,
             ),
@@ -1265,7 +1265,7 @@ mod tests {
     fn test_default_value_visit_mut_delegates_to_ty() {
         let q = Quantified::new(
             QuantifiedIdentity::new(
-                ModuleName::from_str("__test__"),
+                test_module_key("__test__"),
                 AnchorIndex::new(QuantifiedAnchor::None, 1),
                 QuantifiedOrigin::Pep695,
             ),

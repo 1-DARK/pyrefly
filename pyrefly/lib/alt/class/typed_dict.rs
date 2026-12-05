@@ -602,7 +602,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // Synthetic `_T` quantified used internally for the default parameter type.
         // Anchored to the TypedDict class definition with Synthetic origin.
         let identity = QuantifiedIdentity::new(
-            cls.module_name(),
+            cls.module_key(),
             AnchorIndex::first(QuantifiedAnchor::Class(cls.index())),
             QuantifiedOrigin::synthetic(),
         );

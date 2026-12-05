@@ -318,7 +318,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // TextRange::default() as a sentinel for "no source position". Alpha-equivalence
         // in TypeEqCtx handles pairing with other synthetic quantifieds correctly.
         let identity = QuantifiedIdentity::new(
-            self.module().name(),
+            self.module().key(),
             AnchorIndex::first(QuantifiedAnchor::None),
             QuantifiedOrigin::synthetic(),
         );
@@ -344,7 +344,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // TextRange::default() as a sentinel for "no source position". Alpha-equivalence
         // in TypeEqCtx handles pairing with other synthetic quantifieds correctly.
         let identity = QuantifiedIdentity::new(
-            self.module().name(),
+            self.module().key(),
             AnchorIndex::new(QuantifiedAnchor::None, 1),
             QuantifiedOrigin::synthetic(),
         );

@@ -3267,7 +3267,7 @@ impl<'a> BindingsBuilder<'a> {
             self.scopes
                 .add_scoped_type_parameter_to_current_static(&name);
             let identity = QuantifiedIdentity::new(
-                self.module_info.name(),
+                self.module_info.key(),
                 AnchorIndex::new(anchor, index as u32),
                 QuantifiedOrigin::Pep695,
             );

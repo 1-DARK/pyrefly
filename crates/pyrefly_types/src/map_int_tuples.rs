@@ -25,12 +25,16 @@
 use std::cmp::Ordering;
 use std::hash::Hash;
 use std::hash::Hasher;
+use std::path::PathBuf;
+use std::sync::LazyLock;
 
 use pyrefly_derive::TypeEq;
 use pyrefly_derive::TypeOrd;
 use pyrefly_derive::Visit;
 use pyrefly_derive::VisitMut;
+use pyrefly_python::module_key::ModuleKey;
 use pyrefly_python::module_name::ModuleName;
+use pyrefly_python::module_path::ModulePath;
 use pyrefly_util::visit::Visit;
 use pyrefly_util::visit::VisitMut;
 use ruff_python_ast::name::Name;
@@ -55,13 +59,19 @@ use crate::type_var::PreInferenceVariance;
 use crate::type_var::Restriction;
 use crate::types::Type;
 
-const NORMALIZED_MAPPER_MODULE: &str = "__pyrefly_map_int_tuples_normalization__";
+/// The module of the binders that normalized mappers use, which is not a real module.
+static NORMALIZED_MAPPER_MODULE: LazyLock<ModuleKey> = LazyLock::new(|| {
+    ModuleKey::new(
+        ModuleName::from_str("__pyrefly_map_int_tuples_normalization__"),
+        &ModulePath::memory(PathBuf::new()),
+    )
+});
 
 fn normalized_mapper(depth: u32) -> Quantified {
     Quantified::type_var(
         Name::new_static("__map_lambda__"),
         QuantifiedIdentity::new(
-            ModuleName::from_str(NORMALIZED_MAPPER_MODULE),
+            *NORMALIZED_MAPPER_MODULE,
             AnchorIndex::new(QuantifiedAnchor::None, depth),
             QuantifiedOrigin::NormalizedMapIntTuplesParameter,
         ),
@@ -264,7 +274,7 @@ fn invalid_source() -> ShapeError {
 /// therefore reconstruct the same binder independently, regardless of solve order, and must both
 /// call this constructor so their `QuantifiedIdentity` values compare equal during substitution.
 pub fn map_int_tuples_mapper_binder(
-    module: ModuleName,
+    module: ModuleKey,
     name: &Name,
     lambda_param: u32,
 ) -> Quantified {
@@ -520,7 +530,6 @@ impl TypeOrd for TypeLambda {
 mod tests {
     use std::collections::hash_map::DefaultHasher;
 
-    use pyrefly_python::module_name::ModuleName;
     use pyrefly_util::display::DisplayWithCtx;
     use ruff_python_ast::name::Name;
 
@@ -533,6 +542,7 @@ mod tests {
     use crate::quantified::QuantifiedKind;
     use crate::quantified::QuantifiedOrigin;
     use crate::test_type_env::TestTypeEnv;
+    use crate::test_type_env::test_module_key;
     use crate::type_level_dsl::TypeLevelDslCall;
     use crate::type_var::PreInferenceVariance;
     use crate::type_var::Restriction;
@@ -542,7 +552,7 @@ mod tests {
         Quantified::type_var(
             Name::new_static(name),
             QuantifiedIdentity::new(
-                ModuleName::from_str("__test__"),
+                test_module_key("__test__"),
                 AnchorIndex::new(QuantifiedAnchor::None, index),
                 QuantifiedOrigin::synthetic(),
             ),
@@ -606,7 +616,7 @@ mod tests {
         let same_name = Quantified::type_var(
             Name::new_static("T"),
             QuantifiedIdentity::new(
-                ModuleName::from_str("__test__"),
+                test_module_key("__test__"),
                 AnchorIndex::new(QuantifiedAnchor::None, 1),
                 QuantifiedOrigin::synthetic(),
             ),
@@ -697,7 +707,7 @@ mod tests {
     fn rejects_unresolved_type_var_tuple() {
         let middle = Type::Quantified(Box::new(Quantified::new(
             QuantifiedIdentity::new(
-                ModuleName::from_str("__test__"),
+                test_module_key("__test__"),
                 AnchorIndex::new(QuantifiedAnchor::None, 1),
                 QuantifiedOrigin::synthetic(),
             ),
@@ -829,7 +839,7 @@ mod tests {
         let captured = Quantified::type_var(
             Name::new_static("Captured"),
             QuantifiedIdentity::new(
-                ModuleName::from_str("__test__"),
+                test_module_key("__test__"),
                 AnchorIndex::new(QuantifiedAnchor::None, 3),
                 QuantifiedOrigin::synthetic(),
             ),

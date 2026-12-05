@@ -4776,7 +4776,6 @@ fn intvar_typevar_unify_order(
 
 #[cfg(test)]
 mod tests {
-    use pyrefly_python::module_name::ModuleName;
     use pyrefly_types::class::ClassType;
     use pyrefly_types::dimension::Int;
     use pyrefly_types::dimension::canonicalize;
@@ -4789,6 +4788,7 @@ mod tests {
     use pyrefly_types::quantified::QuantifiedOrigin;
     use pyrefly_types::shaped_array::IntTuple;
     use pyrefly_types::test_type_env::TestTypeEnv;
+    use pyrefly_types::test_type_env::test_module_key;
     use pyrefly_types::type_var::PreInferenceVariance;
     use pyrefly_types::types::AnyStyle;
     use pyrefly_types::types::TArgs;
@@ -5164,7 +5164,7 @@ mod tests {
     ) -> Quantified {
         Quantified::new(
             QuantifiedIdentity::new(
-                ModuleName::from_str("test"),
+                test_module_key("test"),
                 AnchorIndex::new(QuantifiedAnchor::None, index),
                 QuantifiedOrigin::synthetic(),
             ),

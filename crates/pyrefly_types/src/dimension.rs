@@ -1730,6 +1730,7 @@ mod tests {
     use crate::quantified::QuantifiedIdentity;
     use crate::quantified::QuantifiedOrigin;
     use crate::test_type_env::TestTypeEnv;
+    use crate::test_type_env::test_module_key;
     use crate::type_var::PreInferenceVariance;
     use crate::type_var::TypeVar;
     use crate::types::AnyStyle;
@@ -1803,7 +1804,7 @@ mod tests {
     fn quantified_type_var(bound: Type) -> Type {
         Type::Quantified(Box::new(Quantified::new(
             QuantifiedIdentity::new(
-                ModuleName::from_str("__test__"),
+                test_module_key("__test__"),
                 AnchorIndex::first(QuantifiedAnchor::None),
                 QuantifiedOrigin::Pep695,
             ),

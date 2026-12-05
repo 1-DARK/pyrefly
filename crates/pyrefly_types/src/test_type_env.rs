@@ -15,6 +15,7 @@ use append_only_vec::AppendOnlyVec;
 use dupe::Dupe;
 use pyrefly_python::module::Module;
 use pyrefly_python::module_key::ExactModuleKey;
+use pyrefly_python::module_key::ModuleKey;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModulePath;
 use pyrefly_python::nesting_context::NestingContext;
@@ -61,6 +62,17 @@ const STDLIB_TYPE_VARS: &[&str] = &[
     "_BaseExceptionT_co",
     "_ExceptionT_co",
 ];
+
+/// The key of the module `name` of a `TestTypeEnv`.
+pub fn test_module_key(name: &str) -> ModuleKey {
+    let name = ModuleName::from_str(name);
+    ModuleKey::new(name, &namespace_path(name))
+}
+
+/// The path of the module `name` of a `TestTypeEnv`, a namespace package (see `TestTypeEnv`).
+fn namespace_path(name: ModuleName) -> ModulePath {
+    ModulePath::namespace(PathBuf::from(name.as_str()))
+}
 
 /// A `TypeEnv` for unit tests, which defines its own classes.
 ///
@@ -160,7 +172,7 @@ impl TestTypeEnv {
                 .expect("every standard library type variable is in `STDLIB_TYPE_VARS`");
             Quantified::new(
                 QuantifiedIdentity::new(
-                    module,
+                    self.namespace_module(module).key(),
                     AnchorIndex::new(QuantifiedAnchor::None, index as u32),
                     QuantifiedOrigin::ScopedLegacy,
                 ),
@@ -267,10 +279,7 @@ impl TestTypeEnv {
         self.modules
             .borrow_mut()
             .entry(name)
-            .or_insert_with(|| {
-                let path = ModulePath::namespace(PathBuf::from(name.as_str()));
-                Module::new(name, path, Arc::new(String::new()))
-            })
+            .or_insert_with(|| Module::new(name, namespace_path(name), Arc::new(String::new())))
             .dupe()
     }
 
@@ -353,7 +362,7 @@ mod tests {
     fn type_var(name: &str, restriction: Restriction, default: Option<Type>) -> Quantified {
         Quantified::new(
             QuantifiedIdentity::new(
-                ModuleName::from_str("foo"),
+                test_module_key("foo"),
                 AnchorIndex::first(QuantifiedAnchor::None),
                 QuantifiedOrigin::Pep695,
             ),

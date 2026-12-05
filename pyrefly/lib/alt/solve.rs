@@ -12,6 +12,7 @@ use dupe::Dupe;
 use pyrefly_graph::index::Idx;
 use pyrefly_python::ast::Ast;
 use pyrefly_python::dunder;
+use pyrefly_python::module_key::ModuleKey;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::short_identifier::ShortIdentifier;
 use pyrefly_python::sys_info::SysInfo;
@@ -210,7 +211,7 @@ use crate::types::types::Type;
 /// The alias anchor keeps quantifications of the same variable in different aliases distinct.
 /// Within an alias, a parameter's index is the order in which the collector first meets it.
 struct LegacyTypeParamCollector {
-    module: ModuleName,
+    module: ModuleKey,
     alias_anchor: QuantifiedAnchor,
     seen: SmallMap<Type, Quantified>,
     tparams: Vec<(TextRange, Quantified)>,
@@ -220,7 +221,7 @@ impl LegacyTypeParamCollector {
     /// `alias_anchor` is the alias, or `QuantifiedAnchor::None` for an assignment that solving
     /// recognizes as an implicit alias. Such an alias's parameters are closed in its `Forall`, so
     /// they cannot meet the parameters of another alias that share their identities.
-    fn new(module: ModuleName, alias_anchor: QuantifiedAnchor) -> Self {
+    fn new(module: ModuleKey, alias_anchor: QuantifiedAnchor) -> Self {
         Self {
             module,
             alias_anchor,
@@ -484,7 +485,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         binding: &BindingLegacyTypeParam,
     ) -> LegacyTypeParameterLookup {
         let maybe_parameter = self.legacy_tparam_value(binding);
-        let module = self.module().name();
+        let module = self.module().key();
         let ty = maybe_parameter.ty();
         match ty.as_type_var_like() {
             Some(x) => {
@@ -1501,7 +1502,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         range: TextRange,
         errors: &ErrorCollector,
     ) -> Vec<Quantified> {
-        let mut collector = LegacyTypeParamCollector::new(self.module().name(), anchor);
+        let mut collector = LegacyTypeParamCollector::new(self.module().key(), anchor);
         for expr in exprs {
             let inferred_ty = self.expr_infer(expr, errors);
             let ty = self
@@ -1824,7 +1825,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // Step 3: Extract type parameters from the (now expanded) body.
         let anchor = current_index.map_or(QuantifiedAnchor::None, QuantifiedAnchor::TypeAlias);
         let tvars_to_tparams_for_type_alias = |ty| {
-            let mut collector = LegacyTypeParamCollector::new(self.module().name(), anchor);
+            let mut collector = LegacyTypeParamCollector::new(self.module().key(), anchor);
             self.tvars_to_tparams_for_type_alias(ty, &mut collector);
             // Sort by source location to restore the user's intended type parameter order.
             // This is needed because union members get sorted alphabetically during
@@ -7401,7 +7402,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let mut seen_type_vars = SmallMap::new();
         let mut tparams = Vec::new();
         let heap = self.heap;
-        let module = self.module().name();
+        let module = self.module().key();
         callable.visit_mut(&mut |ty| {
             ty.transform_types_in_type_variable_positions(&mut |ty| {
                 if let Type::TypeVar(tv) = ty {

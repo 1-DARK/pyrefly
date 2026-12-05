@@ -7,7 +7,6 @@
 
 use dupe::Dupe;
 use pretty_assertions::assert_eq;
-use pyrefly_python::module_name::ModuleName;
 use pyrefly_types::callable::Callable;
 use pyrefly_types::callable::ParamList;
 use pyrefly_types::class::ClassType;
@@ -18,6 +17,7 @@ use pyrefly_types::quantified::QuantifiedAnchor;
 use pyrefly_types::quantified::QuantifiedIdentity;
 use pyrefly_types::quantified::QuantifiedOrigin;
 use pyrefly_types::simplify::unions;
+use pyrefly_types::test_type_env::test_module_key;
 use pyrefly_types::type_var::FlagDomain;
 use pyrefly_types::type_var::FlagMember;
 use pyrefly_types::type_var::PreInferenceVariance;
@@ -482,7 +482,7 @@ class MyTypedDict(TypedDict):
                 .mk_quantified(Quantified::type_var(
                     Name::new_static("T"),
                     QuantifiedIdentity::new(
-                        ModuleName::from_str("__test__"),
+                        test_module_key("__test__"),
                         AnchorIndex::first(QuantifiedAnchor::None),
                         QuantifiedOrigin::Pep695,
                     ),
@@ -515,7 +515,7 @@ class MyTypedDict(TypedDict):
                 .mk_quantified(Quantified::type_var(
                     Name::new_static("F"),
                     QuantifiedIdentity::new(
-                        ModuleName::from_str("__test__"),
+                        test_module_key("__test__"),
                         AnchorIndex::new(QuantifiedAnchor::None, 2),
                         QuantifiedOrigin::Pep695,
                     ),
@@ -564,7 +564,7 @@ class MyTypedDict(TypedDict):
                 .mk_quantified(Quantified::type_var(
                     Name::new_static("G"),
                     QuantifiedIdentity::new(
-                        ModuleName::from_str("__test__"),
+                        test_module_key("__test__"),
                         AnchorIndex::new(QuantifiedAnchor::None, 3),
                         QuantifiedOrigin::Pep695,
                     ),
@@ -597,7 +597,7 @@ class MyTypedDict(TypedDict):
                 .mk_quantified(Quantified::type_var(
                     Name::new_static("T"),
                     QuantifiedIdentity::new(
-                        ModuleName::from_str("__test__"),
+                        test_module_key("__test__"),
                         AnchorIndex::new(QuantifiedAnchor::None, 1),
                         QuantifiedOrigin::Pep695,
                     ),

@@ -4062,7 +4062,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         origin: QuantifiedOrigin,
     ) -> Quantified {
         let identity = QuantifiedIdentity::new(
-            class.module_name(),
+            class.module_key(),
             AnchorIndex::first(QuantifiedAnchor::Class(class.index())),
             origin,
         );

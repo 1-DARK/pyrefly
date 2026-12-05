@@ -1073,6 +1073,7 @@ mod tests {
     use crate::quantified::QuantifiedKind;
     use crate::quantified::QuantifiedOrigin;
     use crate::test_type_env::TestTypeEnv;
+    use crate::test_type_env::test_module_key;
     use crate::type_var::PreInferenceVariance;
     use crate::type_var::Restriction;
     use crate::type_var::TypeVar;
@@ -1243,7 +1244,7 @@ mod tests {
     fn fake_tparam(name: &str, kind: QuantifiedKind) -> Quantified {
         Quantified::new(
             QuantifiedIdentity::new(
-                ModuleName::from_str("__test__"),
+                test_module_key("__test__"),
                 AnchorIndex::first(QuantifiedAnchor::None),
                 QuantifiedOrigin::Pep695,
             ),

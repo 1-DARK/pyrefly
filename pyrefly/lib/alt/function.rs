@@ -682,7 +682,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 let receiver = Quantified::type_var(
                     Name::new_static("Receiver"),
                     QuantifiedIdentity::new(
-                        self.module().name(),
+                        self.module().key(),
                         AnchorIndex::first(QuantifiedAnchor::Function(def_index)),
                         QuantifiedOrigin::MethodReceiver,
                     ),

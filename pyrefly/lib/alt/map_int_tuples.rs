@@ -109,7 +109,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         parameter: &TypeLevelLambdaParameter,
     ) -> Type {
         let binder = map_int_tuples_mapper_binder(
-            self.module().name(),
+            self.module().key(),
             &parameter.identifier.id,
             parameter.id.0,
         );
@@ -194,7 +194,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let context = TypeFormContext::TypeLevelLambdaReturn(&type_form_context);
         Some(TypeLambda::new(
             map_int_tuples_mapper_binder(
-                self.module().name(),
+                self.module().key(),
                 &parameter.identifier.id,
                 parameter.id.0,
             ),

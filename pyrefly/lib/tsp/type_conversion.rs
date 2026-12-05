@@ -751,7 +751,7 @@ impl TypeConverter<'_> {
     fn convert_quantified(&self, q: &Quantified) -> TspType {
         if let Some(resolve) = self.resolve_export {
             let identity = q.identity();
-            if let Some((module_path, lsp_range)) = resolve(identity.module, &q.name) {
+            if let Some((module_path, lsp_range)) = resolve(identity.module.name(), &q.name) {
                 // A PEP 695 type parameter (`def f[T]()`) is a real type-param
                 // declaration; a legacy `T = TypeVar("T")` resolves to a module-
                 // level *variable* in the consumer. Use the matching category so
@@ -1210,6 +1210,7 @@ mod tests {
     use pyrefly_types::quantified::QuantifiedIdentity;
     use pyrefly_types::special_form::SpecialForm;
     use pyrefly_types::test_type_env::TestTypeEnv;
+    use pyrefly_types::test_type_env::test_module_key;
     use pyrefly_types::tuple::Tuple;
     use pyrefly_types::type_alias::TypeAliasIndex;
     use pyrefly_types::type_var::PreInferenceVariance;
@@ -1228,7 +1229,7 @@ mod tests {
     /// `module` with the given `origin`. Used by the conversion tests.
     fn make_quantified(name: &str, module: &str, origin: QuantifiedOrigin) -> Quantified {
         let identity = QuantifiedIdentity::new(
-            ModuleName::from_str(module),
+            test_module_key(module),
             AnchorIndex::first(QuantifiedAnchor::None),
             origin,
         );

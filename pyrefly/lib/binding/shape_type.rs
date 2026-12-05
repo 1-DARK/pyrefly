@@ -932,7 +932,7 @@ impl BindingsBuilder<'_> {
             };
             dims.push(Quantified::new(
                 QuantifiedIdentity::new(
-                    self.module_info.name(),
+                    self.module_info.key(),
                     AnchorIndex::new(anchor, index as u32),
                     QuantifiedOrigin::ShapeDeclaration,
                 ),

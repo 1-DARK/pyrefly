@@ -1251,12 +1251,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 mod tests {
     use std::sync::Arc;
 
-    use pyrefly_python::module_name::ModuleName;
     use pyrefly_types::class::ClassType;
     use pyrefly_types::quantified::AnchorIndex;
     use pyrefly_types::quantified::QuantifiedAnchor;
     use pyrefly_types::quantified::QuantifiedIdentity;
     use pyrefly_types::quantified::QuantifiedOrigin;
+    use pyrefly_types::test_type_env::test_module_key;
     use pyrefly_types::typed_dict::AnonymousTypedDictInner;
     use pyrefly_types::typed_dict::TypedDictField;
     use pyrefly_types::types::TArgs;
@@ -1355,7 +1355,7 @@ class Data(Generic[Co, U]): ...
                 let alien = Quantified::type_var(
                     co.name().clone(),
                     QuantifiedIdentity::new(
-                        ModuleName::from_str("other"),
+                        test_module_key("other"),
                         AnchorIndex::first(QuantifiedAnchor::None),
                         QuantifiedOrigin::Pep695,
                     ),
@@ -1423,7 +1423,7 @@ class Data(Generic[Co, U]): ...
     #[test]
     fn stale_occurrence_variance_does_not_classify() {
         let identity = QuantifiedIdentity {
-            module: ModuleName::from_str("test"),
+            module: test_module_key("test"),
             anchor: AnchorIndex::first(QuantifiedAnchor::None),
             origin: QuantifiedOrigin::Pep695,
         };

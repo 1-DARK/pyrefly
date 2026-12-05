@@ -310,7 +310,6 @@ impl<T: TypeEq> TypeEq for SmallSet<T> {
 #[cfg(test)]
 mod tests {
     use pyrefly_derive::TypeEq;
-    use pyrefly_python::module_name::ModuleName;
 
     use super::*;
     use crate::callable::Callable;
@@ -326,6 +325,7 @@ mod tests {
     use crate::quantified::QuantifiedIdentity;
     use crate::quantified::QuantifiedKind;
     use crate::quantified::QuantifiedOrigin;
+    use crate::test_type_env::test_module_key;
     use crate::type_var::PreInferenceVariance;
     use crate::type_var::Restriction;
     use crate::types::Forallable;
@@ -418,7 +418,7 @@ mod tests {
         fn mk_function(heap: &TypeHeap, ordinal: u32) -> Type {
             let q = Quantified::new(
                 QuantifiedIdentity::new(
-                    ModuleName::from_str("__test__"),
+                    test_module_key("__test__"),
                     AnchorIndex::new(QuantifiedAnchor::None, ordinal),
                     QuantifiedOrigin::Pep695,
                 ),

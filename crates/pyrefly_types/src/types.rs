@@ -3046,6 +3046,7 @@ mod tests {
     use crate::quantified::QuantifiedOrigin;
     use crate::shaped_array::IntTuple;
     use crate::test_type_env::TestTypeEnv;
+    use crate::test_type_env::test_module_key;
     use crate::type_level_dsl::TypeLevelDslCall;
     use crate::type_var::PreInferenceVariance;
     use crate::type_var::Restriction;
@@ -3065,7 +3066,7 @@ mod tests {
     fn test_quantified(module: &'static str, name: &'static str) -> Quantified {
         Quantified::new(
             QuantifiedIdentity::new(
-                ModuleName::from_str(module),
+                test_module_key(module),
                 AnchorIndex::first(QuantifiedAnchor::None),
                 QuantifiedOrigin::Pep695,
             ),
@@ -3097,7 +3098,7 @@ mod tests {
     fn test_targs_visit_only_visits_applied_arguments() {
         let tparam = Quantified::new(
             QuantifiedIdentity::new(
-                ModuleName::from_str("test"),
+                test_module_key("test"),
                 AnchorIndex::first(QuantifiedAnchor::None),
                 QuantifiedOrigin::Pep695,
             ),

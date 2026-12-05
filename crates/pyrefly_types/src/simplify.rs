@@ -756,6 +756,7 @@ mod tests {
     use crate::simplify::unions;
     use crate::simplify::unions_with_literals;
     use crate::test_type_env::TestTypeEnv;
+    use crate::test_type_env::test_module_key;
     use crate::tuple::Tuple;
     use crate::type_var::PreInferenceVariance;
     use crate::type_var::Restriction;
@@ -916,7 +917,7 @@ mod tests {
     fn mk_quantified(restriction: Restriction) -> Quantified {
         Quantified::new(
             QuantifiedIdentity::new(
-                ModuleName::from_str("__test__"),
+                test_module_key("__test__"),
                 AnchorIndex::new(QuantifiedAnchor::None, 0),
                 QuantifiedOrigin::Pep695,
             ),
@@ -1010,7 +1011,6 @@ mod tests {
         let env = &TestTypeEnv::new();
         let heap = TypeHeap::new();
 
-        use pyrefly_python::module_name::ModuleName;
         use ruff_python_ast::name::Name;
 
         use crate::quantified::AnchorIndex;
@@ -1023,7 +1023,7 @@ mod tests {
         use crate::type_var::Restriction;
 
         let q_id = QuantifiedIdentity::new(
-            ModuleName::from_str("test"),
+            test_module_key("test"),
             AnchorIndex::new(QuantifiedAnchor::None, 0),
             QuantifiedOrigin::ScopedLegacy,
         );
