@@ -7,12 +7,16 @@
 
 //! Access to the definition data that types refer to.
 
+use pyrefly_python::module_key::ModuleKey;
+
 use crate::class::Class;
 use crate::class::ClassDef;
 use crate::function::FuncDef;
 use crate::function::FuncDefId;
 use crate::quantified::Quantified;
 use crate::stdlib::Stdlib;
+use crate::type_alias::TypeAliasDef;
+use crate::type_alias::TypeAliasIndex;
 use crate::type_var::Restriction;
 use crate::types::TParams;
 use crate::types::Type;
@@ -34,6 +38,11 @@ pub trait TypeEnv {
     /// An id that the function's module no longer has, because the module was rebuilt without the
     /// function, reads a placeholder row.
     fn func_def<'a>(&'a self, id: &'a FuncDefId) -> &'a FuncDef;
+
+    /// Binding-time data of the type alias with id `index` in `module`: its row in the module's
+    /// metadata. An id that the module no longer has, because the module was rebuilt without the
+    /// alias, reads a placeholder row.
+    fn type_alias_def(&self, module: ModuleKey, index: TypeAliasIndex) -> &TypeAliasDef;
 
     /// A class's type parameters, which are empty if the class is not generic.
     fn class_tparams<'a>(&'a self, cls: &'a Class) -> &'a TParams;

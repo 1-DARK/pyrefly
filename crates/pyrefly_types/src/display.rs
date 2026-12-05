@@ -2005,6 +2005,7 @@ pub mod tests {
     use crate::data_frame::DataFrameKind;
     use crate::data_frame::DataFrameSchema;
     use crate::data_frame::SchemaRole;
+    use crate::def_path::DefPath;
     use crate::dimension::Int;
     use crate::dimension::canonicalize;
     use crate::function::FuncMetadata;
@@ -3162,7 +3163,7 @@ pub mod tests {
             args: Some(TArgs::new(tparams1, vec![Type::any_implicit()])),
             module_name: ModuleName::from_str("test"),
             module_path: ModulePath::memory(PathBuf::from("test.py")),
-            index: TypeAliasIndex(0),
+            index: TypeAliasIndex::new(DefPath::top_level().child("X", 0)),
         })));
 
         let tparams2 = fake_tparams(vec![
@@ -3174,7 +3175,7 @@ pub mod tests {
             args: Some(TArgs::new(tparams2, vec![Type::any_implicit(), Type::None])),
             module_name: ModuleName::from_str("test"),
             module_path: ModulePath::memory(PathBuf::from("test.py")),
-            index: TypeAliasIndex(1),
+            index: TypeAliasIndex::new(DefPath::top_level().child("Y", 0)),
         })));
 
         let ctx = TypeDisplayContext::new(&env, &[&alias1, &alias2]);

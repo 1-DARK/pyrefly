@@ -34,6 +34,7 @@ use crate::function::FuncDefIndex;
 use crate::heap::TypeHeap;
 use crate::stdlib::Stdlib;
 use crate::type_alias::TypeAliasIndex;
+use crate::type_alias::cmp_type_aliases;
 use crate::type_ord::TypeOrd;
 use crate::type_ord::TypeOrdCtx;
 use crate::type_var::PreInferenceVariance;
@@ -75,9 +76,8 @@ impl QuantifiedOrigin {
 }
 
 /// The definition that a quantified belongs to, named within its module rather than by a source
-/// position, so that an edit that only moves code keeps every identity. A class or a function is
-/// named by its id (see `DefPath`). A type alias is named by its index among the type aliases of
-/// its module in source order, so inserting one renumbers the ones after it.
+/// position, so that an edit that only moves code keeps every identity: by the id of the class,
+/// function or type alias (see `DefPath`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum QuantifiedAnchor {
     /// A quantified that no definition owns: a synthetic binder whose index alone tells it apart
@@ -239,8 +239,8 @@ impl Ord for Quantified {
 }
 
 /// Quantifieds order by module, then by the definitions that own them, then by their indices in
-/// those definitions and their origins. Owners that are classes or functions compare as `TypeOrd`
-/// compares classes and functions.
+/// those definitions and their origins. Owners that are classes, functions or type aliases compare
+/// as `TypeOrd` compares them.
 impl TypeOrd for Quantified {
     fn type_cmp(&self, other: &Self, ctx: &TypeOrdCtx) -> Ordering {
         if self == other {
@@ -261,6 +261,9 @@ impl TypeOrd for Quantified {
                     QuantifiedAnchor::Function(y_function),
                 ) => FuncDefId::new(x.module, x_function)
                     .type_cmp(&FuncDefId::new(y.module, y_function), ctx),
+                (QuantifiedAnchor::TypeAlias(x_alias), QuantifiedAnchor::TypeAlias(y_alias)) => {
+                    cmp_type_aliases(ctx.env(), (x.module, x_alias), (y.module, y_alias))
+                }
                 (x_anchor, y_anchor) => x_anchor.cmp(&y_anchor),
             })
             .then_with(|| x.anchor.index.cmp(&y.anchor.index))

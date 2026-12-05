@@ -2915,6 +2915,20 @@ fn test_function_added_before_another_function() {
     i.check(&["foo"], &["foo"]);
 }
 
+/// A type alias added before another type alias does not change the other one's id, so a module
+/// that reads only the other one is not rechecked.
+#[test]
+fn test_type_alias_added_before_another_type_alias() {
+    let mut i = Incremental::new();
+
+    i.set("foo", "type A[T] = list[T]");
+    i.set("bar", "from foo import A\nx: A[int] = []");
+    i.check(&["bar"], &["foo", "bar"]);
+
+    i.set("foo", "type B = int\ntype A[T] = list[T]");
+    i.check(&["foo"], &["foo"]);
+}
+
 /// A function added before another function with the same name in the same scope, such as an
 /// overload, changes the other one's id, so a module that reads it is rechecked.
 #[test]

@@ -719,7 +719,7 @@ impl<'a> BindingsBuilder<'a> {
         let uses_first_use =
             !is_definitely_type_alias && receiver_idx.is_none() && self.infer_with_first_use();
         let scope_idx = current.idx();
-        let type_alias_index = is_definitely_type_alias.then(|| self.type_alias_index());
+        let type_alias_index = is_definitely_type_alias.then(|| self.type_alias_index(name));
         let mut tparams = None;
         if ensure_assigned {
             if let Some(type_alias_index) = type_alias_index {

@@ -42,6 +42,8 @@ use crate::quantified::QuantifiedIdentity;
 use crate::quantified::QuantifiedKind;
 use crate::quantified::QuantifiedOrigin;
 use crate::stdlib::Stdlib;
+use crate::type_alias::TypeAliasDef;
+use crate::type_alias::TypeAliasIndex;
 use crate::type_var::PreInferenceVariance;
 use crate::type_var::Restriction;
 use crate::types::TArgs;
@@ -383,6 +385,11 @@ impl TypeEnv for TestTypeEnv {
             .get(&(id.module_key().exact(), id.def_index()))
             .unwrap_or_else(|| panic!("`{id:?}` is not defined in this `TestTypeEnv`"));
         &self.functions[row]
+    }
+
+    /// Tests define no type aliases, so reading one is a bug in the test.
+    fn type_alias_def(&self, module: ModuleKey, index: TypeAliasIndex) -> &TypeAliasDef {
+        panic!("type alias `{index}` of `{module:?}` is not defined in this `TestTypeEnv`")
     }
 }
 

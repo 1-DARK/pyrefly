@@ -3978,3 +3978,24 @@ x: int = [C(), f(), c, g()]
         ]
     );
 }
+
+// The in-memory `foo` reaches the recursive alias `R` of `foo` on disk through `bar`. The two
+// versions of `foo` declare their aliases in different orders, so `R` is at another position in
+// each, but it has the same id, and the version on disk resolves it.
+#[test]
+fn test_recursive_type_alias_of_both_versions_of_an_open_file() {
+    let errors = errors_of_open_file(
+        "type X = str\ntype R = list[R] | int\n",
+        "from foo import R\ndef get() -> R: ...\n",
+        r#"
+import bar
+type R = list[R] | int
+type X = str
+v = bar.get()
+if isinstance(v, list):
+    for e in v:
+        y: str = e
+"#,
+    );
+    assert_eq!(errors, ["`R` is not assignable to `str`"]);
+}

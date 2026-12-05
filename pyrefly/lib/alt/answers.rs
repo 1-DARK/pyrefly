@@ -33,6 +33,8 @@ use pyrefly_graph::index::Idx;
 use pyrefly_python::module_key::ModuleKey;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModulePath;
+use pyrefly_types::type_alias::TypeAliasDef;
+use pyrefly_types::type_alias::TypeAliasIndex;
 use pyrefly_util::display::DisplayWith;
 use pyrefly_util::display::DisplayWithCtx;
 use pyrefly_util::lock::Mutex;
@@ -1521,6 +1523,9 @@ pub trait LookupAnswer: Sized {
 
     /// The row of a function of another module in its module's metadata.
     fn get_func_def(&self, id: &FuncDefId) -> &FuncDef;
+
+    /// The row of a type alias of another module in its module's metadata.
+    fn get_type_alias_def(&self, module: ModuleKey, index: TypeAliasIndex) -> &TypeAliasDef;
 }
 
 impl Answers {

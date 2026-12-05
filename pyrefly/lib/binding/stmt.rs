@@ -908,7 +908,7 @@ impl<'a> BindingsBuilder<'a> {
     }
 
     fn assign_type_alias_type(&mut self, name: &ExprName, call: &mut ExprCall) {
-        let type_alias_index = self.type_alias_index();
+        let type_alias_index = self.type_alias_index(&Ast::expr_name_identifier(name.clone()));
         let mut collector =
             LegacyTParamCollector::new(false, QuantifiedAnchor::TypeAlias(type_alias_index));
         self.ensure_type_alias_type_args(call, &mut collector);
@@ -1590,8 +1590,9 @@ impl<'a> BindingsBuilder<'a> {
                 }
                 if let Expr::Name(name) = *x.name {
                     // Create a new scope for the type alias type parameters
+                    let type_alias_index =
+                        self.type_alias_index(&Ast::expr_name_identifier(name.clone()));
                     self.scopes.push(Scope::type_alias(x.range));
-                    let type_alias_index = self.type_alias_index();
                     if let Some(params) = &mut x.type_params {
                         self.type_params(
                             params,

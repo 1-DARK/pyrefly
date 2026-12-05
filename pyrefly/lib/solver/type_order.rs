@@ -10,8 +10,11 @@ use std::borrow::Cow;
 use dupe::Clone_;
 use dupe::Copy_;
 use dupe::Dupe_;
+use pyrefly_python::module_key::ModuleKey;
 use pyrefly_types::type_alias::TypeAlias;
 use pyrefly_types::type_alias::TypeAliasData;
+use pyrefly_types::type_alias::TypeAliasDef;
+use pyrefly_types::type_alias::TypeAliasIndex;
 use pyrefly_types::typed_dict::ExtraItems;
 use pyrefly_types::types::BoundMethod;
 use ruff_python_ast::name::Name;
@@ -69,6 +72,10 @@ impl<Ans: LookupAnswer> TypeEnv for TypeOrder<'_, Ans> {
 
     fn func_def<'a>(&'a self, id: &'a FuncDefId) -> &'a FuncDef {
         self.0.func_def(id)
+    }
+
+    fn type_alias_def(&self, module: ModuleKey, index: TypeAliasIndex) -> &TypeAliasDef {
+        self.0.type_alias_def(module, index)
     }
 
     fn type_var_restriction<'a>(&'a self, q: &'a Quantified) -> &'a Restriction {

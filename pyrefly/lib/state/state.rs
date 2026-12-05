@@ -47,6 +47,7 @@ use pyrefly_python::module_path::ModulePath;
 use pyrefly_python::module_path::ModulePathDetails;
 use pyrefly_python::module_path::ModuleStyle;
 use pyrefly_python::sys_info::SysInfo;
+use pyrefly_types::type_alias::TypeAliasDef;
 use pyrefly_types::type_alias::TypeAliasIndex;
 use pyrefly_util::arc_id::ArcId;
 use pyrefly_util::assert_bytes;
@@ -3347,6 +3348,11 @@ impl TypeEnv for TransactionTypeEnv<'_> {
             .get_function_or_placeholder(id.def_index())
     }
 
+    fn type_alias_def(&self, module: ModuleKey, index: TypeAliasIndex) -> &TypeAliasDef {
+        self.metadata(&self.module_handle(module))
+            .get_type_alias_or_placeholder(index)
+    }
+
     fn class_tparams<'b>(&'b self, cls: &'b Class) -> &'b TParams {
         if !cls.has_tparams(self) {
             return TParams::empty_ref();
@@ -4214,6 +4220,11 @@ impl<'a> LookupAnswer for TransactionHandle<'a> {
     fn get_func_def(&self, id: &FuncDefId) -> &FuncDef {
         self.module_metadata(id.module_key(), None)
             .get_function_or_placeholder(id.def_index())
+    }
+
+    fn get_type_alias_def(&self, module: ModuleKey, index: TypeAliasIndex) -> &TypeAliasDef {
+        self.module_metadata(module, None)
+            .get_type_alias_or_placeholder(index)
     }
 }
 

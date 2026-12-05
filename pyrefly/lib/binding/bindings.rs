@@ -32,6 +32,7 @@ use pyrefly_types::class::ClassFields;
 use pyrefly_types::def_path::DefPath;
 use pyrefly_types::function::FuncDef;
 use pyrefly_types::function::FuncDefIndex;
+use pyrefly_types::type_alias::TypeAliasDef;
 use pyrefly_types::type_alias::TypeAliasIndex;
 use pyrefly_types::type_info::JoinStyle;
 use pyrefly_util::display::DisplayWithCtx;
@@ -561,7 +562,6 @@ pub struct BindingsBuilder<'a> {
     /// Each method and the class whose body defines it. The method's `FuncDef::cls` is filled in
     /// once the class's row is complete, after the module is bound.
     function_classes: Vec<(FuncDefIndex, ClassDefId)>,
-    type_alias_count: u32,
     errors: ErrorCollector,
     solver: &'a Solver,
     pub has_docstring: bool,
@@ -1139,7 +1139,6 @@ impl Bindings {
             metadata: BindingsMetadata::new(&module_info),
             def_paths: DefPaths::default(),
             function_classes: Vec::new(),
-            type_alias_count: 0,
             has_docstring: Ast::has_docstring(&x),
             scopes: Scopes::module(x.range, enable_trace, module_info.path().is_interface()),
             track_classmethod_uses: false,
@@ -3809,10 +3808,18 @@ impl<'a> BindingsBuilder<'a> {
         self.def_paths.next(scope, name)
     }
 
-    pub fn type_alias_index(&mut self) -> TypeAliasIndex {
-        let res = TypeAliasIndex(self.type_alias_count);
-        self.type_alias_count += 1;
-        res
+    /// Record the definition of the type alias `name` in the current scope and return its id, told
+    /// apart from the earlier type aliases of the module with the same hash (see
+    /// `TypeAliasIndex::disambiguate`).
+    pub fn type_alias_index(&mut self, name: &Identifier) -> TypeAliasIndex {
+        let parent = self.scopes.nesting_context(&self.def_paths);
+        let (path, path_index) = self.def_path(name);
+        let def = TypeAliasDef {
+            qname: QName::new(name.clone(), parent, self.module_info.dupe()),
+            path_index,
+        };
+        self.metadata
+            .push_type_alias(TypeAliasIndex::new(path), def)
     }
 
     /// Record the definition of the function `name` in the current scope, whose enclosing scopes

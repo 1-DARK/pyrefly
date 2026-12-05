@@ -46,6 +46,8 @@ use pyrefly_types::heap::TypeHeap;
 use pyrefly_types::known_class::KnownClass;
 use pyrefly_types::type_alias::TypeAlias;
 use pyrefly_types::type_alias::TypeAliasData;
+use pyrefly_types::type_alias::TypeAliasDef;
+use pyrefly_types::type_alias::TypeAliasIndex;
 use pyrefly_util::arc_id::ArcId;
 use pyrefly_util::display::DisplayWithCtx;
 use pyrefly_util::display::Fmt;
@@ -2152,6 +2154,18 @@ impl<Ans: LookupAnswer> TypeEnv for AnswersSolver<'_, '_, Ans> {
                 .get_function_or_placeholder(id.def_index());
         }
         self.answers.get_func_def(id)
+    }
+
+    /// A type alias of this module reads its row from this module's bindings, and one of another
+    /// module through `LookupAnswer::get_type_alias_def`, as for functions.
+    fn type_alias_def(&self, module: ModuleKey, index: TypeAliasIndex) -> &TypeAliasDef {
+        if module.exact() == self.module().key().exact() {
+            return self
+                .bindings()
+                .metadata()
+                .get_type_alias_or_placeholder(index);
+        }
+        self.answers.get_type_alias_def(module, index)
     }
 
     /// May solve the class's `KeyTParams` on demand, so no variable lock may be held across

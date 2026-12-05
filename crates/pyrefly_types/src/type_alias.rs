@@ -5,6 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use std::cmp::Ordering;
 use std::fmt;
 
 use dupe::Dupe;
@@ -13,15 +14,26 @@ use pyrefly_derive::TypeEq;
 use pyrefly_derive::TypeOrd;
 use pyrefly_derive::Visit;
 use pyrefly_derive::VisitMut;
+use pyrefly_python::module::Module;
+use pyrefly_python::module_key::ModuleKey;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModulePath;
+use pyrefly_python::nesting_context::NestingContext;
+use pyrefly_python::qname::QName;
 use pyrefly_util::display::DisplayWith;
 use pyrefly_util::display::commas_iter;
+use ruff_python_ast::Identifier;
 use ruff_python_ast::name::Name;
+use ruff_text_size::TextRange;
 
+use crate::def_path::DefId;
+use crate::def_path::DefPath;
+use crate::def_path::cmp_def_paths;
 use crate::display::TypeDisplayContext;
 use crate::env::TypeEnv;
 use crate::stdlib::Stdlib;
+use crate::type_ord::TypeOrd;
+use crate::type_ord::TypeOrdCtx;
 use crate::type_output::DisplayOutput;
 use crate::type_output::TypeOutput;
 use crate::types::TArgs;
@@ -137,10 +149,25 @@ impl<'e> DisplayWith<dyn TypeEnv + 'e> for TypeAlias {
     }
 }
 
-/// The index of a type alias within a file, used to resolve references to recursive type aliases.
+/// The id of a type alias within its module (see `DefPath`), used to resolve references to
+/// recursive type aliases.
 #[derive(Debug, Clone, Dupe, Copy, Eq, PartialEq, Hash, PartialOrd, Ord)]
 #[derive(Display, Visit, VisitMut, TypeEq, TypeOrd)]
-pub struct TypeAliasIndex(pub u32);
+pub struct TypeAliasIndex(DefId);
+
+impl TypeAliasIndex {
+    /// The id of the type alias of `path`, if no earlier type alias of its module has the same
+    /// hash (see `disambiguate`).
+    pub fn new(path: DefPath) -> Self {
+        Self(DefId::new(path))
+    }
+
+    /// The id of this type alias given which ids the earlier type aliases of its module have taken
+    /// (see `DefId::disambiguate`).
+    pub fn disambiguate(self, taken: impl Fn(Self) -> bool) -> Self {
+        Self(self.0.disambiguate(|id| taken(Self(id))))
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[derive(Visit, VisitMut, TypeEq, TypeOrd)]
@@ -164,8 +191,59 @@ impl TypeAliasData {
     }
 }
 
+/// Binding-time data of a type alias, kept in a row of its module's metadata.
+#[derive(Debug, Clone)]
+pub struct TypeAliasDef {
+    /// The type alias's name, the scopes that enclose it, and its module.
+    pub qname: QName,
+    /// Which of the definitions with the alias's name in its scope the alias is, in source order,
+    /// whatever their kinds. It is part of the alias's path (see `DefPath`).
+    pub path_index: u32,
+}
+
+impl TypeAliasDef {
+    /// The row that a `TypeEnv` returns for a type alias that its module does not have, because
+    /// the module was rebuilt without it.
+    pub fn placeholder(module: &Module) -> Self {
+        Self {
+            qname: QName::new(
+                Identifier::new(Name::new_static("<placeholder>"), TextRange::default()),
+                NestingContext::toplevel(),
+                module.dupe(),
+            ),
+            path_index: 0,
+        }
+    }
+}
+
+/// Type aliases order as classes and functions do: by name, then by module, then by path in the
+/// module (see `cmp_def_paths`). Neither positions nor hashes are compared.
+pub fn cmp_type_aliases(
+    env: &dyn TypeEnv,
+    x: (ModuleKey, TypeAliasIndex),
+    y: (ModuleKey, TypeAliasIndex),
+) -> Ordering {
+    if x == y {
+        return Ordering::Equal;
+    }
+    let (x_def, y_def) = (env.type_alias_def(x.0, x.1), env.type_alias_def(y.0, y.1));
+    x_def
+        .qname
+        .id()
+        .cmp(y_def.qname.id())
+        .then_with(|| x.0.cmp(&y.0))
+        .then_with(|| {
+            cmp_def_paths(
+                &x_def.qname,
+                x_def.path_index,
+                &y_def.qname,
+                y_def.path_index,
+            )
+        })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[derive(Visit, VisitMut, TypeEq, TypeOrd)]
+#[derive(Visit, VisitMut, TypeEq)]
 pub struct TypeAliasRef {
     pub name: Name,
     /// Type arguments that this alias has been specialized with.
@@ -182,4 +260,24 @@ pub struct TypeAliasRef {
     pub module_name: ModuleName,
     pub module_path: ModulePath,
     pub index: TypeAliasIndex,
+}
+
+/// References to different type aliases order as `cmp_type_aliases` orders the aliases, and
+/// references to one alias by their type arguments.
+impl TypeOrd for TypeAliasRef {
+    fn type_cmp(&self, other: &Self, ctx: &TypeOrdCtx) -> Ordering {
+        cmp_type_aliases(
+            ctx.env(),
+            (self.module_key(), self.index),
+            (other.module_key(), other.index),
+        )
+        .then_with(|| self.args.type_cmp(&other.args, ctx))
+    }
+}
+
+impl TypeAliasRef {
+    /// The key of the module that defines the alias.
+    pub fn module_key(&self) -> ModuleKey {
+        ModuleKey::new(self.module_name, &self.module_path)
+    }
 }

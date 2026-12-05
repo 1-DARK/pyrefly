@@ -114,7 +114,7 @@ use crate::types::types::Type;
 
 assert_words!(Key, 2);
 assert_bytes!(KeyExpect, 12);
-assert_bytes!(KeyTypeAlias, 4);
+assert_bytes!(KeyTypeAlias, 8);
 assert_words!(KeyExport, 2);
 assert_words!(KeyClass, 1);
 assert_bytes!(KeyTParams, 8);

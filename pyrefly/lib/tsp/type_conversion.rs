@@ -1199,6 +1199,7 @@ mod tests {
     use pyrefly_types::callable::Param;
     use pyrefly_types::callable::ParamList;
     use pyrefly_types::callable::Required;
+    use pyrefly_types::def_path::DefPath;
     use pyrefly_types::function::FuncFlags;
     use pyrefly_types::function::FuncMetadata;
     use pyrefly_types::function::Function;
@@ -1988,7 +1989,7 @@ mod tests {
             args: None,
             module_name: ModuleName::from_str("mymod"),
             module_path: ModulePath::filesystem(PathBuf::from("/repo/mymod.py")),
-            index: TypeAliasIndex(0),
+            index: TypeAliasIndex::new(DefPath::top_level().child("MyAlias", 0)),
         };
 
         // Without a resolver, the fallback points at the alias's own module

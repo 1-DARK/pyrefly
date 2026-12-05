@@ -20,6 +20,8 @@ use pyrefly_types::class::ClassDefId;
 use pyrefly_types::class::ClassFields;
 use pyrefly_types::function::FuncDef;
 use pyrefly_types::function::FuncDefIndex;
+use pyrefly_types::type_alias::TypeAliasDef;
+use pyrefly_types::type_alias::TypeAliasIndex;
 use ruff_python_ast::Identifier;
 use ruff_python_ast::name::Name;
 use ruff_text_size::TextRange;
@@ -91,6 +93,11 @@ pub struct BindingsMetadata {
     functions: DefRows<FuncDefIndex, FuncDef>,
     /// The row that `get_function_or_placeholder` returns for an id that the module does not have.
     function_placeholder: FuncDef,
+    /// The row of each type alias.
+    type_aliases: DefRows<TypeAliasIndex, TypeAliasDef>,
+    /// The row that `get_type_alias_or_placeholder` returns for an id that the module does not
+    /// have.
+    type_alias_placeholder: TypeAliasDef,
 }
 
 impl BindingsMetadata {
@@ -100,6 +107,8 @@ impl BindingsMetadata {
             placeholder: ClassMetadata::placeholder(module),
             functions: DefRows::new(),
             function_placeholder: FuncDef::placeholder(module),
+            type_aliases: DefRows::new(),
+            type_alias_placeholder: TypeAliasDef::placeholder(module),
         }
     }
 
@@ -157,10 +166,27 @@ impl BindingsMetadata {
         self.functions.get(id).unwrap_or(&self.function_placeholder)
     }
 
+    /// Record the type alias `def` under `id`, told apart from the earlier type aliases with the
+    /// same id (see `TypeAliasIndex::disambiguate`), and return the id it is recorded under.
+    pub fn push_type_alias(&mut self, id: TypeAliasIndex, def: TypeAliasDef) -> TypeAliasIndex {
+        let id = id.disambiguate(|id| self.type_aliases.position(id).is_some());
+        self.type_aliases.push(id, def);
+        id
+    }
+
+    /// The row of the type alias with `id`, or the module's placeholder row if the module does not
+    /// have it, because the module was rebuilt without it during this epoch.
+    pub fn get_type_alias_or_placeholder(&self, id: TypeAliasIndex) -> &TypeAliasDef {
+        self.type_aliases
+            .get(id)
+            .unwrap_or(&self.type_alias_placeholder)
+    }
+
     /// Release the spare capacity of the rows once the module is bound.
     pub fn finish(&mut self) {
         self.classes.shrink_to_fit();
         self.functions.shrink_to_fit();
+        self.type_aliases.shrink_to_fit();
     }
 
     pub fn get_function_mut(&mut self, id: FuncDefIndex) -> &mut FuncDef {
