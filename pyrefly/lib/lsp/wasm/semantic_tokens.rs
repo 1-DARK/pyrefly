@@ -60,7 +60,8 @@ fn add_function_modifiers(ty: &Type, modifiers: &mut Vec<SemanticTokenModifiers>
 
 /// Whether the operator of `binop` calls a dunder method defined outside `builtins`, like
 /// `Path.__truediv__`. The left operand's method decides when it has one; otherwise the right
-/// operand's reflected method does.
+/// operand's reflected method does. On a union, every member must define the method outside
+/// `builtins`.
 fn is_overridden_operator(
     solver: &AnswersSolver<TransactionHandle<'_>>,
     binop: &ExprBinOp,
@@ -72,7 +73,7 @@ fn is_overridden_operator(
         (!members.is_empty()).then(|| {
             members
                 .iter()
-                .any(|member| member.defining_class.module_name().as_str() != "builtins")
+                .all(|member| member.defining_class.module_name().as_str() != "builtins")
         })
     };
     defined_outside_builtins(&binop.left, binop.op.dunder())

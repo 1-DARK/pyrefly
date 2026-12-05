@@ -5560,16 +5560,19 @@ token-type: variable, token-modifiers: [declaration, readonly]
 
 // An operator that calls a dunder method defined outside `builtins`, like `/` on a `Path`, gets an
 // `operator` token with an `overridden` modifier, even when the client augments
-// syntax tokens.
+// syntax tokens. On a union, every member must define the method outside `builtins`.
 #[test]
 fn overridden_operator_test() {
     let code = r#"
 from pathlib import Path
 class V:
     def __add__(self, other: "V") -> "V": ...
+    def __mul__(self, other: int) -> "V": ...
 p = Path(".") / "x"
 v = V() + V()
 n = 1 + 2
+def f(o: V | str) -> None:
+    o * 2
 "#;
     assert_full_semantic_tokens(
         &[("main", code)],
@@ -5599,29 +5602,59 @@ token-type: class
 line: 3, column: 38, length: 1, text: V
 token-type: class
 
-line: 4, column: 0, length: 1, text: p
-token-type: variable, token-modifiers: [declaration]
+line: 4, column: 8, length: 7, text: __mul__
+token-type: method, token-modifiers: [declaration, definition, magicFunction]
 
-line: 4, column: 4, length: 4, text: Path
+line: 4, column: 16, length: 4, text: self
+token-type: parameter, token-modifiers: [declaration, selfParameter]
+
+line: 4, column: 22, length: 5, text: other
+token-type: parameter, token-modifiers: [declaration]
+
+line: 4, column: 29, length: 3, text: int
+token-type: class, token-modifiers: [builtin, defaultLibrary]
+
+line: 4, column: 38, length: 1, text: V
 token-type: class
 
-line: 4, column: 14, length: 1, text: /
+line: 5, column: 0, length: 1, text: p
+token-type: variable, token-modifiers: [declaration]
+
+line: 5, column: 4, length: 4, text: Path
+token-type: class
+
+line: 5, column: 14, length: 1, text: /
 token-type: operator, token-modifiers: [overridden]
 
-line: 5, column: 0, length: 1, text: v
+line: 6, column: 0, length: 1, text: v
 token-type: variable, token-modifiers: [declaration]
 
-line: 5, column: 4, length: 1, text: V
+line: 6, column: 4, length: 1, text: V
 token-type: class
 
-line: 5, column: 8, length: 1, text: +
+line: 6, column: 8, length: 1, text: +
 token-type: operator, token-modifiers: [overridden]
 
-line: 5, column: 10, length: 1, text: V
+line: 6, column: 10, length: 1, text: V
 token-type: class
 
-line: 6, column: 0, length: 1, text: n
+line: 7, column: 0, length: 1, text: n
 token-type: variable, token-modifiers: [declaration]
+
+line: 8, column: 4, length: 1, text: f
+token-type: function, token-modifiers: [declaration, definition]
+
+line: 8, column: 6, length: 1, text: o
+token-type: parameter, token-modifiers: [declaration]
+
+line: 8, column: 9, length: 1, text: V
+token-type: class
+
+line: 8, column: 13, length: 3, text: str
+token-type: class, token-modifiers: [builtin, defaultLibrary]
+
+line: 9, column: 4, length: 1, text: o
+token-type: parameter
 "#,
     );
 }
