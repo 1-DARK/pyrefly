@@ -3615,7 +3615,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
 
         // The binding records where the sentinel's name is.
-        let range = self.bindings().metadata().declaration_range(declaration);
+        let range = self
+            .bindings()
+            .metadata()
+            .declaration(declaration)
+            .expect("the binding records every declaration of its module")
+            .qname
+            .range();
         Sentinel::new(
             QName::new(
                 Identifier::new(sentinel_name, range),

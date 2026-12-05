@@ -43,7 +43,7 @@ use pyrefly_python::module_path::ModulePath;
 use pyrefly_python::sys_info::SysInfo;
 use pyrefly_types::class::ClassType;
 use pyrefly_types::declaration::DeclarationId;
-use pyrefly_types::declaration::DeclarationPosition;
+use pyrefly_types::declaration::DeclarationRow;
 use pyrefly_types::heap::TypeHeap;
 use pyrefly_types::known_class::KnownClass;
 use pyrefly_types::type_alias::TypeAlias;
@@ -2184,15 +2184,11 @@ impl<Ans: LookupAnswer> TypeEnv for AnswersSolver<'_, '_, Ans> {
         self.answers.get_type_alias_def(module, index)
     }
 
-    fn declaration_position(
-        &self,
-        module: ModuleKey,
-        declaration: DeclarationId,
-    ) -> Option<DeclarationPosition<'_>> {
+    fn declaration(&self, module: ModuleKey, id: DeclarationId) -> Option<&DeclarationRow> {
         if module.exact() == self.module().key().exact() {
-            return self.bindings().metadata().declaration_position(declaration);
+            return self.bindings().metadata().declaration(id);
         }
-        self.answers.get_declaration_position(module, declaration)
+        self.answers.get_declaration(module, id)
     }
 
     /// May solve the class's `KeyTParams` on demand, so no variable lock may be held across

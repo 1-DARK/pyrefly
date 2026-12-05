@@ -48,7 +48,7 @@ use pyrefly_python::module_path::ModulePathDetails;
 use pyrefly_python::module_path::ModuleStyle;
 use pyrefly_python::sys_info::SysInfo;
 use pyrefly_types::declaration::DeclarationId;
-use pyrefly_types::declaration::DeclarationPosition;
+use pyrefly_types::declaration::DeclarationRow;
 use pyrefly_types::type_alias::TypeAliasDef;
 use pyrefly_types::type_alias::TypeAliasIndex;
 use pyrefly_util::arc_id::ArcId;
@@ -3404,13 +3404,8 @@ impl TypeEnv for TransactionTypeEnv<'_> {
             .def
     }
 
-    fn declaration_position(
-        &self,
-        module: ModuleKey,
-        declaration: DeclarationId,
-    ) -> Option<DeclarationPosition<'_>> {
-        self.metadata(&self.module_handle(module))
-            .declaration_position(declaration)
+    fn declaration(&self, module: ModuleKey, id: DeclarationId) -> Option<&DeclarationRow> {
+        self.metadata(&self.module_handle(module)).declaration(id)
     }
 
     /// Reads the row like `class_def`.
@@ -4322,15 +4317,11 @@ impl<'a> LookupAnswer for TransactionHandle<'a> {
             .get_type_alias_or_placeholder(index)
     }
 
-    /// Records no dependency: only an edit that moves the declaration changes its position, and
-    /// such an edit changes no type.
-    fn get_declaration_position(
-        &self,
-        module: ModuleKey,
-        declaration: DeclarationId,
-    ) -> Option<DeclarationPosition<'_>> {
-        self.module_metadata(module, None)
-            .declaration_position(declaration)
+    /// Records no dependency: a type that refers to the declaration holds every binding fact
+    /// that can change while its id stays the same, so only its position can differ, and moving
+    /// a declaration changes no type.
+    fn get_declaration(&self, module: ModuleKey, id: DeclarationId) -> Option<&DeclarationRow> {
+        self.module_metadata(module, None).declaration(id)
     }
 }
 

@@ -30,6 +30,8 @@ use pyrefly_types::class::Class;
 use pyrefly_types::class::ClassDefId;
 use pyrefly_types::class::ClassFields;
 use pyrefly_types::declaration::DeclarationId;
+use pyrefly_types::declaration::DeclarationKind;
+use pyrefly_types::declaration::DeclarationRow;
 use pyrefly_types::def_path::DefPath;
 use pyrefly_types::function::FuncDef;
 use pyrefly_types::function::FuncDefIndex;
@@ -3278,11 +3280,25 @@ impl<'a> BindingsBuilder<'a> {
             // parameter does not evaluate either of them. A parameter with neither allocates
             // no key at all, which is the common case.
             let anchor = AnchorIndex::new(owner.anchor(), index as u32);
+            let has_restriction = bound.is_some() || constraints.is_some();
+            let has_default = default.is_some();
+            let row = DeclarationRow {
+                qname: QName::new(
+                    name.clone(),
+                    NestingContext::toplevel(),
+                    self.module_info.dupe(),
+                ),
+                kind: DeclarationKind::TypeParameter {
+                    kind,
+                    has_restriction,
+                    has_default,
+                },
+            };
             let decl = TParamDecl {
                 module: self.module_info.key(),
-                id: self.type_parameter_declaration(owner_name, &name),
-                has_restriction: bound.is_some() || constraints.is_some(),
-                has_default: default.is_some(),
+                id: self.type_parameter_declaration(owner_name, &name, row),
+                has_restriction,
+                has_default,
             };
             let restriction = decl.has_restriction.then(|| {
                 self.insert_binding(
@@ -3851,8 +3867,8 @@ impl<'a> BindingsBuilder<'a> {
         self.def_paths.next(scope, name)
     }
 
-    /// Record the declaration of the PEP 695 type parameter `name` of the definition whose name is
-    /// at `owner_name`. The parameter's path extends the definition's path, and the parameters are
+    /// Record the declaration `row` of the PEP 695 type parameter `name` of the definition whose
+    /// name is at `owner_name`. The parameter's path extends the definition's path, and the parameters are
     /// bound before the definition's body, so they come first among the definitions with their
     /// names in its scope: definitions outside the owner never change their ids, and definitions
     /// in its body never share them.
@@ -3860,13 +3876,14 @@ impl<'a> BindingsBuilder<'a> {
         &mut self,
         owner_name: TextRange,
         name: &Identifier,
+        row: DeclarationRow,
     ) -> DeclarationId {
         let (owner_path, _) = self.def_paths.get(owner_name).expect(
             "a class, function or type alias gets its path before its type parameters are bound",
         );
         let (path, _) = self.def_paths.next(owner_path, name);
         self.metadata
-            .push_declaration(DeclarationId::new(path), name.range)
+            .push_declaration(DeclarationId::new(path), row)
     }
 
     /// Record the definition of the type alias `name` in the current scope and return its id, told

@@ -273,11 +273,12 @@ impl<'a> TypeDisplayContext<'a> {
         qname: &'b QName,
         declaration: DeclarationId,
     ) -> DeclarationPosition<'b> {
-        // The env has no position for a declaration it cannot see, such as in a test env, or for
-        // one that its module no longer has, until the module of the type is rechecked.
-        self.env
-            .declaration_position(qname.module().key(), declaration)
-            .unwrap_or_else(|| self.qname_position(qname))
+        // The env has no row for a declaration it cannot see, such as in a test env, or for one
+        // that its module no longer has, until the module of the type is rechecked.
+        match self.env.declaration(qname.module().key(), declaration) {
+            Some(row) => self.qname_position(&row.qname),
+            None => self.qname_position(qname),
+        }
     }
 
     pub fn add(&mut self, t: &'a Type) {

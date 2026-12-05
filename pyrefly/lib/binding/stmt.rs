@@ -11,9 +11,12 @@ use pyrefly_python::ast::Ast;
 use pyrefly_python::keywords::is_reserved_keyword;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::nesting_context::NestingContext;
+use pyrefly_python::qname::QName;
 use pyrefly_python::short_identifier::ShortIdentifier;
 use pyrefly_python::sys_info::SysInfo;
 use pyrefly_types::declaration::DeclarationId;
+use pyrefly_types::declaration::DeclarationKind;
+use pyrefly_types::declaration::DeclarationRow;
 use ruff_python_ast::Arguments;
 use ruff_python_ast::AtomicNodeIndex;
 use ruff_python_ast::ExceptHandler;
@@ -703,12 +706,26 @@ impl<'a> BindingsBuilder<'a> {
                 .iter()
                 .any(|kw| kw.arg.as_ref().is_some_and(|arg| arg.id == id))
         };
+        let has_restriction = matches!(kind, QuantifiedKind::TypeVar | QuantifiedKind::IntVar)
+            && (call.arguments.args.len() > 1 || has_keyword("bound"));
+        let has_default = has_keyword("default");
+        let row = DeclarationRow {
+            qname: QName::new(
+                Ast::expr_name_identifier(name.clone()),
+                NestingContext::toplevel(),
+                self.module_info.dupe(),
+            ),
+            kind: DeclarationKind::TypeParameter {
+                kind,
+                has_restriction,
+                has_default,
+            },
+        };
         let decl = TParamDecl {
             module: self.module_info.key(),
-            id: self.push_declaration(name, name.range),
-            has_restriction: matches!(kind, QuantifiedKind::TypeVar | QuantifiedKind::IntVar)
-                && (call.arguments.args.len() > 1 || has_keyword("bound")),
-            has_default: has_keyword("default"),
+            id: self.push_declaration(name, row),
+            has_restriction,
+            has_default,
         };
         let restriction = decl.has_restriction.then(|| {
             self.insert_binding(
@@ -761,11 +778,11 @@ impl<'a> BindingsBuilder<'a> {
         }
     }
 
-    /// Record the declaration at `range` of the variable `name` in the current scope.
-    fn push_declaration(&mut self, name: &ExprName, range: TextRange) -> DeclarationId {
+    /// Record the declaration `row` of the variable `name` in the current scope.
+    fn push_declaration(&mut self, name: &ExprName, row: DeclarationRow) -> DeclarationId {
         let (path, _) = self.def_path(&Ast::expr_name_identifier(name.clone()));
         self.metadata
-            .push_declaration(DeclarationId::new(path), range)
+            .push_declaration(DeclarationId::new(path), row)
     }
 
     fn assign_param_spec(&mut self, name: &ExprName, call: &mut ExprCall) {
@@ -806,13 +823,19 @@ impl<'a> BindingsBuilder<'a> {
         }
         let nesting_context = self.scopes.nesting_context(&self.def_paths);
         // A sentinel is at the string literal that gives its name, or else at the assigned name.
-        let declaration = self.push_declaration(
-            name,
-            match call.arguments.args.first() {
-                Some(arg @ Expr::StringLiteral(_)) => arg.range(),
-                _ => name.range,
-            },
-        );
+        let range = match call.arguments.args.first() {
+            Some(arg @ Expr::StringLiteral(_)) => arg.range(),
+            _ => name.range,
+        };
+        let row = DeclarationRow {
+            qname: QName::new(
+                Identifier::new(name.id.clone(), range),
+                nesting_context.dupe(),
+                self.module_info.dupe(),
+            ),
+            kind: DeclarationKind::Sentinel,
+        };
+        let declaration = self.push_declaration(name, row);
         // Like legacy type var, Sentinel can only be created with a single Sentinel binding to a
         // single variable (https://peps.python.org/pep-0661/#typing). Thus we bind it in the same
         // way legacy type vars are bound.

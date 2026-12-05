@@ -31,7 +31,7 @@ use crate::class::ClassDef;
 use crate::class::ClassDefId;
 use crate::class::ClassType;
 use crate::declaration::DeclarationId;
-use crate::declaration::DeclarationPosition;
+use crate::declaration::DeclarationRow;
 use crate::def_path::DefPath;
 use crate::env::TypeEnv;
 use crate::function::FuncDef;
@@ -478,11 +478,7 @@ impl TypeEnv for TestTypeEnv {
     }
 
     /// No module of a `TestTypeEnv` records declarations.
-    fn declaration_position(
-        &self,
-        _: ModuleKey,
-        _: DeclarationId,
-    ) -> Option<DeclarationPosition<'_>> {
+    fn declaration(&self, _: ModuleKey, _: DeclarationId) -> Option<&DeclarationRow> {
         None
     }
 

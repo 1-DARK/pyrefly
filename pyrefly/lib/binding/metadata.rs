@@ -20,7 +20,7 @@ use pyrefly_types::class::ClassDef;
 use pyrefly_types::class::ClassDefId;
 use pyrefly_types::class::ClassFields;
 use pyrefly_types::declaration::DeclarationId;
-use pyrefly_types::declaration::DeclarationPosition;
+use pyrefly_types::declaration::DeclarationRow;
 use pyrefly_types::function::FuncDef;
 use pyrefly_types::function::FuncDefIndex;
 use pyrefly_types::type_alias::TypeAliasDef;
@@ -88,12 +88,9 @@ pub struct ClassRowChange {
 pub struct BindingsMetadata {
     /// The row of each class.
     classes: DefRows<ClassDefId, ClassMetadata>,
-    /// The module, which gives the lines and columns of the positions in `declarations`.
-    module: Module,
-    /// The position of the name of each declaration of a type variable, `ParamSpec`,
-    /// `TypeVarTuple` or sentinel. The type of the declared variable holds the rest of its
-    /// qualified name.
-    declarations: DefRows<DeclarationId, TextRange>,
+    /// The row of each declaration of a type variable, `ParamSpec`, `TypeVarTuple`, PEP 695 type
+    /// parameter or sentinel.
+    declarations: DefRows<DeclarationId, DeclarationRow>,
     /// The row of a class that has an id but whose definition is not bound yet, and the row that
     /// `get_class_or_placeholder` returns for an id that the module does not have. The binding of
     /// every class definition replaces its row, so no row is a placeholder once the module is
@@ -114,7 +111,6 @@ impl BindingsMetadata {
     pub fn new(module: &Module) -> Self {
         Self {
             classes: DefRows::new(),
-            module: module.dupe(),
             declarations: DefRows::new(),
             placeholder: ClassMetadata::placeholder(module),
             functions: DefRows::new(),
@@ -133,27 +129,17 @@ impl BindingsMetadata {
         id
     }
 
-    /// Record the declaration at `range` under `id`, told apart from the earlier declarations with
-    /// the same id (see `DeclarationId::disambiguate`), and return the id it is recorded under.
-    pub fn push_declaration(&mut self, id: DeclarationId, range: TextRange) -> DeclarationId {
+    /// Record the declaration `row` under `id`, told apart from the earlier declarations with the
+    /// same id (see `DeclarationId::disambiguate`), and return the id it is recorded under.
+    pub fn push_declaration(&mut self, id: DeclarationId, row: DeclarationRow) -> DeclarationId {
         let id = id.disambiguate(|id| self.declarations.position(id).is_some());
-        self.declarations.push(id, range);
+        self.declarations.push(id, row);
         id
     }
 
-    pub fn declaration_range(&self, id: DeclarationId) -> TextRange {
-        *self
-            .declarations
-            .get(id)
-            .expect("the binding records every declaration of its module")
-    }
-
-    /// Where the declaration with `id` is, or `None` if the module was rebuilt without it.
-    pub fn declaration_position(&self, id: DeclarationId) -> Option<DeclarationPosition<'_>> {
-        Some(DeclarationPosition {
-            module: &self.module,
-            range: *self.declarations.get(id)?,
-        })
+    /// The row of the declaration with `id`, or `None` if the module was rebuilt without it.
+    pub fn declaration(&self, id: DeclarationId) -> Option<&DeclarationRow> {
+        self.declarations.get(id)
     }
 
     pub fn get_class(&self, id: ClassDefId) -> &ClassMetadata {

@@ -8,11 +8,13 @@
 use dupe::Dupe;
 use parse_display::Display;
 use pyrefly_python::module::Module;
+use pyrefly_python::qname::QName;
 use ruff_text_size::TextRange;
 
 use crate::def_path::DefId;
 use crate::def_path::DefPath;
 use crate::equality::TypeEq;
+use crate::quantified::QuantifiedKind;
 use crate::type_ord::TypeOrd;
 
 /// Which declaration of a type variable, `ParamSpec`, `TypeVarTuple` or sentinel in its module a
@@ -44,6 +46,29 @@ impl DeclarationId {
 
 impl TypeEq for DeclarationId {}
 impl TypeOrd for DeclarationId {}
+
+/// The binding facts of a declaration of a type variable, `ParamSpec`, `TypeVarTuple`, PEP 695
+/// type parameter or sentinel: its row in its module's metadata, which `TypeEnv::declaration`
+/// reads.
+#[derive(Debug, Clone)]
+pub struct DeclarationRow {
+    /// The declared name, its module and its position.
+    pub qname: QName,
+    pub kind: DeclarationKind,
+}
+
+/// What a declaration declares.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeclarationKind {
+    /// A type parameter of the given kind, and whether the declaration writes a bound or
+    /// constraints and whether it writes a default.
+    TypeParameter {
+        kind: QuantifiedKind,
+        has_restriction: bool,
+        has_default: bool,
+    },
+    Sentinel,
+}
 
 /// Where a declaration is in the current version of its module.
 #[derive(Debug, Clone, Copy)]
