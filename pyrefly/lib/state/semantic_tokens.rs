@@ -53,6 +53,7 @@ use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
 
 use crate::binding::binding::Key;
+use crate::binding::scope::is_constant_name;
 use crate::state::lsp::exact_forward_ref;
 
 const SELF_PARAMETER_MODIFIER: SemanticTokenModifiers =
@@ -635,6 +636,13 @@ impl<'a> SemanticTokenBuilder<'a> {
             }
             if self.overridden.contains(&range) {
                 token_modifiers.push(OVERRIDDEN_MODIFIER.clone());
+            }
+            // Like Pylance, a variable with a constant name is read-only however it is bound.
+            if token_type == SemanticTokenTypes::Variable
+                && !token_modifiers.contains(&SemanticTokenModifiers::Readonly)
+                && is_constant_name(&Name::new(&self.source[range]))
+            {
+                token_modifiers.push(SemanticTokenModifiers::Readonly);
             }
             self.tokens.push(SemanticTokenWithFullRange {
                 range,

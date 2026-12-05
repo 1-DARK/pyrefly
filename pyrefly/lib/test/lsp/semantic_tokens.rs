@@ -6300,8 +6300,8 @@ token-type: variable
     );
 }
 
-// BUG: A variable with a constant name should have the `readonly` modifier however it is bound:
-// by an import, an augmented assignment, unpacking, or a loop.
+// A variable with a constant name has the `readonly` modifier however it is bound: by an import,
+// an augmented assignment, unpacking, or a loop.
 #[test]
 fn constant_name_readonly_test() {
     let code = r#"
@@ -6326,16 +6326,16 @@ line: 2, column: 0, length: 1, text: A
 token-type: variable, token-modifiers: [declaration, readonly]
 
 line: 3, column: 0, length: 1, text: A
-token-type: variable
+token-type: variable, token-modifiers: [readonly]
 
 line: 4, column: 0, length: 1, text: B
-token-type: variable, token-modifiers: [declaration]
+token-type: variable, token-modifiers: [declaration, readonly]
 
 line: 4, column: 3, length: 1, text: C
-token-type: variable, token-modifiers: [declaration]
+token-type: variable, token-modifiers: [declaration, readonly]
 
 line: 5, column: 4, length: 1, text: D
-token-type: variable, token-modifiers: [declaration]
+token-type: variable, token-modifiers: [declaration, readonly]
 
 line: 6, column: 0, length: 1, text: x
 token-type: variable, token-modifiers: [declaration]
