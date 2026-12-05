@@ -301,7 +301,10 @@ impl QueryArgs {
                         *target.sys_info(),
                         definition.metadata,
                         TextRangeWithModule::new(definition.module, definition.definition_range),
-                        ReferenceOptions::all(include_declaration),
+                        ReferenceOptions {
+                            include_overridden_references: true,
+                            ..ReferenceOptions::all(include_declaration)
+                        },
                     )
                     .map_err(|_| anyhow::anyhow!("reference query was cancelled"))?;
                 let mut locations = Vec::new();

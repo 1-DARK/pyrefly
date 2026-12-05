@@ -363,6 +363,7 @@ impl CancellableTransaction<'_> {
             definition_kind,
             target_definition.clone(),
             ReferenceOptions {
+                include_overridden_references: true,
                 // A child implementation is not a call site, and a file holding one would
                 // otherwise be loaded at `Require::Everything` below for nothing.
                 include_child_implementations: false,

@@ -447,10 +447,8 @@ pub struct ReferenceOptions {
     /// they would turn `Foo()` into `<new name>()`.
     pub include_constructor_call_sites: bool,
     /// Include references to the class members that a member overrides, e.g. `base.f()` as a
-    /// reference to `Child.f`, since the call may dispatch to the override.
-    ///
-    /// Like constructor call sites, rename must set this to false, or it would rewrite the
-    /// overridden member's references.
+    /// reference to `Child.f`, since the call may dispatch to the override. Each overridden
+    /// member costs another search, so only find-references and the call hierarchy set this.
     pub include_overridden_references: bool,
     /// Include the implementations of a method in subclasses, e.g. `def f` in a subclass as a
     /// reference to `Base.f`. Only the global search collects them.
@@ -461,13 +459,14 @@ pub struct ReferenceOptions {
 }
 
 impl ReferenceOptions {
-    /// Every reference edge, for consumers that only read the ranges.
+    /// Every reference edge except references to overridden members, for consumers that only
+    /// read the ranges.
     pub fn all(include_declaration: bool) -> Self {
         Self {
             include_declaration,
             include_interface_declaration: true,
             include_constructor_call_sites: true,
-            include_overridden_references: true,
+            include_overridden_references: false,
             include_child_implementations: true,
             include_reassignments: true,
         }

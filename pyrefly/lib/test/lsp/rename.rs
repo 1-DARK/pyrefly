@@ -234,7 +234,10 @@ fn overridden_method_references_from_unsaved_file() {
             *shapes_handle.sys_info(),
             definition.metadata,
             TextRangeWithModule::new(definition.module, definition.definition_range),
-            ReferenceOptions::all(false),
+            ReferenceOptions {
+                include_overridden_references: true,
+                ..ReferenceOptions::all(false)
+            },
         )
         .unwrap();
     assert!(

@@ -8038,6 +8038,35 @@ foo()
     assert!(apply_first_safe_delete_action(code).is_none());
 }
 
+// A call through the base method still works after the override is deleted.
+#[test]
+fn safe_delete_ignores_calls_through_overridden_method() {
+    let code = r#"
+class Base:
+    def f(self) -> None: ...
+
+class Child(Base):
+    def f(self) -> None:
+#       ^
+        pass
+
+def use(x: Base) -> None:
+    x.f()
+"#;
+    let updated = apply_first_safe_delete_action(code).expect("expected safe delete action");
+    let expected = r#"
+class Base:
+    def f(self) -> None: ...
+
+class Child(Base):
+    pass
+
+def use(x: Base) -> None:
+    x.f()
+"#;
+    assert_eq!(expected, updated);
+}
+
 #[test]
 fn safe_delete_rejects_called_constructor() {
     let code = r#"

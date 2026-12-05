@@ -6067,6 +6067,7 @@ impl Server {
                 },
                 options: ReferenceOptions {
                     include_interface_declaration: false,
+                    include_overridden_references: true,
                     ..ReferenceOptions::all(params.context.include_declaration)
                 },
                 activity_key,

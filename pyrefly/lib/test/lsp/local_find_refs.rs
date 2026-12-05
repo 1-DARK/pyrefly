@@ -1096,6 +1096,7 @@ References:
     );
 }
 
+/// Finds references across modules with the options of the find-references request.
 fn get_global_test_report(state: &State, handle: &Handle, position: TextSize) -> String {
     let mut transaction = state.transaction();
     let definition = transaction
@@ -1108,7 +1109,10 @@ fn get_global_test_report(state: &State, handle: &Handle, position: TextSize) ->
             *handle.sys_info(),
             definition.metadata,
             TextRangeWithModule::new(definition.module, definition.definition_range),
-            ReferenceOptions::all(false),
+            ReferenceOptions {
+                include_overridden_references: true,
+                ..ReferenceOptions::all(false)
+            },
         )
         .unwrap();
     format!(
