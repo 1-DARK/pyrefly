@@ -156,6 +156,91 @@ struct OperatorDunder {
     range: TextRange,
 }
 
+/// An operator and the dunder methods that it can call.
+pub(crate) struct OperatorCall<'a> {
+    /// The range between the operands, or between the start of a unary operation and its
+    /// operand. It holds only the operator, parentheses, and trivia.
+    pub(crate) operator_range: TextRange,
+    /// The range of the whole operation.
+    pub(crate) range: TextRange,
+    /// The `(receiver, dunder)` pairs that the operator can call, in the order that Python tries
+    /// them. It is empty for `is`, `is not`, and `not`, which call no dunder method.
+    pub(crate) dunders: Vec<(&'a Expr, Name)>,
+}
+
+/// The operators of `node`: one for each operator of a comparison, and one for a binary
+/// operation, an augmented assignment, or a unary operation.
+pub(crate) fn operator_calls(node: AnyNodeRef<'_>) -> Vec<OperatorCall<'_>> {
+    match node {
+        AnyNodeRef::ExprBinOp(binop) => vec![OperatorCall {
+            operator_range: TextRange::new(binop.left.end(), binop.right.start()),
+            range: binop.range(),
+            dunders: vec![
+                (&*binop.left, Name::new_static(binop.op.dunder())),
+                (&*binop.right, Name::new_static(binop.op.reflected_dunder())),
+            ],
+        }],
+        // An augmented assignment calls the in-place dunder of its target when the target has
+        // one, and otherwise the dunders of the binary operator.
+        AnyNodeRef::StmtAugAssign(aug_assign) => vec![OperatorCall {
+            operator_range: TextRange::new(aug_assign.target.end(), aug_assign.value.start()),
+            range: aug_assign.range(),
+            dunders: vec![
+                (
+                    &*aug_assign.target,
+                    Name::new_static(aug_assign.op.in_place_dunder()),
+                ),
+                (
+                    &*aug_assign.target,
+                    Name::new_static(aug_assign.op.dunder()),
+                ),
+                (
+                    &*aug_assign.value,
+                    Name::new_static(aug_assign.op.reflected_dunder()),
+                ),
+            ],
+        }],
+        AnyNodeRef::ExprUnaryOp(unary) => vec![OperatorCall {
+            operator_range: TextRange::new(unary.start(), unary.operand.start()),
+            range: unary.range(),
+            dunders: match unary.op {
+                UnaryOp::UAdd => vec![(&*unary.operand, dunder::POS)],
+                UnaryOp::USub => vec![(&*unary.operand, dunder::NEG)],
+                UnaryOp::Invert => vec![(&*unary.operand, dunder::INVERT)],
+                UnaryOp::Not => Vec::new(),
+            },
+        }],
+        AnyNodeRef::ExprCompare(compare) => compare
+            .ops
+            .iter()
+            .zip(compare.operands.iter().tuple_windows())
+            .map(|(&op, (left, right))| OperatorCall {
+                operator_range: TextRange::new(left.end(), right.start()),
+                range: compare.range(),
+                dunders: match op {
+                    CmpOp::Is | CmpOp::IsNot => Vec::new(),
+                    CmpOp::In | CmpOp::NotIn => vec![(right, dunder::CONTAINS)],
+                    CmpOp::Eq | CmpOp::NotEq | CmpOp::Lt | CmpOp::LtE | CmpOp::Gt | CmpOp::GtE => {
+                        vec![
+                            (
+                                left,
+                                dunder::rich_comparison_dunder(op)
+                                    .expect("a rich comparison operator has a dunder"),
+                            ),
+                            (
+                                right,
+                                dunder::rich_comparison_fallback(op)
+                                    .expect("a rich comparison operator has a reflected dunder"),
+                            ),
+                        ]
+                    }
+                },
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 pub(crate) fn callee_kind_from_call(call: &ExprCall) -> CalleeKind {
     match call.func.as_ref() {
         Expr::Name(name) => CalleeKind::Function(Ast::expr_name_identifier(name.clone())),
@@ -2840,155 +2925,72 @@ impl<'a> Transaction<'a> {
 
         covering_nodes
             .iter()
-            .find_map(|node| match node {
-                AnyNodeRef::ExprCompare(compare) => {
-                    let mut left = compare.first_operand();
-                    for (op, right) in compare.ops.iter().zip(compare.comparators()) {
+            .find_map(|node| {
+                if let Some(call) = operator_calls(*node)
+                    .into_iter()
+                    .find(|call| call.operator_range.contains(position))
+                {
+                    let Some((receiver, dunder_name)) = call.dunders.into_iter().next() else {
+                        return Some(Err(EmptyResponseReason::NotAnIdentifier {
+                            found: format!("{:?}", node.kind()),
+                        }));
+                    };
+                    return Some(type_at(receiver.range()).map(|base_type| OperatorDunder {
+                        base_type,
+                        dunder_name,
+                        range: call.range,
+                    }));
+                }
+                match node {
+                    AnyNodeRef::ExprSubscript(subscript) => {
+                        let dunder_name = match subscript.ctx {
+                            ExprContext::Load => Some(dunder::GETITEM),
+                            ExprContext::Store => Some(dunder::SETITEM),
+                            ExprContext::Del => Some(dunder::DELITEM),
+                            ExprContext::Invalid => None,
+                        }?;
+                        Some(
+                            type_at(subscript.value.range()).map(|base_type| OperatorDunder {
+                                base_type,
+                                dunder_name,
+                                range: subscript.range(),
+                            }),
+                        )
+                    }
+                    // Handle iteration `in` keyword in for loops
+                    AnyNodeRef::StmtFor(stmt_for) => {
                         if !Self::position_is_between(
                             position,
-                            left.range().end(),
-                            right.range().start(),
+                            stmt_for.target.range().end(),
+                            stmt_for.iter.range().start(),
                         ) {
-                            left = right;
-                            continue;
+                            return None;
                         }
-                        // Handle membership test operators (in/not in) - uses __contains__ on the right operand
-                        if matches!(op, CmpOp::In | CmpOp::NotIn) {
-                            let result = type_at(right.range()).map(|right_type| OperatorDunder {
-                                base_type: right_type,
-                                dunder_name: dunder::CONTAINS,
-                                range: compare.range(),
-                            });
-                            return Some(result);
+                        Some(
+                            type_at(stmt_for.iter.range()).map(|iter_type| OperatorDunder {
+                                base_type: iter_type,
+                                dunder_name: dunder::ITER,
+                                range: stmt_for.iter.range(),
+                            }),
+                        )
+                    }
+                    // Handle iteration `in` keyword in comprehensions
+                    AnyNodeRef::Comprehension(comp) => {
+                        if !Self::position_is_between(
+                            position,
+                            comp.target.range().end(),
+                            comp.iter.range().start(),
+                        ) {
+                            return None;
                         }
-                        // is / is not — no dunder
-                        if matches!(op, CmpOp::Is) {
-                            return Some(Err(EmptyResponseReason::NotAnIdentifier {
-                                found: "operator:is".to_owned(),
-                            }));
-                        }
-                        if matches!(op, CmpOp::IsNot) {
-                            return Some(Err(EmptyResponseReason::NotAnIdentifier {
-                                found: "operator:is_not".to_owned(),
-                            }));
-                        }
-                        // Handle rich comparison operators
-                        if let Some(dunder_name) = dunder::rich_comparison_dunder(*op) {
-                            let result = type_at(left.range()).map(|left_type| OperatorDunder {
-                                base_type: left_type,
-                                dunder_name,
-                                range: compare.range(),
-                            });
-                            return Some(result);
-                        }
-                        left = right;
-                    }
-                    None
-                }
-                AnyNodeRef::ExprBinOp(binop) => {
-                    if !Self::position_is_between(
-                        position,
-                        binop.left.range().end(),
-                        binop.right.range().start(),
-                    ) {
-                        return None;
-                    }
-                    let dunder_name = Name::new_static(binop.op.dunder());
-                    Some(type_at(binop.left.range()).map(|left_type| OperatorDunder {
-                        base_type: left_type,
-                        dunder_name,
-                        range: binop.range(),
-                    }))
-                }
-                AnyNodeRef::StmtAugAssign(augassign) => {
-                    if !Self::position_is_between(
-                        position,
-                        augassign.target.range().end(),
-                        augassign.value.range().start(),
-                    ) {
-                        return None;
-                    }
-                    let dunder_name = Name::new_static(augassign.op.in_place_dunder());
-                    Some(
-                        type_at(augassign.target.range()).map(|left_type| OperatorDunder {
-                            base_type: left_type,
-                            dunder_name,
-                            range: augassign.range(),
-                        }),
-                    )
-                }
-                AnyNodeRef::ExprUnaryOp(unaryop) => {
-                    if !Self::position_is_between(
-                        position,
-                        unaryop.range.start(),
-                        unaryop.operand.range().start(),
-                    ) {
-                        return None;
-                    }
-                    let dunder_name = match unaryop.op {
-                        UnaryOp::Invert => Ok(dunder::INVERT),
-                        UnaryOp::UAdd => Ok(dunder::POS),
-                        UnaryOp::USub => Ok(dunder::NEG),
-                        UnaryOp::Not => Err(EmptyResponseReason::NotAnIdentifier {
-                            found: "operator:not".to_owned(),
-                        }),
-                    };
-                    Some(dunder_name.and_then(|name| {
-                        type_at(unaryop.operand.range()).map(|operand_type| OperatorDunder {
-                            base_type: operand_type,
-                            dunder_name: name,
-                            range: unaryop.range(),
-                        })
-                    }))
-                }
-                AnyNodeRef::ExprSubscript(subscript) => {
-                    let dunder_name = match subscript.ctx {
-                        ExprContext::Load => Some(dunder::GETITEM),
-                        ExprContext::Store => Some(dunder::SETITEM),
-                        ExprContext::Del => Some(dunder::DELITEM),
-                        ExprContext::Invalid => None,
-                    }?;
-                    Some(
-                        type_at(subscript.value.range()).map(|base_type| OperatorDunder {
-                            base_type,
-                            dunder_name,
-                            range: subscript.range(),
-                        }),
-                    )
-                }
-                // Handle iteration `in` keyword in for loops
-                AnyNodeRef::StmtFor(stmt_for) => {
-                    if !Self::position_is_between(
-                        position,
-                        stmt_for.target.range().end(),
-                        stmt_for.iter.range().start(),
-                    ) {
-                        return None;
-                    }
-                    Some(
-                        type_at(stmt_for.iter.range()).map(|iter_type| OperatorDunder {
+                        Some(type_at(comp.iter.range()).map(|iter_type| OperatorDunder {
                             base_type: iter_type,
                             dunder_name: dunder::ITER,
-                            range: stmt_for.iter.range(),
-                        }),
-                    )
-                }
-                // Handle iteration `in` keyword in comprehensions
-                AnyNodeRef::Comprehension(comp) => {
-                    if !Self::position_is_between(
-                        position,
-                        comp.target.range().end(),
-                        comp.iter.range().start(),
-                    ) {
-                        return None;
+                            range: comp.iter.range(),
+                        }))
                     }
-                    Some(type_at(comp.iter.range()).map(|iter_type| OperatorDunder {
-                        base_type: iter_type,
-                        dunder_name: dunder::ITER,
-                        range: comp.iter.range(),
-                    }))
+                    _ => None,
                 }
-                _ => None,
             })
             .transpose()
     }
