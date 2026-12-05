@@ -457,6 +457,9 @@ pub struct ReferenceOptions {
     /// resolves the name to a different declaration. The search for an overridden member sets
     /// it, because those accesses cannot reach the override.
     pub only_dispatching_references: bool,
+    /// Include the implementations of a method in subclasses, e.g. `def f` in a subclass as a
+    /// reference to `Base.f`. Only the global search collects them.
+    pub include_child_implementations: bool,
     /// Include other assignments to the same symbol and the uses reaching those assignments.
     /// Value-sensitive consumers must disable this to keep references to one definition.
     pub include_reassignments: bool,
@@ -471,6 +474,7 @@ impl ReferenceOptions {
             include_constructor_call_sites: true,
             include_overridden_references: true,
             only_dispatching_references: false,
+            include_child_implementations: true,
             include_reassignments: true,
         }
     }
@@ -482,6 +486,8 @@ impl ReferenceOptions {
             include_declaration: false,
             include_constructor_call_sites: false,
             only_dispatching_references: true,
+            // An overridden definition's other children are not references to this one.
+            include_child_implementations: false,
             ..self
         }
     }
@@ -495,6 +501,7 @@ impl ReferenceOptions {
             include_constructor_call_sites: false,
             include_overridden_references: false,
             only_dispatching_references: false,
+            include_child_implementations: true,
             include_reassignments: true,
         }
     }
@@ -6511,27 +6518,15 @@ fn canonical_reference_definition_impl<T: RdepTransaction>(
     Ok(definition)
 }
 
-/// One definition to search when finding the references to another.
-pub(crate) struct DefinitionToSearch {
-    /// The definition whose references are collected, after canonicalization.
-    pub definition: TextRangeWithModule,
-    /// The definition as requested, before canonicalization.
-    pub requested_definition: TextRangeWithModule,
-    pub options: ReferenceOptions,
-    /// Whether the child implementations of this definition count as references.
-    pub include_child_implementations: bool,
-}
-
-/// The definitions to search for references to `definition`: the corresponding interface
-/// definition, the declarations that the class member at `definition` overrides (calls through
-/// them may dispatch to the override, so they are references to it), and `definition` itself.
-fn definitions_to_search_impl<T: RdepTransaction>(
+/// The references to `definition` in each file that has any. A file can have several handles,
+/// so the results are keyed by the handle that the file was searched under.
+fn find_global_references_by_handle_impl<T: RdepTransaction>(
     transaction: &mut T,
     sys_info: SysInfo,
-    definition_kind: &DefinitionMetadata,
+    definition_kind: DefinitionMetadata,
     definition: TextRangeWithModule,
     options: ReferenceOptions,
-) -> Result<Vec<DefinitionToSearch>, Cancelled> {
+) -> Result<SmallMap<Handle, Vec<TextRange>>, Cancelled> {
     let requested_definition = definition.clone();
     let definition = if options.include_reassignments {
         canonical_reference_definition_impl(transaction, sys_info, definition)?
@@ -6546,19 +6541,20 @@ fn definitions_to_search_impl<T: RdepTransaction>(
         } else {
             requested_interface.clone()
         };
-        Some(DefinitionToSearch {
-            definition: interface,
-            requested_definition: requested_interface,
-            options: ReferenceOptions {
+        Some((
+            interface,
+            requested_interface,
+            ReferenceOptions {
                 include_declaration: options.include_declaration
                     && options.include_interface_declaration,
                 ..options
             },
-            include_child_implementations: true,
-        })
+        ))
     } else {
         None
     };
+    // Calls through the declarations that a class member overrides may dispatch to the
+    // override, so they are references to it.
     let overridden_definitions = if options.include_overridden_references
         && matches!(
             definition_kind,
@@ -6573,44 +6569,16 @@ fn definitions_to_search_impl<T: RdepTransaction>(
     } else {
         Vec::new()
     };
-    Ok(interface_definition
+    let definitions = interface_definition
         .into_iter()
         .chain(
             overridden_definitions
                 .into_iter()
-                .map(|definition| DefinitionToSearch {
-                    definition: definition.clone(),
-                    requested_definition: definition,
-                    options: options.for_overridden(),
-                    include_child_implementations: false,
-                }),
+                .map(|definition| (definition.clone(), definition, options.for_overridden())),
         )
-        .chain(iter::once(DefinitionToSearch {
-            definition,
-            requested_definition,
-            options,
-            include_child_implementations: true,
-        }))
-        .collect())
-}
-
-fn find_global_references_from_definition_impl<T: RdepTransaction>(
-    transaction: &mut T,
-    sys_info: SysInfo,
-    definition_kind: DefinitionMetadata,
-    definition: TextRangeWithModule,
-    options: ReferenceOptions,
-) -> Result<Vec<(Module, Vec<TextRange>)>, Cancelled> {
-    let definitions =
-        definitions_to_search_impl(transaction, sys_info, &definition_kind, definition, options)?;
+        .chain(iter::once((definition, requested_definition, options)));
     let mut results = Vec::new();
-    for DefinitionToSearch {
-        definition,
-        requested_definition,
-        options,
-        include_child_implementations,
-    } in definitions
-    {
+    for (definition, requested_definition, options) in definitions {
         let candidate_handles =
             compute_transitive_rdeps_for_definition_impl(transaction, sys_info, &definition)?;
         if definition_kind.symbol_kind() == Some(SymbolKind::Parameter) {
@@ -6623,8 +6591,6 @@ fn find_global_references_from_definition_impl<T: RdepTransaction>(
             candidate_handles,
             &definition,
             |transaction, handle, patched_definition| {
-                let mut module_refs: Vec<(Module, Vec<TextRange>)> = Vec::new();
-
                 let mut references = transaction
                     .local_references_from_definition(
                         handle,
@@ -6649,51 +6615,54 @@ fn find_global_references_from_definition_impl<T: RdepTransaction>(
                     );
                     references.retain(|range| *range != requested.range);
                 }
-                if !references.is_empty()
-                    && let Some(module_info) = transaction.module_info(handle)
-                {
-                    module_refs.push((module_info, references));
+                if options.include_child_implementations {
+                    references.extend(find_child_implementations_impl(
+                        transaction,
+                        handle,
+                        patched_definition,
+                    ));
                 }
-
-                // An overridden definition's other children are not references to this one.
-                let child_implementations = if include_child_implementations {
-                    find_child_implementations_impl(transaction, handle, patched_definition)
-                } else {
-                    Vec::new()
-                };
-                if !child_implementations.is_empty()
-                    && let Some(module_info) = transaction.module_info(handle)
-                {
-                    if let Some((_, ranges)) = module_refs
-                        .iter_mut()
-                        .find(|(m, _)| m.path() == module_info.path())
-                    {
-                        ranges.extend(child_implementations);
-                    } else {
-                        module_refs.push((module_info, child_implementations));
-                    }
-                }
-
-                if module_refs.is_empty() {
-                    None
-                } else {
-                    Some(module_refs)
-                }
+                (!references.is_empty()).then(|| (handle.dupe(), references))
             },
         )?);
     }
 
+    let mut references_by_handle: SmallMap<Handle, Vec<TextRange>> = SmallMap::new();
+    for (handle, references) in results {
+        references_by_handle
+            .entry(handle)
+            .or_default()
+            .extend(references);
+    }
+    Ok(references_by_handle)
+}
+
+fn find_global_references_from_definition_impl<T: RdepTransaction>(
+    transaction: &mut T,
+    sys_info: SysInfo,
+    definition_kind: DefinitionMetadata,
+    definition: TextRangeWithModule,
+    options: ReferenceOptions,
+) -> Result<Vec<(Module, Vec<TextRange>)>, Cancelled> {
+    let references_by_handle = find_global_references_by_handle_impl(
+        transaction,
+        sys_info,
+        definition_kind,
+        definition,
+        options,
+    )?;
     let mut global_references: Vec<(Module, Vec<TextRange>)> = Vec::new();
-    for module_refs in results {
-        for (module, ranges) in module_refs {
-            if let Some((_, existing_ranges)) = global_references
-                .iter_mut()
-                .find(|(m, _)| m.path() == module.path())
-            {
-                existing_ranges.extend(ranges);
-            } else {
-                global_references.push((module, ranges));
-            }
+    for (handle, ranges) in references_by_handle {
+        let Some(module) = transaction.module_info(&handle) else {
+            continue;
+        };
+        if let Some((_, existing_ranges)) = global_references
+            .iter_mut()
+            .find(|(m, _)| m.path() == module.path())
+        {
+            existing_ranges.extend(ranges);
+        } else {
+            global_references.push((module, ranges));
         }
     }
 
@@ -6731,15 +6700,15 @@ pub struct OverrideTargets {
 }
 
 impl<'a> CancellableTransaction<'a> {
-    /// See `definitions_to_search_impl`.
-    pub(crate) fn definitions_to_search(
+    /// See `find_global_references_by_handle_impl`.
+    pub fn find_global_references_by_handle(
         &mut self,
         sys_info: SysInfo,
-        definition_kind: &DefinitionMetadata,
+        definition_kind: DefinitionMetadata,
         definition: TextRangeWithModule,
         options: ReferenceOptions,
-    ) -> Result<Vec<DefinitionToSearch>, Cancelled> {
-        definitions_to_search_impl(self, sys_info, definition_kind, definition, options)
+    ) -> Result<SmallMap<Handle, Vec<TextRange>>, Cancelled> {
+        find_global_references_by_handle_impl(self, sys_info, definition_kind, definition, options)
     }
 
     /// Batches override navigation for one document into one reverse-dependency search.
