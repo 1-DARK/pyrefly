@@ -33,6 +33,9 @@ use ruff_python_ast::name::Name;
 use ruff_text_size::TextRange;
 use starlark_map::small_map::SmallMap;
 
+use crate::def_path::DefId;
+use crate::def_path::DefPath;
+use crate::def_path::TaggedDefId;
 use crate::env::TypeEnv;
 use crate::equality::TypeEq;
 use crate::function::Deprecation;
@@ -46,30 +49,31 @@ use crate::types::TArgs;
 use crate::types::TParams;
 use crate::types::Type;
 
-/// The identity of a nominal type, e.g. `str`: the module that defines it and the index of its
-/// definition there (see `ClassDefIndex`), plus its known class, which the identity fixes. The
+/// The identity of a nominal type, e.g. `str`: the module that defines it and the id of its
+/// definition there (see `ClassDefId`), plus its known class, which the identity fixes. The
 /// definition data lives in a row of the module's metadata, which a `TypeEnv` reads
 /// (`Class::def`).
 ///
-/// Equality, hashing and `Ord` go by identity: the module (by name, then path), then the index.
-/// All three are the same in every run and with any number of threads, because `ModuleKey`
-/// compares and hashes by value and indices are assigned in source order during binding. Unions
-/// sort their members with `TypeOrd` instead, which orders classes by name.
+/// Equality, hashing and `Ord` go by identity: the module (by name, then path), then the id tagged
+/// with the known class, which the id fixes. All three are the same in every run and with any number
+/// of threads, because `ModuleKey` compares and hashes by value and ids are hashes of the classes'
+/// paths. Unions sort their members with `TypeOrd` instead.
 #[derive(Clone, Copy, Dupe, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Class {
     module: ModuleKey,
-    index: ClassDefIndex,
-    /// Only set for top-level classes.
-    known: Option<KnownClass>,
+    /// The id of the class's definition, tagged with its known class: 0 if it is not a known
+    /// class, which only top-level classes can be, and one more than the known class's tag if it
+    /// is.
+    id_and_known: TaggedDefId,
 }
 
 assert_bytes!(Class, 16);
 
 impl Debug for Class {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.known {
+        match self.known() {
             Some(known) => write!(f, "{}.{}", self.module_name(), known.name()),
-            None => write!(f, "{}#{}", self.module_name(), self.index),
+            None => write!(f, "{}#{}", self.module_name(), self.index()),
         }
     }
 }
@@ -79,15 +83,14 @@ impl Debug for Class {
 /// invalidates every computation that read the row, so `TypeEq` does not compare it.
 impl TypeEq for Class {}
 
-/// Classes are ordered by name, read through the env, and then by identity (`Ord`). A recheck
-/// tracks both: a new name is a new definition (`ClassDef::same_definition`), and identity is what
-/// `TypeEq` compares, so a recheck orders a union as a fresh check does. Each class reads its own
-/// row, so this is a total order even when an open buffer and its file on disk, which are one
-/// module to `ModuleKey`, hold different classes at one index.
+/// Classes are ordered by name, read through the env, and then by identity (`Ord`): the module,
+/// then the id. A recheck tracks both: a new name is a new definition (`ClassDef::same_definition`),
+/// and identity is what `TypeEq` compares, so a recheck orders a union as a fresh check does. The
+/// name is the only part read from a row, and a class and its copy in the other version of an open
+/// file, which are one class, have the same name, so this is a total order.
 impl TypeOrd for Class {
     fn type_cmp(&self, other: &Self, ctx: &TypeOrdCtx) -> Ordering {
-        // Both classes read the same row, so the order below would also say `Equal`.
-        if self.module.exact() == other.module.exact() && self.index == other.index {
+        if self == other {
             return Ordering::Equal;
         }
         self.name(ctx.env())
@@ -143,10 +146,25 @@ pub struct ClassFieldProperties {
     doc_ranges: DocRanges,
 }
 
-/// The index of a class within the file, used as a reference to data associated with the class.
+/// The id of a class definition within its module (see `DefPath`), under which the binding phase
+/// records the class's metadata and keys the bindings of the class.
 #[derive(Debug, Clone, Dupe, Copy, Eq, PartialEq, Hash, PartialOrd, Ord)]
 #[derive(Display)]
-pub struct ClassDefIndex(pub u32);
+pub struct ClassDefId(DefId);
+
+impl ClassDefId {
+    /// The id of the class of `path`, if no earlier class of its module has the same hash (see
+    /// `disambiguate`).
+    pub fn new(path: DefPath) -> Self {
+        Self(DefId::new(path))
+    }
+
+    /// The id of this class given which ids the earlier classes of its module have taken (see
+    /// `DefId::disambiguate`).
+    pub fn disambiguate(self, taken: impl Fn(Self) -> bool) -> Self {
+        Self(self.0.disambiguate(|id| taken(Self(id))))
+    }
+}
 
 impl ClassFieldProperties {
     pub fn new(
@@ -413,6 +431,10 @@ impl ClassDef {
         }
     }
 
+    pub fn qname(&self) -> &QName {
+        &self.qname
+    }
+
     /// Whether two versions of a class's definition have the same definition facts: the name and
     /// the enclosing scopes that its printed name shows, whether it is a protocol, its deprecation,
     /// and whether it declares type parameters or has decorators. Positions are not compared,
@@ -510,18 +532,18 @@ impl Display for ClassDef {
 //   which involves substituting type arguments for the class type parameters as
 //   well as descriptor handling (including method binding).
 impl Class {
-    /// The class defined at `index` in the module `module`. `known` is the known class of its
+    /// The class with id `index` in the module `module`. `known` is the known class of its
     /// definition (`ClassDef::known`).
-    pub fn new(module: ModuleKey, index: ClassDefIndex, known: Option<KnownClass>) -> Self {
+    pub fn new(module: ModuleKey, index: ClassDefId, known: Option<KnownClass>) -> Self {
+        let known = known.map_or(0, |known| known as u8 + 1);
         Self {
             module,
-            index,
-            known,
+            id_and_known: TaggedDefId::new(index.0, known),
         }
     }
 
-    pub fn index(&self) -> ClassDefIndex {
-        self.index
+    pub fn index(&self) -> ClassDefId {
+        ClassDefId(self.id_and_known.id())
     }
 
     pub fn module_name(&self) -> ModuleName {
@@ -540,11 +562,11 @@ impl Class {
 
     /// The known class this is, if it is one. Only top-level classes can be known classes.
     pub fn known(&self) -> Option<KnownClass> {
-        self.known
+        KnownClass::from_tag(self.id_and_known.tag().checked_sub(1)?)
     }
 
     pub fn is(&self, known: KnownClass) -> bool {
-        self.known == Some(known)
+        self.id_and_known.tag() == known as u8 + 1
     }
 
     pub fn def<'a, E: TypeEnv + ?Sized>(&'a self, env: &'a E) -> &'a ClassDef {

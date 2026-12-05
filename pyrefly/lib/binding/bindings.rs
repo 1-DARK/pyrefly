@@ -25,7 +25,7 @@ use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::nesting_context::NestingContext;
 use pyrefly_python::short_identifier::ShortIdentifier;
 use pyrefly_python::sys_info::SysInfo;
-use pyrefly_types::class::ClassDefIndex;
+use pyrefly_types::class::ClassDefId;
 use pyrefly_types::class::ClassFields;
 use pyrefly_types::def_path::DefPath;
 use pyrefly_types::function::FuncDefIndex;
@@ -484,7 +484,7 @@ pub struct Bindings {
     class_scopes: Vec<(TextRange, Idx<KeyClass>)>,
     /// Call expressions in the base class lists of `class` statements, paired with the classes
     /// they belong to. Call bases never nest, so at most one entry contains a given range.
-    call_base_classes: Vec<(TextRange, ClassDefIndex)>,
+    call_base_classes: Vec<(TextRange, ClassDefId)>,
     /// Class-body definitions and their owning fields. Other scopes have no entries.
     class_field_definitions: SmallMap<Idx<Key>, KeyClassField>,
     /// See `Bindings::is_parameter_definition`.
@@ -598,7 +598,7 @@ pub struct BindingsBuilder<'a> {
     /// needing a per-`Self`-use bind-time key.
     pub class_scopes: Vec<(TextRange, Idx<KeyClass>)>,
     /// Call bases of `class` statements, paired with their classes' definition indices.
-    pub(crate) call_base_classes: Vec<(TextRange, ClassDefIndex)>,
+    pub(crate) call_base_classes: Vec<(TextRange, ClassDefId)>,
     class_field_definitions: SmallMap<Idx<Key>, KeyClassField>,
     parameter_definitions: SmallSet<Idx<Key>>,
     pub(crate) attribute_declarations: SmallSet<TextRange>,
@@ -708,10 +708,9 @@ impl Bindings {
         ranges_contain(&self.docstring_type_ranges, range)
     }
 
-    /// Look up pre-computed class fields by `ClassDefIndex`. O(1) Vec index.
-    /// Returns `None` if the index is out of bounds (e.g., a stale index after
-    /// an incremental rebuild).
-    pub fn get_class_fields(&self, idx: ClassDefIndex) -> Option<&ClassFields> {
+    /// Look up pre-computed class fields by `ClassDefId`. Returns `None` if the module has no class
+    /// with that id (e.g., a stale id after an incremental rebuild).
+    pub fn get_class_fields(&self, idx: ClassDefId) -> Option<&ClassFields> {
         Some(&self.metadata.get_class_checked(idx)?.fields)
     }
 
@@ -732,9 +731,9 @@ impl Bindings {
         self.attribute_declarations.contains(&range)
     }
 
-    /// Per-module class index for a class definition statement (`ClassDefIndex`),
+    /// Per-module class id for a class definition statement (`ClassDefId`),
     /// used for `KeyClassField` / `ClassFields` lookups.
-    pub fn class_def_index(&self, class_def: &StmtClassDef) -> Option<ClassDefIndex> {
+    pub fn class_def_index(&self, class_def: &StmtClassDef) -> Option<ClassDefId> {
         let key = KeyClass(ShortIdentifier::new(&class_def.name));
         let idx = self.key_to_idx_hashed_opt(Hashed::new(&key))?;
         match self.get(idx) {
@@ -846,7 +845,7 @@ impl Bindings {
     }
 
     /// Returns the class whose base class list holds the call expression containing `range`.
-    pub(crate) fn call_base_class(&self, range: TextRange) -> Option<ClassDefIndex> {
+    pub(crate) fn call_base_class(&self, range: TextRange) -> Option<ClassDefId> {
         self.call_base_classes
             .iter()
             .find(|(r, _)| r.contains_range(range))

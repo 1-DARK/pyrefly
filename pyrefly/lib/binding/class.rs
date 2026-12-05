@@ -94,7 +94,7 @@ use crate::export::doc_ranges::function_doc_ranges;
 use crate::export::doc_ranges::visit_trailing_docstring;
 use crate::export::special::SpecialExport;
 use crate::types::class::ClassDef;
-use crate::types::class::ClassDefIndex;
+use crate::types::class::ClassDefId;
 use crate::types::class::ClassFieldProperties;
 use crate::types::class::ClassFields;
 use crate::types::quantified::QuantifiedAnchor;
@@ -127,8 +127,9 @@ fn apply_adjacent_defaults(default_elts: &[Expr], n_members: usize, defaults: &m
 }
 
 impl<'a> BindingsBuilder<'a> {
-    fn def_index(&mut self) -> ClassDefIndex {
-        self.metadata.push_class()
+    fn def_index(&mut self, class_name: &Identifier) -> ClassDefId {
+        let (path, _) = self.def_path(class_name);
+        self.metadata.push_class(ClassDefId::new(path))
     }
 
     /// Shared helper that allocates class indices and declares the class object with the given key.
@@ -137,8 +138,7 @@ impl<'a> BindingsBuilder<'a> {
         class_name: &Identifier,
         key: Key,
     ) -> (CurrentIdx, ClassIndices) {
-        let def_index = self.def_index();
-        self.def_path(class_name);
+        let def_index = self.def_index(class_name);
         let class_object = self.declare_current_idx(key);
         let class_indices = ClassIndices {
             def_index,

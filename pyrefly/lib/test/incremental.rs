@@ -15,6 +15,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use dupe::Dupe;
+use itertools::Itertools;
 use pyrefly_build::handle::Handle;
 use pyrefly_build::source_db::map_db::MapDatabase;
 use pyrefly_python::module_name::ModuleName;
@@ -1309,7 +1310,8 @@ fn test_incremental_rdeps() {
     i.set("bar", "import foo\nz = foo.C\nq: type[foo.C] = foo.x");
     i.check(&["foo"], &["foo", "bar"]);
 
-    i.set("foo", "import bar\nclass Q: pass\nx = bar.z\nclass C: pass");
+    // A class with the same name added before `C` changes the id of `C`, which `bar` refers to.
+    i.set("foo", "import bar\nclass C: pass\nx = bar.z\nclass C: pass");
     i.check(&["foo"], &["bar", "bar", "foo", "foo"]);
 
     i.check(&["foo", "bar"], &[]); // Nothing appears dirty
@@ -2882,24 +2884,25 @@ fn test_transitive_star_import_missing_name_error_clears() {
     );
 }
 
+/// A class added before another one does not change the other one's id, so a module that reads
+/// only the other one is not rechecked.
 #[test]
-fn test_class_index_change_only_invalidates() {
+fn test_class_added_before_another_class() {
     let mut i = Incremental::new();
 
     i.set("foo", "class A:\n    attr: int = 1");
     i.set("bar", "from foo import A\nx = A.attr");
     i.check(&["bar"], &["foo", "bar"]);
 
-    // Now add class B before A, shifting A to index 1
     i.set(
         "foo",
         "class B:\n    other: str = 'hello'\nclass A:\n    attr: int = 1",
     );
-    i.check(&["foo"], &["foo", "bar"]);
+    i.check(&["foo"], &["foo"]);
 }
 
 #[test]
-fn test_class_index_and_key_change_invalidates_dependents() {
+fn test_class_added_and_field_changed_invalidates_dependents() {
     let mut i = Incremental::new();
 
     i.set("foo", "class A:\n    attr: int = 1");
@@ -4255,9 +4258,8 @@ fn error_messages(res: &IncrementalResult) -> Vec<String> {
         .map(|error| error.msg().to_owned())
 }
 
-/// Renaming a class keeps its index, but the types that refer to it, such as the return type of
-/// `make`, compare unequal, since the name is part of the class. So the rename recomputes `main`,
-/// whose error names the class.
+/// Renaming a class makes another class, so the types that refer to it, such as the return type of
+/// `make`, compare unequal, and the rename recomputes `main`, whose error names the class.
 #[test]
 fn test_class_rename_invalidates_class_dependency() {
     let mut i = Incremental::new();
@@ -4274,11 +4276,10 @@ fn test_class_rename_invalidates_class_dependency() {
     assert_eq!(error_messages(&res), ["`Bar` is not assignable to `int`"]);
 }
 
-/// Renaming a class keeps its index. `main` shows the class's name, which it reads from the class's
-/// row in `foo`'s metadata, so the rename rechecks it, and its union of the class with `Mid` is
-/// sorted by the new name.
+/// Renaming a class makes another class, so the rename rechecks `main`, and its union of the class
+/// with `Mid` is sorted by the new name.
 #[test]
-fn test_class_rename_at_same_index_matches_clean() {
+fn test_class_rename_matches_clean() {
     let foo = |name: &str| format!("class {name}: ...\nclass Mid: ...\nA = {name}\n");
     let main = "from foo import A, Mid\ndef f(c: bool):\n    return A() if c else Mid()\nx: int = f(True)\n";
     assert_rebuild_matches_clean(
@@ -4288,9 +4289,9 @@ fn test_class_rename_at_same_index_matches_clean() {
     );
 }
 
-/// An index that is out of range after its module drops classes reads the module's placeholder
-/// row. Without an import cycle, every module that holds such an index is rechecked before the
-/// check is committed, so, as in a clean check, no error or exported type shows the placeholder.
+/// A class that its module drops reads the module's placeholder row. Without an import cycle, every
+/// module that holds such a class is rechecked before the check is committed, so, as in a clean
+/// check, no error or exported type shows the placeholder.
 #[test]
 fn test_dropped_classes_show_no_placeholder() {
     let files = [
@@ -4301,7 +4302,7 @@ fn test_dropped_classes_show_no_placeholder() {
             "from typing import reveal_type\nfrom bar import w\nreveal_type(w)\nreveal_type(w[0].x)\n",
         ),
     ];
-    // `B` moves to index 0, and the old index 1 is out of range.
+    // `A` is dropped.
     assert_rebuild_matches_clean(
         &files,
         &[("foo", "class B:\n    x: int = 1\nv = B()\n")],
@@ -4359,8 +4360,7 @@ fn test_class_protocol_change_invalidates_class_dependency() {
 }
 
 /// Edits that do not change `Foo`'s definition do not recompute `main`, which only depends on
-/// `Foo`: an edit above `Foo` only moves it, and adding a class after `Foo` leaves `Foo` and its
-/// index the same.
+/// `Foo`: an edit above `Foo` only moves it, and adding a class after `Foo` leaves `Foo` the same.
 #[test]
 fn test_unrelated_class_edit_does_not_invalidate_class_dependency() {
     let mut i = Incremental::new();
@@ -4385,6 +4385,69 @@ fn test_unrelated_class_edit_does_not_invalidate_class_dependency() {
         "def f() -> int:\n    return 12\nclass Foo: ...\ndef make() -> Foo: ...\nclass Bar: ...",
     );
     i.check(&["main", "foo"], &["foo"]);
+}
+
+/// Edits that leave the path of a class alone keep its id, so they do not recompute `main`, which
+/// reads the fields of `A` and `B`: adding, removing or reordering other classes, and editing a
+/// function above the class nested in it. Renaming a class that `main` reads, adding an earlier
+/// class with the same name as one, or changing one of its fields recomputes `main`.
+#[test]
+fn test_class_edits_recompute_only_modules_that_read_the_changed_classes() {
+    let nested = "def f() -> None:\n    class N:\n        z: int = 0\n";
+    let nested_moved = "def f() -> None:\n    q = 1\n    class N:\n        z: int = 0\n";
+    let a = "class A:\n    x: int = 0\n";
+    let b = "class B:\n    y: int = 0\n";
+    let mut i = Incremental::new();
+    i.set("foo", &format!("{a}{b}{nested}"));
+    i.set(
+        "main",
+        "from foo import A, B\ndef g(a: A, b: B) -> int:\n    return a.x + b.y",
+    );
+    i.check(&["main", "foo"], &["foo", "main"]);
+
+    // A class is added above `A` and `B`.
+    i.set("foo", &format!("class Z: ...\n{a}{b}{nested}"));
+    i.check(&["main", "foo"], &["foo"]);
+    // `A` and `B` swap places.
+    i.set("foo", &format!("class Z: ...\n{b}{a}{nested}"));
+    i.check(&["main", "foo"], &["foo"]);
+    // The class above them is removed.
+    i.set("foo", &format!("{b}{a}{nested}"));
+    i.check(&["main", "foo"], &["foo"]);
+    // A statement is added to `f` above `N`.
+    i.set("foo", &format!("{b}{a}{nested_moved}"));
+    i.check(&["main", "foo"], &["foo"]);
+
+    // `A` is renamed, and the old name is kept as an alias.
+    let a2 = "class A2:\n    x: int = 0\nA = A2\n";
+    i.set("foo", &format!("{b}{a2}{nested_moved}"));
+    i.check(&["main", "foo"], &["foo", "main"]);
+    // An earlier class named `B` makes the `B` that `main` reads the second class named `B`.
+    i.set("foo", &format!("class B: ...\n{b}{a2}{nested_moved}"));
+    i.check(&["main", "foo"], &["foo", "main"]);
+    // A field of `B` changes.
+    let b_bool = "class B:\n    y: bool = False\n";
+    i.set("foo", &format!("class B: ...\n{b_bool}{a2}{nested_moved}"));
+    i.check(&["main", "foo"], &["foo", "main"]);
+}
+
+/// `foo` moves its two classes named `C` down a line. `main` reveals both, with their positions to
+/// tell them apart. Moving a class keeps its id, so `main` is not rechecked.
+// Bug: `main` reveals the positions of the classes from before the edit.
+#[test]
+fn test_moved_classes_with_the_same_name() {
+    let foo = "class C: ...\ndef f():\n    class C: ...\n    return C()\nx = [C(), f()]\n";
+    assert_rebuild_matches_clean(
+        &[
+            ("foo", foo),
+            (
+                "main",
+                "from typing import reveal_type\nfrom foo import x\nreveal_type(x)",
+            ),
+        ],
+        &[("foo", &format!("y = 0\n{foo}"))],
+        &["main"],
+    );
 }
 
 /// Rebuilding a module with fewer classes moves the classes after the removed one to lower
@@ -4413,10 +4476,9 @@ fn test_fewer_classes_rebuild_reports_current_classes() {
 }
 
 /// A module can see its own classes through the modules it imports. `foo` is rebuilt with fewer
-/// classes and reads `Sub` from `bar`, which is in an import cycle with `foo`. `bar` is only
-/// rebuilt after `foo`'s exports change, so `foo` first reads the MRO of `Sub` that `bar` computed
-/// against the old `foo`, which names `Foo` at its old index. `foo` treats it as a class it no
-/// longer has; rebuilding `bar` then changes the MRO of `Sub`, so `foo` is rebuilt against it.
+/// classes and reads `Sub` from `bar`, which is in an import cycle with `foo`. The MRO of `Sub`
+/// that `bar` computed against the old `foo` names `Foo`, whose id the edit does not change, so
+/// `bar` is not rebuilt.
 #[test]
 fn test_own_class_read_through_cycle_after_fewer_classes() {
     let mut i = Incremental::new();
@@ -4428,13 +4490,12 @@ fn test_own_class_read_through_cycle_after_fewer_classes() {
     i.check(&["foo", "bar"], &["foo", "bar"]);
 
     i.set("foo", "from bar import Sub\nclass Foo: ...\nsub = Sub()");
-    i.check_matches_clean(&["foo", "bar"], &["bar", "foo", "foo"]);
+    i.check_matches_clean(&["foo", "bar"], &["foo"]);
 }
 
 /// Like `test_own_class_read_through_cycle_after_fewer_classes`, but `foo` reads its enum `E` back
 /// through `bar` and narrows by one of its members, which looks up the fields and the metadata of
-/// `E` at its old index. `foo` leaves the value unnarrowed until it is rebuilt against the new
-/// `bar`.
+/// `E` by its id.
 #[test]
 fn test_own_enum_read_through_cycle_after_fewer_classes() {
     let foo = |classes: &str| {
@@ -4451,42 +4512,21 @@ fn test_own_enum_read_through_cycle_after_fewer_classes() {
     i.check(&["foo", "bar"], &["foo", "bar"]);
 
     i.set("foo", &foo(""));
-    i.check_matches_clean(&["foo", "bar"], &["bar", "foo", "foo"]);
-}
-
-/// Like `test_own_class_read_through_cycle_after_fewer_classes`, but the old index of `B` is still
-/// in range, at the class `C` that moved into it, so `foo` first reads `x` from `C`. `y` changes
-/// again when `foo` is rebuilt against the new `bar`, so the cycle fallback rebuilds both modules
-/// once more.
-#[test]
-fn test_own_class_read_through_cycle_at_index_of_other_class() {
-    let foo = |classes: &str| {
-        format!(
-            "from bar import Sub\n{classes}class B:\n    x: int = 0\nclass C:\n    x: str = \"\"\ny = Sub().x\n"
-        )
-    };
-    let mut i = Incremental::new();
-    i.set("foo", &foo("class A: ...\n"));
-    i.set("bar", "from foo import B\nclass Sub(B): ...");
-    i.check(&["foo", "bar"], &["foo", "bar"]);
-
-    i.set("foo", &foo(""));
-    i.check_matches_clean(&["foo", "bar"], &["bar", "bar", "foo", "foo", "foo"]);
+    i.check_matches_clean(&["foo", "bar"], &["foo"]);
 }
 
 // In the `test_stale_cycle_` tests below, the edit makes `a` read back, through `b`, a value that
-// `b` computed against the old `a`. When that value names a class of `a`, it names it by its old
-// index. A class compares by its module, index, name and a few other facts, but not by its fields
-// or type parameters, so the exports of `a` that `b` reads often compare equal to their old
-// answers. Then `b` is not rechecked, and `a`, `b` and `main`, which observes them, keep the stale
-// value. Where `a` and `b` only refer to each other, as in most of these tests, a clean check gives
-// `Unknown`.
+// `b` computed against the old `a`. When that value names a class of `a`, it names it by its id. A
+// class compares by its module and id, but not by its fields or type parameters, so the exports of
+// `a` that `b` reads often compare equal to their old answers. Then `b` is not rechecked, and `a`,
+// `b` and `main`, which observes them, keep the stale value. Where `a` and `b` only refer to each
+// other, as in most of these tests, a clean check gives `Unknown`.
 
-/// `a` drops `A`, which moves `B` to index 0, and reads back `w`, which names `B` at index 1.
-// Bug: `a` reports that `<placeholder>`, the row of the out-of-range old index of `B`, has no
-// attribute `x`, and `main` reveals `<placeholder>`.
+/// `a` drops `A`, and reads back `w`, which names `B`.
+// Bug: `main` reveals `B` and `int`, from before the edit, where a check from scratch reveals
+// `Unknown` for both.
 #[test]
-fn test_stale_cycle_class_out_of_range_attribute_in_owner() {
+fn test_stale_cycle_dropped_class_attribute_in_owner() {
     assert_rebuild_matches_clean(
         &[
             ("a", "class A: ...\nclass B:\n    x: int = 1\nv = B()\n"),
@@ -4507,11 +4547,10 @@ fn test_stale_cycle_class_out_of_range_attribute_in_owner() {
     );
 }
 
-/// Like `test_stale_cycle_class_out_of_range_attribute_in_owner`, but `v` names `B` at its new
-/// index, so it changes and `b` is rechecked. `a`'s exports then change again, which `run_internal`
-/// reports as a cycle, so its fallback rechecks `a`, `b` and `main` together.
+/// Like `test_stale_cycle_dropped_class_attribute_in_owner`, but `v` is annotated, so it is `B`
+/// before and after the edit, and what `a` reads back through `b` matches a check from scratch.
 #[test]
-fn test_stale_cycle_class_out_of_range_corrected_by_recheck() {
+fn test_stale_cycle_dropped_class_with_annotated_export() {
     assert_rebuild_matches_clean(
         &[
             ("a", "class A: ...\nclass B:\n    x: int = 1\nv = B()\n"),
@@ -4532,12 +4571,12 @@ fn test_stale_cycle_class_out_of_range_corrected_by_recheck() {
     );
 }
 
-/// Like `test_stale_cycle_class_out_of_range_attribute_in_owner`, through a cycle of three modules:
+/// Like `test_stale_cycle_dropped_class_attribute_in_owner`, through a cycle of three modules:
 /// `foo` reads back `x` through `bar` and `baz`.
-// Bug: `foo` reports that `<placeholder>`, the row of the out-of-range old index of `B`, has no
-// attribute `x`, and `main` reveals `<placeholder>`.
+// Bug: `main` reveals `B` and `int`, from before the edit, where a check from scratch reveals
+// `Unknown` for both.
 #[test]
-fn test_stale_cycle_of_three_modules_class_out_of_range() {
+fn test_stale_cycle_of_three_modules_dropped_class() {
     assert_rebuild_matches_clean(
         &[
             ("foo", "class A: ...\nclass B:\n    x: int = 1\nx = B()\n"),
@@ -4559,12 +4598,11 @@ fn test_stale_cycle_of_three_modules_class_out_of_range() {
     );
 }
 
-/// `a` drops `A`, which moves `B` to index 0, and reads back `w`, which names `B` at index 1. Only
-/// `main` reads its fields.
-// Bug: `main` reveals `<placeholder>`, the row of the out-of-range old index of `B`, and reports
-// that `<placeholder>` has no attribute `x`.
+/// `a` drops `A`, and reads back `w`, which names `B`. Only `main` reads its fields.
+// Bug: `main` reveals `B` and `v.x` as `int`, from `w` before the edit, where a check from scratch
+// reveals `Unknown` for both.
 #[test]
-fn test_stale_cycle_class_out_of_range() {
+fn test_stale_cycle_dropped_class() {
     let files = [
         ("a", "class A: ...\nclass B:\n    x: int = 1\nv = B()\n"),
         ("b", "from a import v\nw = v\n"),
@@ -4581,17 +4619,15 @@ fn test_stale_cycle_class_out_of_range() {
     assert_eq!(
         rebuilt_errors(&files, &edits, "main"),
         [
-            "error 3:12-15 RevealType: revealed type: <placeholder>",
-            "error 4:12-17 RevealType: revealed type: Unknown",
-            "error 4:13-16 MissingAttribute: Object of class `<placeholder>` has no attribute `x`",
+            "error 3:12-15 RevealType: revealed type: B",
+            "error 4:12-17 RevealType: revealed type: int",
         ]
     );
 }
 
-/// `a` swaps `A` and `B`, and reads back `w`, which names index 0 as `A`, where `a` now defines
-/// `B`.
-// Bug: `main` reveals `B`, the class now at the old index of `A`, reports that `B` has no attribute
-// `x`, and reveals `v.y` as `str`.
+/// `a` swaps `A` and `B`, and reads back `w`, which names `A`.
+// Bug: `main` reveals `A` and `v.x` as `int`, from `w` before the edit, and reports that `A` has no
+// attribute `y`, where a check from scratch reveals `Unknown`.
 #[test]
 fn test_stale_cycle_class_displaced() {
     let files = [
@@ -4616,18 +4652,17 @@ fn test_stale_cycle_class_displaced() {
     assert_eq!(
         rebuilt_errors(&files, &edits, "main"),
         [
-            "error 3:12-15 RevealType: revealed type: B",
-            "error 4:12-17 RevealType: revealed type: Unknown",
-            "error 4:13-16 MissingAttribute: Object of class `B` has no attribute `x`",
-            "error 5:12-17 RevealType: revealed type: str",
+            "error 3:12-15 RevealType: revealed type: A",
+            "error 4:12-17 RevealType: revealed type: int",
+            "error 5:12-17 RevealType: revealed type: Unknown",
+            "error 5:13-16 MissingAttribute: Object of class `A` has no attribute `y`",
         ]
     );
 }
 
-/// `a` swaps `A[T]` and `B`, and reads back `w`, `A[str]`, whose index 0 now names the non-generic
-/// `B`.
-// Bug: `main` reveals `B[str]`, with `B`, the class now at the old index of `A`, and `v.get()` as
-// `int`, and reports that `B[str]` is not assignable to `A[str]`.
+/// `a` swaps `A[T]` and `B`, and reads back `w`, `A[str]`.
+// Bug: `main` reveals `A[str]` and `v.get()` as `str`, from before the edit, and reports that
+// `A[str]` is not assignable to `B`, where a check from scratch reveals `Unknown`.
 #[test]
 fn test_stale_cycle_generic_class_displaced_by_plain_class() {
     assert_rebuild_matches_clean(
@@ -4653,9 +4688,9 @@ fn test_stale_cycle_generic_class_displaced_by_plain_class() {
     );
 }
 
-/// `a` swaps `A` and `B[T]`, and reads back `w`, `A`, whose index 0 now names the generic `B`.
-// Bug: `main` reveals `B`, the class now at the old index of `A`, and `v.get()` as the escaped type
-// variable `T` of `B`.
+/// `a` swaps `A` and `B[T]`, and reads back `w`, `A`.
+// Bug: `main` reveals `A` and `v.get()` as `int`, from before the edit, and reports that `A` is not
+// assignable to `B[int]`, where a check from scratch reveals `Unknown`.
 #[test]
 fn test_stale_cycle_plain_class_displaced_by_generic_class() {
     assert_rebuild_matches_clean(
@@ -5007,10 +5042,9 @@ fn test_stale_cycle_function_type_parameter_removed() {
     );
 }
 
-/// `a` declares `Z[**P = [int, str]]` before `A`, and reads back `w` and `e`, which name index 0 as
-/// `A`, where `a` now defines `Z`.
-// Bug: `a` and `main` report that `Z`, the class now at the old index of `A`, has no attribute
-// `get`, and `main` reveals `Z[str]` and `Z`.
+/// `a` declares `Z[**P = [int, str]]` before `A`, and reads back `w` and `e`, which name `A`.
+// Bug: `main` reveals `A[str]`, `A` and `int`, from before the edit, where a check from scratch
+// reveals `Unknown`.
 #[test]
 fn test_stale_cycle_class_displaced_by_param_spec_default() {
     assert_rebuild_matches_clean(
@@ -5037,9 +5071,9 @@ fn test_stale_cycle_class_displaced_by_param_spec_default() {
 }
 
 /// `a` swaps `A` and `B`, whose legacy type parameter `U` defaults to `T`, and reads back `w`,
-/// `A[int, int]`, which names index 0 as `A`, where `a` now defines `B`.
-// Bug: `a` and `main` report that `B`, the class now at the old index of `A`, has no attribute
-// `get`, and `main` reveals `B[int, int]`.
+/// `A[int, int]`.
+// Bug: `main` reveals `A[int, int]` and `int`, from before the edit, where a check from scratch
+// reveals `Unknown`.
 #[test]
 fn test_stale_cycle_legacy_default_owner_displaced() {
     assert_rebuild_matches_clean(
@@ -5065,9 +5099,10 @@ fn test_stale_cycle_legacy_default_owner_displaced() {
     );
 }
 
-/// `a` renames `Abc`, at index 0, to `Zzz`, and reads back `w`, the union `Abc | Zed`.
-// Bug: `main` reveals `Zed | Zzz`, with the new name of the class at index 0, and
-// `list[Zed | Zzz]`.
+/// `a` renames `Abc` to `Zzz`, and reads back `w`, the union `Abc | Zed`.
+// Bug: `main` reveals `<placeholder> | Zed`, with the placeholder row of `Abc`, which `a` no longer
+// has, and `list[<placeholder> | Zed | Zzz]`, and reports that `<placeholder> | Zed` is not
+// assignable to `Zed | Zzz`.
 #[test]
 fn test_stale_cycle_union_after_class_rename() {
     assert_rebuild_matches_clean(
@@ -5093,12 +5128,10 @@ fn test_stale_cycle_union_after_class_rename() {
     );
 }
 
-/// `a` drops `A` and reads back `w`, which names `B` at its old index, while the annotation `B` in
-/// `a` names it at its new index.
-// Bug: `a` and `main` report that `<placeholder>`, the row of the out-of-range old index of `B`,
-// is not assignable to `B`, and `main` reveals `<placeholder>`.
+/// `a` drops `A` and reads back `w`, which names `B`, as the annotation `B` in `a` does.
+// Bug: `main` reveals `B`, from before the edit, where a check from scratch reveals `Unknown`.
 #[test]
-fn test_stale_cycle_class_index_of_two_versions() {
+fn test_stale_cycle_class_of_two_versions() {
     assert_rebuild_matches_clean(
         &[
             ("a", "class A: ...\nclass B: ...\nv = B()\n"),
@@ -5116,9 +5149,9 @@ fn test_stale_cycle_class_index_of_two_versions() {
     );
 }
 
-/// `a` swaps the enum `E` and the class `P`, and reads back `w` and `y`, which name index 0 as `E`,
-/// where `a` now defines `P`.
-// Bug: `main` reveals `v` as `P`, the class now at the old index of `E`, after narrowing.
+/// `a` swaps the enum `E` and the class `P`, and reads back `w` and `y`, which name `E`.
+// Bug: `main` reveals `v` as `E` after narrowing, from before the edit, where a check from scratch
+// reveals `Unknown`.
 #[test]
 fn test_stale_cycle_enum_displaced() {
     assert_rebuild_matches_clean(
@@ -5146,8 +5179,8 @@ fn test_stale_cycle_enum_displaced() {
 
 /// Like `test_stale_cycle_enum_displaced`, with uppercase constants, whose types keep the member
 /// literal, so `main` narrows by the member.
-// Bug: `main` reveals `XM` as `Literal[P.X]`, where `P` is the class now at the old index of `E`,
-// and `V` as `P` after narrowing by `is not` and `!=`.
+// Bug: `main` reveals `XM` as `Literal[E.X]`, and `V` as `Literal[E.Y]` after narrowing by `is not`
+// and `!=`, from before the edit, where a check from scratch reveals `Unknown`.
 #[test]
 fn test_stale_cycle_enum_constant_displaced() {
     assert_rebuild_matches_clean(
@@ -5330,12 +5363,11 @@ fn test_generic_class_moved_under_return_annotation() {
     );
 }
 
-/// A module in an import cycle can build a union from classes that it reads back through the
-/// cycle before the other module is rebuilt. `foo` loses its first class, so each of its classes
-/// moves down one index, and `foo` first reads `members` from the `bar` that was checked against
-/// the old `foo`. `z` then holds each old class beside the new class at the same index, which is
-/// the same class by identity but has another name and position. Sorting the union must not
-/// panic, and the rebuild must equal a clean check at every thread count.
+/// A module in an import cycle can build a union from classes that it reads back through the cycle
+/// before the other module is rebuilt. `foo` loses its first class, and first reads `members` from
+/// the `bar` that was checked against the old `foo`. `z` then holds the classes that `bar` read
+/// beside the classes of the new `foo`, which are the same classes by identity. Sorting the union
+/// must not panic, and the rebuild must equal a clean check at every thread count.
 #[test]
 fn test_displaced_classes_in_union_through_cycle() {
     let names = (0..24).map(|i| format!("A{i:02}")).collect::<Vec<_>>();
@@ -5572,8 +5604,9 @@ const BOTH: ClassRowChange = ClassRowChange {
     def: true,
 };
 
-/// The class rows that differ between two versions of a module, by class index.
-fn class_row_changes(old: &str, new: &str) -> Vec<(u32, ClassRowChange)> {
+/// The class rows that differ between two versions of a module, by the class's name relative to
+/// the module, sorted by name, since rows are compared in the order of their ids.
+fn class_row_changes(old: &str, new: &str) -> Vec<(String, ClassRowChange)> {
     let rows = |code: &str| {
         let (state, handle) = TestEnv::one("main", code).to_state();
         state
@@ -5581,26 +5614,39 @@ fn class_row_changes(old: &str, new: &str) -> Vec<(u32, ClassRowChange)> {
             .get_bindings_metadata(&handle("main"))
             .unwrap()
     };
-    rows(old)
-        .changed_class_rows(&rows(new))
-        .map(|(class, change)| (class.0, change))
+    let (old, new) = (rows(old), rows(new));
+    old.changed_class_rows(&new)
+        .map(|(class, change)| {
+            let row = old
+                .get_class_checked(class)
+                .or_else(|| new.get_class_checked(class))
+                .unwrap();
+            (row.def.qname().name_relative_to_module(), change)
+        })
+        .sorted_by(|x, y| x.0.cmp(&y.0))
         .collect()
 }
 
 #[test]
 fn test_class_row_changes_of_definition_facts() {
     let fields = "    x: int = 0";
-    // A rename, of the class or of a class that encloses it.
+    // A rename, of the class or of a class that encloses it, makes another class: the classes
+    // before the rename are removed, and the classes after it are added.
     assert_eq!(
         class_row_changes(
             &format!("class A:\n{fields}"),
             &format!("class B:\n{fields}")
         ),
-        [(0, DEF)]
+        [("A".to_owned(), BOTH), ("B".to_owned(), BOTH)]
     );
     assert_eq!(
         class_row_changes("class A:\n    class B: ...", "class C:\n    class B: ..."),
-        [(0, DEF), (1, DEF)]
+        [
+            ("A".to_owned(), BOTH),
+            ("A.B".to_owned(), BOTH),
+            ("C".to_owned(), BOTH),
+            ("C.B".to_owned(), BOTH)
+        ]
     );
     // Becoming a protocol.
     assert_eq!(
@@ -5608,7 +5654,7 @@ fn test_class_row_changes_of_definition_facts() {
             &format!("from typing import Protocol\nclass A:\n{fields}"),
             &format!("from typing import Protocol\nclass A(Protocol):\n{fields}"),
         ),
-        [(0, DEF)]
+        [("A".to_owned(), DEF)]
     );
     // Becoming deprecated.
     assert_eq!(
@@ -5616,7 +5662,7 @@ fn test_class_row_changes_of_definition_facts() {
             &format!("from warnings import deprecated\nclass A:\n{fields}"),
             &format!("from warnings import deprecated\n@deprecated('old')\nclass A:\n{fields}"),
         ),
-        [(0, DEF)]
+        [("A".to_owned(), DEF)]
     );
     // Declaring type parameters.
     assert_eq!(
@@ -5624,7 +5670,7 @@ fn test_class_row_changes_of_definition_facts() {
             &format!("class A:\n{fields}"),
             &format!("class A[T]:\n{fields}")
         ),
-        [(0, DEF)]
+        [("A".to_owned(), DEF)]
     );
 }
 
@@ -5641,15 +5687,21 @@ fn test_class_row_changes_ignore_positions() {
     // A field change leaves the definition alone.
     assert_eq!(
         class_row_changes("class A:\n    x: int = 0", "class A:\n    y: int = 0"),
-        [(0, FIELDS)]
+        [("A".to_owned(), FIELDS)]
     );
 }
 
 #[test]
 fn test_class_row_changes_of_added_and_removed_classes() {
     let two = "class A: ...\nclass B: ...";
-    assert_eq!(class_row_changes(two, "class A: ..."), [(1, BOTH)]);
-    assert_eq!(class_row_changes("class A: ...", two), [(1, BOTH)]);
+    assert_eq!(
+        class_row_changes(two, "class A: ..."),
+        [("B".to_owned(), BOTH)]
+    );
+    assert_eq!(
+        class_row_changes("class A: ...", two),
+        [("B".to_owned(), BOTH)]
+    );
 }
 
 /// Edits to the fields of a class in `foo`, read by `main`.
@@ -5794,8 +5846,7 @@ fn test_class_metadata_edits_match_clean() {
     }
 }
 
-/// Edits that change which class a definition index names, and the type parameters of a
-/// legacy generic class.
+/// Edits that rename, add or remove classes, and the type parameters of a legacy generic class.
 #[test]
 fn test_class_definition_edits_match_clean() {
     let main = r#"

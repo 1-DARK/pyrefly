@@ -14,6 +14,7 @@ use dupe::Dupe;
 use pyrefly_build::handle::Handle;
 use pyrefly_graph::index::Idx;
 use pyrefly_python::module::Module;
+use pyrefly_types::class::Class;
 use pyrefly_util::display::DisplayWith;
 use ruff_python_ast::AnyNodeRef;
 use ruff_python_ast::Arguments;
@@ -32,6 +33,7 @@ use crate::alt::types::decorated_function::UndecoratedFunction;
 use crate::binding::binding::KeyDecoratedFunction;
 use crate::binding::bindings::Bindings;
 use crate::report::pysa::PysaSolutions;
+use crate::report::pysa::class::ClassId;
 use crate::report::pysa::module::ModuleId;
 use crate::report::pysa::module::ModuleIds;
 use crate::state::lsp::FindDefinitionItemWithDocstring;
@@ -130,6 +132,22 @@ impl<'a> PysaResolver<'a> {
         solutions
     }
 
+    /// The id of `class`, which may be defined in another module. The class's module is looked up
+    /// as the current module imports it, which can be a copy checked in the current module's
+    /// Python environment.
+    pub fn class_id(&self, class: &Class) -> ClassId {
+        let handle = self.transaction.imported_handle(
+            &self.current_handle,
+            class.module_name(),
+            class.module_path().dupe(),
+        );
+        let metadata = self
+            .transaction
+            .get_bindings_metadata(&handle)
+            .expect("the module of a class that Pysa exports is loaded");
+        ClassId::from_class(class, &metadata)
+    }
+
     /// Look up cached pysa solutions by ModuleId. The module must have been
     /// previously resolved via `resolve_pysa_solutions`.
     pub fn get_cached_solutions(&self, module_id: ModuleId) -> Arc<PysaSolutions> {
@@ -219,6 +237,11 @@ impl ModuleAnswersContext {
         self.answers.bindings()
     }
 
+    /// The id of `class`, which this module defines.
+    pub fn class_id(&self, class: &Class) -> ClassId {
+        ClassId::from_class(class, self.bindings().metadata())
+    }
+
     pub fn undecorated_function(&self, idx: Idx<KeyDecoratedFunction>) -> &UndecoratedFunction {
         let binding = self.bindings().get(idx);
         self.answers
@@ -267,6 +290,11 @@ impl ModuleContext<'_> {
     /// Convenience accessor for module_ids.
     pub fn module_ids(&self) -> &ModuleIds {
         self.resolver.module_ids()
+    }
+
+    /// The id of `class`, which may be defined in another module.
+    pub fn class_id(&self, class: &Class) -> ClassId {
+        self.resolver.class_id(class)
     }
 }
 

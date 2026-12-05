@@ -67,7 +67,7 @@ pub fn get_scope_parent(context: &ModuleAnswersContext, range: TextRange) -> Sco
                     .unwrap();
                 let class = context.answers.get_idx(idx).unwrap().0.dupe().unwrap();
                 Some(ScopeParent::Class {
-                    class_id: ClassId::from_class(&class),
+                    class_id: context.class_id(&class),
                 })
             }
             AnyNodeRef::StmtFunctionDef(fun_def) => {

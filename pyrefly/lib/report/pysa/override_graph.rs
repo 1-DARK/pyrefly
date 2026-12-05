@@ -10,7 +10,6 @@ use std::collections::HashMap;
 use pyrefly_types::class::Class;
 use ruff_python_ast::name::Name;
 
-use crate::report::pysa::class::ClassId;
 use crate::report::pysa::context::ModuleContext;
 use crate::report::pysa::function::FunctionRef;
 use crate::report::pysa::function::get_all_functions;
@@ -52,7 +51,7 @@ fn find_overridden_base_method(
 
     // Look up the FunctionRef from the defining class's module index
     // instead of creating a cross-module ModuleContext.
-    let class_id = ClassId::from_class(&defining_class);
+    let class_id = context.class_id(&defining_class);
     context
         .resolver
         .resolve_pysa_solutions(defining_class.module(context.resolver.type_env()))

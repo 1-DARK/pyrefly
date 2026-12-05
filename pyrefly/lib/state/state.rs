@@ -162,7 +162,7 @@ use crate::state::steps::StepsMut;
 use crate::state::subscriber::Subscriber;
 use crate::types::class::Class;
 use crate::types::class::ClassDef;
-use crate::types::class::ClassDefIndex;
+use crate::types::class::ClassDefId;
 use crate::types::class::ClassFields;
 use crate::types::env::TypeEnv;
 use crate::types::function::Deprecation;
@@ -207,7 +207,7 @@ pub struct ModuleDeps {
 /// The exported keys of classes that a module read from another module, or that changed in a
 /// module, and the classes whose declared fields or definition facts it read or that changed.
 ///
-/// Each class has a row, in order of class index, whose value holds a bit per kind of key in its
+/// Each class has a row, in order of class id, whose value holds a bit per kind of key in its
 /// low `KIND_BITS` bits (`ClassReads::MRO` and the others, where `ClassReads::ROW` stands for the
 /// declared fields and `ClassReads::DEF` for the definition facts), and above them the number of
 /// field names of the class. The 32-bit hashes of those names follow in the tail, grouped by class
@@ -223,7 +223,7 @@ pub struct ModuleDeps {
 /// allocation behind a pointer, or none when it is empty. Adding a class or a field builds a new
 /// allocation, in O(n); adding a kind of key to a class that the set has changes its row in place.
 #[derive(Clone, Default, PartialEq, Eq)]
-pub struct ClassReads(Option<ThinTable<ClassDefIndex, u32, u32>>);
+pub struct ClassReads(Option<ThinTable<ClassDefId, u32, u32>>);
 
 assert_bytes!(ClassReads, 8);
 
@@ -251,7 +251,7 @@ impl ClassReads {
     }
 
     /// The classes, their row values and the field hashes.
-    fn parts(&self) -> (&[ClassDefIndex], &[u32], &[u32]) {
+    fn parts(&self) -> (&[ClassDefId], &[u32], &[u32]) {
         match &self.0 {
             Some(table) => table.parts(),
             None => (&[], &[], &[]),
@@ -259,7 +259,7 @@ impl ClassReads {
     }
 
     /// The classes in order, each with its kinds of keys and its field hashes.
-    fn classes(&self) -> impl Iterator<Item = (ClassDefIndex, u32, &[u32])> + Clone {
+    fn classes(&self) -> impl Iterator<Item = (ClassDefId, u32, &[u32])> + Clone {
         let (classes, values, fields) = self.parts();
         let mut start = 0;
         classes.iter().zip(values).map(move |(&class, &value)| {
@@ -273,9 +273,9 @@ impl ClassReads {
     /// The classes of `x` and `y`, which are in order of class, each with the kinds of keys of
     /// both and the field hashes of each.
     fn join<'a>(
-        x: impl Iterator<Item = (ClassDefIndex, u32, &'a [u32])>,
-        y: impl Iterator<Item = (ClassDefIndex, u32, &'a [u32])>,
-    ) -> impl Iterator<Item = (ClassDefIndex, u32, &'a [u32], &'a [u32])> {
+        x: impl Iterator<Item = (ClassDefId, u32, &'a [u32])>,
+        y: impl Iterator<Item = (ClassDefId, u32, &'a [u32])>,
+    ) -> impl Iterator<Item = (ClassDefId, u32, &'a [u32], &'a [u32])> {
         x.merge_join_by(y, |x, y| x.0.cmp(&y.0))
             .map(|class| match class {
                 EitherOrBoth::Left((class, kinds, fields))
@@ -294,8 +294,8 @@ impl ClassReads {
     /// The set of the reads of both `x` and `y`, which are in order of class, and which have
     /// `rows` classes and `tail` field hashes together.
     fn union<'a>(
-        x: impl Iterator<Item = (ClassDefIndex, u32, &'a [u32])>,
-        y: impl Iterator<Item = (ClassDefIndex, u32, &'a [u32])>,
+        x: impl Iterator<Item = (ClassDefId, u32, &'a [u32])>,
+        y: impl Iterator<Item = (ClassDefId, u32, &'a [u32])>,
         rows: usize,
         tail: usize,
     ) -> Self {
@@ -316,7 +316,7 @@ impl ClassReads {
         })))
     }
 
-    fn insert_kinds(&mut self, class: ClassDefIndex, kinds: u32) {
+    fn insert_kinds(&mut self, class: ClassDefId, kinds: u32) {
         let (rows, tail) = match &mut self.0 {
             Some(table) => {
                 let (classes, values, fields) = table.parts_mut();
@@ -334,7 +334,7 @@ impl ClassReads {
         *self = Self::union(self.classes(), class, rows + 1, tail);
     }
 
-    fn insert_field(&mut self, class: ClassDefIndex, name: &Name) {
+    fn insert_field(&mut self, class: ClassDefId, name: &Name) {
         let field = Hashed::new(name).hash().get();
         let (classes, values, fields) = self.parts();
         let rows = match classes.binary_search(&class) {
@@ -451,12 +451,12 @@ pub enum ModuleDep {
     /// without establishing per-name dependencies.
     EveryExportUntracked,
     /// Depend on the fields that a class declares, from its row in `BindingsMetadata`.
-    Class(ClassDefIndex),
+    Class(ClassDefId),
     /// Depend on a class's definition facts, from its row in `BindingsMetadata`.
-    ClassDef(ClassDefIndex),
+    ClassDef(ClassDefId),
     /// Depend on one synthesized field of a class, which attribute lookup reads by name, rather
     /// than on all the synthesized fields of the class.
-    SynthesizedField(ClassDefIndex, Name),
+    SynthesizedField(ClassDefId, Name),
 }
 
 impl ModuleChanges {
@@ -482,7 +482,7 @@ impl ModuleChanges {
 
     /// Record what changed in a class's row: the fields it declares, its definition facts, or
     /// both, for a class that was added or removed.
-    pub fn add_class_row(&mut self, class: ClassDefIndex, change: ClassRowChange) {
+    pub fn add_class_row(&mut self, class: ClassDefId, change: ClassRowChange) {
         let mut kinds = 0;
         if change.fields {
             kinds |= ClassReads::ROW;
@@ -3401,22 +3401,19 @@ struct DeferredDeps<'a> {
 /// class reads are already recorded in the module's `deps`.
 struct ClassRows {
     metadata: Arc<BindingsMetadata>,
-    /// The `ClassRowRead` bits of each class, by `ClassDefIndex`, whose dependencies are recorded.
-    recorded: Vec<u8>,
+    /// The `ClassRowRead` bits of each class whose dependencies are recorded.
+    recorded: SmallMap<ClassDefId, u8>,
 }
 
 impl ClassRows {
     /// Record the dependency of `read` of the class at `index` in `deps`, unless this handle
     /// already has. `ClassReads` merges a dependency recorded twice, so recording it once gives
     /// the same dependencies.
-    fn record(&mut self, index: ClassDefIndex, read: ClassRowRead, deps: &mut ModuleDeps) {
-        let i = index.0 as usize;
-        if i >= self.recorded.len() {
-            self.recorded.resize(i + 1, 0);
-        }
+    fn record(&mut self, index: ClassDefId, read: ClassRowRead, deps: &mut ModuleDeps) {
+        let recorded = self.recorded.entry(index).or_insert(0);
         let bit = read as u8;
-        if self.recorded[i] & bit == 0 {
-            self.recorded[i] |= bit;
+        if *recorded & bit == 0 {
+            *recorded |= bit;
             deps.add_dep(match read {
                 ClassRowRead::Fields => ModuleDep::Class(index),
                 ClassRowRead::Definition => ModuleDep::ClassDef(index),
@@ -3489,7 +3486,7 @@ impl<'a> TransactionHandle<'a> {
                 });
             ClassRows {
                 metadata,
-                recorded: Vec::new(),
+                recorded: SmallMap::new(),
             }
         });
         // A one-shot transaction does not track dependencies, so its class reads only pin the
@@ -4145,8 +4142,8 @@ impl<'a> LookupAnswer for TransactionHandle<'a> {
     }
 
     fn get_class_fields(&self, cls: &Class) -> Option<&ClassFields> {
-        // ClassDefIndex may be stale if the target module was rebuilt with
-        // fewer classes during this epoch (transient inconsistency that
+        // ClassDefId may be stale if the target module was rebuilt without
+        // that class during this epoch (transient inconsistency that
         // resolves in the next epoch when rdeps are invalidated).
         Some(
             &self
@@ -4722,15 +4719,16 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use pyrefly_types::class::ClassDefIndex;
+    use pyrefly_types::class::ClassDefId;
+    use pyrefly_types::def_path::DefPath;
     use ruff_python_ast::name::Name;
 
     use super::ClassReads;
 
     #[test]
     fn test_class_reads() {
-        let c0 = ClassDefIndex(0);
-        let c1 = ClassDefIndex(1);
+        let c0 = ClassDefId::new(DefPath::top_level().child("C0", 0));
+        let c1 = ClassDefId::new(DefPath::top_level().child("C1", 0));
         let mut reads = ClassReads::default();
         reads.insert_kinds(c1, ClassReads::MRO);
         reads.insert_field(c0, &Name::new_static("x"));
@@ -4771,15 +4769,18 @@ mod tests {
         expected.insert_kinds(c0, ClassReads::TPARAMS);
         expected.insert_field(c1, &Name::new_static("z"));
         assert_eq!(merged, expected);
+        // The rows are in order of class id.
+        let mut rows = vec![
+            (c0, ClassReads::TPARAMS | ClassReads::ROW, 1),
+            (c1, ClassReads::MRO | ClassReads::METADATA, 1),
+        ];
+        rows.sort();
         assert_eq!(
             merged
                 .classes()
                 .map(|(class, kinds, fields)| (class, kinds, fields.len()))
                 .collect::<Vec<_>>(),
-            [
-                (c0, ClassReads::TPARAMS | ClassReads::ROW, 1),
-                (c1, ClassReads::MRO | ClassReads::METADATA, 1)
-            ]
+            rows
         );
     }
 }

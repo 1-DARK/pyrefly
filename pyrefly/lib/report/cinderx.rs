@@ -35,7 +35,7 @@ use pyrefly_build::handle::Handle;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModulePath;
 use pyrefly_types::class::Class;
-use pyrefly_types::class::ClassDefIndex;
+use pyrefly_types::class::ClassDefId;
 use pyrefly_util::fs_anyhow;
 use serde::Serialize;
 
@@ -111,7 +111,7 @@ struct ClassMetadataTable {
 pub struct CinderxClassRef {
     module_name: ModuleName,
     module_path: ModulePath,
-    class_def_index: ClassDefIndex,
+    class_def_index: ClassDefId,
 }
 
 impl CinderxClassRef {

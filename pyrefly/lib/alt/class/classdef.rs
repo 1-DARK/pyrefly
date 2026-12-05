@@ -32,7 +32,7 @@ use crate::binding::binding::KeyClassMro;
 use crate::types::callable::Param;
 use crate::types::callable::Required;
 use crate::types::class::Class;
-use crate::types::class::ClassDefIndex;
+use crate::types::class::ClassDefId;
 use crate::types::class::ClassType;
 use crate::types::function::Deprecation;
 use crate::types::types::TParams;
@@ -59,7 +59,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// The class defined at `def_index` in this module.
-    pub fn class_definition(&self, def_index: ClassDefIndex) -> Class {
+    pub fn class_definition(&self, def_index: ClassDefId) -> Class {
         Class::new(
             self.module().key(),
             def_index,

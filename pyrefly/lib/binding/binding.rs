@@ -95,7 +95,7 @@ use crate::state::state::ModuleDep;
 use crate::types::annotation::Annotation;
 use crate::types::class::AttrsFieldSpecifierKind;
 use crate::types::class::Class;
-use crate::types::class::ClassDefIndex;
+use crate::types::class::ClassDefId;
 use crate::types::env::TypeEnv;
 use crate::types::equality::TypeEq;
 use crate::types::equality::TypeEqCtx;
@@ -117,19 +117,19 @@ assert_bytes!(KeyExpect, 12);
 assert_bytes!(KeyTypeAlias, 4);
 assert_words!(KeyExport, 2);
 assert_words!(KeyClass, 1);
-assert_bytes!(KeyTParams, 4);
-assert_bytes!(KeyClassBaseType, 4);
+assert_bytes!(KeyTParams, 8);
+assert_bytes!(KeyClassBaseType, 8);
 assert_words!(KeyClassField, 3);
-assert_bytes!(KeyClassSynthesizedFields, 4);
-assert_bytes!(KeyClassChecks, 4);
+assert_bytes!(KeyClassSynthesizedFields, 8);
+assert_bytes!(KeyClassChecks, 8);
 assert_bytes!(KeyAnnotation, 12);
-assert_bytes!(KeyClassMetadata, 4);
-assert_bytes!(KeyClassDeprecation, 4);
+assert_bytes!(KeyClassMetadata, 8);
+assert_bytes!(KeyClassDeprecation, 8);
 assert_bytes!(BindingClassDeprecation, 4);
 assert_bytes!(KeyDjangoRelations, 0);
-assert_bytes!(KeyClassMro, 4);
-assert_bytes!(KeyClassDisjointBase, 4);
-assert_bytes!(KeyAbstractClassCheck, 4);
+assert_bytes!(KeyClassMro, 8);
+assert_bytes!(KeyClassDisjointBase, 8);
+assert_bytes!(KeyAbstractClassCheck, 8);
 assert_words!(KeyLegacyTypeParam, 1);
 assert_words!(KeyYield, 1);
 assert_words!(KeyYieldFrom, 1);
@@ -141,7 +141,7 @@ assert_words!(Binding, 4);
 assert_words!(BindingExpect, 8);
 assert_words!(BindingTypeAlias, 6);
 assert_words!(BindingAnnotation, 11);
-assert_words!(BindingClass, 9);
+assert_words!(BindingClass, 10);
 assert_words!(BindingTParams, 10);
 assert_words!(BindingClassBaseType, 3);
 assert_words!(BindingClassMetadata, 11);
@@ -152,7 +152,7 @@ assert_bytes!(BindingClassDisjointBase, 4);
 assert_bytes!(BindingAbstractClassCheck, 4);
 assert_words!(BindingClassField, 11);
 assert_words!(BindingClassSynthesizedFields, 2);
-assert_bytes!(BindingLegacyTypeParam, 32);
+assert_bytes!(BindingLegacyTypeParam, 40);
 assert_words!(BindingYield, 4);
 assert_words!(BindingYieldFrom, 4);
 assert_words!(BindingDecorator, 10);
@@ -1894,7 +1894,7 @@ impl DisplayWith<ModuleInfo> for KeyClass {
 
 /// A reference to a class.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct KeyTParams(pub ClassDefIndex);
+pub struct KeyTParams(pub ClassDefId);
 
 impl DisplayWith<ModuleInfo> for KeyTParams {
     fn fmt(&self, f: &mut fmt::Formatter<'_>, _: &ModuleInfo) -> fmt::Result {
@@ -1904,7 +1904,7 @@ impl DisplayWith<ModuleInfo> for KeyTParams {
 
 /// A reference to a class.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct KeyClassBaseType(pub ClassDefIndex);
+pub struct KeyClassBaseType(pub ClassDefId);
 
 impl DisplayWith<ModuleInfo> for KeyClassBaseType {
     fn fmt(&self, f: &mut fmt::Formatter<'_>, _: &ModuleInfo) -> fmt::Result {
@@ -1914,7 +1914,7 @@ impl DisplayWith<ModuleInfo> for KeyClassBaseType {
 
 /// A reference to a field in a class.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct KeyClassField(pub ClassDefIndex, pub Name);
+pub struct KeyClassField(pub ClassDefId, pub Name);
 
 impl DisplayWith<ModuleInfo> for KeyClassField {
     fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &ModuleInfo) -> fmt::Result {
@@ -1926,7 +1926,7 @@ impl DisplayWith<ModuleInfo> for KeyClassField {
 /// has to be its own key/binding type because of the dependencies between the various pieces of
 /// information about a class: ClassDef -> ClassMetadata -> ClassField -> ClassSynthesizedFields.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct KeyClassSynthesizedFields(pub ClassDefIndex);
+pub struct KeyClassSynthesizedFields(pub ClassDefId);
 
 impl DisplayWith<ModuleInfo> for KeyClassSynthesizedFields {
     fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &ModuleInfo) -> fmt::Result {
@@ -1936,7 +1936,7 @@ impl DisplayWith<ModuleInfo> for KeyClassSynthesizedFields {
 
 // A key that denotes the variance of a type parameter
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct KeyVariance(pub ClassDefIndex);
+pub struct KeyVariance(pub ClassDefId);
 
 impl DisplayWith<ModuleInfo> for KeyVariance {
     fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &ModuleInfo) -> fmt::Result {
@@ -1946,7 +1946,7 @@ impl DisplayWith<ModuleInfo> for KeyVariance {
 
 // Side-effect checks for class-level diagnostics that do not produce downstream answers.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct KeyClassChecks(pub ClassDefIndex);
+pub struct KeyClassChecks(pub ClassDefId);
 
 impl DisplayWith<ModuleInfo> for KeyClassChecks {
     fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &ModuleInfo) -> fmt::Result {
@@ -1991,7 +1991,7 @@ impl DisplayWith<ModuleInfo> for KeyAnnotation {
 /// Keys that refer to a class's `Mro` (which tracks its ancestors, in method
 /// resolution order).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct KeyClassMetadata(pub ClassDefIndex);
+pub struct KeyClassMetadata(pub ClassDefId);
 
 impl DisplayWith<ModuleInfo> for KeyClassMetadata {
     fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &ModuleInfo) -> fmt::Result {
@@ -2017,7 +2017,7 @@ impl DisplayWith<ModuleInfo> for KeyDjangoRelations {
 
 /// Class deprecation can be solved without resolving bases or fields.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct KeyClassDeprecation(pub ClassDefIndex);
+pub struct KeyClassDeprecation(pub ClassDefId);
 
 impl DisplayWith<ModuleInfo> for KeyClassDeprecation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &ModuleInfo) -> fmt::Result {
@@ -2028,7 +2028,7 @@ impl DisplayWith<ModuleInfo> for KeyClassDeprecation {
 /// Keys that refer to a class's `Mro` (which tracks its ancestors, in method
 /// resolution order).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct KeyClassMro(pub ClassDefIndex);
+pub struct KeyClassMro(pub ClassDefId);
 
 impl DisplayWith<ModuleInfo> for KeyClassMro {
     fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &ModuleInfo) -> fmt::Result {
@@ -2041,7 +2041,7 @@ impl DisplayWith<ModuleInfo> for KeyClassMro {
 /// `KeyClassMro`, so generated dataclass-slot promotion can read the
 /// already-solved MRO without a binding cycle.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct KeyClassDisjointBase(pub ClassDefIndex);
+pub struct KeyClassDisjointBase(pub ClassDefId);
 
 impl DisplayWith<ModuleInfo> for KeyClassDisjointBase {
     fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &ModuleInfo) -> fmt::Result {
@@ -2050,7 +2050,7 @@ impl DisplayWith<ModuleInfo> for KeyClassDisjointBase {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct KeyAbstractClassCheck(pub ClassDefIndex);
+pub struct KeyAbstractClassCheck(pub ClassDefId);
 
 impl DisplayWith<ModuleInfo> for KeyAbstractClassCheck {
     fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &ModuleInfo) -> fmt::Result {
@@ -2293,7 +2293,7 @@ impl DisplayWith<Bindings> for BindingUndecoratedFunction {
 #[derive(Clone, Debug)]
 pub struct ClassBinding {
     pub def: ClassDefData,
-    pub def_index: ClassDefIndex,
+    pub def_index: ClassDefId,
     pub parent: NestingContext,
     /// Whether the class declares any type parameters, decided from syntax alone. A class that
     /// does has a `KeyTParams` / `BindingTParams` pair, which computes them.
@@ -2490,7 +2490,7 @@ pub struct AttrsSpecifier {
     pub kind: AttrsFieldSpecifierKind,
     /// The enclosing class, so solving can look up whether the field has a `@<field>.converter`
     /// decorator (which intercepts the `default=` value, exempting it from the field-type check).
-    pub class_def_index: ClassDefIndex,
+    pub class_def_index: ClassDefId,
 }
 
 /// Data for a name assignment binding.
@@ -3644,7 +3644,7 @@ impl DisplayWith<Bindings> for BindingAnnotation {
 #[derive(Clone, Debug)]
 pub enum BindingClass {
     ClassDef(ClassBinding),
-    FunctionalClassDef(ClassDefIndex, Identifier),
+    FunctionalClassDef(ClassDefId, Identifier),
 }
 
 impl DisplayWith<Bindings> for BindingClass {

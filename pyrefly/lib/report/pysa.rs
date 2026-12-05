@@ -633,9 +633,11 @@ pub fn write_project_file(
         .iter()
         .map(|handle| {
             let env = transaction.type_env(handle);
+            let class = env.stdlib().object().class_object();
             ClassRef::new(
                 pysa_reporter.module_ids.get_from_handle(handle),
-                env.stdlib().object().class_object(),
+                ClassId::from_class(class, &transaction.get_bindings_metadata(handle).unwrap()),
+                class,
                 &env,
             )
         })
@@ -644,9 +646,11 @@ pub fn write_project_file(
         .iter()
         .map(|handle| {
             let env = transaction.type_env(handle);
+            let class = env.stdlib().dict_object();
             ClassRef::new(
                 pysa_reporter.module_ids.get_from_handle(handle),
-                env.stdlib().dict_object(),
+                ClassId::from_class(class, &transaction.get_bindings_metadata(handle).unwrap()),
+                class,
                 &env,
             )
         })
@@ -659,9 +663,11 @@ pub fn write_project_file(
         .iter()
         .map(|handle| {
             let env = transaction.type_env(handle);
+            let class = env.stdlib().mapping_object();
             ClassRef::new(
                 pysa_reporter.module_ids.get_from_handle(handle),
-                env.stdlib().mapping_object(),
+                ClassId::from_class(class, &transaction.get_bindings_metadata(handle).unwrap()),
+                class,
                 &env,
             )
         })

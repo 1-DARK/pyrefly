@@ -247,8 +247,9 @@ class C:
         .expect_response(user_references.clone())
         .unwrap();
 
-    // A class above `Tools` changes the `ClassDefIndex` that the index of `user.py` stores.
-    let reindexed_lib = format!("class Other: ...\n{shifted_lib}");
+    // Another class `Tools` above `Tools` changes the `ClassDefId` that the index of `user.py`
+    // stores.
+    let reindexed_lib = format!("class Tools: ...\n{shifted_lib}");
     fs::write(root.path().join("lib.py"), &reindexed_lib).unwrap();
     interaction.client.did_change("lib.py", &reindexed_lib);
     interaction.client.did_save("lib.py");

@@ -683,7 +683,7 @@ impl<'a> FunctionNode<'a> {
                 module_id: context.module_id,
                 module_name: class.module_name(),
                 function_id: FunctionId::ClassField {
-                    class_id: ClassId::from_class(class),
+                    class_id: context.class_id(class),
                     field_id: ClassFieldId::from_class_and_name(class, name, context),
                 },
                 function_name: name.clone(),
@@ -696,12 +696,12 @@ impl<'a> FunctionNode<'a> {
         match self {
             FunctionNode::DecoratedFunction(function) => match function.defining_cls() {
                 Some(cls) => ScopeParent::Class {
-                    class_id: ClassId::from_class(cls),
+                    class_id: context.class_id(cls),
                 },
                 None => get_scope_parent(context, function.identifier(context).range()),
             },
             FunctionNode::ClassField { class, .. } => ScopeParent::Class {
-                class_id: ClassId::from_class(class),
+                class_id: context.class_id(class),
             },
         }
     }
@@ -896,6 +896,7 @@ pub fn export_all_functions(
                         is_def_statement: function.is_def_statement(),
                         defining_class: function.defining_cls().map(|class| ClassRef::new(
                             context.module_id,
+                            context.class_id(class),
                             class,
                             env
                         )),

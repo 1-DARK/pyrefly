@@ -38,6 +38,7 @@ use crate::binding::binding::KeyClassField;
 use crate::binding::binding::KeyClassMetadata;
 use crate::binding::binding::KeyClassMro;
 use crate::binding::binding::KeyClassSynthesizedFields;
+use crate::binding::metadata::BindingsMetadata;
 use crate::report::pysa::call_graph::Target;
 use crate::report::pysa::call_graph::resolve_decorator_callees;
 use crate::report::pysa::collect::CollectNoDuplicateKeys;
@@ -52,13 +53,19 @@ use crate::report::pysa::types::PysaType;
 use crate::report::pysa::types::is_callable_like;
 use crate::types::env::TypeEnv;
 
-/// Represents a unique identifier for a class **within a module**.
+/// Represents a unique identifier for a class **within a module**: its position among the classes
+/// of the module, in source order. Pysa packs it into a few bits, so it is not the class's
+/// `ClassDefId`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 pub struct ClassId(u32);
 
 impl ClassId {
-    pub fn from_class(class: &Class) -> ClassId {
-        ClassId(class.index().0)
+    /// The id of `class`, whose module's binding metadata is `metadata`.
+    pub fn from_class(class: &Class, metadata: &BindingsMetadata) -> ClassId {
+        let position = metadata
+            .class_position(class.index())
+            .expect("Pysa exports the classes that their modules define");
+        ClassId(position as u32)
     }
 
     #[cfg(test)]
@@ -119,10 +126,15 @@ pub struct ClassRef {
 }
 
 impl ClassRef {
-    pub fn new(module_id: ModuleId, class: &Class, env: &dyn TypeEnv) -> ClassRef {
+    pub fn new(
+        module_id: ModuleId,
+        class_id: ClassId,
+        class: &Class,
+        env: &dyn TypeEnv,
+    ) -> ClassRef {
         ClassRef {
             module_id,
-            class_id: ClassId::from_class(class),
+            class_id,
             class: *class,
             class_name: class.name(env).clone(),
         }
@@ -133,7 +145,7 @@ impl ClassRef {
         let module_id = context
             .module_ids()
             .get_from_handle(&context.resolver.imported_handle(class.module(env)));
-        ClassRef::new(module_id, class, env)
+        ClassRef::new(module_id, context.class_id(class), class, env)
     }
 }
 
@@ -629,7 +641,7 @@ pub fn export_all_classes(context: &ModuleContext) -> HashMap<ClassId, ClassDefi
         let decorator_callees = get_decorator_callees(&class, context);
 
         let class_definition = ClassDefinition {
-            class_id: ClassId::from_class(&class),
+            class_id: context.answers_context.class_id(&class),
             name: class.name(env).to_string(),
             name_location: PysaLocation::from_text_range(
                 class.range(env),
@@ -648,7 +660,7 @@ pub fn export_all_classes(context: &ModuleContext) -> HashMap<ClassId, ClassDefi
 
         assert!(
             class_definitions
-                .insert(ClassId::from_class(&class), class_definition)
+                .insert(context.answers_context.class_id(&class), class_definition)
                 .is_none(),
             "Found class definitions with the same class id"
         );

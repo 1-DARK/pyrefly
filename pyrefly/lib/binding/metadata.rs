@@ -9,17 +9,19 @@
 //! without going through the solve/calculation code paths.
 //!
 //! This module stores per-class metadata (the class definition and its fields)
-//! in a `Vec` indexed by `ClassDefIndex`, enabling efficient lookups.
+//! in source order, found by `ClassDefId`.
 
 use dupe::Dupe;
 use pyrefly_python::module::Module;
 use pyrefly_python::nesting_context::NestingContext;
 use pyrefly_types::class::ClassDef;
-use pyrefly_types::class::ClassDefIndex;
+use pyrefly_types::class::ClassDefId;
 use pyrefly_types::class::ClassFields;
 use ruff_python_ast::Identifier;
 use ruff_python_ast::name::Name;
 use ruff_text_size::TextRange;
+
+use crate::binding::def_rows::DefRows;
 
 /// Metadata for a single class definition, populated during binding.
 #[derive(Debug, Clone)]
@@ -72,9 +74,10 @@ pub struct ClassRowChange {
 /// atomic reference count operations.
 #[derive(Debug, Clone)]
 pub struct BindingsMetadata {
-    classes: Vec<ClassMetadata>,
-    /// The row of a class that has an index but whose definition is not bound yet, and the row
-    /// that `get_class_or_placeholder` returns for an index that is out of range. The binding of
+    /// The row of each class.
+    classes: DefRows<ClassDefId, ClassMetadata>,
+    /// The row of a class that has an id but whose definition is not bound yet, and the row that
+    /// `get_class_or_placeholder` returns for an id that the module does not have. The binding of
     /// every class definition replaces its row, so no row is a placeholder once the module is
     /// bound.
     placeholder: ClassMetadata,
@@ -83,63 +86,133 @@ pub struct BindingsMetadata {
 impl BindingsMetadata {
     pub fn new(module: &Module) -> Self {
         Self {
-            classes: Vec::new(),
+            classes: DefRows::new(),
             placeholder: ClassMetadata::placeholder(module),
         }
     }
 
-    /// Allocate a new `ClassDefIndex`, with a placeholder row that the binding of the class
-    /// definition replaces.
-    pub fn push_class(&mut self) -> ClassDefIndex {
-        let idx = ClassDefIndex(self.classes.len() as u32);
-        self.classes.push(self.placeholder.clone());
-        idx
+    /// Record a class under `id`, told apart from the earlier classes with the same id (see
+    /// `ClassDefId::disambiguate`), with a placeholder row that the binding of the class definition
+    /// replaces, and return the id it is recorded under.
+    pub fn push_class(&mut self, id: ClassDefId) -> ClassDefId {
+        let id = id.disambiguate(|id| self.classes.position(id).is_some());
+        self.classes.push(id, self.placeholder.clone());
+        id
     }
 
-    pub fn get_class(&self, idx: ClassDefIndex) -> &ClassMetadata {
-        &self.classes[idx.0 as usize]
+    pub fn get_class(&self, id: ClassDefId) -> &ClassMetadata {
+        self.get_class_checked(id)
+            .expect("the binding records every class of its module")
     }
 
-    /// Bounds-checked version for lookups where the `ClassDefIndex` may be
-    /// stale after an incremental rebuild.
-    pub fn get_class_checked(&self, idx: ClassDefIndex) -> Option<&ClassMetadata> {
-        self.classes.get(idx.0 as usize)
+    /// The row of the class with `id`, or `None` if the module does not have it, because the id
+    /// is stale after an incremental rebuild.
+    pub fn get_class_checked(&self, id: ClassDefId) -> Option<&ClassMetadata> {
+        self.classes.get(id)
     }
 
-    /// The row for `idx`, or the module's placeholder row if `idx` is out of range. A class index
-    /// from another module is out of range if that module was rebuilt with fewer classes during
+    /// The row of the class with `id`, or the module's placeholder row if the module does not have
+    /// it. A class from another module is missing if that module was rebuilt without it during
     /// this epoch. A reader of the placeholder has recorded a dependency on the class, and the
     /// rebuilt module reports the missing row as changed (see `changed_class_rows`), so the reader
     /// is recomputed in the next epoch.
-    pub fn get_class_or_placeholder(&self, idx: ClassDefIndex) -> &ClassMetadata {
-        self.classes
-            .get(idx.0 as usize)
-            .unwrap_or(&self.placeholder)
+    pub fn get_class_or_placeholder(&self, id: ClassDefId) -> &ClassMetadata {
+        self.get_class_checked(id).unwrap_or(&self.placeholder)
     }
 
-    pub fn get_class_mut(&mut self, idx: ClassDefIndex) -> &mut ClassMetadata {
-        &mut self.classes[idx.0 as usize]
+    pub fn get_class_mut(&mut self, id: ClassDefId) -> &mut ClassMetadata {
+        self.classes
+            .get_mut(id)
+            .expect("the binding records every class of its module")
+    }
+
+    /// The position of the class with `id` among the classes of the module, in source order.
+    pub fn class_position(&self, id: ClassDefId) -> Option<usize> {
+        self.classes.position(id)
     }
 
     /// The classes whose rows differ between `self` and `other`, and what differs. Rows are
-    /// compared wherever in the file their classes are, so moving a class changes nothing. A class
-    /// that only one of them has counts as a change to both its fields and its definition.
+    /// compared by id, wherever in the file their classes are, so moving a class changes nothing.
+    /// A class that only one of them has counts as a change to both its fields and its definition.
     pub fn changed_class_rows<'a>(
         &'a self,
         other: &'a Self,
-    ) -> impl Iterator<Item = (ClassDefIndex, ClassRowChange)> + 'a {
-        (0..self.classes.len().max(other.classes.len())).filter_map(move |i| {
-            let change = match (self.classes.get(i), other.classes.get(i)) {
-                (Some(x), Some(y)) => ClassRowChange {
+    ) -> impl Iterator<Item = (ClassDefId, ClassRowChange)> + 'a {
+        let changed = self.classes.iter().filter_map(|(id, x)| {
+            let change = match other.get_class_checked(*id) {
+                Some(y) => ClassRowChange {
                     fields: !x.fields.same_declarations(&y.fields),
                     def: !x.def.same_definition(&y.def),
                 },
-                _ => ClassRowChange {
+                None => ClassRowChange {
                     fields: true,
                     def: true,
                 },
             };
-            (change.fields || change.def).then_some((ClassDefIndex(i as u32), change))
-        })
+            (change.fields || change.def).then_some((*id, change))
+        });
+        let only_in_other = other
+            .classes
+            .iter()
+            .map(|(id, _)| id)
+            .filter(|id| self.class_position(**id).is_none())
+            .map(|id| {
+                (
+                    *id,
+                    ClassRowChange {
+                        fields: true,
+                        def: true,
+                    },
+                )
+            });
+        changed.chain(only_in_other)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    use pyrefly_python::module_name::ModuleName;
+    use pyrefly_python::module_path::ModulePath;
+    use pyrefly_types::def_path::DefPath;
+    use starlark_map::small_set::SmallSet;
+
+    use super::*;
+
+    /// Classes recorded under one id get distinct ids, and every class is found under its own id,
+    /// including after the table grows.
+    #[test]
+    fn test_classes_with_one_id_are_told_apart() {
+        let module = Module::new(
+            ModuleName::from_str("foo"),
+            ModulePath::memory(PathBuf::from("foo.py")),
+            Arc::new(String::new()),
+        );
+        let mut metadata = BindingsMetadata::new(&module);
+        let same = ClassDefId::new(DefPath::top_level().child("C", 0));
+        let ids = (0..20)
+            .map(|i| {
+                if i % 2 == 0 {
+                    metadata.push_class(same)
+                } else {
+                    metadata.push_class(ClassDefId::new(DefPath::top_level().child("D", i)))
+                }
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(ids[0], same);
+        assert_eq!(
+            ids.iter().collect::<SmallSet<_>>().len(),
+            ids.len(),
+            "ids should be distinct"
+        );
+        for (position, id) in ids.iter().enumerate() {
+            assert_eq!(metadata.class_position(*id), Some(position));
+        }
+        assert_eq!(
+            metadata.class_position(ClassDefId::new(DefPath::top_level().child("E", 0))),
+            None
+        );
     }
 }

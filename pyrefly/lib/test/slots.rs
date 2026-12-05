@@ -575,22 +575,22 @@ class A:
 }
 
 // Regression test: when class A (with __slots__) is imported from another
-// module, and the current module also defines a class B with __slots__, the
-// per-file ClassDefIndex could collide, causing pyrefly to check A's
-// attribute writes against B's slot names instead of A's.
+// module, and the current module also defines a class A with __slots__, the two
+// classes have the same per-file ClassDefId, which could cause pyrefly to check
+// the imported A's attribute writes against the local A's slot names.
 testcase!(
     test_slots_cross_module_no_false_positive,
     env_slots_cross_module(),
     r#"
-from m1 import A
+from m1 import A as M1A
 
-class B:
+class A:
     __slots__ = ('x',)
 
     def __init__(self, x: int) -> None:
         self.x = x
 
-def f(a: A) -> None:
+def f(a: M1A) -> None:
     a.ok = 1   # ok
     a.bad = 2  # E: not declared in `__slots__`
 "#,

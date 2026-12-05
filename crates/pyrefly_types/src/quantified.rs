@@ -24,7 +24,8 @@ use pyrefly_util::visit::Visit;
 use pyrefly_util::visit::VisitMut;
 use ruff_python_ast::name::Name;
 
-use crate::class::ClassDefIndex;
+use crate::class::Class;
+use crate::class::ClassDefId;
 use crate::class::ClassType;
 use crate::dimension::gradual_size;
 use crate::env::TypeEnv;
@@ -33,6 +34,7 @@ use crate::heap::TypeHeap;
 use crate::stdlib::Stdlib;
 use crate::type_alias::TypeAliasIndex;
 use crate::type_ord::TypeOrd;
+use crate::type_ord::TypeOrdCtx;
 use crate::type_var::PreInferenceVariance;
 use crate::type_var::Restriction;
 use crate::types::Type;
@@ -71,17 +73,17 @@ impl QuantifiedOrigin {
     }
 }
 
-/// The definition that a quantified belongs to, named by its index in the module rather than by
-/// a source position, so that an edit that only moves code keeps every identity. Indices follow
-/// source order, so inserting a definition renumbers the definitions of the same kind after it,
-/// which also changes their `Class` or function identity.
+/// The definition that a quantified belongs to, named within its module rather than by a source
+/// position, so that an edit that only moves code keeps every identity. A class is named by its
+/// id (see `DefPath`). A function or a type alias is named by its index among the definitions of
+/// its kind in source order, so inserting one renumbers the ones of the same kind after it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum QuantifiedAnchor {
     /// A quantified that no definition owns: a synthetic binder whose index alone tells it apart
     /// from the others with the same origin, or a legacy type variable that solving promotes in
     /// a closed `Forall`.
     None,
-    Class(ClassDefIndex),
+    Class(ClassDefId),
     Function(FuncDefIndex),
     TypeAlias(TypeAliasIndex),
     /// The parameter of a type-level lambda, by its `LambdaParamId`.
@@ -229,14 +231,36 @@ impl Hash for Quantified {
 
 impl Ord for Quantified {
     fn cmp(&self, other: &Self) -> Ordering {
-        // Identity is fully deterministic, so sort on it directly.
-        // This is used to order types in a union (and deduplication relies on Ord).
+        // Identity is fully deterministic, so sort on it directly. Unions order their members by
+        // `TypeOrd` instead, which compares owners by their definitions rather than their ids.
         self.identity.cmp(&other.identity)
     }
 }
 
-/// A quantified's identity holds no class, so `TypeOrd` is `Ord`.
-impl TypeOrd for Quantified {}
+/// Quantifieds order by module, then by the definitions that own them, then by their indices in
+/// those definitions and their origins. Owners that are classes compare as `TypeOrd` compares
+/// classes.
+impl TypeOrd for Quantified {
+    fn type_cmp(&self, other: &Self, ctx: &TypeOrdCtx) -> Ordering {
+        if self == other {
+            return Ordering::Equal;
+        }
+        let (x, y) = (&self.identity, &other.identity);
+        x.module
+            .cmp(&y.module)
+            .then_with(|| match (x.anchor.anchor, y.anchor.anchor) {
+                // The module is the same, and which known class a class is does not change which
+                // definition it reads.
+                (QuantifiedAnchor::Class(x_class), QuantifiedAnchor::Class(y_class)) => {
+                    Class::new(x.module, x_class, None)
+                        .type_cmp(&Class::new(y.module, y_class, None), ctx)
+                }
+                (x_anchor, y_anchor) => x_anchor.cmp(&y_anchor),
+            })
+            .then_with(|| x.anchor.index.cmp(&y.anchor.index))
+            .then_with(|| x.origin.cmp(&y.origin))
+    }
+}
 
 impl PartialOrd for Quantified {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {

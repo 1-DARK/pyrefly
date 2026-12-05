@@ -27,11 +27,12 @@ macro_rules! known_classes {
             $($variant,)*
         }
 
-        // These tags are meant to stay a small, deliberate set, so growing the table past 256
-        // entries needs a design decision rather than a wider representation.
+        // These tags are meant to stay a small, deliberate set, so growing the table past 255
+        // entries needs a design decision rather than a wider representation. `Class` keeps one
+        // more than the tag in a byte.
         const _: () = assert!(
-            [$(KnownClass::$variant),*].len() <= 256,
-            "`KnownClass` is limited to 256 entries"
+            [$(KnownClass::$variant),*].len() < 256,
+            "`KnownClass` is limited to 255 entries"
         );
 
         impl KnownClass {
@@ -41,6 +42,12 @@ macro_rules! known_classes {
                     $(($module, $name) => Some(Self::$variant),)*
                     _ => None,
                 }
+            }
+
+            /// The known class whose tag (`self as u8`) is `tag`, if any.
+            pub fn from_tag(tag: u8) -> Option<Self> {
+                const ALL: &[KnownClass] = &[$(KnownClass::$variant),*];
+                ALL.get(tag as usize).copied()
             }
 
             /// The name the class is defined with.

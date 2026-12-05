@@ -12,6 +12,7 @@ pub mod bindings;
 pub mod class;
 pub(crate) mod classmethod;
 pub(crate) mod def_paths;
+pub(crate) mod def_rows;
 pub mod django;
 pub mod expr;
 pub mod function;

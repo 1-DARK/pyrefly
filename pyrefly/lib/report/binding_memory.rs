@@ -122,7 +122,8 @@ mod tests {
     use crate::binding::binding::BindingClassMetadata;
     use crate::binding::binding::Key;
     use crate::binding::pydantic::PydanticConfigDict;
-    use crate::types::class::ClassDefIndex;
+    use crate::types::class::ClassDefId;
+    use crate::types::def_path::DefPath;
 
     #[test]
     fn test_binding_memory() {
@@ -143,7 +144,7 @@ mod tests {
         );
 
         let v = BindingClass::FunctionalClassDef(
-            ClassDefIndex(0),
+            ClassDefId::new(DefPath::top_level().child("C", 0)),
             Identifier::new("my_class", TextRange::default()),
         );
         assert_eq!(

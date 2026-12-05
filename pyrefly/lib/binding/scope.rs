@@ -91,7 +91,7 @@ use crate::export::definitions::MutableCaptureKind;
 use crate::export::exports::LookupExport;
 use crate::export::special::SpecialExport;
 use crate::module::module_info::ModuleInfo;
-use crate::types::class::ClassDefIndex;
+use crate::types::class::ClassDefId;
 use crate::types::type_info::JoinStyle;
 
 /// The result of looking up a name in the current scope stack for a read
@@ -1178,7 +1178,7 @@ impl FlowStyle {
 /// indexes, which get stored in various Binding nodes, must be valid.
 #[derive(Debug, Clone)]
 pub struct ClassIndices {
-    pub def_index: ClassDefIndex,
+    pub def_index: ClassDefId,
     pub class_idx: Idx<KeyClass>,
     pub class_object_idx: Idx<Key>,
     pub base_type_idx: Idx<KeyClassBaseType>,
@@ -2204,17 +2204,17 @@ impl Scopes {
         }
     }
 
-    /// The `ClassDefIndex` of the current class body, if the innermost scope is one.
-    pub fn current_class_def_index(&self) -> Option<ClassDefIndex> {
+    /// The `ClassDefId` of the current class body, if the innermost scope is one.
+    pub fn current_class_def_index(&self) -> Option<ClassDefId> {
         match &self.current().kind {
             ScopeKind::Class(c) => Some(c.indices.def_index),
             _ => None,
         }
     }
 
-    /// The `ClassDefIndex` that owns a bare name written in the current class body.
+    /// The `ClassDefId` that owns a bare name written in the current class body.
     /// Global and nonlocal captures belong to another scope, not to this class.
-    pub fn current_class_field_owner(&self, name: &Name) -> Option<ClassDefIndex> {
+    pub fn current_class_field_owner(&self, name: &Name) -> Option<ClassDefId> {
         let class_index = self.current_class_def_index()?;
         (!self.is_mutable_capture(name)).then_some(class_index)
     }

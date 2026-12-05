@@ -27,8 +27,9 @@ use starlark_map::small_map::SmallMap;
 
 use crate::class::Class;
 use crate::class::ClassDef;
-use crate::class::ClassDefIndex;
+use crate::class::ClassDefId;
 use crate::class::ClassType;
+use crate::def_path::DefPath;
 use crate::env::TypeEnv;
 use crate::quantified::AnchorIndex;
 use crate::quantified::Quantified;
@@ -100,7 +101,7 @@ pub struct TestTypeEnv {
     /// `class_tparams` can return borrows that live as long as the env.
     rows: AppendOnlyVec<ClassRow>,
     /// The position of each class's row in `rows`, by the exact module and index of the class.
-    row_indices: RefCell<SmallMap<(ExactModuleKey, ClassDefIndex), usize>>,
+    row_indices: RefCell<SmallMap<(ExactModuleKey, ClassDefId), usize>>,
 }
 
 /// What a `TestTypeEnv` knows about a class it defined: the row that a module's metadata would
@@ -303,7 +304,7 @@ impl TestTypeEnv {
         }
         let mut class_counts = self.class_counts.borrow_mut();
         let count = class_counts.entry(key.module).or_insert(0);
-        let index = ClassDefIndex(*count);
+        let index = ClassDefId::new(DefPath::top_level().child(&key.name.id, *count));
         *count += 1;
         let def = ClassDef::new(
             key.name.clone(),

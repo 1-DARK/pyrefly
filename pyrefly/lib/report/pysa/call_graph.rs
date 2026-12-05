@@ -76,7 +76,6 @@ use crate::report::pysa::ast_visitor::visit_module_ast;
 use crate::report::pysa::captured_variable::CaptureKind;
 use crate::report::pysa::captured_variable::CapturedVariableRef;
 use crate::report::pysa::captured_variable::ModuleCapturedVariables;
-use crate::report::pysa::class::ClassId;
 use crate::report::pysa::class::ClassRef;
 use crate::report::pysa::class::get_super_class_member_defining_class;
 use crate::report::pysa::collect::CollectNoDuplicateKeys;
@@ -1683,7 +1682,7 @@ impl<'a> CallGraphVisitor<'a> {
         exclude_object_methods: bool,
     ) -> Result<FunctionRef, UnresolvedReason> {
         // Check if this is a field on the current class.
-        let class_id = ClassId::from_class(class);
+        let class_id = self.module_context.class_id(class);
         if let Some(function_ref) = self
             .module_context
             .resolver
@@ -1705,7 +1704,7 @@ impl<'a> CallGraphVisitor<'a> {
             if exclude_object_methods && parent_class == *object {
                 return Result::Err(UnresolvedReason::ClassFieldOnlyExistInObject);
             }
-            let parent_class_id = ClassId::from_class(&parent_class);
+            let parent_class_id = self.module_context.class_id(&parent_class);
             if let Some(function_ref) = self
                 .module_context
                 .resolver
@@ -3823,7 +3822,7 @@ impl<'a> CallGraphVisitor<'a> {
                 graphql_decorator,
                 return_inner_class.def(self.module_context.resolver.type_env())
             );
-            let return_class_id = ClassId::from_class(&return_inner_class);
+            let return_class_id = self.module_context.class_id(&return_inner_class);
             let callees: Vec<PysaCallTarget<FunctionRef>> = self
                 .module_context
                 .resolver

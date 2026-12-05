@@ -89,7 +89,7 @@ use crate::table_try_for_each;
 use crate::types::callable::Callable;
 use crate::types::class::Class;
 use crate::types::class::ClassDef;
-use crate::types::class::ClassDefIndex;
+use crate::types::class::ClassDefId;
 use crate::types::class::ClassFields;
 use crate::types::env::TypeEnv;
 use crate::types::equality::TypeEq;
@@ -150,7 +150,7 @@ pub struct IndexedAttributeReference {
 /// stored range can go stale. The range is looked up in the current class metadata instead.
 #[derive(Debug, Clone)]
 pub struct IndexedAttribute {
-    pub cls: ClassDefIndex,
+    pub cls: ClassDefId,
     pub name: Name,
 }
 
@@ -1489,8 +1489,8 @@ pub trait LookupAnswer: Sized {
     /// module. The fields are populated during the binding phase and can be
     /// queried without going through the solve code path.
     ///
-    /// Returns `None` if the `ClassDefIndex` is stale (e.g., the target module
-    /// was rebuilt with fewer classes during incremental recompilation).
+    /// Returns `None` if the `ClassDefId` is stale (e.g., the target module
+    /// was rebuilt without that class during incremental recompilation).
     ///
     /// Implementations must register a class-level dependency so that
     /// incremental rebuilds properly invalidate dependents when class
@@ -1498,7 +1498,7 @@ pub trait LookupAnswer: Sized {
     fn get_class_fields(&self, cls: &Class) -> Option<&ClassFields>;
 
     /// Look up the definition data of a class of another module: its row in the module's
-    /// binding metadata, or the module's placeholder row if the `ClassDefIndex` is stale.
+    /// binding metadata, or the module's placeholder row if the `ClassDefId` is stale.
     ///
     /// Implementations must register a dependency on the class's definition facts
     /// (`ModuleDep::ClassDef`), and must return the same row for a class every time, so that an

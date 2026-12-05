@@ -404,7 +404,7 @@ use crate::tsp::convert_type_in_transaction;
 use crate::tsp::type_facts::TypeFact;
 use crate::tsp::type_facts::TypeFactsQuery;
 use crate::tsp::type_facts::type_fact;
-use crate::types::class::ClassDefIndex;
+use crate::types::class::ClassDefId;
 use crate::types::class::ClassType;
 use crate::types::env::TypeEnv;
 
@@ -1846,7 +1846,7 @@ fn matches_fix_all_kind(kind: &CodeActionKind) -> bool {
 }
 
 struct TypeHierarchyTarget {
-    def_index: ClassDefIndex,
+    def_index: ClassDefId,
     module_name: ModuleName,
     module_path: ModulePath,
     name_range: TextRange,

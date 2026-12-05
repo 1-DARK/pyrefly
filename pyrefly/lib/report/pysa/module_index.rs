@@ -199,7 +199,7 @@ impl PysaModuleIndex {
         > = HashMap::new();
 
         for class in get_all_classes(context) {
-            let class_id = ClassId::from_class(&class);
+            let class_id = context.class_id(&class);
 
             for (name, field) in get_class_fields(&class, context) {
                 let field_ty = field.ty();

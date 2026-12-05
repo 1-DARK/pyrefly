@@ -6,13 +6,22 @@
  */
 
 use std::collections::HashMap;
+use std::fs;
 
 use dupe::Dupe;
 use pretty_assertions::assert_eq;
+use pyrefly_python::module_name::ModuleName;
+use pyrefly_python::module_path::ModulePath;
 use pyrefly_types::class::ClassType;
 use pyrefly_types::function::FuncDefIndex;
 use pyrefly_types::types::Type;
+use pyrefly_util::thread_pool::TEST_THREAD_COUNT;
+use tempfile::TempDir;
 
+use crate::binding::binding::KeyClass;
+use crate::commands::config_finder::default_config_finder;
+use crate::config::config::ConfigFile;
+use crate::lsp::non_wasm::module_helpers::handle_from_module_path;
 use crate::report::pysa::call_graph::Target;
 use crate::report::pysa::class::ClassDefinition;
 use crate::report::pysa::class::ClassId;
@@ -27,6 +36,8 @@ use crate::report::pysa::location::PysaLocation;
 use crate::report::pysa::module::ModuleIds;
 use crate::report::pysa::scope::ScopeParent;
 use crate::report::pysa::types::PysaType;
+use crate::state::require::Require;
+use crate::state::state::State;
 use crate::test::pysa::utils::create_location;
 use crate::test::pysa::utils::create_state;
 use crate::test::pysa::utils::get_class;
@@ -1043,4 +1054,57 @@ class Foo:
     );
     assert_eq!(explicit_annotation("MARKER"), Some("Final".to_owned()));
     assert_eq!(explicit_annotation("FLAG"), Some("ClassVar".to_owned()));
+}
+
+/// A module that the app imports from a Python environment outside any config is checked only in
+/// the app's environment, so the id of one of its classes is read from that copy of the module.
+#[test]
+fn test_class_id_of_a_class_checked_in_the_importer_environment() {
+    let temp_dir = TempDir::new().unwrap();
+    let root = temp_dir.path();
+    fs::create_dir_all(root.join("app")).unwrap();
+    fs::create_dir_all(root.join("env")).unwrap();
+    fs::write(
+        root.join("app").join(ConfigFile::PYREFLY_FILE_NAME),
+        "site-packages-path = ['../env']\nskip-interpreter-query = true\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("env").join("foo.py"),
+        "class A: ...\nclass Foo: ...\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("app").join("main.py"),
+        "import foo\nx = foo.Foo()\n",
+    )
+    .unwrap();
+    let state = State::new(default_config_finder(None), TEST_THREAD_COUNT);
+    let main = handle_from_module_path(
+        &state,
+        ModulePath::filesystem(root.join("app").join("main.py")),
+    );
+    let mut transaction = state.new_transaction(Require::Everything, None);
+    transaction.run(&[main.dupe()], Require::Everything, None);
+    let foo = transaction
+        .import_handle(&main, ModuleName::from_str("foo"), None)
+        .finding()
+        .unwrap();
+    assert!(foo.importer_site_package_path().is_some());
+
+    let handles = [main.dupe(), foo.dupe()];
+    let module_ids = ModuleIds::new(&handles);
+    let resolver = PysaResolver::new_for_test(&transaction, &module_ids, main.dupe(), &handles);
+    let foo_context = ModuleAnswersContext::create(foo.dupe(), &transaction, &module_ids);
+    let answers = transaction.get_answers(&foo).unwrap();
+    let type_env = transaction.type_env(&foo);
+    let class = answers
+        .bindings()
+        .keys::<KeyClass>()
+        .filter_map(|idx| answers.get_idx(idx).unwrap().0)
+        .find(|class| class.name(&type_env).as_str() == "Foo")
+        .unwrap();
+    // `Foo` is the second class of `foo`.
+    assert_eq!(resolver.class_id(&class), ClassId::from_int(1));
+    assert_eq!(foo_context.class_id(&class), ClassId::from_int(1));
 }

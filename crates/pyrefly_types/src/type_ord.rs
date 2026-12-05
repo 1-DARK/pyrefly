@@ -271,9 +271,21 @@ mod tests {
         );
         // The name comes first.
         assert_eq!(foo_zed.type_cmp(&bar_abc, &ctx), Ordering::Greater);
-        // Then `Ord`: the module, then the index. The position is not read.
+        // Then `Ord`: the module, then the id. The position is not read.
         assert_eq!(bar_zed.type_cmp(&foo_zed, &ctx), Ordering::Less);
-        assert_eq!(bar_zed.type_cmp(&bar_zed_again, &ctx), Ordering::Less);
+        assert_eq!(
+            bar_zed.type_cmp(&bar_zed_again, &ctx),
+            bar_zed.cmp(&bar_zed_again)
+        );
+        assert_ne!(
+            bar_zed.type_cmp(&bar_zed_again, &ctx),
+            Ordering::Equal,
+            "two classes with one name and module are still told apart"
+        );
+        assert_eq!(
+            bar_zed_again.type_cmp(&bar_zed, &ctx),
+            bar_zed.type_cmp(&bar_zed_again, &ctx).reverse()
+        );
         assert_eq!(foo_zed.type_cmp(&foo_zed.clone(), &ctx), Ordering::Equal);
         assert_eq!(
             Type::ClassDef(bar_abc).type_cmp(&Type::None, &ctx),
@@ -283,8 +295,8 @@ mod tests {
     }
 
     /// An open buffer and its file on disk are one module to class identity, but are bound
-    /// separately, so they can hold different classes at one index. Each class reads its own row,
-    /// so the order stays total.
+    /// separately, so one class can have a different row in each. The order treats it as one
+    /// class, so it stays total.
     #[test]
     fn test_type_ord_is_total_with_a_buffer_and_its_file_on_disk() {
         let env = TestTypeEnv::new();
@@ -298,7 +310,7 @@ mod tests {
             foo(ModulePath::filesystem(PathBuf::from("foo.py"))),
         );
         let in_memory = env.define_class(
-            identifier("Bar", 0),
+            identifier("Foo", 10),
             NestingContext::toplevel(),
             foo(ModulePath::memory(PathBuf::from("foo.py"))),
         );
@@ -306,8 +318,9 @@ mod tests {
             on_disk, in_memory,
             "class identity treats them as one class"
         );
+        assert_eq!(on_disk.type_cmp(&in_memory, &ctx), Ordering::Equal);
         let between = class(&env, "baz", "Cat", 0);
-        assert_eq!(in_memory.type_cmp(&between, &ctx), Ordering::Less);
+        assert_eq!(between.type_cmp(&in_memory, &ctx), Ordering::Less);
         assert_eq!(between.type_cmp(&on_disk, &ctx), Ordering::Less);
         let classes = [on_disk, in_memory, between];
         for x in &classes {

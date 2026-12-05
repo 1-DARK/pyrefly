@@ -3845,17 +3845,14 @@ reveal_type(bar.C())  # E: revealed type: bar.C
 "#,
 );
 
-// A file open in memory and the same file on disk are separate modules, each loaded and solved
-// from its own contents, but they define the same classes. Here the in-memory `foo` reaches the
-// on-disk `foo` through `bar`: the two `C`s are the same class, and lookups of the on-disk `C`'s
-// data read the on-disk module.
-#[test]
-fn test_same_file_in_memory_and_on_disk() {
+/// The errors of `foo` open in memory with the contents `memory`, while `foo.py` on disk has the
+/// contents `disk_foo` and `bar.py` on disk has the contents `bar`.
+fn errors_of_open_file(disk_foo: &str, bar: &str, memory: &str) -> Vec<String> {
     let temp = tempfile::tempdir().unwrap();
     let foo_py = temp.path().join("foo.py");
     let bar_py = temp.path().join("bar.py");
-    fs_anyhow::write(&foo_py, "class C:\n    x: str = ''\n").unwrap();
-    fs_anyhow::write(&bar_py, "from foo import C\nc = C()\n").unwrap();
+    fs_anyhow::write(&foo_py, disk_foo).unwrap();
+    fs_anyhow::write(&bar_py, bar).unwrap();
     let mut env = TestEnv::new();
     env.add_real_path("foo", foo_py.clone());
     env.add_real_path("bar", bar_py);
@@ -3866,15 +3863,6 @@ fn test_same_file_in_memory_and_on_disk() {
         ModulePath::memory(foo_py.clone()),
         *disk_handle.sys_info(),
     );
-    let memory = r#"
-from typing import assert_type
-import bar
-class C:
-    x: int = 0
-assert_type(bar.c, C)
-assert_type(bar.c.x, str)
-assert_type(C().x, int)
-"#;
     let mut transaction = state.new_committable_transaction(Require::Errors, None);
     transaction.as_mut().set_memory(vec![(
         foo_py,
@@ -3883,13 +3871,74 @@ assert_type(C().x, int)
     transaction
         .as_mut()
         .run(&[memory_handle.dupe()], Require::Errors, None);
-    let errors = transaction
+    transaction
         .as_ref()
         .get_errors([&memory_handle])
         .collect_errors()
         .ordinary
         .iter()
         .map(|e| e.msg())
-        .collect::<Vec<_>>();
+        .collect()
+}
+
+// A file open in memory and the same file on disk are separate modules, each loaded and solved
+// from its own contents, but they define the same classes. Here the in-memory `foo` reaches the
+// on-disk `foo` through `bar`: the two `C`s are the same class, and lookups of the on-disk `C`'s
+// data read the on-disk module.
+#[test]
+fn test_same_file_in_memory_and_on_disk() {
+    let errors = errors_of_open_file(
+        "class C:\n    x: str = ''\n",
+        "from foo import C\nc = C()\n",
+        r#"
+from typing import assert_type
+import bar
+class C:
+    x: int = 0
+assert_type(bar.c, C)
+assert_type(bar.c.x, str)
+assert_type(C().x, int)
+"#,
+    );
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+}
+
+// The in-memory `foo` sees its own `Foo` and, through `bar`, the `Foo` of `foo` on disk, which is
+// the same class at another position. Between the two positions it defines another class `Foo`, in
+// `f`. The two versions of `Foo` have the same id, so they are one member of a union, which shows
+// the position of the version that the union met first, the one on disk.
+#[test]
+fn test_union_of_both_versions_of_a_moved_class() {
+    let errors = errors_of_open_file(
+        "class Foo: ...\n",
+        "from foo import Foo\nx = Foo()\n",
+        r#"
+import bar
+def f():
+    class Foo: ...
+    return Foo()
+class Foo: ...
+z: int = [bar.x, f(), Foo()]
+"#,
+    );
+    assert_eq!(
+        errors,
+        ["`list[foo.Foo@1:7-10 | foo.f.Foo@4:11-14]` is not assignable to `int`"]
+    );
+}
+
+// The in-memory `foo` no longer defines `C`, but reaches the `C` of `foo` on disk through `bar`,
+// whose field must still be read from the version on disk.
+#[test]
+fn test_class_deleted_from_open_file_reached_through_disk() {
+    let errors = errors_of_open_file(
+        "class C:\n    x: str = ''\n",
+        "from foo import C\nc = C()\n",
+        r#"
+from typing import assert_type
+import bar
+assert_type(bar.c.x, str)
+"#,
+    );
     assert!(errors.is_empty(), "unexpected errors: {errors:?}");
 }

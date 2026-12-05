@@ -434,7 +434,7 @@ fn visit_statement<V: AstScopedVisitor>(
                     .dupe()
                     .unwrap();
                 Scope::ExportedClass {
-                    class_id: ClassId::from_class(&class),
+                    class_id: module_context.answers_context.class_id(&class),
                     class_name: class_def.name.id().clone(),
                     location: class_def.identifier().range(),
                     class,
