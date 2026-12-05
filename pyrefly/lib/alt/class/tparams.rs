@@ -36,7 +36,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         scoped_type_params: Option<&TypeParams>,
         errors: &ErrorCollector,
     ) -> TParams {
-        let tparams = self.scoped_type_params(scoped_type_params, errors);
+        let tparams = self.scoped_type_params(scoped_type_params);
         self.finalize_class_tparams(name.range, tparams, errors)
     }
 
@@ -48,7 +48,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         legacy: &[Idx<KeyLegacyTypeParam>],
         errors: &ErrorCollector,
     ) -> TParams {
-        let scoped_tparams = self.scoped_type_params(scoped_type_params, errors);
+        let scoped_tparams = self.scoped_type_params(scoped_type_params);
         let legacy_tparams = legacy
             .iter()
             .filter_map(|key| self.get_idx(*key).parameter().cloned())

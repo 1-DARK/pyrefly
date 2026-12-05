@@ -1767,7 +1767,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let (vs, matched_hint) = if let Some(hint) = hint {
             let vs = self
                 .solver()
-                .freshen_class_targs(cls.targs_mut(), self.uniques);
+                .freshen_class_targs(cls.targs_mut(), self.uniques, self);
 
             // Argument matching, not the hint, solves the enclosing call's type parameters.
             let call_vars = hint
@@ -2139,7 +2139,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let (vs, matched_hint) = if let Some(hint) = hint {
             let vs = self
                 .solver()
-                .freshen_class_targs(typed_dict.targs_mut(), self.uniques);
+                .freshen_class_targs(typed_dict.targs_mut(), self.uniques, self);
             let matched_hint =
                 self.is_subset_eq(&self.heap.mk_class_type(typed_dict.clone()), hint);
             self.solver().generalize_class_targs_for_constructor_hint(

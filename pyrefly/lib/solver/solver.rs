@@ -577,6 +577,24 @@ pub struct SolverConfig {
     pub reveal_type_qualified_names: bool,
 }
 
+/// Solve the restrictions and defaults of `qs` now. Solving one may need this solver's
+/// variables lock, which is not reentrant, so the two functions that create quantified variables
+/// (`fresh_quantified_vars_with` and `freshen_class_targs`) call this before taking the lock, and
+/// code that later reads them while holding it finds cached answers. Variables that ignore their
+/// parameters' defaults never read them, so their defaults are not solved.
+fn force_declarations<'a>(
+    qs: impl IntoIterator<Item = &'a Quantified>,
+    ignore_default: bool,
+    env: &dyn TypeEnv,
+) {
+    for q in qs {
+        q.restriction(env);
+        if !ignore_default {
+            q.default(env);
+        }
+    }
+}
+
 /// The restriction of a quantified variable: its declared one, unless hint decomposition has
 /// replaced it.
 fn effective_restriction<'a>(
@@ -1585,8 +1603,9 @@ impl Solver {
         &self,
         qs: &[&Quantified],
         uniques: &UniqueFactory,
+        env: &dyn TypeEnv,
     ) -> QuantifiedHandle {
-        self.fresh_quantified_vars_with(qs, uniques, false)
+        self.fresh_quantified_vars_with(qs, uniques, false, env)
     }
 
     fn fresh_quantified_vars_with(
@@ -1594,7 +1613,9 @@ impl Solver {
         qs: &[&Quantified],
         uniques: &UniqueFactory,
         ignore_default: bool,
+        env: &dyn TypeEnv,
     ) -> QuantifiedHandle {
+        force_declarations(qs.iter().copied(), ignore_default, env);
         let vs = qs.map(|_| Var::new(uniques));
         let mut lock = self.variables.lock();
         for (v, q) in vs.iter().zip(qs.iter()) {
@@ -1617,13 +1638,13 @@ impl Solver {
         params: &TParams,
         t: Type,
         uniques: &UniqueFactory,
+        env: &dyn TypeEnv,
     ) -> (QuantifiedHandle, Type) {
         if params.is_empty() {
             return (QuantifiedHandle::empty(), t);
         }
-
         let qs = params.iter().collect::<Vec<_>>();
-        let vs = self.fresh_quantified_vars(&qs, uniques);
+        let vs = self.fresh_quantified_vars(&qs, uniques, env);
         let ts = vs.0.map(|v| v.to_type(&self.heap));
         let t = t.subst(&qs.into_iter().zip(&ts).collect());
         (vs, t)
@@ -1636,12 +1657,13 @@ impl Solver {
         params: &TParams,
         t: Type,
         uniques: &UniqueFactory,
+        env: &dyn TypeEnv,
     ) -> (QuantifiedHandle, Type) {
         if params.is_empty() {
             return (QuantifiedHandle::empty(), t);
         }
         let qs = params.iter().collect::<Vec<_>>();
-        let vs = self.fresh_quantified_vars_with(&qs, uniques, true);
+        let vs = self.fresh_quantified_vars_with(&qs, uniques, true, env);
         let ts = vs.0.map(|v| v.to_type(&self.heap));
         let t = t.subst(&qs.into_iter().zip(&ts).collect());
         (vs, t)
@@ -1677,9 +1699,8 @@ impl Solver {
         if qs.is_empty() {
             return callable;
         }
-
         // Substitute fresh vars for the quantifieds in the self param.
-        let vs = self.fresh_quantified_vars(&qs, uniques);
+        let vs = self.fresh_quantified_vars(&qs, uniques, env);
         let ts = vs.0.map(|v| v.to_type(&self.heap));
         let mp = qs.into_iter().zip(&ts).collect();
         let self_param = self_param.clone().subst(&mp);
@@ -2680,7 +2701,17 @@ impl Solver {
         &self,
         targs: &mut TArgs,
         uniques: &UniqueFactory,
+        env: &dyn TypeEnv,
     ) -> QuantifiedHandle {
+        // Only a parameter whose argument is still the parameter itself gets a variable.
+        force_declarations(
+            targs
+                .iter_paired()
+                .filter(|(param, t)| matches!(t, Type::Quantified(q) if **q == **param))
+                .map(|(param, _)| param),
+            false,
+            env,
+        );
         let mut vs = Vec::new();
         let mut lock = self.variables.lock();
         targs.iter_paired_mut().for_each(|(param, t)| {

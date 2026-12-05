@@ -95,6 +95,9 @@ fn namespace_path(name: ModuleName) -> ModulePath {
     ModulePath::namespace(PathBuf::from(name.as_str()))
 }
 
+/// The module that type parameters declared by a `TestTypeEnv` belong to.
+const TYPE_PARAM_MODULE: &str = "__test_type_params__";
+
 /// A `TypeEnv` for unit tests, which defines its own classes.
 ///
 /// Defining a class twice, with the same module, name, range and enclosing scope, returns the same
@@ -128,6 +131,12 @@ pub struct TestTypeEnv {
     /// The position of each function's row in `functions`, by the exact module and id of the
     /// function.
     function_indices: RefCell<SmallMap<(ExactModuleKey, FuncDefIndex), usize>>,
+    /// The bound or constraints and the default of every type parameter declared here. It is
+    /// append-only, so `declared_restriction` and `declared_default` can return borrows that live
+    /// as long as the env.
+    type_params: AppendOnlyVec<(Restriction, Option<Type>)>,
+    /// The position of each declared type parameter in `type_params`, by its declaration.
+    type_param_indices: RefCell<SmallMap<DeclarationId, usize>>,
 }
 
 /// What a `TestTypeEnv` knows about a class it defined: the row that a module's metadata would
@@ -158,6 +167,8 @@ impl TestTypeEnv {
             row_indices: RefCell::new(SmallMap::new()),
             functions: AppendOnlyVec::new(),
             function_indices: RefCell::new(SmallMap::new()),
+            type_params: AppendOnlyVec::new(),
+            type_param_indices: RefCell::new(SmallMap::new()),
         };
         let stdlib = Stdlib::new(
             PythonVersion::default(),
@@ -290,6 +301,55 @@ impl TestTypeEnv {
         TParams::new(tparams)
     }
 
+    /// Declare a type parameter with `restriction` and `default`.
+    pub fn declare(&self, restriction: Restriction, default: Option<Type>) -> TParamDecl {
+        let has_restriction = restriction.is_restricted();
+        let has_default = default.is_some();
+        let index = self.type_params.push((restriction, default));
+        let decl = TParamDecl {
+            module: test_module_key(TYPE_PARAM_MODULE),
+            id: DeclarationId::new(DefPath::top_level().child(TYPE_PARAM_MODULE, index as u32)),
+            has_restriction,
+            has_default,
+        };
+        self.type_param_indices.borrow_mut().insert(decl.id, index);
+        decl
+    }
+
+    /// The bound or constraints and the default of the type parameter that `decl` declares here.
+    fn declared(&self, decl: &TParamDecl) -> &(Restriction, Option<Type>) {
+        let index = *self
+            .type_param_indices
+            .borrow()
+            .get(&decl.id)
+            .unwrap_or_else(|| panic!("`{decl:?}` is not declared in this `TestTypeEnv`"));
+        &self.type_params[index]
+    }
+
+    /// Declare a PEP 695 type parameter `name` of kind `kind`, with `restriction` and `default`.
+    pub fn type_param(
+        &self,
+        name: &str,
+        kind: QuantifiedKind,
+        restriction: Restriction,
+        default: Option<Type>,
+    ) -> Quantified {
+        let index = self.type_params.len() as u32;
+        let decl = self.declare(restriction, default);
+        Quantified::new(
+            QuantifiedIdentity::new(
+                decl.module,
+                AnchorIndex::new(QuantifiedAnchor::None, index),
+                QuantifiedOrigin::Pep695(decl),
+            ),
+            Name::new(name),
+            kind,
+            None,
+            Restriction::Unrestricted,
+            PreInferenceVariance::Invariant,
+        )
+    }
+
     /// Define a non-generic class `name` at the top level of `module`.
     pub fn class(&self, module: &str, name: &str) -> Class {
         self.generic_class(module, name, TParams::empty())
@@ -420,6 +480,14 @@ impl TypeEnv for TestTypeEnv {
         _: DeclarationId,
     ) -> Option<DeclarationPosition<'_>> {
         None
+    }
+
+    fn declared_restriction<'a>(&'a self, decl: &'a TParamDecl) -> &'a Restriction {
+        &self.declared(decl).0
+    }
+
+    fn declared_default<'a>(&'a self, decl: &'a TParamDecl) -> Option<&'a Type> {
+        self.declared(decl).1.as_ref()
     }
 }
 

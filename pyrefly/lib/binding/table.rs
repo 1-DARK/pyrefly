@@ -27,6 +27,8 @@ macro_rules! table {
             $($vis)* types: $t<$crate::binding::binding::Key>,
             $($vis)* expectations: $t<$crate::binding::binding::KeyExpect>,
             $($vis)* type_aliases: $t<$crate::binding::binding::KeyTypeAlias>,
+            $($vis)* tparam_restrictions: $t<$crate::binding::binding::KeyTParamRestriction>,
+            $($vis)* tparam_defaults: $t<$crate::binding::binding::KeyTParamDefault>,
             $($vis)* exports: $t<$crate::binding::binding::KeyExport>,
             $($vis)* decorators: $t<$crate::binding::binding::KeyDecorator>,
             $($vis)* decorated_functions: $t<$crate::binding::binding::KeyDecoratedFunction>,
@@ -67,6 +69,18 @@ macro_rules! table {
             type Value = $t<$crate::binding::binding::KeyTypeAlias>;
             fn get(&self) -> &Self::Value { &self.type_aliases }
             fn get_mut(&mut self) -> &mut Self::Value { &mut self.type_aliases }
+        }
+
+        impl $crate::binding::table::TableKeyed<$crate::binding::binding::KeyTParamRestriction> for $name {
+            type Value = $t<$crate::binding::binding::KeyTParamRestriction>;
+            fn get(&self) -> &Self::Value { &self.tparam_restrictions }
+            fn get_mut(&mut self) -> &mut Self::Value { &mut self.tparam_restrictions }
+        }
+
+        impl $crate::binding::table::TableKeyed<$crate::binding::binding::KeyTParamDefault> for $name {
+            type Value = $t<$crate::binding::binding::KeyTParamDefault>;
+            fn get(&self) -> &Self::Value { &self.tparam_defaults }
+            fn get_mut(&mut self) -> &mut Self::Value { &mut self.tparam_defaults }
         }
 
         impl $crate::binding::table::TableKeyed<$crate::binding::binding::KeyClassChecks> for $name {
@@ -227,6 +241,8 @@ macro_rules! table_for_each(
         $f(&($e).types);
         $f(&($e).expectations);
         $f(&($e).type_aliases);
+        $f(&($e).tparam_restrictions);
+        $f(&($e).tparam_defaults);
         $f(&($e).exports);
         $f(&($e).decorators);
         $f(&($e).decorated_functions);
@@ -258,6 +274,8 @@ macro_rules! table_mut_for_each(
         $f(&mut ($e).types);
         $f(&mut ($e).expectations);
         $f(&mut ($e).type_aliases);
+        $f(&mut ($e).tparam_restrictions);
+        $f(&mut ($e).tparam_defaults);
         $f(&mut ($e).exports);
         $f(&mut ($e).decorators);
         $f(&mut ($e).decorated_functions);
@@ -289,6 +307,8 @@ macro_rules! table_try_for_each(
         $f(&($e).types)?;
         $f(&($e).expectations)?;
         $f(&($e).type_aliases)?;
+        $f(&($e).tparam_restrictions)?;
+        $f(&($e).tparam_defaults)?;
         $f(&($e).exports)?;
         $f(&($e).decorators)?;
         $f(&($e).decorated_functions)?;

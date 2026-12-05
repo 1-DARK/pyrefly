@@ -115,6 +115,13 @@ static GRADUAL_SHAPE: LazyLock<Type> =
     LazyLock::new(|| Type::IntTuple(Box::new(IntTuple::shapeless())));
 static GRADUAL_SIZE: LazyLock<Type> = LazyLock::new(gradual_size);
 
+impl Restriction {
+    /// The restriction of a type parameter that declares none.
+    pub fn unrestricted_ref() -> &'static Restriction {
+        &UNRESTRICTED
+    }
+}
+
 /// The definition that a quantified belongs to, named within its module rather than by a source
 /// position, so that an edit that only moves code keeps every identity: by the id of the class,
 /// function or type alias (see `DefPath`).
@@ -521,13 +528,19 @@ impl Quantified {
     /// The bound or constraints of this type parameter.
     pub fn restriction<'a, E: TypeEnv + ?Sized>(&'a self, env: &'a E) -> &'a Restriction {
         match &self.identity.origin {
+            QuantifiedOrigin::Pep695(decl) => {
+                if decl.has_restriction {
+                    env.declared_restriction(decl)
+                } else {
+                    &UNRESTRICTED
+                }
+            }
             QuantifiedOrigin::ShapeDeclaration { .. } if self.kind == QuantifiedKind::TypeVar => {
                 &SHAPE_BOUND
             }
             QuantifiedOrigin::MapIntTuplesParameter => &MAPPER_BOUND,
             QuantifiedOrigin::ShapeDeclaration { .. } => &UNRESTRICTED,
-            QuantifiedOrigin::Pep695(_)
-            | QuantifiedOrigin::ScopedLegacy(_)
+            QuantifiedOrigin::ScopedLegacy(_)
             | QuantifiedOrigin::InferredLegacy(_)
             | QuantifiedOrigin::Synthetic
             | QuantifiedOrigin::SelfOf
@@ -556,6 +569,10 @@ impl Quantified {
     /// The default of this type parameter, if it declares one.
     pub fn default<'a, E: TypeEnv + ?Sized>(&'a self, env: &'a E) -> Option<&'a Type> {
         match &self.identity.origin {
+            QuantifiedOrigin::Pep695(decl) => decl
+                .has_default
+                .then(|| env.declared_default(decl))
+                .flatten(),
             QuantifiedOrigin::ShapeDeclaration { required: false } => match self.kind {
                 QuantifiedKind::TypeVar => Some(&GRADUAL_SHAPE),
                 _ => Some(&GRADUAL_SIZE),
@@ -565,8 +582,7 @@ impl Quantified {
             | QuantifiedOrigin::UnboundMethodSelf
             | QuantifiedOrigin::MethodReceiver
             | QuantifiedOrigin::MapIntTuplesParameter => None,
-            QuantifiedOrigin::Pep695(_)
-            | QuantifiedOrigin::ScopedLegacy(_)
+            QuantifiedOrigin::ScopedLegacy(_)
             | QuantifiedOrigin::InferredLegacy(_)
             | QuantifiedOrigin::Synthetic
             | QuantifiedOrigin::NormalizedMapIntTuplesParameter => env.type_var_default(self),

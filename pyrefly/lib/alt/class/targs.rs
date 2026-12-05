@@ -375,14 +375,16 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     pub fn instantiate_fresh_class(&self, cls: &Class) -> (QuantifiedHandle, Type) {
         let ty = self.instantiate(cls);
         match self.get_class_tparams(cls) {
-            Some(tparams) => self.solver().fresh_quantified(tparams, ty, self.uniques),
+            Some(tparams) => self
+                .solver()
+                .fresh_quantified(tparams, ty, self.uniques, self),
             None => (QuantifiedHandle::empty(), ty),
         }
     }
 
     pub fn instantiate_fresh_forall(&self, forall: Forall<Forallable>) -> (QuantifiedHandle, Type) {
         self.solver()
-            .fresh_quantified(&forall.tparams, forall.body.as_type(), self.uniques)
+            .fresh_quantified(&forall.tparams, forall.body.as_type(), self.uniques, self)
     }
 
     pub fn instantiate_fresh_function(
@@ -390,9 +392,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         tparams: &TParams,
         func: Function,
     ) -> (QuantifiedHandle, Function) {
-        let (qs, t) =
-            self.solver()
-                .fresh_quantified(tparams, self.heap.mk_function(func), self.uniques);
+        let (qs, t) = self.solver().fresh_quantified(
+            tparams,
+            self.heap.mk_function(func),
+            self.uniques,
+            self,
+        );
         match t {
             Type::Function(func) => (qs, *func),
             // We passed a Function to fresh_quantified(), so we know we get a Function back out.
@@ -405,9 +410,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         tparams: &TParams,
         c: Callable,
     ) -> (QuantifiedHandle, Callable) {
-        let (qs, t) =
-            self.solver()
-                .fresh_quantified(tparams, self.heap.mk_callable_from(c), self.uniques);
+        let (qs, t) = self.solver().fresh_quantified(
+            tparams,
+            self.heap.mk_callable_from(c),
+            self.uniques,
+            self,
+        );
         match t {
             Type::Callable(c) => (qs, *c),
             // We passed a Function to fresh_quantified(), so we know we get a Function back out.
@@ -807,10 +815,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         range: TextRange,
         errors: &ErrorCollector,
     ) {
+        // Whether a parameter declares a default decides the arity, without computing the default,
+        // which can be in progress when a default names its own class.
         let all_remaining_params_can_be_empty = tparams
             .iter()
             .skip(param_idx)
-            .all(|x| x.is_type_var_tuple() || x.default(self).is_some());
+            .all(|x| x.is_type_var_tuple() || x.has_default());
         if !all_remaining_params_can_be_empty {
             self.error(
                 errors,

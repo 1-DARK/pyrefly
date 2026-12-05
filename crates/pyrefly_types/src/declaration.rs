@@ -6,6 +6,7 @@
  */
 
 use dupe::Dupe;
+use parse_display::Display;
 use pyrefly_python::module::Module;
 use ruff_text_size::TextRange;
 
@@ -24,6 +25,7 @@ use crate::type_ord::TypeOrd;
 /// declarations: their qualified names, which compare first, order them by name and then by
 /// location.
 #[derive(Debug, Clone, Copy, Dupe, Eq, PartialEq, Hash, PartialOrd, Ord)]
+#[derive(Display)]
 pub struct DeclarationId(DefId);
 
 impl DeclarationId {

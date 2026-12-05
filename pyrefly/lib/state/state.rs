@@ -112,6 +112,8 @@ use crate::binding::binding::KeyClassMetadata;
 use crate::binding::binding::KeyClassMro;
 use crate::binding::binding::KeyClassSynthesizedFields;
 use crate::binding::binding::KeyExport;
+use crate::binding::binding::KeyTParamDefault;
+use crate::binding::binding::KeyTParamRestriction;
 use crate::binding::binding::KeyTParams;
 use crate::binding::binding::KeyVariance;
 use crate::binding::binding::Keyed;
@@ -171,7 +173,9 @@ use crate::types::env::TypeEnv;
 use crate::types::function::Deprecation;
 use crate::types::function::FuncDef;
 use crate::types::function::FuncDefId;
+use crate::types::quantified::TParamDecl;
 use crate::types::stdlib::Stdlib;
+use crate::types::type_var::Restriction;
 use crate::types::types::TParams;
 use crate::types::types::Type;
 
@@ -205,6 +209,8 @@ pub struct ModuleDeps {
     pub classes: ClassReads,
     /// Which type aliases do we depend on?
     pub type_aliases: SmallSet<TypeAliasIndex>,
+    /// Which type parameter declarations' bounds or defaults do we depend on?
+    pub tparams: SmallSet<DeclarationId>,
     /// Do we depend on module-level Django reverse relation metadata?
     pub django_relations: bool,
 }
@@ -540,10 +546,15 @@ impl ModuleChanges {
         if self.0.classes.intersects(&other.0.classes) {
             return true;
         }
-        self.0
+        if self
+            .0
             .type_aliases
             .iter()
             .any(|t| other.0.type_aliases.contains(t))
+        {
+            return true;
+        }
+        self.0.tparams.iter().any(|t| other.0.tparams.contains(t))
     }
 }
 
@@ -557,6 +568,12 @@ impl ModuleDeps {
             }
             AnyExportedKey::KeyTypeAlias(k) => {
                 self.type_aliases.insert(k.0);
+            }
+            AnyExportedKey::KeyTParamRestriction(k) => {
+                self.tparams.insert(k.0);
+            }
+            AnyExportedKey::KeyTParamDefault(k) => {
+                self.tparams.insert(k.0);
             }
             AnyExportedKey::KeyDjangoRelations(_) => {
                 self.django_relations = true;
@@ -648,6 +665,7 @@ impl ModuleDeps {
         }
         self.classes.merge(&other.classes);
         self.type_aliases.extend(other.type_aliases);
+        self.tparams.extend(other.tparams);
         self.wildcard |= other.wildcard;
         self.django_relations |= other.django_relations;
     }
@@ -657,6 +675,7 @@ impl ModuleDeps {
             && !self.wildcard
             && self.classes.is_empty()
             && self.type_aliases.is_empty()
+            && self.tparams.is_empty()
             && !self.django_relations
     }
 
@@ -695,9 +714,14 @@ impl ModuleDeps {
         if self.classes.intersects(&changed.0.classes) {
             return true;
         }
-        self.type_aliases
+        if self
+            .type_aliases
             .iter()
             .any(|t| changed.0.type_aliases.contains(t))
+        {
+            return true;
+        }
+        self.tparams.iter().any(|t| changed.0.tparams.contains(t))
     }
 }
 
@@ -3345,6 +3369,27 @@ pub struct TransactionTypeEnv<'a> {
     answer_scope: Box<AnswerScope>,
 }
 
+impl<'a> TransactionTypeEnv<'a> {
+    /// An answer of `module`, which declares a type parameter that a type refers to.
+    fn lookup_in_declaring_module<K: Solve<TransactionHandle<'a>> + Exported>(
+        &self,
+        module: ModuleKey,
+        key: &K,
+    ) -> Option<&K::Answer>
+    where
+        AnswerTable: TableKeyed<K, Value = AnswerEntry<K>>,
+        BindingTable: TableKeyed<K, Value = BindingEntry<K>>,
+        SolutionsTable: TableKeyed<K, Value = SolutionsEntry<K>>,
+    {
+        self.transaction.lookup_answer(
+            self.transaction.get_module(&self.module_handle(module)),
+            key,
+            &self.thread_state,
+            &self.answer_scope,
+        )
+    }
+}
+
 impl TypeEnv for TransactionTypeEnv<'_> {
     fn stdlib(&self) -> &Stdlib {
         &self.stdlib
@@ -3393,6 +3438,15 @@ impl TypeEnv for TransactionTypeEnv<'_> {
                 &self.answer_scope,
             )
             .map_or(TParams::empty_ref(), |tparams| &**tparams)
+    }
+
+    fn declared_restriction<'b>(&'b self, decl: &'b TParamDecl) -> &'b Restriction {
+        self.lookup_in_declaring_module(decl.module, &KeyTParamRestriction(decl.id))
+            .unwrap_or(Restriction::unrestricted_ref())
+    }
+
+    fn declared_default<'b>(&'b self, decl: &'b TParamDecl) -> Option<&'b Type> {
+        self.lookup_in_declaring_module(decl.module, &KeyTParamDefault(decl.id))
     }
 }
 
@@ -4203,6 +4257,21 @@ impl<'a> LookupAnswer for TransactionHandle<'a> {
             TargetAnswers::Available { answers, .. } => Some(answers),
             TargetAnswers::ModuleNotFound | TargetAnswers::Evicted => None,
         }
+    }
+
+    fn calc_id<K: Keyed + Exported>(&self, module: LookupModule, k: &K) -> Option<CalcId>
+    where
+        BindingTable: TableKeyed<K, Value = BindingEntry<K>>,
+    {
+        let module_data = self
+            .get_module(module, ModuleDep::Key(k.to_anykey()))
+            .finding()?;
+        let idx = module_data
+            .state
+            .get_answers()?
+            .bindings()
+            .key_to_idx_hashed_opt(Hashed::new(k))?;
+        Some(CalcId(module_data.handle.dupe(), K::to_anyidx(idx)))
     }
 
     fn get_class_fields(&self, cls: &Class) -> Option<&ClassFields> {

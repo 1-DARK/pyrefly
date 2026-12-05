@@ -18,6 +18,9 @@ use pyrefly_python::module::Module;
 use pyrefly_python::nesting_context::NestingContext;
 use pyrefly_python::qname::QName;
 use pyrefly_util::arc_id::ArcId;
+use pyrefly_util::display::DisplayWith;
+use pyrefly_util::display::DisplayWithCtx;
+use pyrefly_util::display::commas_iter;
 use pyrefly_util::visit::Visit;
 use pyrefly_util::visit::VisitMut;
 use ruff_python_ast::Identifier;
@@ -70,6 +73,21 @@ pub enum Restriction {
     /// An upper bound whose inference policy is defined by the experimental shape extensions.
     ShapeExtension(ShapeExtensionRestriction),
     Unrestricted,
+}
+
+impl<'e> DisplayWith<dyn TypeEnv + 'e> for Restriction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, env: &(dyn TypeEnv + 'e)) -> fmt::Result {
+        match self {
+            Self::Bound(t) => write!(f, "Bound({})", t.display_with(env)),
+            Self::Constraints(ts) => write!(
+                f,
+                "Constraints({})",
+                commas_iter(|| ts.iter().map(|t| t.display_with(env)))
+            ),
+            Self::ShapeExtension(extension) => write!(f, "ShapeExtension({extension})"),
+            Self::Unrestricted => write!(f, "Unrestricted"),
+        }
+    }
 }
 
 impl Restriction {

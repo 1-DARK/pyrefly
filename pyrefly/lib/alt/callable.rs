@@ -2679,7 +2679,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // already in args into self_obj without changing the source argument list.
         let implicit_receiver_count = usize::from(self_obj.is_some());
         if let Some(targs) = ctor_targs.as_mut() {
-            let qs = self.solver().freshen_class_targs(targs, self.uniques);
+            let qs = self.solver().freshen_class_targs(targs, self.uniques, self);
             extend_shape_extension_vars_from_targs(&mut shape_extension_vars, targs, self);
             let mp = targs.substitution_map();
             callable.params.visit_mut(&mut |t| t.subst_mut(&mp));

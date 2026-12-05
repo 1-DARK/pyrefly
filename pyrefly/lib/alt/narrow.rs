@@ -870,7 +870,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let (tparams, right) = self.unwrap_class_info_target(left, right)?;
         let (vs, right) =
             self.solver()
-                .fresh_quantified_ignoring_defaults(&tparams, right, self.uniques);
+                .fresh_quantified_ignoring_defaults(&tparams, right, self.uniques, self);
         let result = f(right);
         // These are safe to ignore, as the only possible specialization errors are handled elsewhere:
         // * If `left` is an invalid specialization, the error has already been reported at its definition site.
@@ -1085,6 +1085,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         &tparams,
                         right,
                         self.uniques,
+                        self,
                     );
                     result = self.subtract(&result, &right);
                     // These are safe to ignore, as the only possible specialization errors are handled elsewhere:
@@ -1148,6 +1149,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         &tparams,
                         unwrapped,
                         self.uniques,
+                        self,
                     );
                     let result = self.subtract(l, &unwrapped);
                     let _specialization_errors = self.finish_quantified(vs, false);
@@ -1303,9 +1305,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 if *allows_negative_narrow
                     && let Some((tparams, right)) = self.unwrap_class_object_silently(right)
                 {
-                    let (vs, right) = self
-                        .solver()
-                        .fresh_quantified(&tparams, right, self.uniques);
+                    let (vs, right) =
+                        self.solver()
+                            .fresh_quantified(&tparams, right, self.uniques, self);
                     result = self.subtract(&result, &right);
                     // These are safe to ignore, as the only possible specialization errors are handled elsewhere:
                     // * If `left` is an invalid specialization, the error has already been reported at its definition site.

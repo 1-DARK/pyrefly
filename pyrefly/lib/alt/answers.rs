@@ -1490,6 +1490,12 @@ pub trait LookupAnswer: Sized {
         None
     }
 
+    /// The calculation of `k` in `module`: the module's handle and the index of `k`'s binding
+    /// there. `None` if the module's bindings are unavailable or have no binding for `k`.
+    fn calc_id<K: Keyed + Exported>(&self, module: LookupModule, k: &K) -> Option<CalcId>
+    where
+        BindingTable: TableKeyed<K, Value = BindingEntry<K>>;
+
     /// Look up the class fields for a class, which may be defined in another
     /// module. The fields are populated during the binding phase and can be
     /// queried without going through the solve code path.

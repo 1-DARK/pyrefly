@@ -88,6 +88,8 @@ use crate::binding::binding::Key;
 use crate::binding::binding::KeyClassSynthesizedFields;
 use crate::binding::binding::KeyDjangoRelations;
 use crate::binding::binding::KeyExport;
+use crate::binding::binding::KeyTParamDefault;
+use crate::binding::binding::KeyTParamRestriction;
 use crate::binding::binding::KeyTypeAlias;
 use crate::binding::binding::Keyed;
 use crate::binding::binding::LambdaParamId;
@@ -120,8 +122,10 @@ use crate::types::equality::TypeEq;
 use crate::types::equality::TypeEqCtx;
 use crate::types::function::FuncDef;
 use crate::types::function::FuncDefId;
+use crate::types::quantified::TParamDecl;
 use crate::types::stdlib::Stdlib;
 use crate::types::type_info::TypeInfo;
+use crate::types::type_var::Restriction;
 use crate::types::types::TParams;
 use crate::types::types::Type;
 use crate::types::types::Var;
@@ -733,6 +737,16 @@ impl CalcStack {
 
     pub fn peek(&self) -> Option<CalcId> {
         self.stack.borrow().last().cloned()
+    }
+
+    /// Whether `calc` is on the stack or a member of an SCC being solved.
+    pub fn is_active(&self, calc: &CalcId) -> bool {
+        self.position_of.borrow().contains_key(calc)
+            || self
+                .scc_stack
+                .borrow()
+                .iter()
+                .any(|scc| scc.node_state.contains_key(calc))
     }
 
     pub fn into_vec(&self) -> Vec<CalcId> {
@@ -2186,6 +2200,37 @@ impl<Ans: LookupAnswer> TypeEnv for AnswersSolver<'_, '_, Ans> {
     fn class_tparams<'a>(&'a self, cls: &'a Class) -> &'a TParams {
         self.get_class_tparams(cls)
             .map_or(TParams::empty_ref(), |tparams| &**tparams)
+    }
+
+    /// May solve the declaration's restriction on demand.
+    fn declared_restriction<'a>(&'a self, decl: &'a TParamDecl) -> &'a Restriction {
+        // There is no answer only if the declaring module was rebuilt without the declaration.
+        self.get_from_module(
+            LookupModule::Exact(decl.module),
+            &KeyTParamRestriction(decl.id),
+        )
+        .unwrap_or(Restriction::unrestricted_ref())
+    }
+
+    /// May solve the declaration's default on demand. A default read while it is being computed
+    /// is treated as absent.
+    fn declared_default<'a>(&'a self, decl: &'a TParamDecl) -> Option<&'a Type> {
+        let module = LookupModule::Exact(decl.module);
+        let key = KeyTParamDefault(decl.id);
+        let default = self.get_from_module(module, &key);
+        // A default that is being computed, because it is on the stack or a member of an SCC
+        // being solved, refers back to itself, directly (`class Foo[T = "Foo"]`) or through other
+        // defaults. Using its placeholder or its previous answer would nest it one level deeper
+        // on every fixpoint iteration, so the reference uses the gradual form of the parameter
+        // instead. The default is read first, so that the cycle is recorded and every member of
+        // it makes the same choice regardless of solve order.
+        if self
+            .calc_id(module, &key)
+            .is_some_and(|calc| self.stack().is_active(&calc))
+        {
+            return None;
+        }
+        default
     }
 }
 
@@ -3743,6 +3788,21 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         } else {
             self.answers
                 .get(module, k, self.thread_state, self.answer_scope)
+        }
+    }
+
+    /// The calculation of `k` in `module` (see `LookupAnswer::calc_id`).
+    fn calc_id<K: Keyed + Exported>(&self, module: LookupModule, k: &K) -> Option<CalcId>
+    where
+        BindingTable: TableKeyed<K, Value = BindingEntry<K>>,
+    {
+        if let LookupModule::Exact(key) = module
+            && key.exact() == self.module().key().exact()
+        {
+            let idx = self.bindings().key_to_idx_hashed_opt(Hashed::new(k))?;
+            Some(CalcId(self.answers.handle().dupe(), K::to_anyidx(idx)))
+        } else {
+            self.answers.calc_id(module, k)
         }
     }
 

@@ -394,7 +394,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let tparams = TParams::new(vec![mapper.parameter().clone()]);
         let (handle, target) =
             self.solver()
-                .fresh_quantified(&tparams, mapper.body().clone(), self.uniques);
+                .fresh_quantified(&tparams, mapper.body().clone(), self.uniques, self);
         let Some(&var) = handle.vars().first() else {
             unreachable!("a MapIntTuples mapper always contributes one fresh parameter");
         };

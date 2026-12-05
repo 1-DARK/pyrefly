@@ -110,6 +110,7 @@ use crate::types::quantified::TParamDecl;
 use crate::types::stdlib::Stdlib;
 use crate::types::type_info::JoinStyle;
 use crate::types::type_info::TypeInfo;
+use crate::types::type_var::Restriction;
 use crate::types::types::AnyStyle;
 use crate::types::types::TParams;
 use crate::types::types::Type;
@@ -117,6 +118,8 @@ use crate::types::types::Type;
 assert_words!(Key, 2);
 assert_bytes!(KeyExpect, 12);
 assert_bytes!(KeyTypeAlias, 8);
+assert_bytes!(KeyTParamRestriction, 8);
+assert_bytes!(KeyTParamDefault, 8);
 assert_words!(KeyExport, 2);
 assert_words!(KeyClass, 1);
 assert_bytes!(KeyTParams, 8);
@@ -166,6 +169,8 @@ pub enum AnyIdx {
     Key(Idx<Key>),
     KeyExpect(Idx<KeyExpect>),
     KeyTypeAlias(Idx<KeyTypeAlias>),
+    KeyTParamRestriction(Idx<KeyTParamRestriction>),
+    KeyTParamDefault(Idx<KeyTParamDefault>),
     KeyClass(Idx<KeyClass>),
     KeyTParams(Idx<KeyTParams>),
     KeyClassBaseType(Idx<KeyClassBaseType>),
@@ -269,6 +274,12 @@ macro_rules! dispatch_anyidx {
             AnyIdx::KeyLegacyTypeParam(idx) => {
                 $self.$method::<$crate::binding::binding::KeyLegacyTypeParam>(*idx)
             }
+            AnyIdx::KeyTParamRestriction(idx) => {
+                $self.$method::<$crate::binding::binding::KeyTParamRestriction>(*idx)
+            }
+            AnyIdx::KeyTParamDefault(idx) => {
+                $self.$method::<$crate::binding::binding::KeyTParamDefault>(*idx)
+            }
             AnyIdx::KeyYield(idx) => $self.$method::<$crate::binding::binding::KeyYield>(*idx),
             AnyIdx::KeyYieldFrom(idx) => {
                 $self.$method::<$crate::binding::binding::KeyYieldFrom>(*idx)
@@ -345,6 +356,12 @@ macro_rules! dispatch_anyidx {
             AnyIdx::KeyLegacyTypeParam(idx) => {
                 $self.$method::<$crate::binding::binding::KeyLegacyTypeParam>(*idx, $($args),+)
             }
+            AnyIdx::KeyTParamRestriction(idx) => {
+                $self.$method::<$crate::binding::binding::KeyTParamRestriction>(*idx, $($args),+)
+            }
+            AnyIdx::KeyTParamDefault(idx) => {
+                $self.$method::<$crate::binding::binding::KeyTParamDefault>(*idx, $($args),+)
+            }
             AnyIdx::KeyYield(idx) => {
                 $self.$method::<$crate::binding::binding::KeyYield>(*idx, $($args),+)
             }
@@ -364,6 +381,8 @@ impl DisplayWith<Bindings> for AnyIdx {
             Self::Key(idx) => write!(f, "{}", ctx.display(*idx)),
             Self::KeyExpect(idx) => write!(f, "{}", ctx.display(*idx)),
             Self::KeyTypeAlias(idx) => write!(f, "{}", ctx.display(*idx)),
+            Self::KeyTParamRestriction(idx) => write!(f, "{}", ctx.display(*idx)),
+            Self::KeyTParamDefault(idx) => write!(f, "{}", ctx.display(*idx)),
             Self::KeyClass(idx) => write!(f, "{}", ctx.display(*idx)),
             Self::KeyTParams(idx) => write!(f, "{}", ctx.display(*idx)),
             Self::KeyClassBaseType(idx) => write!(f, "{}", ctx.display(*idx)),
@@ -407,6 +426,8 @@ pub enum AnyExportedKey {
     KeyClassDisjointBase(KeyClassDisjointBase),
     KeyAbstractClassCheck(KeyAbstractClassCheck),
     KeyTypeAlias(KeyTypeAlias),
+    KeyTParamRestriction(KeyTParamRestriction),
+    KeyTParamDefault(KeyTParamDefault),
 }
 
 /// Any key that sets `EXPORTED` to `true` should not include positions
@@ -896,6 +917,50 @@ impl Exported for KeyAbstractClassCheck {
         AnyExportedKey::KeyAbstractClassCheck(self.clone())
     }
 }
+impl Keyed for KeyTParamRestriction {
+    const EXPORTED: bool = true;
+    type Value = BindingTParamRestriction;
+    type Answer = Restriction;
+    fn to_anyidx(idx: Idx<Self>) -> AnyIdx {
+        AnyIdx::KeyTParamRestriction(idx)
+    }
+    fn range_with(idx: Idx<Self>, bindings: &Bindings) -> TextRange
+    where
+        BindingTable: TableKeyed<Self, Value = BindingEntry<Self>>,
+    {
+        bindings.get(idx).range
+    }
+    fn try_to_anykey(&self) -> Option<AnyExportedKey> {
+        Some(AnyExportedKey::KeyTParamRestriction(self.clone()))
+    }
+}
+impl Exported for KeyTParamRestriction {
+    fn to_anykey(&self) -> AnyExportedKey {
+        AnyExportedKey::KeyTParamRestriction(self.clone())
+    }
+}
+impl Keyed for KeyTParamDefault {
+    const EXPORTED: bool = true;
+    type Value = BindingTParamDefault;
+    type Answer = Type;
+    fn to_anyidx(idx: Idx<Self>) -> AnyIdx {
+        AnyIdx::KeyTParamDefault(idx)
+    }
+    fn range_with(idx: Idx<Self>, bindings: &Bindings) -> TextRange
+    where
+        BindingTable: TableKeyed<Self, Value = BindingEntry<Self>>,
+    {
+        bindings.get(idx).range
+    }
+    fn try_to_anykey(&self) -> Option<AnyExportedKey> {
+        Some(AnyExportedKey::KeyTParamDefault(self.clone()))
+    }
+}
+impl Exported for KeyTParamDefault {
+    fn to_anykey(&self) -> AnyExportedKey {
+        AnyExportedKey::KeyTParamDefault(self.clone())
+    }
+}
 impl Keyed for KeyLegacyTypeParam {
     type Value = BindingLegacyTypeParam;
     type Answer = LegacyTypeParameterLookup;
@@ -1291,6 +1356,76 @@ pub struct KeyTypeAlias(pub TypeAliasIndex);
 impl DisplayWith<ModuleInfo> for KeyTypeAlias {
     fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &ModuleInfo) -> fmt::Result {
         write!(f, "KeyTypeAlias({})", self.0)
+    }
+}
+
+/// The bound or constraints of a declared type parameter.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct KeyTParamRestriction(pub DeclarationId);
+
+impl DisplayWith<ModuleInfo> for KeyTParamRestriction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &ModuleInfo) -> fmt::Result {
+        write!(f, "KeyTParamRestriction({})", self.0)
+    }
+}
+
+/// The default of a declared type parameter.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct KeyTParamDefault(pub DeclarationId);
+
+impl DisplayWith<ModuleInfo> for KeyTParamDefault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &ModuleInfo) -> fmt::Result {
+        write!(f, "KeyTParamDefault({})", self.0)
+    }
+}
+
+/// Where a type parameter declaration writes its bound or constraints.
+#[derive(Clone, Debug)]
+pub enum TParamRestrictionSyntax {
+    /// A PEP 695 type parameter.
+    Pep695 {
+        bound: Option<TypeParameterBound>,
+        constraints: Option<(Vec<Expr>, TextRange)>,
+    },
+}
+
+/// The syntax of a type parameter's bound or constraints, evaluated behind its own key so
+/// that building the parameter does not have to evaluate them.
+#[derive(Clone, Debug)]
+pub struct BindingTParamRestriction {
+    pub name: Name,
+    pub kind: QuantifiedKind,
+    pub syntax: TParamRestrictionSyntax,
+    /// The declaration this belongs to, which is where its diagnostics are reported.
+    pub range: TextRange,
+}
+
+impl DisplayWith<Bindings> for BindingTParamRestriction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &Bindings) -> fmt::Result {
+        write!(f, "BindingTParamRestriction({})", self.name)
+    }
+}
+
+/// The syntax of a type parameter's default. Validating it needs the restriction it has to
+/// satisfy, so forcing a default forces that parameter's restriction; forcing a restriction
+/// does not force the default.
+#[derive(Clone, Debug)]
+pub struct BindingTParamDefault {
+    pub name: Name,
+    pub kind: QuantifiedKind,
+    pub default: Expr,
+    /// Where an invalid default is reported.
+    pub default_range: TextRange,
+    pub restriction: Option<Idx<KeyTParamRestriction>>,
+    /// The parameter's definition and position, which tell which quantifieds the default may name:
+    /// the parameters before it in the same list.
+    pub anchor: AnchorIndex,
+    pub range: TextRange,
+}
+
+impl DisplayWith<Bindings> for BindingTParamDefault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &Bindings) -> fmt::Result {
+        write!(f, "BindingTParamDefault({})", self.name)
     }
 }
 
@@ -2434,9 +2569,10 @@ pub struct TypeParameter {
     pub name: Name,
     pub identity: QuantifiedIdentity,
     pub kind: QuantifiedKind,
-    pub bound: Option<TypeParameterBound>,
-    pub default: Option<Expr>,
-    pub constraints: Option<(Vec<Expr>, TextRange)>,
+    /// The keys that evaluate this parameter's bound and default. `None` means the
+    /// declaration wrote neither, so there is nothing to evaluate and no key was allocated.
+    pub restriction: Option<Idx<KeyTParamRestriction>>,
+    pub default: Option<Idx<KeyTParamDefault>>,
     pub owner: Option<Name>,
 }
 

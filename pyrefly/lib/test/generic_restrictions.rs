@@ -2185,11 +2185,10 @@ Foo[Bar[Base]]()
 "#,
 );
 
-// When the bounds of two classes name each other, the class type that closes the cycle loses its
-// type arguments: `T`'s bound is `Bar`, not `Bar[Base]`.
+// When the bounds of two classes name each other, the bounds keep their type arguments: `T`'s
+// bound is `Bar[Base]`.
 testcase!(
-    bug = "A bound in a cycle loses the type arguments that close the cycle",
-    test_bound_cycle_loses_targs,
+    test_bound_cycle_keeps_targs,
     r#"
 from typing import Any
 class Base: ...
@@ -2197,8 +2196,8 @@ class Sub(Base): ...
 class Foo[T: "Bar[Base]"]: ...
 class Bar[U: "Foo[Any] | Base"]:
     value: U
-Foo[Bar[Sub]]()  # Should be an error: `Bar[Sub]` is not assignable to `Bar[Base]`
-Foo[int]()  # E: `int` is not assignable to upper bound `Bar` of type variable `T`
+Foo[Bar[Sub]]()  # E: `Bar[Sub]` is not assignable to upper bound `Bar[Base]` of type variable `T`
+Foo[int]()  # E: `int` is not assignable to upper bound `Bar[Base]` of type variable `T`
 "#,
 );
 
@@ -2213,5 +2212,24 @@ class Qux[S, D = "Qux[int]"]: ...
 x: Foo = Foo()
 y: Bar = Bar()
 z: Qux[str] = Qux()
+"#,
+);
+
+// Every default in a cycle refers to the others by their gradual form, whichever is solved first.
+testcase!(
+    test_recursive_defaults_in_either_order,
+    r#"
+from typing import Any, assert_type
+class Foo[T = "Foo"]: ...
+class Bar[A = "Baz"]: ...
+class Baz[B = "Bar"]: ...
+assert_type(Foo(), Foo[Foo[Any]])
+assert_type(Bar(), Bar[Baz[Any]])
+assert_type(Baz(), Baz[Bar[Any]])
+class Bar2[A = "Baz2"]: ...
+class Baz2[B = "Bar2"]: ...
+assert_type(Baz2(), Baz2[Bar2[Any]])
+assert_type(Bar2(), Bar2[Baz2[Any]])
+assert_type(Bar2(), Bar2[Baz2[Bar2[Any]]])  # E: assert_type
 "#,
 );

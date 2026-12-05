@@ -104,6 +104,8 @@ use crate::binding::binding::BindingDecoratedFunction;
 use crate::binding::binding::BindingDecorator;
 use crate::binding::binding::BindingExpect;
 use crate::binding::binding::BindingLegacyTypeParam;
+use crate::binding::binding::BindingTParamDefault;
+use crate::binding::binding::BindingTParamRestriction;
 use crate::binding::binding::BindingTParams;
 use crate::binding::binding::BindingTypeAlias;
 use crate::binding::binding::BindingUndecoratedFunction;
@@ -145,6 +147,7 @@ use crate::binding::binding::ReturnTypeKind;
 use crate::binding::binding::SizeExpectation;
 use crate::binding::binding::SuiteGate;
 use crate::binding::binding::SuperStyle;
+use crate::binding::binding::TParamRestrictionSyntax;
 use crate::binding::binding::TypeAliasParams;
 use crate::binding::binding::TypeParameter;
 use crate::binding::binding::UnpackedPosition;
@@ -1872,7 +1875,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         format!("Type parameters used in `{name}` but not declared"),
                     );
                 }
-                self.scoped_type_params(scoped_tparams.as_ref(), errors)
+                self.scoped_type_params(scoped_tparams.as_ref())
             }
         };
         // A legacy type alias may not capture a type parameter of an enclosing class or function
@@ -1927,7 +1930,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             ),
             TypeAliasParams::Legacy(Some(tparams)) => self.create_legacy_type_params(tparams),
             TypeAliasParams::Legacy(None) => Vec::new(),
-            TypeAliasParams::Scoped(tparams) => self.scoped_type_params(tparams.as_ref(), &errors),
+            TypeAliasParams::Scoped(tparams) => self.scoped_type_params(tparams.as_ref()),
         };
         Arc::new(self.validated_tparams(range, params, TParamsSource::TypeAlias, &errors))
     }
@@ -2263,17 +2266,19 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         })
     }
 
-    fn quantified_from_type_parameter(
+    /// Evaluate a type parameter's bound or constraints. Separate from building the
+    /// parameter so that building one does not analyse the classes its bound names.
+    pub fn solve_tparam_restriction(
         &self,
-        tp: &TypeParameter,
+        binding: &BindingTParamRestriction,
         errors: &ErrorCollector,
-    ) -> Quantified {
-        let kind = tp.kind;
-        let restriction = if matches!(kind, QuantifiedKind::IntVar) {
+    ) -> Restriction {
+        let TParamRestrictionSyntax::Pep695 { bound, constraints } = &binding.syntax;
+        if matches!(binding.kind, QuantifiedKind::IntVar) {
             Restriction::Unrestricted
-        } else if let Some(bound) = &tp.bound {
+        } else if let Some(bound) = bound {
             self.resolve_shape_type_parameter_bound(bound, errors)
-        } else if let Some((constraints, range)) = &tp.constraints {
+        } else if let Some((constraints, range)) = constraints {
             if constraints.len() < 2 {
                 self.error(
                     errors,
@@ -2281,65 +2286,126 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     ErrorKind::InvalidTypeVar,
                     format!(
                         "Expected at least 2 constraints in TypeVar `{}`, got {}",
-                        tp.name,
+                        binding.name,
                         constraints.len(),
                     ),
                 );
                 Restriction::Unrestricted
             } else {
-                let constraint_tys = constraints.map(|constraint| {
+                Restriction::Constraints(constraints.map(|constraint| {
                     self.expr_untype(constraint, TypeFormContext::TypeVarConstraint, errors)
-                });
-                Restriction::Constraints(constraint_tys)
+                }))
             }
         } else {
             Restriction::Unrestricted
-        };
-        let mut default_ty = None;
-        if let Some(default_expr) = &tp.default {
-            let is_size_bound = |ty: &Type| {
-                matches!(ty, Type::Int(_))
-                    || matches!(ty, Type::ClassType(cls) if cls.is(KnownClass::ShapeExtensionsInt))
-            };
-            let default = if matches!(
-                &restriction,
-                Restriction::ShapeExtension(extension) if extension.infer_default_as_value()
-            ) {
-                self.expr_infer(default_expr, errors)
-            } else if self.solver().config.tensor_shapes
-                && matches!(&restriction, Restriction::Bound(bound) if is_size_bound(bound))
-                && let Expr::NumberLiteral(ruff_python_ast::ExprNumberLiteral { value, .. }) =
-                    default_expr
-                && let ruff_python_ast::Number::Int(i) = value
-                && let Some(n) = i.as_i64()
-            {
-                Type::Int(Int::Literal(n))
-            } else if let Some(default) =
-                self.parse_int_tuple_type_var_default(default_expr, &restriction, errors)
-            {
-                default
-            } else {
-                self.expr_untype(
-                    default_expr,
-                    TypeFormContext::quantified_kind_default(kind),
-                    errors,
-                )
-            };
-            default_ty = Some(self.validate_type_var_default(
-                &tp.name,
-                kind,
-                &default,
-                default_expr.range(),
-                &restriction,
-                errors,
-            ));
         }
+    }
+
+    /// Evaluate and validate a type parameter's default. Both the shape-DSL special cases and
+    /// the validation need the restriction the default has to satisfy, so this forces that
+    /// parameter's restriction; forcing a restriction does not force the default.
+    pub fn solve_tparam_default(
+        &self,
+        binding: &BindingTParamDefault,
+        errors: &ErrorCollector,
+    ) -> Type {
+        let restriction = binding
+            .restriction
+            .map_or(Restriction::Unrestricted, |idx| {
+                (*self.get_idx(idx)).clone()
+            });
+        let kind = binding.kind;
+        let default_expr = &binding.default;
+        let is_size_bound = |ty: &Type| {
+            matches!(ty, Type::Int(_))
+                || matches!(ty, Type::ClassType(cls) if cls.is(KnownClass::ShapeExtensionsInt))
+        };
+        let default = if matches!(
+            &restriction,
+            Restriction::ShapeExtension(extension) if extension.infer_default_as_value()
+        ) {
+            self.expr_infer(default_expr, errors)
+        } else if self.solver().config.tensor_shapes
+            && matches!(&restriction, Restriction::Bound(bound) if is_size_bound(bound))
+            && let Expr::NumberLiteral(ruff_python_ast::ExprNumberLiteral { value, .. }) =
+                default_expr
+            && let ruff_python_ast::Number::Int(i) = value
+            && let Some(n) = i.as_i64()
+        {
+            Type::Int(Int::Literal(n))
+        } else if let Some(default) =
+            self.parse_int_tuple_type_var_default(default_expr, &restriction, errors)
+        {
+            default
+        } else {
+            self.expr_untype(
+                default_expr,
+                TypeFormContext::quantified_kind_default(kind),
+                errors,
+            )
+        };
+        let mut default = self.validate_type_var_default(
+            &binding.name,
+            kind,
+            &default,
+            binding.default_range,
+            &restriction,
+            errors,
+        );
+        // A legacy type variable is never one of a PEP 695 parameter's siblings.
+        let mut out_of_scope_names = Vec::new();
+        default.transform_types_in_type_variable_positions(&mut |ty| {
+            let (name, kind) = match &*ty {
+                Type::TypeVar(t) => (t.qname().id(), QuantifiedKind::TypeVar),
+                Type::TypeVarTuple(t) => (t.qname().id(), QuantifiedKind::TypeVarTuple),
+                Type::ParamSpec(p) => (p.qname().id(), QuantifiedKind::ParamSpec),
+                _ => return,
+            };
+            out_of_scope_names.push(name.clone());
+            *ty = kind.empty_value();
+        });
+        // Of the quantifieds, the default may name only the parameters before it in its list.
+        let mut quantified_replacements = SmallMap::new();
+        default.for_each_free_quantified(&mut |q| {
+            let identity = q.identity();
+            let is_earlier_sibling = matches!(identity.origin, QuantifiedOrigin::Pep695(_))
+                && identity.module == self.module().key()
+                && identity.anchor.anchor == binding.anchor.anchor
+                && identity.anchor.index < binding.anchor.index;
+            let replacement = if is_earlier_sibling {
+                q.clone().to_type(self.heap)
+            } else {
+                out_of_scope_names.push(q.name().clone());
+                q.kind().empty_value()
+            };
+            quantified_replacements.insert(q.clone(), replacement);
+        });
+        if !quantified_replacements.is_empty() {
+            default.subst_mut_fn(&mut |q| quantified_replacements.get(q).cloned());
+        }
+        if !out_of_scope_names.is_empty() {
+            self.error(
+                errors,
+                binding.range,
+                ErrorKind::InvalidTypeVar,
+                format!(
+                    "Default of type parameter `{}` refers to out-of-scope {} {}",
+                    binding.name,
+                    pluralize(out_of_scope_names.len(), "type parameter"),
+                    out_of_scope_names.map(|n| format!("`{n}`")).join(", "),
+                ),
+            );
+        }
+        default
+    }
+
+    fn quantified_from_type_parameter(&self, tp: &TypeParameter) -> Quantified {
         let q = Quantified::new(
             tp.identity.clone(),
             tp.name.clone(),
-            kind,
-            default_ty,
-            restriction,
+            tp.kind,
+            None,
+            Restriction::Unrestricted,
             PreInferenceVariance::Undefined,
         );
         if let Some(owner) = &tp.owner {
@@ -2349,11 +2415,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn scoped_type_params(
-        &self,
-        x: Option<&TypeParams>,
-        errors: &ErrorCollector,
-    ) -> Vec<Quantified> {
+    pub fn scoped_type_params(&self, x: Option<&TypeParams>) -> Vec<Quantified> {
         match x {
             Some(x) => {
                 let mut params = Vec::new();
@@ -2363,9 +2425,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     let idx = self.bindings().key_to_idx(&key);
                     let binding = self.bindings().get(idx);
                     let quantified = match binding {
-                        Binding::TypeParameter(tp) => {
-                            self.quantified_from_type_parameter(tp, errors)
-                        }
+                        Binding::TypeParameter(tp) => self.quantified_from_type_parameter(tp),
                         _ => unreachable!(
                             "{}:{:?}: Expected a TypeParameter binding, got {:?}",
                             self.module().path().as_path().display(),
@@ -2397,22 +2457,22 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let mut typevartuple = None;
         let mut typevartuple_count = 0;
         for tparam in tparams.iter_mut() {
+            // Only which parameters declare defaults is read here, not the defaults themselves,
+            // so computing a definition's type parameters never evaluates a PEP 695 default.
             if let Some(p) = last_tparam
-                && p.default(self).is_some()
+                && p.has_default()
+                && !tparam.has_default()
             {
-                // Check for missing default
-                if tparam.default(self).is_none() {
-                    self.error(
-                        errors,
-                        range,
-                        ErrorKind::InvalidTypeVar,
-                        format!(
-                            "Type parameter `{}` without a default cannot follow type parameter `{}` with a default",
-                            tparam.name(),
-                            p.name()
-                        )
-                    );
-                }
+                self.error(
+                    errors,
+                    range,
+                    ErrorKind::InvalidTypeVar,
+                    format!(
+                        "Type parameter `{}` without a default cannot follow type parameter `{}` with a default",
+                        tparam.name(),
+                        p.name()
+                    )
+                );
             }
             if tparam.has_default()
                 && tparam.is_type_var()
@@ -7876,9 +7936,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Binding::None => self.heap.mk_none(),
             Binding::Any(style) => self.heap.mk_any(*style),
             Binding::Global(global) => global.as_type(self.stdlib, self.heap),
-            Binding::TypeParameter(tp) => {
-                self.quantified_from_type_parameter(tp, errors).to_value()
-            }
+            Binding::TypeParameter(tp) => self.quantified_from_type_parameter(tp).to_value(),
             Binding::Quantified(q) => q.clone().to_value(),
             Binding::Module(x) => {
                 if let Some(diagnostic) = &x.3 {

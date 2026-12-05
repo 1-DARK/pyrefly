@@ -4371,8 +4371,6 @@ def g[T: str](x: T) -> T: ...
 
 /// Editing a type parameter's bound rechecks the modules that read the bound, and not the ones
 /// that only use its class.
-// Bug: the bound is part of `Foo`'s `KeyTParams`, which `bar` reads to fill in `Foo`'s type
-// arguments, so `bar` is rechecked too.
 #[test]
 fn test_tparams_bound_change_rechecks_only_readers() {
     let mut i = Incremental::new();
@@ -4384,7 +4382,7 @@ fn test_tparams_bound_change_rechecks_only_readers() {
     i.set("bar", "from foo import Foo\ndef g(x: Foo) -> None: ...");
     i.check(&["foo", "main", "bar"], &["foo", "main", "bar"]);
     i.set("foo", "class Foo[T: str]: ...");
-    i.check_ignoring_expectations(&["foo", "main", "bar"], &["bar", "foo", "main"]);
+    i.check_ignoring_expectations(&["foo", "main", "bar"], &["foo", "main"]);
 }
 
 /// The messages of the errors in the last check.

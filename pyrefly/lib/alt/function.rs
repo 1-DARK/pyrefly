@@ -827,7 +827,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             &mut parent_param_hints,
             errors,
         );
-        let mut tparams = self.scoped_type_params(def.type_params.as_deref(), errors);
+        let mut tparams = self.scoped_type_params(def.type_params.as_deref());
         let legacy_tparams = legacy_tparams
             .iter()
             .filter_map(|key| self.get_idx(*key).parameter().cloned());
@@ -2451,7 +2451,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ) {
         let signature_types = || def.params.iter().map(Param::as_type).chain(once(ret));
         for q in def.tparams.iter() {
-            if q.default(self).is_some()
+            if q.has_default()
                 || !matches!(
                     q.identity().origin,
                     QuantifiedOrigin::Pep695(_) | QuantifiedOrigin::ScopedLegacy(_)

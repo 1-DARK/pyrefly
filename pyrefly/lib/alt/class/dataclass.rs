@@ -1105,7 +1105,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
         let vs = self
             .solver()
-            .freshen_class_targs(class_type.targs_mut(), self.uniques);
+            .freshen_class_targs(class_type.targs_mut(), self.uniques, self);
         let matched = self.is_subset_eq(&self.heap.mk_class_type(class_type.clone()), hint);
         self.solver()
             .generalize_class_targs(class_type.targs_mut(), &SmallSet::new(), self);
@@ -1130,6 +1130,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             &forall.tparams,
             forall.body.clone().as_type(),
             self.uniques,
+            self,
         );
         if let Some(ret) = instantiated.callable_return_type(self.heap, self) {
             self.is_subset_eq(&ret, hint);

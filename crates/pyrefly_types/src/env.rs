@@ -16,6 +16,7 @@ use crate::declaration::DeclarationPosition;
 use crate::function::FuncDef;
 use crate::function::FuncDefId;
 use crate::quantified::Quantified;
+use crate::quantified::TParamDecl;
 use crate::stdlib::Stdlib;
 use crate::type_alias::TypeAliasDef;
 use crate::type_alias::TypeAliasIndex;
@@ -68,4 +69,10 @@ pub trait TypeEnv {
     fn type_var_default<'a>(&'a self, q: &'a Quantified) -> Option<&'a Type> {
         q.inline_default()
     }
+
+    /// The bound or constraints written by a type parameter declaration that writes one.
+    fn declared_restriction<'a>(&'a self, decl: &'a TParamDecl) -> &'a Restriction;
+
+    /// The default written by a type parameter declaration that writes one.
+    fn declared_default<'a>(&'a self, decl: &'a TParamDecl) -> Option<&'a Type>;
 }

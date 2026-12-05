@@ -52,6 +52,8 @@ use crate::binding::binding::BindingDjangoRelations;
 use crate::binding::binding::BindingExpect;
 use crate::binding::binding::BindingExport;
 use crate::binding::binding::BindingLegacyTypeParam;
+use crate::binding::binding::BindingTParamDefault;
+use crate::binding::binding::BindingTParamRestriction;
 use crate::binding::binding::BindingTParams;
 use crate::binding::binding::BindingTypeAlias;
 use crate::binding::binding::BindingUndecoratedFunction;
@@ -78,6 +80,8 @@ use crate::binding::binding::KeyDjangoRelations;
 use crate::binding::binding::KeyExpect;
 use crate::binding::binding::KeyExport;
 use crate::binding::binding::KeyLegacyTypeParam;
+use crate::binding::binding::KeyTParamDefault;
+use crate::binding::binding::KeyTParamRestriction;
 use crate::binding::binding::KeyTParams;
 use crate::binding::binding::KeyTypeAlias;
 use crate::binding::binding::KeyUndecoratedFunction;
@@ -90,6 +94,7 @@ use crate::binding::binding::NoneIfRecursive;
 use crate::error::collector::ErrorCollector;
 use crate::types::annotation::Annotation;
 use crate::types::type_info::TypeInfo;
+use crate::types::type_var::Restriction;
 use crate::types::types::TParams;
 use crate::types::types::Type;
 use crate::types::types::Var;
@@ -587,6 +592,39 @@ impl<Ans: LookupAnswer> Solve<Ans> for KeyAbstractClassCheck {
 
     fn promote_recursive(_heap: &TypeHeap, _: Var) -> Self::Answer {
         AbstractClassMembers::recursive().clone()
+    }
+}
+
+impl<Ans: LookupAnswer> Solve<Ans> for KeyTParamRestriction {
+    fn solve(
+        answers: &AnswersSolver<Ans>,
+        binding: &BindingTParamRestriction,
+        _range: TextRange,
+        errors: &ErrorCollector,
+    ) -> SolveResult<Self> {
+        SolveResult::Answer(answers.solve_tparam_restriction(binding, errors))
+    }
+
+    /// A bound that refers back to the parameter it constrains has no answer that is both
+    /// well-founded and informative. Treating it as unrestricted is user-visible, but it is
+    /// the only choice that keeps the rest of the parameter usable.
+    fn promote_recursive(_heap: &TypeHeap, _: Var) -> Self::Answer {
+        Restriction::Unrestricted
+    }
+}
+
+impl<Ans: LookupAnswer> Solve<Ans> for KeyTParamDefault {
+    fn solve(
+        answers: &AnswersSolver<Ans>,
+        binding: &BindingTParamDefault,
+        _range: TextRange,
+        errors: &ErrorCollector,
+    ) -> SolveResult<Self> {
+        SolveResult::Answer(answers.solve_tparam_default(binding, errors))
+    }
+
+    fn promote_recursive(heap: &TypeHeap, _: Var) -> Self::Answer {
+        heap.mk_any_implicit()
     }
 }
 

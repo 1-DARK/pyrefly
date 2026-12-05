@@ -70,6 +70,8 @@ use crate::binding::binding::BindingDjangoRelations;
 use crate::binding::binding::BindingExpect;
 use crate::binding::binding::BindingExport;
 use crate::binding::binding::BindingLegacyTypeParam;
+use crate::binding::binding::BindingTParamDefault;
+use crate::binding::binding::BindingTParamRestriction;
 use crate::binding::binding::BranchInfo;
 use crate::binding::binding::DjangoRelationClass;
 use crate::binding::binding::ExhaustivenessKind;
@@ -86,6 +88,8 @@ use crate::binding::binding::KeyDjangoRelations;
 use crate::binding::binding::KeyExpect;
 use crate::binding::binding::KeyExport;
 use crate::binding::binding::KeyLegacyTypeParam;
+use crate::binding::binding::KeyTParamDefault;
+use crate::binding::binding::KeyTParamRestriction;
 use crate::binding::binding::KeyTypeAlias;
 use crate::binding::binding::KeyUndecoratedFunction;
 use crate::binding::binding::KeyUndecoratedFunctionRange;
@@ -100,6 +104,7 @@ use crate::binding::binding::LegacyTypeParamModule;
 use crate::binding::binding::LegacyTypeParamSource;
 use crate::binding::binding::NarrowUseLocation;
 use crate::binding::binding::SuiteGate;
+use crate::binding::binding::TParamRestrictionSyntax;
 use crate::binding::binding::TypeAliasParams;
 use crate::binding::binding::TypeAliasRefBinding;
 use crate::binding::binding::TypeLevelLambdaParameter;
@@ -3269,15 +3274,44 @@ impl<'a> BindingsBuilder<'a> {
             };
             self.scopes
                 .add_scoped_type_parameter_to_current_static(&name);
+            // The bound and the default each get their own key, so that building this
+            // parameter does not evaluate either of them. A parameter with neither allocates
+            // no key at all, which is the common case.
+            let anchor = AnchorIndex::new(owner.anchor(), index as u32);
             let decl = TParamDecl {
                 module: self.module_info.key(),
                 id: self.type_parameter_declaration(owner_name, &name),
                 has_restriction: bound.is_some() || constraints.is_some(),
                 has_default: default.is_some(),
             };
+            let restriction = decl.has_restriction.then(|| {
+                self.insert_binding(
+                    KeyTParamRestriction(decl.id),
+                    BindingTParamRestriction {
+                        name: name.id.clone(),
+                        kind,
+                        syntax: TParamRestrictionSyntax::Pep695 { bound, constraints },
+                        range: name.range,
+                    },
+                )
+            });
+            let default = default.map(|default| {
+                self.insert_binding(
+                    KeyTParamDefault(decl.id),
+                    BindingTParamDefault {
+                        name: name.id.clone(),
+                        kind,
+                        default_range: default.range(),
+                        default,
+                        restriction,
+                        anchor,
+                        range: name.range,
+                    },
+                )
+            });
             let identity = QuantifiedIdentity::new(
                 self.module_info.key(),
-                AnchorIndex::new(owner.anchor(), index as u32),
+                anchor,
                 QuantifiedOrigin::Pep695(decl),
             );
             self.bind_definition(
@@ -3287,8 +3321,7 @@ impl<'a> BindingsBuilder<'a> {
                     identity,
                     kind,
                     default,
-                    bound,
-                    constraints,
+                    restriction,
                     owner: display_owner.clone(),
                 })),
                 FlowStyle::Other,
