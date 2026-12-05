@@ -2536,6 +2536,7 @@ dependencies = [
  "starlark_map",
  "static_assertions",
  "vec1",
+ "xxhash-rust",
 ]
 
 [[package]]
