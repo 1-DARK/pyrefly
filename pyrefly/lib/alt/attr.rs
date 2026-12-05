@@ -9,6 +9,7 @@ use std::borrow::Cow;
 use std::iter;
 
 use dupe::Dupe;
+use itertools::Itertools;
 use pyrefly_python::docstring::DocRanges;
 use pyrefly_python::dunder;
 use pyrefly_python::keywords::is_valid_identifier;
@@ -40,6 +41,7 @@ use crate::alt::callable::CallArg;
 use crate::alt::class::class_field::ClassAttribute;
 use crate::alt::class::class_field::ClassField;
 use crate::alt::class::class_field::DescriptorBase;
+use crate::alt::class::class_field::FoundClassAttribute;
 use crate::alt::class::class_field::IsMethod;
 use crate::alt::class::class_field::WithDefiningClass;
 use crate::alt::expr::TypeOrExpr;
@@ -86,8 +88,9 @@ use crate::types::types::Type;
 /// since each union member is looked up separately.
 #[derive(Debug)]
 struct LookupResult {
-    /// The lookup was successful and an attribute was found.
-    pub found: Vec<(Attribute, AttributeBase1)>,
+    /// The lookup was successful and an attribute was found, on a base and declared by a class
+    /// member, if a member declares it.
+    pub found: Vec<(Attribute, AttributeBase1, Option<Class>)>,
     /// The attribute was not found. Callers can use fallback behavior, for
     /// example looking up a different attribute.
     pub not_found: Vec<NotFoundOn>,
@@ -442,12 +445,15 @@ impl LookupResult {
     }
 
     fn found(&mut self, attr: Attribute, on: AttributeBase1) {
-        self.found.push((attr, on))
+        self.found.push((attr, on, None))
     }
 
-    fn found_class_attribute(&mut self, class_attr: ClassAttribute, on: AttributeBase1) {
-        self.found
-            .push((Attribute::class_attribute(class_attr), on))
+    fn found_class_attribute(&mut self, found: FoundClassAttribute, on: AttributeBase1) {
+        self.found.push((
+            Attribute::class_attribute(found.attribute),
+            on,
+            found.declaring_class,
+        ))
     }
 
     fn not_found(&mut self, not_found: NotFoundOn) {
@@ -465,7 +471,7 @@ impl LookupResult {
     fn decompose(
         self,
     ) -> (
-        Vec<(Attribute, AttributeBase1)>,
+        Vec<(Attribute, AttributeBase1, Option<Class>)>,
         Vec<NotFoundOn>,
         Vec<InternalError>,
     ) {
@@ -685,7 +691,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         if class == self.stdlib.none_type().class_object()
                 )
             });
-        for (attr, _) in found {
+        for (attr, _, _) in found {
             match self.resolve_get_access(attr_name, attr, range, errors, context) {
                 Ok(ty) => types.push(ty),
                 Err(err) => {
@@ -891,7 +897,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
         let suppress_errors = ErrorCollector::new(errors.module().clone(), ErrorStyle::Never);
         let mut types = vec![self.heap.mk_any_implicit()];
-        for (found_attr, _) in lookup_result.found {
+        for (found_attr, _, _) in lookup_result.found {
             if let Ok(ty) =
                 self.resolve_get_access(attr_name, found_attr, range, &suppress_errors, None)
             {
@@ -937,7 +943,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 }
             }
         };
-        for (attr, _) in lookup_result.found {
+        for (attr, _, _) in lookup_result.found {
             attr_tys.push(
                 self.resolve_get_access(attr_name, attr, range, errors, context)
                     .unwrap_or_else(|e| {
@@ -1009,7 +1015,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ) -> Option<Type> {
         let attr_base = self.as_attribute_base(base_type.clone())?;
         let (found, _, _) = self.lookup_attr(attr_base, attr_name).decompose();
-        let is_prop_or_desc = found.iter().any(|(attr, _)| match attr {
+        let is_prop_or_desc = found.iter().any(|(attr, _, _)| match attr {
             Attribute::ClassAttribute(
                 ClassAttribute::Property(_, Some(_), _) | ClassAttribute::Descriptor(..),
             ) => true,
@@ -1056,7 +1062,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let (setattr_found, setattr_not_found, setattr_error) = self
             .lookup_magic_dunder_attr(attr_base, &dunder::SETATTR)
             .decompose();
-        let mut setters = setattr_found.into_map(|(setattr_attr, _)| {
+        let mut setters = setattr_found.into_map(|(setattr_attr, _, _)| {
             match self.resolve_get_access(attr_name, setattr_attr, range, errors, context) {
                 Ok(setattr_ty) => Some(AttrSetter::SetAttr(setattr_ty)),
                 Err(no_access) => {
@@ -1096,7 +1102,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let (delattr_found, delattr_not_found, delattr_error) = self
             .lookup_magic_dunder_attr(attr_base, &dunder::DELATTR)
             .decompose();
-        for (delattr_attr, _) in delattr_found {
+        for (delattr_attr, _, _) in delattr_found {
             let result = self
                 .resolve_get_access(attr_name, delattr_attr, range, errors, context)
                 .map(|delattr_ty| {
@@ -1343,7 +1349,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 context,
             ));
         }
-        for (attr, found_on) in lookup_found {
+        for (attr, found_on, _) in lookup_found {
             if matches!(found_on, AttributeBase1::Never) {
                 // An attribute write on `Never` always succeeds. However, this is often indicative
                 // of a bug, so emit a warning.
@@ -1585,7 +1591,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         for error in lookup_error {
             error.add_to(self, errors, range, attr_name, todo_ctx);
         }
-        for (attr, _) in lookup_found {
+        for (attr, _, _) in lookup_found {
             match attr {
                 // Attribute deletion bypasses `__getattr__` lookup and checks `__delattr__`
                 // If the attribute is not found, we fall back to `__delattr__`
@@ -1714,7 +1720,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             ..
                         }
                     );
-                for (got_attr, _) in got_attrs.iter() {
+                for (got_attr, _, _) in got_attrs.iter() {
                     // A `__getattr__` fallback is not evidence that the missing member exists
                     // when Python would not consult `__getattr__` for it: `__getattr__` governs
                     // instance attribute access, not attributes of the class object itself, and
@@ -1865,7 +1871,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 return true;
             };
             acc.found
-                .push((Attribute::simple(field.ty.clone()), base.clone()));
+                .push((Attribute::simple(field.ty.clone()), base.clone(), None));
             false
         });
         acc
@@ -1877,7 +1883,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         &self,
         cls: &ClassBase,
         attr_name: &Name,
-    ) -> Option<ClassAttribute> {
+    ) -> Option<FoundClassAttribute> {
         if !is_dunder(attr_name)
             // Constructors and the dataclass __post_init__ method are special-cased elsewhere and
             // should not go through magic dunder lookup.
@@ -1889,8 +1895,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
         let metadata = self.get_metadata_for_class(cls.class_object());
         let metaclass = metadata.metaclass(self.stdlib);
-        let attr = self.get_metaclass_attribute(cls, metaclass, attr_name)?;
-        attr.clone().as_instance_method().map(|_| attr)
+        let found = self.get_metaclass_attribute(cls, metaclass, attr_name)?;
+        found.attribute.clone().as_instance_method().map(|_| found)
     }
 
     /// Helper for looking up attributes on `type[T]` wrappers.
@@ -1902,7 +1908,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ) -> Type {
         let builtins_type_classtype = self.stdlib.builtins_type();
         self.get_instance_attribute(builtins_type_classtype, attr_name)
-            .and_then(|attr| match attr {
+            .and_then(|found| match found.attribute {
                 ClassAttribute::Property(getter, _, _) => {
                     let error_swallower = self.error_swallower();
                     let fake_range = TextRange::default();
@@ -1914,7 +1920,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         None
                     }
                 }
-                _ => attr.as_instance_method(),
+                attr => attr.as_instance_method(),
             })
             .unwrap_or_else(fallback)
     }
@@ -1922,13 +1928,23 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Fold one attribute per base into a single attribute, or `None` when they cannot be combined.
     fn fold_attribute_candidates(
         &self,
-        candidates: &[Vec<(Attribute, AttributeBase1)>],
+        candidates: &[Vec<(Attribute, AttributeBase1, Option<Class>)>],
         combine: Combine,
-    ) -> Option<(Attribute, AttributeBase1)> {
-        let [(_, found_on)] = candidates.first()?.as_slice() else {
+    ) -> Option<(Attribute, AttributeBase1, Option<Class>)> {
+        let [(_, found_on, _)] = candidates.first()?.as_slice() else {
             return None;
         };
         let found_on = found_on.clone();
+        // The folded attribute has a declaring class only when every candidate has the same one.
+        let declaring_class = candidates
+            .iter()
+            .map(|base_results| match base_results.as_slice() {
+                [(_, _, declaring_class)] => *declaring_class,
+                _ => None,
+            })
+            .all_equal_value()
+            .ok()
+            .flatten();
 
         let mut types = Vec::with_capacity(candidates.len());
         let mut write_types = None;
@@ -1937,7 +1953,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let mut is_method = IsMethod::No;
         let mut is_instance_var = false;
         for base_results in candidates {
-            let [(attribute, _)] = base_results.as_slice() else {
+            let [(attribute, _, _)] = base_results.as_slice() else {
                 return None;
             };
             let projected;
@@ -2002,7 +2018,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         } else {
             Attribute::simple(combined)
         };
-        Some((attribute, found_on))
+        Some((attribute, found_on, declaring_class))
     }
 
     /// Look up an attribute on a single `AttributeBase1` using only class field declarations.
@@ -2032,7 +2048,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             AttributeBase1::ClassInstance(class) => {
                 // Special handling for nn.ModuleDict with TypedDict type argument
                 if let Some(attr) = self.try_nn_module_dict_attr(class, attr_name) {
-                    acc.found_class_attribute(attr, base);
+                    acc.found_class_attribute(FoundClassAttribute::synthesized(attr), base);
                     return;
                 }
 
@@ -2075,18 +2091,18 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             }
             AttributeBase1::SuperInstance(cls, obj) => {
                 match self.get_super_attribute(cls, obj, attr_name) {
-                    Some(attr) => acc.found_class_attribute(
-                        attr.read_only_equivalent(ReadOnlyReason::Super),
+                    Some(found) => acc.found_class_attribute(
+                        found.map(|attr| attr.read_only_equivalent(ReadOnlyReason::Super)),
                         base,
                     ),
                     None if let SuperObj::Instance(cls) = obj
                         && self.extends_any(cls.class_object()) =>
                     {
                         acc.found_class_attribute(
-                            ClassAttribute::read_only(
+                            FoundClassAttribute::synthesized(ClassAttribute::read_only(
                                 self.heap.mk_any_implicit(),
                                 ReadOnlyReason::Super,
-                            ),
+                            )),
                             base,
                         )
                     }
@@ -2094,10 +2110,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         && self.extends_any(cls.class_object()) =>
                     {
                         acc.found_class_attribute(
-                            ClassAttribute::read_only(
+                            FoundClassAttribute::synthesized(ClassAttribute::read_only(
                                 self.heap.mk_any_implicit(),
                                 ReadOnlyReason::Super,
-                            ),
+                            )),
                             base,
                         )
                     }
@@ -2185,11 +2201,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     _ => self.get_class_attribute(class, attr_name),
                 };
                 match attr {
-                    Some(
-                        no_access @ ClassAttribute::NoAccess(
-                            NoAccessReason::ClassUseOfInstanceAttribute(_),
-                        ),
-                    ) => {
+                    Some(no_access)
+                        if matches!(
+                            no_access.attribute,
+                            ClassAttribute::NoAccess(NoAccessReason::ClassUseOfInstanceAttribute(
+                                _
+                            ))
+                        ) =>
+                    {
                         // Instance-only attributes from `__slots__` produce slot descriptors.
                         // The order of precedence is: data descriptors > slot descriptors > non-descriptor attributes
                         // All attributes on `type` like `__name__` are considered data descriptors, despite not being annotated as such.
@@ -2199,7 +2218,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             self.get_metaclass_attribute(class, metaclass, attr_name);
                         match metaclass_attr {
                             Some(meta_attr)
-                                if self.class_attribute_is_data_descriptor(&meta_attr)
+                                if self
+                                    .class_attribute_is_data_descriptor(&meta_attr.attribute)
                                     || metaclass.class_object().is(KnownClass::Type) =>
                             {
                                 acc.found_class_attribute(meta_attr, base)
@@ -2221,11 +2241,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                                 self.get_metaclass_attribute(class, metaclass, attr_name);
                             match metaclass_attr {
                                 Some(meta_attr)
-                                    if self.class_attribute_is_data_descriptor(&meta_attr)
-                                        || matches!(
-                                            meta_attr,
-                                            ClassAttribute::Property(_, _, _)
-                                        ) =>
+                                    if self.class_attribute_is_data_descriptor(
+                                        &meta_attr.attribute,
+                                    ) || matches!(
+                                        meta_attr.attribute,
+                                        ClassAttribute::Property(_, _, _)
+                                    ) =>
                                 {
                                     acc.found_class_attribute(meta_attr, base)
                                 }
@@ -2584,7 +2605,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 )
                 .decompose();
             if getattribute_not_found.is_empty() && getattribute_internal_error.is_empty() {
-                for (attr, found_on) in getattribute_found {
+                for (attr, found_on, _) in getattribute_found {
                     result.found(
                         Attribute::getattr(not_found.clone(), attr, attr_name.clone()),
                         found_on,
@@ -2597,7 +2618,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 .lookup_magic_dunder_attr(not_found.attr_base1().to_attr_base(), &dunder::GETATTR)
                 .decompose();
             if getattr_not_found.is_empty() && getattr_internal_error.is_empty() {
-                for (attr, found_on) in getattr_found {
+                for (attr, found_on, _) in getattr_found {
                     result.found(
                         Attribute::getattr(not_found.clone(), attr, attr_name.clone()),
                         found_on,
@@ -3360,7 +3381,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         };
         let (found, not_found, internal_errors) = lookup_result.decompose();
         let mut results = Vec::new();
-        for (attr, _) in found {
+        for (attr, _, _) in found {
             let found_ty = match self.resolve_get_access(attr_name, attr, range, errors, None) {
                 Err(..) => fall_back_to_object(),
                 Ok(ty) => ty,
@@ -3387,7 +3408,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 let ignore_errors = self.error_swallower();
                 !not_found.is_empty()
                     && internal_errors.is_empty()
-                    && found.into_iter().all(|(attr, _)| {
+                    && found.into_iter().all(|(attr, _, _)| {
                         self.resolve_get_access(
                             attr_name,
                             attr,
@@ -3805,7 +3826,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 let mut is_deprecated = false;
                 let found_types: Vec<_> = found_attrs
                     .into_iter()
-                    .filter_map(|(attr, _)| {
+                    .filter_map(|(attr, _, _)| {
                         match &attr {
                             Attribute::ClassAttribute(ClassAttribute::ReadWrite {
                                 read_type: ty,

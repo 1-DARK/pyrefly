@@ -26,6 +26,7 @@ use crate::alt::call::ConstructorKind;
 use crate::alt::callable::CallArg;
 use crate::alt::callable::CallKeyword;
 use crate::alt::class::class_field::ClassAttribute;
+use crate::alt::class::class_field::FoundClassAttribute;
 use crate::alt::class::django::transform_django_enum_value;
 use crate::alt::types::class_metadata::ClassMetadata;
 use crate::alt::types::class_metadata::EnumMetadata;
@@ -167,7 +168,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         class: &ClassType,
         metadata: &ClassMetadata,
         attr_name: &Name,
-    ) -> Option<ClassAttribute> {
+    ) -> Option<FoundClassAttribute> {
         self.special_case_enum_attr_lookup(class, None, metadata, attr_name)
             .or_else(|| self.get_instance_attribute(class, attr_name))
     }
@@ -178,7 +179,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         lit: &LitEnum,
         metadata: &ClassMetadata,
         attr_name: &Name,
-    ) -> Option<ClassAttribute> {
+    ) -> Option<FoundClassAttribute> {
         let class = &lit.class;
         self.special_case_enum_attr_lookup(class, Some(lit), metadata, attr_name)
             .or_else(|| self.get_instance_attribute(class, attr_name))
@@ -197,42 +198,42 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         enum_literal: Option<&LitEnum>,
         metadata: &ClassMetadata,
         name: &Name,
-    ) -> Option<ClassAttribute> {
+    ) -> Option<FoundClassAttribute> {
         let enum_metadata = metadata.enum_metadata()?;
-        if name == &VALUE {
-            if !self.field_defining_class_matches(class.class_object(), &VALUE, |c| {
-                c.is(KnownClass::Enum)
-                    || c.is(KnownClass::EnumIntEnum)
-                    || c.is(KnownClass::EnumStrEnum)
-                    || c.is(KnownClass::DjangoChoices)
-            }) {
-                return None;
-            }
+        if name != &VALUE && name != &VALUE_PROP {
+            return None;
+        }
+        // The special case refines the member that `Enum`, `IntEnum`, `StrEnum`, or Django's
+        // `Choices` declares, so a class that overrides the member gets no special case.
+        let member = self.get_class_member_with_defining_class(class.class_object(), name)?;
+        if !(member.defining_class.is(KnownClass::Enum)
+            || member.defining_class.is(KnownClass::EnumIntEnum)
+            || member.defining_class.is(KnownClass::EnumStrEnum)
+            || member.defining_class.is(KnownClass::DjangoChoices))
+        {
+            return None;
+        }
+        let attribute = if name == &VALUE {
             let ty = if let Some(lit_enum) = enum_literal {
                 self.enum_value_lookup_on_member(class, lit_enum, enum_metadata)
             } else {
                 self.enum_value_lookup_on_class(class, enum_metadata)
             };
-            Some(ClassAttribute::read_write(ty))
-        } else if name == &VALUE_PROP {
-            if !self.field_defining_class_matches(class.class_object(), &VALUE_PROP, |c| {
-                c.is(KnownClass::Enum)
-                    || c.is(KnownClass::EnumIntEnum)
-                    || c.is(KnownClass::EnumStrEnum)
-                    || c.is(KnownClass::DjangoChoices)
-            }) {
-                return None;
-            }
-            if let Some(lit_enum) = enum_literal {
-                self.get_enum_literal_or_instance_attribute(lit_enum, metadata, &VALUE)
-                    .map(|attr| attr.read_only_equivalent(ReadOnlyReason::EnumMemberValue))
-            } else {
-                self.get_enum_or_instance_attribute(class, metadata, &VALUE)
-                    .map(|attr| attr.read_only_equivalent(ReadOnlyReason::EnumMemberValue))
-            }
+            ClassAttribute::read_write(ty)
         } else {
-            None
-        }
+            match enum_literal {
+                Some(lit_enum) => {
+                    self.get_enum_literal_or_instance_attribute(lit_enum, metadata, &VALUE)
+                }
+                None => self.get_enum_or_instance_attribute(class, metadata, &VALUE),
+            }?
+            .attribute
+            .read_only_equivalent(ReadOnlyReason::EnumMemberValue)
+        };
+        Some(FoundClassAttribute::declared(
+            attribute,
+            member.defining_class,
+        ))
     }
 
     pub fn literal_typed_dict_key_name(&self, ty: &Type) -> Option<Name> {

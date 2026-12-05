@@ -1401,6 +1401,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     }
                 }
                 self.get_instance_attribute(queryset, name)
+                    .map(|found| found.attribute)
             }
             DjangoSpecialization::EffectiveBase(base) => {
                 let member = self.get_class_member_with_defining_class(cls.class_object(), name)?;
@@ -1587,10 +1588,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             &VALUE_PROP,
         );
         let base_value_type = base_value_attr
-            .and_then(|attr| {
+            .and_then(|found| {
                 self.resolve_get_class_attr(
                     &VALUE_PROP,
-                    attr,
+                    found.attribute,
                     TextRange::default(),
                     &self.error_swallower(),
                     None,

@@ -132,6 +132,38 @@ pub enum IsMethod {
     No,
 }
 
+/// A class attribute, and the class whose member declares it. An attribute that no class member
+/// declares, like a synthesized Django or `functools.partialmethod` attribute, has no declaring
+/// class.
+#[derive(Debug, Clone)]
+pub struct FoundClassAttribute {
+    pub attribute: ClassAttribute,
+    pub declaring_class: Option<Class>,
+}
+
+impl FoundClassAttribute {
+    pub fn declared(attribute: ClassAttribute, declaring_class: Class) -> Self {
+        Self {
+            attribute,
+            declaring_class: Some(declaring_class),
+        }
+    }
+
+    pub fn synthesized(attribute: ClassAttribute) -> Self {
+        Self {
+            attribute,
+            declaring_class: None,
+        }
+    }
+
+    pub fn map(self, f: impl FnOnce(ClassAttribute) -> ClassAttribute) -> Self {
+        Self {
+            attribute: f(self.attribute),
+            declaring_class: self.declaring_class,
+        }
+    }
+}
+
 /// The result of looking up an attribute access on a class (either as an instance or a
 /// class access, and possibly through a special case lookup such as a type var with a bound).
 #[derive(Debug, Clone)]
@@ -5840,17 +5872,30 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             .map(|member| member.value)
     }
 
-    pub fn get_instance_attribute(&self, cls: &ClassType, name: &Name) -> Option<ClassAttribute> {
+    pub fn get_instance_attribute(
+        &self,
+        cls: &ClassType,
+        name: &Name,
+    ) -> Option<FoundClassAttribute> {
         if cls.is(KnownClass::FunctoolsPartialMethod)
             && let Some(attribute) = self.get_partialmethod_attribute(cls, name)
         {
-            return Some(attribute);
+            return Some(FoundClassAttribute::synthesized(attribute));
         }
         if let Some(attribute) = self.get_django_instance_attribute(cls, name) {
-            return Some(attribute);
+            return Some(FoundClassAttribute::synthesized(attribute));
         }
-        self.get_class_member(cls.class_object(), name)
-            .map(|field| self.as_instance_attribute(name, field.as_ref(), &Instance::of_class(cls)))
+        self.get_class_member_with_defining_class(cls.class_object(), name)
+            .map(|member| {
+                FoundClassAttribute::declared(
+                    self.as_instance_attribute(
+                        name,
+                        member.value.as_ref(),
+                        &Instance::of_class(cls),
+                    ),
+                    member.defining_class,
+                )
+            })
     }
 
     /// Look up a special method, such as `__call__` or `__get__`, on instances of `cls`. A
@@ -5865,8 +5910,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let attr = self.get_instance_attribute(cls, name)?;
         if self.is_typed_dict_class(cls.class_object()) {
             self.get_typed_dict_attribute(cls, name)
+                .map(|found| found.attribute)
         } else {
-            Some(attr)
+            Some(attr.attribute)
         }
     }
 
@@ -5878,16 +5924,19 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 || self.get_typed_dict_attribute(cls, name).is_some())
     }
 
-    pub fn get_self_attribute(&self, cls: &ClassType, name: &Name) -> Option<ClassAttribute> {
+    pub fn get_self_attribute(&self, cls: &ClassType, name: &Name) -> Option<FoundClassAttribute> {
         let metadata = self.get_metadata_for_class(cls.class_object());
         self.special_case_enum_attr_lookup(cls, None, metadata, name)
             .or_else(|| {
-                self.get_class_member(cls.class_object(), name)
-                    .map(|field| {
-                        self.as_instance_attribute(
-                            name,
-                            field.as_ref(),
-                            &Instance::of_self_type(cls),
+                self.get_class_member_with_defining_class(cls.class_object(), name)
+                    .map(|member| {
+                        FoundClassAttribute::declared(
+                            self.as_instance_attribute(
+                                name,
+                                member.value.as_ref(),
+                                &Instance::of_self_type(cls),
+                            ),
+                            member.defining_class,
                         )
                     })
             })
@@ -5995,19 +6044,18 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         cls: &ClassBase,
         metaclass: &ClassType,
         name: &Name,
-    ) -> Option<ClassAttribute> {
-        let attr = self.get_class_member(metaclass.class_object(), name)?;
-        let attr = self.as_instance_attribute(
-            name,
-            attr.as_ref(),
-            &Instance::of_metaclass(cls.clone(), metaclass),
-        );
-        if name == &dunder::CALL && metaclass.class_object().is(KnownClass::Type) {
-            return Some(ClassAttribute::read_write(
-                self.constructor_to_callable(cls.class_type()),
-            ));
-        }
-        Some(attr)
+    ) -> Option<FoundClassAttribute> {
+        let member = self.get_class_member_with_defining_class(metaclass.class_object(), name)?;
+        let attr = if name == &dunder::CALL && metaclass.class_object().is(KnownClass::Type) {
+            ClassAttribute::read_write(self.constructor_to_callable(cls.class_type()))
+        } else {
+            self.as_instance_attribute(
+                name,
+                member.value.as_ref(),
+                &Instance::of_metaclass(cls.clone(), metaclass),
+            )
+        };
+        Some(FoundClassAttribute::declared(attr, member.defining_class))
     }
 
     /// Returns true if this attribute represents a data descriptor
@@ -6031,13 +6079,16 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     // When we're accessing the attribute of a string literal, we bind methods to
     // `LiteralString` instead of `str`, so that overload selection works correctly
     // for `LiteralString`-specific overloads defined in `str`.
-    pub fn get_literal_string_attribute(&self, name: &Name) -> Option<ClassAttribute> {
-        self.get_class_member(self.stdlib.str().class_object(), name)
-            .map(|field| {
-                self.as_instance_attribute(
-                    name,
-                    field.as_ref(),
-                    &Instance::literal_string(self.stdlib),
+    pub fn get_literal_string_attribute(&self, name: &Name) -> Option<FoundClassAttribute> {
+        self.get_class_member_with_defining_class(self.stdlib.str().class_object(), name)
+            .map(|member| {
+                FoundClassAttribute::declared(
+                    self.as_instance_attribute(
+                        name,
+                        member.value.as_ref(),
+                        &Instance::literal_string(self.stdlib),
+                    ),
+                    member.defining_class,
                 )
             })
     }
@@ -6047,13 +6098,16 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         quantified: Quantified,
         upper_bound: &ClassType,
         name: &Name,
-    ) -> Option<ClassAttribute> {
-        self.get_class_member(upper_bound.class_object(), name)
-            .map(|field| {
-                self.as_instance_attribute(
-                    name,
-                    field.as_ref(),
-                    &Instance::of_type_var(quantified, upper_bound),
+    ) -> Option<FoundClassAttribute> {
+        self.get_class_member_with_defining_class(upper_bound.class_object(), name)
+            .map(|member| {
+                FoundClassAttribute::declared(
+                    self.as_instance_attribute(
+                        name,
+                        member.value.as_ref(),
+                        &Instance::of_type_var(quantified, upper_bound),
+                    ),
+                    member.defining_class,
                 )
             })
     }
@@ -6061,7 +6115,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Get a non-field attribute of a TypedDict instance. TypedDict fields are dict key
     /// declarations and are not accessible as attributes. However, if a field name shadows
     /// a dict method (e.g. `values`, `items`, `keys`), the method should still be accessible.
-    pub fn get_typed_dict_attribute(&self, td: &ClassType, name: &Name) -> Option<ClassAttribute> {
+    pub fn get_typed_dict_attribute(
+        &self,
+        td: &ClassType,
+        name: &Name,
+    ) -> Option<FoundClassAttribute> {
         if let Some(meta) = self
             .get_metadata_for_class(td.class_object())
             .typed_dict_metadata()
@@ -6083,16 +6141,27 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     }
                 })
                 .map(|member| {
+                    FoundClassAttribute::declared(
+                        self.as_instance_attribute(
+                            name,
+                            member.value.as_ref(),
+                            &Instance::of_typed_dict(td),
+                        ),
+                        member.defining_class,
+                    )
+                });
+        }
+        self.get_class_member_with_defining_class(td.class_object(), name)
+            .map(|member| {
+                FoundClassAttribute::declared(
                     self.as_instance_attribute(
                         name,
                         member.value.as_ref(),
                         &Instance::of_typed_dict(td),
-                    )
-                });
-        }
-        self.get_class_member(td.class_object(), name).map(|field| {
-            self.as_instance_attribute(name, field.as_ref(), &Instance::of_typed_dict(td))
-        })
+                    ),
+                    member.defining_class,
+                )
+            })
     }
 
     /// Compute the instantiated type of a TypedDict field from an already-resolved class member,
@@ -6135,35 +6204,29 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         start_lookup_cls: &ClassType,
         super_obj: &SuperObj,
         name: &Name,
-    ) -> Option<ClassAttribute> {
-        match super_obj {
-            SuperObj::Instance(obj) => self
-                .get_super_class_member(obj.class_object(), Some(start_lookup_cls), name)
-                .map(|member| {
-                    if let Some(reason) = self.super_method_needs_impl_reason(&member) {
-                        ClassAttribute::no_access(reason)
-                    } else {
-                        self.as_instance_attribute(
-                            name,
-                            member.value.as_ref(),
-                            &Instance::of_self_type(obj),
-                        )
-                    }
-                }),
-            SuperObj::Class(obj) => self
-                .get_super_class_member(obj.class_object(), Some(start_lookup_cls), name)
-                .map(|member| {
-                    if let Some(reason) = self.super_method_needs_impl_reason(&member) {
-                        ClassAttribute::no_access(reason)
-                    } else {
-                        self.as_class_attribute(
-                            name,
-                            member.value.as_ref(),
-                            &ClassBase::SelfType(obj.clone()),
-                        )
-                    }
-                }),
-        }
+    ) -> Option<FoundClassAttribute> {
+        let obj = match super_obj {
+            SuperObj::Instance(obj) | SuperObj::Class(obj) => obj,
+        };
+        let member =
+            self.get_super_class_member(obj.class_object(), Some(start_lookup_cls), name)?;
+        let attr = if let Some(reason) = self.super_method_needs_impl_reason(&member) {
+            ClassAttribute::no_access(reason)
+        } else {
+            match super_obj {
+                SuperObj::Instance(obj) => self.as_instance_attribute(
+                    name,
+                    member.value.as_ref(),
+                    &Instance::of_self_type(obj),
+                ),
+                SuperObj::Class(obj) => self.as_class_attribute(
+                    name,
+                    member.value.as_ref(),
+                    &ClassBase::SelfType(obj.clone()),
+                ),
+            }
+        };
+        Some(FoundClassAttribute::declared(attr, member.defining_class))
     }
 
     fn super_method_needs_impl_reason(
@@ -6200,14 +6263,17 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// An attribute that a method assigns through `self` lives on the instance, so this lookup
     /// skips it and finds the first class-level member in the MRO. If no class-level member
     /// exists, it returns the instance-only member, so that the access can report it.
-    fn get_class_object_member(&self, cls: &Class, name: &Name) -> Option<Cow<'_, ClassField>> {
+    fn get_class_object_member(
+        &self,
+        cls: &Class,
+        name: &Name,
+    ) -> Option<WithDefiningClass<Cow<'_, ClassField>>> {
         self.get_field_from_mro(cls, name, &|cls, name| {
             self.get_field_from_current_class_only(cls, name)
                 .filter(|field| field.initialization() != ClassFieldInitialization::Method)
         })
         .filter(|member| !member.value.is_init_var())
-        .map(|member| member.value)
-        .or_else(|| self.get_class_member(cls, name))
+        .or_else(|| self.get_class_member_with_defining_class(cls, name))
     }
 
     /// Gets an attribute from a class definition.
@@ -6217,9 +6283,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ///
     /// Access is disallowed for instance-only attributes and for attributes whose
     /// type contains a class-scoped type parameter - e.g., `class A[T]: x: T`.
-    pub fn get_class_attribute(&self, cls: &ClassBase, name: &Name) -> Option<ClassAttribute> {
+    pub fn get_class_attribute(&self, cls: &ClassBase, name: &Name) -> Option<FoundClassAttribute> {
         self.get_class_object_member(cls.class_object(), name)
-            .map(|field| self.as_class_attribute(name, field.as_ref(), cls))
+            .map(|member| {
+                FoundClassAttribute::declared(
+                    self.as_class_attribute(name, member.value.as_ref(), cls),
+                    member.defining_class,
+                )
+            })
     }
 
     pub fn get_bounded_quantified_class_attribute(
@@ -6227,13 +6298,16 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         quantified: Quantified,
         class: &ClassType,
         name: &Name,
-    ) -> Option<ClassAttribute> {
+    ) -> Option<FoundClassAttribute> {
         self.get_class_object_member(class.class_object(), name)
-            .map(|field| {
-                self.as_class_attribute(
-                    name,
-                    field.as_ref(),
-                    &ClassBase::Quantified(quantified, class.clone()),
+            .map(|member| {
+                FoundClassAttribute::declared(
+                    self.as_class_attribute(
+                        name,
+                        member.value.as_ref(),
+                        &ClassBase::Quantified(quantified, class.clone()),
+                    ),
+                    member.defining_class,
                 )
             })
     }
@@ -7514,7 +7588,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         range: TextRange,
         errors: &ErrorCollector,
     ) -> Option<Type> {
-        if let Some(attr) = self.get_instance_attribute(cls, &dunder::GET) {
+        if let Some(attr) = self
+            .get_instance_attribute(cls, &dunder::GET)
+            .map(|found| found.attribute)
+        {
             // `__get__` is bound and called like a method, never re-fed through the
             // descriptor protocol. If it is itself a descriptor, recursing here would
             // loop forever, so report no usable getter.
@@ -7551,7 +7628,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         errors: &ErrorCollector,
     ) -> Option<Type> {
         if x.setter
-            && let Some(attr) = self.get_instance_attribute(&x.cls, &dunder::SET)
+            && let Some(attr) = self
+                .get_instance_attribute(&x.cls, &dunder::SET)
+                .map(|found| found.attribute)
         {
             Some(
                 self.resolve_get_class_attr(attr_name, attr, range, errors, None)
@@ -7594,8 +7673,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Return `__call__` as bound method when called on `Self`.
     pub fn self_as_dunder_call(&self, cls: &ClassType) -> Option<Type> {
-        if let Some(attr) = self.get_self_attribute(cls, &dunder::CALL) {
-            return self.resolve_dunder_call_attr(attr);
+        if let Some(found) = self.get_self_attribute(cls, &dunder::CALL) {
+            return self.resolve_dunder_call_attr(found.attribute);
         }
         None
     }
@@ -7608,15 +7687,15 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         quantified: Quantified,
         upper_bound: &ClassType,
     ) -> Option<Type> {
-        let attr =
+        let found =
             self.get_bounded_quantified_attribute(quantified.clone(), upper_bound, &dunder::CALL)?;
         if self.is_typed_dict_class(upper_bound.class_object()) {
             // As in `get_instance_special_method`, a TypedDict key is not a special method.
             return self
                 .get_typed_dict_attribute(upper_bound, &dunder::CALL)
-                .and_then(|attr| self.resolve_dunder_call_attr(attr));
+                .and_then(|found| self.resolve_dunder_call_attr(found.attribute));
         }
-        self.resolve_dunder_call_attr(attr)
+        self.resolve_dunder_call_attr(found.attribute)
     }
 
     fn callable_params_and_flags(ty: Type) -> Option<(ParamList, FuncFlags)> {

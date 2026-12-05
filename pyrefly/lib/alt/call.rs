@@ -606,7 +606,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     fn proxy_method_call_error(&self, ty: &Type) -> Option<NoAccessReason> {
         match ty {
             Type::ClassType(cls) | Type::SelfType(cls) => {
-                match self.get_instance_attribute(cls, &dunder::CALL) {
+                match self
+                    .get_instance_attribute(cls, &dunder::CALL)
+                    .map(|found| found.attribute)
+                {
                     Some(ClassAttribute::NoAccess(
                         error @ NoAccessReason::ProxyMethodTargetInvalid { .. },
                     )) => Some(error),
