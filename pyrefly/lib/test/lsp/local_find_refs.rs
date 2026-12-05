@@ -1495,3 +1495,39 @@ References:
         report.trim(),
     );
 }
+
+// A module attribute is also an export of that module, so it can be imported by name.
+#[test]
+fn module_attribute_references_include_imports() {
+    let foo = r#"
+bar = 1
+"#;
+    let main = r#"
+import foo
+from foo import bar
+
+foo.bar
+#   ^
+print(bar)
+"#;
+    let report =
+        get_batched_lsp_operations_report(&[("foo", foo), ("main", main)], get_global_test_report);
+    assert_eq!(
+        r#"
+# foo.py
+
+# main.py
+5 | foo.bar
+        ^
+References:
+3 | from foo import bar
+                    ^^^
+5 | foo.bar
+        ^^^
+7 | print(bar)
+          ^^^
+"#
+        .trim(),
+        report.trim(),
+    );
+}

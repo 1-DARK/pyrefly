@@ -5170,6 +5170,8 @@ impl<'a> Transaction<'a> {
     fn local_references_from_external_definition(
         &self,
         handle: &Handle,
+        definition_metadata: &DefinitionMetadata,
+        definition_name: &Name,
         definition_range: TextRange,
         module: &Module,
         dispatch_ancestors: Option<&HashSet<Class>>,
@@ -5179,20 +5181,31 @@ impl<'a> Transaction<'a> {
         let matches_definition = definition_matcher(module, definition_range);
         let mut references = Vec::new();
 
-        for ((imported_module_name, imported_name), ranges) in index
-            .externally_defined_variable_references
-            .iter()
-            .chain(&index.renamed_imports)
-        {
-            if let Some((imported_handle, resolved_name, export)) = self.resolve_named_import(
-                handle,
-                *imported_module_name,
-                imported_name.clone(),
-                FindPreference::default(),
-            ) && imported_handle.path().as_path() == module.path().as_path()
-                && matches_definition(export.location, resolved_name.as_str())
+        // An import resolves to a module or to a name that its module exports, so resolving
+        // this file's imports cannot find a class member, for example.
+        let is_importable = matches!(definition_metadata, DefinitionMetadata::Module)
+            || matches!(
+                self.get_exports(&handle.for_module(module.name(), module.path().dupe()))
+                    .get(definition_name),
+                Some(ExportLocation::ThisModule(export))
+                    if matches_definition(export.location, definition_name.as_str())
+            );
+        if is_importable {
+            for ((imported_module_name, imported_name), ranges) in index
+                .externally_defined_variable_references
+                .iter()
+                .chain(&index.renamed_imports)
             {
-                references.extend(ranges.iter().copied());
+                if let Some((imported_handle, resolved_name, export)) = self.resolve_named_import(
+                    handle,
+                    *imported_module_name,
+                    imported_name.clone(),
+                    FindPreference::default(),
+                ) && imported_handle.path().as_path() == module.path().as_path()
+                    && matches_definition(export.location, resolved_name.as_str())
+                {
+                    references.extend(ranges.iter().copied());
+                }
             }
         }
         references.extend(self.recorded_attribute_references(
@@ -5366,6 +5379,8 @@ impl<'a> Transaction<'a> {
         let mut references = if handle.path() != module.path() {
             self.local_references_from_external_definition(
                 handle,
+                &definition_metadata,
+                &definition_name,
                 definition_range,
                 module,
                 dispatch_ancestors,
