@@ -1088,8 +1088,6 @@ mod tests {
 
     use super::*;
     use crate::class::ClassType;
-    use crate::declaration::DeclarationId;
-    use crate::def_path::DefPath;
     use crate::identity::IdentityIgnored;
     use crate::lit_int::LitInt;
     use crate::quantified::AnchorIndex;
@@ -1099,6 +1097,7 @@ mod tests {
     use crate::quantified::QuantifiedKind;
     use crate::quantified::QuantifiedOrigin;
     use crate::test_type_env::TestTypeEnv;
+    use crate::test_type_env::test_decl;
     use crate::test_type_env::test_module_key;
     use crate::type_var::PreInferenceVariance;
     use crate::type_var::Restriction;
@@ -1267,7 +1266,7 @@ mod tests {
         TypeVar::new_with_kind(
             Identifier::new(Name::new(name), TextRange::empty(TextSize::new(0))),
             fake_module("__test__"),
-            DeclarationId::new(DefPath::top_level().child(name, 0)),
+            test_decl(fake_module("__test__").key(), name),
             kind,
             Restriction::Unrestricted,
             None,
@@ -1288,7 +1287,7 @@ mod tests {
             QuantifiedIdentity::new(
                 test_module_key("__test__"),
                 AnchorIndex::first(QuantifiedAnchor::None),
-                QuantifiedOrigin::Pep695,
+                QuantifiedOrigin::Synthetic,
             ),
             Name::new(name),
             kind,

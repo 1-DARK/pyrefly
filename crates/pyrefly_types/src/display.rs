@@ -155,9 +155,9 @@ impl QNameInfo {
 /// The qualified name of a type variable or sentinel type, and its declaration.
 fn declared(t: &Type) -> Option<(&QName, DeclarationId)> {
     match t {
-        Type::TypeVar(t) => Some((t.qname(), t.declaration())),
-        Type::TypeVarTuple(t) => Some((t.qname(), t.declaration())),
-        Type::ParamSpec(t) => Some((t.qname(), t.declaration())),
+        Type::TypeVar(t) => Some((t.qname(), t.decl().id)),
+        Type::TypeVarTuple(t) => Some((t.qname(), t.decl().id)),
+        Type::ParamSpec(t) => Some((t.qname(), t.decl().id)),
         Type::Sentinel(t) => Some((t.qname(), t.declaration())),
         _ => None,
     }
@@ -1176,7 +1176,7 @@ impl<'a> TypeDisplayContext<'a> {
                 let type_var_qname = self.stdlib.map(|s| s.type_var().qname(self.env));
                 output.write_builtin("TypeVar", type_var_qname)?;
                 output.write_str("[")?;
-                output.write_declared(t.qname(), t.declaration())?;
+                output.write_declared(t.qname(), t.decl().id)?;
                 output.write_str("]")
             }
             Type::Sentinel(t) => output.write_declared(t.qname(), t.declaration()),
@@ -1184,14 +1184,14 @@ impl<'a> TypeDisplayContext<'a> {
                 let type_var_tuple_qname = self.stdlib.map(|s| s.type_var_tuple().qname(self.env));
                 output.write_builtin("TypeVarTuple", type_var_tuple_qname)?;
                 output.write_str("[")?;
-                output.write_declared(t.qname(), t.declaration())?;
+                output.write_declared(t.qname(), t.decl().id)?;
                 output.write_str("]")
             }
             Type::ParamSpec(t) => {
                 let param_spec_qname = self.stdlib.map(|s| s.param_spec().qname(self.env));
                 output.write_builtin("ParamSpec", param_spec_qname)?;
                 output.write_str("[")?;
-                output.write_declared(t.qname(), t.declaration())?;
+                output.write_declared(t.qname(), t.decl().id)?;
                 output.write_str("]")
             }
             Type::SelfType(cls) => {
@@ -2081,7 +2081,6 @@ pub mod tests {
     use crate::data_frame::DataFrameKind;
     use crate::data_frame::DataFrameSchema;
     use crate::data_frame::SchemaRole;
-    use crate::declaration::DeclarationId;
     use crate::def_path::DefPath;
     use crate::dimension::Int;
     use crate::dimension::canonicalize;
@@ -2100,6 +2099,7 @@ pub mod tests {
     use crate::quantified::QuantifiedOrigin;
     use crate::shaped_array::IntTuple;
     use crate::test_type_env::TestTypeEnv;
+    use crate::test_type_env::test_decl;
     use crate::test_type_env::test_module_key;
     use crate::tuple::Tuple;
     use crate::type_alias::TypeAlias;
@@ -2136,7 +2136,7 @@ pub mod tests {
         let identity = QuantifiedIdentity::new(
             test_module_key("__test__"),
             AnchorIndex::new(QuantifiedAnchor::None, ordinal),
-            QuantifiedOrigin::Pep695,
+            QuantifiedOrigin::Synthetic,
         );
         Quantified::new(
             identity,
@@ -2156,8 +2156,8 @@ pub mod tests {
         );
         TypeVar::new(
             Identifier::new(Name::new(name), TextRange::empty(TextSize::new(range))),
-            mi,
-            DeclarationId::new(DefPath::top_level().child(name, 0)),
+            mi.dupe(),
+            test_decl(mi.key(), name),
             Restriction::Unrestricted,
             None,
             PreInferenceVariance::Invariant,
@@ -4078,8 +4078,8 @@ def overloaded_func[T](
         );
         let tv_tuple = crate::type_var_tuple::TypeVarTuple::new(
             Identifier::new(Name::new("Ts"), TextRange::empty(TextSize::new(70))),
-            mi,
-            DeclarationId::new(DefPath::top_level().child("Ts", 0)),
+            mi.dupe(),
+            test_decl(mi.key(), "Ts"),
             None,
             PreInferenceVariance::Invariant,
         );
@@ -4123,8 +4123,8 @@ def overloaded_func[T](
         );
         let param_spec = crate::param_spec::ParamSpec::new(
             Identifier::new(Name::new("P"), TextRange::empty(TextSize::new(75))),
-            mi,
-            DeclarationId::new(DefPath::top_level().child("P", 0)),
+            mi.dupe(),
+            test_decl(mi.key(), "P"),
             None,
             PreInferenceVariance::Invariant,
         );

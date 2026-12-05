@@ -399,9 +399,9 @@ impl<'a> MemberRenderer<'a> {
                 param.default(self.env).is_none()
                     && matches!(
                         param.identity().origin,
-                        QuantifiedOrigin::Pep695
-                            | QuantifiedOrigin::ScopedLegacy
-                            | QuantifiedOrigin::InferredLegacy
+                        QuantifiedOrigin::Pep695(_)
+                            | QuantifiedOrigin::ScopedLegacy(_)
+                            | QuantifiedOrigin::InferredLegacy(_)
                     )
             });
         let erased;

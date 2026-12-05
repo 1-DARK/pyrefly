@@ -102,6 +102,8 @@ use crate::types::alias::resolve_typeshed_alias;
 use crate::types::facet::UnresolvedFacetKind;
 use crate::types::quantified::QuantifiedAnchor;
 use crate::types::quantified::QuantifiedKind;
+use crate::types::quantified::TParamDecl;
+use crate::types::quantified::TParamOwner;
 use crate::types::special_form::SpecialForm;
 use crate::types::types::AnyStyle;
 
@@ -669,16 +671,39 @@ impl<'a> BindingsBuilder<'a> {
                 self.ensure_expr(&mut kw.value, static_type_usage);
             }
         }
-        let declaration = self.push_declaration(name, name.range);
+        let decl = self.legacy_tparam_decl(name, call, kind);
         self.bind_static_assignment(name, |ann| {
             Binding::TypeVar(Box::new((
                 ann,
                 Ast::expr_name_identifier(name.clone()),
                 Box::new(call.clone()),
                 kind,
-                declaration,
+                decl,
             )))
         })
+    }
+
+    /// Record the declaration of the legacy type variable `name`, of kind `kind`, that `call`
+    /// declares.
+    fn legacy_tparam_decl(
+        &mut self,
+        name: &ExprName,
+        call: &ExprCall,
+        kind: QuantifiedKind,
+    ) -> TParamDecl {
+        let has_keyword = |id: &str| {
+            call.arguments
+                .keywords
+                .iter()
+                .any(|kw| kw.arg.as_ref().is_some_and(|arg| arg.id == id))
+        };
+        TParamDecl {
+            module: self.module_info.key(),
+            id: self.push_declaration(name, name.range),
+            has_restriction: matches!(kind, QuantifiedKind::TypeVar | QuantifiedKind::IntVar)
+                && (call.arguments.args.len() > 1 || has_keyword("bound")),
+            has_default: has_keyword("default"),
+        }
     }
 
     fn ensure_type_var_tuple_and_param_spec_args(&mut self, call: &mut ExprCall) {
@@ -708,26 +733,26 @@ impl<'a> BindingsBuilder<'a> {
 
     fn assign_param_spec(&mut self, name: &ExprName, call: &mut ExprCall) {
         self.ensure_type_var_tuple_and_param_spec_args(call);
-        let declaration = self.push_declaration(name, name.range);
+        let decl = self.legacy_tparam_decl(name, call, QuantifiedKind::ParamSpec);
         self.bind_static_assignment(name, |ann| {
             Binding::ParamSpec(Box::new((
                 ann,
                 Ast::expr_name_identifier(name.clone()),
                 Box::new(call.clone()),
-                declaration,
+                decl,
             )))
         })
     }
 
     fn assign_type_var_tuple(&mut self, name: &ExprName, call: &mut ExprCall) {
         self.ensure_type_var_tuple_and_param_spec_args(call);
-        let declaration = self.push_declaration(name, name.range);
+        let decl = self.legacy_tparam_decl(name, call, QuantifiedKind::TypeVarTuple);
         self.bind_static_assignment(name, |ann| {
             Binding::TypeVarTuple(Box::new((
                 ann,
                 Ast::expr_name_identifier(name.clone()),
                 Box::new(call.clone()),
-                declaration,
+                decl,
             )))
         })
     }
@@ -1619,7 +1644,8 @@ impl<'a> BindingsBuilder<'a> {
                     if let Some(params) = &mut x.type_params {
                         self.type_params(
                             params,
-                            QuantifiedAnchor::TypeAlias(type_alias_index),
+                            TParamOwner::TypeAlias(type_alias_index),
+                            name.range,
                             None,
                         );
                     }

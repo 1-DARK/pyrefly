@@ -94,6 +94,7 @@ use crate::config::error_kind::ErrorKind;
 use crate::export::special::SpecialExport;
 use crate::types::function::FuncDefIndex;
 use crate::types::quantified::QuantifiedAnchor;
+use crate::types::quantified::TParamOwner;
 use crate::types::types::AnyStyle;
 
 struct Decorators {
@@ -503,7 +504,12 @@ impl<'a> BindingsBuilder<'a> {
     ) {
         let tparams = x.type_params.as_mut().map(|tparams| {
             let owner = parent.owner_path(&self.module_info, func_name.id.as_str());
-            self.type_params(tparams, QuantifiedAnchor::Function(def_index), owner)
+            self.type_params(
+                tparams,
+                TParamOwner::Function(def_index),
+                func_name.range,
+                owner,
+            )
         });
 
         let mut legacy =

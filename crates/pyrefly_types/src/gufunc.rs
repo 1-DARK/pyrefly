@@ -586,6 +586,7 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::Arc;
 
+    use dupe::Dupe;
     use pyrefly_python::module::Module;
     use pyrefly_python::module_name::ModuleName;
     use pyrefly_python::module_path::ModulePath;
@@ -596,9 +597,8 @@ mod tests {
     use ruff_text_size::TextSize;
 
     use super::*;
-    use crate::declaration::DeclarationId;
-    use crate::def_path::DefPath;
     use crate::test_type_env::TestTypeEnv;
+    use crate::test_type_env::test_decl;
     use crate::type_var::PreInferenceVariance;
     use crate::type_var_tuple::TypeVarTuple;
     use crate::types::Type;
@@ -638,14 +638,15 @@ mod tests {
     }
 
     fn named_variadic_middle(name: &str) -> Type {
+        let module = Module::new(
+            ModuleName::from_str("__test__"),
+            ModulePath::filesystem(PathBuf::from("__test__")),
+            Arc::new("fake module contents".to_owned()),
+        );
         Type::TypeVarTuple(TypeVarTuple::new(
             Identifier::new(Name::new(name), TextRange::empty(TextSize::new(0))),
-            Module::new(
-                ModuleName::from_str("__test__"),
-                ModulePath::filesystem(PathBuf::from("__test__")),
-                Arc::new("fake module contents".to_owned()),
-            ),
-            DeclarationId::new(DefPath::top_level().child(name, 0)),
+            module.dupe(),
+            test_decl(module.key(), name),
             None,
             PreInferenceVariance::Invariant,
         ))

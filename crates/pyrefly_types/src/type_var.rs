@@ -22,7 +22,6 @@ use pyrefly_util::visit::Visit;
 use pyrefly_util::visit::VisitMut;
 use ruff_python_ast::Identifier;
 
-use crate::declaration::DeclarationId;
 use crate::dimension::gradual_size;
 use crate::env::TypeEnv;
 use crate::equality::TypeEq;
@@ -30,6 +29,7 @@ use crate::equality::TypeEqCtx;
 use crate::heap::TypeHeap;
 use crate::quantified::Quantified;
 use crate::quantified::QuantifiedKind;
+use crate::quantified::TParamDecl;
 use crate::quantified::TypeVarLike;
 use crate::simplify::unions;
 use crate::types::Type;
@@ -178,7 +178,7 @@ impl Display for Variance {
 #[derive(Debug, PartialEq, TypeEq, TypeOrd, Eq, Ord, PartialOrd)]
 struct TypeVarInner {
     qname: QName,
-    declaration: DeclarationId,
+    decl: TParamDecl,
     kind: QuantifiedKind,
     restriction: Restriction,
     default: Option<Type>,
@@ -191,8 +191,8 @@ impl TypeVarLike for TypeVar {
         &self.0.qname
     }
 
-    fn declaration(&self) -> DeclarationId {
-        self.0.declaration
+    fn decl(&self) -> TParamDecl {
+        self.0.decl
     }
 
     fn kind(&self) -> QuantifiedKind {
@@ -216,7 +216,7 @@ impl TypeVar {
     pub fn new(
         name: Identifier,
         module: Module,
-        declaration: DeclarationId,
+        decl: TParamDecl,
         restriction: Restriction,
         default: Option<Type>,
         variance: PreInferenceVariance,
@@ -224,7 +224,7 @@ impl TypeVar {
         Self::new_with_kind(
             name,
             module,
-            declaration,
+            decl,
             QuantifiedKind::TypeVar,
             restriction,
             default,
@@ -235,7 +235,7 @@ impl TypeVar {
     pub fn new_with_kind(
         name: Identifier,
         module: Module,
-        declaration: DeclarationId,
+        decl: TParamDecl,
         kind: QuantifiedKind,
         restriction: Restriction,
         default: Option<Type>,
@@ -244,7 +244,7 @@ impl TypeVar {
         Self(ArcId::new(TypeVarInner {
             // TODO: properly take parent from caller of new()
             qname: QName::new(name, NestingContext::toplevel(), module),
-            declaration,
+            decl,
             kind,
             restriction,
             default,

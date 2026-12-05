@@ -1533,8 +1533,6 @@ mod tests {
     use ruff_text_size::TextSize;
 
     use crate::class::ClassType;
-    use crate::declaration::DeclarationId;
-    use crate::def_path::DefPath;
     use crate::dimension::Int;
     use crate::dimension::gradual_size;
     use crate::env::TypeEnv;
@@ -1562,6 +1560,7 @@ mod tests {
     use crate::shaped_array::shape_to_tuple_carrier_arg;
     use crate::shaped_array::tuple_carrier_to_shape;
     use crate::test_type_env::TestTypeEnv;
+    use crate::test_type_env::test_decl;
     use crate::test_type_env::test_module_key;
     use crate::tuple::Tuple;
     use crate::type_var::PreInferenceVariance;
@@ -1645,7 +1644,7 @@ mod tests {
         TypeVar::new_with_kind(
             Identifier::new(Name::new(name), TextRange::empty(TextSize::new(0))),
             fake_module("__test__"),
-            DeclarationId::new(DefPath::top_level().child(name, 0)),
+            test_decl(fake_module("__test__").key(), name),
             kind,
             Restriction::Unrestricted,
             None,
@@ -1657,7 +1656,7 @@ mod tests {
         TypeVarTuple::new(
             Identifier::new(Name::new(name), TextRange::empty(TextSize::new(0))),
             fake_module("__test__"),
-            DeclarationId::new(DefPath::top_level().child(name, 0)),
+            test_decl(fake_module("__test__").key(), name),
             None,
             PreInferenceVariance::Invariant,
         )
@@ -1668,7 +1667,7 @@ mod tests {
             QuantifiedIdentity::new(
                 test_module_key("__test__"),
                 AnchorIndex::first(QuantifiedAnchor::None),
-                QuantifiedOrigin::Pep695,
+                QuantifiedOrigin::Synthetic,
             ),
             Name::new(name),
             kind,
@@ -1684,7 +1683,7 @@ mod tests {
             QuantifiedIdentity::new(
                 test_module_key("__test__"),
                 AnchorIndex::first(QuantifiedAnchor::None),
-                QuantifiedOrigin::Pep695,
+                QuantifiedOrigin::Synthetic,
             ),
             Name::new(name),
             QuantifiedKind::TypeVar,
@@ -1699,7 +1698,7 @@ mod tests {
         Type::TypeVar(TypeVar::new_with_kind(
             Identifier::new(Name::new(name), TextRange::empty(TextSize::new(0))),
             fake_module("__test__"),
-            DeclarationId::new(DefPath::top_level().child(name, 0)),
+            test_decl(fake_module("__test__").key(), name),
             QuantifiedKind::TypeVar,
             restriction,
             None,
@@ -2143,7 +2142,7 @@ mod tests {
             QuantifiedIdentity::new(
                 test_module_key("__test__"),
                 AnchorIndex::first(QuantifiedAnchor::None),
-                QuantifiedOrigin::Pep695,
+                QuantifiedOrigin::Synthetic,
             ),
             Name::new("N"),
             QuantifiedKind::IntVar,
@@ -2189,7 +2188,7 @@ mod tests {
             QuantifiedIdentity::new(
                 test_module_key("__test__"),
                 AnchorIndex::first(QuantifiedAnchor::None),
-                QuantifiedOrigin::Pep695,
+                QuantifiedOrigin::Synthetic,
             ),
             Name::new("S"),
             QuantifiedKind::TypeVarTuple,
@@ -2240,7 +2239,7 @@ mod tests {
             QuantifiedIdentity::new(
                 test_module_key("__test__"),
                 AnchorIndex::first(QuantifiedAnchor::None),
-                QuantifiedOrigin::Pep695,
+                QuantifiedOrigin::Synthetic,
             ),
             Name::new("S"),
             QuantifiedKind::TypeVar,
@@ -2429,7 +2428,7 @@ mod tests {
             QuantifiedIdentity::new(
                 test_module_key("__test__"),
                 AnchorIndex::first(QuantifiedAnchor::None),
-                QuantifiedOrigin::Pep695,
+                QuantifiedOrigin::Synthetic,
             ),
             Name::new("Shape"),
             QuantifiedKind::TypeVar,

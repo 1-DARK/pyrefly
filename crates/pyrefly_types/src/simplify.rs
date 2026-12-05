@@ -919,7 +919,7 @@ mod tests {
             QuantifiedIdentity::new(
                 test_module_key("__test__"),
                 AnchorIndex::new(QuantifiedAnchor::None, 0),
-                QuantifiedOrigin::Pep695,
+                QuantifiedOrigin::Synthetic,
             ),
             Name::new_static("T"),
             QuantifiedKind::TypeVar,
@@ -1025,7 +1025,7 @@ mod tests {
         let q_id = QuantifiedIdentity::new(
             test_module_key("test"),
             AnchorIndex::new(QuantifiedAnchor::None, 0),
-            QuantifiedOrigin::ScopedLegacy,
+            QuantifiedOrigin::Synthetic,
         );
         let tvt = Quantified::new(
             q_id,

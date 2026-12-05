@@ -934,7 +934,7 @@ impl BindingsBuilder<'_> {
                 QuantifiedIdentity::new(
                     self.module_info.key(),
                     AnchorIndex::new(anchor, index as u32),
-                    QuantifiedOrigin::ShapeDeclaration,
+                    QuantifiedOrigin::ShapeDeclaration { required },
                 ),
                 name,
                 quantified_kind,

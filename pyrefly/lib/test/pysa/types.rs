@@ -484,7 +484,7 @@ class MyTypedDict(TypedDict):
                     QuantifiedIdentity::new(
                         test_module_key("__test__"),
                         AnchorIndex::first(QuantifiedAnchor::None),
-                        QuantifiedOrigin::Pep695,
+                        QuantifiedOrigin::Synthetic,
                     ),
                     /* default */ None,
                     Restriction::Bound(context.answers_context.answers.heap().mk_class_type(
@@ -517,7 +517,7 @@ class MyTypedDict(TypedDict):
                     QuantifiedIdentity::new(
                         test_module_key("__test__"),
                         AnchorIndex::new(QuantifiedAnchor::None, 2),
-                        QuantifiedOrigin::Pep695,
+                        QuantifiedOrigin::Synthetic,
                     ),
                     None,
                     Restriction::flag(FlagDomain::of(FlagMember::Int)),
@@ -566,7 +566,7 @@ class MyTypedDict(TypedDict):
                     QuantifiedIdentity::new(
                         test_module_key("__test__"),
                         AnchorIndex::new(QuantifiedAnchor::None, 3),
-                        QuantifiedOrigin::Pep695,
+                        QuantifiedOrigin::Synthetic,
                     ),
                     None,
                     Restriction::flag(union_flag_domain),
@@ -599,7 +599,7 @@ class MyTypedDict(TypedDict):
                     QuantifiedIdentity::new(
                         test_module_key("__test__"),
                         AnchorIndex::new(QuantifiedAnchor::None, 1),
-                        QuantifiedOrigin::Pep695,
+                        QuantifiedOrigin::Synthetic,
                     ),
                     /* default */ None,
                     Restriction::Constraints(vec![

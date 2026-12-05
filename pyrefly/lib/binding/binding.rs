@@ -106,6 +106,7 @@ use crate::types::quantified::AnchorIndex;
 use crate::types::quantified::Quantified;
 use crate::types::quantified::QuantifiedIdentity;
 use crate::types::quantified::QuantifiedKind;
+use crate::types::quantified::TParamDecl;
 use crate::types::stdlib::Stdlib;
 use crate::types::type_info::JoinStyle;
 use crate::types::type_info::TypeInfo;
@@ -2769,7 +2770,7 @@ pub enum Binding {
             Identifier,
             Box<ExprCall>,
             QuantifiedKind,
-            DeclarationId,
+            TParamDecl,
         )>,
     ),
     ParamSpec(
@@ -2777,7 +2778,7 @@ pub enum Binding {
             Option<Idx<KeyAnnotation>>,
             Identifier,
             Box<ExprCall>,
-            DeclarationId,
+            TParamDecl,
         )>,
     ),
     TypeVarTuple(
@@ -2785,7 +2786,7 @@ pub enum Binding {
             Option<Idx<KeyAnnotation>>,
             Identifier,
             Box<ExprCall>,
-            DeclarationId,
+            TParamDecl,
         )>,
     ),
     /// An expression returned from a function.

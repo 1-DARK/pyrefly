@@ -11,6 +11,7 @@ use std::fmt::Display;
 use std::hash::Hash;
 use std::hash::Hasher;
 
+use dupe::Dupe;
 use parse_display::Display;
 use pyrefly_derive::TypeEq;
 use pyrefly_derive::TypeOrd;
@@ -30,6 +31,7 @@ use crate::class::ClassType;
 use crate::declaration::DeclarationId;
 use crate::dimension::gradual_size;
 use crate::env::TypeEnv;
+use crate::equality::TypeEq;
 use crate::function::FuncDefId;
 use crate::function::FuncDefIndex;
 use crate::heap::TypeHeap;
@@ -42,28 +44,54 @@ use crate::type_var::PreInferenceVariance;
 use crate::type_var::Restriction;
 use crate::types::Type;
 
+/// A type parameter declaration: a PEP 695 type parameter, or the assignment of a legacy
+/// `TypeVar`, `ParamSpec` or `TypeVarTuple`, named by its module and its id there. The module is
+/// identified by its path as well as its name, because two files can have the same module name,
+/// and a type can refer to declarations in a file that its own module name does not resolve to.
+/// The flags record whether the declaration writes a bound or constraints and whether it writes a
+/// default, so that a declaration without them needs no lookup.
+#[derive(Debug, Clone, Copy, Dupe, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TParamDecl {
+    pub module: ModuleKey,
+    pub id: DeclarationId,
+    pub has_restriction: bool,
+    pub has_default: bool,
+}
+
+impl TypeEq for TParamDecl {}
+impl TypeOrd for TParamDecl {}
+
 /// Discriminator for the origin of a `Quantified`, making collisions structurally impossible
-/// between quantifieds that share the same anchor but have different origins.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+/// between quantifieds that share the same anchor but have different origins. It also identifies
+/// the declaration or the role that determines the quantified's bound and default.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum QuantifiedOrigin {
-    /// Legacy TypeVar scoped to a function/class/alias owner.
-    ScopedLegacy,
-    /// Legacy TypeVar that solving finds in a type, such as the value of a type alias or a
-    /// callable annotation, rather than one that binding finds in its owner's signature or bases.
-    InferredLegacy,
-    /// PEP 695 type parameter.
-    Pep695,
+    /// A legacy type variable declared by the `TParamDecl`, as a type parameter of the definition
+    /// that the anchor names.
+    ScopedLegacy(TParamDecl),
+    /// A legacy type variable declared by the `TParamDecl`, which solving finds in a type, such as
+    /// the value of a type alias or a callable annotation, rather than one that binding finds in
+    /// its owner's signature or bases.
+    InferredLegacy(TParamDecl),
+    /// A PEP 695 type parameter declared by the `TParamDecl`.
+    Pep695(TParamDecl),
     /// Synthetic quantified created by pyrefly rather than written in source.
-    Synthetic {
-        /// Is this a Self quantified synthesized for `__new__` on a class?
-        is_self: bool,
-    },
-    /// Self in an unbound instance method, whose nominal bound supplies an inference fallback.
+    Synthetic,
+    /// The `Self` of `__new__` on an instance of the class that the anchor names. Its bound is the
+    /// instance's type, which the quantified stores, because it can be any specialization of the
+    /// class.
+    SelfOf,
+    /// Self in an unbound instance method of the class that the anchor names, whose nominal bound,
+    /// which the quantified stores, supplies an inference fallback.
     UnboundMethodSelf,
-    /// An inferred receiver shared by an instance method and a classmethod wrapper.
+    /// An inferred receiver shared by an instance method and a classmethod wrapper, bounded by
+    /// the gradual instance and class object of the method's class, which the quantified stores.
     MethodReceiver,
     /// A dimension or variadic shape declared by a shape declaration on a class or function.
-    ShapeDeclaration,
+    ShapeDeclaration {
+        /// Whether a value must be given for it.
+        required: bool,
+    },
     /// Synthetic binder for the parameter of an `IntTuples` mapper.
     MapIntTuplesParameter,
     /// De Bruijn sentinel used only while comparing `MapIntTuples` lambdas.
@@ -72,7 +100,7 @@ pub enum QuantifiedOrigin {
 
 impl QuantifiedOrigin {
     pub fn synthetic() -> Self {
-        Self::Synthetic { is_self: false }
+        Self::Synthetic
     }
 }
 
@@ -90,6 +118,26 @@ pub enum QuantifiedAnchor {
     TypeAlias(TypeAliasIndex),
     /// The parameter of a type-level lambda, by its `LambdaParamId`.
     LambdaParameter(u32),
+}
+
+/// A definition that declares PEP 695 type parameters, or that legacy type variables are type
+/// parameters of: a class, a function or a type alias.
+#[derive(Debug, Clone, Copy, Dupe, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum TParamOwner {
+    Class(ClassDefId),
+    Function(FuncDefIndex),
+    TypeAlias(TypeAliasIndex),
+}
+
+impl TParamOwner {
+    /// The anchor of the quantifieds that the definition owns.
+    pub fn anchor(self) -> QuantifiedAnchor {
+        match self {
+            Self::Class(id) => QuantifiedAnchor::Class(id),
+            Self::Function(id) => QuantifiedAnchor::Function(id),
+            Self::TypeAlias(id) => QuantifiedAnchor::TypeAlias(id),
+        }
+    }
 }
 
 /// A definition plus an index that disambiguates the quantifieds of the same origin that it owns,
@@ -149,7 +197,8 @@ impl QuantifiedIdentity {
     }
 }
 
-// None of these types contain Type values; they are visit leaves.
+// These types are visit leaves. An origin can hold a type that determines a bound, which a visit
+// of the quantified does not reach, as it does not reach the bound.
 impl<To> Visit<To> for QuantifiedOrigin {
     const RECURSE_CONTAINS: bool = false;
     fn recurse<'a>(&'a self, _: &mut dyn FnMut(&'a To)) {}
@@ -333,8 +382,8 @@ impl Display for QuantifiedIdentity {
 /// A legacy type variable, declared with `TypeVar(...)`, `ParamSpec(...)`, or `TypeVarTuple(...)`.
 pub trait TypeVarLike {
     fn qname(&self) -> &QName;
-    /// The declaration of the variable in its module.
-    fn declaration(&self) -> DeclarationId;
+    /// The declaration of the variable.
+    fn decl(&self) -> TParamDecl;
 
     fn kind(&self) -> QuantifiedKind;
     fn default(&self) -> Option<&Type>;

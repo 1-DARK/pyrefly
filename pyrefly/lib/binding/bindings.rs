@@ -29,6 +29,7 @@ use pyrefly_python::sys_info::SysInfo;
 use pyrefly_types::class::Class;
 use pyrefly_types::class::ClassDefId;
 use pyrefly_types::class::ClassFields;
+use pyrefly_types::declaration::DeclarationId;
 use pyrefly_types::def_path::DefPath;
 use pyrefly_types::function::FuncDef;
 use pyrefly_types::function::FuncDefIndex;
@@ -157,6 +158,8 @@ use crate::types::quantified::QuantifiedAnchor;
 use crate::types::quantified::QuantifiedIdentity;
 use crate::types::quantified::QuantifiedKind;
 use crate::types::quantified::QuantifiedOrigin;
+use crate::types::quantified::TParamDecl;
+use crate::types::quantified::TParamOwner;
 use crate::types::special_form::SpecialForm;
 use crate::types::types::AnyStyle;
 
@@ -3164,13 +3167,14 @@ impl<'a> BindingsBuilder<'a> {
         );
     }
 
-    /// Bind the PEP 695 type parameters of the definition that `anchor` names. `owner` is the
-    /// qualified name that displays of the parameters show, if any.
+    /// Bind the PEP 695 type parameters of `owner`, whose name is at `owner_name`.
+    /// `display_owner` is the qualified name that displays of the parameters show, if any.
     pub fn type_params(
         &mut self,
         x: &mut TypeParams,
-        anchor: QuantifiedAnchor,
-        owner: Option<Name>,
+        owner: TParamOwner,
+        owner_name: TextRange,
+        display_owner: Option<Name>,
     ) -> SmallSet<Name> {
         let mut names = SmallSet::new();
         for (index, x) in x.type_params.iter_mut().enumerate() {
@@ -3265,10 +3269,16 @@ impl<'a> BindingsBuilder<'a> {
             };
             self.scopes
                 .add_scoped_type_parameter_to_current_static(&name);
+            let decl = TParamDecl {
+                module: self.module_info.key(),
+                id: self.type_parameter_declaration(owner_name, &name),
+                has_restriction: bound.is_some() || constraints.is_some(),
+                has_default: default.is_some(),
+            };
             let identity = QuantifiedIdentity::new(
                 self.module_info.key(),
-                AnchorIndex::new(anchor, index as u32),
-                QuantifiedOrigin::Pep695,
+                AnchorIndex::new(owner.anchor(), index as u32),
+                QuantifiedOrigin::Pep695(decl),
             );
             self.bind_definition(
                 &name,
@@ -3279,7 +3289,7 @@ impl<'a> BindingsBuilder<'a> {
                     default,
                     bound,
                     constraints,
-                    owner: owner.clone(),
+                    owner: display_owner.clone(),
                 })),
                 FlowStyle::Other,
             );
@@ -3806,6 +3816,24 @@ impl<'a> BindingsBuilder<'a> {
                     .0
             });
         self.def_paths.next(scope, name)
+    }
+
+    /// Record the declaration of the PEP 695 type parameter `name` of the definition whose name is
+    /// at `owner_name`. The parameter's path extends the definition's path, and the parameters are
+    /// bound before the definition's body, so they come first among the definitions with their
+    /// names in its scope: definitions outside the owner never change their ids, and definitions
+    /// in its body never share them.
+    fn type_parameter_declaration(
+        &mut self,
+        owner_name: TextRange,
+        name: &Identifier,
+    ) -> DeclarationId {
+        let (owner_path, _) = self.def_paths.get(owner_name).expect(
+            "a class, function or type alias gets its path before its type parameters are bound",
+        );
+        let (path, _) = self.def_paths.next(owner_path, name);
+        self.metadata
+            .push_declaration(DeclarationId::new(path), name.range)
     }
 
     /// Record the definition of the type alias `name` in the current scope and return its id, told

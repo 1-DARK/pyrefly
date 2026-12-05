@@ -2929,6 +2929,33 @@ fn test_type_alias_added_before_another_type_alias() {
     i.check(&["foo"], &["foo"]);
 }
 
+/// A PEP 695 type parameter is counted among the definitions with its name in the scope of the
+/// definition that declares it, so other definitions with that name, including the type
+/// parameters of a definition added above, change neither its id nor that of a module-level type
+/// variable with the same name: a module that reads them is not rechecked.
+#[test]
+fn test_type_parameter_ids_ignore_other_definitions_with_their_name() {
+    let mut i = Incremental::new();
+
+    let foo = |added: &str| {
+        format!(
+            "from typing import TypeVar\nT = TypeVar('T')\n{added}def f[T](x: T) -> T: ...\ndef g[T](x: T) -> list[T]: ..."
+        )
+    };
+    i.set("foo", &foo(""));
+    i.set(
+        "bar",
+        "from foo import T, f, g\ndef h(x: T) -> T: ...\nx = f(1)\ny = g('')",
+    );
+    i.check(&["bar"], &["foo", "bar"]);
+
+    i.set(
+        "foo",
+        &foo("def e[T](x: T) -> T: ...\nclass C:\n    T = 1\n    def m[T](self, x: T) -> T: ...\n"),
+    );
+    i.check(&["foo"], &["foo"]);
+}
+
 /// A declaration of a type variable that is added above another one, or inside a function, does not
 /// change the other type variable, so a module that uses only the other one is not rechecked.
 #[test]

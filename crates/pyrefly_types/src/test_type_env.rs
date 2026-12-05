@@ -43,6 +43,7 @@ use crate::quantified::QuantifiedAnchor;
 use crate::quantified::QuantifiedIdentity;
 use crate::quantified::QuantifiedKind;
 use crate::quantified::QuantifiedOrigin;
+use crate::quantified::TParamDecl;
 use crate::stdlib::Stdlib;
 use crate::type_alias::TypeAliasDef;
 use crate::type_alias::TypeAliasIndex;
@@ -76,6 +77,17 @@ const STDLIB_TYPE_VARS: &[&str] = &[
 pub fn test_module_key(name: &str) -> ModuleKey {
     let name = ModuleName::from_str(name);
     ModuleKey::new(name, &namespace_path(name))
+}
+
+/// A declaration of the type variable `name` at the top level of `module`, which writes no bound and
+/// no default.
+pub fn test_decl(module: ModuleKey, name: &str) -> TParamDecl {
+    TParamDecl {
+        module,
+        id: DeclarationId::new(DefPath::top_level().child(name, 0)),
+        has_restriction: false,
+        has_default: false,
+    }
 }
 
 /// The path of the module `name` of a `TestTypeEnv`, a namespace package (see `TestTypeEnv`).
@@ -183,16 +195,22 @@ impl TestTypeEnv {
         use PreInferenceVariance::Invariant;
         // Like typeshed's module-level type variables, a type variable is identified by its
         // module and name, so classes that share one (`list` and `set` share `_T`) agree.
+        let module = self.namespace_module(module).key();
         let tparam = |name: &str, variance, bound: Option<Type>, default: Option<Type>| {
             let index = STDLIB_TYPE_VARS
                 .iter()
                 .position(|type_var| *type_var == name)
                 .expect("every standard library type variable is in `STDLIB_TYPE_VARS`");
+            let decl = TParamDecl {
+                has_restriction: bound.is_some(),
+                has_default: default.is_some(),
+                ..test_decl(module, name)
+            };
             Quantified::new(
                 QuantifiedIdentity::new(
-                    self.namespace_module(module).key(),
+                    module,
                     AnchorIndex::new(QuantifiedAnchor::None, index as u32),
-                    QuantifiedOrigin::ScopedLegacy,
+                    QuantifiedOrigin::ScopedLegacy(decl),
                 ),
                 Name::new(name),
                 QuantifiedKind::TypeVar,
@@ -420,7 +438,7 @@ mod tests {
             QuantifiedIdentity::new(
                 test_module_key("foo"),
                 AnchorIndex::first(QuantifiedAnchor::None),
-                QuantifiedOrigin::Pep695,
+                QuantifiedOrigin::Synthetic,
             ),
             Name::new(name),
             QuantifiedKind::TypeVar,

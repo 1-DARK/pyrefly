@@ -1360,7 +1360,7 @@ class Data(Generic[Co, U]): ...
                     QuantifiedIdentity::new(
                         test_module_key("other"),
                         AnchorIndex::first(QuantifiedAnchor::None),
-                        QuantifiedOrigin::Pep695,
+                        QuantifiedOrigin::Synthetic,
                     ),
                     None,
                     Restriction::Unrestricted,
@@ -1428,7 +1428,7 @@ class Data(Generic[Co, U]): ...
         let identity = QuantifiedIdentity {
             module: test_module_key("test"),
             anchor: AnchorIndex::first(QuantifiedAnchor::None),
-            origin: QuantifiedOrigin::Pep695,
+            origin: QuantifiedOrigin::Synthetic,
         };
         let param = |variance| {
             Quantified::type_var(

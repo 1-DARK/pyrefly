@@ -2134,8 +2134,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Type::Quantified(q)
                 if matches!(
                     q.identity().origin,
-                    QuantifiedOrigin::Synthetic { is_self: true }
-                        | QuantifiedOrigin::UnboundMethodSelf
+                    QuantifiedOrigin::SelfOf | QuantifiedOrigin::UnboundMethodSelf
                 ) && let Restriction::Bound(bound) = q.restriction(self) =>
             {
                 Some(bound.clone())
@@ -2455,7 +2454,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             if q.default(self).is_some()
                 || !matches!(
                     q.identity().origin,
-                    QuantifiedOrigin::Pep695 | QuantifiedOrigin::ScopedLegacy
+                    QuantifiedOrigin::Pep695(_) | QuantifiedOrigin::ScopedLegacy(_)
                 )
             {
                 continue;

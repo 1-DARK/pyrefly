@@ -19,11 +19,11 @@ use pyrefly_util::visit::Visit;
 use pyrefly_util::visit::VisitMut;
 use ruff_python_ast::Identifier;
 
-use crate::declaration::DeclarationId;
 use crate::equality::TypeEq;
 use crate::equality::TypeEqCtx;
 use crate::heap::TypeHeap;
 use crate::quantified::QuantifiedKind;
+use crate::quantified::TParamDecl;
 use crate::quantified::TypeVarLike;
 use crate::type_var::PreInferenceVariance;
 use crate::type_var::Restriction;
@@ -52,7 +52,7 @@ impl Display for ParamSpec {
 #[derive(Debug, PartialEq, TypeEq, TypeOrd, Eq, Ord, PartialOrd)]
 struct ParamSpecInner {
     qname: QName,
-    declaration: DeclarationId,
+    decl: TParamDecl,
     default: Option<Type>,
     variance: PreInferenceVariance,
 }
@@ -62,8 +62,8 @@ impl TypeVarLike for ParamSpec {
         &self.0.qname
     }
 
-    fn declaration(&self) -> DeclarationId {
-        self.0.declaration
+    fn decl(&self) -> TParamDecl {
+        self.0.decl
     }
 
     fn kind(&self) -> QuantifiedKind {
@@ -87,14 +87,14 @@ impl ParamSpec {
     pub fn new(
         name: Identifier,
         module: Module,
-        declaration: DeclarationId,
+        decl: TParamDecl,
         default: Option<Type>,
         variance: PreInferenceVariance,
     ) -> Self {
         Self(ArcId::new(ParamSpecInner {
             // TODO: properly take parent from caller of new()
             qname: QName::new(name, NestingContext::toplevel(), module),
-            declaration,
+            decl,
             default,
             variance,
         }))

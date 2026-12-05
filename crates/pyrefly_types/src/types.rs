@@ -2194,7 +2194,7 @@ impl Type {
                 if matches!(param.identity().anchor.anchor, QuantifiedAnchor::Class(_))
                     && matches!(
                         param.identity().origin,
-                        QuantifiedOrigin::Pep695 | QuantifiedOrigin::ScopedLegacy
+                        QuantifiedOrigin::Pep695(_) | QuantifiedOrigin::ScopedLegacy(_)
                     ) => {}
             _ => self.recurse_mut(&mut |ty| ty.subst_self_type_mut(replacement)),
         }
@@ -3068,7 +3068,7 @@ mod tests {
             QuantifiedIdentity::new(
                 test_module_key(module),
                 AnchorIndex::first(QuantifiedAnchor::None),
-                QuantifiedOrigin::Pep695,
+                QuantifiedOrigin::Synthetic,
             ),
             Name::new_static(name),
             QuantifiedKind::TypeVar,
@@ -3100,7 +3100,7 @@ mod tests {
             QuantifiedIdentity::new(
                 test_module_key("test"),
                 AnchorIndex::first(QuantifiedAnchor::None),
-                QuantifiedOrigin::Pep695,
+                QuantifiedOrigin::Synthetic,
             ),
             Name::new_static("T"),
             QuantifiedKind::TypeVar,

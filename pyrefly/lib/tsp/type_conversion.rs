@@ -757,7 +757,7 @@ impl TypeConverter<'_> {
                 // level *variable* in the consumer. Use the matching category so
                 // Pylance's declaration lookup succeeds.
                 let category = match identity.origin {
-                    QuantifiedOrigin::Pep695 => DeclarationCategory::Typeparam,
+                    QuantifiedOrigin::Pep695(_) => DeclarationCategory::Typeparam,
                     _ => DeclarationCategory::Variable,
                 };
                 return TspType::Var(DeclaredType {
@@ -1212,8 +1212,10 @@ mod tests {
     use pyrefly_types::quantified::AnchorIndex;
     use pyrefly_types::quantified::QuantifiedAnchor;
     use pyrefly_types::quantified::QuantifiedIdentity;
+    use pyrefly_types::quantified::TParamDecl;
     use pyrefly_types::special_form::SpecialForm;
     use pyrefly_types::test_type_env::TestTypeEnv;
+    use pyrefly_types::test_type_env::test_decl;
     use pyrefly_types::test_type_env::test_module_key;
     use pyrefly_types::tuple::Tuple;
     use pyrefly_types::type_alias::TypeAliasIndex;
@@ -1230,12 +1232,18 @@ mod tests {
     use super::*;
 
     /// Build a `Quantified` (solver-internal TypeVar placeholder) anchored at
-    /// `module` with the given `origin`. Used by the conversion tests.
-    fn make_quantified(name: &str, module: &str, origin: QuantifiedOrigin) -> Quantified {
+    /// `module`, whose origin `origin` gives a declaration in `module`. Used by
+    /// the conversion tests.
+    fn make_quantified(
+        name: &str,
+        module: &str,
+        origin: fn(TParamDecl) -> QuantifiedOrigin,
+    ) -> Quantified {
+        let module = test_module_key(module);
         let identity = QuantifiedIdentity::new(
-            test_module_key(module),
+            module,
             AnchorIndex::first(QuantifiedAnchor::None),
-            origin,
+            origin(test_decl(module, name)),
         );
         Quantified::type_var(
             Name::new(name),
@@ -1391,8 +1399,8 @@ mod tests {
         );
         let middle = PyreflyType::TypeVarTuple(TypeVarTuple::new(
             Identifier::new(Name::new("Ts"), TextRange::default()),
-            module,
-            DeclarationId::new(DefPath::top_level().child("Ts", 0)),
+            module.dupe(),
+            test_decl(module.key(), "Ts"),
             None,
             PreInferenceVariance::Invariant,
         ));

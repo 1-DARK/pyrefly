@@ -1723,6 +1723,7 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::Arc;
 
+    use dupe::Dupe;
     use pyrefly_python::module::Module;
     use pyrefly_python::module_name::ModuleName;
     use pyrefly_python::module_path::ModulePath;
@@ -1734,8 +1735,6 @@ mod tests {
     use ruff_text_size::TextSize;
 
     use super::*;
-    use crate::declaration::DeclarationId;
-    use crate::def_path::DefPath;
     use crate::lit_int::LitInt;
     use crate::literal::Lit;
     use crate::literal::LitStyle;
@@ -1746,6 +1745,7 @@ mod tests {
     use crate::quantified::QuantifiedIdentity;
     use crate::quantified::QuantifiedOrigin;
     use crate::test_type_env::TestTypeEnv;
+    use crate::test_type_env::test_decl;
     use crate::test_type_env::test_module_key;
     use crate::type_var::PreInferenceVariance;
     use crate::type_var::TypeVar;
@@ -1837,7 +1837,7 @@ mod tests {
             QuantifiedIdentity::new(
                 test_module_key("__test__"),
                 AnchorIndex::first(QuantifiedAnchor::None),
-                QuantifiedOrigin::Pep695,
+                QuantifiedOrigin::Synthetic,
             ),
             Name::new_static("N"),
             QuantifiedKind::TypeVar,
@@ -1858,8 +1858,8 @@ mod tests {
                 Name::new_static("LegacyN"),
                 TextRange::empty(TextSize::new(0)),
             ),
-            module,
-            DeclarationId::new(DefPath::top_level().child("LegacyN", 0)),
+            module.dupe(),
+            test_decl(module.key(), "LegacyN"),
             QuantifiedKind::TypeVar,
             Restriction::Bound(bound),
             None,

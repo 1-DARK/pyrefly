@@ -1305,6 +1305,32 @@ def f(by_type: TypeVarCapture, by_elements: TypeVarTupleCapture) -> None:
 "#,
 );
 
+// The type parameters of a definition get their ids from the definition's path, which every
+// class, function and type alias records before its type parameters are bound, wherever it is.
+testcase!(
+    test_type_params_of_nested_and_conditional_definitions,
+    r#"
+import random
+from typing import assert_type
+if random.random() > 0.5:
+    def f[T](x: T) -> T: return x
+else:
+    def f[T](x: T) -> T: return x
+class A:
+    def m[T](self, x: T) -> T: return x
+    class B[T]:
+        def get(self) -> T: ...
+    type L[T] = list[T]
+def outer() -> None:
+    def inner[T](x: T) -> list[T]: return [x]
+    assert_type(inner(1), list[int])
+assert_type(f(1), int)
+assert_type(A().m(""), str)
+assert_type(A.B[int]().get(), int)
+z: A.L[int] = [1]
+"#,
+);
+
 // Parse recovery turns `[* *]` into two nameless type parameters, and the broken return
 // annotation makes the binder look up the empty name.
 testcase!(

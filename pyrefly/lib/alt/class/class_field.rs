@@ -4066,9 +4066,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     fn get_self_quantified(
         &self,
         class: &Class,
-        instance_type: Type,
+        instance_type: ClassType,
         origin: QuantifiedOrigin,
     ) -> Quantified {
+        let bound = Restriction::Bound(self.heap.mk_class_type(instance_type));
         let identity = QuantifiedIdentity::new(
             class.module_key(),
             AnchorIndex::first(QuantifiedAnchor::Class(class.index())),
@@ -4079,7 +4080,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Name::new(format!("Self@{}", class.name(self))),
             QuantifiedKind::TypeVar,
             None,
-            Restriction::Bound(instance_type),
+            bound,
             PreInferenceVariance::Undefined,
         )
     }
@@ -4185,16 +4186,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // with a `cls` argument that differs from the class on which it is accessed, so we use a
         // quantified to capture `cls`. Note that `__new__` is the only method that needs this
         // special case because it's not legal to use `Self` in other static methods.
-        let self_quantified =
-            if field_name == &dunder::NEW && matches!(instance.kind, InstanceKind::ClassType(_)) {
-                Some(self.get_self_quantified(
-                    instance.class,
-                    instance.to_type(self.heap, self),
-                    QuantifiedOrigin::Synthetic { is_self: true },
-                ))
-            } else {
-                None
-            };
+        let self_quantified = if field_name == &dunder::NEW
+            && let InstanceKind::ClassType(cls) = &instance.kind
+        {
+            Some(self.get_self_quantified(instance.class, (*cls).clone(), QuantifiedOrigin::SelfOf))
+        } else {
+            None
+        };
         let instance = match &self_quantified {
             Some(quantified) => &Instance {
                 kind: InstanceKind::TypeVar(quantified.clone()),
@@ -4367,9 +4365,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let self_quantified = needs_self_quantified.then(|| {
             self.get_self_quantified(
                 cls.class_object(),
-                self.heap.mk_class_type(cls.class_type().clone()),
+                cls.class_type().clone(),
                 if field_name == &dunder::NEW {
-                    QuantifiedOrigin::Synthetic { is_self: true }
+                    QuantifiedOrigin::SelfOf
                 } else {
                     QuantifiedOrigin::UnboundMethodSelf
                 },

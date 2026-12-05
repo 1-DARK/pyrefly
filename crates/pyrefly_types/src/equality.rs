@@ -420,7 +420,7 @@ mod tests {
                 QuantifiedIdentity::new(
                     test_module_key("__test__"),
                     AnchorIndex::new(QuantifiedAnchor::None, ordinal),
-                    QuantifiedOrigin::Pep695,
+                    QuantifiedOrigin::Synthetic,
                 ),
                 Name::new_static("test"),
                 QuantifiedKind::TypeVar,

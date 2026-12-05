@@ -99,6 +99,7 @@ use crate::types::class::ClassDefId;
 use crate::types::class::ClassFieldProperties;
 use crate::types::class::ClassFields;
 use crate::types::quantified::QuantifiedAnchor;
+use crate::types::quantified::TParamOwner;
 use crate::types::types::AnyStyle;
 
 enum IllegalIdentifierHandling {
@@ -303,7 +304,12 @@ impl<'a> BindingsBuilder<'a> {
             .as_mut()
             .map(|tp| {
                 let owner = parent.owner_path(&self.module_info, x.name.id.as_str());
-                self.type_params(tp, QuantifiedAnchor::Class(class_indices.def_index), owner)
+                self.type_params(
+                    tp,
+                    TParamOwner::Class(class_indices.def_index),
+                    x.name.range,
+                    owner,
+                )
             })
             .unwrap_or_default();
         // The bases are evaluated in the annotation scope, where the type parameters are bound.
