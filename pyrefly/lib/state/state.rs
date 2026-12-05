@@ -19,6 +19,7 @@ use std::iter;
 use std::mem;
 use std::path::Path;
 use std::path::PathBuf;
+use std::slice;
 use std::sync::Arc;
 use std::sync::MutexGuard;
 use std::sync::RwLockReadGuard;
@@ -33,6 +34,7 @@ use dupe::Dupe;
 use enum_iterator::Sequence;
 use fxhash::FxHashMap;
 use itertools::Either;
+use itertools::EitherOrBoth;
 use itertools::Itertools;
 use pyrefly_build::handle::Handle;
 use pyrefly_build::handle::SitePackagePath;
@@ -47,6 +49,7 @@ use pyrefly_python::module_path::ModuleStyle;
 use pyrefly_python::sys_info::SysInfo;
 use pyrefly_types::type_alias::TypeAliasIndex;
 use pyrefly_util::arc_id::ArcId;
+use pyrefly_util::assert_bytes;
 use pyrefly_util::demand_tree::DemandCollector;
 use pyrefly_util::demand_tree::DemandEdge;
 use pyrefly_util::demand_tree::DemandSpan;
@@ -64,6 +67,7 @@ use pyrefly_util::telemetry::SubTaskTelemetry;
 use pyrefly_util::telemetry::TelemetryEvent;
 use pyrefly_util::telemetry::TelemetryEventKind;
 use pyrefly_util::telemetry::TelemetryTransactionStats;
+use pyrefly_util::thin_table::ThinTable;
 use pyrefly_util::thread_pool::ThreadCount;
 use pyrefly_util::thread_pool::ThreadPool;
 use pyrefly_util::timer::Timer;
@@ -202,23 +206,26 @@ pub struct ModuleDeps {
 
 /// The exported keys of classes that a module read from another module, or that changed in a
 /// module, and the classes whose declared fields or definition facts it read or that changed.
-/// Entries are packed into a `u64` each and kept sorted, with the class index in the high 32 bits:
-/// - for each class, one entry with a bit per kind of key below the top bit (`ClassReads::MRO`
-///   and the others), where `ClassReads::ROW` stands for the declared fields and
-///   `ClassReads::DEF` for the definition facts;
-/// - for each field name, one entry with the top bit set and a 31-bit hash of the name. A field
-///   key and a synthesized field read by name (`ModuleDep::SynthesizedField`) share the entry,
-///   because a lookup of a name reads the declared field and the synthesized field alike.
 ///
-/// Two sets share a read when they have entries for the same class whose kind bits intersect, or
-/// the same field entry. Two field names of a class with the same hash look like the same field;
-/// that can only rebuild a module that did not need to be rebuilt.
+/// Each class has a row, in order of class index, whose value holds a bit per kind of key in its
+/// low `KIND_BITS` bits (`ClassReads::MRO` and the others, where `ClassReads::ROW` stands for the
+/// declared fields and `ClassReads::DEF` for the definition facts), and above them the number of
+/// field names of the class. The 32-bit hashes of those names follow in the tail, grouped by class
+/// in the order of the rows, and sorted within each class. A field key and a synthesized field read
+/// by name (`ModuleDep::SynthesizedField`) share the hash, because a lookup of a name reads the
+/// declared field and the synthesized field alike.
 ///
-/// Inserting into the sorted `Vec` moves the entries after it, so it costs O(n) per insert. Sets
-/// hold about 3 entries on average; a module that reads hundreds of fields of one class is where
-/// this would show.
+/// Two sets share a read when they have rows for the same class whose kind bits intersect, or the
+/// same field hash for the same class. Two field names of a class with the same hash look like the
+/// same field; that can only rebuild a module that did not need to be rebuilt.
+///
+/// A long-lived session keeps a set for every module that each module reads from, so a set is one
+/// allocation behind a pointer, or none when it is empty. Adding a class or a field builds a new
+/// allocation, in O(n); adding a kind of key to a class that the set has changes its row in place.
 #[derive(Clone, Default, PartialEq, Eq)]
-pub struct ClassReads(Vec<u64>);
+pub struct ClassReads(Option<ThinTable<ClassDefIndex, u32, u32>>);
+
+assert_bytes!(ClassReads, 8);
 
 impl ClassReads {
     const TPARAMS: u32 = 1 << 0;
@@ -229,130 +236,163 @@ impl ClassReads {
     const MRO: u32 = 1 << 5;
     const DISJOINT_BASE: u32 = 1 << 6;
     const ABSTRACT_CLASS_CHECK: u32 = 1 << 7;
+    const DEPRECATION: u32 = 1 << 8;
     /// The fields that the class declares.
-    const ROW: u32 = 1 << 8;
-    /// The class's definition facts (see `ClassDef::same_definition`).
-    const DEF: u32 = 1 << 9;
-    const DEPRECATION: u32 = 1 << 10;
-    /// Set in the entry of a field name.
-    const FIELD: u64 = 1 << 31;
+    const ROW: u32 = 1 << 9;
+    /// The class's definition facts (see `ClassDef::same_definition`). The highest kind bit.
+    const DEF: u32 = 1 << 10;
+    /// The number of low bits of a row's value that hold the kinds of keys.
+    const KIND_BITS: u32 = Self::DEF.trailing_zeros() + 1;
+    const KINDS: u32 = (1 << Self::KIND_BITS) - 1;
 
-    fn prefix(class: ClassDefIndex) -> u64 {
-        (class.0 as u64) << 32
+    /// The number of field hashes of a class with the row value `value`.
+    fn field_count(value: u32) -> usize {
+        (value >> Self::KIND_BITS) as usize
     }
 
-    fn class_of(entry: u64) -> u32 {
-        (entry >> 32) as u32
+    /// The classes, their row values and the field hashes.
+    fn parts(&self) -> (&[ClassDefIndex], &[u32], &[u32]) {
+        match &self.0 {
+            Some(table) => table.parts(),
+            None => (&[], &[], &[]),
+        }
     }
 
-    fn is_field(entry: u64) -> bool {
-        entry & Self::FIELD != 0
+    /// The classes in order, each with its kinds of keys and its field hashes.
+    fn classes(&self) -> impl Iterator<Item = (ClassDefIndex, u32, &[u32])> + Clone {
+        let (classes, values, fields) = self.parts();
+        let mut start = 0;
+        classes.iter().zip(values).map(move |(&class, &value)| {
+            let end = start + Self::field_count(value);
+            let class_fields = &fields[start..end];
+            start = end;
+            (class, value & Self::KINDS, class_fields)
+        })
     }
 
-    /// The position of the kinds entry of `class`, or where it would be.
-    fn kinds_position(&self, class: u32) -> (usize, bool) {
-        let i = self.0.partition_point(|&e| Self::class_of(e) < class);
-        let found = self
-            .0
-            .get(i)
-            .is_some_and(|&e| Self::class_of(e) == class && !Self::is_field(e));
-        (i, found)
+    /// The classes of `x` and `y`, which are in order of class, each with the kinds of keys of
+    /// both and the field hashes of each.
+    fn join<'a>(
+        x: impl Iterator<Item = (ClassDefIndex, u32, &'a [u32])>,
+        y: impl Iterator<Item = (ClassDefIndex, u32, &'a [u32])>,
+    ) -> impl Iterator<Item = (ClassDefIndex, u32, &'a [u32], &'a [u32])> {
+        x.merge_join_by(y, |x, y| x.0.cmp(&y.0))
+            .map(|class| match class {
+                EitherOrBoth::Left((class, kinds, fields))
+                | EitherOrBoth::Right((class, kinds, fields)) => (class, kinds, fields, &[][..]),
+                EitherOrBoth::Both((class, x_kinds, x_fields), (_, y_kinds, y_fields)) => {
+                    (class, x_kinds | y_kinds, x_fields, y_fields)
+                }
+            })
+    }
+
+    /// The field hashes of two runs of a class, in order and without repeats.
+    fn union_fields<'a>(x: &'a [u32], y: &'a [u32]) -> impl Iterator<Item = u32> {
+        x.iter().merge(y).dedup().copied()
+    }
+
+    /// The set of the reads of both `x` and `y`, which are in order of class, and which have
+    /// `rows` classes and `tail` field hashes together.
+    fn union<'a>(
+        x: impl Iterator<Item = (ClassDefIndex, u32, &'a [u32])>,
+        y: impl Iterator<Item = (ClassDefIndex, u32, &'a [u32])>,
+        rows: usize,
+        tail: usize,
+    ) -> Self {
+        Self(Some(ThinTable::build(rows, tail, |table| {
+            for (class, kinds, x, y) in Self::join(x, y) {
+                let mut count = 0;
+                for field in Self::union_fields(x, y) {
+                    table.push_tail(field);
+                    count += 1;
+                }
+                assert!(
+                    count <= u32::MAX >> Self::KIND_BITS,
+                    "a module reads fewer than 2^{} fields of a class",
+                    u32::BITS - Self::KIND_BITS
+                );
+                table.push_row(class, kinds | count << Self::KIND_BITS);
+            }
+        })))
     }
 
     fn insert_kinds(&mut self, class: ClassDefIndex, kinds: u32) {
-        match self.kinds_position(class.0) {
-            (i, true) => self.0[i] |= kinds as u64,
-            (i, false) => self.0.insert(i, Self::prefix(class) | kinds as u64),
-        }
+        let (rows, tail) = match &mut self.0 {
+            Some(table) => {
+                let (classes, values, fields) = table.parts_mut();
+                match classes.binary_search(&class) {
+                    Ok(i) => {
+                        values[i] |= kinds;
+                        return;
+                    }
+                    Err(_) => (classes.len(), fields.len()),
+                }
+            }
+            None => (0, 0),
+        };
+        let class = iter::once((class, kinds, &[][..]));
+        *self = Self::union(self.classes(), class, rows + 1, tail);
     }
 
     fn insert_field(&mut self, class: ClassDefIndex, name: &Name) {
-        let hash = Hashed::new(name).hash().get() as u64;
-        let entry = Self::prefix(class) | Self::FIELD | (hash & (Self::FIELD - 1));
-        if let Err(i) = self.0.binary_search(&entry) {
-            self.0.insert(i, entry);
-        }
+        let field = Hashed::new(name).hash().get();
+        let (classes, values, fields) = self.parts();
+        let rows = match classes.binary_search(&class) {
+            Ok(i) => {
+                let start = values[..i]
+                    .iter()
+                    .map(|&v| Self::field_count(v))
+                    .sum::<usize>();
+                let end = start + Self::field_count(values[i]);
+                if fields[start..end].binary_search(&field).is_ok() {
+                    return;
+                }
+                classes.len()
+            }
+            Err(_) => classes.len() + 1,
+        };
+        let tail = fields.len() + 1;
+        let class = iter::once((class, 0, slice::from_ref(&field)));
+        *self = Self::union(self.classes(), class, rows, tail);
     }
 
     fn merge(&mut self, other: &ClassReads) {
-        if other.0.is_empty() {
+        if other.is_empty() {
             return;
         }
-        let mut merged = Vec::with_capacity(self.0.len() + other.0.len());
-        let (mut x, mut y) = (self.0.iter().peekable(), other.0.iter().peekable());
-        loop {
-            let next = match (x.peek(), y.peek()) {
-                (Some(&&a), Some(&&b))
-                    if Self::class_of(a) == Self::class_of(b)
-                        && !Self::is_field(a)
-                        && !Self::is_field(b) =>
-                {
-                    x.next();
-                    y.next();
-                    a | b
-                }
-                (Some(&&a), Some(&&b)) if a == b => {
-                    x.next();
-                    y.next();
-                    a
-                }
-                (Some(&&a), Some(&&b)) if a < b => {
-                    x.next();
-                    a
-                }
-                (_, Some(&&b)) => {
-                    y.next();
-                    b
-                }
-                (Some(&&a), None) => {
-                    x.next();
-                    a
-                }
-                (None, None) => break,
-            };
-            merged.push(next);
-        }
-        merged.shrink_to_fit();
-        self.0 = merged;
+        let (rows, tail) = Self::join(self.classes(), other.classes())
+            .fold((0, 0), |(rows, tail), (_, _, x, y)| {
+                (rows + 1, tail + Self::union_fields(x, y).count())
+            });
+        *self = Self::union(self.classes(), other.classes(), rows, tail);
     }
 
     fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.0.is_none()
     }
 
     /// Whether `self` and `other` share a read (see `ClassReads`).
     fn intersects(&self, other: &ClassReads) -> bool {
-        let (small, large) = if self.0.len() <= other.0.len() {
-            (self, other)
-        } else {
-            (other, self)
-        };
-        small.0.iter().any(|&e| {
-            if Self::is_field(e) {
-                large.0.binary_search(&e).is_ok()
-            } else {
-                match large.kinds_position(Self::class_of(e)) {
-                    (i, true) => large.0[i] & e & (Self::FIELD - 1) != 0,
-                    (_, false) => false,
+        self.classes()
+            .merge_join_by(other.classes(), |x, y| x.0.cmp(&y.0))
+            .any(|class| match class {
+                EitherOrBoth::Both((_, x_kinds, x_fields), (_, y_kinds, y_fields)) => {
+                    x_kinds & y_kinds != 0
+                        || x_fields
+                            .iter()
+                            .merge_join_by(y_fields, |x, y| x.cmp(y))
+                            .any(|field| field.is_both())
                 }
-            }
-        })
+                EitherOrBoth::Left(_) | EitherOrBoth::Right(_) => false,
+            })
     }
 }
 
 impl Debug for ClassReads {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_list()
-            .entries(self.0.iter().map(|&e| {
-                if Self::is_field(e) {
-                    format!(
-                        "class {} field #{:x}",
-                        Self::class_of(e),
-                        e & (Self::FIELD - 1)
-                    )
-                } else {
-                    format!("class {} kinds {:#b}", Self::class_of(e), e as u32)
-                }
+            .entries(self.classes().map(|(class, kinds, fields)| {
+                format!("class {class} kinds {kinds:#b} fields {fields:x?}")
             }))
             .finish()
     }
@@ -4731,6 +4771,15 @@ mod tests {
         expected.insert_kinds(c0, ClassReads::TPARAMS);
         expected.insert_field(c1, &Name::new_static("z"));
         assert_eq!(merged, expected);
-        assert_eq!(merged.0.len(), 4);
+        assert_eq!(
+            merged
+                .classes()
+                .map(|(class, kinds, fields)| (class, kinds, fields.len()))
+                .collect::<Vec<_>>(),
+            [
+                (c0, ClassReads::TPARAMS | ClassReads::ROW, 1),
+                (c1, ClassReads::MRO | ClassReads::METADATA, 1)
+            ]
+        );
     }
 }

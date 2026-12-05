@@ -56,6 +56,7 @@ pub mod tarjan;
 pub mod task_heap;
 pub mod telemetry;
 pub mod test_path;
+pub mod thin_table;
 pub mod thread_pool;
 pub mod timer;
 pub mod trace;
