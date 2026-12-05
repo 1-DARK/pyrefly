@@ -5,31 +5,31 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use std::cmp::Ordering;
 use std::fmt;
-use std::fmt::Display;
 
 use dupe::Dupe;
-use pyrefly_derive::TypeEq;
-use pyrefly_derive::TypeOrd;
-use pyrefly_python::module::Module;
-use pyrefly_python::nesting_context::NestingContext;
-use pyrefly_python::qname::QName;
-use pyrefly_util::arc_id::ArcId;
+use pyrefly_util::display::DisplayWith;
 use pyrefly_util::visit::Visit;
 use pyrefly_util::visit::VisitMut;
-use ruff_python_ast::Identifier;
 
+use crate::env::TypeEnv;
 use crate::equality::TypeEq;
-use crate::equality::TypeEqCtx;
 use crate::heap::TypeHeap;
 use crate::quantified::QuantifiedKind;
 use crate::quantified::TParamDecl;
 use crate::quantified::TypeVarLike;
+use crate::quantified::cmp_type_var_likes;
+use crate::type_ord::TypeOrd;
+use crate::type_ord::TypeOrdCtx;
 use crate::types::Type;
 
-/// Used to represent ParamSpec calls. Each ParamSpec is unique, so use the ArcId to separate them.
-#[derive(Clone, Dupe, Debug, PartialEq, Eq, Hash, Ord, PartialOrd)]
-pub struct ParamSpec(ArcId<ParamSpecInner>);
+/// A `ParamSpec`, identified by its declaration. Its name and position are in the declaration's row and
+/// its default is an answer, which a `TypeEnv` reads.
+#[derive(Clone, Copy, Dupe, Debug, PartialEq, Eq, Hash, Ord, PartialOrd)]
+pub struct ParamSpec {
+    decl: TParamDecl,
+}
 
 impl Visit<Type> for ParamSpec {
     const RECURSE_CONTAINS: bool = false;
@@ -41,26 +41,23 @@ impl VisitMut<Type> for ParamSpec {
     fn recurse_mut(&mut self, _: &mut dyn FnMut(&mut Type)) {}
 }
 
-impl Display for ParamSpec {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0.qname.id())
+impl TypeEq for ParamSpec {}
+
+impl TypeOrd for ParamSpec {
+    fn type_cmp(&self, other: &Self, ctx: &TypeOrdCtx) -> Ordering {
+        cmp_type_var_likes(self, other, ctx.env())
     }
 }
 
-#[derive(Debug, PartialEq, TypeEq, TypeOrd, Eq, Ord, PartialOrd)]
-struct ParamSpecInner {
-    qname: QName,
-    /// The declaration, which holds the default.
-    decl: TParamDecl,
+impl<'e> DisplayWith<dyn TypeEnv + 'e> for ParamSpec {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, env: &(dyn TypeEnv + 'e)) -> fmt::Result {
+        write!(f, "{}", self.name(env))
+    }
 }
 
 impl TypeVarLike for ParamSpec {
-    fn qname(&self) -> &QName {
-        &self.0.qname
-    }
-
     fn decl(&self) -> &TParamDecl {
-        &self.0.decl
+        &self.decl
     }
 
     fn kind(&self) -> QuantifiedKind {
@@ -69,19 +66,11 @@ impl TypeVarLike for ParamSpec {
 }
 
 impl ParamSpec {
-    pub fn new(name: Identifier, module: Module, decl: TParamDecl) -> Self {
-        Self(ArcId::new(ParamSpecInner {
-            // TODO: properly take parent from caller of new()
-            qname: QName::new(name, NestingContext::toplevel(), module),
-            decl,
-        }))
+    pub fn new(decl: TParamDecl) -> Self {
+        Self { decl }
     }
 
     pub fn to_type(&self, heap: &TypeHeap) -> Type {
-        heap.mk_param_spec(self.dupe())
-    }
-
-    pub fn type_eq_inner(&self, other: &Self, ctx: &mut TypeEqCtx) -> bool {
-        self.0.type_eq(&other.0, ctx)
+        heap.mk_param_spec(*self)
     }
 }

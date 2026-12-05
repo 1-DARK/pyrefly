@@ -410,7 +410,7 @@ pub(crate) fn type_to_structured(
             quantified_to_structured(env, q, table, pending_class_traits)
         }
         Type::TypeVar(tv) => {
-            let name = tv.qname().id().to_string();
+            let name = tv.name(env).to_string();
             let bound_indices: Vec<usize> = match tv.restriction(env) {
                 Restriction::Bound(bound) => {
                     vec![type_to_structured(env, bound, table, pending_class_traits)]

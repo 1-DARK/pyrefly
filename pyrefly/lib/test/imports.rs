@@ -3999,3 +3999,35 @@ if isinstance(v, list):
     );
     assert_eq!(errors, ["`R` is not assignable to `str`"]);
 }
+
+// Two legacy type variables with the same name in different scopes of one module are different
+// variables, ordered by their scopes, so a union lists them in one order whatever order it meets
+// them in.
+#[test]
+fn test_union_orders_type_variables_with_the_same_name_by_scope() {
+    let code = r#"
+from typing import TypeVar
+def f():
+    T = TypeVar("T")
+    return T
+def g():
+    T = TypeVar("T")
+    return T
+a = f()
+b = g()
+x: int = [a, b]
+y: int = [b, a]
+"#;
+    let (state, handle) = TestEnv::one("main", code).to_state();
+    let errors = state
+        .transaction()
+        .get_errors([&handle("main")])
+        .collect_errors()
+        .ordinary
+        .iter()
+        .map(|e| e.msg())
+        .collect::<Vec<_>>();
+    let expected =
+        "`list[TypeVar[main.f.T@4:5-6] | TypeVar[main.g.T@7:5-6]]` is not assignable to `int`";
+    assert_eq!(errors, [expected, expected]);
+}

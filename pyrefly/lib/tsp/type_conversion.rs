@@ -464,15 +464,15 @@ impl TypeConverter<'_> {
 
             // --- TypeVar, ParamSpec, TypeVarTuple → TSP TypeVarType (DeclaredType) ---
             PyreflyType::TypeVar(tv) => {
-                let qname = tv.qname();
+                let qname = tv.qname(self.env);
                 TspType::Var(make_typevar_declared(qname))
             }
             PyreflyType::ParamSpec(ps) => {
-                let qname = ps.qname();
+                let qname = ps.qname(self.env);
                 TspType::Var(make_typevar_declared(qname))
             }
             PyreflyType::TypeVarTuple(tvt) => {
-                let qname = tvt.qname();
+                let qname = tvt.qname(self.env);
                 TspType::Var(make_typevar_declared(qname))
             }
 
@@ -1194,6 +1194,8 @@ fn builtin(name: &str) -> TspType {
 mod tests {
     use pyrefly_python::module::Module;
     use pyrefly_python::module_name::ModuleName;
+    use pyrefly_python::nesting_context::NestingContext;
+    use pyrefly_python::qname::QName;
     use pyrefly_tsp_types::SynthesizedType;
     use pyrefly_tsp_types::SynthesizedTypeMetadata;
     use pyrefly_types::callable::Param;
@@ -1210,6 +1212,7 @@ mod tests {
     use pyrefly_types::quantified::AnchorIndex;
     use pyrefly_types::quantified::QuantifiedAnchor;
     use pyrefly_types::quantified::QuantifiedIdentity;
+    use pyrefly_types::quantified::QuantifiedKind;
     use pyrefly_types::quantified::TParamDecl;
     use pyrefly_types::special_form::SpecialForm;
     use pyrefly_types::test_type_env::TestTypeEnv;
@@ -1388,11 +1391,14 @@ mod tests {
             ModulePath::bundled_typeshed(PathBuf::from("mod.pyi")),
             Arc::new(String::new()),
         );
-        let middle = PyreflyType::TypeVarTuple(TypeVarTuple::new(
-            Identifier::new(Name::new("Ts"), TextRange::default()),
-            module.dupe(),
-            test_decl(module.key(), "Ts"),
-        ));
+        let middle = PyreflyType::TypeVarTuple(TypeVarTuple::new(env.define_type_var(
+            &QName::new(
+                Identifier::new(Name::new("Ts"), TextRange::default()),
+                NestingContext::toplevel(),
+                module.dupe(),
+            ),
+            QuantifiedKind::TypeVarTuple,
+        )));
         let tuple = tuple_json(
             &env,
             Tuple::unpacked(

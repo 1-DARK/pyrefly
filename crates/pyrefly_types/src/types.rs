@@ -204,9 +204,9 @@ impl TParams {
         // Legacy references are resolved by name; quantified references below use identity.
         default.transform_types_in_type_variable_positions(&mut |ty| {
             let (name, kind) = match &*ty {
-                Type::TypeVar(t) => (t.qname().id(), QuantifiedKind::TypeVar),
-                Type::TypeVarTuple(t) => (t.qname().id(), QuantifiedKind::TypeVarTuple),
-                Type::ParamSpec(p) => (p.qname().id(), QuantifiedKind::ParamSpec),
+                Type::TypeVar(t) => (t.name(env), QuantifiedKind::TypeVar),
+                Type::TypeVarTuple(t) => (t.name(env), QuantifiedKind::TypeVarTuple),
+                Type::ParamSpec(p) => (p.name(env), QuantifiedKind::ParamSpec),
                 _ => return,
             };
             *ty = match earlier(name) {
@@ -1939,12 +1939,12 @@ impl Type {
     /// Collect unreplaced references to legacy type variables. Note that references to in-scope
     /// legacy type variables in functions and classes are replaced with Quantified, so unreplaced
     /// references only appear in cases like a TypeVar definition or an out-of-scope type variable.
-    pub fn collect_raw_legacy_type_variables(&self, acc: &mut Vec<Name>) {
+    pub fn collect_raw_legacy_type_variables(&self, acc: &mut Vec<Name>, env: &dyn TypeEnv) {
         let mut f = |t| {
             let name = match t {
-                TypeVariable::LegacyTypeVar(t) => t.qname().id(),
-                TypeVariable::LegacyTypeVarTuple(t) => t.qname().id(),
-                TypeVariable::LegacyParamSpec(p) => p.qname().id(),
+                TypeVariable::LegacyTypeVar(t) => t.name(env),
+                TypeVariable::LegacyTypeVarTuple(t) => t.name(env),
+                TypeVariable::LegacyParamSpec(p) => p.name(env),
                 _ => return,
             };
             acc.push(name.clone());
@@ -2773,9 +2773,9 @@ impl Type {
             Type::SpecializedClassDef(c) => Some(c.qname(env)),
             Type::ClassType(c) => Some(c.qname(env)),
             Type::PartialTypedDict(c) => Some(c.qname(env)),
-            Type::TypeVar(t) => Some(t.qname()),
-            Type::TypeVarTuple(t) => Some(t.qname()),
-            Type::ParamSpec(t) => Some(t.qname()),
+            Type::TypeVar(t) => Some(t.qname(env)),
+            Type::TypeVarTuple(t) => Some(t.qname(env)),
+            Type::ParamSpec(t) => Some(t.qname(env)),
             Type::SelfType(cls) => Some(cls.qname(env)),
             Type::Literal(lit) if let Lit::Enum(e) = &lit.value => Some(e.class.qname(env)),
             // A sentinel's declaration names the variable it is assigned to.
@@ -3108,6 +3108,7 @@ mod tests {
                 test_module_key("test"),
                 AnchorIndex::first(QuantifiedAnchor::None),
                 QuantifiedOrigin::Pep695(env.declare(
+                    "T",
                     Restriction::Bound(Type::LiteralString(LitStyle::Implicit)),
                     Some(Type::None),
                 )),

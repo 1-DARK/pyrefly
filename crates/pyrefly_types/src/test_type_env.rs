@@ -87,6 +87,7 @@ pub fn test_decl(module: ModuleKey, name: &str) -> TParamDecl {
     TParamDecl {
         module,
         id: DeclarationId::new(DefPath::top_level().child(name, 0)),
+        kind: QuantifiedKind::TypeVar,
         has_restriction: false,
         has_default: false,
         has_variance: false,
@@ -233,6 +234,7 @@ impl TestTypeEnv {
                 .entry((module, Name::new(name)))
                 .or_insert_with(|| {
                     self.declare(
+                        name,
                         bound.map_or(Restriction::Unrestricted, Restriction::Bound),
                         default,
                     )
@@ -320,17 +322,34 @@ impl TestTypeEnv {
     }
 
     /// Declare a type parameter with `restriction` and `default`.
-    pub fn declare(&self, restriction: Restriction, default: Option<Type>) -> TParamDecl {
+    pub fn declare(
+        &self,
+        name: &str,
+        restriction: Restriction,
+        default: Option<Type>,
+    ) -> TParamDecl {
         let has_restriction = restriction.is_restricted();
         let has_default = default.is_some();
-        let index = self.type_params.push((restriction, default));
-        let decl = TParamDecl {
-            module: test_module_key(TYPE_PARAM_MODULE),
-            id: DeclarationId::new(DefPath::top_level().child(TYPE_PARAM_MODULE, index as u32)),
+        let qname = QName::new(
+            Identifier::new(Name::new(name), TextRange::default()),
+            NestingContext::toplevel(),
+            self.namespace_module(ModuleName::from_str(TYPE_PARAM_MODULE)),
+        );
+        let kind = DeclarationKind::TypeParameter {
+            kind: QuantifiedKind::TypeVar,
             has_restriction,
             has_default,
             has_variance: false,
         };
+        let decl = TParamDecl {
+            module: test_module_key(TYPE_PARAM_MODULE),
+            id: self.define_declaration(qname, kind),
+            kind: QuantifiedKind::TypeVar,
+            has_restriction,
+            has_default,
+            has_variance: false,
+        };
+        let index = self.type_params.push((restriction, default));
         self.type_param_indices.borrow_mut().insert(decl.id, index);
         decl
     }
@@ -354,7 +373,7 @@ impl TestTypeEnv {
         default: Option<Type>,
     ) -> Quantified {
         let index = self.type_params.len() as u32;
-        let decl = self.declare(restriction, default);
+        let decl = self.declare(name, restriction, default);
         Quantified::new(
             QuantifiedIdentity::new(
                 decl.module,
@@ -472,14 +491,15 @@ impl TestTypeEnv {
     /// variance.
     pub fn define_type_var(&self, qname: &QName, kind: QuantifiedKind) -> TParamDecl {
         let module = qname.module().key();
-        let kind = DeclarationKind::TypeParameter {
+        let declaration_kind = DeclarationKind::TypeParameter {
             kind,
             has_restriction: false,
             has_default: false,
             has_variance: false,
         };
         TParamDecl {
-            id: self.define_declaration(qname.clone(), kind),
+            id: self.define_declaration(qname.clone(), declaration_kind),
+            kind,
             ..test_decl(module, qname.id().as_str())
         }
     }

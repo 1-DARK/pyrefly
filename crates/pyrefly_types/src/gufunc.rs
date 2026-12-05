@@ -586,17 +586,14 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::Arc;
 
-    use dupe::Dupe;
     use pyrefly_python::module::Module;
     use pyrefly_python::module_name::ModuleName;
     use pyrefly_python::module_path::ModulePath;
     use pyrefly_util::display::DisplayWithCtx;
-    use ruff_python_ast::Identifier;
-    use ruff_python_ast::name::Name;
-    use ruff_text_size::TextRange;
-    use ruff_text_size::TextSize;
 
     use super::*;
+    use crate::quantified::QuantifiedKind;
+    use crate::quantified::TParamDecl;
     use crate::test_type_env::TestTypeEnv;
     use crate::test_type_env::test_decl;
     use crate::type_var_tuple::TypeVarTuple;
@@ -642,11 +639,10 @@ mod tests {
             ModulePath::filesystem(PathBuf::from("__test__")),
             Arc::new("fake module contents".to_owned()),
         );
-        Type::TypeVarTuple(TypeVarTuple::new(
-            Identifier::new(Name::new(name), TextRange::empty(TextSize::new(0))),
-            module.dupe(),
-            test_decl(module.key(), name),
-        ))
+        Type::TypeVarTuple(TypeVarTuple::new(TParamDecl {
+            kind: QuantifiedKind::TypeVarTuple,
+            ..test_decl(module.key(), name)
+        }))
     }
 
     #[test]

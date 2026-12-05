@@ -1029,7 +1029,7 @@ fn dedup_compatible_type_vars(mut types: Vec<Type>, env: &dyn TypeEnv) -> Vec<Ty
             // without solving it.
             if seen_type_vars.iter().any(|seen| {
                 let (seen_decl, decl) = (seen.decl(), tv.decl());
-                seen.qname().id() == tv.qname().id()
+                seen.name(env) == tv.name(env)
                     && (!(seen_decl.has_variance || decl.has_variance)
                         || seen.variance(env) == tv.variance(env))
                     && (!(seen_decl.has_restriction || decl.has_restriction)
@@ -1039,7 +1039,7 @@ fn dedup_compatible_type_vars(mut types: Vec<Type>, env: &dyn TypeEnv) -> Vec<Ty
             }) {
                 return false;
             }
-            seen_type_vars.push(tv.clone());
+            seen_type_vars.push(*tv);
         }
         true
     });

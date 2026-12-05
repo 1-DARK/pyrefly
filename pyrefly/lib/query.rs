@@ -281,7 +281,7 @@ fn bound_of_type_var_decl<'a>(env: &'a dyn TypeEnv, ty: &'a Type) -> Option<(&'a
     if let Type::TypeVar(tv) = ty
         && let Restriction::Bound(bound) = tv.restriction(env)
     {
-        Some((tv.qname(), bound))
+        Some((tv.qname(env), bound))
     } else {
         None
     }

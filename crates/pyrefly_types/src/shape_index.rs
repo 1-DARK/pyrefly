@@ -1081,10 +1081,7 @@ mod tests {
     use pyrefly_python::module::Module;
     use pyrefly_python::module_name::ModuleName;
     use pyrefly_python::module_path::ModulePath;
-    use ruff_python_ast::Identifier;
     use ruff_python_ast::name::Name;
-    use ruff_text_size::TextRange;
-    use ruff_text_size::TextSize;
 
     use super::*;
     use crate::class::ClassType;
@@ -1096,6 +1093,7 @@ mod tests {
     use crate::quantified::QuantifiedIdentity;
     use crate::quantified::QuantifiedKind;
     use crate::quantified::QuantifiedOrigin;
+    use crate::quantified::TParamDecl;
     use crate::test_type_env::TestTypeEnv;
     use crate::test_type_env::test_decl;
     use crate::test_type_env::test_module_key;
@@ -1263,12 +1261,10 @@ mod tests {
     }
 
     fn fake_type_var(name: &str, kind: QuantifiedKind) -> TypeVar {
-        TypeVar::new_with_kind(
-            Identifier::new(Name::new(name), TextRange::empty(TextSize::new(0))),
-            fake_module("__test__"),
-            test_decl(fake_module("__test__").key(), name),
+        TypeVar::new(TParamDecl {
             kind,
-        )
+            ..test_decl(fake_module("__test__").key(), name)
+        })
     }
 
     fn scalar_symbol(name: &str, env: &dyn TypeEnv) -> Int {

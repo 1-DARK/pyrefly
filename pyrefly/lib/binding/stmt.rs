@@ -718,7 +718,7 @@ impl<'a> BindingsBuilder<'a> {
             .any(has_keyword);
         let qname = QName::new(
             Ast::expr_name_identifier(name.clone()),
-            NestingContext::toplevel(),
+            self.scopes.nesting_context(&self.def_paths),
             self.module_info.dupe(),
         );
         let declaration_kind = DeclarationKind::TypeParameter {
@@ -730,6 +730,7 @@ impl<'a> BindingsBuilder<'a> {
         let decl = TParamDecl {
             module: self.module_info.key(),
             id: self.push_declaration(name, qname, declaration_kind),
+            kind,
             has_restriction,
             has_default,
             has_variance,

@@ -5309,7 +5309,7 @@ mod tests {
         scalar_quantified(
             kind,
             index,
-            QuantifiedOrigin::Pep695(env.declare(restriction, None)),
+            QuantifiedOrigin::Pep695(env.declare("T", restriction, None)),
         )
     }
 

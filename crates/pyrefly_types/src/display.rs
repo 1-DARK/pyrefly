@@ -34,7 +34,6 @@ use crate::callable::Required;
 use crate::class::Class;
 use crate::class::ClassType;
 use crate::data_frame::SchemaCompleteness;
-use crate::declaration::DeclarationId;
 use crate::declaration::DeclarationPosition;
 use crate::env::TypeEnv;
 use crate::function::Function;
@@ -153,12 +152,12 @@ impl QNameInfo {
     }
 }
 
-/// The qualified name of a type variable type, and its declaration.
-fn declared(t: &Type) -> Option<(&QName, DeclarationId)> {
+/// The qualified name of a type variable type, which its declaration's row holds.
+fn declared<'a>(t: &Type, env: &'a dyn TypeEnv) -> Option<&'a QName> {
     match t {
-        Type::TypeVar(t) => Some((t.qname(), t.decl().id)),
-        Type::TypeVarTuple(t) => Some((t.qname(), t.decl().id)),
-        Type::ParamSpec(t) => Some((t.qname(), t.decl().id)),
+        Type::TypeVar(t) => Some(t.qname(env)),
+        Type::TypeVarTuple(t) => Some(t.qname(env)),
+        Type::ParamSpec(t) => Some(t.qname(env)),
         _ => None,
     }
 }
@@ -241,11 +240,6 @@ impl<'a> TypeDisplayContext<'a> {
         self.add_at(qname, qname.range());
     }
 
-    fn add_declared(&mut self, qname: &QName, declaration: DeclarationId) {
-        let range = self.declared_position(qname, declaration).range;
-        self.add_at(qname, range);
-    }
-
     fn add_at(&mut self, qname: &QName, range: TextRange) {
         match self.qnames.entry(qname.id().clone()) {
             Entry::Vacant(e) => {
@@ -262,22 +256,6 @@ impl<'a> TypeDisplayContext<'a> {
             module: qname.module(),
             range: qname.range(),
         }
-    }
-
-    /// Where the type variable that `qname` names, declared at `declaration`, is now. A type holds
-    /// a copy of its qualified name, whose position is out of date after an edit that only moves
-    /// the declaration, so the env reads the current position.
-    pub(crate) fn declared_position(
-        &self,
-        qname: &QName,
-        declaration: DeclarationId,
-    ) -> DeclarationPosition<'a> {
-        self.qname_position(
-            &self
-                .env
-                .declaration(qname.module().key(), declaration)
-                .qname,
-        )
     }
 
     pub fn add(&mut self, t: &'a Type) {
@@ -311,9 +289,9 @@ impl<'a> TypeDisplayContext<'a> {
             {
                 self.add_qname(cls.qname(env));
             }
-            if let Some((qname, declaration)) = declared(t) {
+            if let Some(qname) = declared(t, env) {
                 if type_variables {
-                    self.add_declared(qname, declaration);
+                    self.add_qname(qname);
                 }
             } else if let Type::Sentinel(t) = t {
                 self.add_qname(&t.qname(env));
@@ -643,16 +621,6 @@ impl<'a> TypeDisplayContext<'a> {
 
     pub(crate) fn fmt_qname(&self, qname: &QName, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.fmt_at(qname, self.qname_position(qname), f)
-    }
-
-    /// Write the qualified name of a type variable or sentinel, which has `declaration`.
-    pub(crate) fn fmt_declared(
-        &self,
-        qname: &QName,
-        declaration: DeclarationId,
-        f: &mut fmt::Formatter<'_>,
-    ) -> fmt::Result {
-        self.fmt_at(qname, self.declared_position(qname, declaration), f)
     }
 
     fn fmt_at(
@@ -1222,7 +1190,7 @@ impl<'a> TypeDisplayContext<'a> {
                 let type_var_qname = self.stdlib.map(|s| s.type_var().qname(self.env));
                 output.write_builtin("TypeVar", type_var_qname)?;
                 output.write_str("[")?;
-                output.write_declared(t.qname(), t.decl().id)?;
+                output.write_qname(t.qname(self.env))?;
                 output.write_str("]")
             }
             Type::Sentinel(t) => output.write_qname(&t.qname(self.env)),
@@ -1230,14 +1198,14 @@ impl<'a> TypeDisplayContext<'a> {
                 let type_var_tuple_qname = self.stdlib.map(|s| s.type_var_tuple().qname(self.env));
                 output.write_builtin("TypeVarTuple", type_var_tuple_qname)?;
                 output.write_str("[")?;
-                output.write_declared(t.qname(), t.decl().id)?;
+                output.write_qname(t.qname(self.env))?;
                 output.write_str("]")
             }
             Type::ParamSpec(t) => {
                 let param_spec_qname = self.stdlib.map(|s| s.param_spec().qname(self.env));
                 output.write_builtin("ParamSpec", param_spec_qname)?;
                 output.write_str("[")?;
-                output.write_declared(t.qname(), t.decl().id)?;
+                output.write_qname(t.qname(self.env))?;
                 output.write_str("]")
             }
             Type::SelfType(cls) => {
@@ -2192,7 +2160,7 @@ pub mod tests {
             &QName::new(name.clone(), NestingContext::toplevel(), mi.dupe()),
             QuantifiedKind::TypeVar,
         );
-        TypeVar::new(name, mi, decl)
+        TypeVar::new(decl)
     }
 
     fn fake_bound_method(
@@ -4116,7 +4084,7 @@ def overloaded_func[T](
             &QName::new(name.clone(), NestingContext::toplevel(), mi.dupe()),
             QuantifiedKind::TypeVarTuple,
         );
-        let tv_tuple = crate::type_var_tuple::TypeVarTuple::new(name, mi.dupe(), decl);
+        let tv_tuple = crate::type_var_tuple::TypeVarTuple::new(decl);
         let t = Type::TypeVarTuple(tv_tuple);
         let parts = get_parts(&env, &t);
 
@@ -4160,7 +4128,7 @@ def overloaded_func[T](
             &QName::new(name.clone(), NestingContext::toplevel(), mi.dupe()),
             QuantifiedKind::ParamSpec,
         );
-        let param_spec = crate::param_spec::ParamSpec::new(name, mi.dupe(), decl);
+        let param_spec = crate::param_spec::ParamSpec::new(decl);
         let t = Type::ParamSpec(param_spec);
         let parts = get_parts(&env, &t);
 

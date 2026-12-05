@@ -422,7 +422,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             return;
         }
         let mut raw = Vec::new();
-        ty.collect_raw_legacy_type_variables(&mut raw);
+        ty.collect_raw_legacy_type_variables(&mut raw, self);
         if raw.is_empty() {
             return;
         }

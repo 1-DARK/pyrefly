@@ -30,6 +30,7 @@ use crate::class::Class;
 use crate::class::ClassDefId;
 use crate::class::ClassType;
 use crate::declaration::DeclarationId;
+use crate::def_path::cmp_def_paths;
 use crate::dimension::gradual_size;
 use crate::env::TypeEnv;
 use crate::equality::TypeEq;
@@ -50,12 +51,13 @@ use crate::types::Type;
 /// `TypeVar`, `ParamSpec` or `TypeVarTuple`, named by its module and its id there. The module is
 /// identified by its path as well as its name, because two files can have the same module name,
 /// and a type can refer to declarations in a file that its own module name does not resolve to.
-/// The flags record whether the declaration writes a bound or constraints, a default and a
-/// variance, so that a declaration without them needs no lookup.
+/// It also records the kind of type parameter it declares, and whether it writes a bound or
+/// constraints, a default and a variance, so that a declaration without them needs no lookup.
 #[derive(Debug, Clone, Copy, Dupe, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TParamDecl {
     pub module: ModuleKey,
     pub id: DeclarationId,
+    pub kind: QuantifiedKind,
     pub has_restriction: bool,
     pub has_default: bool,
     pub has_variance: bool,
@@ -373,7 +375,9 @@ impl PartialOrd for Quantified {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Display)]
+#[derive(
+    Debug, Clone, Copy, Dupe, PartialEq, Eq, PartialOrd, Ord, Hash, Display
+)]
 #[derive(Visit, VisitMut, TypeEq, TypeOrd)]
 pub enum QuantifiedKind {
     TypeVar,
@@ -416,10 +420,42 @@ impl Display for QuantifiedIdentity {
 }
 
 /// A legacy type variable, declared with `TypeVar(...)`, `ParamSpec(...)`, or `TypeVarTuple(...)`.
+/// Type variables order as classes do: by name, then by module, then by the path of their
+/// declarations (see `cmp_def_paths`), and two copies of one declaration by kind. Ids are not
+/// compared.
+pub fn cmp_type_var_likes(x: &dyn TypeVarLike, y: &dyn TypeVarLike, env: &dyn TypeEnv) -> Ordering {
+    let (x_decl, y_decl) = (x.decl(), y.decl());
+    if (x_decl.module, x_decl.id) == (y_decl.module, y_decl.id) {
+        return x.kind().cmp(&y.kind());
+    }
+    let x_row = env.declaration(x_decl.module, x_decl.id);
+    let y_row = env.declaration(y_decl.module, y_decl.id);
+    x_row
+        .qname
+        .id()
+        .cmp(y_row.qname.id())
+        .then_with(|| x_decl.module.cmp(&y_decl.module))
+        .then_with(|| {
+            cmp_def_paths(
+                &x_row.qname,
+                x_row.path_index,
+                &y_row.qname,
+                y_row.path_index,
+            )
+        })
+}
+
 pub trait TypeVarLike {
-    fn qname(&self) -> &QName;
     /// The declaration of the variable.
     fn decl(&self) -> &TParamDecl;
+    /// The variable's qualified name and position, which its declaration's row holds.
+    fn qname<'a>(&self, env: &'a dyn TypeEnv) -> &'a QName {
+        &env.declaration(self.decl().module, self.decl().id).qname
+    }
+    /// The variable's name.
+    fn name<'a>(&self, env: &'a dyn TypeEnv) -> &'a Name {
+        self.qname(env).id()
+    }
 
     fn kind(&self) -> QuantifiedKind;
     /// The default of the variable, which its declaration's answer holds.
@@ -500,7 +536,7 @@ impl Quantified {
         identity: QuantifiedIdentity,
         env: &dyn TypeEnv,
     ) -> Self {
-        Self::new(identity, x.qname().id().clone(), x.kind(), x.variance(env))
+        Self::new(identity, x.name(env).clone(), x.kind(), x.variance(env))
     }
 
     pub fn to_type(self, heap: &TypeHeap) -> Type {

@@ -919,7 +919,7 @@ mod tests {
             QuantifiedIdentity::new(
                 test_module_key("__test__"),
                 AnchorIndex::new(QuantifiedAnchor::None, 0),
-                QuantifiedOrigin::Pep695(env.declare(restriction, None)),
+                QuantifiedOrigin::Pep695(env.declare("T", restriction, None)),
             ),
             Name::new_static("T"),
             QuantifiedKind::TypeVar,

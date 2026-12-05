@@ -1526,11 +1526,8 @@ mod tests {
     use pyrefly_python::module_path::ModulePath;
     use pyrefly_util::display::DisplayWithCtx;
     use pyrefly_util::visit::VisitMut;
-    use ruff_python_ast::Identifier;
     use ruff_python_ast::Int as AstInt;
     use ruff_python_ast::name::Name;
-    use ruff_text_size::TextRange;
-    use ruff_text_size::TextSize;
 
     use crate::class::ClassType;
     use crate::dimension::Int;
@@ -1546,6 +1543,7 @@ mod tests {
     use crate::quantified::QuantifiedIdentity;
     use crate::quantified::QuantifiedKind;
     use crate::quantified::QuantifiedOrigin;
+    use crate::quantified::TParamDecl;
     use crate::shaped_array::IntTuple;
     use crate::shaped_array::IntTupleRepr;
     use crate::shaped_array::IntTupleView;
@@ -1641,20 +1639,17 @@ mod tests {
     }
 
     fn fake_type_var(name: &str, kind: QuantifiedKind) -> TypeVar {
-        TypeVar::new_with_kind(
-            Identifier::new(Name::new(name), TextRange::empty(TextSize::new(0))),
-            fake_module("__test__"),
-            test_decl(fake_module("__test__").key(), name),
+        TypeVar::new(TParamDecl {
             kind,
-        )
+            ..test_decl(fake_module("__test__").key(), name)
+        })
     }
 
     fn fake_type_var_tuple(name: &str) -> TypeVarTuple {
-        TypeVarTuple::new(
-            Identifier::new(Name::new(name), TextRange::empty(TextSize::new(0))),
-            fake_module("__test__"),
-            test_decl(fake_module("__test__").key(), name),
-        )
+        TypeVarTuple::new(TParamDecl {
+            kind: QuantifiedKind::TypeVarTuple,
+            ..test_decl(fake_module("__test__").key(), name)
+        })
     }
 
     fn fake_tparam(name: &str, kind: QuantifiedKind) -> Quantified {
@@ -1676,7 +1671,7 @@ mod tests {
             QuantifiedIdentity::new(
                 test_module_key("__test__"),
                 AnchorIndex::first(QuantifiedAnchor::None),
-                QuantifiedOrigin::Pep695(env.declare(restriction, None)),
+                QuantifiedOrigin::Pep695(env.declare(name, restriction, None)),
             ),
             Name::new(name),
             QuantifiedKind::TypeVar,
@@ -1686,12 +1681,7 @@ mod tests {
 
     /// A legacy `Name = TypeVar("Name", bound=...)` type variable.
     fn legacy_type_var(name: &str, restriction: Restriction, env: &TestTypeEnv) -> Type {
-        Type::TypeVar(TypeVar::new_with_kind(
-            Identifier::new(Name::new(name), TextRange::empty(TextSize::new(0))),
-            fake_module("__test__"),
-            env.declare(restriction, None),
-            QuantifiedKind::TypeVar,
-        ))
+        Type::TypeVar(TypeVar::new(env.declare(name, restriction, None)))
     }
 
     fn scalar_symbol(name: &str, env: &dyn TypeEnv) -> Int {

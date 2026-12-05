@@ -3291,6 +3291,7 @@ impl<'a> BindingsBuilder<'a> {
             let decl = TParamDecl {
                 module: self.module_info.key(),
                 id: self.type_parameter_declaration(owner_name, &name, declaration_kind),
+                kind,
                 has_restriction,
                 has_default,
                 has_variance: false,

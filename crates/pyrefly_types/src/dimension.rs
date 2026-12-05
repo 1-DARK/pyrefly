@@ -1720,18 +1720,10 @@ fn contains_var_in_symbolic_type(ty: &Type, nested: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-    use std::sync::Arc;
 
-    use pyrefly_python::module::Module;
-    use pyrefly_python::module_name::ModuleName;
-    use pyrefly_python::module_path::ModulePath;
     use pyrefly_util::uniques::UniqueFactory;
-    use ruff_python_ast::Identifier;
     use ruff_python_ast::Int as AstInt;
     use ruff_python_ast::name::Name;
-    use ruff_text_size::TextRange;
-    use ruff_text_size::TextSize;
 
     use super::*;
     use crate::lit_int::LitInt;
@@ -1835,7 +1827,7 @@ mod tests {
             QuantifiedIdentity::new(
                 test_module_key("__test__"),
                 AnchorIndex::first(QuantifiedAnchor::None),
-                QuantifiedOrigin::Pep695(env.declare(Restriction::Bound(bound), None)),
+                QuantifiedOrigin::Pep695(env.declare("N", Restriction::Bound(bound), None)),
             ),
             Name::new_static("N"),
             QuantifiedKind::TypeVar,
@@ -1844,20 +1836,11 @@ mod tests {
     }
 
     fn legacy_type_var(bound: Type, env: &TestTypeEnv) -> Type {
-        let module = Module::new(
-            ModuleName::from_str("__test__"),
-            ModulePath::filesystem(PathBuf::from("__test__")),
-            Arc::new(String::new()),
-        );
-        Type::TypeVar(TypeVar::new_with_kind(
-            Identifier::new(
-                Name::new_static("LegacyN"),
-                TextRange::empty(TextSize::new(0)),
-            ),
-            module,
-            env.declare(Restriction::Bound(bound), None),
-            QuantifiedKind::TypeVar,
-        ))
+        Type::TypeVar(TypeVar::new(env.declare(
+            "LegacyN",
+            Restriction::Bound(bound),
+            None,
+        )))
     }
 
     #[test]

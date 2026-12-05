@@ -249,7 +249,7 @@ impl LegacyTypeParamCollector {
                 );
                 let q = Quantified::from_type_var_like(x, identity, env);
                 e.insert(q.clone());
-                self.tparams.push((x.qname().range(), q.clone()));
+                self.tparams.push((x.qname(env).range(), q.clone()));
                 q
             }
         })
@@ -2369,9 +2369,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             let mut out_of_scope_names = Vec::new();
             default.transform_types_in_type_variable_positions(&mut |ty| {
                 let (name, kind) = match &*ty {
-                    Type::TypeVar(t) => (t.qname().id(), QuantifiedKind::TypeVar),
-                    Type::TypeVarTuple(t) => (t.qname().id(), QuantifiedKind::TypeVarTuple),
-                    Type::ParamSpec(p) => (p.qname().id(), QuantifiedKind::ParamSpec),
+                    Type::TypeVar(t) => (t.name(self), QuantifiedKind::TypeVar),
+                    Type::TypeVarTuple(t) => (t.name(self), QuantifiedKind::TypeVarTuple),
+                    Type::ParamSpec(p) => (p.name(self), QuantifiedKind::ParamSpec),
                     _ => return,
                 };
                 out_of_scope_names.push(name.clone());
@@ -6395,7 +6395,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         errors: &ErrorCollector,
     ) -> Type {
         self.check_type_var_like_call(name, x, QuantifiedKind::TypeVarTuple, errors);
-        let ty = TypeVarTuple::new(name.clone(), self.module().dupe(), decl).to_type(self.heap);
+        let ty = TypeVarTuple::new(decl).to_type(self.heap);
         if let Some(k) = ann
             && let AnnotationWithTarget {
                 target,
@@ -7544,7 +7544,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ) {
         let wrapped = self.wrap_callable_legacy_typevars(ty.clone());
         let mut names = Vec::new();
-        wrapped.collect_raw_legacy_type_variables(&mut names);
+        wrapped.collect_raw_legacy_type_variables(&mut names, self);
         if names.is_empty() {
             return;
         }
@@ -7839,8 +7839,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Binding::TypeVar(x) => {
                 let (ann, name, call, kind, decl) = x.as_ref();
                 self.check_type_var_like_call(name, call, *kind, errors);
-                let ty = TypeVar::new_with_kind(name.clone(), self.module().dupe(), *decl, *kind)
-                    .to_type(self.heap);
+                let ty = TypeVar::new(*decl).to_type(self.heap);
                 if let Some(k) = ann
                     && let AnnotationWithTarget {
                         target,
@@ -7862,8 +7861,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Binding::ParamSpec(x) => {
                 let (ann, name, call, decl) = x.as_ref();
                 self.check_type_var_like_call(name, call, QuantifiedKind::ParamSpec, errors);
-                let ty =
-                    ParamSpec::new(name.clone(), self.module().dupe(), *decl).to_type(self.heap);
+                let ty = ParamSpec::new(*decl).to_type(self.heap);
                 if let Some(k) = ann
                     && let AnnotationWithTarget {
                         target,
@@ -8502,13 +8500,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ) -> Type {
         let quantified_kind_and_name = match &ty {
             Type::Quantified(quantified) => Some((quantified.kind(), quantified.name().as_str())),
-            Type::TypeVar(type_var) => Some((type_var.kind(), type_var.qname().id().as_str())),
+            Type::TypeVar(type_var) => Some((type_var.kind(), type_var.name(self).as_str())),
             Type::ParamSpec(param_spec) => {
-                Some((QuantifiedKind::ParamSpec, param_spec.qname().id().as_str()))
+                Some((QuantifiedKind::ParamSpec, param_spec.name(self).as_str()))
             }
             Type::TypeVarTuple(type_var_tuple) => Some((
                 QuantifiedKind::TypeVarTuple,
-                type_var_tuple.qname().id().as_str(),
+                type_var_tuple.name(self).as_str(),
             )),
             _ => None,
         };

@@ -30,9 +30,6 @@ use starlark_map::ordered_set::OrderedSet;
 use vec1::Vec1;
 
 use crate::env::TypeEnv;
-use crate::param_spec::ParamSpec;
-use crate::type_var::TypeVar;
-use crate::type_var_tuple::TypeVarTuple;
 use crate::types::Type;
 
 /// The context for `TypeOrd`: the env that class names are read from.
@@ -95,9 +92,6 @@ impl TypeOrd for ModuleStyle {}
 impl TypeOrd for ShortIdentifier {}
 impl TypeOrd for QName {}
 impl TypeOrd for Unique {}
-impl TypeOrd for ParamSpec {}
-impl TypeOrd for TypeVar {}
-impl TypeOrd for TypeVarTuple {}
 
 impl<T0: TypeOrd, T1: TypeOrd> TypeOrd for (T0, T1) {
     fn type_cmp(&self, other: &Self, ctx: &TypeOrdCtx) -> Ordering {

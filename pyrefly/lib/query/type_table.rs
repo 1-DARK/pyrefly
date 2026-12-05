@@ -382,14 +382,22 @@ pub(super) fn type_to_indexed_shape(
         Type::TypeVar(type_var) => {
             let bounds =
                 restriction_indexed_bounds(context, type_var.restriction(&context.type_env), table);
-            insert_indexed_type_variable(table, type_var.qname().id().to_string(), bounds)
+            insert_indexed_type_variable(
+                table,
+                type_var.name(&context.type_env).to_string(),
+                bounds,
+            )
         }
-        Type::ParamSpec(param_spec) => {
-            insert_indexed_type_variable(table, param_spec.qname().id().to_string(), Vec::new())
-        }
-        Type::TypeVarTuple(type_var_tuple) => {
-            insert_indexed_type_variable(table, type_var_tuple.qname().id().to_string(), Vec::new())
-        }
+        Type::ParamSpec(param_spec) => insert_indexed_type_variable(
+            table,
+            param_spec.name(&context.type_env).to_string(),
+            Vec::new(),
+        ),
+        Type::TypeVarTuple(type_var_tuple) => insert_indexed_type_variable(
+            table,
+            type_var_tuple.name(&context.type_env).to_string(),
+            Vec::new(),
+        ),
         Type::ElementOfTypeVarTuple(quantified) => {
             insert_indexed_type_variable(table, quantified.name.to_string(), Vec::new())
         }

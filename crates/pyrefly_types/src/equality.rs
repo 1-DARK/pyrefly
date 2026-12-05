@@ -5,12 +5,10 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-use std::hash::Hash;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
 use compact_str::CompactString;
-use dupe::Dupe;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModulePath;
 use pyrefly_python::module_path::ModuleStyle;
@@ -25,10 +23,7 @@ use starlark_map::small_map::SmallMap;
 use starlark_map::small_set::SmallSet;
 use vec1::Vec1;
 
-use crate::param_spec::ParamSpec;
 use crate::quantified::QuantifiedIdentity;
-use crate::type_var::TypeVar;
-use crate::type_var_tuple::TypeVarTuple;
 
 /// Compare a set of types using the same context.
 /// This will enable unique's to match, so important to use a single context
@@ -43,9 +38,6 @@ pub struct TypeEqCtx {
     /// comparing the field names stored inside the class. That makes it O(N^2).
     arcs: SmallSet<(*const (), *const ())>,
     // Things that have identity
-    param_spec: SmallMap<ParamSpec, ParamSpec>,
-    type_var: SmallMap<TypeVar, TypeVar>,
-    type_var_tuple: SmallMap<TypeVarTuple, TypeVarTuple>,
 }
 
 impl TypeEq for Unique {
@@ -72,62 +64,6 @@ impl TypeEq for Unique {
 /// parameter is a change that readers can see. Identities do not depend on source positions, so
 /// an edit that only moves code keeps them equal.
 impl TypeEq for QuantifiedIdentity {}
-
-fn type_eq_identity<T>(
-    x: &T,
-    y: &T,
-    ctx: &mut TypeEqCtx,
-    map: impl Fn(&mut TypeEqCtx) -> &mut SmallMap<T, T>,
-    eq: impl FnOnce(&mut TypeEqCtx) -> bool,
-) -> bool
-where
-    T: Dupe + Eq + Hash,
-{
-    if let Some(res) = map(ctx).get(x) {
-        return res == y;
-    }
-    if !eq(ctx) {
-        return false;
-    }
-    map(ctx).insert(x.dupe(), y.dupe());
-    true
-}
-
-impl TypeEq for ParamSpec {
-    fn type_eq(&self, other: &Self, ctx: &mut TypeEqCtx) -> bool {
-        type_eq_identity(
-            self,
-            other,
-            ctx,
-            |ctx| &mut ctx.param_spec,
-            |ctx| self.type_eq_inner(other, ctx),
-        )
-    }
-}
-
-impl TypeEq for TypeVar {
-    fn type_eq(&self, other: &Self, ctx: &mut TypeEqCtx) -> bool {
-        type_eq_identity(
-            self,
-            other,
-            ctx,
-            |ctx| &mut ctx.type_var,
-            |ctx| self.type_eq_inner(other, ctx),
-        )
-    }
-}
-
-impl TypeEq for TypeVarTuple {
-    fn type_eq(&self, other: &Self, ctx: &mut TypeEqCtx) -> bool {
-        type_eq_identity(
-            self,
-            other,
-            ctx,
-            |ctx| &mut ctx.type_var_tuple,
-            |ctx| self.type_eq_inner(other, ctx),
-        )
-    }
-}
 
 pub trait TypeEq: Eq {
     fn type_eq(&self, other: &Self, ctx: &mut TypeEqCtx) -> bool {

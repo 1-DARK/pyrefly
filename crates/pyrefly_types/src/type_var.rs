@@ -5,6 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use std::cmp::Ordering;
 use std::fmt;
 use std::fmt::Display;
 use std::hash::Hash;
@@ -14,27 +15,24 @@ use pyrefly_derive::TypeEq;
 use pyrefly_derive::TypeOrd;
 use pyrefly_derive::Visit;
 use pyrefly_derive::VisitMut;
-use pyrefly_python::module::Module;
-use pyrefly_python::nesting_context::NestingContext;
-use pyrefly_python::qname::QName;
-use pyrefly_util::arc_id::ArcId;
 use pyrefly_util::display::DisplayWith;
 use pyrefly_util::display::DisplayWithCtx;
 use pyrefly_util::display::commas_iter;
 use pyrefly_util::visit::Visit;
 use pyrefly_util::visit::VisitMut;
-use ruff_python_ast::Identifier;
 
 use crate::dimension::gradual_size;
 use crate::env::TypeEnv;
 use crate::equality::TypeEq;
-use crate::equality::TypeEqCtx;
 use crate::heap::TypeHeap;
 use crate::quantified::Quantified;
 use crate::quantified::QuantifiedKind;
 use crate::quantified::TParamDecl;
 use crate::quantified::TypeVarLike;
+use crate::quantified::cmp_type_var_likes;
 use crate::simplify::unions;
+use crate::type_ord::TypeOrd;
+use crate::type_ord::TypeOrdCtx;
 use crate::types::Type;
 
 mod flag;
@@ -44,9 +42,12 @@ pub use flag::FlagDomain;
 pub use flag::FlagMember;
 pub use shape_extension::ShapeExtensionRestriction;
 
-/// Used to represent TypeVar calls. Each TypeVar is unique, so use the ArcId to separate them.
-#[derive(Clone, Dupe, Debug, PartialEq, Eq, Hash, Ord, PartialOrd)]
-pub struct TypeVar(ArcId<TypeVarInner>);
+/// A legacy type variable, identified by its declaration, which also records its kind. Its name and position are in the declaration's row and its bound or constraints, default
+/// and variance are answers, which a `TypeEnv` reads.
+#[derive(Clone, Copy, Dupe, Debug, PartialEq, Eq, Hash, Ord, PartialOrd)]
+pub struct TypeVar {
+    decl: TParamDecl,
+}
 
 // This is a lie, we do have types in the bound position
 impl Visit<Type> for TypeVar {
@@ -59,9 +60,17 @@ impl VisitMut<Type> for TypeVar {
     fn recurse_mut(&mut self, _: &mut dyn FnMut(&mut Type)) {}
 }
 
-impl Display for TypeVar {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0.qname.id())
+impl TypeEq for TypeVar {}
+
+impl TypeOrd for TypeVar {
+    fn type_cmp(&self, other: &Self, ctx: &TypeOrdCtx) -> Ordering {
+        cmp_type_var_likes(self, other, ctx.env())
+    }
+}
+
+impl<'e> DisplayWith<dyn TypeEnv + 'e> for TypeVar {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, env: &(dyn TypeEnv + 'e)) -> fmt::Result {
+        write!(f, "{}", self.name(env))
     }
 }
 
@@ -208,57 +217,28 @@ impl Display for Variance {
     }
 }
 
-#[derive(Debug, PartialEq, TypeEq, TypeOrd, Eq, Ord, PartialOrd)]
-struct TypeVarInner {
-    qname: QName,
-    /// The declaration, which holds the bound or constraints and the default.
-    decl: TParamDecl,
-    kind: QuantifiedKind,
-}
-
 impl TypeVarLike for TypeVar {
-    fn qname(&self) -> &QName {
-        &self.0.qname
-    }
-
     fn decl(&self) -> &TParamDecl {
-        &self.0.decl
+        &self.decl
     }
 
     fn kind(&self) -> QuantifiedKind {
-        self.0.kind
+        self.decl.kind
     }
 }
 
 impl TypeVar {
-    pub fn new(name: Identifier, module: Module, decl: TParamDecl) -> Self {
-        Self::new_with_kind(name, module, decl, QuantifiedKind::TypeVar)
-    }
-
-    pub fn new_with_kind(
-        name: Identifier,
-        module: Module,
-        decl: TParamDecl,
-        kind: QuantifiedKind,
-    ) -> Self {
-        Self(ArcId::new(TypeVarInner {
-            // TODO: properly take parent from caller of new()
-            qname: QName::new(name, NestingContext::toplevel(), module),
-            decl,
-            kind,
-        }))
+    /// The type variable that `decl` declares, whose kind it records.
+    pub fn new(decl: TParamDecl) -> Self {
+        Self { decl }
     }
 
     pub fn to_type(&self, heap: &TypeHeap) -> Type {
-        heap.mk_type_var(self.dupe())
+        heap.mk_type_var(*self)
     }
 
     /// The upper bound of this legacy TypeVar as a type.
     pub fn upper_bound(&self, env: &dyn TypeEnv, heap: &TypeHeap) -> Type {
         self.restriction(env).as_type(env, heap, self.kind())
-    }
-
-    pub fn type_eq_inner(&self, other: &Self, ctx: &mut TypeEqCtx) -> bool {
-        self.0.type_eq(&other.0, ctx)
     }
 }
