@@ -27,6 +27,7 @@ use pyrefly_python::short_identifier::ShortIdentifier;
 use pyrefly_python::sys_info::SysInfo;
 use pyrefly_types::class::ClassDefIndex;
 use pyrefly_types::class::ClassFields;
+use pyrefly_types::def_path::DefPath;
 use pyrefly_types::function::FuncDefIndex;
 use pyrefly_types::type_alias::TypeAliasIndex;
 use pyrefly_types::type_info::JoinStyle;
@@ -98,6 +99,7 @@ use crate::binding::binding::TypeAliasParams;
 use crate::binding::binding::TypeAliasRefBinding;
 use crate::binding::binding::TypeLevelLambdaParameter;
 use crate::binding::binding::TypeParameter;
+use crate::binding::def_paths::DefPaths;
 use crate::binding::expr::Evaluation;
 use crate::binding::expr::StaticUsage;
 use crate::binding::expr::TypeExpressionContext;
@@ -552,6 +554,7 @@ pub struct BindingsBuilder<'a> {
     pub lookup: &'a dyn LookupExport,
     pub sys_info: SysInfo,
     pub metadata: BindingsMetadata,
+    def_paths: DefPaths,
     pub func_count: u32,
     type_alias_count: u32,
     errors: ErrorCollector,
@@ -1141,6 +1144,7 @@ impl Bindings {
             errors,
             solver,
             metadata: BindingsMetadata::new(&module_info),
+            def_paths: DefPaths::default(),
             func_count: 0,
             type_alias_count: 0,
             has_docstring: Ast::has_docstring(&x),
@@ -3787,6 +3791,21 @@ impl<'a> BindingsBuilder<'a> {
                 );
             }
         }
+    }
+
+    /// The path of the next definition named `name` in the current scope, and which of the
+    /// definitions with that name in the scope it is. Every class, function and lambda gets its
+    /// path before its body is bound, so the definitions in the body extend it.
+    pub fn def_path(&mut self, name: &Identifier) -> (DefPath, u32) {
+        let scope = self
+            .scopes
+            .enclosing_definition()
+            .map_or(DefPath::top_level(), |name| {
+                self.def_paths
+                    .get(name)
+                    .expect("a class, function or lambda gets its path before its body is bound")
+            });
+        self.def_paths.next(scope, name)
     }
 
     pub fn type_alias_index(&mut self) -> TypeAliasIndex {

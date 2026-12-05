@@ -619,11 +619,9 @@ impl<'a> BindingsBuilder<'a> {
                 }
             }
         }
-        self.scopes.push(Scope::lambda(
-            lambda.range,
-            Identifier::new("<lambda>", lambda.range),
-            false,
-        ));
+        let name = Identifier::new("<lambda>", lambda.range);
+        self.def_path(&name);
+        self.scopes.push(Scope::lambda(lambda.range, name, false));
         if let Some(parameters) = &lambda.parameters {
             for x in parameters {
                 self.bind_lambda_param(x.name(), kind, usage);

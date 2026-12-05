@@ -138,6 +138,7 @@ impl<'a> BindingsBuilder<'a> {
         key: Key,
     ) -> (CurrentIdx, ClassIndices) {
         let def_index = self.def_index();
+        self.def_path(class_name);
         let class_object = self.declare_current_idx(key);
         let class_indices = ClassIndices {
             def_index,

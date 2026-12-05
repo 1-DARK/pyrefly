@@ -2386,6 +2386,16 @@ impl Scopes {
             .is_some_and(|l| l.finally_depth == self.current().finally_depth)
     }
 
+    /// The range of the name of the innermost class, function or lambda whose body we are in.
+    pub fn enclosing_definition(&self) -> Option<TextRange> {
+        self.iter_rev().find_map(|scope| match &scope.kind {
+            ScopeKind::Class(c) => Some(c.name.range),
+            ScopeKind::Function(f) => Some(f.name.range),
+            ScopeKind::Method(m) => Some(m.name.range),
+            _ => None,
+        })
+    }
+
     /// Are we currently in a class body. If so, return the key for the class.
     pub fn current_class_key(&self) -> Option<Idx<KeyClass>> {
         self.current().class_key()
