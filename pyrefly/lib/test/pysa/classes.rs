@@ -13,7 +13,6 @@ use pretty_assertions::assert_eq;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModulePath;
 use pyrefly_types::class::ClassType;
-use pyrefly_types::function::FuncDefIndex;
 use pyrefly_types::types::Type;
 use pyrefly_util::thread_pool::TEST_THREAD_COUNT;
 use tempfile::TempDir;
@@ -32,6 +31,7 @@ use crate::report::pysa::class::export_all_classes;
 use crate::report::pysa::context::ModuleAnswersContext;
 use crate::report::pysa::context::ModuleContext;
 use crate::report::pysa::context::PysaResolver;
+use crate::report::pysa::function::FuncDefPosition;
 use crate::report::pysa::location::PysaLocation;
 use crate::report::pysa::module::ModuleIds;
 use crate::report::pysa::scope::ScopeParent;
@@ -326,7 +326,7 @@ def foo():
             "Foo",
             0,
             ScopeParent::Function {
-                func_def_index: FuncDefIndex(0),
+                func_def_index: FuncDefPosition(0),
             },
             create_location(3, 11, 3, 14),
         )

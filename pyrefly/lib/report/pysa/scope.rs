@@ -8,7 +8,6 @@
 use dupe::Dupe;
 use pyrefly_python::ast::Ast;
 use pyrefly_python::short_identifier::ShortIdentifier;
-use pyrefly_types::function::FuncDefIndex;
 use ruff_python_ast::AnyNodeRef;
 use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
@@ -19,10 +18,11 @@ use crate::binding::binding::KeyClass;
 use crate::binding::binding::KeyDecoratedFunction;
 use crate::report::pysa::class::ClassId;
 use crate::report::pysa::context::ModuleAnswersContext;
+use crate::report::pysa::function::FuncDefPosition;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScopeParent {
-    Function { func_def_index: FuncDefIndex },
+    Function { func_def_index: FuncDefPosition },
     Class { class_id: ClassId },
     TopLevel,
 }
@@ -78,7 +78,7 @@ pub fn get_scope_parent(context: &ModuleAnswersContext, range: TextRange) -> Sco
                     .unwrap();
                 let undecorated = context.undecorated_function(idx);
                 Some(ScopeParent::Function {
-                    func_def_index: undecorated.def_index,
+                    func_def_index: context.func_def_position(undecorated.def_index),
                 })
             }
             _ => None,

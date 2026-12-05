@@ -14,7 +14,6 @@ use pyrefly_types::callable::Param;
 use pyrefly_types::callable::ParamList;
 use pyrefly_types::callable::Required;
 use pyrefly_types::class::ClassType;
-use pyrefly_types::function::FuncDefIndex;
 use ruff_python_ast::name::Name;
 
 use crate::report::pysa::call_graph::Target;
@@ -22,6 +21,7 @@ use crate::report::pysa::class::ClassId;
 use crate::report::pysa::context::ModuleAnswersContext;
 use crate::report::pysa::context::ModuleContext;
 use crate::report::pysa::context::PysaResolver;
+use crate::report::pysa::function::FuncDefPosition;
 use crate::report::pysa::function::FunctionBaseDefinition;
 use crate::report::pysa::function::FunctionDefinition;
 use crate::report::pysa::function::FunctionId;
@@ -508,7 +508,7 @@ def foo():
             create_function_definition(
                 "bar",
                 ScopeParent::Function {
-                    func_def_index: FuncDefIndex(0),
+                    func_def_index: FuncDefPosition(0),
                 },
                 /* overloads */
                 vec![create_simple_signature(vec![], PysaType::none())],

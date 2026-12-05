@@ -1238,6 +1238,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     // ignored separately from the original `def`. A matching name keeps the
                     // per-overload `def` range, which distinguishes overloads of one member.
                     .filter(|func| func.qname.id() == name.as_ref())
+                    // The bindings have the ranges of this module's functions only. An open
+                    // file and its file on disk define the same classes.
+                    .filter(|func| func.qname.module().key().exact() == self.module().key().exact())
                     .and_then(|func| self.bindings().function_def_range(func.def_index))
                     .or_else(|| field_range(name)),
                 format!("Member `{name}`"),

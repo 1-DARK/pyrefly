@@ -14,6 +14,10 @@ use std::fmt::Debug;
 
 use dupe::Dupe;
 use parse_display::Display;
+use pyrefly_derive::TypeEq;
+use pyrefly_derive::TypeOrd;
+use pyrefly_derive::Visit;
+use pyrefly_derive::VisitMut;
 use pyrefly_python::qname::QName;
 use xxhash_rust::xxh64::Xxh64;
 
@@ -83,7 +87,7 @@ const _: () = assert!(ID_BITS + u8::BITS == u64::BITS);
 /// the module keeps the identity of every definition, and does not recheck the modules that use
 /// them. No id depends on another definition, unless their hashes are equal.
 #[derive(Clone, Copy, Dupe, PartialEq, Eq, Hash, PartialOrd, Ord)]
-#[derive(Display)]
+#[derive(Display, Visit, VisitMut, TypeEq, TypeOrd)]
 pub struct DefId(u64);
 
 impl Debug for DefId {

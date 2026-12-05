@@ -555,7 +555,8 @@ pub struct BindingsBuilder<'a> {
     pub sys_info: SysInfo,
     pub metadata: BindingsMetadata,
     pub(crate) def_paths: DefPaths,
-    pub func_count: u32,
+    /// The ids of the functions of the module so far.
+    func_def_ids: SmallSet<FuncDefIndex>,
     type_alias_count: u32,
     errors: ErrorCollector,
     solver: &'a Solver,
@@ -742,9 +743,11 @@ impl Bindings {
         }
     }
 
-    /// The range of the name in the `def` statement a `FuncDefIndex` refers to.
-    /// Returns `None` if the index does not name a function in this module, which
-    /// happens for a stale cross-module index after an incremental rebuild.
+    /// The range of the name in the `def` statement that a `FuncDefIndex` of this module refers
+    /// to. Indices hash a function's path within its module, so an index from another module can
+    /// name an unrelated function here; callers look up a function's index in its own module.
+    /// Returns `None` if no function in this module has the index, such as a stale index after an
+    /// incremental rebuild.
     pub fn function_def_range(&self, def_index: FuncDefIndex) -> Option<TextRange> {
         let key = KeyUndecoratedFunctionRange(def_index);
         let idx = self.key_to_idx_hashed_opt(Hashed::new(&key))?;
@@ -1069,7 +1072,8 @@ impl Bindings {
         }
     }
 
-    fn function_has_return_annotation_at_short_identifier(&self, name: ShortIdentifier) -> bool {
+    pub fn function_has_return_annotation(&self, name: &Identifier) -> bool {
+        let name = ShortIdentifier::new(name);
         let b = self.get(self.key_to_idx(&Key::ReturnType(name)));
         if let Binding::ReturnType(r) = b {
             r.kind.has_return_annotation()
@@ -1086,20 +1090,6 @@ impl Bindings {
                 self.module().path(),
             )
         }
-    }
-
-    pub fn function_has_return_annotation(&self, name: &Identifier) -> bool {
-        self.function_has_return_annotation_at_short_identifier(ShortIdentifier::new(name))
-    }
-
-    pub fn function_def_has_return_annotation(&self, def_index: FuncDefIndex) -> bool {
-        let Some(idx) =
-            self.key_to_idx_hashed_opt(Hashed::new(&KeyUndecoratedFunctionRange(def_index)))
-        else {
-            return false;
-        };
-        let short_identifier = self.get(idx).0;
-        self.function_has_return_annotation_at_short_identifier(short_identifier)
     }
 
     pub fn new(
@@ -1144,7 +1134,7 @@ impl Bindings {
             solver,
             metadata: BindingsMetadata::new(&module_info),
             def_paths: DefPaths::default(),
-            func_count: 0,
+            func_def_ids: SmallSet::new(),
             type_alias_count: 0,
             has_docstring: Ast::has_docstring(&x),
             scopes: Scopes::module(x.range, enable_trace, module_info.path().is_interface()),
@@ -3814,10 +3804,13 @@ impl<'a> BindingsBuilder<'a> {
         res
     }
 
-    pub fn func_def_index(&mut self) -> FuncDefIndex {
-        let res = FuncDefIndex(self.func_count);
-        self.func_count += 1;
-        res
+    /// The id of a definition of the function `name` in the current scope, told apart from the
+    /// earlier functions of the module with the same hash (see `FuncDefIndex::disambiguate`).
+    pub fn func_def_index(&mut self, name: &Identifier) -> FuncDefIndex {
+        let (path, _) = self.def_path(name);
+        let id = FuncDefIndex::new(path).disambiguate(|id| self.func_def_ids.contains(&id));
+        self.func_def_ids.insert(id);
+        id
     }
 }
 

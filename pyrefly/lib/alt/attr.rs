@@ -3533,35 +3533,22 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         range: TextRange,
         errors: &ErrorCollector,
     ) -> bool {
-        let function_has_explicit_return_annotation = |func: &Function| match &func.metadata.kind {
-            FunctionKind::Def(func_id) => self
-                .bindings()
-                .function_def_has_return_annotation(func_id.def_index),
-            _ => true,
-        };
+        let return_type_is_declared = |func: &Function| !func.metadata.flags.is_return_inferred;
 
         match ty {
             Type::Callable(_) => true,
-            Type::Function(func) => function_has_explicit_return_annotation(func),
+            Type::Function(func) => return_type_is_declared(func),
             Type::Overload(overload) => overload.signatures.iter().all(|sig| match sig {
-                OverloadType::Function(func) => function_has_explicit_return_annotation(func),
-                OverloadType::Forall(forall) => {
-                    function_has_explicit_return_annotation(&forall.body)
-                }
+                OverloadType::Function(func) => return_type_is_declared(func),
+                OverloadType::Forall(forall) => return_type_is_declared(&forall.body),
             }),
             Type::BoundMethod(method) => match &method.func {
-                BoundMethodType::Function(func) => function_has_explicit_return_annotation(func),
-                BoundMethodType::Forall(forall) => {
-                    function_has_explicit_return_annotation(&forall.body)
-                }
+                BoundMethodType::Function(func) => return_type_is_declared(func),
+                BoundMethodType::Forall(forall) => return_type_is_declared(&forall.body),
                 BoundMethodType::Overload(overload) => {
                     overload.signatures.iter().all(|sig| match sig {
-                        OverloadType::Function(func) => {
-                            function_has_explicit_return_annotation(func)
-                        }
-                        OverloadType::Forall(forall) => {
-                            function_has_explicit_return_annotation(&forall.body)
-                        }
+                        OverloadType::Function(func) => return_type_is_declared(func),
+                        OverloadType::Forall(forall) => return_type_is_declared(&forall.body),
                     })
                 }
             },

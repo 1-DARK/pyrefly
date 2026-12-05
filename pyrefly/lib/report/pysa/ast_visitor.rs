@@ -318,7 +318,9 @@ fn visit_statement<V: AstScopedVisitor>(
                 if should_export_decorated_function(&function, &module_context.answers_context) {
                     Scope::ExportedFunction {
                         function_id: FunctionId::Function {
-                            func_def_index: function.undecorated.def_index,
+                            func_def_index: module_context
+                                .answers_context
+                                .func_def_position(function.undecorated.def_index),
                         },
                         location: function_def.identifier().range(),
                         function_name: function_def.name.id().clone(),

@@ -2415,6 +2415,53 @@ if Foo(): ...  # E: The `__bool__` method of `Foo` returns `Never`, so it cannot
 "#,
 );
 
+fn env_inferred_never_function() -> TestEnv {
+    TestEnv::one("foo", "def f(self):\n    raise TypeError\n")
+}
+
+// `foo.f` is inferred to return `Never`, so using it as `__bool__` is not an error. The local `f`
+// declares `-> Never` and has the same id as `foo.f`, since both are the first `f` at the top level
+// of their module, so the check must read whether `foo.f` declares its return type from `foo.f`
+// itself, not by looking up its id in this module.
+testcase!(
+    test_dunder_bool_from_imported_function_with_inferred_never,
+    env_inferred_never_function(),
+    r#"
+from typing import Never
+import foo
+
+def f(self) -> Never:
+    raise TypeError
+
+class Foo:
+    __bool__ = foo.f
+
+if Foo(): ...
+"#,
+);
+
+fn env_declared_never_function() -> TestEnv {
+    TestEnv::one(
+        "foo",
+        "from typing import Never\ndef f(self) -> Never:\n    raise TypeError\n",
+    )
+}
+
+// `foo.f` declares that it returns `Never`, so using it as `__bool__` is an error, as it is for a
+// function of this module.
+testcase!(
+    test_dunder_bool_from_imported_function_declaring_never,
+    env_declared_never_function(),
+    r#"
+import foo
+
+class Foo:
+    __bool__ = foo.f
+
+if Foo(): ...  # E: The `__bool__` method of `Foo` returns `Never`, so it cannot be used as a boolean
+"#,
+);
+
 testcase!(
     test_dunder_bool_returning_never_subclass_override,
     r#"

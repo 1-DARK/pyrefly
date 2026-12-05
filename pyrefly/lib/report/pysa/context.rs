@@ -15,6 +15,7 @@ use pyrefly_build::handle::Handle;
 use pyrefly_graph::index::Idx;
 use pyrefly_python::module::Module;
 use pyrefly_types::class::Class;
+use pyrefly_types::function::FuncDefIndex;
 use pyrefly_util::display::DisplayWith;
 use ruff_python_ast::AnyNodeRef;
 use ruff_python_ast::Arguments;
@@ -31,9 +32,11 @@ use crate::alt::answers::Answers;
 use crate::alt::answers_solver::AnswersSolver;
 use crate::alt::types::decorated_function::UndecoratedFunction;
 use crate::binding::binding::KeyDecoratedFunction;
+use crate::binding::binding::KeyUndecoratedFunctionRange;
 use crate::binding::bindings::Bindings;
 use crate::report::pysa::PysaSolutions;
 use crate::report::pysa::class::ClassId;
+use crate::report::pysa::function::FuncDefPosition;
 use crate::report::pysa::module::ModuleId;
 use crate::report::pysa::module::ModuleIds;
 use crate::state::lsp::FindDefinitionItemWithDocstring;
@@ -240,6 +243,14 @@ impl ModuleAnswersContext {
     /// The id of `class`, which this module defines.
     pub fn class_id(&self, class: &Class) -> ClassId {
         ClassId::from_class(class, self.bindings().metadata())
+    }
+
+    /// The position of the function with `def_index`, which this module defines.
+    pub fn func_def_position(&self, def_index: FuncDefIndex) -> FuncDefPosition {
+        let idx = self
+            .bindings()
+            .key_to_idx(&KeyUndecoratedFunctionRange(def_index));
+        FuncDefPosition(idx.idx() as u32)
     }
 
     pub fn undecorated_function(&self, idx: Idx<KeyDecoratedFunction>) -> &UndecoratedFunction {

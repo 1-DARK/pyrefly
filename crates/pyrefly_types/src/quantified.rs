@@ -74,9 +74,9 @@ impl QuantifiedOrigin {
 }
 
 /// The definition that a quantified belongs to, named within its module rather than by a source
-/// position, so that an edit that only moves code keeps every identity. A class is named by its
-/// id (see `DefPath`). A function or a type alias is named by its index among the definitions of
-/// its kind in source order, so inserting one renumbers the ones of the same kind after it.
+/// position, so that an edit that only moves code keeps every identity. A class or a function is
+/// named by its id (see `DefPath`). A type alias is named by its index among the type aliases of
+/// its module in source order, so inserting one renumbers the ones after it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum QuantifiedAnchor {
     /// A quantified that no definition owns: a synthetic binder whose index alone tells it apart

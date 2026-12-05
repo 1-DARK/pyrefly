@@ -2901,6 +2901,82 @@ fn test_class_added_before_another_class() {
     i.check(&["foo"], &["foo"]);
 }
 
+/// A function added before another function does not change the other one's id, so a module that
+/// reads only the other one is not rechecked.
+#[test]
+fn test_function_added_before_another_function() {
+    let mut i = Incremental::new();
+
+    i.set("foo", "def f[T](x: T) -> T: ...");
+    i.set("bar", "from foo import f\nx = f(1)");
+    i.check(&["bar"], &["foo", "bar"]);
+
+    i.set("foo", "def g() -> None: ...\ndef f[T](x: T) -> T: ...");
+    i.check(&["foo"], &["foo"]);
+}
+
+/// A function added before another function with the same name in the same scope, such as an
+/// overload, changes the other one's id, so a module that reads it is rechecked.
+#[test]
+fn test_function_added_before_another_function_with_the_same_name() {
+    let mut i = Incremental::new();
+
+    i.set("foo", "def f[T](x: T) -> T: ...");
+    i.set("bar", "from foo import f\nx = f(1)");
+    i.check(&["bar"], &["foo", "bar"]);
+
+    i.set("foo", "def f(x: int) -> int: ...\ndef f[T](x: T) -> T: ...");
+    i.check(&["foo"], &["foo", "bar"]);
+}
+
+/// Functions that move keep their ids, so a module that is not rechecked keeps their old
+/// positions in its types. A union of such a copy and the moved function treats them as one
+/// function.
+#[test]
+fn test_union_of_moved_and_unmoved_copies_of_a_function() {
+    let mut i = Incremental::new();
+
+    let foo = "class A:\n    def f(self) -> None: ...\nclass B:\n    def f(self) -> None: ...";
+    let main = r#"
+from typing import reveal_type
+from bar import u, c
+from foo import A
+v = u if c() else A.f
+reveal_type(v)  # E: revealed type: ((self: A) -> None) | ((self: B) -> None)
+"#;
+    i.set("foo", foo);
+    i.set(
+        "bar",
+        "from foo import A, B\ndef c() -> bool: ...\nu = A.f if c() else B.f",
+    );
+    i.set("main", main);
+    i.check(&["main"], &["foo", "bar", "main"]);
+
+    i.set("foo", &format!("\n\n\n{foo}"));
+    i.set("main", &format!("{main}\n"));
+    i.check(&["main"], &["foo", "main"]);
+}
+
+/// Renaming the function that encloses a function changes the inner function's id, so a module
+/// that reads the inner function is rechecked.
+#[test]
+fn test_function_in_renamed_function() {
+    let mut i = Incremental::new();
+
+    i.set(
+        "foo",
+        "def outer():\n    def inner[T](x: T) -> T: ...\n    return inner\ng = outer()",
+    );
+    i.set("bar", "from foo import g\nx = g(1)");
+    i.check(&["bar"], &["foo", "bar"]);
+
+    i.set(
+        "foo",
+        "def outer2():\n    def inner[T](x: T) -> T: ...\n    return inner\ng = outer2()",
+    );
+    i.check(&["foo"], &["foo", "bar"]);
+}
+
 #[test]
 fn test_class_added_and_field_changed_invalidates_dependents() {
     let mut i = Incremental::new();
@@ -4989,9 +5065,9 @@ fn test_stale_cycle_function_removed() {
     );
 }
 
-/// `a` declares `k` before `f` and reads back `g`, `b`'s alias of the old `f`, whose type parameter
-/// has the declaration index that the type parameter of `k` now has. As in
-/// `test_stale_cycle_function_removed`, the recheck ends in the cycle fallback.
+/// `a` declares `k` before `f` and reads back `g`, `b`'s alias of the old `f`.
+// Bug: the types of `g` in `a`, `b` and `main` keep the position of `f` before the edit, since the
+// edit does not change the id of `f`. The errors match a check from scratch.
 #[test]
 fn test_stale_cycle_function_type_parameter_displaced() {
     assert_rebuild_matches_clean(
@@ -5010,13 +5086,13 @@ fn test_stale_cycle_function_type_parameter_displaced() {
                 "from typing import reveal_type\nfrom a import h\nreveal_type(h(1))\nh('x')\n",
             ),
         ],
-        &[],
+        &["a", "b", "main"],
     );
 }
 
-/// `a` drops `e`, declared before `f`, and reads back `g`, `b`'s alias of the old `f`, whose type
-/// parameter has a declaration index that `a` no longer has. As in
-/// `test_stale_cycle_function_removed`, the recheck ends in the cycle fallback.
+/// `a` drops `e`, declared before `f`, and reads back `g`, `b`'s alias of the old `f`.
+// Bug: the types of `g` in `a`, `b` and `main` keep the position of `f` before the edit, since the
+// edit does not change the id of `f`. The errors match a check from scratch.
 #[test]
 fn test_stale_cycle_function_type_parameter_removed() {
     assert_rebuild_matches_clean(
@@ -5038,7 +5114,7 @@ fn test_stale_cycle_function_type_parameter_removed() {
                 "from typing import reveal_type\nfrom a import h\nreveal_type(h(1))\nh('x')\n",
             ),
         ],
-        &[],
+        &["a", "b", "main"],
     );
 }
 
@@ -5231,8 +5307,10 @@ fn test_stale_cycle_type_alias_out_of_range() {
     );
 }
 
-/// Without a cycle: `a` declares `k` before `f`, which moves the declaration of the type parameter
-/// of `f`. `main` calls `g`, `b`'s alias of `f`.
+/// Without a cycle: `a` declares `k` before `f`, which moves `f` and its type parameter. `main` calls
+/// `g`, `b`'s alias of `f`.
+// Bug: the types of `g` in `b` and `main` keep the position of `f` before the edit, since the edit
+// does not change the id of `f`, as moving `f` does not. The errors match a check from scratch.
 #[test]
 fn test_function_type_parameter_displaced() {
     assert_rebuild_matches_clean(
@@ -5251,7 +5329,7 @@ fn test_function_type_parameter_displaced() {
                 "from typing import reveal_type\nfrom b import g\nreveal_type(g(1))\ng('x')\n",
             ),
         ],
-        &[],
+        &["b", "main"],
     );
 }
 

@@ -30,6 +30,8 @@ use ruff_python_ast::name::Name;
 use crate::callable::Callable;
 use crate::class::Class;
 use crate::class::ClassType;
+use crate::def_path::DefId;
+use crate::def_path::DefPath;
 use crate::env::TypeEnv;
 use crate::equality::TypeEq;
 use crate::keywords::DataclassTransformMetadata;
@@ -303,11 +305,25 @@ impl FuncFlags {
     }
 }
 
-/// The index of a function definition (`def ..():` statement) within the module,
-/// used as a reference to data associated with the function.
+/// The id of a function definition (`def ..():` statement) within its module (see `DefPath`), used
+/// as a reference to data associated with the function.
 #[derive(Debug, Clone, Dupe, Copy, Eq, PartialEq, Hash, PartialOrd, Ord)]
 #[derive(Display, Visit, VisitMut, TypeEq, TypeOrd)]
-pub struct FuncDefIndex(pub u32);
+pub struct FuncDefIndex(DefId);
+
+impl FuncDefIndex {
+    /// The id of the function of `path`, if no earlier function of its module has the same hash
+    /// (see `disambiguate`).
+    pub fn new(path: DefPath) -> Self {
+        Self(DefId::new(path))
+    }
+
+    /// The id of this function given which ids the earlier functions of its module have taken (see
+    /// `DefId::disambiguate`).
+    pub fn disambiguate(self, taken: impl Fn(Self) -> bool) -> Self {
+        Self(self.0.disambiguate(|id| taken(Self(id))))
+    }
+}
 
 /// Identity of a source-backed function definition.
 #[derive(Debug, Clone)]
@@ -327,6 +343,9 @@ impl Eq for FuncDefId {}
 impl TypeEq for FuncDefId {}
 impl TypeOrd for FuncDefId {}
 
+/// Functions compare by module, then by name, then by id. Not by position: a module that is not
+/// rechecked after a function moves keeps the old position in `qname`, and a copy with the old
+/// position and a copy with the new one are the same function.
 impl Ord for FuncDefId {
     fn cmp(&self, other: &Self) -> Ordering {
         self.key_ord().cmp(&other.key_ord())
@@ -369,8 +388,13 @@ impl FuncDefId {
         )
     }
 
-    fn key_ord(&self) -> (ModuleName, ModulePath, FuncDefIndex) {
-        self.key_eq()
+    fn key_ord(&self) -> (ModuleName, ModulePath, &Name, FuncDefIndex) {
+        (
+            self.qname.module_name(),
+            self.qname.module_path().to_key_eq(),
+            self.qname.id(),
+            self.def_index,
+        )
     }
 
     pub fn has_toplevel_qname(&self, module: &str, name: &str) -> bool {
@@ -798,6 +822,7 @@ mod tests {
     use super::FuncDefId;
     use super::FuncDefIndex;
     use super::FunctionKind;
+    use crate::def_path::DefPath;
     use crate::test_type_env::TestTypeEnv;
 
     fn identifier(source: &str, name: &str) -> Identifier {
@@ -837,7 +862,7 @@ mod tests {
         let id = FuncDefId {
             qname: QName::new(identifier(source, "target"), parent, module.dupe()),
             cls: None,
-            def_index: FuncDefIndex(0),
+            def_index: FuncDefIndex::new(DefPath::top_level()),
         };
 
         assert_eq!(
@@ -866,7 +891,7 @@ mod tests {
                     module.dupe(),
                 ),
                 cls: None,
-                def_index: FuncDefIndex(0),
+                def_index: FuncDefIndex::new(DefPath::top_level()),
             });
             let kind = FunctionKind::from_definition(id.clone());
             assert_eq!(kind.as_func_def_id(), Some(id.as_ref()));
@@ -878,33 +903,26 @@ mod tests {
         }
     }
 
+    /// A copy of a function with the position it had before an edit is the same function as a copy
+    /// with its new position, so they compare `Equal`.
     #[test]
     fn func_def_id_equality_matches_ordering() {
-        let source = "first second";
+        let source = "f f";
         let module = Module::new(
             ModuleName::from_str("test_module"),
             ModulePath::memory(PathBuf::from("test_module.py")),
             Arc::new(source.to_owned()),
         );
-        let id = FuncDefId {
+        let at = |start: u32| FuncDefId {
             qname: QName::new(
-                identifier(source, "first"),
+                Identifier::new("f", TextRange::at(TextSize::new(start), TextSize::new(1))),
                 NestingContext::toplevel(),
                 module.dupe(),
             ),
             cls: None,
-            def_index: FuncDefIndex(0),
+            def_index: FuncDefIndex::new(DefPath::top_level()),
         };
-        let same_definition = FuncDefId {
-            qname: QName::new(
-                identifier(source, "second"),
-                NestingContext::toplevel(),
-                module,
-            ),
-            cls: None,
-            def_index: FuncDefIndex(0),
-        };
-        assert_eq!(id, same_definition);
-        assert_eq!(id.cmp(&same_definition), Ordering::Equal);
+        assert_eq!(at(0), at(2));
+        assert_eq!(at(0).cmp(&at(2)), Ordering::Equal);
     }
 }

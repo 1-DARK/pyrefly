@@ -19,6 +19,7 @@ use pyrefly_python::module_path::ModulePath;
 use pyrefly_types::callable::Param;
 use pyrefly_types::class::Class;
 use pyrefly_types::class::ClassType;
+use pyrefly_types::def_path::DefPath;
 use pyrefly_types::function::Deprecation;
 use pyrefly_types::function::FuncDefIndex;
 use pyrefly_types::keywords::TypeMap;
@@ -89,7 +90,7 @@ pub enum SpecialDecorator<'a> {
 impl UndecoratedFunction {
     pub fn recursive() -> Self {
         UndecoratedFunction {
-            def_index: FuncDefIndex(u32::MAX),
+            def_index: FuncDefIndex::new(DefPath::top_level()),
             metadata: FuncMetadata::synthesized(
                 &Module::new(
                     ModuleName::from_str("__undecorated_function_recursive__"),

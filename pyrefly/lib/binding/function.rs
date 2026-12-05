@@ -1090,8 +1090,7 @@ impl<'a> BindingsBuilder<'a> {
         let mut def_idx =
             self.declare_current_idx(Key::Definition(ShortIdentifier::new(&func_name)));
 
-        let func_def_index = self.func_def_index();
-        self.def_path(&func_name);
+        let func_def_index = self.func_def_index(&func_name);
 
         let undecorated_idx =
             self.idx_for_promise(KeyUndecoratedFunction(ShortIdentifier::new(&func_name)));
