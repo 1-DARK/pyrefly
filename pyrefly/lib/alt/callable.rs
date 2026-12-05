@@ -2683,7 +2683,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             if let Some(obj) = self_obj.as_mut() {
                 obj.subst_mut(&mp);
             } else if let Some(id) = callable_name
-                && id.function_name().as_ref() == &dunder::NEW
+                && id.function_name(self).as_ref() == &dunder::NEW
                 && let Some((first, rest)) = args.split_first()
                 && let CallArg::Arg(CallValue::Plain(TypeOrExpr::Type(obj, _))) = first
             {

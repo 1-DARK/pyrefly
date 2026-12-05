@@ -61,6 +61,11 @@ impl<K: Copy + Eq + Hash, V> DefRows<K, V> {
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
         self.rows.iter().map(|(id, row)| (id, &*row.row))
     }
+
+    /// Release the spare capacity of the map, which no row is added to after the binding.
+    pub(crate) fn shrink_to_fit(&mut self) {
+        self.rows.shrink_to_fit();
+    }
 }
 
 #[cfg(test)]

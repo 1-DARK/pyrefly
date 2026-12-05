@@ -1776,9 +1776,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             _ => None,
         };
         if function_id.is_some_and(|id| {
-            id.has_toplevel_qname("pydantic.fields", "Field")
-                || id.has_toplevel_qname("pydantic.fields", "PrivateAttr")
-                || id.has_toplevel_qname("pydantic._internal._model_construction", "NoInitField")
+            id.has_toplevel_qname(self, "pydantic.fields", "Field")
+                || id.has_toplevel_qname(self, "pydantic.fields", "PrivateAttr")
+                || id.has_toplevel_qname(
+                    self,
+                    "pydantic._internal._model_construction",
+                    "NoInitField",
+                )
         }) {
             return;
         }
@@ -1805,12 +1809,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
         // Special case attrs, which doesn't support default_factory
         let attrs_function = function_id.filter(|id| {
-            id.qname.module_name() == ModuleName::attr()
-                || id.qname.module_name() == ModuleName::attrs()
+            id.module_name() == ModuleName::attr() || id.module_name() == ModuleName::attrs()
         });
         if let Some(id) = attrs_function {
             let has_positional_default =
-                id.has_toplevel_qname("attr", "attrib") && !call.arguments.args.is_empty();
+                id.has_toplevel_qname(self, "attr", "attrib") && !call.arguments.args.is_empty();
             if !has_factory || !has_default && !has_positional_default {
                 return;
             }

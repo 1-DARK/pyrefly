@@ -687,7 +687,10 @@ def diag_extent(n: Int, k: int) -> Int:
             "expected `{name}` to retain type-level DSL metadata, got `{}`",
             ty.display_with(&state.transaction().type_env(&main))
         );
-        assert_eq!(attribute_symbol_kind_from_type(ty), SymbolKind::Function);
+        assert_eq!(
+            attribute_symbol_kind_from_type(ty, &state.transaction().type_env(&main)),
+            SymbolKind::Function
+        );
     }
 }
 

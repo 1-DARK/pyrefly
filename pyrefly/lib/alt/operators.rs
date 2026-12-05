@@ -788,10 +788,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     left_ty.toplevel_func_metadata(),
                     right_ty.toplevel_func_metadata(),
                 ) && left_meta.kind == right_meta.kind
-                    && left_meta
-                        .kind
-                        .as_func_def_id()
-                        .is_some_and(|id| id.cls.is_some() || id.qname.parent().is_toplevel())
+                    && left_meta.kind.as_func_def_id().is_some_and(|id| {
+                        let def = id.def(self);
+                        def.cls.is_some() || def.qname.parent().is_toplevel()
+                    })
                 {
                     return BinaryOperatorOrder::ForwardFirst;
                 }

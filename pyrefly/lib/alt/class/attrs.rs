@@ -44,6 +44,7 @@ use crate::error::collector::ErrorCollector;
 use crate::types::callable::Param;
 use crate::types::class::Class;
 use crate::types::class::ClassType;
+use crate::types::env::TypeEnv;
 use crate::types::function::FunctionKind;
 use crate::types::keywords::DataclassFieldDefault;
 use crate::types::keywords::DataclassFieldKeywords;
@@ -67,15 +68,12 @@ pub(crate) fn is_attrs_nothing(ty: &Type) -> bool {
 
 /// Recognizes `attr.setters.frozen` / `attrs.setters.frozen` (an `on_setattr` hook that makes an
 /// attribute read-only) by the function's definition identity, which is stable across re-exports.
-pub(crate) fn is_attrs_setters_frozen(ty: &Type) -> bool {
+pub(crate) fn is_attrs_setters_frozen(ty: &Type, env: &dyn TypeEnv) -> bool {
     if let Type::Function(f) = ty
         && let FunctionKind::Def(id) = &f.metadata.kind
     {
-        id.qname.id().as_str() == "frozen"
-            && matches!(
-                id.qname.module_name().as_str(),
-                "attr.setters" | "attrs.setters"
-            )
+        matches!(id.module_name().as_str(), "attr.setters" | "attrs.setters")
+            && id.name(env).as_str() == "frozen"
     } else {
         false
     }
@@ -84,15 +82,12 @@ pub(crate) fn is_attrs_setters_frozen(ty: &Type) -> bool {
 /// Recognizes `attr.setters.pipe` / `attrs.setters.pipe`, the combinator that runs several
 /// `on_setattr` hooks in sequence. A `pipe(...)` containing `setters.frozen` still freezes the
 /// attribute, so we look through it at its arguments.
-pub(crate) fn is_attrs_setters_pipe(ty: &Type) -> bool {
+pub(crate) fn is_attrs_setters_pipe(ty: &Type, env: &dyn TypeEnv) -> bool {
     if let Type::Function(f) = ty
         && let FunctionKind::Def(id) = &f.metadata.kind
     {
-        id.qname.id().as_str() == "pipe"
-            && matches!(
-                id.qname.module_name().as_str(),
-                "attr.setters" | "attrs.setters"
-            )
+        matches!(id.module_name().as_str(), "attr.setters" | "attrs.setters")
+            && id.name(env).as_str() == "pipe"
     } else {
         false
     }
@@ -100,25 +95,22 @@ pub(crate) fn is_attrs_setters_pipe(ty: &Type) -> bool {
 
 /// Whether a resolved `on_setattr` type freezes the attribute: the `frozen` hook, or any element of
 /// a tuple/list/union of hooks.
-fn attrs_type_is_frozen_setter(ty: &Type) -> bool {
-    if is_attrs_setters_frozen(ty) {
+fn attrs_type_is_frozen_setter(ty: &Type, env: &dyn TypeEnv) -> bool {
+    let frozen = |ty: &Type| attrs_type_is_frozen_setter(ty, env);
+    if is_attrs_setters_frozen(ty, env) {
         return true;
     }
     match ty {
-        Type::Tuple(Tuple::Concrete(elts)) => elts.iter().any(attrs_type_is_frozen_setter),
-        Type::Tuple(Tuple::Unbounded(elt)) => attrs_type_is_frozen_setter(elt),
+        Type::Tuple(Tuple::Concrete(elts)) => elts.iter().any(frozen),
+        Type::Tuple(Tuple::Unbounded(elt)) => frozen(elt),
         Type::Tuple(Tuple::Unpacked(unpacked)) => {
             let (prefix, middle, suffix) = unpacked.parts();
-            prefix.iter().any(attrs_type_is_frozen_setter)
-                || attrs_type_is_frozen_setter(middle)
-                || suffix.iter().any(attrs_type_is_frozen_setter)
+            prefix.iter().any(frozen) || frozen(middle) || suffix.iter().any(frozen)
         }
-        Type::ClassType(ct) if ct.is(KnownClass::List) => ct
-            .targs()
-            .as_slice()
-            .first()
-            .is_some_and(attrs_type_is_frozen_setter),
-        Type::Union(u) => u.members.iter().any(attrs_type_is_frozen_setter),
+        Type::ClassType(ct) if ct.is(KnownClass::List) => {
+            ct.targs().as_slice().first().is_some_and(frozen)
+        }
+        Type::Union(u) => u.members.iter().any(frozen),
         _ => false,
     }
 }
@@ -184,8 +176,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         field_specifiers.iter().any(|callee| {
             matches!(callee,
                 CalleeKind::Function(FunctionKind::Def(id))
-                    if id.qname.module_name() == ModuleName::attr()
-                        || id.qname.module_name() == ModuleName::attrs()
+                    if id.module_name() == ModuleName::attr()
+                        || id.module_name() == ModuleName::attrs()
             )
         })
     }
@@ -499,7 +491,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // `pipe(...)`'s return type doesn't record which hooks it composed, so it must be inspected
         // by expression; every other form is decided from the inferred type.
         if let Expr::Call(call) = expr
-            && is_attrs_setters_pipe(&self.expr_infer(&call.func, &self.error_swallower()))
+            && is_attrs_setters_pipe(&self.expr_infer(&call.func, &self.error_swallower()), self)
         {
             return call
                 .arguments
@@ -507,7 +499,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 .iter()
                 .any(|e| self.on_setattr_is_frozen(e));
         }
-        attrs_type_is_frozen_setter(&self.expr_infer(expr, &self.error_swallower()))
+        attrs_type_is_frozen_setter(&self.expr_infer(expr, &self.error_swallower()), self)
     }
 
     /// The `__init__` input for an `attr.converters`/`attrs.converters` combinator `converter=`:
@@ -538,7 +530,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             return None;
         };
         if !matches!(
-            id.qname.module_name().as_str(),
+            id.module_name().as_str(),
             "attr.converters" | "attrs.converters"
         ) {
             return None;
@@ -550,7 +542,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     hint,
                 ))
             };
-        match id.qname.id().as_str() {
+        match id.name(self).as_str() {
             // `optional(c)` feeds `c`'s output straight to the field, so its type parameters solve
             // against the annotation.
             "optional" => Some(self.union(first_input(annotated_field_ty)?, self.heap.mk_none())),

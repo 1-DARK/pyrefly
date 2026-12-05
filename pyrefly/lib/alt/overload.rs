@@ -673,9 +673,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             error_builder = error_builder.with_detail(detail);
         }
         if let FunctionKind::Def(id) = &func.metadata.kind {
-            let replacement = if id.has_toplevel_qname("contextlib", "contextmanager") {
+            let replacement = if id.has_toplevel_qname(self, "contextlib", "contextmanager") {
                 Some(ContextManagerKind::Sync)
-            } else if id.has_toplevel_qname("contextlib", "asynccontextmanager") {
+            } else if id.has_toplevel_qname(self, "contextlib", "asynccontextmanager") {
                 Some(ContextManagerKind::Async)
             } else {
                 None

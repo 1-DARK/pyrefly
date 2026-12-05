@@ -120,6 +120,7 @@ use crate::state::require::Require;
 use crate::state::state::CancellableTransaction;
 use crate::state::state::Transaction;
 use crate::state::state::TransactionHandle;
+use crate::types::env::TypeEnv;
 use crate::types::literal::Lit;
 use crate::types::module::ModuleType;
 use crate::types::type_var::Restriction;
@@ -611,15 +612,15 @@ pub(crate) fn is_readonly_property(member: &ClassField) -> bool {
         })
 }
 
-pub(crate) fn attribute_symbol_kind_from_type(ty: &Type) -> SymbolKind {
+pub(crate) fn attribute_symbol_kind_from_type(ty: &Type, env: &dyn TypeEnv) -> SymbolKind {
     match ty {
         Type::Union(union) => {
             let mut members = union.members.iter();
             let Some(first) = members.next() else {
                 return SymbolKind::Attribute;
             };
-            let kind = attribute_symbol_kind_from_type(first);
-            if members.all(|member| attribute_symbol_kind_from_type(member) == kind) {
+            let kind = attribute_symbol_kind_from_type(first, env);
+            if members.all(|member| attribute_symbol_kind_from_type(member, env) == kind) {
                 kind
             } else {
                 SymbolKind::Attribute
@@ -634,7 +635,7 @@ pub(crate) fn attribute_symbol_kind_from_type(ty: &Type) -> SymbolKind {
             // attribute, defaults to method.
             let is_function = ty
                 .toplevel_func_metadata()
-                .is_some_and(|meta| meta.kind.class().is_none());
+                .is_some_and(|meta| meta.kind.class(env).is_none());
             if is_function {
                 SymbolKind::Function
             } else {
@@ -2488,7 +2489,7 @@ impl<'a> Transaction<'a> {
         }
         let kind = match &ty {
             Type::ClassDef(cls) => class_symbol_kind(solver, cls),
-            _ => attribute_symbol_kind_from_type(&ty),
+            _ => attribute_symbol_kind_from_type(&ty, solver),
         };
         // A module attribute is a module-level name, so it is classified like that name. The
         // value type already tells functions, classes, and modules apart. The export tells
@@ -2618,7 +2619,7 @@ impl<'a> Transaction<'a> {
                 (SymbolKind::Variable, ty) if ty.is_toplevel_callable() => {
                     if ty
                         .toplevel_func_metadata()
-                        .is_some_and(|meta| meta.kind.class().is_some())
+                        .is_some_and(|meta| meta.kind.class(solver).is_some())
                     {
                         SymbolKind::Method
                     } else {
@@ -4049,16 +4050,17 @@ impl<'a> Transaction<'a> {
         handle: &Handle,
         metadata: &FuncMetadata,
     ) -> Option<Result<TextRangeWithModule, EmptyResponseReason>> {
+        let env = self.type_env(handle);
         let not_found = || EmptyResponseReason::DefinitionNotFound {
-            name: metadata.kind.function_name().as_str().to_owned(),
+            name: metadata.kind.function_name(&env).as_str().to_owned(),
             context: DefinitionContext::Definition,
         };
 
         if let Some(func_id) = metadata.kind.as_func_def_id() {
             let def_handle = self.imported_handle(
                 handle,
-                func_id.qname.module_name(),
-                func_id.qname.module_path().dupe(),
+                func_id.module_name(),
+                func_id.module_key().path().dupe(),
             );
             // The binding table already holds the `def` name, so this stays a
             // read-only lookup with nothing to solve.
@@ -4068,7 +4070,7 @@ impl<'a> Transaction<'a> {
             let bindings = answers.bindings();
             return Some(
                 bindings
-                    .function_def_range(func_id.def_index)
+                    .function_def_range(func_id.def_index())
                     .map(|range| TextRangeWithModule::new(bindings.module().dupe(), range))
                     .ok_or_else(not_found),
             );
@@ -4081,7 +4083,6 @@ impl<'a> Transaction<'a> {
             // A callback protocol borrows the signature of a class's `__call__`, so the
             // class is what defines it.
             FunctionKind::CallbackProtocol(cls) => {
-                let env = self.type_env(handle);
                 let qname = cls.qname(&env);
                 Some(Ok(TextRangeWithModule::new(
                     qname.module().clone(),
@@ -4096,7 +4097,7 @@ impl<'a> Transaction<'a> {
                 self.resolve_named_import(
                     handle,
                     kind.module_name(),
-                    kind.function_name().into_owned(),
+                    kind.function_name(&env).into_owned(),
                     FindPreference::default(),
                 )
                 .and_then(|(def_handle, _, export)| {
@@ -6973,6 +6974,7 @@ mod tests {
     use pyrefly_types::function::FuncMetadata;
     use pyrefly_types::function::Function;
     use pyrefly_types::heap::TypeHeap;
+    use pyrefly_types::test_type_env::TestTypeEnv;
     use ruff_python_ast::name::Name;
     use ruff_text_size::TextRange;
     use ruff_text_size::TextSize;
@@ -7172,7 +7174,10 @@ mod tests {
             metadata: FuncMetadata::synthesized(&module, None, Name::new("callback")),
         });
 
-        assert_eq!(attribute_symbol_kind_from_type(&ty), SymbolKind::Function);
+        assert_eq!(
+            attribute_symbol_kind_from_type(&ty, &TestTypeEnv::new()),
+            SymbolKind::Function
+        );
     }
 
     #[test]

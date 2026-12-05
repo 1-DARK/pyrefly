@@ -2857,9 +2857,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             if metadata.kind.module_name().as_str() != "re" {
                 return None;
             }
-            let class = metadata.kind.class();
+            let class = metadata.kind.class(self);
             let class = class.as_ref().map(|class| class.name(self).as_str());
-            let function = metadata.kind.function_name();
+            let function = metadata.kind.function_name(self);
             match (class, function.as_ref().as_str()) {
                 (None, "compile" | "template") => Some(1),
                 (None, "match" | "fullmatch" | "search" | "findall" | "finditer") => Some(2),
@@ -4049,7 +4049,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         );
                         self.specialize_forall(*forall, tys, range, errors)
                     } else {
-                        let name = forall.body.name();
+                        let name = forall.body.name(self);
                         self.error(
                             errors,
                             range,
@@ -4641,7 +4641,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         matches!(
             self.expr_infer(&call.func, &self.error_swallower())
                 .to_func_kind(),
-            Some(FunctionKind::Def(id)) if id.has_toplevel_qname("builtins", "abs")
+            Some(FunctionKind::Def(id)) if id.has_toplevel_qname(self, "builtins", "abs")
         )
     }
 

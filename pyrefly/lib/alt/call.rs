@@ -3847,7 +3847,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     kind @ (FunctionKind::AttrsFields | FunctionKind::AttrsFieldsDict),
                 )) => {
                     self.call_attrs_fields(
-                        &kind.function_name(),
+                        &kind.function_name(self),
                         ty,
                         &args,
                         &kws,
@@ -3923,7 +3923,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     )
                 }
                 Some(CalleeKind::Function(FunctionKind::Def(func)))
-                    if func.has_toplevel_qname("builtins", "getattr")
+                    if func.has_toplevel_qname(self, "builtins", "getattr")
                         && callee.expr.arguments.keywords.is_empty()
                         && let Some(Expr::StringLiteral(attr_literal)) = callee.expr.arguments.args.get(1)
                         && let attr_name = Name::new(attr_literal.value.to_string())
@@ -4286,7 +4286,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             || matches!(
                 ty.callee_kind(self),
                 Some(CalleeKind::Function(FunctionKind::Def(func)))
-                    if func.has_toplevel_qname("builtins", "enumerate")
+                    if func.has_toplevel_qname(self, "builtins", "enumerate")
             );
         if !is_enumerate {
             return None;

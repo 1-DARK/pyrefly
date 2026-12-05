@@ -966,75 +966,60 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             return Some(TypeShapeDslIntrinsic::Len);
         }
         if let FunctionKind::TypeShapeDsl(ref id, _) = function_kind
-            && id.has_toplevel_qname("shape_extensions", "gufunc_broadcast")
+            && id.has_toplevel_qname(self, "shape_extensions", "gufunc_broadcast")
         {
             return Some(TypeShapeDslIntrinsic::GufuncBroadcast);
         }
         let FunctionKind::Def(id) = function_kind else {
             return None;
         };
-        if id.has_toplevel_qname("builtins", "abs") {
-            return Some(TypeShapeDslIntrinsic::Abs);
-        }
-        if id.has_toplevel_qname("builtins", "any") {
-            return Some(TypeShapeDslIntrinsic::Any);
-        }
-        if id.has_toplevel_qname("shape_extensions.dsl", "is_concrete_int") {
-            return Some(TypeShapeDslIntrinsic::IsConcreteInt);
-        }
-        if id.has_toplevel_qname("shape_extensions.dsl", "is_int_value") {
-            return Some(TypeShapeDslIntrinsic::IsIntValue);
-        }
-        if id.has_toplevel_qname("shape_extensions.dsl", "Invalid") {
-            return Some(TypeShapeDslIntrinsic::Invalid);
-        }
-        if id.qname.module_name().as_str() != "shape_extensions.dsl" {
+        let module = id.module_name();
+        let module = module.as_str();
+        if !matches!(module, "builtins" | "shape_extensions.dsl") {
             return None;
         }
-        if id.has_toplevel_qname("shape_extensions.dsl", "concat") {
-            return Some(TypeShapeDslIntrinsic::Concat);
+        let def = id.def(self);
+        let name = def.qname.id().as_str();
+        if let Some(class) = &def.cls {
+            if name != "gradual" {
+                return None;
+            }
+            return if class.is(KnownClass::ShapeExtensionsDslInt) {
+                Some(TypeShapeDslIntrinsic::Gradual(TypeShapeDslDomain::Int))
+            } else if class.is(KnownClass::ShapeExtensionsDslIntTuple) {
+                Some(TypeShapeDslIntrinsic::Gradual(TypeShapeDslDomain::IntTuple))
+            } else if class.is(KnownClass::ShapeExtensionsDslIntTuples) {
+                Some(TypeShapeDslIntrinsic::Gradual(
+                    TypeShapeDslDomain::IntTuples,
+                ))
+            } else {
+                None
+            };
         }
-        if id.has_toplevel_qname("shape_extensions.dsl", "prod") {
-            return Some(TypeShapeDslIntrinsic::Prod);
-        }
-        if id.has_toplevel_qname("shape_extensions.dsl", "sum") {
-            return Some(TypeShapeDslIntrinsic::Sum);
-        }
-        if id.has_toplevel_qname("shape_extensions.dsl", "einsum") {
-            return Some(TypeShapeDslIntrinsic::Einsum);
-        }
-        if id.has_toplevel_qname("shape_extensions.dsl", "einops_einsum") {
-            return Some(TypeShapeDslIntrinsic::EinopsEinsum);
-        }
-        if id.has_toplevel_qname("shape_extensions.dsl", "rearrange") {
-            return Some(TypeShapeDslIntrinsic::Rearrange);
-        }
-        if id.has_toplevel_qname("shape_extensions.dsl", "reduce") {
-            return Some(TypeShapeDslIntrinsic::Reduce);
-        }
-        if id.has_toplevel_qname("shape_extensions.dsl", "axis_reduce") {
-            return Some(TypeShapeDslIntrinsic::AxisReduce);
-        }
-        if id.has_toplevel_qname("shape_extensions.dsl", "repeat") {
-            return Some(TypeShapeDslIntrinsic::Repeat);
-        }
-        if id.has_toplevel_qname("shape_extensions.dsl", "_gufunc_broadcast") {
-            return Some(TypeShapeDslIntrinsic::GufuncBroadcast);
-        }
-        let class = id.cls.as_ref()?;
-        if id.qname.id().as_str() != "gradual" {
+        if !def.qname.parent().is_toplevel() {
             return None;
         }
-        if class.is(KnownClass::ShapeExtensionsDslInt) {
-            Some(TypeShapeDslIntrinsic::Gradual(TypeShapeDslDomain::Int))
-        } else if class.is(KnownClass::ShapeExtensionsDslIntTuple) {
-            Some(TypeShapeDslIntrinsic::Gradual(TypeShapeDslDomain::IntTuple))
-        } else if class.is(KnownClass::ShapeExtensionsDslIntTuples) {
-            Some(TypeShapeDslIntrinsic::Gradual(
-                TypeShapeDslDomain::IntTuples,
-            ))
-        } else {
-            None
+        match (module, name) {
+            ("builtins", "abs") => Some(TypeShapeDslIntrinsic::Abs),
+            ("builtins", "any") => Some(TypeShapeDslIntrinsic::Any),
+            ("shape_extensions.dsl", "is_concrete_int") => {
+                Some(TypeShapeDslIntrinsic::IsConcreteInt)
+            }
+            ("shape_extensions.dsl", "is_int_value") => Some(TypeShapeDslIntrinsic::IsIntValue),
+            ("shape_extensions.dsl", "Invalid") => Some(TypeShapeDslIntrinsic::Invalid),
+            ("shape_extensions.dsl", "concat") => Some(TypeShapeDslIntrinsic::Concat),
+            ("shape_extensions.dsl", "prod") => Some(TypeShapeDslIntrinsic::Prod),
+            ("shape_extensions.dsl", "sum") => Some(TypeShapeDslIntrinsic::Sum),
+            ("shape_extensions.dsl", "einsum") => Some(TypeShapeDslIntrinsic::Einsum),
+            ("shape_extensions.dsl", "einops_einsum") => Some(TypeShapeDslIntrinsic::EinopsEinsum),
+            ("shape_extensions.dsl", "rearrange") => Some(TypeShapeDslIntrinsic::Rearrange),
+            ("shape_extensions.dsl", "reduce") => Some(TypeShapeDslIntrinsic::Reduce),
+            ("shape_extensions.dsl", "axis_reduce") => Some(TypeShapeDslIntrinsic::AxisReduce),
+            ("shape_extensions.dsl", "repeat") => Some(TypeShapeDslIntrinsic::Repeat),
+            ("shape_extensions.dsl", "_gufunc_broadcast") => {
+                Some(TypeShapeDslIntrinsic::GufuncBroadcast)
+            }
+            _ => None,
         }
     }
 
@@ -1049,7 +1034,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Some(CalleeKind::Function(FunctionKind::TypeShapeDsl(_, function))) => self
                 .parse_user_defined_type_level_dsl_call(call, function, type_form_context, errors),
             Some(CalleeKind::Function(FunctionKind::Def(id)))
-                if id.has_toplevel_qname("shape_extensions", "index_shape") =>
+                if id.has_toplevel_qname(self, "shape_extensions", "index_shape") =>
             {
                 self.parse_index_shape_type_level_dsl_call(call, type_form_context, errors)
             }

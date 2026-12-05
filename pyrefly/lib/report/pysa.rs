@@ -198,7 +198,7 @@ impl PysaSolutions {
     /// Build per-module intermediate information required by Pysa for its report step.
     /// This only depends on non-cross-module information, currently represented as `ModuleAnswersContext`.
     pub fn build(context: &ModuleAnswersContext, env: &dyn TypeEnv) -> Arc<Self> {
-        let module_index = PysaModuleIndex::build(context);
+        let module_index = PysaModuleIndex::build(context, env);
         let global_variables = collect_global_variables_for_module(context);
         let function_base_definitions = export_all_functions(context, env);
         let is_test_module = is_test_module::is_test_module(context);

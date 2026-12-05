@@ -448,8 +448,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // Handle both @dataclass and @dataclass(...) forms
         let is_pydantic_dataclass_metadata = |meta: &FuncMetadata| {
             matches!(&meta.kind, FunctionKind::Def(id)
-                if id.qname.module_name() == ModuleName::pydantic_dataclasses()
-                    && id.qname.id().as_str() == "dataclass")
+                if id.module_name() == ModuleName::pydantic_dataclasses()
+                    && id.name(self).as_str() == "dataclass")
         };
         let is_pydantic_dataclass = decorators.iter().any(|(decorator, _)| {
             decorator
@@ -1145,10 +1145,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let Some(meta) = callee.toplevel_func_metadata() else {
             return;
         };
-        if meta.kind.function_name().as_str() != "model_validate"
+        if meta.kind.function_name(self).as_str() != "model_validate"
             || !meta
                 .kind
-                .class()
+                .class(self)
                 .is_some_and(|cls| cls.is(KnownClass::PydanticBaseModel))
         {
             return;

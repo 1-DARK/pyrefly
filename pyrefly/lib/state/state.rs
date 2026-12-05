@@ -166,6 +166,8 @@ use crate::types::class::ClassDefId;
 use crate::types::class::ClassFields;
 use crate::types::env::TypeEnv;
 use crate::types::function::Deprecation;
+use crate::types::function::FuncDef;
+use crate::types::function::FuncDefId;
 use crate::types::stdlib::Stdlib;
 use crate::types::types::TParams;
 use crate::types::types::Type;
@@ -3330,18 +3332,19 @@ impl TypeEnv for TransactionTypeEnv<'_> {
         &self.stdlib
     }
 
-    /// Reads the row from the binding metadata of the class's module's `Answers` or `Solutions`,
-    /// which `answer_scope` retains, so every read of a class returns the same row.
+    /// Reads the row from the binding metadata of the class's module, so every read of a class
+    /// returns the same row.
     fn class_def<'b>(&'b self, cls: &'b Class) -> &'b ClassDef {
-        let module_data = self.transaction.get_module(&self.class_handle(cls));
-        let metadata = match self
-            .transaction
-            .retain_answers(module_data, &self.answer_scope)
-        {
-            AnswerProvider::Answers(answers) => answers.bindings().metadata(),
-            AnswerProvider::Solutions(solutions) => solutions.metadata(),
-        };
-        &metadata.get_class_or_placeholder(cls.index()).def
+        &self
+            .metadata(&self.class_handle(cls))
+            .get_class_or_placeholder(cls.index())
+            .def
+    }
+
+    /// Reads the row like `class_def`.
+    fn func_def<'b>(&'b self, id: &'b FuncDefId) -> &'b FuncDef {
+        self.metadata(&self.module_handle(id.module_key()))
+            .get_function_or_placeholder(id.def_index())
     }
 
     fn class_tparams<'b>(&'b self, cls: &'b Class) -> &'b TParams {
@@ -3362,10 +3365,28 @@ impl TypeEnv for TransactionTypeEnv<'_> {
 }
 
 impl TransactionTypeEnv<'_> {
-    /// The handle of the module that defines `cls`, as imported by the module of this env.
+    /// The binding metadata of the module of `handle`, from its `Answers` or `Solutions`, which
+    /// `answer_scope` retains.
+    fn metadata(&self, handle: &Handle) -> &BindingsMetadata {
+        let module_data = self.transaction.get_module(handle);
+        match self
+            .transaction
+            .retain_answers(module_data, &self.answer_scope)
+        {
+            AnswerProvider::Answers(answers) => answers.bindings().metadata(),
+            AnswerProvider::Solutions(solutions) => solutions.metadata(),
+        }
+    }
+
+    /// The handle of the module that defines `cls` (see `module_handle`).
     fn class_handle(&self, cls: &Class) -> Handle {
+        self.module_handle(cls.module_key())
+    }
+
+    /// The handle of `module`, as imported by the module of this env.
+    fn module_handle(&self, module: ModuleKey) -> Handle {
         self.transaction
-            .imported_handle(&self.handle, cls.module_name(), cls.module_path().dupe())
+            .imported_handle(&self.handle, module.name(), module.path().dupe())
     }
 }
 
@@ -3392,20 +3413,20 @@ struct DeferredDeps<'a> {
     handle: Handle,
     module_data: &'a ArcId<ModuleDataMut>,
     deps: ModuleDeps,
-    /// What class reads use from the target module, from the first class read onwards.
-    class_rows: Option<ClassRows>,
+    /// What reads of the target module's rows use, from the first read onwards.
+    rows: Option<ModuleRows>,
 }
 
-/// What a `TransactionHandle` reads the classes of one target module from: the module's binding
-/// metadata, pinned by the first class read for the rest of the handle's lifetime, and which
-/// class reads are already recorded in the module's `deps`.
-struct ClassRows {
+/// What a `TransactionHandle` reads the rows of the classes and functions of one target module
+/// from: the module's binding metadata, pinned by the first read for the rest of the handle's
+/// lifetime, and which class reads are already recorded in the module's `deps`.
+struct ModuleRows {
     metadata: Arc<BindingsMetadata>,
     /// The `ClassRowRead` bits of each class whose dependencies are recorded.
     recorded: SmallMap<ClassDefId, u8>,
 }
 
-impl ClassRows {
+impl ModuleRows {
     /// Record the dependency of `read` of the class at `index` in `deps`, unless this handle
     /// already has. `ClassReads` merges a dependency recorded twice, so recording it once gives
     /// the same dependencies.
@@ -3455,23 +3476,32 @@ enum TargetAnswers<'a> {
 impl<'a> TransactionHandle<'a> {
     /// The binding metadata of the module that defines `cls`, after recording the dependency of
     /// `read` of the class in the module's entry of `deferred_deps`, which this handle does once
-    /// per class and kind of read. The module is looked up by its exact key, so an open buffer and
-    /// its file on disk stay separate modules.
-    ///
-    /// The first class read of a module pins its metadata in the module's entry, so every later
-    /// read in this handle returns the same metadata, even if the module is rebuilt meanwhile.
+    /// per class and kind of read.
     fn class_metadata(&self, cls: &Class, read: ClassRowRead) -> &BindingsMetadata {
-        let key = cls.module_key();
+        self.module_metadata(cls.module_key(), Some((cls.index(), read)))
+    }
+
+    /// The binding metadata of the module with `key`, after recording the dependency of
+    /// `class_read`, if any. The module is looked up by its exact key, so an open buffer and its
+    /// file on disk stay separate modules.
+    ///
+    /// The first read of a module's metadata pins it in the module's entry, so every later read in
+    /// this handle returns the same metadata, even if the module is rebuilt meanwhile.
+    fn module_metadata(
+        &self,
+        key: ModuleKey,
+        class_read: Option<(ClassDefId, ClassRowRead)>,
+    ) -> &BindingsMetadata {
         let mut deferred_deps = self.deferred_deps.borrow_mut();
         let DeferredDeps {
             module_data,
             deps,
-            class_rows,
+            rows,
             ..
         } = self.deferred_entry(&mut deferred_deps, key, &|| self.exact_handle(key));
         // `demand` computes the target module with handles of its own, so it can't reach
         // `deferred_deps` while it is borrowed here.
-        let rows = class_rows.get_or_insert_with(|| {
+        let rows = rows.get_or_insert_with(|| {
             self.transaction.demand(module_data, Step::Answers);
             let metadata = module_data
                 .state
@@ -3484,15 +3514,17 @@ impl<'a> TransactionHandle<'a> {
                             .dupe()
                     })
                 });
-            ClassRows {
+            ModuleRows {
                 metadata,
                 recorded: SmallMap::new(),
             }
         });
         // A one-shot transaction does not track dependencies, so its class reads only pin the
         // metadata.
-        if self.transaction.data.track_deps {
-            rows.record(cls.index(), read, deps);
+        if self.transaction.data.track_deps
+            && let Some((class, read)) = class_read
+        {
+            rows.record(class, read, deps);
         }
         let metadata: *const BindingsMetadata = &*rows.metadata;
         // SAFETY: the metadata is behind an `Arc` in an entry of `deferred_deps`, which keeps the
@@ -3516,7 +3548,7 @@ impl<'a> TransactionHandle<'a> {
                 handle,
                 module_data,
                 deps: ModuleDeps::default(),
-                class_rows: None,
+                rows: None,
             }
         })
     }
@@ -3741,7 +3773,7 @@ impl Drop for TransactionHandle<'_> {
                 handle: target_handle,
                 module_data: target,
                 deps: new_deps,
-                class_rows: _,
+                rows: _,
             },
         ) in deferred
         {
@@ -4175,6 +4207,13 @@ impl<'a> LookupAnswer for TransactionHandle<'a> {
             answer_scope,
         )?;
         Some(fields.get(name)?.inner.as_ref())
+    }
+
+    /// Records no dependency: a function's name and enclosing scopes are part of its id, and its
+    /// position does not affect checking.
+    fn get_func_def(&self, id: &FuncDefId) -> &FuncDef {
+        self.module_metadata(id.module_key(), None)
+            .get_function_or_placeholder(id.def_index())
     }
 }
 

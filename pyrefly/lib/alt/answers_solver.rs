@@ -114,6 +114,8 @@ use crate::types::class::ClassFields;
 use crate::types::env::TypeEnv;
 use crate::types::equality::TypeEq;
 use crate::types::equality::TypeEqCtx;
+use crate::types::function::FuncDef;
+use crate::types::function::FuncDefId;
 use crate::types::stdlib::Stdlib;
 use crate::types::type_info::TypeInfo;
 use crate::types::types::TParams;
@@ -2138,6 +2140,18 @@ impl<Ans: LookupAnswer> TypeEnv for AnswersSolver<'_, '_, Ans> {
                 .def;
         }
         self.answers.get_class_def(cls)
+    }
+
+    /// A function of this module reads its row from this module's bindings, and a function of
+    /// another module through `LookupAnswer::get_func_def`, as for classes.
+    fn func_def<'a>(&'a self, id: &'a FuncDefId) -> &'a FuncDef {
+        if id.module_key().exact() == self.module().key().exact() {
+            return self
+                .bindings()
+                .metadata()
+                .get_function_or_placeholder(id.def_index());
+        }
+        self.answers.get_func_def(id)
     }
 
     /// May solve the class's `KeyTParams` on demand, so no variable lock may be held across

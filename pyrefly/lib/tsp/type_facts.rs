@@ -211,7 +211,7 @@ fn describe(
         definition: metadata
             .kind
             .as_func_def_id()
-            .map(|id| definition(&id.qname)),
+            .map(|id| definition(&id.def(env).qname)),
         flags: function_flags(&metadata.flags),
         returns: ret
             .filter(|_| depth > 0)
@@ -320,7 +320,7 @@ fn definition(name: &QName) -> Definition {
 }
 
 fn function_qname(env: &dyn TypeEnv, metadata: &FuncMetadata) -> Option<String> {
-    let symbol = metadata.kind.to_func_symbol()?;
+    let symbol = metadata.kind.to_func_symbol(env)?;
     Some(match &symbol.cls {
         Some(cls) => format!("{}.{}.{}", symbol.module.name(), cls.name(env), symbol.name),
         None => format!("{}.{}", symbol.module.name(), symbol.name),

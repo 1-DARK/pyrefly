@@ -7986,7 +7986,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             x.class_key.as_ref(),
             &x.decorators,
             &x.legacy_tparams,
-            &x.parent,
             x.type_shape_dsl_def.clone(),
             errors,
         )

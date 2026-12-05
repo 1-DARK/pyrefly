@@ -112,7 +112,7 @@ impl UndecoratedFunction {
 }
 
 impl<'e> DisplayWith<dyn TypeEnv + 'e> for UndecoratedFunction {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>, _env: &(dyn TypeEnv + 'e)) -> fmt::Result {
-        write!(f, "def {}: ...", self.metadata.kind.function_name())
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, env: &(dyn TypeEnv + 'e)) -> fmt::Result {
+        write!(f, "def {}: ...", self.metadata.kind.function_name(env))
     }
 }

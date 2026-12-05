@@ -303,8 +303,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let Some(FunctionKind::Def(func_id)) = func_ty.to_func_kind() else {
             return None;
         };
-        if func_id.qname.id().as_str() != function_name
-            || !Self::is_sqlalchemy_module(func_id.qname.module_name())
+        if !Self::is_sqlalchemy_module(func_id.module_name())
+            || func_id.name(self).as_str() != function_name
         {
             return None;
         }

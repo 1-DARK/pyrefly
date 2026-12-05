@@ -382,12 +382,11 @@ enum PolarsFrameConversion {
 }
 
 impl PolarsFunction {
-    fn from_id(id: &FuncDefId) -> Self {
-        let name = id.qname.id().as_str();
-        let module = id.qname.module_name();
+    fn from_id(id: &FuncDefId, env: &dyn TypeEnv) -> Self {
+        let module = id.module_name();
         let module = module.as_str();
         if module == "narwhals.functions" {
-            return match name {
+            return match id.name(env).as_str() {
                 "col" => Self::Col,
                 "concat" => Self::Concat,
                 "len_" => Self::Len,
@@ -397,7 +396,7 @@ impl PolarsFunction {
             };
         }
         if NARWHALS_STABLE_NAMESPACES.contains(&module) {
-            return match name {
+            return match id.name(env).as_str() {
                 "col" => Self::Col,
                 "concat" => Self::Concat,
                 "len" => Self::Len,
@@ -406,7 +405,10 @@ impl PolarsFunction {
                 _ => Self::Unmodeled,
             };
         }
-        match (name, module) {
+        if !module.starts_with("polars.") {
+            return Self::Unmodeled;
+        }
+        match (id.name(env).as_str(), module) {
             ("col", "polars.functions.col") => Self::Col,
             ("concat", "polars.functions.eager") => Self::Concat,
             ("len", "polars.functions.len") => Self::Len,
@@ -425,7 +427,7 @@ impl PolarsFunction {
             return Some(Self::Col);
         }
         match callee.callee_kind(env) {
-            Some(CalleeKind::Function(FunctionKind::Def(id))) => Some(Self::from_id(&id)),
+            Some(CalleeKind::Function(FunctionKind::Def(id))) => Some(Self::from_id(&id, env)),
             _ => None,
         }
     }

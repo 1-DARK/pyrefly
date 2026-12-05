@@ -94,6 +94,7 @@ use crate::types::class::ClassFields;
 use crate::types::env::TypeEnv;
 use crate::types::equality::TypeEq;
 use crate::types::equality::TypeEqCtx;
+use crate::types::function::FuncDef;
 use crate::types::function::FuncDefId;
 use crate::types::heap::TypeHeap;
 use crate::types::stdlib::Stdlib;
@@ -1517,6 +1518,9 @@ pub trait LookupAnswer: Sized {
         thread_state: &'answer ThreadState,
         answer_scope: &'answer AnswerScope,
     ) -> Option<&'answer ClassField>;
+
+    /// The row of a function of another module in its module's metadata.
+    fn get_func_def(&self, id: &FuncDefId) -> &FuncDef;
 }
 
 impl Answers {

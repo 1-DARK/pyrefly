@@ -111,7 +111,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // factory's declarations and call-time overrides rather than those of the model.
         let resolver = self.heap.mk_any_implicit();
         let int = self.heap.mk_class_type(self.stdlib.int().clone());
-        Some(match kind.function_name().as_str() {
+        Some(match kind.function_name(self).as_str() {
             "post_generation" => {
                 // factory_boy merges `Meta` options down the MRO. A factory inherits `model` from
                 // the nearest ancestor whose `Meta` sets it, even when the factory has its own

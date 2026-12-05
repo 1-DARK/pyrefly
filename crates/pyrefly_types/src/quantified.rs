@@ -29,6 +29,7 @@ use crate::class::ClassDefId;
 use crate::class::ClassType;
 use crate::dimension::gradual_size;
 use crate::env::TypeEnv;
+use crate::function::FuncDefId;
 use crate::function::FuncDefIndex;
 use crate::heap::TypeHeap;
 use crate::stdlib::Stdlib;
@@ -238,8 +239,8 @@ impl Ord for Quantified {
 }
 
 /// Quantifieds order by module, then by the definitions that own them, then by their indices in
-/// those definitions and their origins. Owners that are classes compare as `TypeOrd` compares
-/// classes.
+/// those definitions and their origins. Owners that are classes or functions compare as `TypeOrd`
+/// compares classes and functions.
 impl TypeOrd for Quantified {
     fn type_cmp(&self, other: &Self, ctx: &TypeOrdCtx) -> Ordering {
         if self == other {
@@ -255,6 +256,11 @@ impl TypeOrd for Quantified {
                     Class::new(x.module, x_class, None)
                         .type_cmp(&Class::new(y.module, y_class, None), ctx)
                 }
+                (
+                    QuantifiedAnchor::Function(x_function),
+                    QuantifiedAnchor::Function(y_function),
+                ) => FuncDefId::new(x.module, x_function)
+                    .type_cmp(&FuncDefId::new(y.module, y_function), ctx),
                 (x_anchor, y_anchor) => x_anchor.cmp(&y_anchor),
             })
             .then_with(|| x.anchor.index.cmp(&y.anchor.index))

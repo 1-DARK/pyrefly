@@ -67,7 +67,7 @@ pub fn create_reversed_override_graph_for_module(
         if !function.should_export(&context.answers_context) {
             continue;
         }
-        let name = function.name();
+        let name = function.name(&context.answers_context);
         let overridden_base_method = function
             .defining_cls()
             .and_then(|class| find_overridden_base_method(&name, class, context));

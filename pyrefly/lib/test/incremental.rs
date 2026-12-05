@@ -2929,9 +2929,8 @@ fn test_function_added_before_another_function_with_the_same_name() {
     i.check(&["foo"], &["foo", "bar"]);
 }
 
-/// Functions that move keep their ids, so a module that is not rechecked keeps their old
-/// positions in its types. A union of such a copy and the moved function treats them as one
-/// function.
+/// Functions that move keep their ids, so a module that is not rechecked holds the moved function
+/// itself, and a union of its copy and the moved function treats them as one function.
 #[test]
 fn test_union_of_moved_and_unmoved_copies_of_a_function() {
     let mut i = Incremental::new();
@@ -5066,8 +5065,6 @@ fn test_stale_cycle_function_removed() {
 }
 
 /// `a` declares `k` before `f` and reads back `g`, `b`'s alias of the old `f`.
-// Bug: the types of `g` in `a`, `b` and `main` keep the position of `f` before the edit, since the
-// edit does not change the id of `f`. The errors match a check from scratch.
 #[test]
 fn test_stale_cycle_function_type_parameter_displaced() {
     assert_rebuild_matches_clean(
@@ -5086,13 +5083,11 @@ fn test_stale_cycle_function_type_parameter_displaced() {
                 "from typing import reveal_type\nfrom a import h\nreveal_type(h(1))\nh('x')\n",
             ),
         ],
-        &["a", "b", "main"],
+        &[],
     );
 }
 
 /// `a` drops `e`, declared before `f`, and reads back `g`, `b`'s alias of the old `f`.
-// Bug: the types of `g` in `a`, `b` and `main` keep the position of `f` before the edit, since the
-// edit does not change the id of `f`. The errors match a check from scratch.
 #[test]
 fn test_stale_cycle_function_type_parameter_removed() {
     assert_rebuild_matches_clean(
@@ -5114,7 +5109,7 @@ fn test_stale_cycle_function_type_parameter_removed() {
                 "from typing import reveal_type\nfrom a import h\nreveal_type(h(1))\nh('x')\n",
             ),
         ],
-        &["a", "b", "main"],
+        &[],
     );
 }
 
@@ -5309,8 +5304,6 @@ fn test_stale_cycle_type_alias_out_of_range() {
 
 /// Without a cycle: `a` declares `k` before `f`, which moves `f` and its type parameter. `main` calls
 /// `g`, `b`'s alias of `f`.
-// Bug: the types of `g` in `b` and `main` keep the position of `f` before the edit, since the edit
-// does not change the id of `f`, as moving `f` does not. The errors match a check from scratch.
 #[test]
 fn test_function_type_parameter_displaced() {
     assert_rebuild_matches_clean(
@@ -5329,7 +5322,7 @@ fn test_function_type_parameter_displaced() {
                 "from typing import reveal_type\nfrom b import g\nreveal_type(g(1))\ng('x')\n",
             ),
         ],
-        &["b", "main"],
+        &[],
     );
 }
 

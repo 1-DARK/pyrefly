@@ -170,7 +170,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         errors: &ErrorCollector,
     ) -> Type {
         let targs = self.create_targs(
-            &forall.body.name(),
+            &forall.body.name(self),
             forall.tparams.dupe(),
             targs,
             range,
@@ -263,7 +263,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ) -> Type {
         let tparams = forall.tparams.dupe();
         let tparams_for_error = tparams.dupe();
-        let alias_name = forall.body.name();
+        let alias_name = forall.body.name(self);
         let targs = self.create_default_targs(
             tparams,
             Some(&|tparam: &Quantified| {

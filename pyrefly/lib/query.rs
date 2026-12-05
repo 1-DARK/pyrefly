@@ -627,7 +627,7 @@ impl<'a> CalleesWithLocation<'a> {
         format!("{}.{}", n.module_name(), n.id())
     }
     fn class_name_from_def_kind(env: &dyn TypeEnv, kind: &FunctionKind) -> String {
-        if let Some(f) = kind.to_func_symbol()
+        if let Some(f) = kind.to_func_symbol(env)
             && let Some(cls) = f.cls.as_ref()
         {
             format!("{}.{}", f.module.name(), cls.name(env))
@@ -642,7 +642,7 @@ impl<'a> CalleesWithLocation<'a> {
         kind: &FunctionKind,
         module_name_override: Option<&str>,
     ) -> String {
-        if let Some(f) = kind.to_func_symbol() {
+        if let Some(f) = kind.to_func_symbol(env) {
             if let Some(module_name_override) = module_name_override {
                 format!("{module_name_override}.{}", f.name)
             } else {
@@ -717,7 +717,7 @@ impl<'a> CalleesWithLocation<'a> {
         } else {
             // Check if this is a builtins function that needs special casing.
             if let FunctionKind::Def(def) = &metadata.kind
-                && def.has_toplevel_qname("builtins", "repr")
+                && def.has_toplevel_qname(env, "builtins", "repr")
                 && let Some(args) = call_arguments
                 && let Some(callee) = self.repr_from_arguments(args)
             {

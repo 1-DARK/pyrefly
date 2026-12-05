@@ -32,6 +32,9 @@ use crate::class::ClassDefId;
 use crate::class::ClassType;
 use crate::def_path::DefPath;
 use crate::env::TypeEnv;
+use crate::function::FuncDef;
+use crate::function::FuncDefId;
+use crate::function::FuncDefIndex;
 use crate::quantified::AnchorIndex;
 use crate::quantified::Quantified;
 use crate::quantified::QuantifiedAnchor;
@@ -103,6 +106,12 @@ pub struct TestTypeEnv {
     rows: AppendOnlyVec<ClassRow>,
     /// The position of each class's row in `rows`, by the exact module and index of the class.
     row_indices: RefCell<SmallMap<(ExactModuleKey, ClassDefId), usize>>,
+    /// The row of every function defined so far. It is append-only, so `func_def` can return
+    /// borrows that live as long as the env.
+    functions: AppendOnlyVec<FuncDef>,
+    /// The position of each function's row in `functions`, by the exact module and id of the
+    /// function.
+    function_indices: RefCell<SmallMap<(ExactModuleKey, FuncDefIndex), usize>>,
 }
 
 /// What a `TestTypeEnv` knows about a class it defined: the row that a module's metadata would
@@ -131,6 +140,8 @@ impl TestTypeEnv {
             class_counts: RefCell::new(SmallMap::new()),
             rows: AppendOnlyVec::new(),
             row_indices: RefCell::new(SmallMap::new()),
+            functions: AppendOnlyVec::new(),
+            function_indices: RefCell::new(SmallMap::new()),
         };
         let stdlib = Stdlib::new(
             PythonVersion::default(),
@@ -324,6 +335,21 @@ impl TestTypeEnv {
         cls
     }
 
+    /// Define the function `qname`, defined in the body of `cls` if it is a method.
+    pub fn define_function(&self, qname: QName, cls: Option<Class>) -> FuncDefId {
+        let module = qname.module().key();
+        let mut function_indices = self.function_indices.borrow_mut();
+        let path_index = function_indices.len() as u32;
+        let index = FuncDefIndex::new(DefPath::top_level().child(qname.id(), path_index));
+        let row = self.functions.push(FuncDef {
+            qname,
+            cls,
+            path_index,
+        });
+        function_indices.insert((module.exact(), index), row);
+        FuncDefId::new(module, index)
+    }
+
     /// The row of `cls`. Tests read only the classes they define, so any other class is a bug in
     /// the test.
     fn row(&self, cls: &Class) -> &ClassRow {
@@ -347,6 +373,16 @@ impl TypeEnv for TestTypeEnv {
 
     fn class_tparams<'a>(&'a self, cls: &'a Class) -> &'a TParams {
         &self.row(cls).tparams
+    }
+
+    /// Tests read only the functions they define, so any other function is a bug in the test.
+    fn func_def<'a>(&'a self, id: &'a FuncDefId) -> &'a FuncDef {
+        let row = *self
+            .function_indices
+            .borrow()
+            .get(&(id.module_key().exact(), id.def_index()))
+            .unwrap_or_else(|| panic!("`{id:?}` is not defined in this `TestTypeEnv`"));
+        &self.functions[row]
     }
 }
 

@@ -19,19 +19,24 @@ use pyrefly_derive::Visit;
 use pyrefly_derive::VisitMut;
 use pyrefly_python::dunder;
 use pyrefly_python::module::Module;
+use pyrefly_python::module_key::ModuleKey;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModulePath;
 use pyrefly_python::module_path::ModuleStyle;
+use pyrefly_python::nesting_context::NestingContext;
 use pyrefly_python::qname::QName;
 use pyrefly_util::visit::Visit;
 use pyrefly_util::visit::VisitMut;
+use ruff_python_ast::Identifier;
 use ruff_python_ast::name::Name;
+use ruff_text_size::TextRange;
 
 use crate::callable::Callable;
 use crate::class::Class;
 use crate::class::ClassType;
 use crate::def_path::DefId;
 use crate::def_path::DefPath;
+use crate::def_path::cmp_def_paths;
 use crate::env::TypeEnv;
 use crate::equality::TypeEq;
 use crate::keywords::DataclassTransformMetadata;
@@ -325,42 +330,34 @@ impl FuncDefIndex {
     }
 }
 
-/// Identity of a source-backed function definition.
-#[derive(Debug, Clone)]
+/// The identity of a source-backed function definition: the module that defines it and the id of
+/// its definition there (see `FuncDefIndex`). The definition data lives in a row of the module's
+/// metadata, which a `TypeEnv` reads (`FuncDefId::def`). Equality, hashing and `Ord` go by
+/// identity: the module, then the id.
+#[derive(Debug, Clone, Copy, Dupe, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FuncDefId {
-    pub qname: QName,
-    pub cls: Option<Class>,
-    pub def_index: FuncDefIndex,
+    module: ModuleKey,
+    def_index: FuncDefIndex,
 }
 
-impl PartialEq for FuncDefId {
-    fn eq(&self, other: &Self) -> bool {
-        self.key_eq().eq(&other.key_eq())
-    }
-}
-
-impl Eq for FuncDefId {}
+/// A function's definition data is not part of its identity: its kind, name and enclosing scopes
+/// are part of its id, and nothing in a type depends on its position.
 impl TypeEq for FuncDefId {}
-impl TypeOrd for FuncDefId {}
 
-/// Functions compare by module, then by name, then by id. Not by position: a module that is not
-/// rechecked after a function moves keeps the old position in `qname`, and a copy with the old
-/// position and a copy with the new one are the same function.
-impl Ord for FuncDefId {
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.key_ord().cmp(&other.key_ord())
-    }
-}
-
-impl PartialOrd for FuncDefId {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Hash for FuncDefId {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.key_eq().hash(state)
+/// Functions are ordered as classes are, by what identifies them: their name, then their module,
+/// then their path in the module (see `cmp_def_paths`), so a recheck orders a union as a fresh check
+/// does. Neither positions nor hashes are compared.
+impl TypeOrd for FuncDefId {
+    fn type_cmp(&self, other: &Self, ctx: &TypeOrdCtx) -> Ordering {
+        if self == other {
+            return Ordering::Equal;
+        }
+        let (x, y) = (self.def(ctx.env()), other.def(ctx.env()));
+        x.qname
+            .id()
+            .cmp(y.qname.id())
+            .then_with(|| self.module.cmp(&other.module))
+            .then_with(|| cmp_def_paths(&x.qname, x.path_index, &y.qname, y.path_index))
     }
 }
 
@@ -380,27 +377,73 @@ impl Visit<Type> for Arc<FuncDefId> {
 }
 
 impl FuncDefId {
-    fn key_eq(&self) -> (ModuleName, ModulePath, FuncDefIndex) {
-        (
-            self.qname.module_name(),
-            self.qname.module_path().to_key_eq(),
-            self.def_index,
-        )
+    /// The function with id `def_index` in the module `module`.
+    pub fn new(module: ModuleKey, def_index: FuncDefIndex) -> Self {
+        Self { module, def_index }
     }
 
-    fn key_ord(&self) -> (ModuleName, ModulePath, &Name, FuncDefIndex) {
-        (
-            self.qname.module_name(),
-            self.qname.module_path().to_key_eq(),
-            self.qname.id(),
-            self.def_index,
-        )
+    pub fn module_key(&self) -> ModuleKey {
+        self.module
     }
 
-    pub fn has_toplevel_qname(&self, module: &str, name: &str) -> bool {
-        self.qname.module_name().as_str() == module
-            && self.qname.parent().is_toplevel()
-            && self.qname.id().as_str() == name
+    pub fn module_name(&self) -> ModuleName {
+        self.module.name()
+    }
+
+    pub fn def_index(&self) -> FuncDefIndex {
+        self.def_index
+    }
+
+    pub fn def<'a, E: TypeEnv + ?Sized>(&'a self, env: &'a E) -> &'a FuncDef {
+        env.func_def(self)
+    }
+
+    pub fn name<'a, E: TypeEnv + ?Sized>(&'a self, env: &'a E) -> &'a Name {
+        self.def(env).qname.id()
+    }
+
+    /// Whether this is the function `name` defined at the top level of the module `module`. The
+    /// module is on the id, and the rest is in the function's row, so only a function of `module`
+    /// reads its row.
+    pub fn has_toplevel_qname<E: TypeEnv + ?Sized>(
+        &self,
+        env: &E,
+        module: &str,
+        name: &str,
+    ) -> bool {
+        if self.module_name().as_str() != module {
+            return false;
+        }
+        let qname = &self.def(env).qname;
+        qname.parent().is_toplevel() && qname.id().as_str() == name
+    }
+}
+
+/// Binding-time data of a function definition, kept in a row of its module's metadata.
+#[derive(Debug, Clone)]
+pub struct FuncDef {
+    /// The function's name, the scopes that enclose it, and its module.
+    pub qname: QName,
+    /// The class whose body defines the function, if any.
+    pub cls: Option<Class>,
+    /// Which of the definitions with the function's name in its scope the function is, in source
+    /// order, whatever their kinds. It is part of the function's path (see `DefPath`).
+    pub path_index: u32,
+}
+
+impl FuncDef {
+    /// The row that a `TypeEnv` returns for a function that its module does not have, because the
+    /// module was rebuilt without it.
+    pub fn placeholder(module: &Module) -> Self {
+        Self {
+            qname: QName::new(
+                Identifier::new(Name::new_static("<placeholder>"), TextRange::default()),
+                NestingContext::toplevel(),
+                module.dupe(),
+            ),
+            cls: None,
+            path_index: 0,
+        }
     }
 }
 
@@ -554,15 +597,18 @@ pub enum FunctionKind {
 
 impl FunctionKind {
     /// Return the nominal symbol carried by this function kind, if any.
-    pub fn to_func_symbol(&self) -> Option<FuncSymbol> {
+    pub fn to_func_symbol<E: TypeEnv + ?Sized>(&self, env: &E) -> Option<FuncSymbol> {
         match self {
             Self::Def(func_id)
             | Self::SqlAlchemyMappedColumn(func_id)
-            | Self::TypeShapeDsl(func_id, ..) => Some(FuncSymbol {
-                module: func_id.qname.module().dupe(),
-                cls: func_id.cls.as_ref().map(Dupe::dupe),
-                name: func_id.qname.id().clone(),
-            }),
+            | Self::TypeShapeDsl(func_id, ..) => {
+                let def = func_id.def(env);
+                Some(FuncSymbol {
+                    module: def.qname.module().dupe(),
+                    cls: def.cls,
+                    name: def.qname.id().clone(),
+                })
+            }
             Self::Synthesized(symbol) => Some((**symbol).clone()),
             _ => None,
         }
@@ -588,8 +634,9 @@ impl FunctionKind {
         }
     }
 
-    pub fn from_definition(id: Arc<FuncDefId>) -> Self {
-        let qname = &id.qname;
+    /// The kind of the function `id`, whose definition data is `def`.
+    pub fn from_definition(id: Arc<FuncDefId>, def: &FuncDef) -> Self {
+        let qname = &def.qname;
         if !qname.parent().is_toplevel() {
             return Self::Def(id);
         }
@@ -671,14 +718,14 @@ impl FunctionKind {
             Self::NumbaJit => ModuleName::from_str("numba"),
             Self::NumbaNjit => ModuleName::from_str("numba"),
             Self::Synthesized(id) => id.module.name(),
-            Self::Def(func_id) => func_id.qname.module_name(),
-            Self::TypeShapeDsl(id, _) => id.qname.module_name(),
+            Self::Def(func_id) => func_id.module_name(),
+            Self::TypeShapeDsl(id, _) => id.module_name(),
             Self::DefinesAssertShape => ModuleName::from_str("shape_extensions"),
-            Self::SqlAlchemyMappedColumn(id) => id.qname.module_name(),
+            Self::SqlAlchemyMappedColumn(id) => id.module_name(),
         }
     }
 
-    pub fn function_name(&self) -> Cow<'_, Name> {
+    pub fn function_name<'a, E: TypeEnv + ?Sized>(&'a self, env: &'a E) -> Cow<'a, Name> {
         match self {
             Self::IsInstance => Cow::Owned(Name::new_static("isinstance")),
             Self::IsSubclass => Cow::Owned(Name::new_static("issubclass")),
@@ -715,14 +762,14 @@ impl FunctionKind {
             Self::NumbaJit => Cow::Owned(Name::new_static("jit")),
             Self::NumbaNjit => Cow::Owned(Name::new_static("njit")),
             Self::Synthesized(id) => Cow::Borrowed(&id.name),
-            Self::Def(func_id) => Cow::Borrowed(func_id.qname.id()),
-            Self::TypeShapeDsl(id, _) => Cow::Borrowed(id.qname.id()),
+            Self::Def(func_id) => Cow::Borrowed(func_id.name(env)),
+            Self::TypeShapeDsl(id, _) => Cow::Borrowed(id.name(env)),
             Self::DefinesAssertShape => Cow::Owned(Name::new_static("defines_assert_shape")),
-            Self::SqlAlchemyMappedColumn(id) => Cow::Borrowed(id.qname.id()),
+            Self::SqlAlchemyMappedColumn(id) => Cow::Borrowed(id.name(env)),
         }
     }
 
-    pub fn class(&self) -> Option<Class> {
+    pub fn class<E: TypeEnv + ?Sized>(&self, env: &E) -> Option<Class> {
         match self {
             Self::IsInstance => None,
             Self::IsSubclass => None,
@@ -759,16 +806,16 @@ impl FunctionKind {
             Self::NoTypeCheck => None,
             Self::TotalOrdering => None,
             Self::DisjointBase => None,
-            Self::Def(func_id) => func_id.cls,
-            Self::TypeShapeDsl(id, _) => id.cls,
+            Self::Def(func_id) => func_id.def(env).cls,
+            Self::TypeShapeDsl(id, _) => id.def(env).cls,
             Self::DefinesAssertShape => None,
-            Self::SqlAlchemyMappedColumn(id) => id.cls,
+            Self::SqlAlchemyMappedColumn(id) => id.def(env).cls,
         }
     }
 
-    pub fn outer_funcs(&self) -> Option<Name> {
-        let id = self.as_func_def_id()?;
-        id.qname.parent().ancestor_function_path(id.qname.module())
+    pub fn outer_funcs<E: TypeEnv + ?Sized>(&self, env: &E) -> Option<Name> {
+        let qname = &self.as_func_def_id()?.def(env).qname;
+        qname.parent().ancestor_function_path(qname.module())
     }
 
     pub fn format(&self, env: &dyn TypeEnv, current_module: ModuleName) -> String {
@@ -781,7 +828,7 @@ impl FunctionKind {
         } else {
             format!("{}.", func_module)
         };
-        let class_prefix = match &self.class() {
+        let class_prefix = match &self.class(env) {
             Some(cls) => {
                 format!("{}.", cls.name(env))
             }
@@ -789,7 +836,7 @@ impl FunctionKind {
         };
         format!(
             "{module_prefix}{class_prefix}{}",
-            self.function_name().as_ref()
+            self.function_name(env).as_ref()
         )
     }
 
@@ -819,11 +866,10 @@ mod tests {
     use ruff_text_size::TextRange;
     use ruff_text_size::TextSize;
 
-    use super::FuncDefId;
-    use super::FuncDefIndex;
     use super::FunctionKind;
-    use crate::def_path::DefPath;
     use crate::test_type_env::TestTypeEnv;
+    use crate::type_ord::TypeOrd;
+    use crate::type_ord::TypeOrdCtx;
 
     fn identifier(source: &str, name: &str) -> Identifier {
         let start = source
@@ -840,6 +886,7 @@ mod tests {
 
     #[test]
     fn func_def_id_preserves_complete_nesting_without_changing_format() {
+        let env = TestTypeEnv::new();
         let source = "Outer factory Inner target";
         let module = Module::new(
             ModuleName::from_str("test_module"),
@@ -859,24 +906,24 @@ mod tests {
                 ),
             ),
         );
-        let id = FuncDefId {
-            qname: QName::new(identifier(source, "target"), parent, module.dupe()),
-            cls: None,
-            def_index: FuncDefIndex::new(DefPath::top_level()),
-        };
+        let id = env.define_function(
+            QName::new(identifier(source, "target"), parent, module.dupe()),
+            None,
+        );
 
         assert_eq!(
-            id.qname.name_relative_to_module(),
+            id.def(&env).qname.name_relative_to_module(),
             "Outer.factory.Inner.target"
         );
         assert_eq!(
-            FunctionKind::Def(Arc::new(id)).format(&TestTypeEnv::new(), module.name()),
+            FunctionKind::Def(Arc::new(id)).format(&env, module.name()),
             "target"
         );
     }
 
     #[test]
     fn mapped_column_definition_identity() {
+        let env = TestTypeEnv::new();
         for name in ["sqlalchemy.orm", "sqlalchemy.orm._orm_constructors"] {
             let source = "mapped_column";
             let module = Module::new(
@@ -884,45 +931,73 @@ mod tests {
                 ModulePath::memory(PathBuf::from(format!("{name}.py"))),
                 Arc::new(source.to_owned()),
             );
-            let id = Arc::new(FuncDefId {
-                qname: QName::new(
+            let id = env.define_function(
+                QName::new(
                     identifier(source, "mapped_column"),
                     NestingContext::toplevel(),
                     module.dupe(),
                 ),
-                cls: None,
-                def_index: FuncDefIndex::new(DefPath::top_level()),
-            });
-            let kind = FunctionKind::from_definition(id.clone());
-            assert_eq!(kind.as_func_def_id(), Some(id.as_ref()));
-            let symbol = kind.to_func_symbol().expect("mapped_column is a function");
+                None,
+            );
+            let kind = FunctionKind::from_definition(Arc::new(id), id.def(&env));
+            assert_eq!(kind.as_func_def_id(), Some(&id));
+            let symbol = kind
+                .to_func_symbol(&env)
+                .expect("mapped_column is a function");
             assert_eq!(symbol.module.name(), module.name());
-            assert_eq!(symbol.name, *id.qname.id());
+            assert_eq!(symbol.name.as_str(), "mapped_column");
             assert!(symbol.cls.is_none());
             assert_eq!(kind.module_name(), module.name());
         }
     }
 
-    /// A copy of a function with the position it had before an edit is the same function as a copy
-    /// with its new position, so they compare `Equal`.
+    /// Functions with the same name order by module, then by their path in the module, whatever
+    /// their positions, and a function is `Equal` to itself.
     #[test]
-    fn func_def_id_equality_matches_ordering() {
-        let source = "f f";
-        let module = Module::new(
-            ModuleName::from_str("test_module"),
-            ModulePath::memory(PathBuf::from("test_module.py")),
-            Arc::new(source.to_owned()),
-        );
-        let at = |start: u32| FuncDefId {
-            qname: QName::new(
-                Identifier::new("f", TextRange::at(TextSize::new(start), TextSize::new(1))),
-                NestingContext::toplevel(),
-                module.dupe(),
-            ),
-            cls: None,
-            def_index: FuncDefIndex::new(DefPath::top_level()),
+    fn func_def_ids_order_by_name_then_module_then_path() {
+        let module = |name: &str| {
+            Module::new(
+                ModuleName::from_str(name),
+                ModulePath::memory(PathBuf::from(format!("{name}.py"))),
+                Arc::new("C f g f".to_owned()),
+            )
         };
-        assert_eq!(at(0), at(2));
-        assert_eq!(at(0).cmp(&at(2)), Ordering::Equal);
+        let (foo, bar) = (module("foo"), module("bar"));
+        let env = TestTypeEnv::new();
+        let define = |module: &Module, start: u32, name: &str, parent: NestingContext| {
+            env.define_function(
+                QName::new(
+                    Identifier::new(name, TextRange::at(TextSize::new(start), TextSize::new(1))),
+                    parent,
+                    module.dupe(),
+                ),
+                None,
+            )
+        };
+        let top = NestingContext::toplevel;
+        let in_c = || {
+            NestingContext::class(
+                ShortIdentifier::from_text_range(TextRange::at(TextSize::new(0), TextSize::new(1))),
+                0,
+                top(),
+            )
+        };
+        let f = define(&foo, 2, "f", top());
+        let f_again = define(&foo, 6, "f", top());
+        let c_f = define(&foo, 8, "f", in_c());
+        let g = define(&foo, 4, "g", top());
+        let bar_f = define(&bar, 2, "f", top());
+        let ctx = TypeOrdCtx::new(&env);
+        // The name comes first.
+        assert_eq!(f.type_cmp(&g, &ctx), Ordering::Less);
+        // Then the module.
+        assert_eq!(bar_f.type_cmp(&f, &ctx), Ordering::Less);
+        assert_eq!(bar_f.type_cmp(&c_f, &ctx), Ordering::Less);
+        // Then the path in the module, whatever the positions.
+        assert_eq!(c_f.type_cmp(&f, &ctx), Ordering::Less);
+        // A redefinition comes after the definition it replaces.
+        assert_eq!(f.type_cmp(&f_again, &ctx), Ordering::Less);
+        assert_eq!(f_again.type_cmp(&f, &ctx), Ordering::Greater);
+        assert_eq!(f.type_cmp(&f, &ctx), Ordering::Equal);
     }
 }

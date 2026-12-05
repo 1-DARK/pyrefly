@@ -1063,9 +1063,9 @@ impl Forallable {
         }
     }
 
-    pub fn name(&self) -> Cow<'_, Name> {
+    pub fn name<'a, E: TypeEnv + ?Sized>(&'a self, env: &'a E) -> Cow<'a, Name> {
         match self {
-            Self::Function(func) => func.metadata.kind.function_name(),
+            Self::Function(func) => func.metadata.kind.function_name(env),
             Self::Callable(_) => Cow::Owned(Name::new_static("<callable>")),
             Self::TypeAlias(ta) => Cow::Borrowed(ta.name()),
         }

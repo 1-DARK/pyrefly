@@ -204,8 +204,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         })
     }
 
-    fn django_query_call(metadata: &FuncMetadata) -> Option<DjangoCall> {
-        let symbol = metadata.kind.to_func_symbol()?;
+    fn django_query_call(&self, metadata: &FuncMetadata) -> Option<DjangoCall> {
+        let symbol = metadata.kind.to_func_symbol(self)?;
         let cls = symbol.cls.as_ref()?;
         if cls.is(KnownClass::DjangoQuerySet) || cls.is(KnownClass::DjangoManager) {
             if symbol.name == ANNOTATE {
@@ -224,7 +224,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     pub(crate) fn django_call(&self, callee: &Type) -> Option<DjangoCall> {
         if let Some(call) = callee
             .toplevel_func_metadata()
-            .and_then(Self::django_query_call)
+            .and_then(|metadata| self.django_query_call(metadata))
         {
             return Some(call);
         }
@@ -1104,7 +1104,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let callee = self.expr_infer(&call.func, &self.error_swallower());
         if !callee
             .toplevel_func_metadata()
-            .is_some_and(Self::is_django_as_manager)
+            .is_some_and(|metadata| self.is_django_as_manager(metadata))
         {
             return None;
         }
@@ -1246,8 +1246,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Identify Django's implementation, including access through a subclass.
-    fn is_django_as_manager(metadata: &FuncMetadata) -> bool {
-        metadata.kind.to_func_symbol().is_some_and(|symbol| {
+    fn is_django_as_manager(&self, metadata: &FuncMetadata) -> bool {
+        metadata.kind.to_func_symbol(self).is_some_and(|symbol| {
             symbol.name == AS_MANAGER
                 && symbol
                     .cls

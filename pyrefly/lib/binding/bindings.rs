@@ -23,11 +23,14 @@ use pyrefly_python::ast::Ast;
 use pyrefly_python::dunder;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::nesting_context::NestingContext;
+use pyrefly_python::qname::QName;
 use pyrefly_python::short_identifier::ShortIdentifier;
 use pyrefly_python::sys_info::SysInfo;
+use pyrefly_types::class::Class;
 use pyrefly_types::class::ClassDefId;
 use pyrefly_types::class::ClassFields;
 use pyrefly_types::def_path::DefPath;
+use pyrefly_types::function::FuncDef;
 use pyrefly_types::function::FuncDefIndex;
 use pyrefly_types::type_alias::TypeAliasIndex;
 use pyrefly_types::type_info::JoinStyle;
@@ -555,8 +558,9 @@ pub struct BindingsBuilder<'a> {
     pub sys_info: SysInfo,
     pub metadata: BindingsMetadata,
     pub(crate) def_paths: DefPaths,
-    /// The ids of the functions of the module so far.
-    func_def_ids: SmallSet<FuncDefIndex>,
+    /// Each method and the class whose body defines it. The method's `FuncDef::cls` is filled in
+    /// once the class's row is complete, after the module is bound.
+    function_classes: Vec<(FuncDefIndex, ClassDefId)>,
     type_alias_count: u32,
     errors: ErrorCollector,
     solver: &'a Solver,
@@ -1134,7 +1138,7 @@ impl Bindings {
             solver,
             metadata: BindingsMetadata::new(&module_info),
             def_paths: DefPaths::default(),
-            func_def_ids: SmallSet::new(),
+            function_classes: Vec::new(),
             type_alias_count: 0,
             has_docstring: Ast::has_docstring(&x),
             scopes: Scopes::module(x.range, enable_trace, module_info.path().is_interface()),
@@ -1286,6 +1290,13 @@ impl Bindings {
                 classes: builder.django_relation_classes.into_boxed_slice(),
             },
         );
+        let module_key = module_info.key();
+        for (function, class) in builder.function_classes {
+            let known = builder.metadata.get_class(class).def.known();
+            builder.metadata.get_function_mut(function).cls =
+                Some(Class::new(module_key, class, known));
+        }
+        builder.metadata.finish();
         let mut bindings = Self {
             module_info,
             parse_errors,
@@ -3804,12 +3815,20 @@ impl<'a> BindingsBuilder<'a> {
         res
     }
 
-    /// The id of a definition of the function `name` in the current scope, told apart from the
-    /// earlier functions of the module with the same hash (see `FuncDefIndex::disambiguate`).
-    pub fn func_def_index(&mut self, name: &Identifier) -> FuncDefIndex {
-        let (path, _) = self.def_path(name);
-        let id = FuncDefIndex::new(path).disambiguate(|id| self.func_def_ids.contains(&id));
-        self.func_def_ids.insert(id);
+    /// Record the definition of the function `name` in the current scope, whose enclosing scopes
+    /// are `parent`, and return its id, told apart from the earlier functions of the module with
+    /// the same hash (see `FuncDefIndex::disambiguate`).
+    pub fn func_def_index(&mut self, name: &Identifier, parent: &NestingContext) -> FuncDefIndex {
+        let (path, index) = self.def_path(name);
+        let def = FuncDef {
+            qname: QName::new(name.clone(), parent.dupe(), self.module_info.dupe()),
+            cls: None,
+            path_index: index,
+        };
+        let id = self.metadata.push_function(FuncDefIndex::new(path), def);
+        if let Some(class) = self.scopes.current_class_def_index() {
+            self.function_classes.push((id, class));
+        }
         id
     }
 }

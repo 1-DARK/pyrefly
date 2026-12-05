@@ -8,8 +8,8 @@
 //! Metadata collected during the binding phase that can be queried
 //! without going through the solve/calculation code paths.
 //!
-//! This module stores per-class metadata (the class definition and its fields)
-//! in source order, found by `ClassDefId`.
+//! This module stores per-class metadata (the class definition and its fields),
+//! found by `ClassDefId`, and per-function metadata, found by `FuncDefIndex`.
 
 use dupe::Dupe;
 use pyrefly_python::module::Module;
@@ -18,6 +18,8 @@ use pyrefly_python::qname::QName;
 use pyrefly_types::class::ClassDef;
 use pyrefly_types::class::ClassDefId;
 use pyrefly_types::class::ClassFields;
+use pyrefly_types::function::FuncDef;
+use pyrefly_types::function::FuncDefIndex;
 use ruff_python_ast::Identifier;
 use ruff_python_ast::name::Name;
 use ruff_text_size::TextRange;
@@ -70,7 +72,7 @@ pub struct ClassRowChange {
     pub def: bool,
 }
 
-/// Metadata collected during the binding phase for all classes in a module.
+/// Metadata collected during the binding phase for all classes and functions in a module.
 ///
 /// Stored in an `Arc` so it can be shared between `Answers` and `Solutions`
 /// without copying. During access, callers hold a `Guard` or
@@ -85,6 +87,10 @@ pub struct BindingsMetadata {
     /// every class definition replaces its row, so no row is a placeholder once the module is
     /// bound.
     placeholder: ClassMetadata,
+    /// The row of each function.
+    functions: DefRows<FuncDefIndex, FuncDef>,
+    /// The row that `get_function_or_placeholder` returns for an id that the module does not have.
+    function_placeholder: FuncDef,
 }
 
 impl BindingsMetadata {
@@ -92,6 +98,8 @@ impl BindingsMetadata {
         Self {
             classes: DefRows::new(),
             placeholder: ClassMetadata::placeholder(module),
+            functions: DefRows::new(),
+            function_placeholder: FuncDef::placeholder(module),
         }
     }
 
@@ -133,6 +141,32 @@ impl BindingsMetadata {
     /// The position of the class with `id` among the classes of the module, in source order.
     pub fn class_position(&self, id: ClassDefId) -> Option<usize> {
         self.classes.position(id)
+    }
+
+    /// Record the function `def` under `id`, told apart from the earlier functions with the same
+    /// id (see `FuncDefIndex::disambiguate`), and return the id it is recorded under.
+    pub fn push_function(&mut self, id: FuncDefIndex, def: FuncDef) -> FuncDefIndex {
+        let id = id.disambiguate(|id| self.functions.position(id).is_some());
+        self.functions.push(id, def);
+        id
+    }
+
+    /// The row of the function with `id`, or the module's placeholder row if the module does not
+    /// have it, because the module was rebuilt without it during this epoch.
+    pub fn get_function_or_placeholder(&self, id: FuncDefIndex) -> &FuncDef {
+        self.functions.get(id).unwrap_or(&self.function_placeholder)
+    }
+
+    /// Release the spare capacity of the rows once the module is bound.
+    pub fn finish(&mut self) {
+        self.classes.shrink_to_fit();
+        self.functions.shrink_to_fit();
+    }
+
+    pub fn get_function_mut(&mut self, id: FuncDefIndex) -> &mut FuncDef {
+        self.functions
+            .get_mut(id)
+            .expect("the binding records every function of its module")
     }
 
     /// The classes whose rows differ between `self` and `other`, and what differs. Rows are
@@ -184,6 +218,8 @@ mod tests {
     use starlark_map::small_set::SmallSet;
 
     use super::*;
+    use crate::binding::binding::KeyExport;
+    use crate::test::util::mk_state;
 
     /// Classes recorded under one id get distinct ids, and every class is found under its own id,
     /// including after the table grows.
@@ -218,5 +254,40 @@ mod tests {
             metadata.class_position(ClassDefId::new(DefPath::top_level().child("E", 0))),
             None
         );
+    }
+
+    /// A function's row names the class whose body defines it: a method has one, a function nested
+    /// in a method has none, and a method of a class defined in a function has that class.
+    #[test]
+    fn test_function_rows_name_their_defining_class() {
+        let (handle, state) = mk_state(
+            r#"
+class A:
+    def m(self):
+        def inner(): ...
+        return inner
+def outer():
+    class B:
+        def n(self): ...
+    return B
+x = A.m
+y = A().m()
+z = outer().n
+"#,
+        );
+        let transaction = state.transaction();
+        let env = transaction.type_env(&handle);
+        let solutions = transaction.get_solutions(&handle).unwrap();
+        let class_name = |name: &str| {
+            let ty = solutions.get(&KeyExport(Name::new(name)));
+            let metadata = ty.toplevel_func_metadata().expect("a function");
+            metadata
+                .kind
+                .class(&env)
+                .map(|cls| cls.name(&env).to_string())
+        };
+        assert_eq!(class_name("x").as_deref(), Some("A"));
+        assert_eq!(class_name("y"), None);
+        assert_eq!(class_name("z").as_deref(), Some("B"));
     }
 }

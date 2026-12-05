@@ -96,6 +96,7 @@ use crate::report::pysa::types::has_superclass;
 use crate::report::pysa::types::string_for_type;
 use crate::state::lsp::DefinitionMetadata;
 use crate::state::lsp::FindPreference;
+use crate::types::env::TypeEnv;
 
 fn pysa_find_preference() -> FindPreference {
     FindPreference {
@@ -1340,8 +1341,11 @@ fn find_class_type_for_new_method(new_method_parameters: &Params) -> Option<&Typ
     })
 }
 
-fn method_name_from_function(function: &pyrefly_types::function::Function) -> Cow<'_, Name> {
-    function.metadata.kind.function_name()
+fn method_name_from_function<'a>(
+    function: &'a pyrefly_types::function::Function,
+    env: &'a dyn TypeEnv,
+) -> Cow<'a, Name> {
+    function.metadata.kind.function_name(env)
 }
 
 fn receiver_type_from_callee_type(callee_type: Option<&Type>) -> Option<&Type> {
@@ -1766,7 +1770,7 @@ impl<'a> CallGraphVisitor<'a> {
             .unwrap_or_else(|| {
                 // Fallback for static methods, which have a defining class to search within.
                 self.call_targets_from_method_name(
-                    &method_name_from_function(function),
+                    &method_name_from_function(function, self.module_context.resolver.type_env()),
                     callee_type, // For static methods, we find them within the callee type
                     callee_expr,
                     callee_type,
@@ -1792,11 +1796,12 @@ impl<'a> CallGraphVisitor<'a> {
         // `fromstring = XML` in `xml.etree.ElementTree`) where the type carries the
         // original definition's index.
         let func_id = function.metadata.kind.as_func_def_id()?;
-        if func_id.cls.is_some() {
+        let def = func_id.def(self.module_context.resolver.type_env());
+        if def.cls.is_some() {
             return None;
         }
-        let module = func_id.qname.module();
-        let def_index = func_id.def_index;
+        let module = def.qname.module();
+        let def_index = func_id.def_index();
 
         let function_ref = self
             .module_context
@@ -2027,7 +2032,7 @@ impl<'a> CallGraphVisitor<'a> {
     ) -> MaybeResolved<Vec1<PysaCallTarget<FunctionRef>>> {
         let class_type = find_class_type_for_new_method(&new_method.signature.params);
         self.call_targets_from_method_name(
-            &method_name_from_function(new_method),
+            &method_name_from_function(new_method, self.module_context.resolver.type_env()),
             class_type,
             callee_expr,
             callee_type,
@@ -2097,7 +2102,10 @@ impl<'a> CallGraphVisitor<'a> {
                         .into_iter()
                         .map(|function| {
                             self.call_targets_from_method_name(
-                                &method_name_from_function(function),
+                                &method_name_from_function(
+                                    function,
+                                    self.module_context.resolver.type_env(),
+                                ),
                                 Some(&bound_method.obj),
                                 callee_expr,
                                 callee_type,
@@ -2188,7 +2196,10 @@ impl<'a> CallGraphVisitor<'a> {
                 CallTarget::BoundMethod(type_, target) => {
                     // Calling a method on a class instance.
                     self.call_targets_from_method_name(
-                        &method_name_from_function(&target.1),
+                        &method_name_from_function(
+                            &target.1,
+                            self.module_context.resolver.type_env(),
+                        ),
                         Some(&type_),
                         callee_expr,
                         callee_type,
@@ -2206,7 +2217,10 @@ impl<'a> CallGraphVisitor<'a> {
                     targets
                         .map(|target| {
                             self.call_targets_from_method_name(
-                                &method_name_from_function(&target.1),
+                                &method_name_from_function(
+                                    &target.1,
+                                    self.module_context.resolver.type_env(),
+                                ),
                                 Some(&type_),
                                 callee_expr,
                                 callee_type,
@@ -2242,7 +2256,10 @@ impl<'a> CallGraphVisitor<'a> {
                     functions
                         .map(|function| {
                             self.call_targets_from_method_name(
-                                &method_name_from_function(&function.1),
+                                &method_name_from_function(
+                                    &function.1,
+                                    self.module_context.resolver.type_env(),
+                                ),
                                 callee_type,
                                 callee_expr,
                                 callee_type,

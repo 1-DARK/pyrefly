@@ -7,8 +7,8 @@
 
 use std::collections::HashMap;
 
-use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::short_identifier::ShortIdentifier;
+use pyrefly_types::function::FuncDefId;
 use pyrefly_types::function::FuncDefIndex;
 use pyrefly_types::function::FunctionKind;
 use pyrefly_types::function::PropertyRole;
@@ -29,6 +29,7 @@ use crate::report::pysa::function::get_exported_decorated_function;
 use crate::report::pysa::function::should_export_decorated_function;
 use crate::report::pysa::types::is_callable_like;
 use crate::state::lsp::FindDefinitionItemWithDocstring;
+use crate::types::env::TypeEnv;
 
 // Intentionally refer to decorators by names instead of uniquely identifying them. Some special handling
 // (i.e., see the usage of `GRAPHQL_DECORATORS`) are triggered when decorators are matched by names.
@@ -47,8 +48,8 @@ impl GraphQLDecoratorRef {
         }
     }
 
-    fn matches_decorator_id(&self, module: ModuleName, name: &Name) -> bool {
-        module.as_str() == self.module && name.as_str() == self.name
+    fn matches_decorator_id(&self, id: &FuncDefId, env: &dyn TypeEnv) -> bool {
+        id.module_name().as_str() == self.module && id.name(env).as_str() == self.name
     }
 }
 
@@ -91,7 +92,11 @@ pub(crate) static GRAPHQL_DECORATORS: &[(&GraphQLDecoratorRef, &GraphQLDecorator
 
 /// Checks whether a decorator type matches a `GraphQLDecoratorRef` by extracting
 /// the module and name from the function metadata.
-fn decorator_matches_graphql_ref(ty: &Type, graphql_ref: &GraphQLDecoratorRef) -> bool {
+fn decorator_matches_graphql_ref(
+    ty: &Type,
+    graphql_ref: &GraphQLDecoratorRef,
+    env: &dyn TypeEnv,
+) -> bool {
     let func_metadata = match ty {
         Type::Function(f) => Some(&f.metadata),
         Type::Overload(o) => Some(&*o.metadata),
@@ -101,7 +106,7 @@ fn decorator_matches_graphql_ref(ty: &Type, graphql_ref: &GraphQLDecoratorRef) -
         Some(pyrefly_types::function::FuncMetadata {
             kind: FunctionKind::Def(func_id),
             ..
-        }) => graphql_ref.matches_decorator_id(func_id.qname.module_name(), func_id.qname.id()),
+        }) => graphql_ref.matches_decorator_id(func_id, env),
         _ => false,
     }
 }
@@ -138,7 +143,7 @@ pub struct PysaModuleIndex {
 
 impl PysaModuleIndex {
     /// Build the index for a single module from its full context.
-    pub fn build(context: &ModuleAnswersContext) -> PysaModuleIndex {
+    pub fn build(context: &ModuleAnswersContext, env: &dyn TypeEnv) -> PysaModuleIndex {
         // Step 1: Build short_identifier_to_function_ref and short_identifier_to_setter_ref
         // by iterating all KeyDecoratedFunction entries.
         let mut short_identifier_to_function_ref = HashMap::new();
@@ -227,7 +232,7 @@ impl PysaModuleIndex {
                             .iter()
                             .filter_map(|(_, method_decorator)| {
                                 if decorated.undecorated.decorators.iter().any(|(ty, _)| {
-                                    decorator_matches_graphql_ref(ty, method_decorator)
+                                    decorator_matches_graphql_ref(ty, method_decorator, env)
                                 }) {
                                     Some(*method_decorator)
                                 } else {
@@ -257,9 +262,9 @@ impl PysaModuleIndex {
                         .as_ref()
                         .is_some_and(|m| m.role == PropertyRole::Getter)
                     && let FunctionKind::Def(func_id) = &function.metadata.kind
-                    && func_id.qname.id() != &field_name
-                    && func_id.qname.module() == &context.module_info
-                    && let Some(getter_ref) = func_def_to_function_ref.get(&func_id.def_index)
+                    && func_id.module_key().exact() == context.module_info.key().exact()
+                    && func_id.name(env) != &field_name
+                    && let Some(getter_ref) = func_def_to_function_ref.get(&func_id.def_index())
                     && let Some(declaration) =
                         get_class_field_declaration(&class, &field_name, context)
                 {

@@ -9,6 +9,8 @@
 
 use crate::class::Class;
 use crate::class::ClassDef;
+use crate::function::FuncDef;
+use crate::function::FuncDefId;
 use crate::quantified::Quantified;
 use crate::stdlib::Stdlib;
 use crate::type_var::Restriction;
@@ -27,6 +29,11 @@ pub trait TypeEnv {
     /// read of a class within one env returns the same row. An id that the class's module no longer
     /// has, because the module was rebuilt without the class, reads a placeholder row.
     fn class_def<'a>(&'a self, cls: &'a Class) -> &'a ClassDef;
+
+    /// Binding-time data of a function definition: the function's row in its module's metadata.
+    /// An id that the function's module no longer has, because the module was rebuilt without the
+    /// function, reads a placeholder row.
+    fn func_def<'a>(&'a self, id: &'a FuncDefId) -> &'a FuncDef;
 
     /// A class's type parameters, which are empty if the class is not generic.
     fn class_tparams<'a>(&'a self, cls: &'a Class) -> &'a TParams;

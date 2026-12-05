@@ -152,14 +152,14 @@ pub fn convert_type_in_transaction(
     // transaction and silently collapse the range to zero.
     let resolve_func_range = |func_id: &FuncDefId| {
         let handle = Handle::new(
-            func_id.qname.module_name(),
-            func_id.qname.module_path().dupe(),
+            func_id.module_name(),
+            func_id.module_key().path().dupe(),
             source_handle.sys_info().dupe(),
         );
         transaction
             .get_answers(&handle)?
             .bindings()
-            .function_def_range(func_id.def_index)
+            .function_def_range(func_id.def_index())
     };
     let resolve_module_path = |module: &PyreflyModuleType| {
         let module_name = ModuleName::from_str(&module.to_string());
@@ -794,19 +794,20 @@ impl TypeConverter<'_> {
         if let Some(func_id) = kind.as_func_def_id()
             && let Some(range) = self.resolve_func_range.and_then(|resolve| resolve(func_id))
         {
-            let lsp_range = func_id.qname.module().to_lsp_range(range);
+            let qname = &func_id.def(self.env).qname;
+            let lsp_range = qname.module().to_lsp_range(range);
             return Declaration::Regular(RegularDeclaration {
                 category: DeclarationCategory::Function,
                 kind: DeclarationKind::Regular,
-                name: Some(func_id.qname.id().to_string()),
+                name: Some(qname.id().to_string()),
                 node: Node {
                     range: lsp_range_to_tsp(lsp_range),
-                    uri: path_to_uri(func_id.qname.module_path()),
+                    uri: path_to_uri(qname.module_path()),
                 },
             });
         }
 
-        let name = kind.function_name();
+        let name = kind.function_name(self.env);
         if let Some((module_path, lsp_range)) = self
             .resolve_export
             .and_then(|resolve| resolve(kind.module_name(), name.as_ref()))
@@ -822,7 +823,7 @@ impl TypeConverter<'_> {
             });
         }
 
-        if let Some(func_symbol) = kind.to_func_symbol() {
+        if let Some(func_symbol) = kind.to_func_symbol(self.env) {
             return Declaration::Regular(RegularDeclaration {
                 category: DeclarationCategory::Function,
                 kind: DeclarationKind::Regular,

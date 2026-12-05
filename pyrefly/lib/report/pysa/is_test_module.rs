@@ -43,14 +43,8 @@ fn is_pytest_module(context: &ModuleAnswersContext) -> bool {
         })
     }
     fn has_test_function(context: &ModuleAnswersContext) -> bool {
-        get_all_decorated_functions(context).any(|function| {
-            function
-                .metadata()
-                .kind
-                .function_name()
-                .as_ref()
-                .starts_with("test_")
-        })
+        get_all_decorated_functions(context)
+            .any(|function| function.name(context).starts_with("test_"))
     }
     imports_pytest(&context.ast) && has_test_function(context)
 }

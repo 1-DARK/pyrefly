@@ -80,7 +80,7 @@ pub fn get_function_ref(
     // This is slow, but we don't care in tests.
     get_all_functions(&module_context)
         .filter(|function| function.should_export(&module_context))
-        .find(|function| function.name().as_str() == function_name)
+        .find(|function| function.name(&module_context).as_str() == function_name)
         .unwrap_or_else(|| {
             panic!("expected valid function name, got `{module_name}.{function_name}`")
         })
@@ -106,7 +106,7 @@ fn get_method_ref_with_predicate(
         .filter(|function| predicate(function))
         .find(|function| match function {
             FunctionNode::DecoratedFunction(decorated_function) => {
-                function.name().as_str() == function_name
+                function.name(&module_context).as_str() == function_name
                     && decorated_function
                         .undecorated
                         .defining_cls

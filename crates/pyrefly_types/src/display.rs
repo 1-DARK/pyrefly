@@ -620,12 +620,12 @@ impl<'a> TypeDisplayContext<'a> {
     ) -> fmt::Result {
         if self.always_display_module_name {
             let module = kind.module_name();
-            if let Some(cls) = kind.class() {
+            if let Some(cls) = kind.class(self.env) {
                 output.write_reference(
                     module,
                     &format!("{}.{func_name}", Fmt(|f| cls.qname(self.env).fmt_name(f))),
                 )
-            } else if let Some(outer) = kind.outer_funcs() {
+            } else if let Some(outer) = kind.outer_funcs(self.env) {
                 output.write_reference(module, &format!("{outer}.{func_name}"))
             } else {
                 output.write_reference(module, func_name.as_ref())
@@ -1199,7 +1199,7 @@ impl<'a> TypeDisplayContext<'a> {
                     | LspDisplayMode::ProvideType
                         if is_toplevel =>
                     {
-                        let func_name = metadata.kind.function_name();
+                        let func_name = metadata.kind.function_name(self.env);
                         output.write_str("def ")?;
                         self.write_func_fqn(output, &func_name, &metadata.kind)?;
                         match self.lsp_display_mode {
@@ -1307,7 +1307,7 @@ impl<'a> TypeDisplayContext<'a> {
                                 signature,
                                 metadata,
                             }) => {
-                                let func_name = metadata.kind.function_name();
+                                let func_name = metadata.kind.function_name(self.env);
                                 output.write_str("def ")?;
                                 self.write_func_fqn(output, &func_name, &metadata.kind)?;
                                 // Strip the `self` parameter only in ProvideType mode;
@@ -1344,7 +1344,7 @@ impl<'a> TypeDisplayContext<'a> {
                                         metadata,
                                     },
                             }) => {
-                                let func_name = metadata.kind.function_name();
+                                let func_name = metadata.kind.function_name(self.env);
                                 output.write_str("def ")?;
                                 self.write_func_fqn(output, &func_name, &metadata.kind)?;
                                 output.write_str("[")?;
@@ -1567,7 +1567,7 @@ impl<'a> TypeDisplayContext<'a> {
                         | LspDisplayMode::ProvideType
                             if is_toplevel =>
                         {
-                            let func_name = metadata.kind.function_name();
+                            let func_name = metadata.kind.function_name(self.env);
                             output.write_str("def ")?;
                             self.write_func_fqn(output, &func_name, &metadata.kind)?;
                             output.write_str("[")?;

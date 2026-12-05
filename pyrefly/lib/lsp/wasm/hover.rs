@@ -153,9 +153,9 @@ impl HoverValue {
         None
     }
 
-    fn resolve_symbol_kind(&self) -> Option<SymbolKind> {
+    fn resolve_symbol_kind(&self, env: &dyn TypeEnv) -> Option<SymbolKind> {
         match self.kind {
-            Some(SymbolKind::Attribute) => Some(attribute_symbol_kind_from_type(&self.type_)),
+            Some(SymbolKind::Attribute) => Some(attribute_symbol_kind_from_type(&self.type_, env)),
             Some(other) => Some(other),
             None => None,
         }
@@ -214,10 +214,11 @@ impl HoverValue {
         }
 
         // For methods, search in parent class; for constructors, use the return type
+        let env = transaction.type_env(handle);
         let search_type = context_type
             .toplevel_func_metadata()
             .and_then(|meta| {
-                let symbol = meta.kind.to_func_symbol()?;
+                let symbol = meta.kind.to_func_symbol(&env)?;
                 let class = symbol.cls.as_ref()?;
                 Some(Type::ClassType(ClassType::new(*class, Default::default())))
             })
@@ -275,7 +276,7 @@ impl HoverValue {
             format!("{prefix}{}", format_parameter_docs(&self.parameter_docs))
         };
         let kind_formatted = self
-            .resolve_symbol_kind()
+            .resolve_symbol_kind(&type_env)
             .map(|kind| format!("{} ", kind.display_for_hover()))
             .or_else(|| {
                 if self.type_.is_toplevel_callable() {
@@ -463,7 +464,7 @@ fn position_is_in_docstring(ast: Option<&ModModule>, position: TextSize) -> bool
 fn fallback_hover_name_from_type(type_: &Type, env: &dyn TypeEnv) -> Option<String> {
     let name = type_
         .toplevel_func_metadata()
-        .map(|meta| meta.kind.function_name());
+        .map(|meta| meta.kind.function_name(env));
     if let Some(name) = name {
         return Some(name.to_string());
     }
@@ -1496,19 +1497,16 @@ pub(crate) fn func_def_doc_ranges(
     handle: &Handle,
     func_id: &FuncDefId,
 ) -> Option<(DocRanges, Module)> {
-    let definition_handle = transaction.imported_handle(
-        handle,
-        func_id.qname.module_name(),
-        func_id.qname.module_path().dupe(),
-    );
+    let env = transaction.type_env(handle);
+    let qname = &func_id.def(&env).qname;
+    let definition_handle =
+        transaction.imported_handle(handle, qname.module_name(), qname.module_path().dupe());
     let module = transaction.get_module_info(&definition_handle)?;
     let ast = transaction.get_ast_or_parse_module(handle, &module);
-    let function = Ast::locate_node(ast.as_ref(), func_id.qname.range().start())
+    let function = Ast::locate_node(ast.as_ref(), qname.range().start())
         .into_iter()
         .find_map(|node| match node {
-            AnyNodeRef::StmtFunctionDef(function)
-                if function.name.range == func_id.qname.range() =>
-            {
+            AnyNodeRef::StmtFunctionDef(function) if function.name.range == qname.range() => {
                 Some(function)
             }
             _ => None,
@@ -1585,8 +1583,9 @@ fn inherited_method_docstring(
     hovered_name: &str,
 ) -> Option<Docstring> {
     let metadata = type_.toplevel_func_metadata()?;
-    let cls = metadata.kind.class()?;
-    let name = metadata.kind.function_name().into_owned();
+    let env = transaction.type_env(handle);
+    let cls = metadata.kind.class(&env)?;
+    let name = metadata.kind.function_name(&env).into_owned();
     if name.as_str() != hovered_name || Ast::is_mangled_attr(&name) {
         return None;
     }
@@ -1771,13 +1770,15 @@ pub fn get_hover_with_verbosity(
                     .get_chosen_overload_definitions(arguments_range)
             });
     // Definition lookup can find the first overload rather than an implementation.
+    let env = transaction.type_env(handle);
     let is_fallback_definition = |module: &Module, range| {
         overload_definitions
             .as_ref()
             .is_none_or(|(_, declarations)| {
-                !declarations
-                    .iter()
-                    .any(|id| id.qname.module_path() == module.path() && id.qname.range() == range)
+                !declarations.iter().any(|id| {
+                    let qname = &id.def(&env).qname;
+                    qname.module_path() == module.path() && qname.range() == range
+                })
             })
     };
     let interface_docstring = definition.as_ref().and_then(|executable| {

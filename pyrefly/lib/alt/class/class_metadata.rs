@@ -1258,7 +1258,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             kws.attrs_setattr_frozen = map
                 .0
                 .get(&DataclassFieldKeywords::ON_SETATTR)
-                .is_some_and(is_attrs_setters_frozen);
+                .is_some_and(|ty| is_attrs_setters_frozen(ty, self));
             dataclass_from_dataclass_transform = Some(TransformDataclass {
                 keywords: kws,
                 field_specifiers: defaults.field_specifiers,
@@ -1304,7 +1304,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     .keywords
                     .0
                     .get(&DataclassFieldKeywords::ON_SETATTR)
-                    .is_some_and(is_attrs_setters_frozen);
+                    .is_some_and(|ty| is_attrs_setters_frozen(ty, self));
                 let attrs_hash =
                     if Self::field_specifiers_reference_attrs(&defaults.field_specifiers) {
                         self.validate_attrs_eq_order_cmp(&call.keywords, *decorator_range, errors);

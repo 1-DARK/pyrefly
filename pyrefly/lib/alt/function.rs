@@ -16,8 +16,6 @@ use pyrefly_graph::index::Idx;
 use pyrefly_python::ast::Ast;
 use pyrefly_python::dunder;
 use pyrefly_python::module_path::ModuleStyle;
-use pyrefly_python::nesting_context::NestingContext;
-use pyrefly_python::qname::QName;
 use pyrefly_python::short_identifier::ShortIdentifier;
 use pyrefly_types::callable::Params;
 use pyrefly_types::class::Class;
@@ -444,7 +442,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     acc.reverse();
                     self.check_decorator_consistency_no_implementation(&acc, errors);
                     let metadata = self.merge_overload_metadata_no_implementation(&acc);
-                    let func_name = acc.first().2.kind.function_name().into_owned();
+                    let func_name = acc.first().2.kind.function_name(self).into_owned();
                     Type::Overload(Overload {
                         signatures: self
                             .extract_signatures(&func_name, acc, errors)
@@ -478,7 +476,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         undecorated.metadata.clone(),
                     );
                     let sigs = self.extract_signatures(
-                        metadata.kind.function_name().as_ref(),
+                        metadata.kind.function_name(self).as_ref(),
                         defs,
                         errors,
                     );
@@ -551,7 +549,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         class_key: Option<&Idx<KeyClass>>,
         decorators: &[Idx<KeyDecorator>],
         legacy_tparams: &[Idx<KeyLegacyTypeParam>],
-        parent: &NestingContext,
         type_shape_dsl_def: Option<Arc<ParsedTypeShapeDslFunction>>,
         errors: &ErrorCollector,
     ) -> UndecoratedFunction {
@@ -842,13 +839,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             tparams.extend(&TParams::new(vec![receiver]));
         }
         let tparams = Arc::new(tparams);
-        let func_id = Arc::new(FuncDefId {
-            qname: QName::new(def.name.clone(), parent.dupe(), self.module().dupe()),
-            cls: defining_cls,
-            def_index,
-        });
-
-        let kind = FunctionKind::from_definition(func_id);
+        let func_id = FuncDefId::new(self.module().key(), def_index);
+        let kind = FunctionKind::from_definition(Arc::new(func_id), self.func_def(&func_id));
 
         flags.has_gradual_variadic_params = params_are_gradual_variadic(&params);
         let metadata = FuncMetadata { kind, flags };
@@ -2840,7 +2832,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // Building the overloaded type reports the errors from extracting the signatures.
         let silent = ErrorCollector::new(errors.module().clone(), ErrorStyle::Never);
         let sigs = self.extract_signatures(
-            undecorated.metadata.kind.function_name().as_ref(),
+            undecorated.metadata.kind.function_name(self).as_ref(),
             overloads,
             &silent,
         );

@@ -271,7 +271,7 @@ pub(crate) fn type_to_structured(
             let self_idx = type_to_structured(env, &bm.obj, table, pending_class_traits);
             let func_type = bm.func.clone().as_type();
             let func_idx = type_to_structured(env, &func_type, table, pending_class_traits);
-            let defining_class = bm.func.metadata().kind.class().map(|cls| {
+            let defining_class = bm.func.metadata().kind.class(env).map(|cls| {
                 let raw = qname_to_full_string(cls.qname(env));
                 canonicalize_class_qname(&raw)
             });
@@ -387,11 +387,14 @@ pub(crate) fn type_to_structured(
             let defining_func = {
                 let kind = &f.metadata.kind;
                 let module = kind.module_name();
-                let class_prefix = match kind.class() {
+                let class_prefix = match kind.class(env) {
                     Some(cls) => format!("{}.", cls.name(env)),
                     None => String::new(),
                 };
-                Some(format!("{module}.{class_prefix}{}", kind.function_name()))
+                Some(format!(
+                    "{module}.{class_prefix}{}",
+                    kind.function_name(env)
+                ))
             };
             callable_to_structured(
                 env,

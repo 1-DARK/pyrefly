@@ -121,7 +121,7 @@ impl FunctionRef {
     ) -> Self {
         assert_decorated_function_in_context(function, context);
         assert!(should_export_decorated_function(function, context));
-        let name = function.metadata().kind.function_name().into_owned();
+        let name = function.name(context).clone();
         FunctionRef {
             module_id: context.module_id,
             module_name: context.module_info.name(),
@@ -384,8 +384,8 @@ fn assert_decorated_function_in_context(
     function: &DecoratedFunction,
     context: &ModuleAnswersContext,
 ) {
-    if let Some(func_symbol) = function.undecorated.metadata.kind.to_func_symbol() {
-        assert_eq!(func_symbol.module, context.module_info);
+    if let Some(id) = function.undecorated.metadata.kind.as_func_def_id() {
+        assert!(id.module_key().exact() == context.module_info.key().exact());
     }
 }
 
@@ -514,6 +514,16 @@ impl DecoratedFunction<'_> {
         )
     }
 
+    /// The function's name.
+    pub(crate) fn name<'b>(&self, context: &'b ModuleAnswersContext) -> &'b Name {
+        let bindings = context.bindings();
+        &bindings
+            .get(bindings.get(self.idx).undecorated_idx)
+            .def
+            .name
+            .id
+    }
+
     fn defining_cls(&self) -> Option<&Class> {
         self.undecorated.defining_cls.as_ref()
     }
@@ -570,9 +580,9 @@ impl<'a> FunctionNode<'a> {
         }
     }
 
-    pub fn name(&self) -> Cow<'_, Name> {
+    pub fn name<'b>(&'b self, context: &'b ModuleAnswersContext) -> Cow<'b, Name> {
         match self {
-            FunctionNode::DecoratedFunction(function) => function.metadata().kind.function_name(),
+            FunctionNode::DecoratedFunction(function) => Cow::Borrowed(function.name(context)),
             FunctionNode::ClassField { name, .. } => Cow::Borrowed(name),
         }
     }

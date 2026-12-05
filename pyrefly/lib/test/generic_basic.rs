@@ -1133,6 +1133,21 @@ assert_type(A(0).f(""), A[int | str])
 "#,
 );
 
+// A union of generic functions orders them by name, as it orders classes, and not by the ids of the
+// functions that declare their type parameters.
+testcase!(
+    test_union_orders_generic_functions_by_name,
+    r#"
+from typing import reveal_type
+
+def c[T](x: T) -> T: ...
+def d[T](x: T, y: int) -> T: ...
+
+def test(cond: bool):
+    reveal_type(d if cond else c)  # E: revealed type: [T](x: T) -> T | [T](x: T, y: int) -> T
+"#,
+);
+
 testcase!(
     test_mapping_of_typevar,
     r#"
