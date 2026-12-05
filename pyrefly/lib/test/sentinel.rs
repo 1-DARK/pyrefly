@@ -459,3 +459,19 @@ from typing_extensions import Sentinel
 S: Final = Sentinel("S", repr=None)
     "#,
 );
+
+// Solving the variables of a call joins two sentinels while it holds the solver's variables lock,
+// so ordering them must not solve their names.
+testcase!(
+    test_union_of_sentinels_under_the_variables_lock,
+    r#"
+from typing import reveal_type
+from typing_extensions import Sentinel
+
+def f[T](x: T, y: T) -> T: ...
+
+A = Sentinel("A")
+B = Sentinel("B")
+reveal_type(f(B, A))  # E: revealed type: A | B
+"#,
+);

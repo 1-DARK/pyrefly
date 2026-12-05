@@ -53,6 +53,7 @@ use crate::binding::binding::AnnotationTarget;
 use crate::binding::binding::Binding;
 use crate::binding::binding::BindingAnnotation;
 use crate::binding::binding::BindingExpect;
+use crate::binding::binding::BindingSentinelName;
 use crate::binding::binding::BindingTParamDefault;
 use crate::binding::binding::BindingTParamRestriction;
 use crate::binding::binding::BindingTParamVariance;
@@ -71,6 +72,7 @@ use crate::binding::binding::IsAsync;
 use crate::binding::binding::Key;
 use crate::binding::binding::KeyAnnotation;
 use crate::binding::binding::KeyExpect;
+use crate::binding::binding::KeySentinelName;
 use crate::binding::binding::KeyTParamDefault;
 use crate::binding::binding::KeyTParamRestriction;
 use crate::binding::binding::KeyTParamVariance;
@@ -714,22 +716,20 @@ impl<'a> BindingsBuilder<'a> {
         let has_variance = ["covariant", "contravariant", "invariant", "infer_variance"]
             .into_iter()
             .any(has_keyword);
-        let row = DeclarationRow {
-            qname: QName::new(
-                Ast::expr_name_identifier(name.clone()),
-                NestingContext::toplevel(),
-                self.module_info.dupe(),
-            ),
-            kind: DeclarationKind::TypeParameter {
-                kind,
-                has_restriction,
-                has_default,
-                has_variance,
-            },
+        let qname = QName::new(
+            Ast::expr_name_identifier(name.clone()),
+            NestingContext::toplevel(),
+            self.module_info.dupe(),
+        );
+        let declaration_kind = DeclarationKind::TypeParameter {
+            kind,
+            has_restriction,
+            has_default,
+            has_variance,
         };
         let decl = TParamDecl {
             module: self.module_info.key(),
-            id: self.push_declaration(name, row),
+            id: self.push_declaration(name, qname, declaration_kind),
             has_restriction,
             has_default,
             has_variance,
@@ -795,9 +795,20 @@ impl<'a> BindingsBuilder<'a> {
         }
     }
 
-    /// Record the declaration `row` of the variable `name` in the current scope.
-    fn push_declaration(&mut self, name: &ExprName, row: DeclarationRow) -> DeclarationId {
-        let (path, _) = self.def_path(&Ast::expr_name_identifier(name.clone()));
+    /// Record the declaration of the variable `name` in the current scope, with its qualified name
+    /// and what it declares.
+    fn push_declaration(
+        &mut self,
+        name: &ExprName,
+        qname: QName,
+        kind: DeclarationKind,
+    ) -> DeclarationId {
+        let (path, path_index) = self.def_path(&Ast::expr_name_identifier(name.clone()));
+        let row = DeclarationRow {
+            qname,
+            path_index,
+            kind,
+        };
         self.metadata
             .push_declaration(DeclarationId::new(path), row)
     }
@@ -844,26 +855,26 @@ impl<'a> BindingsBuilder<'a> {
             Some(arg @ Expr::StringLiteral(_)) => arg.range(),
             _ => name.range,
         };
-        let row = DeclarationRow {
-            qname: QName::new(
-                Identifier::new(name.id.clone(), range),
-                nesting_context.dupe(),
-                self.module_info.dupe(),
-            ),
-            kind: DeclarationKind::Sentinel,
-        };
-        let declaration = self.push_declaration(name, row);
+        let qname = QName::new(
+            Identifier::new(name.id.clone(), range),
+            nesting_context,
+            self.module_info.dupe(),
+        );
+        let declaration = self.push_declaration(name, qname, DeclarationKind::Sentinel);
+        self.insert_binding(
+            KeySentinelName(declaration),
+            BindingSentinelName {
+                assignment_name: name.id.clone(),
+                call: Box::new(call.clone()),
+                range: name.range,
+            },
+        );
         // Like legacy type var, Sentinel can only be created with a single Sentinel binding to a
         // single variable (https://peps.python.org/pep-0661/#typing). Thus we bind it in the same
         // way legacy type vars are bound.
+        let call_range = call.range();
         self.bind_static_assignment(name, |ann| {
-            Binding::Sentinel(Box::new((
-                ann,
-                Ast::expr_name_identifier(name.clone()),
-                nesting_context,
-                Box::new(call.clone()),
-                declaration,
-            )))
+            Binding::Sentinel(Box::new((ann, call_range, declaration)))
         })
     }
 

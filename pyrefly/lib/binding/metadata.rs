@@ -91,6 +91,9 @@ pub struct BindingsMetadata {
     /// The row of each declaration of a type variable, `ParamSpec`, `TypeVarTuple`, PEP 695 type
     /// parameter or sentinel.
     declarations: DefRows<DeclarationId, DeclarationRow>,
+    /// The row that `get_declaration_or_placeholder` returns for an id that the module does not
+    /// have.
+    declaration_placeholder: DeclarationRow,
     /// The row of a class that has an id but whose definition is not bound yet, and the row that
     /// `get_class_or_placeholder` returns for an id that the module does not have. The binding of
     /// every class definition replaces its row, so no row is a placeholder once the module is
@@ -112,6 +115,7 @@ impl BindingsMetadata {
         Self {
             classes: DefRows::new(),
             declarations: DefRows::new(),
+            declaration_placeholder: DeclarationRow::placeholder(module),
             placeholder: ClassMetadata::placeholder(module),
             functions: DefRows::new(),
             function_placeholder: FuncDef::placeholder(module),
@@ -137,9 +141,12 @@ impl BindingsMetadata {
         id
     }
 
-    /// The row of the declaration with `id`, or `None` if the module was rebuilt without it.
-    pub fn declaration(&self, id: DeclarationId) -> Option<&DeclarationRow> {
-        self.declarations.get(id)
+    /// The row of the declaration with `id`, or the module's placeholder row if the module does
+    /// not have it, because the module was rebuilt without it during this epoch.
+    pub fn get_declaration_or_placeholder(&self, id: DeclarationId) -> &DeclarationRow {
+        self.declarations
+            .get(id)
+            .unwrap_or(&self.declaration_placeholder)
     }
 
     pub fn get_class(&self, id: ClassDefId) -> &ClassMetadata {

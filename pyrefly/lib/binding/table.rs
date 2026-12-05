@@ -29,6 +29,7 @@ macro_rules! table {
             $($vis)* type_aliases: $t<$crate::binding::binding::KeyTypeAlias>,
             $($vis)* tparam_restrictions: $t<$crate::binding::binding::KeyTParamRestriction>,
             $($vis)* tparam_defaults: $t<$crate::binding::binding::KeyTParamDefault>,
+            $($vis)* sentinel_names: $t<$crate::binding::binding::KeySentinelName>,
             $($vis)* tparam_variances: $t<$crate::binding::binding::KeyTParamVariance>,
             $($vis)* exports: $t<$crate::binding::binding::KeyExport>,
             $($vis)* decorators: $t<$crate::binding::binding::KeyDecorator>,
@@ -82,6 +83,12 @@ macro_rules! table {
             type Value = $t<$crate::binding::binding::KeyTParamDefault>;
             fn get(&self) -> &Self::Value { &self.tparam_defaults }
             fn get_mut(&mut self) -> &mut Self::Value { &mut self.tparam_defaults }
+        }
+
+        impl $crate::binding::table::TableKeyed<$crate::binding::binding::KeySentinelName> for $name {
+            type Value = $t<$crate::binding::binding::KeySentinelName>;
+            fn get(&self) -> &Self::Value { &self.sentinel_names }
+            fn get_mut(&mut self) -> &mut Self::Value { &mut self.sentinel_names }
         }
 
         impl $crate::binding::table::TableKeyed<$crate::binding::binding::KeyTParamVariance> for $name {
@@ -250,6 +257,7 @@ macro_rules! table_for_each(
         $f(&($e).type_aliases);
         $f(&($e).tparam_restrictions);
         $f(&($e).tparam_defaults);
+        $f(&($e).sentinel_names);
         $f(&($e).tparam_variances);
         $f(&($e).exports);
         $f(&($e).decorators);
@@ -284,6 +292,7 @@ macro_rules! table_mut_for_each(
         $f(&mut ($e).type_aliases);
         $f(&mut ($e).tparam_restrictions);
         $f(&mut ($e).tparam_defaults);
+        $f(&mut ($e).sentinel_names);
         $f(&mut ($e).tparam_variances);
         $f(&mut ($e).exports);
         $f(&mut ($e).decorators);
@@ -318,6 +327,7 @@ macro_rules! table_try_for_each(
         $f(&($e).type_aliases)?;
         $f(&($e).tparam_restrictions)?;
         $f(&($e).tparam_defaults)?;
+        $f(&($e).sentinel_names)?;
         $f(&($e).tparam_variances)?;
         $f(&($e).exports)?;
         $f(&($e).decorators)?;

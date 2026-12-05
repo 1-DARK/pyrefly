@@ -2778,7 +2778,8 @@ impl Type {
             Type::ParamSpec(t) => Some(t.qname()),
             Type::SelfType(cls) => Some(cls.qname(env)),
             Type::Literal(lit) if let Lit::Enum(e) = &lit.value => Some(e.class.qname(env)),
-            Type::Sentinel(s) => Some(s.qname()),
+            // A sentinel's declaration names the variable it is assigned to.
+            Type::Sentinel(s) => Some(&env.declaration(s.module(), s.declaration()).qname),
             _ => None,
         }
     }

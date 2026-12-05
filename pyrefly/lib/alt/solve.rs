@@ -22,6 +22,7 @@ use pyrefly_types::facet::FacetKind;
 use pyrefly_types::function::BodyKind;
 use pyrefly_types::identity::IdentityIgnored;
 use pyrefly_types::known_class::KnownClass;
+use pyrefly_types::sentinel::Sentinel;
 use pyrefly_types::shaped_array::IntTuple;
 use pyrefly_types::type_alias::TypeAliasData;
 use pyrefly_types::type_alias::TypeAliasIndex;
@@ -8009,16 +8010,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 self.heap.mk_none()
             }
             Binding::Sentinel(x) => {
-                let (ann, name, nesting_context, call, declaration) = x.as_ref();
-                let ty = self
-                    .sentinel_from_call(
-                        &name.id,
-                        nesting_context.dupe(),
-                        call,
-                        *declaration,
-                        errors,
-                    )
-                    .to_type(self.heap);
+                let (ann, call_range, declaration) = x.as_ref();
+                let ty = Sentinel::new(self.module().key(), *declaration).to_type(self.heap);
                 if let Some(k) = ann
                     && let AnnotationWithTarget {
                         target,
@@ -8030,7 +8023,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     } = self.get_idx(*k)
                 {
                     // Validate the annotation already on assigned name
-                    self.check_type(&ty, want, call.range(), errors, &|| {
+                    self.check_type(&ty, want, *call_range, errors, &|| {
                         TypeCheckContext::of_kind(TypeCheckKind::from_annotation_target(target))
                     });
                 }

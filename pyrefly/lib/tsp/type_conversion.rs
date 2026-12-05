@@ -583,7 +583,7 @@ impl TypeConverter<'_> {
             // `sentinel` `BuiltInType` that surfaces as Unknown. The location
             // comes from the sentinel's own `QName`, so no stdlib class is
             // needed.
-            PyreflyType::Sentinel(s) => convert_sentinel(s),
+            PyreflyType::Sentinel(s) => convert_sentinel(self.env, s),
         }
     }
 
@@ -1008,8 +1008,8 @@ fn convert_literal(env: &dyn TypeEnv, lit: &pyrefly_types::literal::Literal) -> 
 /// Convert a `Sentinel` to a TSP `ClassType` carrying a `SentinelLiteral`. The
 /// sentinel's `QName` supplies both the enclosing class declaration and the
 /// literal's class name and defining location.
-fn convert_sentinel(sentinel: &Sentinel) -> TspType {
-    let qname = sentinel.qname();
+fn convert_sentinel(env: &dyn TypeEnv, sentinel: &Sentinel) -> TspType {
+    let qname = sentinel.qname(env);
     let node = Node {
         range: lsp_range_to_tsp(qname.module().to_lsp_range(qname.range())),
         uri: path_to_uri(qname.module_path()),
@@ -1194,13 +1194,11 @@ fn builtin(name: &str) -> TspType {
 mod tests {
     use pyrefly_python::module::Module;
     use pyrefly_python::module_name::ModuleName;
-    use pyrefly_python::qname::QName;
     use pyrefly_tsp_types::SynthesizedType;
     use pyrefly_tsp_types::SynthesizedTypeMetadata;
     use pyrefly_types::callable::Param;
     use pyrefly_types::callable::ParamList;
     use pyrefly_types::callable::Required;
-    use pyrefly_types::declaration::DeclarationId;
     use pyrefly_types::def_path::DefPath;
     use pyrefly_types::function::FuncFlags;
     use pyrefly_types::function::FuncMetadata;
@@ -1490,8 +1488,6 @@ mod tests {
     #[test]
     fn test_convert_sentinel_is_sentinel_literal_class() {
         use pyrefly_python::module::Module;
-        use pyrefly_python::nesting_context::NestingContext;
-        use ruff_python_ast::Identifier;
 
         let env = TestTypeEnv::new();
         // A sentinel is emitted as a `ClassType` carrying a `SentinelLiteral`
@@ -1502,14 +1498,7 @@ mod tests {
             ModulePath::bundled_typeshed(PathBuf::from("dataclasses.pyi")),
             Arc::new(String::new()),
         );
-        let sentinel = Sentinel::new(
-            QName::new(
-                Identifier::new(Name::new("_MISSING_TYPE"), TextRange::default()),
-                NestingContext::toplevel(),
-                module,
-            ),
-            DeclarationId::new(DefPath::top_level().child("_MISSING_TYPE", 0)),
-        );
+        let sentinel = env.define_sentinel("_MISSING_TYPE", module);
         match convert_type(&env, &PyreflyType::Sentinel(sentinel)) {
             TspType::Class(c) => {
                 let Some(LiteralValue::Sentinel(lit)) = c.literal_value else {

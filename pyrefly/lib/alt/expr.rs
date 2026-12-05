@@ -18,10 +18,7 @@ use itertools::Itertools;
 use pyrefly_python::ast::Ast;
 use pyrefly_python::dunder;
 use pyrefly_python::module_name::ModuleName;
-use pyrefly_python::nesting_context::NestingContext;
-use pyrefly_python::qname::QName;
 use pyrefly_python::short_identifier::ShortIdentifier;
-use pyrefly_types::declaration::DeclarationId;
 use pyrefly_types::dimension::Int;
 use pyrefly_types::dimension::canonicalize;
 use pyrefly_types::dimension::gradual_size;
@@ -69,7 +66,6 @@ use ruff_python_ast::ExprStarred;
 use ruff_python_ast::ExprStringLiteral;
 use ruff_python_ast::ExprTuple;
 use ruff_python_ast::FStringPartRef;
-use ruff_python_ast::Identifier;
 use ruff_python_ast::InterpolatedStringElement;
 use ruff_python_ast::InterpolatedStringElements;
 use ruff_python_ast::Number;
@@ -104,6 +100,7 @@ use crate::alt::unwrap::HintRef;
 use crate::alt::unwrap::MAX_HINT_WIDTH;
 use crate::binding::binding::Binding;
 use crate::binding::binding::BindingClass;
+use crate::binding::binding::BindingSentinelName;
 use crate::binding::binding::Key;
 use crate::binding::binding::KeyClassMetadata;
 use crate::binding::binding::KeyYield;
@@ -131,7 +128,7 @@ use crate::types::literal::Lit;
 use crate::types::quantified::Quantified;
 use crate::types::quantified::QuantifiedKind;
 use crate::types::quantified::TypeVarLike;
-use crate::types::sentinel::Sentinel;
+use crate::types::sentinel::SentinelName;
 use crate::types::special_form::SpecialForm;
 use crate::types::tuple::Tuple;
 use crate::types::type_info::TypeInfo;
@@ -3510,15 +3507,15 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         })
     }
 
-    pub fn sentinel_from_call(
+    /// The name that a `Sentinel` call gives the sentinel it creates, after checking the call's
+    /// arguments.
+    pub fn solve_sentinel_name(
         &self,
-        assignment_name: &Name,
-        nesting_context: NestingContext,
-        x: &ExprCall,
-        declaration: DeclarationId,
+        binding: &BindingSentinelName,
         errors: &ErrorCollector,
-    ) -> Sentinel {
-        let mut sentinel_name = assignment_name.clone();
+    ) -> SentinelName {
+        let x = &binding.call;
+        let mut sentinel_name = binding.assignment_name.clone();
         let mut iargs = x.arguments.args.iter();
         if let Some(arg) = iargs.next() {
             let expected_ty = self.stdlib.str().clone().to_type();
@@ -3614,22 +3611,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             }
         }
 
-        // The binding records where the sentinel's name is.
-        let range = self
-            .bindings()
-            .metadata()
-            .declaration(declaration)
-            .expect("the binding records every declaration of its module")
-            .qname
-            .range();
-        Sentinel::new(
-            QName::new(
-                Identifier::new(sentinel_name, range),
-                nesting_context,
-                self.module().dupe(),
-            ),
-            declaration,
-        )
+        SentinelName(sentinel_name)
     }
 
     /// Infer an ordinary list after contextual-hint decomposition.

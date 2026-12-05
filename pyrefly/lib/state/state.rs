@@ -49,6 +49,7 @@ use pyrefly_python::module_path::ModuleStyle;
 use pyrefly_python::sys_info::SysInfo;
 use pyrefly_types::declaration::DeclarationId;
 use pyrefly_types::declaration::DeclarationRow;
+use pyrefly_types::sentinel::Sentinel;
 use pyrefly_types::type_alias::TypeAliasDef;
 use pyrefly_types::type_alias::TypeAliasIndex;
 use pyrefly_util::arc_id::ArcId;
@@ -112,6 +113,7 @@ use crate::binding::binding::KeyClassMetadata;
 use crate::binding::binding::KeyClassMro;
 use crate::binding::binding::KeyClassSynthesizedFields;
 use crate::binding::binding::KeyExport;
+use crate::binding::binding::KeySentinelName;
 use crate::binding::binding::KeyTParamDefault;
 use crate::binding::binding::KeyTParamRestriction;
 use crate::binding::binding::KeyTParamVariance;
@@ -211,8 +213,9 @@ pub struct ModuleDeps {
     pub classes: ClassReads,
     /// Which type aliases do we depend on?
     pub type_aliases: SmallSet<TypeAliasIndex>,
-    /// Which type parameter declarations' bounds or defaults do we depend on?
-    pub tparams: SmallSet<DeclarationId>,
+    /// Which declarations' answers do we depend on: the bounds, defaults or variances of type
+    /// parameters, or the names of sentinels?
+    pub declarations: SmallSet<DeclarationId>,
     /// Do we depend on module-level Django reverse relation metadata?
     pub django_relations: bool,
 }
@@ -556,7 +559,10 @@ impl ModuleChanges {
         {
             return true;
         }
-        self.0.tparams.iter().any(|t| other.0.tparams.contains(t))
+        self.0
+            .declarations
+            .iter()
+            .any(|t| other.0.declarations.contains(t))
     }
 }
 
@@ -572,13 +578,16 @@ impl ModuleDeps {
                 self.type_aliases.insert(k.0);
             }
             AnyExportedKey::KeyTParamRestriction(k) => {
-                self.tparams.insert(k.0);
+                self.declarations.insert(k.0);
             }
             AnyExportedKey::KeyTParamDefault(k) => {
-                self.tparams.insert(k.0);
+                self.declarations.insert(k.0);
+            }
+            AnyExportedKey::KeySentinelName(k) => {
+                self.declarations.insert(k.0);
             }
             AnyExportedKey::KeyTParamVariance(k) => {
-                self.tparams.insert(k.0);
+                self.declarations.insert(k.0);
             }
             AnyExportedKey::KeyDjangoRelations(_) => {
                 self.django_relations = true;
@@ -670,7 +679,7 @@ impl ModuleDeps {
         }
         self.classes.merge(&other.classes);
         self.type_aliases.extend(other.type_aliases);
-        self.tparams.extend(other.tparams);
+        self.declarations.extend(other.declarations);
         self.wildcard |= other.wildcard;
         self.django_relations |= other.django_relations;
     }
@@ -680,7 +689,7 @@ impl ModuleDeps {
             && !self.wildcard
             && self.classes.is_empty()
             && self.type_aliases.is_empty()
-            && self.tparams.is_empty()
+            && self.declarations.is_empty()
             && !self.django_relations
     }
 
@@ -726,7 +735,9 @@ impl ModuleDeps {
         {
             return true;
         }
-        self.tparams.iter().any(|t| changed.0.tparams.contains(t))
+        self.declarations
+            .iter()
+            .any(|t| changed.0.declarations.contains(t))
     }
 }
 
@@ -3409,8 +3420,21 @@ impl TypeEnv for TransactionTypeEnv<'_> {
             .def
     }
 
-    fn declaration(&self, module: ModuleKey, id: DeclarationId) -> Option<&DeclarationRow> {
-        self.metadata(&self.module_handle(module)).declaration(id)
+    fn declaration(&self, module: ModuleKey, id: DeclarationId) -> &DeclarationRow {
+        self.metadata(&self.module_handle(module))
+            .get_declaration_or_placeholder(id)
+    }
+
+    fn sentinel_name(&self, sentinel: &Sentinel) -> &Name {
+        match self
+            .lookup_in_declaring_module(sentinel.module(), &KeySentinelName(sentinel.declaration()))
+        {
+            Some(name) => &name.0,
+            None => self
+                .declaration(sentinel.module(), sentinel.declaration())
+                .qname
+                .id(),
+        }
     }
 
     /// Reads the row like `class_def`.
@@ -4328,11 +4352,11 @@ impl<'a> LookupAnswer for TransactionHandle<'a> {
             .get_type_alias_or_placeholder(index)
     }
 
-    /// Records no dependency: a type that refers to the declaration holds every binding fact
-    /// that can change while its id stays the same, so only its position can differ, and moving
-    /// a declaration changes no type.
-    fn get_declaration(&self, module: ModuleKey, id: DeclarationId) -> Option<&DeclarationRow> {
-        self.module_metadata(module, None).declaration(id)
+    /// Records no dependency: a declaration's name and enclosing scopes are part of its id, so
+    /// only its position can differ under one id, and moving a declaration changes no type.
+    fn get_declaration(&self, module: ModuleKey, id: DeclarationId) -> &DeclarationRow {
+        self.module_metadata(module, None)
+            .get_declaration_or_placeholder(id)
     }
 }
 

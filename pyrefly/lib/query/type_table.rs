@@ -372,7 +372,7 @@ pub(super) fn type_to_indexed_shape(
             insert_indexed_named(table, "typing.Literal", vec![value], None, Vec::new())
         }
         Type::Sentinel(sentinel) => {
-            let value = indexed_named_leaf(table, format!("{}", sentinel));
+            let value = indexed_named_leaf(table, sentinel.name(&context.type_env).to_string());
             insert_indexed_named(table, "sentinel", vec![value], None, Vec::new())
         }
         Type::LiteralString(_) => indexed_named_leaf(table, "typing_extensions.LiteralString"),

@@ -8,6 +8,7 @@
 //! Access to the definition data that types refer to.
 
 use pyrefly_python::module_key::ModuleKey;
+use ruff_python_ast::name::Name;
 
 use crate::class::Class;
 use crate::class::ClassDef;
@@ -16,6 +17,7 @@ use crate::declaration::DeclarationRow;
 use crate::function::FuncDef;
 use crate::function::FuncDefId;
 use crate::quantified::TParamDecl;
+use crate::sentinel::Sentinel;
 use crate::stdlib::Stdlib;
 use crate::type_alias::TypeAliasDef;
 use crate::type_alias::TypeAliasIndex;
@@ -48,8 +50,13 @@ pub trait TypeEnv {
     fn type_alias_def(&self, module: ModuleKey, index: TypeAliasIndex) -> &TypeAliasDef;
 
     /// Binding-time data of a declaration: its row in the metadata of the current version of
-    /// `module`, or `None` if the module was rebuilt without it.
-    fn declaration(&self, module: ModuleKey, id: DeclarationId) -> Option<&DeclarationRow>;
+    /// `module`. An id that the module no longer has, because the module was rebuilt without the
+    /// declaration, reads a placeholder row.
+    fn declaration(&self, module: ModuleKey, id: DeclarationId) -> &DeclarationRow;
+
+    /// The name of a sentinel, which the first argument of its `Sentinel` call gives, or else the
+    /// name of the variable it is assigned to.
+    fn sentinel_name(&self, sentinel: &Sentinel) -> &Name;
 
     /// A class's type parameters, which are empty if the class is not generic.
     fn class_tparams<'a>(&'a self, cls: &'a Class) -> &'a TParams;

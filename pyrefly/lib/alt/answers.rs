@@ -1537,7 +1537,7 @@ pub trait LookupAnswer: Sized {
 
     /// The row of a declaration of another module in its module's metadata, as
     /// `TypeEnv::declaration` reads it.
-    fn get_declaration(&self, module: ModuleKey, id: DeclarationId) -> Option<&DeclarationRow>;
+    fn get_declaration(&self, module: ModuleKey, id: DeclarationId) -> &DeclarationRow;
 }
 
 impl Answers {

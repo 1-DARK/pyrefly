@@ -13,6 +13,7 @@ use dupe::Dupe_;
 use pyrefly_python::module_key::ModuleKey;
 use pyrefly_types::declaration::DeclarationId;
 use pyrefly_types::declaration::DeclarationRow;
+use pyrefly_types::sentinel::Sentinel;
 use pyrefly_types::type_alias::TypeAlias;
 use pyrefly_types::type_alias::TypeAliasData;
 use pyrefly_types::type_alias::TypeAliasDef;
@@ -81,8 +82,12 @@ impl<Ans: LookupAnswer> TypeEnv for TypeOrder<'_, Ans> {
         self.0.type_alias_def(module, index)
     }
 
-    fn declaration(&self, module: ModuleKey, id: DeclarationId) -> Option<&DeclarationRow> {
+    fn declaration(&self, module: ModuleKey, id: DeclarationId) -> &DeclarationRow {
         self.0.declaration(module, id)
+    }
+
+    fn sentinel_name(&self, sentinel: &Sentinel) -> &Name {
+        self.0.sentinel_name(sentinel)
     }
 
     fn declared_restriction<'a>(&'a self, decl: &'a TParamDecl) -> &'a Restriction {

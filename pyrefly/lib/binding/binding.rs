@@ -26,6 +26,7 @@ use pyrefly_types::declaration::DeclarationId;
 use pyrefly_types::function::BodyKind;
 use pyrefly_types::function::Deprecation;
 use pyrefly_types::heap::TypeHeap;
+use pyrefly_types::sentinel::SentinelName;
 use pyrefly_types::special_form::SpecialForm;
 use pyrefly_types::type_alias::TypeAlias;
 use pyrefly_types::type_alias::TypeAliasIndex;
@@ -121,6 +122,7 @@ assert_bytes!(KeyExpect, 12);
 assert_bytes!(KeyTypeAlias, 8);
 assert_bytes!(KeyTParamRestriction, 8);
 assert_bytes!(KeyTParamDefault, 8);
+assert_bytes!(KeySentinelName, 8);
 assert_bytes!(KeyTParamVariance, 8);
 assert_words!(KeyExport, 2);
 assert_words!(KeyClass, 1);
@@ -173,6 +175,7 @@ pub enum AnyIdx {
     KeyTypeAlias(Idx<KeyTypeAlias>),
     KeyTParamRestriction(Idx<KeyTParamRestriction>),
     KeyTParamDefault(Idx<KeyTParamDefault>),
+    KeySentinelName(Idx<KeySentinelName>),
     KeyTParamVariance(Idx<KeyTParamVariance>),
     KeyClass(Idx<KeyClass>),
     KeyTParams(Idx<KeyTParams>),
@@ -283,6 +286,9 @@ macro_rules! dispatch_anyidx {
             AnyIdx::KeyTParamDefault(idx) => {
                 $self.$method::<$crate::binding::binding::KeyTParamDefault>(*idx)
             }
+            AnyIdx::KeySentinelName(idx) => {
+                $self.$method::<$crate::binding::binding::KeySentinelName>(*idx)
+            }
             AnyIdx::KeyTParamVariance(idx) => {
                 $self.$method::<$crate::binding::binding::KeyTParamVariance>(*idx)
             }
@@ -368,6 +374,9 @@ macro_rules! dispatch_anyidx {
             AnyIdx::KeyTParamDefault(idx) => {
                 $self.$method::<$crate::binding::binding::KeyTParamDefault>(*idx, $($args),+)
             }
+            AnyIdx::KeySentinelName(idx) => {
+                $self.$method::<$crate::binding::binding::KeySentinelName>(*idx, $($args),+)
+            }
             AnyIdx::KeyTParamVariance(idx) => {
                 $self.$method::<$crate::binding::binding::KeyTParamVariance>(*idx, $($args),+)
             }
@@ -392,6 +401,7 @@ impl DisplayWith<Bindings> for AnyIdx {
             Self::KeyTypeAlias(idx) => write!(f, "{}", ctx.display(*idx)),
             Self::KeyTParamRestriction(idx) => write!(f, "{}", ctx.display(*idx)),
             Self::KeyTParamDefault(idx) => write!(f, "{}", ctx.display(*idx)),
+            Self::KeySentinelName(idx) => write!(f, "{}", ctx.display(*idx)),
             Self::KeyTParamVariance(idx) => write!(f, "{}", ctx.display(*idx)),
             Self::KeyClass(idx) => write!(f, "{}", ctx.display(*idx)),
             Self::KeyTParams(idx) => write!(f, "{}", ctx.display(*idx)),
@@ -438,6 +448,7 @@ pub enum AnyExportedKey {
     KeyTypeAlias(KeyTypeAlias),
     KeyTParamRestriction(KeyTParamRestriction),
     KeyTParamDefault(KeyTParamDefault),
+    KeySentinelName(KeySentinelName),
     KeyTParamVariance(KeyTParamVariance),
 }
 
@@ -972,6 +983,28 @@ impl Exported for KeyTParamDefault {
         AnyExportedKey::KeyTParamDefault(self.clone())
     }
 }
+impl Keyed for KeySentinelName {
+    const EXPORTED: bool = true;
+    type Value = BindingSentinelName;
+    type Answer = SentinelName;
+    fn to_anyidx(idx: Idx<Self>) -> AnyIdx {
+        AnyIdx::KeySentinelName(idx)
+    }
+    fn range_with(idx: Idx<Self>, bindings: &Bindings) -> TextRange
+    where
+        BindingTable: TableKeyed<Self, Value = BindingEntry<Self>>,
+    {
+        bindings.get(idx).range
+    }
+    fn try_to_anykey(&self) -> Option<AnyExportedKey> {
+        Some(AnyExportedKey::KeySentinelName(self.clone()))
+    }
+}
+impl Exported for KeySentinelName {
+    fn to_anykey(&self) -> AnyExportedKey {
+        AnyExportedKey::KeySentinelName(self.clone())
+    }
+}
 impl Keyed for KeyTParamVariance {
     const EXPORTED: bool = true;
     type Value = BindingTParamVariance;
@@ -1437,6 +1470,34 @@ impl DisplayWith<Bindings> for BindingTParamVariance {
             f,
             "BindingTParamVariance({})",
             ctx.module().display(&self.range)
+        )
+    }
+}
+
+/// The name of a sentinel, which the first argument of its `Sentinel` call gives.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct KeySentinelName(pub DeclarationId);
+
+impl DisplayWith<ModuleInfo> for KeySentinelName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &ModuleInfo) -> fmt::Result {
+        write!(f, "KeySentinelName({})", self.0)
+    }
+}
+
+/// A `Sentinel` call assigned to `assignment_name`, whose arguments give the sentinel's name.
+#[derive(Clone, Debug)]
+pub struct BindingSentinelName {
+    pub assignment_name: Name,
+    pub call: Box<ExprCall>,
+    pub range: TextRange,
+}
+
+impl DisplayWith<Bindings> for BindingSentinelName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, ctx: &Bindings) -> fmt::Result {
+        write!(
+            f,
+            "BindingSentinelName({})",
+            ctx.module().display(&self.call)
         )
     }
 }
@@ -3191,15 +3252,9 @@ pub enum Binding {
     BranchEnd(Box<BranchEnd>),
     /// Whether the module mutates a `functools` wrapper, solved as a `bool` literal.
     FunctoolsWrapperMutation(bool),
-    Sentinel(
-        Box<(
-            Option<Idx<KeyAnnotation>>,
-            Identifier,
-            NestingContext,
-            Box<ExprCall>,
-            DeclarationId,
-        )>,
-    ),
+    /// A sentinel, with the annotation of its variable, the range of its `Sentinel` call and its
+    /// declaration. Its name is the answer of `KeySentinelName`.
+    Sentinel(Box<(Option<Idx<KeyAnnotation>>, TextRange, DeclarationId)>),
 }
 
 impl DisplayWith<Bindings> for Binding {
@@ -3244,8 +3299,13 @@ impl DisplayWith<Bindings> for Binding {
                 write!(f, "TypeVarTuple({}, {name}, {})", ann(a), m.display(call))
             }
             Self::Sentinel(x) => {
-                let (a, name, _, call, _) = x.as_ref();
-                write!(f, "sentinel({}, {name}, {})", ann(a), m.display(call))
+                let (a, range, declaration) = x.as_ref();
+                write!(
+                    f,
+                    "sentinel({}, {declaration}, {})",
+                    ann(a),
+                    m.display(range)
+                )
             }
             Self::FunctoolsWrapperMutation(b) => write!(f, "FunctoolsWrapperMutation({b})"),
             Self::ReturnExplicit(x) => {

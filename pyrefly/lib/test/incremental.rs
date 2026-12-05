@@ -2929,6 +2929,28 @@ fn test_type_alias_added_before_another_type_alias() {
     i.check(&["foo"], &["foo"]);
 }
 
+/// A sentinel's type holds only its module and declaration, and its name is its own answer, so a
+/// sentinel added before another one rechecks no module that reads the other one, even one that
+/// displays its name.
+#[test]
+fn test_sentinel_added_before_another_sentinel() {
+    let mut i = Incremental::new();
+
+    let foo = |added: &str| {
+        format!("from typing_extensions import Sentinel\n{added}MISSING = Sentinel('MISSING')")
+    };
+    i.set("foo", &foo(""));
+    i.set("bar", "from foo import MISSING\nx = MISSING");
+    i.set(
+        "main",
+        "from typing import reveal_type\nfrom foo import MISSING\nreveal_type(MISSING)  # E: revealed type: MISSING",
+    );
+    i.check(&["bar", "main"], &["foo", "bar", "main"]);
+
+    i.set("foo", &foo("OTHER = Sentinel('OTHER')\n"));
+    i.check(&["foo"], &["foo"]);
+}
+
 /// A PEP 695 type parameter is counted among the definitions with its name in the scope of the
 /// definition that declares it, so other definitions with that name, including the type
 /// parameters of a definition added above, change neither its id nor that of a module-level type

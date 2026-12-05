@@ -31,6 +31,7 @@ use crate::class::ClassDef;
 use crate::class::ClassDefId;
 use crate::class::ClassType;
 use crate::declaration::DeclarationId;
+use crate::declaration::DeclarationKind;
 use crate::declaration::DeclarationRow;
 use crate::def_path::DefPath;
 use crate::env::TypeEnv;
@@ -44,6 +45,7 @@ use crate::quantified::QuantifiedIdentity;
 use crate::quantified::QuantifiedKind;
 use crate::quantified::QuantifiedOrigin;
 use crate::quantified::TParamDecl;
+use crate::sentinel::Sentinel;
 use crate::stdlib::Stdlib;
 use crate::type_alias::TypeAliasDef;
 use crate::type_alias::TypeAliasIndex;
@@ -140,6 +142,13 @@ pub struct TestTypeEnv {
     type_param_indices: RefCell<SmallMap<DeclarationId, usize>>,
     /// The declarations of the standard library's type variables, by module and name.
     stdlib_type_vars: RefCell<SmallMap<(ModuleKey, Name), TParamDecl>>,
+    /// The row of every declaration read so far, with the name of the sentinel it declares: the
+    /// sentinels defined here, and placeholder rows for the declarations of type variables that
+    /// tests make up. It is append-only, so `declaration` and `sentinel_name` can return borrows
+    /// that live as long as the env.
+    declarations: AppendOnlyVec<(DeclarationRow, Name)>,
+    /// The position of each declaration's row in `declarations`, by its exact module and id.
+    declaration_indices: RefCell<SmallMap<(ExactModuleKey, DeclarationId), usize>>,
 }
 
 /// What a `TestTypeEnv` knows about a class it defined: the row that a module's metadata would
@@ -173,6 +182,8 @@ impl TestTypeEnv {
             type_params: AppendOnlyVec::new(),
             type_param_indices: RefCell::new(SmallMap::new()),
             stdlib_type_vars: RefCell::new(SmallMap::new()),
+            declarations: AppendOnlyVec::new(),
+            declaration_indices: RefCell::new(SmallMap::new()),
         };
         let stdlib = Stdlib::new(
             PythonVersion::default(),
@@ -425,6 +436,69 @@ impl TestTypeEnv {
     }
 
     /// Define the function `qname`, defined in the body of `cls` if it is a method.
+    /// Record a declaration of `qname`, which declares `kind`, and return its id. Each declaration
+    /// gets its own id, even one with the same name and module as an earlier one.
+    fn define_declaration(&self, qname: QName, kind: DeclarationKind) -> DeclarationId {
+        let module = qname.module().key();
+        let mut declaration_indices = self.declaration_indices.borrow_mut();
+        let path_index = declaration_indices.len() as u32;
+        let id = DeclarationId::new(DefPath::top_level().child(qname.id(), path_index));
+        let name = qname.id().clone();
+        let row = DeclarationRow {
+            qname,
+            path_index,
+            kind,
+        };
+        let index = self.declarations.push((row, name));
+        declaration_indices.insert((module.exact(), id), index);
+        id
+    }
+
+    /// Define a sentinel `name` at the top level of `module`.
+    pub fn define_sentinel(&self, name: &str, module: Module) -> Sentinel {
+        let key = module.key();
+        let qname = QName::new(
+            Identifier::new(Name::new(name), TextRange::default()),
+            NestingContext::toplevel(),
+            module,
+        );
+        Sentinel::new(
+            key,
+            self.define_declaration(qname, DeclarationKind::Sentinel),
+        )
+    }
+
+    /// Declare a legacy type variable of `kind` at `qname`, which writes no bound, default or
+    /// variance.
+    pub fn define_type_var(&self, qname: &QName, kind: QuantifiedKind) -> TParamDecl {
+        let module = qname.module().key();
+        let kind = DeclarationKind::TypeParameter {
+            kind,
+            has_restriction: false,
+            has_default: false,
+            has_variance: false,
+        };
+        TParamDecl {
+            id: self.define_declaration(qname.clone(), kind),
+            ..test_decl(module, qname.id().as_str())
+        }
+    }
+
+    /// The row and sentinel name of a declaration, with a placeholder row for a declaration that
+    /// no sentinel defined here has.
+    fn declared_row(&self, module: ModuleKey, id: DeclarationId) -> &(DeclarationRow, Name) {
+        let index = *self
+            .declaration_indices
+            .borrow_mut()
+            .entry((module.exact(), id))
+            .or_insert_with(|| {
+                let row = DeclarationRow::placeholder(&self.namespace_module(module.name()));
+                let name = row.qname.id().clone();
+                self.declarations.push((row, name))
+            });
+        &self.declarations[index]
+    }
+
     pub fn define_function(&self, qname: QName, cls: Option<Class>) -> FuncDefId {
         let module = qname.module().key();
         let mut function_indices = self.function_indices.borrow_mut();
@@ -479,9 +553,14 @@ impl TypeEnv for TestTypeEnv {
         panic!("type alias `{index}` of `{module:?}` is not defined in this `TestTypeEnv`")
     }
 
-    /// No module of a `TestTypeEnv` records declarations.
-    fn declaration(&self, _: ModuleKey, _: DeclarationId) -> Option<&DeclarationRow> {
-        None
+    fn declaration(&self, module: ModuleKey, id: DeclarationId) -> &DeclarationRow {
+        &self.declared_row(module, id).0
+    }
+
+    fn sentinel_name(&self, sentinel: &Sentinel) -> &Name {
+        &self
+            .declared_row(sentinel.module(), sentinel.declaration())
+            .1
     }
 
     fn declared_restriction<'a>(&'a self, decl: &'a TParamDecl) -> &'a Restriction {

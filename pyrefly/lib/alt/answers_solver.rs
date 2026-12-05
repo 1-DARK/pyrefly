@@ -46,6 +46,7 @@ use pyrefly_types::declaration::DeclarationId;
 use pyrefly_types::declaration::DeclarationRow;
 use pyrefly_types::heap::TypeHeap;
 use pyrefly_types::known_class::KnownClass;
+use pyrefly_types::sentinel::Sentinel;
 use pyrefly_types::type_alias::TypeAlias;
 use pyrefly_types::type_alias::TypeAliasData;
 use pyrefly_types::type_alias::TypeAliasDef;
@@ -89,6 +90,7 @@ use crate::binding::binding::Key;
 use crate::binding::binding::KeyClassSynthesizedFields;
 use crate::binding::binding::KeyDjangoRelations;
 use crate::binding::binding::KeyExport;
+use crate::binding::binding::KeySentinelName;
 use crate::binding::binding::KeyTParamDefault;
 use crate::binding::binding::KeyTParamRestriction;
 use crate::binding::binding::KeyTParamVariance;
@@ -2186,11 +2188,29 @@ impl<Ans: LookupAnswer> TypeEnv for AnswersSolver<'_, '_, Ans> {
         self.answers.get_type_alias_def(module, index)
     }
 
-    fn declaration(&self, module: ModuleKey, id: DeclarationId) -> Option<&DeclarationRow> {
+    fn declaration(&self, module: ModuleKey, id: DeclarationId) -> &DeclarationRow {
         if module.exact() == self.module().key().exact() {
-            return self.bindings().metadata().declaration(id);
+            return self
+                .bindings()
+                .metadata()
+                .get_declaration_or_placeholder(id);
         }
         self.answers.get_declaration(module, id)
+    }
+
+    /// May solve the sentinel's name on demand.
+    fn sentinel_name(&self, sentinel: &Sentinel) -> &Name {
+        // There is no answer only if the sentinel's module was rebuilt without it.
+        match self.get_from_module(
+            LookupModule::Exact(sentinel.module()),
+            &KeySentinelName(sentinel.declaration()),
+        ) {
+            Some(name) => &name.0,
+            None => self
+                .declaration(sentinel.module(), sentinel.declaration())
+                .qname
+                .id(),
+        }
     }
 
     /// May solve the class's `KeyTParams` on demand, so no variable lock may be held across

@@ -153,13 +153,12 @@ impl QNameInfo {
     }
 }
 
-/// The qualified name of a type variable or sentinel type, and its declaration.
+/// The qualified name of a type variable type, and its declaration.
 fn declared(t: &Type) -> Option<(&QName, DeclarationId)> {
     match t {
         Type::TypeVar(t) => Some((t.qname(), t.decl().id)),
         Type::TypeVarTuple(t) => Some((t.qname(), t.decl().id)),
         Type::ParamSpec(t) => Some((t.qname(), t.decl().id)),
-        Type::Sentinel(t) => Some((t.qname(), t.declaration())),
         _ => None,
     }
 }
@@ -188,7 +187,7 @@ pub enum LspDisplayMode {
 pub struct TypeDisplayContext<'a> {
     /// Reads the definition data of the types being displayed.
     env: &'a dyn TypeEnv,
-    qnames: SmallMap<&'a Name, QNameInfo>,
+    qnames: SmallMap<Name, QNameInfo>,
     /// Display mode for formatting
     lsp_display_mode: LspDisplayMode,
     always_display_module_name: bool,
@@ -238,17 +237,17 @@ impl<'a> TypeDisplayContext<'a> {
         self.env
     }
 
-    fn add_qname(&mut self, qname: &'a QName) {
+    fn add_qname(&mut self, qname: &QName) {
         self.add_at(qname, qname.range());
     }
 
-    fn add_declared(&mut self, qname: &'a QName, declaration: DeclarationId) {
+    fn add_declared(&mut self, qname: &QName, declaration: DeclarationId) {
         let range = self.declared_position(qname, declaration).range;
         self.add_at(qname, range);
     }
 
-    fn add_at(&mut self, qname: &'a QName, range: TextRange) {
-        match self.qnames.entry(qname.id()) {
+    fn add_at(&mut self, qname: &QName, range: TextRange) {
+        match self.qnames.entry(qname.id().clone()) {
             Entry::Vacant(e) => {
                 e.insert(QNameInfo::new(qname.module_name(), range));
             }
@@ -265,20 +264,20 @@ impl<'a> TypeDisplayContext<'a> {
         }
     }
 
-    /// Where the type variable or sentinel that `qname` names, declared at `declaration`, is now. A
-    /// type holds a copy of its qualified name, whose position is out of date after an edit that
-    /// only moves the declaration, so the env reads the current position.
-    pub(crate) fn declared_position<'b>(
-        &'b self,
-        qname: &'b QName,
+    /// Where the type variable that `qname` names, declared at `declaration`, is now. A type holds
+    /// a copy of its qualified name, whose position is out of date after an edit that only moves
+    /// the declaration, so the env reads the current position.
+    pub(crate) fn declared_position(
+        &self,
+        qname: &QName,
         declaration: DeclarationId,
-    ) -> DeclarationPosition<'b> {
-        // The env has no row for a declaration it cannot see, such as in a test env, or for one
-        // that its module no longer has, until the module of the type is rechecked.
-        match self.env.declaration(qname.module().key(), declaration) {
-            Some(row) => self.qname_position(&row.qname),
-            None => self.qname_position(qname),
-        }
+    ) -> DeclarationPosition<'a> {
+        self.qname_position(
+            &self
+                .env
+                .declaration(qname.module().key(), declaration)
+                .qname,
+        )
     }
 
     pub fn add(&mut self, t: &'a Type) {
@@ -313,9 +312,11 @@ impl<'a> TypeDisplayContext<'a> {
                 self.add_qname(cls.qname(env));
             }
             if let Some((qname, declaration)) = declared(t) {
-                if type_variables || matches!(t, Type::Sentinel(_)) {
+                if type_variables {
                     self.add_declared(qname, declaration);
                 }
+            } else if let Type::Sentinel(t) = t {
+                self.add_qname(&t.qname(env));
             } else if let Some(qname) = t.qname(env) {
                 self.add_qname(qname);
             }
@@ -660,7 +661,7 @@ impl<'a> TypeDisplayContext<'a> {
         position: DeclarationPosition<'_>,
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
-        match self.qnames.get(&qname.id()) {
+        match self.qnames.get(qname.id()) {
             Some(info) => info.fmt(qname, position, f),
             None => QNameInfo::qualified().fmt(qname, position, f), // we should not get here, if we do, be safe
         }
@@ -1224,7 +1225,7 @@ impl<'a> TypeDisplayContext<'a> {
                 output.write_declared(t.qname(), t.decl().id)?;
                 output.write_str("]")
             }
-            Type::Sentinel(t) => output.write_declared(t.qname(), t.declaration()),
+            Type::Sentinel(t) => output.write_qname(&t.qname(self.env)),
             Type::TypeVarTuple(t) => {
                 let type_var_tuple_qname = self.stdlib.map(|s| s.type_var_tuple().qname(self.env));
                 output.write_builtin("TypeVarTuple", type_var_tuple_qname)?;
@@ -2134,7 +2135,6 @@ pub mod tests {
     use crate::quantified::QuantifiedOrigin;
     use crate::shaped_array::IntTuple;
     use crate::test_type_env::TestTypeEnv;
-    use crate::test_type_env::test_decl;
     use crate::test_type_env::test_module_key;
     use crate::tuple::Tuple;
     use crate::type_alias::TypeAlias;
@@ -2181,17 +2181,18 @@ pub mod tests {
         )
     }
 
-    fn fake_tyvar(name: &str, module: &str, range: u32) -> TypeVar {
+    fn fake_tyvar(env: &TestTypeEnv, name: &str, module: &str, range: u32) -> TypeVar {
         let mi = Module::new(
             ModuleName::from_str(module),
             ModulePath::filesystem(PathBuf::from(module)),
             Arc::new("1234567890".to_owned()),
         );
-        TypeVar::new(
-            Identifier::new(Name::new(name), TextRange::empty(TextSize::new(range))),
-            mi.dupe(),
-            test_decl(mi.key(), name),
-        )
+        let name = Identifier::new(Name::new(name), TextRange::empty(TextSize::new(range)));
+        let decl = env.define_type_var(
+            &QName::new(name.clone(), NestingContext::toplevel(), mi.dupe()),
+            QuantifiedKind::TypeVar,
+        );
+        TypeVar::new(name, mi, decl)
     }
 
     fn fake_bound_method(
@@ -3062,9 +3063,9 @@ pub mod tests {
     fn test_display_typevar() {
         let env = TestTypeEnv::new();
         let heap = TypeHeap::new();
-        let t1 = fake_tyvar("foo", "bar", 1);
-        let t2 = fake_tyvar("foo", "bar", 2);
-        let t3 = fake_tyvar("qux", "bar", 2);
+        let t1 = fake_tyvar(&env, "foo", "bar", 1);
+        let t2 = fake_tyvar(&env, "foo", "bar", 2);
+        let t3 = fake_tyvar(&env, "qux", "bar", 2);
 
         assert_eq!(
             Type::union(vec![t1.to_type(&heap), t2.to_type(&heap)])
@@ -4110,11 +4111,12 @@ def overloaded_func[T](
             ModulePath::filesystem(PathBuf::from("test.module")),
             Arc::new("1234567890".to_owned()),
         );
-        let tv_tuple = crate::type_var_tuple::TypeVarTuple::new(
-            Identifier::new(Name::new("Ts"), TextRange::empty(TextSize::new(70))),
-            mi.dupe(),
-            test_decl(mi.key(), "Ts"),
+        let name = Identifier::new(Name::new("Ts"), TextRange::empty(TextSize::new(70)));
+        let decl = env.define_type_var(
+            &QName::new(name.clone(), NestingContext::toplevel(), mi.dupe()),
+            QuantifiedKind::TypeVarTuple,
         );
+        let tv_tuple = crate::type_var_tuple::TypeVarTuple::new(name, mi.dupe(), decl);
         let t = Type::TypeVarTuple(tv_tuple);
         let parts = get_parts(&env, &t);
 
@@ -4153,11 +4155,12 @@ def overloaded_func[T](
             ModulePath::filesystem(PathBuf::from("test.module")),
             Arc::new("1234567890".to_owned()),
         );
-        let param_spec = crate::param_spec::ParamSpec::new(
-            Identifier::new(Name::new("P"), TextRange::empty(TextSize::new(75))),
-            mi.dupe(),
-            test_decl(mi.key(), "P"),
+        let name = Identifier::new(Name::new("P"), TextRange::empty(TextSize::new(75)));
+        let decl = env.define_type_var(
+            &QName::new(name.clone(), NestingContext::toplevel(), mi.dupe()),
+            QuantifiedKind::ParamSpec,
         );
+        let param_spec = crate::param_spec::ParamSpec::new(name, mi.dupe(), decl);
         let t = Type::ParamSpec(param_spec);
         let parts = get_parts(&env, &t);
 

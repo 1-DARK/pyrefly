@@ -8,7 +8,10 @@
 use dupe::Dupe;
 use parse_display::Display;
 use pyrefly_python::module::Module;
+use pyrefly_python::nesting_context::NestingContext;
 use pyrefly_python::qname::QName;
+use ruff_python_ast::Identifier;
+use ruff_python_ast::name::Name;
 use ruff_text_size::TextRange;
 
 use crate::def_path::DefId;
@@ -21,11 +24,10 @@ use crate::type_ord::TypeOrd;
 /// type refers to: a `DefId`, a hash of the declaration's path (see `DefPath`). Only renaming the
 /// declaration or a scope that encloses it, or adding or removing an earlier definition with the
 /// same name in one of those scopes, changes the id, so an edit elsewhere in the
-/// module changes no type, and a type from before the edit can still look up where its
-/// declaration is now: the binding phase records the position of each declaration in the module's
-/// metadata under its id, which `TypeEnv::declaration_position` reads. The id does not order
-/// declarations: their qualified names, which compare first, order them by name and then by
-/// location.
+/// module changes no type, and a type from before the edit can still look up its declaration: the
+/// binding phase records the binding facts of each declaration in the module's metadata under its
+/// id (`DeclarationRow`), which `TypeEnv::declaration` reads. The id does not order declarations:
+/// they order by name, module and path.
 #[derive(Debug, Clone, Copy, Dupe, Eq, PartialEq, Hash, PartialOrd, Ord)]
 #[derive(Display)]
 pub struct DeclarationId(DefId);
@@ -52,9 +54,30 @@ impl TypeOrd for DeclarationId {}
 /// reads.
 #[derive(Debug, Clone)]
 pub struct DeclarationRow {
-    /// The declared name, its module and its position.
+    /// The declared name, its module and its position. A sentinel's declared name is the name of
+    /// the variable it is assigned to; the sentinel's own name is a solved fact (see
+    /// `TypeEnv::sentinel_name`).
     pub qname: QName,
+    /// Which of the definitions with the declared name in its scope the declaration is, in source
+    /// order, whatever their kinds. It is part of the declaration's path (see `DefPath`).
+    pub path_index: u32,
     pub kind: DeclarationKind,
+}
+
+impl DeclarationRow {
+    /// The row that a `TypeEnv` returns for a declaration that its module does not have, because
+    /// the module was rebuilt without it.
+    pub fn placeholder(module: &Module) -> Self {
+        Self {
+            qname: QName::new(
+                Identifier::new(Name::new_static("<placeholder>"), TextRange::default()),
+                NestingContext::toplevel(),
+                module.dupe(),
+            ),
+            path_index: 0,
+            kind: DeclarationKind::Sentinel,
+        }
+    }
 }
 
 /// What a declaration declares.

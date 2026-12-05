@@ -52,6 +52,7 @@ use crate::binding::binding::BindingDjangoRelations;
 use crate::binding::binding::BindingExpect;
 use crate::binding::binding::BindingExport;
 use crate::binding::binding::BindingLegacyTypeParam;
+use crate::binding::binding::BindingSentinelName;
 use crate::binding::binding::BindingTParamDefault;
 use crate::binding::binding::BindingTParamRestriction;
 use crate::binding::binding::BindingTParamVariance;
@@ -81,6 +82,7 @@ use crate::binding::binding::KeyDjangoRelations;
 use crate::binding::binding::KeyExpect;
 use crate::binding::binding::KeyExport;
 use crate::binding::binding::KeyLegacyTypeParam;
+use crate::binding::binding::KeySentinelName;
 use crate::binding::binding::KeyTParamDefault;
 use crate::binding::binding::KeyTParamRestriction;
 use crate::binding::binding::KeyTParamVariance;
@@ -95,6 +97,7 @@ use crate::binding::binding::Keyed;
 use crate::binding::binding::NoneIfRecursive;
 use crate::error::collector::ErrorCollector;
 use crate::types::annotation::Annotation;
+use crate::types::sentinel::SentinelName;
 use crate::types::type_info::TypeInfo;
 use crate::types::type_var::PreInferenceVariance;
 use crate::types::type_var::Restriction;
@@ -643,6 +646,23 @@ impl<Ans: LookupAnswer> Solve<Ans> for KeyTParamVariance {
 
     fn promote_recursive(_heap: &TypeHeap, _: Var) -> Self::Answer {
         PreInferenceVariance::Invariant
+    }
+}
+
+impl<Ans: LookupAnswer> Solve<Ans> for KeySentinelName {
+    fn solve(
+        answers: &AnswersSolver<Ans>,
+        binding: &BindingSentinelName,
+        _range: TextRange,
+        errors: &ErrorCollector,
+    ) -> SolveResult<Self> {
+        SolveResult::Answer(answers.solve_sentinel_name(binding, errors))
+    }
+
+    /// Only a `Sentinel` call that names the sentinel by an expression that reads the sentinel
+    /// itself can depend on its own name; the variable's name is the best guess.
+    fn promote_recursive(_heap: &TypeHeap, _: Var) -> Self::Answer {
+        SentinelName(Name::new_static("<recursive>"))
     }
 }
 
