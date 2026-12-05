@@ -445,7 +445,7 @@ fn syntax_token_type(kind: TokenKind) -> Option<SemanticTokenTypes> {
     }
 }
 
-fn range_overlaps(limit_range: Option<TextRange>, range: TextRange) -> bool {
+pub(crate) fn range_overlaps(limit_range: Option<TextRange>, range: TextRange) -> bool {
     limit_range.is_none_or(|limit| {
         limit
             .intersect(range)
@@ -593,7 +593,7 @@ pub struct SemanticTokenBuilder<'a> {
     disabled_ranges: Vec<TextRange>,
     /// The ranges of the names that decorators call, like `cache` in `@functools.cache`.
     decorator_names: HashSet<TextRange>,
-    /// The ranges of operators that call a dunder method defined outside `builtins`.
+    /// The ranges of the operator tokens that call an overridden dunder method.
     overridden_operators: HashSet<TextRange>,
 }
 
@@ -677,18 +677,16 @@ impl<'a> SemanticTokenBuilder<'a> {
         }
     }
 
-    /// Add an `operator` token with the `overridden` modifier for each operator that
-    /// calls a dunder method defined outside `builtins`. A client that augments syntax
-    /// tokens colors operators itself, but it does not know which ones are overridden. Call this
+    /// Add a token with the `overridden` modifier for each operator that calls an overridden
+    /// dunder method. A client that augments syntax tokens colors operators itself, but it does not know which ones are overridden. Call this
     /// before `process_syntax_tokens`, which then skips these operators.
-    pub fn process_overridden_operators(&mut self, ranges: impl IntoIterator<Item = TextRange>) {
-        for range in ranges {
+    pub fn process_overridden_operators(
+        &mut self,
+        operators: impl IntoIterator<Item = (TextRange, SemanticTokenTypes)>,
+    ) {
+        for (range, token_type) in operators {
             self.overridden_operators.insert(range);
-            self.push_if_in_range(
-                range,
-                SemanticTokenTypes::Operator,
-                vec![OVERRIDDEN_MODIFIER.clone()],
-            );
+            self.push_if_in_range(range, token_type, vec![OVERRIDDEN_MODIFIER.clone()]);
         }
     }
 
@@ -838,8 +836,7 @@ impl<'a> SemanticTokenBuilder<'a> {
                     self.push_string_range(content_range, modifiers, &token_content_ranges);
                 }
                 _ => {
-                    if (kind.as_binary_operator().is_some()
-                        && self.overridden_operators.contains(&token.range()))
+                    if self.overridden_operators.contains(&token.range())
                         || punctuation_ranges
                             .iter()
                             .any(|special| special.range.contains_range(token.range()))

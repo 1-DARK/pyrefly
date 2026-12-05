@@ -5958,9 +5958,9 @@ token-type: parameter
     );
 }
 
-// BUG: A comparison, augmented assignment, or unary operator that calls a dunder method defined
-// outside `builtins` should have the `overridden` modifier, like a binary operator. `in` and
-// `not in` are keywords. `is` calls no dunder method.
+// A comparison, augmented assignment, or unary operator that calls a dunder method defined outside
+// `builtins` has the `overridden` modifier, like a binary operator. `in` and `not in` are keywords.
+// `is` calls no dunder method.
 #[test]
 fn overridden_comparison_operator_test() {
     let code = r#"
@@ -5980,6 +5980,7 @@ e = -v
 f = 1 == 2
 g = 1 in [1]
 h = v is v
+i = (v) == (v)
 "#;
     assert_full_semantic_tokens(
         &[("main", code)],
@@ -6069,6 +6070,9 @@ token-type: variable, token-modifiers: [declaration]
 line: 8, column: 4, length: 1, text: v
 token-type: variable
 
+line: 8, column: 6, length: 2, text: ==
+token-type: operator, token-modifiers: [overridden]
+
 line: 8, column: 9, length: 1, text: v
 token-type: variable
 
@@ -6078,11 +6082,17 @@ token-type: variable, token-modifiers: [declaration]
 line: 9, column: 4, length: 1, text: v
 token-type: variable
 
+line: 9, column: 6, length: 1, text: <
+token-type: operator, token-modifiers: [overridden]
+
 line: 9, column: 8, length: 1, text: v
 token-type: variable
 
 line: 10, column: 0, length: 1, text: c
 token-type: variable, token-modifiers: [declaration]
+
+line: 10, column: 6, length: 2, text: in
+token-type: keyword, token-modifiers: [overridden]
 
 line: 10, column: 9, length: 1, text: v
 token-type: variable
@@ -6090,17 +6100,29 @@ token-type: variable
 line: 11, column: 0, length: 1, text: d
 token-type: variable, token-modifiers: [declaration]
 
+line: 11, column: 6, length: 3, text: not
+token-type: keyword, token-modifiers: [overridden]
+
+line: 11, column: 10, length: 2, text: in
+token-type: keyword, token-modifiers: [overridden]
+
 line: 11, column: 13, length: 1, text: v
 token-type: variable
 
 line: 12, column: 0, length: 1, text: v
 token-type: variable
 
+line: 12, column: 2, length: 2, text: +=
+token-type: operator, token-modifiers: [overridden]
+
 line: 12, column: 5, length: 1, text: v
 token-type: variable
 
 line: 13, column: 0, length: 1, text: e
 token-type: variable, token-modifiers: [declaration]
+
+line: 13, column: 4, length: 1, text: -
+token-type: operator, token-modifiers: [overridden]
 
 line: 13, column: 5, length: 1, text: v
 token-type: variable
@@ -6118,6 +6140,18 @@ line: 16, column: 4, length: 1, text: v
 token-type: variable
 
 line: 16, column: 9, length: 1, text: v
+token-type: variable
+
+line: 17, column: 0, length: 1, text: i
+token-type: variable, token-modifiers: [declaration]
+
+line: 17, column: 5, length: 1, text: v
+token-type: variable
+
+line: 17, column: 8, length: 2, text: ==
+token-type: operator, token-modifiers: [overridden]
+
+line: 17, column: 12, length: 1, text: v
 token-type: variable
 "#,
     );
