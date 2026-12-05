@@ -58,10 +58,16 @@ fn add_function_modifiers(ty: &Type, modifiers: &mut Vec<SemanticTokenModifiers>
     );
 }
 
-/// Whether the operator of `binop` calls a dunder method defined outside `builtins`, like
-/// `Path.__truediv__`. The left operand's method decides when it has one; otherwise the right
-/// operand's reflected method does. On a union, every member must define the method outside
-/// `builtins`.
+/// Whether the methods of `module` are the default behavior of an operator rather than an
+/// override: the modules with the `defaultLibrary` modifier, and the modules that define the
+/// protocols of `typing`, like `_typeshed.SupportsKeysAndGetItem`.
+fn is_default_dunder_module(module: ModuleName) -> bool {
+    is_default_library(module) || matches!(module.as_str(), "_typeshed" | "_collections_abc")
+}
+
+/// Whether the operator of `binop` calls an overridden dunder method, like `Path.__truediv__`.
+/// The left operand's method decides when it has one; otherwise the right operand's reflected
+/// method does. On a union, every member must override the method.
 fn is_overridden_operator(
     solver: &AnswersSolver<TransactionHandle<'_>>,
     binop: &ExprBinOp,
@@ -73,7 +79,7 @@ fn is_overridden_operator(
         (!members.is_empty()).then(|| {
             members
                 .iter()
-                .all(|member| member.defining_class.module_name().as_str() != "builtins")
+                .all(|member| !is_default_dunder_module(member.defining_class.module_name()))
         })
     };
     defined_outside_builtins(&binop.left, binop.op.dunder())

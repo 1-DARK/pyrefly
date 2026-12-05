@@ -5560,7 +5560,8 @@ token-type: variable, token-modifiers: [declaration, readonly]
 
 // An operator that calls a dunder method defined outside `builtins`, like `/` on a `Path`, gets an
 // `operator` token with an `overridden` modifier, even when the client augments
-// syntax tokens. On a union, every member must define the method outside `builtins`.
+// syntax tokens. A method of a `typing` class, like `AbstractSet.__and__`, is not an override. On a
+// union, every member must override the method.
 #[test]
 fn overridden_operator_test() {
     let code = r#"
@@ -5571,8 +5572,10 @@ class V:
 p = Path(".") / "x"
 v = V() + V()
 n = 1 + 2
-def f(o: V | str) -> None:
+from typing import AbstractSet
+def f(o: V | str, s: AbstractSet[int]) -> None:
     o * 2
+    s & s
 "#;
     assert_full_semantic_tokens(
         &[("main", code)],
@@ -5641,19 +5644,40 @@ token-type: class
 line: 7, column: 0, length: 1, text: n
 token-type: variable, token-modifiers: [declaration]
 
-line: 8, column: 4, length: 1, text: f
+line: 8, column: 5, length: 6, text: typing
+token-type: namespace
+
+line: 8, column: 19, length: 11, text: AbstractSet
+token-type: class, token-modifiers: [defaultLibrary]
+
+line: 9, column: 4, length: 1, text: f
 token-type: function, token-modifiers: [declaration, definition]
 
-line: 8, column: 6, length: 1, text: o
+line: 9, column: 6, length: 1, text: o
 token-type: parameter, token-modifiers: [declaration]
 
-line: 8, column: 9, length: 1, text: V
+line: 9, column: 9, length: 1, text: V
 token-type: class
 
-line: 8, column: 13, length: 3, text: str
+line: 9, column: 13, length: 3, text: str
 token-type: class, token-modifiers: [builtin, defaultLibrary]
 
-line: 9, column: 4, length: 1, text: o
+line: 9, column: 18, length: 1, text: s
+token-type: parameter, token-modifiers: [declaration]
+
+line: 9, column: 21, length: 11, text: AbstractSet
+token-type: class, token-modifiers: [defaultLibrary]
+
+line: 9, column: 33, length: 3, text: int
+token-type: class, token-modifiers: [builtin, defaultLibrary]
+
+line: 10, column: 4, length: 1, text: o
+token-type: parameter
+
+line: 11, column: 4, length: 1, text: s
+token-type: parameter
+
+line: 11, column: 8, length: 1, text: s
 token-type: parameter
 "#,
     );
