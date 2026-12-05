@@ -152,7 +152,7 @@ fn lower_integer_type(ty: &Type, env: &dyn TypeEnv) -> IntegerTypeLowering {
         };
     }
     let restriction = match ty {
-        Type::Quantified(q) => Some(q.restriction_in(env)),
+        Type::Quantified(q) => Some(q.restriction(env)),
         Type::TypeVar(tv) => Some(tv.restriction()),
         _ => None,
     };
@@ -172,7 +172,7 @@ fn lower_slice_component(ty: &Type, env: &dyn TypeEnv) -> SliceComponent {
         return lower_slice_members(&union.members, env);
     }
     let restriction = match ty {
-        Type::Quantified(q) => Some(q.restriction_in(env)),
+        Type::Quantified(q) => Some(q.restriction(env)),
         Type::TypeVar(tv) => Some(tv.restriction()),
         _ => None,
     };
@@ -416,10 +416,9 @@ fn lower_index_type_in_position(
     }
     let shape_extension_restriction = match ty {
         Type::Quantified(q)
-            if q.restriction_in(env).is_index()
-                || q.restriction_in(env).flag_domain().is_some() =>
+            if q.restriction(env).is_index() || q.restriction(env).flag_domain().is_some() =>
         {
-            Some(q.restriction_in(env))
+            Some(q.restriction(env))
         }
         Type::TypeVar(tv)
             if tv.restriction().is_index() || tv.restriction().flag_domain().is_some() =>
@@ -440,7 +439,7 @@ fn lower_index_type_in_position(
     }
     match ty {
         Type::Quantified(q) => {
-            return lower_index_restriction(q.restriction_in(env), position, env);
+            return lower_index_restriction(q.restriction(env), position, env);
         }
         Type::TypeVar(tv) => return lower_index_restriction(tv.restriction(), position, env),
         _ => {}

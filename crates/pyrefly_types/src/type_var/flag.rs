@@ -67,7 +67,7 @@ fn int_tuple_length(tuple: &Tuple, env: &dyn TypeEnv) -> Option<IntTupleLength> 
             Type::Literal(lit) => matches!(lit.value, Lit::Int(_)),
             Type::Union(union) => union.members.iter().all(|member| is_int(member, env)),
             Type::Quantified(q) => q
-                .restriction_in(env)
+                .restriction(env)
                 .flag_domain()
                 .is_some_and(|domain| domain.is_subset_of(FlagDomain::of(FlagMember::Int))),
             Type::TypeVar(tv) => tv
@@ -336,7 +336,7 @@ impl FlagDomain {
         }
         match ty {
             Type::Quantified(q) => q
-                .restriction_in(env)
+                .restriction(env)
                 .flag_domain()
                 .is_some_and(|domain| domain.is_subset_of(self)),
             Type::TypeVar(tv) => tv

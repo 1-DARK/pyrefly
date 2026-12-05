@@ -198,7 +198,7 @@ impl Stdlib {
             // Some typeshed versions define MethodType with defaulted type parameters.
             Some((cls, Some(tparams)))
                 if let Some(env) = env
-                    && tparams.iter().all(|param| param.default_in(env).is_some()) =>
+                    && tparams.iter().all(|param| param.default(env).is_some()) =>
             {
                 let args = tparams
                     .iter()

@@ -336,7 +336,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     | Restriction::ShapeExtension(_)
                     | Restriction::Unrestricted => false,
                 },
-                Type::Quantified(q) if q.is_type_var() => match q.restriction_in(self) {
+                Type::Quantified(q) if q.is_type_var() => match q.restriction(self) {
                     Restriction::Constraints(default_constraints) => default_constraints
                         .iter()
                         .all(|dc| constraints.iter().any(|c| self.is_consistent(c, dc))),

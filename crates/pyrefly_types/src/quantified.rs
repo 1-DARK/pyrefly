@@ -182,8 +182,8 @@ pub struct Quantified {
     identity: QuantifiedIdentity,
     pub name: Name,
     pub kind: QuantifiedKind,
-    pub default: Option<Type>,
-    pub restriction: Restriction,
+    default: Option<Type>,
+    restriction: Restriction,
     /// The *declared* variance of this type parameter, as specified by the user.
     /// For function type parameters, variance has no meaning.
     /// We store it here for convenience of our variance inference and checking
@@ -210,6 +210,11 @@ impl Quantified {
             needs_finalization: true,
             ..self
         }
+    }
+
+    /// The restriction stored in this parameter, for rewriting while the parameter is being built.
+    pub fn restriction_mut(&mut self) -> &mut Restriction {
+        &mut self.restriction
     }
 
     /// The default stored in this parameter, for rewriting while the parameter is being built.
@@ -411,14 +416,6 @@ impl Quantified {
         self.kind
     }
 
-    pub fn default(&self) -> Option<&Type> {
-        self.default.as_ref()
-    }
-
-    pub fn restriction(&self) -> &Restriction {
-        &self.restriction
-    }
-
     /// Display this type parameter name with the `*`/`**` kind prefix
     /// (e.g. `*Ts` for TypeVarTuple, `**P` for ParamSpec).
     pub fn display_name_with_prefix(&self) -> impl Display + '_ {
@@ -437,7 +434,7 @@ impl Quantified {
     pub fn display_with_bounds<'a>(&'a self, env: &'a dyn TypeEnv) -> impl Display + 'a {
         Fmt(move |f| {
             write!(f, "{}", self.display_name_with_prefix())?;
-            match self.restriction_in(env) {
+            match self.restriction(env) {
                 Restriction::Bound(t) => write!(f, ": {}", t.display_with(env))?,
                 Restriction::Constraints(ts) => {
                     write!(f, ": (")?;
@@ -452,7 +449,7 @@ impl Quantified {
                 Restriction::ShapeExtension(extension) => write!(f, ": {extension}")?,
                 Restriction::Unrestricted => {}
             }
-            if let Some(default) = self.default_in(env) {
+            if let Some(default) = self.default(env) {
                 write!(f, " = {}", default.display_with(env))?;
             }
             Ok(())
@@ -467,11 +464,13 @@ impl Quantified {
         &self.name
     }
 
-    pub fn restriction_in<'a, E: TypeEnv + ?Sized>(&'a self, env: &'a E) -> &'a Restriction {
+    /// The bound or constraints of this type parameter.
+    pub fn restriction<'a, E: TypeEnv + ?Sized>(&'a self, env: &'a E) -> &'a Restriction {
         env.type_var_restriction(self)
     }
 
-    pub fn default_in<'a, E: TypeEnv + ?Sized>(&'a self, env: &'a E) -> Option<&'a Type> {
+    /// The default of this type parameter, if it declares one.
+    pub fn default<'a, E: TypeEnv + ?Sized>(&'a self, env: &'a E) -> Option<&'a Type> {
         env.type_var_default(self)
     }
 
@@ -551,6 +550,6 @@ impl Quantified {
     }
 
     pub fn as_gradual_type<E: TypeEnv + ?Sized>(&self, env: &E) -> Type {
-        Self::as_gradual_type_helper(self.kind(), self.default_in(env), env)
+        Self::as_gradual_type_helper(self.kind(), self.default(env), env)
     }
 }

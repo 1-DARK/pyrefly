@@ -396,7 +396,7 @@ impl<'a> MemberRenderer<'a> {
         // gradual form, which keeps the stub a compatible override.
         let declare = self.python_version >= PythonVersion::new(3, 12, 0)
             && tparams.iter().all(|param| {
-                param.default_in(self.env).is_none()
+                param.default(self.env).is_none()
                     && matches!(
                         param.identity().origin,
                         QuantifiedOrigin::Pep695
@@ -418,7 +418,7 @@ impl<'a> MemberRenderer<'a> {
                     self.text(", ");
                 }
                 self.text(&param.display_name_with_prefix().to_string());
-                match param.restriction_in(self.env) {
+                match param.restriction(self.env) {
                     Restriction::Bound(ty) => {
                         self.text(": ");
                         self.annotation(ty);

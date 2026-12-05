@@ -1639,7 +1639,7 @@ impl<'a> CallGraphVisitor<'a> {
                 is_class_def: false,
             },
             Type::Quantified(quantified) => {
-                match quantified.restriction_in(self.module_context.resolver.type_env()) {
+                match quantified.restriction(self.module_context.resolver.type_env()) {
                     Restriction::Bound(bound) => {
                         // Use the bound of the type var as the base class.
                         self.receiver_class_from_type(bound, is_class_method)

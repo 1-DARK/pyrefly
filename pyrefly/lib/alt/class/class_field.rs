@@ -885,7 +885,11 @@ impl ClassField {
             ) if descriptor_class.partialmethod_signature().is_some() => SmallMap::new(),
             (ClassFieldInner::Descriptor { .. }, Some(tparams)) => tparams
                 .iter()
-                .filter_map(|param| param.default().map(|_| (param, param.as_gradual_type(env))))
+                .filter_map(|param| {
+                    param
+                        .default(env)
+                        .map(|_| (param, param.as_gradual_type(env)))
+                })
                 .collect(),
             _ => SmallMap::new(),
         }
@@ -1560,7 +1564,7 @@ fn make_bound_method<Ans: LookupAnswer>(
         |meta: &FuncMetadata| !meta.flags.is_staticmethod && !meta.flags.is_classmethod;
     make_bound_method_helper(heap, instance.to_type(heap, solver), attr, &should_bind, solver).map(|mut method| {
         if let InstanceKind::TypeVar(q) = &instance.kind
-            && let Restriction::Constraints(constraints) = q.restriction_in(solver)
+            && let Restriction::Constraints(constraints) = q.restriction(solver)
         {
             let is_constraint = |ty: &Type| {
                 matches!(ty, Type::ClassType(cls) if cls.class_object() == instance.class && cls.targs() == instance.targs)

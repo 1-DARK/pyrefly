@@ -196,7 +196,7 @@ fn is_gradual_size_bound(restriction: &Restriction) -> bool {
 
 fn type_var_restriction<'a>(ty: &'a Type, env: &'a dyn TypeEnv) -> Option<&'a Restriction> {
     let (kind, restriction) = match ty {
-        Type::Quantified(q) => (q.kind(), q.restriction_in(env)),
+        Type::Quantified(q) => (q.kind(), q.restriction(env)),
         Type::TypeVar(type_var) => (type_var.kind(), type_var.restriction()),
         _ => return None,
     };

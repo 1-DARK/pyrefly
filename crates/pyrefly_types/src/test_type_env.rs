@@ -556,13 +556,13 @@ mod tests {
         let int = env.stdlib().int().clone().to_type();
         let t = type_var("T", Restriction::Bound(int.clone()), Some(int.clone()));
         assert_eq!(t.name_in(&env).as_str(), "T");
-        assert_eq!(t.restriction_in(&env), &Restriction::Bound(int.clone()));
-        assert_eq!(t.default_in(&env), Some(&int));
+        assert_eq!(t.restriction(&env), &Restriction::Bound(int.clone()));
+        assert_eq!(t.default(&env), Some(&int));
         assert_eq!(t.variance_in(&env), PreInferenceVariance::Covariant);
 
         let u = type_var("U", Restriction::Unrestricted, None);
-        assert_eq!(u.restriction_in(&env), &Restriction::Unrestricted);
-        assert_eq!(u.default_in(&env), None);
+        assert_eq!(u.restriction(&env), &Restriction::Unrestricted);
+        assert_eq!(u.default(&env), None);
     }
 
     #[test]

@@ -103,7 +103,7 @@ impl<Ans: LookupAnswer> AnswersSolver<'_, '_, Ans> {
             .flat_map(|tparams| tparams.iter())
             .filter_map(|tparam| {
                 tparam
-                    .restriction_in(self)
+                    .restriction(self)
                     .flag_domain()
                     .map(|domain| (tparam, domain))
             })
@@ -333,7 +333,7 @@ impl<Ans: LookupAnswer> AnswersSolver<'_, '_, Ans> {
     ) {
         for (tparam, domain) in tparams.iter().filter_map(|tparam| {
             tparam
-                .restriction_in(self)
+                .restriction(self)
                 .flag_domain()
                 .map(|domain| (tparam, domain))
         }) {
@@ -389,6 +389,6 @@ impl<Ans: LookupAnswer> AnswersSolver<'_, '_, Ans> {
     }
 
     pub(crate) fn is_shape_flag_parameter_type(&self, ty: &Type) -> bool {
-        matches!(ty, Type::Quantified(q) if q.restriction_in(self).is_flag())
+        matches!(ty, Type::Quantified(q) if q.restriction(self).is_flag())
     }
 }

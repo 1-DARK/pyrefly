@@ -2396,10 +2396,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let mut typevartuple_count = 0;
         for tparam in tparams.iter_mut() {
             if let Some(p) = last_tparam
-                && p.default_in(self).is_some()
+                && p.default(self).is_some()
             {
                 // Check for missing default
-                if tparam.default_in(self).is_none() {
+                if tparam.default(self).is_none() {
                     self.error(
                         errors,
                         range,
@@ -5040,7 +5040,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             let Some((q, Some(narrowed))) = param_ty.as_quantified() else {
                 continue;
             };
-            let Restriction::Constraints(constraints) = q.restriction_in(self) else {
+            let Restriction::Constraints(constraints) = q.restriction(self) else {
                 continue;
             };
             if let [c] = constraints

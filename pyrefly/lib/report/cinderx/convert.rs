@@ -90,7 +90,7 @@ fn quantified_to_structured(
     pending_class_traits: &mut Vec<(usize, Class)>,
 ) -> usize {
     let name = q.name.to_string();
-    let bound_indices: Vec<usize> = match q.restriction_in(env) {
+    let bound_indices: Vec<usize> = match q.restriction(env) {
         Restriction::Bound(bound) => {
             vec![type_to_structured(env, bound, table, pending_class_traits)]
         }

@@ -232,14 +232,14 @@ impl TParams {
             .0
             .into_iter()
             .map(|mut q| {
-                match &mut q.restriction {
+                match q.restriction_mut() {
                     Restriction::Bound(ty) => ty.transform_mut(&mut strip),
                     Restriction::Constraints(tys) => {
                         tys.iter_mut().for_each(|ty| ty.transform_mut(&mut strip))
                     }
                     Restriction::ShapeExtension(_) | Restriction::Unrestricted => {}
                 }
-                if let Some(default) = &mut q.default {
+                if let Some(default) = q.default_mut() {
                     default.transform_mut(&mut strip);
                 }
                 q
@@ -595,7 +595,7 @@ impl TArgs {
     pub fn display_count(&self, env: &dyn TypeEnv) -> usize {
         let mut last_non_default = 0;
         for (i, (param, arg)) in self.iter_paired().enumerate() {
-            if param.default_in(env).is_none() || arg != &param.as_gradual_type(env) {
+            if param.default(env).is_none() || arg != &param.as_gradual_type(env) {
                 last_non_default = i + 1;
             }
         }
@@ -2917,7 +2917,7 @@ impl Type {
         }
         if let Type::ClassType(cls) = self {
             for (tparam, targ) in cls.targs_mut().iter_paired_mut() {
-                match tparam.restriction_in(env) {
+                match tparam.restriction(env) {
                     Restriction::Bound(bound) => {
                         let original = targ.clone();
                         targ.materialize_mut(env);

@@ -436,7 +436,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     // To make it 100% accurate, we actually need to hook the callback into `as_graudal_type()`. It's doable
                     // but could add a lot of complexities so let's keep it as an exercise in the future.
                     if let Some(f) = on_fallback_to_gradual
-                        && x.default_in(self).is_none()
+                        && x.default(self).is_none()
                     {
                         f(x);
                     }
@@ -706,7 +706,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         "`ParamSpec` cannot be used for type parameter".to_owned(),
                     )
                 } else {
-                    let restriction = param.restriction_in(self);
+                    let restriction = param.restriction(self);
                     // Match the cheap `arg` literal shape before materializing the
                     // parameter's upper bound, so only an integer literal argument
                     // pays for computing the bound.
@@ -810,7 +810,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let all_remaining_params_can_be_empty = tparams
             .iter()
             .skip(param_idx)
-            .all(|x| x.is_type_var_tuple() || x.default_in(self).is_some());
+            .all(|x| x.is_type_var_tuple() || x.default(self).is_some());
         if !all_remaining_params_can_be_empty {
             self.error(
                 errors,
@@ -831,7 +831,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             // to avoid cascading errors.
             let targ = if all_remaining_params_can_be_empty && x.is_type_var_tuple() {
                 self.heap.mk_concrete_tuple(Vec::new())
-            } else if let Some(default) = x.default_in(self) {
+            } else if let Some(default) = x.default(self) {
                 // A default may refer to the parameters declared before it.
                 Substitution::for_prefix(tparams, checked_targs).substitute_into(default.clone())
             } else {

@@ -442,7 +442,7 @@ impl<'a> TypeDisplayContext<'a> {
         if let Type::IntTuple(shape) = arg
             && !shape.is_shapeless()
             && matches!(
-                param.restriction_in(self.env),
+                param.restriction(self.env),
                 Restriction::Bound(Type::IntTuple(bound)) if bound.is_shapeless()
             )
         {
@@ -491,7 +491,7 @@ impl<'a> TypeDisplayContext<'a> {
             write!(f, "*")?;
         }
         write!(f, "{}", param.name)?;
-        match param.restriction_in(self.env) {
+        match param.restriction(self.env) {
             Restriction::Bound(ty) => write!(f, ": {}", self.display_internal(ty))?,
             Restriction::Constraints(tys) if !tys.is_empty() => {
                 write!(
@@ -503,7 +503,7 @@ impl<'a> TypeDisplayContext<'a> {
             Restriction::ShapeExtension(extension) => write!(f, ": {extension}")?,
             _ => {}
         }
-        if let Some(default) = param.default_in(self.env) {
+        if let Some(default) = param.default(self.env) {
             write!(f, " = {}", self.display_internal(default))?;
         }
         Ok(())

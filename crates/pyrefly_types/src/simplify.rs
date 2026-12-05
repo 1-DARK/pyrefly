@@ -544,7 +544,7 @@ fn collapse_quantifieds(
     let mut quantifieds_to_collapse = Vec::new();
     for (q, ts) in quantified_intersects {
         let extension_types;
-        let restrictions = match q.restriction_in(ctx.env()) {
+        let restrictions = match q.restriction(ctx.env()) {
             Restriction::Constraints(cs) => cs.iter().collect(),
             Restriction::Bound(Type::Union(u)) => u.members.iter().collect(),
             Restriction::Bound(b) => vec![b],

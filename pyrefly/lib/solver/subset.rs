@@ -2160,7 +2160,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
             // But given (T@Quantified(bounds = ...), T | Something), we need to split the union.
             // Therefore try these quantified cases, but only pick them if they work.
             (Type::Quantified(q), u)
-                if let Restriction::Bound(bound) = q.restriction_in(&type_order)
+                if let Restriction::Bound(bound) = q.restriction(&type_order)
                     // A bare inference variable can preserve the quantified type itself. Expanding
                     // it to its bound here would make inference depend on which argument is checked
                     // first (https://github.com/pyrefly-org/pyrefly/issues/4187).
@@ -2174,7 +2174,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                 Ok(())
             }
             (Type::Quantified(q), u)
-                if let Restriction::ShapeExtension(extension) = q.restriction_in(&type_order)
+                if let Restriction::ShapeExtension(extension) = q.restriction(&type_order)
                     && self
                         .with_snapshot(&u.collect_maybe_placeholder_vars(), |me| {
                             me.is_subset_eq(
@@ -2187,7 +2187,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                 Ok(())
             }
             (Type::Quantified(q), u)
-                if let Restriction::Constraints(constraints) = q.restriction_in(&type_order)
+                if let Restriction::Constraints(constraints) = q.restriction(&type_order)
                     && self
                         .with_snapshot(&u.collect_maybe_placeholder_vars(), |me| {
                             all(constraints.iter(), |constraint| {
@@ -2413,7 +2413,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
             (l, Type::Overload(overload)) => all(overload.signatures.iter(), |u| {
                 self.is_subset_eq(l, &u.as_type())
             }),
-            (Type::Quantified(q), u) if !q.restriction_in(&type_order).is_restricted() => self
+            (Type::Quantified(q), u) if !q.restriction(&type_order).is_restricted() => self
                 .is_subset_eq(
                     &self
                         .solver

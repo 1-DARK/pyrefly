@@ -794,7 +794,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 let Type::Quantified(quantified) = *f else {
                     unreachable!("guarded by matches! above")
                 };
-                let call_target = match quantified.restriction_in(self) {
+                let call_target = match quantified.restriction(self) {
                     Restriction::Unrestricted => {
                         // Assume this is object.__init__, reject any argument
                         CallTarget::Callable(TargetWithTParams(
@@ -1098,7 +1098,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     None,
                 )))
             }
-            Type::Quantified(q) if q.is_type_var() => match q.restriction_in(self) {
+            Type::Quantified(q) if q.is_type_var() => match q.restriction(self) {
                 Restriction::Unrestricted => CallTargetLookup::Error(Type::Quantified(q), vec![]),
                 Restriction::Bound(bound) => match bound {
                     Type::Union(f) => {
@@ -2844,7 +2844,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 .members
                 .iter()
                 .any(|bound| self.constructor_witness_matches(bound, class)),
-            Type::Quantified(quantified) => match quantified.restriction_in(self) {
+            Type::Quantified(quantified) => match quantified.restriction(self) {
                 Restriction::Unrestricted => true,
                 Restriction::Bound(bound) => self.constructor_witness_matches(bound, class),
                 Restriction::Constraints(bounds) => bounds
@@ -3612,7 +3612,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Type::ClassType(cls) => return Some(self.constructor_to_callable(cls)),
             Type::SelfType(cls) => cls,
             Type::Quantified(q)
-                if let Restriction::Bound(Type::ClassType(cls)) = q.restriction_in(self) =>
+                if let Restriction::Bound(Type::ClassType(cls)) = q.restriction(self) =>
             {
                 cls
             }

@@ -664,7 +664,7 @@ fn quantified_to_indexed_shape(
 ) -> usize {
     let bounds = quantified_restriction_indexed_bounds(
         context,
-        quantified.restriction_in(&context.type_env),
+        quantified.restriction(&context.type_env),
         table,
     );
     insert_indexed_type_variable(table, quantified.name.to_string(), bounds)

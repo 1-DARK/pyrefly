@@ -2136,7 +2136,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     q.identity().origin,
                     QuantifiedOrigin::Synthetic { is_self: true }
                         | QuantifiedOrigin::UnboundMethodSelf
-                ) && let Restriction::Bound(bound) = q.restriction_in(self) =>
+                ) && let Restriction::Bound(bound) = q.restriction(self) =>
             {
                 Some(bound.clone())
             }
@@ -2452,7 +2452,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ) {
         let signature_types = || def.params.iter().map(Param::as_type).chain(once(ret));
         for q in def.tparams.iter() {
-            if q.default_in(self).is_some()
+            if q.default(self).is_some()
                 || !matches!(
                     q.identity().origin,
                     QuantifiedOrigin::Pep695 | QuantifiedOrigin::ScopedLegacy
@@ -2472,7 +2472,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
             let is_q = |ty: &Type| matches!(ty, Type::Quantified(x) if **x == *q);
             if q.kind() == QuantifiedKind::TypeVar
-                && !matches!(q.restriction_in(self), Restriction::Constraints(_))
+                && !matches!(q.restriction(self), Restriction::Constraints(_))
                 && signature_types().map(&occurrences).sum::<usize>() == 1
                 && signature_types().any(|ty| match ty {
                     Type::Union(union) => union.members.iter().any(is_q),

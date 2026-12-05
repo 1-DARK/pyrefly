@@ -207,7 +207,7 @@ enum TypeVariableRestriction {
 fn strip_typevar(type_: &Type, env: &dyn TypeEnv) -> Option<TypeVariableRestriction> {
     match type_ {
         Type::Quantified(quantified) if Quantified::is_type_var(quantified) => {
-            match quantified.restriction_in(env) {
+            match quantified.restriction(env) {
                 Restriction::Bound(type_) => Some(TypeVariableRestriction::Bound(type_.clone())),
                 Restriction::Constraints(constraints) => {
                     Some(TypeVariableRestriction::Constraints(constraints.clone()))

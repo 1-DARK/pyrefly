@@ -1301,7 +1301,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Type::TypeLevelDslCall(call) => {
                 return call.result_domain(self) == Some(TypeShapeDslDomain::IntTuple);
             }
-            Type::Quantified(q) if q.kind == QuantifiedKind::TypeVar => q.restriction_in(self),
+            Type::Quantified(q) if q.kind == QuantifiedKind::TypeVar => q.restriction(self),
             Type::TypeVar(type_var) => type_var.restriction(),
             _ => return false,
         };
@@ -1325,7 +1325,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Type::TypeLevelDslCall(call) => {
                 return call.result_domain(self) == Some(TypeShapeDslDomain::IntTuples);
             }
-            Type::Quantified(q) if q.kind == QuantifiedKind::TypeVar => q.restriction_in(self),
+            Type::Quantified(q) if q.kind == QuantifiedKind::TypeVar => q.restriction(self),
             Type::TypeVar(type_var) => type_var.restriction(),
             _ => return false,
         };
@@ -1378,7 +1378,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 Type::Any(_) => true,
                 Type::NamedInts(_) => true,
                 Type::Quantified(q) if q.kind == QuantifiedKind::TypeVar => {
-                    q.restriction_in(self).is_named_ints()
+                    q.restriction(self).is_named_ints()
                 }
                 Type::TypeVar(type_var) => type_var.restriction().is_named_ints(),
                 _ => false,
@@ -1407,7 +1407,7 @@ fn type_shape_dsl_input_domain(ty: &Type, env: &dyn TypeEnv) -> Option<TypeShape
         Type::ClassType(cls) if cls.is(KnownClass::ShapeExtensionsNamedInts)
     ) || matches!(
         ty,
-        Type::Quantified(q) if q.restriction_in(env).is_named_ints()
+        Type::Quantified(q) if q.restriction(env).is_named_ints()
     ) || matches!(ty, Type::TypeVar(type_var) if type_var.restriction().is_named_ints())
     {
         return Some(TypeShapeDslInputDomain::NamedInts);
