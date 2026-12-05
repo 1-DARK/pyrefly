@@ -914,17 +914,15 @@ mod tests {
         assert_eq!(unions(xs, env, &heap), Type::unbounded_tuple(Type::None));
     }
 
-    fn mk_quantified(restriction: Restriction) -> Quantified {
+    fn mk_quantified(restriction: Restriction, env: &TestTypeEnv) -> Quantified {
         Quantified::new(
             QuantifiedIdentity::new(
                 test_module_key("__test__"),
                 AnchorIndex::new(QuantifiedAnchor::None, 0),
-                QuantifiedOrigin::Synthetic,
+                QuantifiedOrigin::Pep695(env.declare(restriction, None)),
             ),
             Name::new_static("T"),
             QuantifiedKind::TypeVar,
-            None,
-            restriction,
             PreInferenceVariance::Invariant,
         )
     }
@@ -935,7 +933,7 @@ mod tests {
         // For `T: (None, tuple)`, `(T & None) | (T & tuple)` collapses to `T`.
         let heap = TypeHeap::new();
         let (c1, c2) = (Type::None, Type::any_tuple());
-        let q = mk_quantified(Restriction::Constraints(vec![c1.clone(), c2.clone()]));
+        let q = mk_quantified(Restriction::Constraints(vec![c1.clone(), c2.clone()]), env);
         let xs = vec![
             intersect(
                 vec![q.clone().to_type(&heap), c1],
@@ -960,7 +958,7 @@ mod tests {
         let heap = TypeHeap::new();
         let (b1, b2) = (Type::None, Type::any_tuple());
         let bound = unions(vec![b1.clone(), b2.clone()], env, &heap);
-        let q = mk_quantified(Restriction::Bound(bound));
+        let q = mk_quantified(Restriction::Bound(bound), env);
         let xs = vec![
             intersect(
                 vec![q.clone().to_type(&heap), b1],
@@ -1020,7 +1018,6 @@ mod tests {
         use crate::quantified::QuantifiedKind;
         use crate::quantified::QuantifiedOrigin;
         use crate::type_var::PreInferenceVariance;
-        use crate::type_var::Restriction;
 
         let q_id = QuantifiedIdentity::new(
             test_module_key("test"),
@@ -1031,8 +1028,6 @@ mod tests {
             q_id,
             Name::new_static("Ts"),
             QuantifiedKind::TypeVarTuple,
-            None,
-            Restriction::Unrestricted,
             PreInferenceVariance::Invariant,
         )
         .to_type(&heap);

@@ -30,10 +30,8 @@ use pyrefly_types::function::FuncFlags;
 use pyrefly_types::function::FunctionKind;
 use pyrefly_types::heap::TypeHeap;
 use pyrefly_types::known_class::KnownClass;
-use pyrefly_types::quantified::QuantifiedKind;
 use pyrefly_types::read_only::IsFinalVariableInitialized;
 use pyrefly_types::simplify::unions;
-use pyrefly_types::type_var::PreInferenceVariance;
 use pyrefly_types::type_var::Restriction;
 use pyrefly_types::types::TParams;
 use pyrefly_util::display::DisplayWith;
@@ -4069,19 +4067,15 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         instance_type: ClassType,
         origin: QuantifiedOrigin,
     ) -> Quantified {
-        let bound = Restriction::Bound(self.heap.mk_class_type(instance_type));
         let identity = QuantifiedIdentity::new(
             class.module_key(),
             AnchorIndex::first(QuantifiedAnchor::Class(class.index())),
             origin,
         );
-        Quantified::new(
+        Quantified::receiver(
             identity,
             Name::new(format!("Self@{}", class.name(self))),
-            QuantifiedKind::TypeVar,
-            None,
-            bound,
-            PreInferenceVariance::Undefined,
+            self.heap.mk_class_type(instance_type),
         )
     }
 

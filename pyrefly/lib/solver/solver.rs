@@ -1038,6 +1038,7 @@ impl Solver {
                             .chain(&bounds.upper)
                             .flat_map(Type::collect_all_vars),
                     ),
+                    // A receiver stores its bound, which can contain variables.
                     Variable::Answer { ty, restricted, .. } => {
                         pending.extend(ty.collect_all_vars());
                         if let Some(restricted) = restricted {
@@ -5024,16 +5025,11 @@ mod tests {
         let range = TextRange::new(TextSize::new(1), TextSize::new(3));
         let partial = solver.fresh_partial_contained(&uniques, range);
         let answer = Var::new(&uniques);
-        // The partial var sits in the quantified's restriction, which only a traversal of the
-        // stored answer reaches.
-        let ty = solver.heap.mk_quantified(
-            quantified_with_restriction(
-                QuantifiedKind::TypeVar,
-                0,
-                Restriction::Bound(Type::Var(partial)),
-            )
-            .with_needs_finalization(),
-        );
+        // The partial var sits in the receiver's bound, which only a traversal of the stored
+        // answer reaches.
+        let ty = solver
+            .heap
+            .mk_quantified(receiver(Type::Var(partial)).with_needs_finalization());
         solver
             .variables
             .lock()
@@ -5076,6 +5072,7 @@ mod tests {
         let env = TestTypeEnv::new();
         let bound = Type::ClassType(ClassType::new(env.class("test", "Array"), TArgs::default()));
         let param = quantified_with_restriction(
+            &env,
             QuantifiedKind::TypeVar,
             0,
             Restriction::Bound(bound.clone()),
@@ -5243,7 +5240,7 @@ mod tests {
     }
 
     fn quantified(kind: QuantifiedKind, index: u32) -> Quantified {
-        quantified_with_restriction(kind, index, Restriction::Unrestricted)
+        scalar_quantified(kind, index, QuantifiedOrigin::synthetic())
     }
 
     #[test]
@@ -5252,11 +5249,7 @@ mod tests {
         let uniques = UniqueFactory::new();
         let inner = Var::new(&uniques);
         let outer = Var::new(&uniques);
-        let param = quantified_with_restriction(
-            QuantifiedKind::TypeVar,
-            0,
-            Restriction::Bound(Type::Var(inner)),
-        );
+        let param = receiver(Type::Var(inner));
         {
             let mut variables = solver.variables.lock();
             variables.insert_fresh(inner, Variable::answer(Type::None));
@@ -5294,16 +5287,38 @@ mod tests {
         ));
     }
 
+    /// A receiver bounded by `bound`.
+    fn receiver(bound: Type) -> Quantified {
+        Quantified::receiver(
+            QuantifiedIdentity::new(
+                test_module_key("test"),
+                AnchorIndex::first(QuantifiedAnchor::None),
+                QuantifiedOrigin::MethodReceiver,
+            ),
+            Name::new_static("Receiver"),
+            bound,
+        )
+    }
+
     fn quantified_with_restriction(
+        env: &TestTypeEnv,
         kind: QuantifiedKind,
         index: u32,
         restriction: Restriction,
     ) -> Quantified {
+        scalar_quantified(
+            kind,
+            index,
+            QuantifiedOrigin::Pep695(env.declare(restriction, None)),
+        )
+    }
+
+    fn scalar_quantified(kind: QuantifiedKind, index: u32, origin: QuantifiedOrigin) -> Quantified {
         Quantified::new(
             QuantifiedIdentity::new(
                 test_module_key("test"),
                 AnchorIndex::new(QuantifiedAnchor::None, index),
-                QuantifiedOrigin::synthetic(),
+                origin,
             ),
             Name::new(match kind {
                 QuantifiedKind::IntVar => "S",
@@ -5313,8 +5328,6 @@ mod tests {
                 }
             }),
             kind,
-            None,
-            restriction,
             PreInferenceVariance::Invariant,
         )
     }
@@ -5323,6 +5336,7 @@ mod tests {
     fn direct_int_tuple_bound_has_shape_aware_gradual_fallback() {
         let env = &TestTypeEnv::new();
         let int_tuple = quantified_with_restriction(
+            env,
             QuantifiedKind::TypeVar,
             0,
             Restriction::Bound(IntTuple::shapeless().to_shape_arg_type()),
@@ -5330,12 +5344,17 @@ mod tests {
         let precise_bound =
             IntTuple::new(vec![Int::Literal(2), Int::Literal(3)], env).to_shape_arg_type();
         let precise_int_tuple = quantified_with_restriction(
+            env,
             QuantifiedKind::TypeVar,
             1,
             Restriction::Bound(precise_bound.clone()),
         );
-        let ordinary_bound =
-            quantified_with_restriction(QuantifiedKind::TypeVar, 2, Restriction::Bound(Type::None));
+        let ordinary_bound = quantified_with_restriction(
+            env,
+            QuantifiedKind::TypeVar,
+            2,
+            Restriction::Bound(Type::None),
+        );
         let unrestricted = quantified(QuantifiedKind::TypeVar, 3);
 
         assert_eq!(
@@ -5593,6 +5612,7 @@ mod tests {
                 Restriction::Bound(Type::any_implicit()),
             ),
         ];
+        let env = &TestTypeEnv::new();
         for (index, (v1_quantified, k1, r1, v2_quantified, k2, r2)) in cases.into_iter().enumerate()
         {
             let solver = Solver::new(SolverConfig {
@@ -5602,8 +5622,8 @@ mod tests {
             let uniques = UniqueFactory::new();
             let v1 = Var::new(&uniques);
             let v2 = Var::new(&uniques);
-            let q1 = quantified_with_restriction(k1, (index * 2) as u32, r1);
-            let q2 = quantified_with_restriction(k2, (index * 2 + 1) as u32, r2);
+            let q1 = quantified_with_restriction(env, k1, (index * 2) as u32, r1);
+            let q2 = quantified_with_restriction(env, k2, (index * 2 + 1) as u32, r2);
             let mut variables = solver.variables.lock();
             variables.insert_fresh(
                 v1,

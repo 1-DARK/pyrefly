@@ -1668,24 +1668,20 @@ mod tests {
             ),
             Name::new(name),
             kind,
-            None,
-            Restriction::Unrestricted,
             PreInferenceVariance::Invariant,
         )
     }
 
     /// A PEP 695 type parameter `[Name: <bound>]`.
-    fn pep695_type_var(name: &str, restriction: Restriction) -> Type {
+    fn pep695_type_var(name: &str, restriction: Restriction, env: &TestTypeEnv) -> Type {
         Type::Quantified(Box::new(Quantified::new(
             QuantifiedIdentity::new(
                 test_module_key("__test__"),
                 AnchorIndex::first(QuantifiedAnchor::None),
-                QuantifiedOrigin::Synthetic,
+                QuantifiedOrigin::Pep695(env.declare(restriction, None)),
             ),
             Name::new(name),
             QuantifiedKind::TypeVar,
-            None,
-            restriction,
             PreInferenceVariance::Invariant,
         )))
     }
@@ -2141,8 +2137,6 @@ mod tests {
             ),
             Name::new("N"),
             QuantifiedKind::IntVar,
-            None,
-            Restriction::Unrestricted,
             PreInferenceVariance::Invariant,
         )));
         let projected = IntTuple::from_types(vec![size(2), n.clone()], &env).to_tuple_type(&env);
@@ -2187,8 +2181,6 @@ mod tests {
             ),
             Name::new("S"),
             QuantifiedKind::TypeVarTuple,
-            None,
-            Restriction::Unrestricted,
             PreInferenceVariance::Invariant,
         )));
         let projected =
@@ -2238,8 +2230,6 @@ mod tests {
             ),
             Name::new("S"),
             QuantifiedKind::TypeVar,
-            None,
-            Restriction::Unrestricted,
             PreInferenceVariance::Invariant,
         )));
 
@@ -2361,7 +2351,7 @@ mod tests {
     fn exact_int_bound_tuple_elements_project_gradually() {
         let env = &TestTypeEnv::new();
         for type_var in [
-            pep695_type_var("N", Restriction::Bound(gradual_size())),
+            pep695_type_var("N", Restriction::Bound(gradual_size()), env),
             legacy_type_var("N", Restriction::Bound(gradual_size()), env),
         ] {
             let shape_arg = concrete_carrier(vec![type_var.clone()]);
@@ -2386,7 +2376,7 @@ mod tests {
     fn bare_int_bound_type_var_is_not_a_whole_shape() {
         let env = &TestTypeEnv::new();
         for type_var in [
-            pep695_type_var("N", Restriction::Bound(gradual_size())),
+            pep695_type_var("N", Restriction::Bound(gradual_size()), env),
             legacy_type_var("N", Restriction::Bound(gradual_size()), env),
         ] {
             assert!(!is_tuple_carrier_shape_middle(&type_var, env));
@@ -2405,7 +2395,7 @@ mod tests {
             Restriction::Unrestricted,
         ] {
             for type_var in [
-                pep695_type_var("T", restriction.clone()),
+                pep695_type_var("T", restriction.clone(), &env),
                 legacy_type_var("T", restriction.clone(), &env),
             ] {
                 assert_eq!(
@@ -2427,8 +2417,6 @@ mod tests {
             ),
             Name::new("Shape"),
             QuantifiedKind::TypeVar,
-            None,
-            Restriction::Unrestricted,
             PreInferenceVariance::Invariant,
         )));
         let shape = IntTuple::unpacked(Vec::new(), carrier.clone(), Vec::new(), env);

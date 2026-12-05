@@ -2501,8 +2501,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             tp.identity.clone(),
             tp.name.clone(),
             tp.kind,
-            None,
-            Restriction::Unrestricted,
             PreInferenceVariance::Undefined,
         );
         if let Some(owner) = &tp.owner {
@@ -4272,7 +4270,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     pub fn solve_tparams(&self, binding: &BindingTParams, errors: &ErrorCollector) -> TParams {
-        let tparams = if binding.legacy_tparams.is_empty() {
+        if binding.legacy_tparams.is_empty() {
             self.calculate_class_tparams_no_legacy(
                 &binding.name,
                 binding.scoped_type_params.as_deref(),
@@ -4286,13 +4284,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 &binding.legacy_tparams,
                 errors,
             )
-        };
-        let class = self.get_idx(binding.class_idx);
-        let owner = class
-            .0
-            .as_ref()
-            .expect("solving a class reads no other answer, so it is not recursive");
-        tparams.truncate_recursive_targs(owner)
+        }
     }
 
     pub fn solve_class_base_type(

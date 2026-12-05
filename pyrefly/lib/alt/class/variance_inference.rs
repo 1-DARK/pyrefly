@@ -1350,8 +1350,6 @@ class Data(Generic[Co, U]): ...
                 let stale = Quantified::type_var(
                     co.name().clone(),
                     co.identity().clone(),
-                    None,
-                    Restriction::Unrestricted,
                     PreInferenceVariance::Invariant,
                 );
                 assert_eq!(co, stale, "equality excludes inline variance");
@@ -1362,8 +1360,6 @@ class Data(Generic[Co, U]): ...
                         AnchorIndex::first(QuantifiedAnchor::None),
                         QuantifiedOrigin::Synthetic,
                     ),
-                    None,
-                    Restriction::Unrestricted,
                     PreInferenceVariance::Covariant,
                 );
                 for snapshot in [
@@ -1430,15 +1426,8 @@ class Data(Generic[Co, U]): ...
             anchor: AnchorIndex::first(QuantifiedAnchor::None),
             origin: QuantifiedOrigin::Synthetic,
         };
-        let param = |variance| {
-            Quantified::type_var(
-                Name::new_static("T"),
-                identity.clone(),
-                None,
-                Restriction::Unrestricted,
-                variance,
-            )
-        };
+        let param =
+            |variance| Quantified::type_var(Name::new_static("T"), identity.clone(), variance);
         let root = param(PreInferenceVariance::Covariant);
         let occurrence = param(PreInferenceVariance::Invariant);
         assert_eq!(root, occurrence, "identity alone decides equality");

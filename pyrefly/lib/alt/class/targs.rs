@@ -41,7 +41,6 @@ use crate::types::quantified::QuantifiedKind;
 use crate::types::quantified::QuantifiedOrigin;
 use crate::types::tuple::Tuple;
 use crate::types::type_var::PreInferenceVariance;
-use crate::types::type_var::Restriction;
 use crate::types::types::Forall;
 use crate::types::types::Forallable;
 use crate::types::types::Substitution;
@@ -326,8 +325,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             identity,
             Name::new_static("Ts"),
             QuantifiedKind::TypeVarTuple,
-            None,
-            Restriction::Unrestricted,
             PreInferenceVariance::Covariant,
         );
         let tparams = TParams::new(vec![quantified.clone()]);
@@ -352,8 +349,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             identity,
             Name::new_static("T"),
             QuantifiedKind::TypeVar,
-            None,
-            Restriction::Unrestricted,
             PreInferenceVariance::Covariant,
         );
         let tparams = TParams::new(vec![quantified.clone()]);

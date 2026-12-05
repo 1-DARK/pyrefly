@@ -1044,7 +1044,6 @@ mod tests {
     use crate::quantified::QuantifiedOrigin;
     use crate::test_type_env::test_module_key;
     use crate::type_var::PreInferenceVariance;
-    use crate::type_var::Restriction;
     use crate::types::Type;
 
     #[test]
@@ -1233,8 +1232,6 @@ mod tests {
             ),
             Name::new("T"),
             QuantifiedKind::TypeVar,
-            None,
-            Restriction::Unrestricted,
             PreInferenceVariance::Invariant,
         );
         let quantified_ty = Type::Quantified(Box::new(q));
@@ -1269,8 +1266,6 @@ mod tests {
             ),
             Name::new("T"),
             QuantifiedKind::TypeVar,
-            None,
-            Restriction::Unrestricted,
             PreInferenceVariance::Invariant,
         );
         let mut default =

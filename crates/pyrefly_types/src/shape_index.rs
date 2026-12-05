@@ -1289,8 +1289,6 @@ mod tests {
             ),
             Name::new(name),
             kind,
-            None,
-            Restriction::Unrestricted,
             PreInferenceVariance::Invariant,
         )
     }

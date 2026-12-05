@@ -356,7 +356,6 @@ mod tests {
     use crate::test_type_env::test_module_key;
     use crate::tuple::Tuple;
     use crate::type_var::PreInferenceVariance;
-    use crate::type_var::Restriction;
     use crate::types::TArgs;
     use crate::types::TParams;
 
@@ -488,8 +487,6 @@ mod tests {
             ),
             Name::new("T"),
             QuantifiedKind::TypeVar,
-            None,
-            Restriction::Unrestricted,
             PreInferenceVariance::Invariant,
         );
         let tparam2 = Quantified::new(
@@ -500,8 +497,6 @@ mod tests {
             ),
             Name::new("U"),
             QuantifiedKind::TypeVar,
-            None,
-            Restriction::Unrestricted,
             PreInferenceVariance::Invariant,
         );
         let tparam3 = Quantified::new(
@@ -512,8 +507,6 @@ mod tests {
             ),
             Name::new("V"),
             QuantifiedKind::TypeVar,
-            None,
-            Restriction::Unrestricted,
             PreInferenceVariance::Invariant,
         );
 

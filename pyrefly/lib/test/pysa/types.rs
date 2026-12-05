@@ -11,17 +11,8 @@ use pyrefly_types::callable::Callable;
 use pyrefly_types::callable::ParamList;
 use pyrefly_types::class::ClassType;
 use pyrefly_types::lit_int::LitInt;
-use pyrefly_types::quantified::AnchorIndex;
 use pyrefly_types::quantified::Quantified;
-use pyrefly_types::quantified::QuantifiedAnchor;
-use pyrefly_types::quantified::QuantifiedIdentity;
-use pyrefly_types::quantified::QuantifiedOrigin;
 use pyrefly_types::simplify::unions;
-use pyrefly_types::test_type_env::test_module_key;
-use pyrefly_types::type_var::FlagDomain;
-use pyrefly_types::type_var::FlagMember;
-use pyrefly_types::type_var::PreInferenceVariance;
-use pyrefly_types::type_var::Restriction;
 use pyrefly_types::typed_dict::AnonymousTypedDictInner;
 use pyrefly_types::typed_dict::TypedDictField;
 use pyrefly_types::types::Type;
@@ -64,6 +55,12 @@ class C:
 class MyTypedDict(TypedDict):
     x: int
     y: str
+
+class BoundBox[T: MyClass]:
+    pass
+
+class ConstrainedBox[T: (MyClass, A)]:
+    pass
 "#,
     );
     let transaction = state.transaction();
@@ -470,7 +467,7 @@ class MyTypedDict(TypedDict):
     // Strip type variable with bound
     assert_eq!(
         PysaType::new(
-            "T".to_owned(),
+            "T@test.BoundBox".to_owned(),
             ClassNamesFromType::from_class(&get_class("test", "MyClass", &context), &context)
                 .prepend_typevar_bound(),
         ),
@@ -479,99 +476,7 @@ class MyTypedDict(TypedDict):
                 .answers_context
                 .answers
                 .heap()
-                .mk_quantified(Quantified::type_var(
-                    Name::new_static("T"),
-                    QuantifiedIdentity::new(
-                        test_module_key("__test__"),
-                        AnchorIndex::first(QuantifiedAnchor::None),
-                        QuantifiedOrigin::Synthetic,
-                    ),
-                    /* default */ None,
-                    Restriction::Bound(context.answers_context.answers.heap().mk_class_type(
-                        ClassType::new(get_class("test", "MyClass", &context), Default::default(),)
-                    )),
-                    PreInferenceVariance::Invariant,
-                )),
-            &context,
-        ),
-    );
-
-    // A passive Flag restriction projects through reports like its builtin bound.
-    assert_eq!(
-        PysaType::new(
-            "F".to_owned(),
-            ClassNamesFromType::from_class(
-                context.answers_context.stdlib.int().class_object(),
-                &context,
-            )
-            .prepend_typevar_bound(),
-        )
-        .with_is_int(true),
-        PysaType::from_type(
-            &context
-                .answers_context
-                .answers
-                .heap()
-                .mk_quantified(Quantified::type_var(
-                    Name::new_static("F"),
-                    QuantifiedIdentity::new(
-                        test_module_key("__test__"),
-                        AnchorIndex::new(QuantifiedAnchor::None, 2),
-                        QuantifiedOrigin::Synthetic,
-                    ),
-                    None,
-                    Restriction::flag(FlagDomain::of(FlagMember::Int)),
-                    PreInferenceVariance::Invariant,
-                )),
-            &context,
-        ),
-    );
-
-    // A Flag union domain projects every member, in canonical order rather than source order.
-    let union_flag_domain = FlagDomain::from_type(&unions(
-        vec![
-            context.answers_context.stdlib.int().clone().to_type(),
-            context.answers_context.stdlib.str().clone().to_type(),
-        ],
-        context.resolver.type_env(),
-        context.answers_context.answers.heap(),
-    ))
-    .expect("int and str form a valid Flag domain");
-    assert_eq!(
-        PysaType::new(
-            "G".to_owned(),
-            ClassNamesFromType::from_classes(
-                vec![
-                    ClassRef::from_class(
-                        context.answers_context.stdlib.int().class_object(),
-                        &context,
-                    ),
-                    ClassRef::from_class(
-                        context.answers_context.stdlib.str().class_object(),
-                        &context,
-                    ),
-                ],
-                true,
-            )
-            .prepend_typevar_bound(),
-        )
-        .with_is_int(true),
-        PysaType::from_type(
-            &context
-                .answers_context
-                .answers
-                .heap()
-                .mk_quantified(Quantified::type_var(
-                    Name::new_static("G"),
-                    QuantifiedIdentity::new(
-                        test_module_key("__test__"),
-                        AnchorIndex::new(QuantifiedAnchor::None, 3),
-                        QuantifiedOrigin::Synthetic,
-                    ),
-                    None,
-                    Restriction::flag(union_flag_domain),
-                    PreInferenceVariance::Invariant,
-                )),
+                .mk_quantified(tparam_of("BoundBox", &context)),
             &context,
         ),
     );
@@ -579,7 +484,7 @@ class MyTypedDict(TypedDict):
     // Strip type variable with constraints
     assert_eq!(
         PysaType::new(
-            "T".to_owned(),
+            "T@test.ConstrainedBox".to_owned(),
             ClassNamesFromType::from_classes(
                 vec![
                     get_class_ref("test", "MyClass", &context),
@@ -594,34 +499,7 @@ class MyTypedDict(TypedDict):
                 .answers_context
                 .answers
                 .heap()
-                .mk_quantified(Quantified::type_var(
-                    Name::new_static("T"),
-                    QuantifiedIdentity::new(
-                        test_module_key("__test__"),
-                        AnchorIndex::new(QuantifiedAnchor::None, 1),
-                        QuantifiedOrigin::Synthetic,
-                    ),
-                    /* default */ None,
-                    Restriction::Constraints(vec![
-                        context
-                            .answers_context
-                            .answers
-                            .heap()
-                            .mk_class_type(ClassType::new(
-                                get_class("test", "MyClass", &context),
-                                Default::default(),
-                            )),
-                        context
-                            .answers_context
-                            .answers
-                            .heap()
-                            .mk_class_type(ClassType::new(
-                                get_class("test", "A", &context),
-                                Default::default(),
-                            )),
-                    ]),
-                    PreInferenceVariance::Invariant,
-                )),
+                .mk_quantified(tparam_of("ConstrainedBox", &context)),
             &context,
         ),
     );
@@ -780,4 +658,14 @@ class MyTypedDict(TypedDict):
             &context,
         ),
     );
+}
+
+/// The first type parameter of the class `name` in module `test`.
+fn tparam_of(name: &str, context: &ModuleContext) -> Quantified {
+    get_class("test", name, context)
+        .tparams(context.resolver.type_env())
+        .iter()
+        .next()
+        .expect("the class has a type parameter")
+        .clone()
 }

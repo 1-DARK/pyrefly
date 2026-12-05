@@ -15,7 +15,6 @@ use crate::declaration::DeclarationId;
 use crate::declaration::DeclarationPosition;
 use crate::function::FuncDef;
 use crate::function::FuncDefId;
-use crate::quantified::Quantified;
 use crate::quantified::TParamDecl;
 use crate::stdlib::Stdlib;
 use crate::type_alias::TypeAliasDef;
@@ -57,18 +56,6 @@ pub trait TypeEnv {
 
     /// A class's type parameters, which are empty if the class is not generic.
     fn class_tparams<'a>(&'a self, cls: &'a Class) -> &'a TParams;
-
-    /// A type variable's bound or constraints. The default reads the restriction stored in the
-    /// `Quantified` itself.
-    fn type_var_restriction<'a>(&'a self, q: &'a Quantified) -> &'a Restriction {
-        q.inline_restriction()
-    }
-
-    /// A type variable's default. The default reads the default stored in the `Quantified`
-    /// itself.
-    fn type_var_default<'a>(&'a self, q: &'a Quantified) -> Option<&'a Type> {
-        q.inline_default()
-    }
 
     /// The bound or constraints written by a type parameter declaration that writes one.
     fn declared_restriction<'a>(&'a self, decl: &'a TParamDecl) -> &'a Restriction;

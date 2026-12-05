@@ -1830,17 +1830,15 @@ mod tests {
         }
     }
 
-    fn quantified_type_var(bound: Type) -> Type {
+    fn quantified_type_var(bound: Type, env: &TestTypeEnv) -> Type {
         Type::Quantified(Box::new(Quantified::new(
             QuantifiedIdentity::new(
                 test_module_key("__test__"),
                 AnchorIndex::first(QuantifiedAnchor::None),
-                QuantifiedOrigin::Synthetic,
+                QuantifiedOrigin::Pep695(env.declare(Restriction::Bound(bound), None)),
             ),
             Name::new_static("N"),
             QuantifiedKind::TypeVar,
-            None,
-            Restriction::Bound(bound),
             PreInferenceVariance::Invariant,
         )))
     }
@@ -1867,7 +1865,7 @@ mod tests {
     fn gradual_size_bound_type_var_requires_exact_bound() {
         let env = &TestTypeEnv::new();
         assert!(is_gradual_size_bound_type_var(
-            &quantified_type_var(gradual_size()),
+            &quantified_type_var(gradual_size(), env),
             env
         ));
 
@@ -1877,7 +1875,7 @@ mod tests {
         ));
 
         assert!(!is_gradual_size_bound_type_var(
-            &quantified_type_var(Type::Int(Int::Literal(5))),
+            &quantified_type_var(Type::Int(Int::Literal(5)), env),
             env
         ));
     }
@@ -1891,7 +1889,7 @@ mod tests {
         ] {
             assert!(is_optional_int(&optional));
             assert!(is_optional_int_bound_type_var(
-                &quantified_type_var(optional.clone()),
+                &quantified_type_var(optional.clone(), env),
                 env
             ));
             assert!(is_optional_int_bound_type_var(
@@ -1903,7 +1901,7 @@ mod tests {
         let narrow = Type::union(vec![Type::Int(Int::Literal(3)), Type::None]);
         assert!(!is_optional_int(&narrow));
         assert!(!is_optional_int_bound_type_var(
-            &quantified_type_var(narrow.clone()),
+            &quantified_type_var(narrow.clone(), env),
             env
         ));
         assert!(!is_optional_int_bound_type_var(

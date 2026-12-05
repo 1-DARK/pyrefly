@@ -56,7 +56,6 @@ use crate::types::quantified::QuantifiedIdentity;
 use crate::types::quantified::QuantifiedOrigin;
 use crate::types::read_only::ReadOnlyReason;
 use crate::types::type_var::PreInferenceVariance;
-use crate::types::type_var::Restriction;
 use crate::types::typed_dict::TypedDictField;
 use crate::types::types::Forall;
 use crate::types::types::Overload;
@@ -606,13 +605,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             AnchorIndex::first(QuantifiedAnchor::Class(cls.index())),
             QuantifiedOrigin::synthetic(),
         );
-        let q = Quantified::type_var(
-            Name::new("_T"),
-            identity,
-            None,
-            Restriction::Unrestricted,
-            PreInferenceVariance::Invariant,
-        );
+        let q = Quantified::type_var(Name::new("_T"), identity, PreInferenceVariance::Invariant);
         let tparams = vec![q.clone()];
         OverloadType::Forall(Forall {
             tparams: Arc::new(TParams::new(tparams)),

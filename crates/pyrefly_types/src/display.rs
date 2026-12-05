@@ -319,7 +319,7 @@ impl<'a> TypeDisplayContext<'a> {
                 self.add_qname(qname);
             }
             // Type parameters are displayed with their bounds and defaults, which the type does
-            // not always contain.
+            // not contain.
             let mut add_bounds_and_default = |q: &'a Quantified| {
                 if self.added_tparams.insert(q.identity().clone()) {
                     bounds_and_defaults
@@ -2176,8 +2176,6 @@ pub mod tests {
             identity,
             Name::new(name),
             kind,
-            None,
-            Restriction::Unrestricted,
             PreInferenceVariance::Invariant,
         )
     }
@@ -2239,8 +2237,12 @@ pub mod tests {
             fake_class(&env, "C", "hidden", 0),
             TArgs::default(),
         ));
-        let tparam = fake_tparam(0, "T", QuantifiedKind::TypeVar)
-            .with_restriction(Restriction::Bound(hidden));
+        let tparam = env.type_param(
+            "T",
+            QuantifiedKind::TypeVar,
+            Restriction::Bound(hidden),
+            None,
+        );
         let visible = Type::ClassType(ClassType::new(
             fake_class(&env, "C", "visible", 0),
             TArgs::new(fake_tparams(vec![tparam]), vec![Type::None]),

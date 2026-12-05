@@ -233,8 +233,6 @@ impl TestTypeEnv {
                 ),
                 Name::new(name),
                 QuantifiedKind::TypeVar,
-                None,
-                Restriction::Unrestricted,
                 variance,
             )
         };
@@ -352,8 +350,6 @@ impl TestTypeEnv {
             ),
             Name::new(name),
             kind,
-            None,
-            Restriction::Unrestricted,
             PreInferenceVariance::Invariant,
         )
     }
@@ -509,21 +505,6 @@ mod tests {
     use crate::heap::TypeHeap;
     use crate::known_class::KnownClass;
 
-    fn type_var(name: &str, restriction: Restriction, default: Option<Type>) -> Quantified {
-        Quantified::new(
-            QuantifiedIdentity::new(
-                test_module_key("foo"),
-                AnchorIndex::first(QuantifiedAnchor::None),
-                QuantifiedOrigin::Synthetic,
-            ),
-            Name::new(name),
-            QuantifiedKind::TypeVar,
-            default,
-            restriction,
-            PreInferenceVariance::Covariant,
-        )
-    }
-
     #[test]
     fn test_classes_are_distinct() {
         let env = TestTypeEnv::new();
@@ -612,7 +593,12 @@ mod tests {
     #[test]
     fn test_class_tparams() {
         let env = TestTypeEnv::new();
-        let t = type_var("T", Restriction::Unrestricted, None);
+        let t = env.type_param(
+            "T",
+            QuantifiedKind::TypeVar,
+            Restriction::Unrestricted,
+            None,
+        );
         let tparams = TParams::new(vec![t]);
         let cls = env.generic_class("foo", "Box", tparams.clone());
         assert_eq!(cls.tparams(&env), &tparams);
@@ -648,15 +634,44 @@ mod tests {
     fn test_quantified_reads() {
         let env = TestTypeEnv::new();
         let int = env.stdlib().int().clone().to_type();
-        let t = type_var("T", Restriction::Bound(int.clone()), Some(int.clone()));
+        let t = env.type_param(
+            "T",
+            QuantifiedKind::TypeVar,
+            Restriction::Bound(int.clone()),
+            Some(int.clone()),
+        );
         assert_eq!(t.name_in(&env).as_str(), "T");
         assert_eq!(t.restriction(&env), &Restriction::Bound(int.clone()));
         assert_eq!(t.default(&env), Some(&int));
-        assert_eq!(t.variance_in(&env), PreInferenceVariance::Covariant);
+        assert_eq!(t.variance_in(&env), PreInferenceVariance::Invariant);
 
-        let u = type_var("U", Restriction::Unrestricted, None);
+        let u = env.type_param(
+            "U",
+            QuantifiedKind::TypeVar,
+            Restriction::Unrestricted,
+            None,
+        );
         assert_eq!(u.restriction(&env), &Restriction::Unrestricted);
         assert_eq!(u.default(&env), None);
+    }
+
+    /// Every specialization of a class shares one receiver identity, and each receiver keeps the
+    /// bound it was created with.
+    #[test]
+    fn test_receiver_identity_ignores_its_bound() {
+        let env = TestTypeEnv::new();
+        let identity = QuantifiedIdentity::new(
+            test_module_key("foo"),
+            AnchorIndex::first(QuantifiedAnchor::None),
+            QuantifiedOrigin::SelfOf,
+        );
+        let int = env.stdlib().int().clone().to_type();
+        let str = env.stdlib().str().clone().to_type();
+        let x = Quantified::receiver(identity.clone(), Name::new_static("Self"), int.clone());
+        let y = Quantified::receiver(identity, Name::new_static("Self"), str.clone());
+        assert_eq!(x, y);
+        assert_eq!(x.restriction(&env), &Restriction::Bound(int));
+        assert_eq!(y.restriction(&env), &Restriction::Bound(str));
     }
 
     #[test]

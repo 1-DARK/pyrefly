@@ -96,7 +96,8 @@ pub enum QuantifiedOrigin {
     InferredLegacy(TParamDecl),
     /// A PEP 695 type parameter declared by the `TParamDecl`.
     Pep695(TParamDecl),
-    /// Synthetic quantified created by pyrefly rather than written in source.
+    /// Synthetic quantified created by pyrefly rather than written in source, with no bound and
+    /// no default.
     Synthetic,
     /// The `Self` of `__new__` on an instance of the class that the anchor names. Its bound is the
     /// instance's type, which the quantified stores, because it can be any specialization of the
@@ -122,6 +123,14 @@ pub enum QuantifiedOrigin {
 impl QuantifiedOrigin {
     pub fn synthetic() -> Self {
         Self::Synthetic
+    }
+
+    /// Whether the quantified is a receiver, whose bound it stores.
+    pub fn is_receiver(&self) -> bool {
+        matches!(
+            self,
+            Self::SelfOf | Self::UnboundMethodSelf | Self::MethodReceiver
+        )
     }
 }
 
@@ -268,8 +277,11 @@ pub struct Quantified {
     identity: QuantifiedIdentity,
     pub name: Name,
     pub kind: QuantifiedKind,
-    default: Option<Type>,
-    restriction: Restriction,
+    /// The bound of a receiver (`SelfOf`, `UnboundMethodSelf` or `MethodReceiver`). It is the type
+    /// of the receiver rather than something a declaration determines: it can be any
+    /// specialization of the receiver's class and can contain solver variables, so it is part of
+    /// this type, which visits it, but not of the identity. `None` for every other origin.
+    receiver_bound: Option<Box<Restriction>>,
     /// The *declared* variance of this type parameter, as specified by the user.
     /// For function type parameters, variance has no meaning.
     /// We store it here for convenience of our variance inference and checking
@@ -284,28 +296,11 @@ pub struct Quantified {
 }
 
 impl Quantified {
-    pub fn with_restriction(self, restriction: Restriction) -> Self {
-        Self {
-            restriction,
-            ..self
-        }
-    }
-
     pub fn with_needs_finalization(self) -> Self {
         Self {
             needs_finalization: true,
             ..self
         }
-    }
-
-    /// The restriction stored in this parameter, for rewriting while the parameter is being built.
-    pub fn restriction_mut(&mut self) -> &mut Restriction {
-        &mut self.restriction
-    }
-
-    /// The default stored in this parameter, for rewriting while the parameter is being built.
-    pub fn default_mut(&mut self) -> Option<&mut Type> {
-        self.default.as_mut()
     }
 }
 
@@ -443,17 +438,32 @@ impl Quantified {
         identity: QuantifiedIdentity,
         name: Name,
         kind: QuantifiedKind,
-        default: Option<Type>,
-        restriction: Restriction,
         variance: PreInferenceVariance,
     ) -> Self {
+        debug_assert!(
+            !identity.origin.is_receiver(),
+            "a receiver is created with its bound by `Quantified::receiver`"
+        );
         Quantified {
             identity,
             name,
             kind,
-            default,
-            restriction,
+            receiver_bound: None,
             variance,
+            owner: None,
+            needs_finalization: false,
+        }
+    }
+
+    /// A receiver type parameter (see `QuantifiedOrigin::is_receiver`), bounded by `bound`.
+    pub fn receiver(identity: QuantifiedIdentity, name: Name, bound: Type) -> Self {
+        debug_assert!(identity.origin.is_receiver());
+        Quantified {
+            identity,
+            name,
+            kind: QuantifiedKind::TypeVar,
+            receiver_bound: Some(Box::new(Restriction::Bound(bound))),
+            variance: PreInferenceVariance::Undefined,
             owner: None,
             needs_finalization: false,
         }
@@ -467,29 +477,13 @@ impl Quantified {
     pub fn type_var(
         name: Name,
         identity: QuantifiedIdentity,
-        default: Option<Type>,
-        restriction: Restriction,
         variance: PreInferenceVariance,
     ) -> Self {
-        Self::new(
-            identity,
-            name,
-            QuantifiedKind::TypeVar,
-            default,
-            restriction,
-            variance,
-        )
+        Self::new(identity, name, QuantifiedKind::TypeVar, variance)
     }
 
     pub fn from_type_var_like(x: &dyn TypeVarLike, identity: QuantifiedIdentity) -> Self {
-        Self::new(
-            identity,
-            x.qname().id().clone(),
-            x.kind(),
-            None,
-            Restriction::Unrestricted,
-            x.variance(),
-        )
+        Self::new(identity, x.qname().id().clone(), x.kind(), x.variance())
     }
 
     pub fn to_type(self, heap: &TypeHeap) -> Type {
@@ -574,12 +568,15 @@ impl Quantified {
                 &SHAPE_BOUND
             }
             QuantifiedOrigin::MapIntTuplesParameter => &MAPPER_BOUND,
-            QuantifiedOrigin::ShapeDeclaration { .. } => &UNRESTRICTED,
-            QuantifiedOrigin::Synthetic
-            | QuantifiedOrigin::SelfOf
+            QuantifiedOrigin::SelfOf
             | QuantifiedOrigin::UnboundMethodSelf
-            | QuantifiedOrigin::MethodReceiver
-            | QuantifiedOrigin::NormalizedMapIntTuplesParameter => env.type_var_restriction(self),
+            | QuantifiedOrigin::MethodReceiver => self
+                .receiver_bound
+                .as_deref()
+                .expect("`Quantified::receiver` stores a receiver's bound"),
+            QuantifiedOrigin::ShapeDeclaration { .. }
+            | QuantifiedOrigin::Synthetic
+            | QuantifiedOrigin::NormalizedMapIntTuplesParameter => &UNRESTRICTED,
         }
     }
 
@@ -615,27 +612,14 @@ impl Quantified {
             | QuantifiedOrigin::SelfOf
             | QuantifiedOrigin::UnboundMethodSelf
             | QuantifiedOrigin::MethodReceiver
-            | QuantifiedOrigin::MapIntTuplesParameter => None,
-            QuantifiedOrigin::Synthetic | QuantifiedOrigin::NormalizedMapIntTuplesParameter => {
-                env.type_var_default(self)
-            }
+            | QuantifiedOrigin::Synthetic
+            | QuantifiedOrigin::MapIntTuplesParameter
+            | QuantifiedOrigin::NormalizedMapIntTuplesParameter => None,
         }
     }
 
     pub fn variance_in<E: TypeEnv + ?Sized>(&self, _env: &E) -> PreInferenceVariance {
         self.variance
-    }
-
-    /// The restriction stored in this `Quantified`, which `TypeEnv::type_var_restriction`
-    /// returns by default.
-    pub(crate) fn inline_restriction(&self) -> &Restriction {
-        &self.restriction
-    }
-
-    /// The default stored in this `Quantified`, which `TypeEnv::type_var_default` returns by
-    /// default.
-    pub(crate) fn inline_default(&self) -> Option<&Type> {
-        self.default.as_ref()
     }
 
     pub fn is_type_var(&self) -> bool {

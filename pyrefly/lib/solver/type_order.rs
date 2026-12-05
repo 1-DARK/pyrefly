@@ -40,7 +40,6 @@ use crate::types::class::ClassType;
 use crate::types::env::TypeEnv;
 use crate::types::function::FuncDef;
 use crate::types::function::FuncDefId;
-use crate::types::quantified::Quantified;
 use crate::types::quantified::TParamDecl;
 use crate::types::stdlib::Stdlib;
 use crate::types::type_var::Restriction;
@@ -87,14 +86,6 @@ impl<Ans: LookupAnswer> TypeEnv for TypeOrder<'_, Ans> {
         declaration: DeclarationId,
     ) -> Option<DeclarationPosition<'_>> {
         self.0.declaration_position(module, declaration)
-    }
-
-    fn type_var_restriction<'a>(&'a self, q: &'a Quantified) -> &'a Restriction {
-        self.0.type_var_restriction(q)
-    }
-
-    fn type_var_default<'a>(&'a self, q: &'a Quantified) -> Option<&'a Type> {
-        self.0.type_var_default(q)
     }
 
     fn declared_restriction<'a>(&'a self, decl: &'a TParamDecl) -> &'a Restriction {

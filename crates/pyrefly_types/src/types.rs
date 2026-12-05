@@ -274,65 +274,6 @@ impl TParams {
     pub fn extend(&mut self, other: &TParams) {
         self.0.extend(other.iter().cloned());
     }
-
-    /// Strip the type arguments through which these type parameters, which belong to `owner`,
-    /// would contain themselves.
-    ///
-    /// A bound, constraint or default can name `owner`, directly or through other classes whose
-    /// own type parameters name `owner`. Type arguments carry their class's type parameters, so
-    /// while such a cycle is solved, each iteration would embed the previous iteration's type
-    /// parameters one level deeper, and the iterations would never agree. That nesting goes
-    /// through a class type that is `owner` or whose type parameters name `owner`, so stripping
-    /// the type arguments of exactly those class types ends it. Every other type argument is kept.
-    pub fn truncate_recursive_targs(self, owner: &Class) -> Self {
-        let mut strip = |t: &mut Type| {
-            if let Type::ClassType(ct) = t
-                && !ct.targs().is_empty()
-                && (ct.class_object() == owner
-                    || Self::mentions(ct.targs().tparams(), owner, &mut SmallSet::new()))
-            {
-                *t = Type::ClassType(ClassType::new(ct.class_object().dupe(), TArgs::default()));
-            }
-        };
-        let quantifieds = self
-            .0
-            .into_iter()
-            .map(|mut q| {
-                match q.restriction_mut() {
-                    Restriction::Bound(ty) => ty.transform_mut(&mut strip),
-                    Restriction::Constraints(tys) => {
-                        tys.iter_mut().for_each(|ty| ty.transform_mut(&mut strip))
-                    }
-                    Restriction::ShapeExtension(_) | Restriction::Unrestricted => {}
-                }
-                if let Some(default) = q.default_mut() {
-                    default.transform_mut(&mut strip);
-                }
-                q
-            })
-            .collect();
-        Self(quantifieds)
-    }
-
-    /// Whether a bound, constraint or default of `tparams` names `owner`, directly or through the
-    /// type parameters that the class types in it carry. `visited` holds the type parameters
-    /// already searched, by address, since the type arguments of one class can carry type
-    /// parameters from different iterations of a cycle.
-    fn mentions(tparams: &TParams, owner: &Class, visited: &mut SmallSet<*const TParams>) -> bool {
-        if !visited.insert(tparams as *const TParams) {
-            return false;
-        }
-        let mut found = false;
-        tparams.visit(&mut |ty: &Type| {
-            ty.universe(&mut |t| {
-                if !found && let Type::ClassType(ct) | Type::SelfType(ct) = t {
-                    found = ct.class_object() == owner
-                        || Self::mentions(ct.targs().tparams(), owner, visited);
-                }
-            })
-        });
-        found
-    }
 }
 
 /// The type arguments of a class instance, together with the class's type parameters, and the
@@ -3138,8 +3079,6 @@ mod tests {
             ),
             Name::new_static(name),
             QuantifiedKind::TypeVar,
-            None,
-            Restriction::Unrestricted,
             PreInferenceVariance::Undefined,
         )
     }
@@ -3162,16 +3101,18 @@ mod tests {
 
     #[test]
     fn test_targs_visit_only_visits_applied_arguments() {
+        let env = &TestTypeEnv::new();
         let tparam = Quantified::new(
             QuantifiedIdentity::new(
                 test_module_key("test"),
                 AnchorIndex::first(QuantifiedAnchor::None),
-                QuantifiedOrigin::Synthetic,
+                QuantifiedOrigin::Pep695(env.declare(
+                    Restriction::Bound(Type::LiteralString(LitStyle::Implicit)),
+                    Some(Type::None),
+                )),
             ),
             Name::new_static("T"),
             QuantifiedKind::TypeVar,
-            Some(Type::None),
-            Restriction::Bound(Type::LiteralString(LitStyle::Implicit)),
             PreInferenceVariance::Undefined,
         );
         let targs = TArgs::new(Arc::new(TParams::new(vec![tparam])), vec![Type::Ellipsis]);

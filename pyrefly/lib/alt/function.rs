@@ -32,7 +32,6 @@ use pyrefly_types::quantified::QuantifiedIdentity;
 use pyrefly_types::quantified::QuantifiedKind;
 use pyrefly_types::quantified::QuantifiedOrigin;
 use pyrefly_types::type_level_dsl::ParsedTypeShapeDslFunction;
-use pyrefly_types::type_var::PreInferenceVariance;
 use pyrefly_types::type_var::Restriction;
 use pyrefly_types::types::AnyStyle;
 use pyrefly_types::types::BoundMethod;
@@ -676,16 +675,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     Some(Quantified::as_gradual_type_helper(q.kind(), None, self))
                 });
                 let class = self.heap.mk_type_of(instance.clone());
-                let receiver = Quantified::type_var(
-                    Name::new_static("Receiver"),
+                let receiver = Quantified::receiver(
                     QuantifiedIdentity::new(
                         self.module().key(),
                         AnchorIndex::first(QuantifiedAnchor::Function(def_index)),
                         QuantifiedOrigin::MethodReceiver,
                     ),
-                    None,
-                    Restriction::Bound(self.unions(vec![instance, class])),
-                    PreInferenceVariance::Undefined,
+                    Name::new_static("Receiver"),
+                    self.unions(vec![instance, class]),
                 );
                 self_type = Some(self.heap.mk_quantified(receiver.clone()));
                 receiver_tparam = Some(receiver);

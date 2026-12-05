@@ -19,7 +19,6 @@ use pyrefly_types::quantified::QuantifiedKind;
 use pyrefly_types::quantified::QuantifiedOrigin;
 use pyrefly_types::type_level_dsl::ParsedTypeShapeDslFunction;
 use pyrefly_types::type_var::PreInferenceVariance;
-use pyrefly_types::type_var::Restriction;
 use ruff_python_ast::Decorator;
 use ruff_python_ast::Expr;
 use ruff_python_ast::ExprCall;
@@ -927,8 +926,6 @@ impl BindingsBuilder<'_> {
                 ),
                 name,
                 quantified_kind,
-                None,
-                Restriction::Unrestricted,
                 variance,
             ));
         }

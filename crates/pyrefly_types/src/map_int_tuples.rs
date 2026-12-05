@@ -56,7 +56,6 @@ use crate::type_level_dsl::TypeShapeDslDomain;
 use crate::type_ord::TypeOrd;
 use crate::type_ord::TypeOrdCtx;
 use crate::type_var::PreInferenceVariance;
-use crate::type_var::Restriction;
 use crate::types::Type;
 
 /// The module of the binders that normalized mappers use, which is not a real module.
@@ -75,8 +74,6 @@ fn normalized_mapper(depth: u32) -> Quantified {
             AnchorIndex::new(QuantifiedAnchor::None, depth),
             QuantifiedOrigin::NormalizedMapIntTuplesParameter,
         ),
-        None,
-        Restriction::Unrestricted,
         PreInferenceVariance::Invariant,
     )
 }
@@ -285,8 +282,6 @@ pub fn map_int_tuples_mapper_binder(
             AnchorIndex::first(QuantifiedAnchor::LambdaParameter(lambda_param)),
             QuantifiedOrigin::MapIntTuplesParameter,
         ),
-        None,
-        Restriction::Unrestricted,
         PreInferenceVariance::Invariant,
     )
 }
@@ -531,7 +526,6 @@ mod tests {
     use crate::test_type_env::test_module_key;
     use crate::type_level_dsl::TypeLevelDslCall;
     use crate::type_var::PreInferenceVariance;
-    use crate::type_var::Restriction;
     use crate::types::AnyStyle;
 
     fn binder(name: &'static str, index: u32) -> Quantified {
@@ -542,8 +536,6 @@ mod tests {
                 AnchorIndex::new(QuantifiedAnchor::None, index),
                 QuantifiedOrigin::synthetic(),
             ),
-            None,
-            Restriction::Unrestricted,
             PreInferenceVariance::Invariant,
         )
     }
@@ -609,8 +601,6 @@ mod tests {
                 AnchorIndex::new(QuantifiedAnchor::None, 1),
                 QuantifiedOrigin::synthetic(),
             ),
-            None,
-            Restriction::Unrestricted,
             PreInferenceVariance::Invariant,
         );
         let lambda = TypeLambda::new(
@@ -707,8 +697,6 @@ mod tests {
             ),
             Name::new_static("Ts"),
             QuantifiedKind::TypeVarTuple,
-            None,
-            Restriction::Unrestricted,
             PreInferenceVariance::Invariant,
         )));
         let source = Tuple::unpacked(vec![int_tuple(&[1], env)], middle, Vec::new());
@@ -839,8 +827,6 @@ mod tests {
                 AnchorIndex::new(QuantifiedAnchor::None, 3),
                 QuantifiedOrigin::synthetic(),
             ),
-            None,
-            Restriction::Unrestricted,
             PreInferenceVariance::Invariant,
         );
         let mut call = TypeLevelDslCall::map_int_tuples(

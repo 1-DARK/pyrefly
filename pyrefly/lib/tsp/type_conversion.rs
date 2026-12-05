@@ -1220,7 +1220,6 @@ mod tests {
     use pyrefly_types::tuple::Tuple;
     use pyrefly_types::type_alias::TypeAliasIndex;
     use pyrefly_types::type_var::PreInferenceVariance;
-    use pyrefly_types::type_var::Restriction;
     use pyrefly_types::type_var_tuple::TypeVarTuple;
     use pyrefly_types::types::AnyStyle;
     use pyrefly_types::types::NeverStyle;
@@ -1245,13 +1244,7 @@ mod tests {
             AnchorIndex::first(QuantifiedAnchor::None),
             origin(test_decl(module, name)),
         );
-        Quantified::type_var(
-            Name::new(name),
-            identity,
-            None,
-            Restriction::Unrestricted,
-            PreInferenceVariance::Invariant,
-        )
+        Quantified::type_var(Name::new(name), identity, PreInferenceVariance::Invariant)
     }
 
     /// Build a TSP `SynthesizedType` whose stub content is the type's display

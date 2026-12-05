@@ -327,7 +327,6 @@ mod tests {
     use crate::quantified::QuantifiedOrigin;
     use crate::test_type_env::test_module_key;
     use crate::type_var::PreInferenceVariance;
-    use crate::type_var::Restriction;
     use crate::types::Forallable;
     use crate::types::TParams;
     use crate::types::Type;
@@ -424,8 +423,6 @@ mod tests {
                 ),
                 Name::new_static("test"),
                 QuantifiedKind::TypeVar,
-                None,
-                Restriction::Unrestricted,
                 PreInferenceVariance::Invariant,
             );
 
