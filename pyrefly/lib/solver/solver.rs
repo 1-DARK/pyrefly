@@ -5213,30 +5213,32 @@ mod tests {
             );
         }
 
-        let snapshot = solver.snapshot_reachable_vars(&[&Type::Var(outer)]);
-        solver
-            .variables
-            .lock()
-            .update(inner, Variable::answer(Type::Any(AnyStyle::Explicit)));
-        solver
-            .variables
-            .lock()
-            .update(upper_inner, Variable::answer(Type::Any(AnyStyle::Explicit)));
-        solver.restore_vars(snapshot);
+        for _ in 0..2 {
+            let snapshot = solver.snapshot_reachable_vars(&[&Type::Var(outer)]);
+            solver
+                .variables
+                .lock()
+                .update(inner, Variable::answer(Type::Any(AnyStyle::Explicit)));
+            solver
+                .variables
+                .lock()
+                .update(upper_inner, Variable::answer(Type::Any(AnyStyle::Explicit)));
+            solver.restore_vars(snapshot);
 
-        assert!(
-            matches!(&*solver.variables.lock().get(inner), Variable::Answer { ty, .. } if *ty == Type::None),
-            "rollback must include variables reachable only through existing bounds"
-        );
-        assert_eq!(
-            solver.variables.lock().get_root(inner_alias),
-            inner,
-            "rollback must preserve union-find links reached through existing bounds"
-        );
-        assert!(
-            matches!(&*solver.variables.lock().get(upper_inner), Variable::Answer { ty, .. } if *ty == Type::None),
-            "rollback must include variables reachable only through upper bounds"
-        );
+            assert!(
+                matches!(&*solver.variables.lock().get(inner), Variable::Answer { ty, .. } if *ty == Type::None),
+                "a retry must see the restored lower bound"
+            );
+            assert_eq!(
+                solver.variables.lock().get_root(inner_alias),
+                inner,
+                "rollback must preserve union-find links reached through existing bounds"
+            );
+            assert!(
+                matches!(&*solver.variables.lock().get(upper_inner), Variable::Answer { ty, .. } if *ty == Type::None),
+                "a retry must see the restored upper bound"
+            );
+        }
     }
 
     fn quantified(kind: QuantifiedKind, index: u32) -> Quantified {

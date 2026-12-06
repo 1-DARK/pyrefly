@@ -10,6 +10,803 @@
 use crate::test::util::TestEnv;
 use crate::testcase;
 
+// Guided by pyright's overloadOverlap samples; call selection follows Pyrefly semantics.
+testcase!(
+    test_callable_never_keyword_tail_collision,
+    r#"
+from typing import Never, Protocol, assert_type
+
+type EmptyTail = Never
+class NoExtra(Protocol):
+    def __call__(self, y: int, /, **kw: Never) -> int: ...
+class AliasNoExtra(Protocol):
+    def __call__(self, y: int, /, **kw: EmptyTail) -> int: ...
+
+def accepts(x: int, **kw: object) -> int:
+    return x
+
+plain: NoExtra = accepts
+alias: AliasNoExtra = accepts
+empty: dict[str, Never] = {}
+assert_type(plain(1), int)
+assert_type(plain(1, **empty), int)
+assert_type(alias(1, **empty), int)
+"#,
+);
+
+testcase!(
+    bug = "Inhabited keyword tails can rebind consumed positional names",
+    test_callable_never_union_keyword_tail_collision,
+    r#"
+from typing import Never, Protocol
+
+class Inhabited(Protocol):
+    def __call__(self, y: int, /, **kw: str | Never) -> int: ...
+
+def accepts(x: int, **kw: object) -> int:
+    return x
+
+inhabited: Inhabited = accepts
+"#,
+);
+
+testcase!(
+    test_overload_open_typed_dict_splat_surface,
+    r#"
+from typing import TypedDict, Unpack, assert_type, overload
+
+class Opts(TypedDict):
+    name: str
+class More(Opts):
+    mu: int
+
+@overload
+def f(*, name: str) -> int: ...
+@overload
+def f(**kw: Unpack[Opts]) -> str: ...
+def f(**kw: object) -> int | str:
+    return "s" if "mu" in kw else 0
+
+def use(d: More) -> None:
+    assert_type(f(**d), str)
+assert_type(f(name="s"), int)
+"#,
+);
+
+testcase!(
+    bug = "Covered overloads are not diagnosed",
+    test_overlapping_overload_shadowed,
+    r#"
+from typing import Any, Never, Protocol, assert_type, overload
+
+@overload
+def broad(x: object) -> int: ...
+@overload
+def broad(x: int) -> str: ...
+def broad(x: Any) -> Any: ...
+assert_type(broad(1), int)
+
+from missing_overload_backend import Result  # E: Cannot find module `missing_overload_backend`
+
+# Return-only recovery does not weaken the input contract.
+@overload
+def return_only(x: object) -> Result: ...
+@overload
+def return_only(x: int) -> str: ...
+def return_only(x: Any) -> Any: ...
+
+@overload
+def identical(x: int) -> Never: ...
+@overload
+def identical(x: int) -> int: ...
+def identical(x: Any) -> Any: ...
+
+class Stub(Protocol):
+    @overload
+    def method(self, x: object) -> int: ...
+    @overload
+    def method(self, x: str) -> str: ...
+"#,
+);
+
+testcase!(
+    bug = "Covered overload argument shapes are not diagnosed",
+    test_overlapping_overload_shadowed_shapes,
+    r#"
+from typing import Any, overload
+
+@overload
+def defaults(x: float, y: float = 0, *, label: object = "") -> int: ...
+@overload
+def defaults(x: int) -> str: ...
+def defaults(x: Any, y: Any = 0, *, label: Any = "") -> Any: ...
+
+@overload
+def variadic(*args: object, **kwargs: object) -> int: ...
+@overload
+def variadic(x: int, *, label: str) -> str: ...
+def variadic(*args: Any, **kwargs: Any) -> Any: ...
+
+@overload
+def keywords(*, x: object, y: object = 0) -> int: ...
+@overload
+def keywords(*, y: int, x: int) -> str: ...
+def keywords(**kwargs: Any) -> Any: ...
+"#,
+);
+
+testcase!(
+    bug = "Unsafe partial overlaps are not diagnosed",
+    test_overlapping_overload_partial,
+    r#"
+from typing import Any, Protocol, overload
+
+@overload
+def union(x: int | str) -> int | bytes: ...
+@overload
+def union(x: str | bytes) -> str | bytes: ...
+def union(x: Any) -> Any: ...
+
+@overload
+def narrow(x: int) -> str: ...
+@overload
+def narrow(x: float) -> int: ...
+def narrow(x: Any) -> Any: ...
+
+class Stub(Protocol):
+    @overload
+    def method(self, x: int) -> str: ...
+    @overload
+    def method(self, x: object) -> int: ...
+"#,
+);
+
+testcase!(
+    bug = "Unsafe overlaps through omitted defaults are not diagnosed",
+    test_overlapping_overload_partial_shapes,
+    r#"
+from typing import Any, overload
+
+@overload
+def omitted(x: None = None) -> None: ...
+@overload
+def omitted(x: bool = False) -> bool: ...
+def omitted(x: Any = None) -> Any: ...
+
+@overload
+def keywords(*, x: int, mode: None = None) -> int: ...
+@overload
+def keywords(*, x: object, mode: bool = False) -> str: ...
+def keywords(**kwargs: Any) -> Any: ...
+
+@overload
+def positional(x: int, /) -> int: ...
+@overload
+def positional(y: object, /) -> str: ...
+def positional(*args: Any) -> Any: ...
+
+@overload
+def variadic(x: int) -> int: ...
+@overload
+def variadic(*args: object, **kwargs: object) -> str: ...
+def variadic(*args: Any, **kwargs: Any) -> Any: ...
+"#,
+);
+
+testcase!(
+    bug = "Generic overload coverage is not diagnosed",
+    test_overlapping_overload_generics,
+    r#"
+from typing import Any, assert_type, overload
+
+@overload
+def generic[T](x: T) -> T: ...
+@overload
+def generic(x: int) -> str: ...
+def generic(x: Any) -> Any: ...
+assert_type(generic(1), int)
+
+@overload
+def bounded[T: int](x: T) -> T: ...
+@overload
+def bounded(x: bool) -> str: ...
+def bounded(x: Any) -> Any: ...
+
+@overload
+def fixed_return[T: int](x: T) -> str: ...
+@overload
+def fixed_return(x: object) -> int: ...
+def fixed_return(x: Any) -> Any: ...
+
+class Box[T]:
+    @overload
+    def method(self: "Box[int]", x: int) -> int: ...
+    @overload
+    def method(self: "Box[str]", x: int) -> str: ...
+    def method(self, x: Any) -> Any: ...
+
+assert_type(Box[int]().method(1), int)
+assert_type(Box[str]().method(1), str)
+"#,
+);
+
+testcase!(
+    test_overlapping_overload_valid,
+    r#"
+from typing import Any, Never, assert_type, overload
+
+@overload
+def safe(x: int) -> int: ...
+@overload
+def safe(x: object) -> int | str: ...
+def safe(x: Any) -> Any: ...
+assert_type(safe(1), int)
+
+@overload
+def bottom(x: int) -> Never: ...
+@overload
+def bottom(x: object) -> str: ...
+def bottom(x: Any) -> Any: ...
+
+@overload
+def fallback(x: int) -> int: ...
+@overload
+def fallback(x: Any) -> Any: ...
+def fallback(x: Any) -> Any: ...
+
+@overload
+def nested_any(x: list[int]) -> int: ...
+@overload
+def nested_any(x: list[Any]) -> Any: ...
+def nested_any(x: Any) -> Any: ...
+
+@overload
+def arity(x: int, /) -> int: ...
+@overload
+def arity(x: int, y: int, /) -> str: ...
+def arity(*args: Any) -> Any: ...
+
+@overload
+def names(*, x: int) -> int: ...
+@overload
+def names(*, y: int) -> str: ...
+def names(**kwargs: Any) -> Any: ...
+
+class A: ...
+class B: ...
+class AB(A, B): ...
+@overload
+def unrelated(x: A) -> int: ...
+@overload
+def unrelated(x: B) -> str: ...
+def unrelated(x: Any) -> Any: ...
+
+@overload
+def identity(x: int) -> int: ...
+@overload
+def identity[T](x: T) -> T: ...
+def identity(x: Any) -> Any: ...
+assert_type(identity("x"), str)
+
+from missing_overload_backend import Array  # E: Cannot find module `missing_overload_backend`
+
+# Import-recovered inputs do not participate in normal overload preference.
+@overload
+def recovered_shadow(x: Array) -> int: ...
+@overload
+def recovered_shadow(x: int) -> str: ...
+def recovered_shadow(x: Any) -> Any: ...
+assert_type(recovered_shadow(1), str)
+
+@overload
+def recovered_partial(x: int) -> int: ...
+@overload
+def recovered_partial(x: Array) -> str: ...
+def recovered_partial(x: Any) -> Any: ...
+assert_type(recovered_partial(1), int)
+"#,
+);
+
+testcase!(
+    bug = "Callable comparison accepts invalid argument shapes",
+    test_callable_overload_input_shape_invariants,
+    r#"
+from typing import Protocol
+
+class KeywordOnly(Protocol):
+    def __call__(self, *, y: int) -> int: ...
+
+def needs_positional(x: int, /, *, y: int) -> int:
+    return x
+
+keyword_only: KeywordOnly = needs_positional
+
+class DuplicateKeyword(Protocol):
+    def __call__(self, y: int, /, *, x: str) -> int: ...
+
+def consumes_name(x: int, **kwargs: str) -> int:
+    return x
+
+duplicate_keyword: DuplicateKeyword = consumes_name
+
+class KeywordTail(Protocol):
+    def __call__(self, y: int, /, **kwargs: str) -> int: ...
+
+keyword_tail: KeywordTail = consumes_name
+
+class OptionalKeywordTail(Protocol):
+    def __call__(self, **kwargs: str) -> int: ...
+
+def optional_name(x: int = 0, **kwargs: str) -> int:
+    return x
+
+optional_keyword_tail: OptionalKeywordTail = optional_name  # E: is not assignable
+"#,
+);
+
+testcase!(
+    bug = "Unsafe nested callable overlap is not diagnosed",
+    test_overlapping_overload_input_boundaries,
+    r#"
+from typing import Any, Callable, assert_type, overload
+
+@overload
+def generic(xs: list[object]) -> str: ...
+@overload
+def generic[T](xs: list[T]) -> int: ...
+def generic(xs: Any) -> Any: ...
+
+@overload
+def callback(fn: Callable[[object], None]) -> str: ...
+@overload
+def callback[T](fn: Callable[[T], None]) -> int: ...
+def callback(fn: Any) -> Any: ...
+
+@overload
+def positional(x: int, /, *, y: int) -> int: ...
+@overload
+def positional(*, y: object) -> str: ...
+def positional(*args: Any, **kwargs: Any) -> Any: ...
+
+@overload
+def positional_shadow(x: int, /, *, y: int) -> int: ...
+@overload
+def positional_shadow(*, y: int) -> str: ...
+def positional_shadow(*args: Any, **kwargs: Any) -> Any: ...
+
+@overload
+def duplicate(x: int, **kwargs: str) -> int: ...
+@overload
+def duplicate(y: int, *, x: str) -> str: ...
+def duplicate(*args: Any, **kwargs: Any) -> Any: ...
+
+@overload
+def reserved_tail(x: int, **kwargs: str) -> int: ...
+@overload
+def reserved_tail(y: int, /, **kwargs: str) -> int | str: ...
+def reserved_tail(*args: Any, **kwargs: Any) -> Any: ...
+
+@overload
+def optional_tail(x: int = 0, **kwargs: str) -> int: ...
+@overload
+def optional_tail(**kwargs: str) -> int | str: ...
+def optional_tail(*args: Any, **kwargs: Any) -> Any: ...
+
+def calls(xs: list[int], cb: Callable[[int], None]) -> None:
+    assert_type(generic(xs), int)
+    assert_type(callback(cb), int)
+    assert_type(positional(y=1), str)
+    assert_type(positional_shadow(y=1), str)
+    assert_type(duplicate(1, x="s"), str)
+    assert_type(reserved_tail(1, x="s"), int | str)
+    assert_type(optional_tail(x="s"), int | str)
+    assert_type(optional_tail(), int)
+"#,
+);
+
+testcase!(
+    test_overlapping_overload_descriptor,
+    r#"
+from typing import Any, assert_type, overload
+
+class IntField:
+    @overload
+    def __get__(self, instance: None, owner: Any) -> "IntField": ...
+    @overload
+    def __get__(self, instance: object, owner: Any) -> int: ...
+    def __get__(self, instance: Any, owner: Any) -> Any: ...
+
+class Owner:
+    number = IntField()
+
+assert_type(Owner.number, IntField)
+assert_type(Owner().number, int)
+"#,
+);
+
+testcase!(
+    test_callable_gradual_keyword_tail_control,
+    r#"
+from typing import Any, Protocol
+
+class Constructor(Protocol):
+    def __call__(self, name: str, bases: tuple[type[Any], ...], namespace: dict[str, Any], /, **kwargs: Any) -> None: ...
+
+def wrapper(self: Any, *args: Any, **kwargs: Any) -> None:
+    pass
+
+constructor: Constructor = wrapper
+"#,
+);
+
+testcase!(
+    test_callable_gradual_keyword_tail_strict_control,
+    TestEnv::new().enable_strict_callable_subtyping(),
+    r#"
+from typing import Any, Protocol
+
+class Interpolator(Protocol):
+    def __call__(self, x: Any, /, *args: Any, **kwargs: Any) -> Any: ...
+
+def interpolate(x: Any, *args: Any, **kwargs: Any) -> Any:
+    return x
+
+interpolator: Interpolator = interpolate
+
+class Prefix(Protocol):
+    def __call__(self, event: str, /, *args: Any, **kwargs: Any) -> None: ...
+
+def callback(event: str, *args: Any, **kwargs: Any) -> None:
+    pass
+
+prefix: Prefix = callback
+
+class Constructor(Protocol):
+    def __call__(self, name: str, bases: tuple[type[Any], ...], namespace: dict[str, Any], /, **kwargs: Any) -> None: ...
+
+def wrapper(self: Any, *args: Any, **kwargs: Any) -> None:
+    pass
+
+constructor: Constructor = wrapper
+
+# Strict mode still validates the retained prefix and its required argument count.
+class Empty(Protocol):
+    def __call__(self) -> None: ...
+
+empty: Empty = wrapper  # E: is not assignable
+
+class IntPrefix(Protocol):
+    def __call__(self, x: int, /, *args: Any, **kwargs: Any) -> None: ...
+
+def string_prefix(x: str, *args: Any, **kwargs: Any) -> None:
+    pass
+
+int_prefix: IntPrefix = string_prefix  # E: is not assignable
+"#,
+);
+
+testcase!(
+    bug = "Unpacked positional tails can hide duplicate keyword binding",
+    test_callable_keyword_collision_unpacked_upper,
+    r#"
+from typing import Protocol
+
+class Variadic(Protocol):
+    def __call__(self, *args: *tuple[int, ...], **kwargs: int) -> int: ...
+
+def named(x: int = 0, *args: int, **kwargs: int) -> int:
+    return x
+
+variadic: Variadic = named
+
+# Positional-only names may also be supplied as keyword keys.
+def positional_only(x: int = 0, /, *args: int, **kwargs: int) -> int:
+    return x
+
+positional_control: Variadic = positional_only
+"#,
+);
+
+// Gradual parameter bounds are not sufficient evidence for universal overload coverage.
+testcase!(
+    test_overlapping_overload_materialized_bound_control,
+    r#"
+from typing import Any, Generic, TypeVar, assert_type, overload
+
+T_co = TypeVar("T_co", covariant=True)
+V_co = TypeVar("V_co", covariant=True)
+class Holder(Generic[T_co, V_co]): ...
+D_co = TypeVar("D_co", bound=Holder[Any, Any], covariant=True)
+class Arr(Generic[D_co]): ...
+class A: ...
+class B: ...
+
+@overload
+def f(x: Arr[Holder[A, int]]) -> int: ...
+@overload
+def f(x: Arr[Holder[B, Any]]) -> str: ...
+def f(x: Any) -> Any: ...
+
+def use(b: Arr[Holder[B, int]]) -> None:
+    assert_type(f(b), str)
+
+class Recursive[T: "Recursive[Any]"]: ...
+def recursive_bound(x: Recursive[Any]) -> None:
+    assert_type(x, Recursive[Any])
+
+def erased_bound(x: Arr[Any]) -> None:
+    assert_type(x, Arr[Any])
+
+class StaticCap[T: tuple[str, int]]: ...
+def static_cap(x: StaticCap[tuple[Any, int]]) -> None:
+    assert_type(x, StaticCap[tuple[Any, int]])
+"#,
+);
+
+testcase!(
+    test_callable_unpacked_keyword_domain,
+    r#"
+from typing import Any, Protocol, TypedDict, Unpack
+
+class Opts(TypedDict, total=False):
+    tol: float
+
+class WantsMu(Protocol):
+    def __call__(self, *, mu: int, **kw: Unpack[Opts]) -> None: ...
+
+class WantsExplicitMu(Protocol):
+    def __call__(self, *, mu: int) -> None: ...
+
+def only(**kw: Unpack[Opts]) -> None: ...
+
+wants_mu: WantsMu = only
+wants_explicit_mu: WantsExplicitMu = only
+
+# Extra fields supplied by a narrower unpacked TypedDict remain supported.
+class MoreOpts(Opts):
+    mu: int
+class WantsPayload(Protocol):
+    def __call__(self, **kw: Unpack[MoreOpts]) -> None: ...
+wants_payload: WantsPayload = only
+"#,
+);
+
+testcase!(
+    test_overlapping_overload_unpacked_keyword_control,
+    r#"
+from typing import Any, TypedDict, Unpack, assert_type, overload
+class Opts(TypedDict, total=False):
+    tol: float
+
+@overload
+def f(**kw: Unpack[Opts]) -> int: ...
+@overload
+def f(*, mu: int, **kw: Unpack[Opts]) -> str: ...
+def f(**kw: Any) -> Any: ...
+
+assert_type(f(mu=1), str)
+
+class N:
+    @overload
+    def __new__(cls, /, **kw: Unpack[Opts]) -> "N": ...
+    @overload
+    def __new__(cls, /, *, mu: int, **kw: Unpack[Opts]) -> "N": ...
+    def __new__(cls, /, **kw: Any) -> "N": ...
+
+assert_type(N(mu=1), N)
+"#,
+);
+
+testcase!(
+    test_overlapping_overload_typed_dict_payload_surface,
+    r#"
+from typing import Any, TypedDict, Unpack, assert_type, overload
+
+class Opts(TypedDict, total=False):
+    tol: float
+class OptsWithMu(Opts):
+    mu: int
+
+@overload
+def width(**kw: Unpack[Opts]) -> int: ...
+@overload
+def width(**kw: Unpack[OptsWithMu]) -> str: ...
+def width(**kw: Any) -> Any: ...
+
+assert_type(width(mu=1), str)
+
+class Concrete(TypedDict):
+    x: int
+class Gradual(TypedDict):
+    x: Any
+
+@overload
+def field(**kw: Unpack[Concrete]) -> int: ...
+@overload
+def field(**kw: Unpack[Gradual]) -> str: ...
+def field(**kw: Any) -> Any: ...
+
+assert_type(field(x="s"), str)
+"#,
+);
+
+testcase!(
+    bug = "Declared TypedDict tails miss positional keyword collisions",
+    test_callable_declared_typed_dict_keyword_tail,
+    r#"
+from typing import Protocol, TypedDict, Unpack
+
+class Extra(TypedDict, extra_items=str): ...
+class Positional(Protocol):
+    def __call__(self, y: int, /, **kw: Unpack[Extra]) -> int: ...
+class Empty(Protocol):
+    def __call__(self, **kw: Unpack[Extra]) -> int: ...
+class ExcludesX(Protocol):
+    def __call__(self, x: int, **kw: Unpack[Extra]) -> int: ...
+
+def named(x: int, **kw: Unpack[Extra]) -> int:
+    return x
+
+def optional(x: int = 0, **kw: Unpack[Extra]) -> int:
+    return x
+
+positional: Positional = named
+empty: Empty = optional  # E: is not assignable
+excluded: ExcludesX = named
+
+def positional_only(x: int, /, **kw: Unpack[Extra]) -> int:
+    return x
+positional_control: Positional = positional_only
+"#,
+);
+
+testcase!(
+    test_overlapping_overload_declared_typed_dict_tail,
+    r#"
+from typing import Any, TypedDict, Unpack, assert_type, overload
+class Extra(TypedDict, extra_items=str): ...
+
+@overload
+def f(x: int, **kw: Unpack[Extra]) -> int: ...
+@overload
+def f(y: int, /, **kw: Unpack[Extra]) -> int | str: ...
+def f(*args: Any, **kw: Any) -> Any: ...
+
+@overload
+def g(x: int = 0, **kw: Unpack[Extra]) -> int: ...
+@overload
+def g(**kw: Unpack[Extra]) -> int | str: ...
+def g(*args: Any, **kw: Any) -> Any: ...
+
+assert_type(f(1, x="s"), int | str)
+assert_type(g(x="s"), int | str)
+"#,
+);
+
+testcase!(
+    test_overlapping_overload_declared_any_keyword_tail,
+    TestEnv::new().enable_strict_callable_subtyping(),
+    r#"
+from typing import Any, Protocol, TypedDict, Unpack, assert_type, overload
+
+class Extra(TypedDict, extra_items=Any): ...
+
+@overload
+def g(x: int = 0, *args: Any, **kw: Any) -> int: ...
+@overload
+def g(**kw: Unpack[Extra]) -> int | str: ...
+def g(*args: Any, **kw: Any) -> Any: ...
+
+@overload
+def f(x: Any = 0, *args: Any, **kw: Any) -> int: ...
+@overload
+def f(y: int, /, **kw: Unpack[Extra]) -> int | str: ...
+def f(*args: Any, **kw: Any) -> Any: ...
+
+assert_type(g(x="s"), int | str)
+assert_type(f(1, x="s"), int | str)
+
+# Ordinary paired-Any compatibility does not establish coverage of all literal calls.
+class Callback(Protocol):
+    def __call__(self, **kw: Unpack[Extra]) -> int: ...
+
+def gradual(x: int = 0, *args: Any, **kw: Any) -> int:
+    return x
+
+callback: Callback = gradual
+"#,
+);
+
+testcase!(
+    test_overlapping_overload_deferred_alias_input,
+    r#"
+from typing import Any, Generic, TypeVar, assert_type, overload
+
+T_co = TypeVar("T_co", covariant=True)
+class Box(Generic[T_co]): ...
+type Loose = list[Any]
+type Wrap[S] = Box[S]
+type WrappedLoose = Wrap[Loose]
+
+@overload
+def f(x: Box[list[int]]) -> int: ...
+@overload
+def f(x: WrappedLoose) -> str: ...
+def f(x: Any) -> Any: ...
+
+def use(b: Box[list[str]], w: WrappedLoose) -> None:
+    assert_type(f(b), str)
+    assert_type(w, WrappedLoose)
+    # Ordinary alias assignability remains gradual.
+    ok: Box[list[int]] = w
+"#,
+);
+
+testcase!(
+    test_materialization_inference_gradual_bound_control,
+    r#"
+from typing import Any, Generic, TypeVar, assert_type, overload
+
+Shape_co = TypeVar("Shape_co", bound=tuple[Any, ...], covariant=True)
+Scalar_co = TypeVar("Scalar_co", covariant=True)
+class Array(Generic[Shape_co, Scalar_co]): ...
+
+@overload
+def solve(x: Array[tuple[int, int], int]) -> Array[tuple[int], int]: ...
+@overload
+def solve(x: Array[tuple[Any, ...], int]) -> Array[tuple[Any, ...], int | Any]: ...
+def solve(x: Any) -> Any: ...
+
+def calls(x: Array[tuple[Any, ...], int], known: Array[tuple[int, int], int]) -> None:
+    assert_type(solve(x), Array[tuple[int], int])
+    assert_type(solve(known), Array[tuple[int], int])
+
+T = TypeVar("T")
+def merge(first: T, second: T) -> T:
+    return first
+
+def bounds(first: Array[tuple[int], int], gradual: Array[tuple[Any, ...], int]) -> None:
+    assert_type(merge(first, gradual), Array[tuple[int], int])
+"#,
+);
+
+testcase!(
+    bug = "Varargs-matched keywords can rebind consumed positional parameters",
+    test_callable_varargs_matched_keyword_collision,
+    r#"
+from typing import Protocol
+
+class Want(Protocol):
+    def __call__(self, y: int, /, x: int) -> int: ...
+
+def source(x: int, *args: int, **kwargs: int) -> int:
+    return x
+
+p: Want = source
+
+# Positional-only names remain valid keyword keys.
+def positional_only(x: int, /, *args: int, **kwargs: int) -> int:
+    return x
+
+positional_control: Want = positional_only
+"#,
+);
+
+testcase!(
+    test_overlapping_overload_varargs_matched_keyword,
+    r#"
+from typing import assert_type, overload
+
+@overload
+def f(x: int, *args: int, **kwargs: int) -> int: ...
+@overload
+def f(y: int, /, x: int) -> int | str: ...
+def f(*args: int, **kwargs: int) -> int | str: ...
+
+assert_type(f(1, x=2), int | str)
+"#,
+);
+
 testcase!(
     test_overload_error_keeps_non_lambda_input_types,
     r#"
