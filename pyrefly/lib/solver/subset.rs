@@ -610,6 +610,9 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
         let mut l_kwargs_param = None;
         for arg in Option::into_iter(l_arg).chain(l_args) {
             match arg {
+                Param::PosOnly(_, _, Required::Required) if !u_gradual => {
+                    return Err(lists.error_at(Some(arg), None, SubsetError::Other));
+                }
                 Param::KwOnly(name, ty, required) | Param::Pos(name, ty, required) => {
                     l_keywords.insert(
                         name.clone(),

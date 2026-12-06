@@ -325,7 +325,7 @@ class KeywordOnly(Protocol):
 def needs_positional(x: int, /, *, y: int) -> int:
     return x
 
-keyword_only: KeywordOnly = needs_positional
+keyword_only: KeywordOnly = needs_positional  # E: is not assignable
 
 class DuplicateKeyword(Protocol):
     def __call__(self, y: int, /, *, x: str) -> int: ...
