@@ -35,7 +35,6 @@ assert_type(alias(1, **empty), int)
 );
 
 testcase!(
-    bug = "Inhabited keyword tails can rebind consumed positional names",
     test_callable_never_union_keyword_tail_collision,
     r#"
 from typing import Never, Protocol
@@ -46,7 +45,7 @@ class Inhabited(Protocol):
 def accepts(x: int, **kw: object) -> int:
     return x
 
-inhabited: Inhabited = accepts
+inhabited: Inhabited = accepts  # E: is not assignable
 "#,
 );
 
@@ -314,7 +313,6 @@ assert_type(recovered_partial(1), int)
 );
 
 testcase!(
-    bug = "Callable comparison accepts invalid argument shapes",
     test_callable_overload_input_shape_invariants,
     r#"
 from typing import Protocol
@@ -338,7 +336,7 @@ duplicate_keyword: DuplicateKeyword = consumes_name  # E: is not assignable
 class KeywordTail(Protocol):
     def __call__(self, y: int, /, **kwargs: str) -> int: ...
 
-keyword_tail: KeywordTail = consumes_name
+keyword_tail: KeywordTail = consumes_name  # E: is not assignable
 
 class OptionalKeywordTail(Protocol):
     def __call__(self, **kwargs: str) -> int: ...
@@ -494,7 +492,6 @@ int_prefix: IntPrefix = string_prefix  # E: is not assignable
 );
 
 testcase!(
-    bug = "Unpacked positional tails can hide duplicate keyword binding",
     test_callable_keyword_collision_unpacked_upper,
     r#"
 from typing import Protocol
@@ -505,7 +502,7 @@ class Variadic(Protocol):
 def named(x: int = 0, *args: int, **kwargs: int) -> int:
     return x
 
-variadic: Variadic = named
+variadic: Variadic = named  # E: is not assignable
 
 # Positional-only names may also be supplied as keyword keys.
 def positional_only(x: int = 0, /, *args: int, **kwargs: int) -> int:
@@ -642,7 +639,6 @@ assert_type(field(x="s"), str)
 );
 
 testcase!(
-    bug = "Declared TypedDict tails miss positional keyword collisions",
     test_callable_declared_typed_dict_keyword_tail,
     r#"
 from typing import Protocol, TypedDict, Unpack
@@ -661,7 +657,7 @@ def named(x: int, **kw: Unpack[Extra]) -> int:
 def optional(x: int = 0, **kw: Unpack[Extra]) -> int:
     return x
 
-positional: Positional = named
+positional: Positional = named  # E: is not assignable
 empty: Empty = optional  # E: is not assignable
 excluded: ExcludesX = named
 

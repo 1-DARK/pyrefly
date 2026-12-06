@@ -750,11 +750,32 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                 return Err(lists.error_at(None, Some(u_param), SubsetError::Other));
             }
         }
-        // `u` may pass an extra keyword argument to any keyword parameter of `l` that it does not
-        // declare itself. All parameter references belong to the same slice, so their addresses
-        // order explicit parameters by declaration. TypedDict fields share their kwargs parameter;
-        // sorting those by name makes their comparisons deterministic too.
-        if let Some(u_ty) = &u_kwargs {
+        if !u_gradual
+            && let Some(u_ty) = &u_kwargs
+            // An Any keyword tail paired with Any variadics is gradual evidence, even when
+            // strict mode checks the retained signature's arity and parameter types.
+            && !(u_ty.is_any()
+                && (params_are_gradual_variadic(l_params)
+                    || params_are_gradual_variadic(u_params)))
+        {
+            // Never admits no extra value, so it cannot rebind a consumed positional name.
+            if !u_ty.is_never() {
+                let u_positional_names = u_params
+                    .iter()
+                    .filter_map(|param| match param {
+                        Param::Pos(name, ..) => Some(name.clone()),
+                        _ => None,
+                    })
+                    .collect::<SmallSet<_>>();
+                // Named upper positionals are excluded from **kwargs; positional-only names are not.
+                if l_positional_names
+                    .iter()
+                    .any(|name| !u_positional_names.contains(name))
+                {
+                    return Err(lists.error_at(None, u_kwargs_param, SubsetError::Other));
+                }
+            }
+            // Named upper keywords have already matched and removed their lower entries.
             for (_, (l_ty, _, l_param)) in l_keywords
                 .iter()
                 .sorted_by_key(|(name, (_, _, param))| (ptr::from_ref(*param), *name))
