@@ -50,6 +50,25 @@ inhabited: Inhabited = accepts  # E: is not assignable
 );
 
 testcase!(
+    test_callable_declared_typed_dict_extra_optional_slot,
+    r#"
+from typing import Protocol, TypedDict, Unpack
+
+class Extra(TypedDict, extra_items=str): ...
+class Keywords(Protocol):
+    def __call__(self, **kw: Unpack[Extra]) -> int: ...
+
+def accepts(x: str = "", **kw: Unpack[Extra]) -> int:
+    return 0
+def rejects(x: int = 0, **kw: Unpack[Extra]) -> int:
+    return 0
+
+safe: Keywords = accepts
+unsafe: Keywords = rejects  # E: is not assignable
+"#,
+);
+
+testcase!(
     test_callable_partial_typed_dict_optional_overlay,
     TestEnv::new().enable_strict_partial_subtyping(),
     r#"
