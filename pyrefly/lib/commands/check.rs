@@ -4217,6 +4217,65 @@ def go(w: Widget) -> int:
     }
 
     #[test]
+    fn remove_unused_ignores_observes_overload_rule_severity() {
+        for enabled in [false, true] {
+            let temp = TempDir::new().unwrap();
+            let root = temp.path();
+            let main = root.join("main.py");
+            fs::write(
+                &main,
+                "from typing import Any, overload\n\
+                 @overload\ndef f(x: object) -> int: ...\n\
+                 @overload\ndef f(x: int) -> str: ...  # pyrefly: ignore[overlapping-overload]\n\
+                 def f(x: Any) -> Any: ...\n\
+                 x = 1  # pyrefly: ignore[bad-assignment]\n",
+            )
+            .unwrap();
+            let mut config = test_config(root);
+            config
+                .root
+                .errors
+                .get_or_insert_with(Default::default)
+                .set_error_severity(
+                    ErrorKind::OverlappingOverload,
+                    if enabled {
+                        Severity::Error
+                    } else {
+                        Severity::Ignore
+                    },
+                );
+            config.configure();
+            let args = CheckArgs::parse_from([
+                "check",
+                "--remove-unused-ignores=all",
+                "--summary=none",
+                "--output-format=omit-errors",
+            ]);
+            args.run_once(
+                "test",
+                Box::new(TestIncludes {
+                    root: root.to_path_buf(),
+                    initial_files: vec![main.clone()],
+                }),
+                ConfigFinder::new_constant(ArcId::new(config)),
+                UpsellDecision::Skip,
+                ThreadCount::Inline,
+            )
+            .unwrap();
+            let result = fs::read_to_string(main).unwrap();
+            assert_eq!(
+                result.contains("# pyrefly: ignore[overlapping-overload]"),
+                enabled,
+                "{result}"
+            );
+            assert!(
+                !result.contains("# pyrefly: ignore[bad-assignment]"),
+                "{result}"
+            );
+        }
+    }
+
+    #[test]
     fn remove_unused_ignores_cli_values() {
         for (argument, expected) in [
             (None, None),

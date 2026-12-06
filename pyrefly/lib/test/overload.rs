@@ -187,6 +187,25 @@ assert_type(Box[str]().put("a"), A)
 );
 
 testcase!(
+    test_overlapping_overload_child_enable_with_parent_ignored,
+    TestEnv::new()
+        .with_error(ErrorKind::OverlappingOverload, Severity::Ignore)
+        .with_error(ErrorKind::OverlappingOverloadEmptyVariadic, Severity::Error),
+    r#"
+from typing import Any, assert_type, overload
+
+@overload
+def f(*values: str) -> int: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+@overload
+def f(*values: int) -> str: ...
+def f(*values: Any) -> Any: ...
+
+assert_type(f("s"), int)
+assert_type(f(1), str)
+"#,
+);
+
+testcase!(
     test_overlapping_overload_variadic_priority,
     TestEnv::new()
         .with_error(ErrorKind::OverlappingOverload, Severity::Error)

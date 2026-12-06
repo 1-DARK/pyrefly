@@ -239,6 +239,61 @@ fn test_invalid_ignore_enabled_tools_config_reload() {
 }
 
 #[test]
+fn test_overload_error_policy_config_reload() {
+    let root = TempDir::new().unwrap();
+    let config_path = root.path().join(ConfigFile::PYREFLY_FILE_NAME);
+    let source_path = root.path().join("main.py");
+    fs::write(
+        &source_path,
+        "from typing import Any, assert_type, overload\n\
+         @overload\ndef f(x: object) -> int: ...\n\
+         @overload\ndef f(x: int) -> str: ...\n\
+         def f(x: Any) -> Any: ...\nassert_type(f(1), int)\n",
+    )
+    .unwrap();
+    let state = State::new(default_config_finder(None), TEST_THREAD_COUNT);
+    let handle = Handle::new(
+        ModuleName::from_str("main"),
+        ModulePath::filesystem(source_path),
+        SysInfo::default(),
+    );
+    for (severity, count, module_override) in [
+        ("ignore", 0, false),
+        ("error", 1, false),
+        ("ignore", 0, false),
+        ("warn", 1, false),
+        ("ignore", 1, true),
+    ] {
+        let sub_config = if module_override {
+            "\n[[sub-config]]\nmatches = \"main.py\"\n[sub-config.errors]\noverlapping-overload = \"error\"\n"
+        } else {
+            ""
+        };
+        fs::write(
+            &config_path,
+            format!("skip-interpreter-query = true\n[errors]\noverlapping-overload = \"{severity}\"\n{sub_config}"),
+        )
+        .unwrap();
+        let mut transaction = state.new_committable_transaction(Require::Everything, None);
+        transaction.as_mut().invalidate_config();
+        transaction
+            .as_mut()
+            .run(&[handle.dupe()], Require::Everything, None);
+        let errors = transaction
+            .as_mut()
+            .get_errors([&handle])
+            .collect_display_errors();
+        assert_eq!(errors.len(), count, "policy {severity}: {errors:?}");
+        assert!(
+            errors
+                .iter()
+                .all(|error| error.error_kind() == ErrorKind::OverlappingOverload)
+        );
+        state.commit_transaction(transaction, None);
+    }
+}
+
+#[test]
 fn test_use_shape_comments_and_stubs_config_reload() {
     let root = TempDir::new().unwrap();
     let config_path = root.path().join(ConfigFile::PYREFLY_FILE_NAME);

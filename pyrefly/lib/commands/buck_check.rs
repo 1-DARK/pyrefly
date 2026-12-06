@@ -668,6 +668,27 @@ def identity(value):
     }
 
     #[test]
+    fn ignored_overload_suppression_is_unused() {
+        const SOURCE: &str = r#"
+from typing import Any, overload
+@overload
+def f(x: object) -> int: ...
+@overload
+def f(x: int) -> str: ...  # pyrefly: ignore[overlapping-overload]
+def f(x: Any) -> Any: ...
+x = 1  # pyrefly: ignore[bad-assignment]
+"#;
+        assert_eq!(
+            check(&[("foo.py", SOURCE)], &[], Some(Preset::Off)),
+            vec![
+                (ErrorKind::UnusedIgnore, Severity::Ignore),
+                (ErrorKind::UnusedIgnore, Severity::Ignore),
+            ],
+            "raw Buck cleanup reports both suppressions as unused when their rules are disabled",
+        );
+    }
+
+    #[test]
     fn strict_preset_enforces_unused_ignores() {
         const SOURCE: &str = r#"
 value: int = 1  # pyrefly: ignore[bad-assignment]

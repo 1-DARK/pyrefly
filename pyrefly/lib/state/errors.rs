@@ -1367,6 +1367,34 @@ value: int = f(0)  # pyrefly: ignore[bad-assignment, bad-argument-type]
     }
 
     #[test]
+    fn test_ignored_overload_suppression_is_unused() {
+        let contents = r#"
+from typing import Any, overload
+@overload
+def f(x: object) -> int: ...
+@overload
+def f(x: int) -> str: ...  # pyrefly: ignore[overlapping-overload]
+def f(x: Any) -> Any: ...
+@overload
+def g(x: object) -> int: ...
+@overload
+def g(x: int) -> str: ...  # type: ignore
+def g(x: Any) -> Any: ...
+"#;
+        for kind in [ErrorKind::UnusedIgnore, ErrorKind::UnusedTypeIgnore] {
+            let (errors, _tdir) = get_errors_with_config(contents, |config| {
+                let display = config.root.errors.get_or_insert_with(Default::default);
+                display.set_error_severity(ErrorKind::OverlappingOverload, Severity::Ignore);
+                display.set_error_severity(kind, Severity::Error);
+            });
+            let collected = errors.collect_errors();
+            assert!(collected.ordinary.is_empty(), "{collected:?}");
+            assert!(collected.suppressed.is_empty());
+            assert_eq!(errors.collect_unused_ignore_errors(&collected).len(), 2);
+        }
+    }
+
+    #[test]
     fn test_unused_ignore_disabled_by_severity_keeps_its_severity() {
         // `unused-ignore` defaults to `Severity::Ignore`, so it is not a result
         // to display. Callers that want it anyway, such as `pyrefly buck-check`
