@@ -273,6 +273,30 @@ fn code_to_kind(errors: HashMap<String, Severity>) -> HashMap<ErrorKind, Severit
 mod tests {
     use super::*;
 
+    // Bug: mypy's overload codes are currently discarded during migration.
+    #[test]
+    fn test_overload_code_overrides() {
+        for (disabled, enabled) in [
+            (vec!["overload-overlap"], vec![]),
+            (vec!["overload-cannot-match"], vec![]),
+            (vec![], vec!["overload-overlap"]),
+            (vec![], vec!["overload-cannot-match"]),
+            (vec!["overload-overlap"], vec!["overload-overlap"]),
+            (vec!["overload-overlap"], vec!["overload-cannot-match"]),
+            (vec!["overload-cannot-match"], vec!["overload-overlap"]),
+        ] {
+            let errors = make_error_config(
+                None,
+                disabled.into_iter().map(str::to_owned).collect(),
+                enabled.into_iter().map(str::to_owned).collect(),
+            );
+            assert!(
+                errors.is_none(),
+                "unsupported codes must not produce overrides"
+            );
+        }
+    }
+
     #[test]
     fn test_import_untyped_mapping() {
         for severity in [Severity::Ignore, Severity::Warn, Severity::Error] {

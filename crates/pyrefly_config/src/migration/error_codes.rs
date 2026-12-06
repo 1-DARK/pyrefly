@@ -399,6 +399,51 @@ enable_error_code = "misc"
         Ok(())
     }
 
+    // Bug: both config formats lose mypy overload overrides at root and module scope.
+    #[test]
+    fn test_overload_migration_formats() -> anyhow::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let ini_path = tmp.path().join("mypy.ini");
+        std::fs::write(
+            &ini_path,
+            "[mypy]\ndisable_error_code = overload-overlap\n\n\
+             [mypy-enabled.*]\nenable_error_code = overload-cannot-match\n\n\
+             [mypy-disabled.*]\ndisable_error_code = overload-cannot-match\n",
+        )?;
+        let ini = crate::migration::mypy::ini::parse_mypy_config(&ini_path)?;
+        let toml = crate::migration::mypy::parse_pyproject_config(
+            r#"[tool.mypy]
+disable_error_code = ["overload-overlap"]
+[[tool.mypy.overrides]]
+module = "enabled.*"
+enable_error_code = ["overload-cannot-match"]
+[[tool.mypy.overrides]]
+module = "disabled.*"
+disable_error_code = ["overload-cannot-match"]
+"#,
+        )?;
+        for mut cfg in [ini, toml] {
+            assert_eq!(cfg.root.preset, Some(Preset::Legacy));
+            cfg.configure();
+            for path in ["outside.py", "enabled/module.py", "disabled/module.py"] {
+                let errors = cfg.errors(&ModulePath::filesystem(PathBuf::from(path)));
+                assert_eq!(
+                    errors.severity(ErrorKind::OverlappingOverload),
+                    Severity::Warn
+                );
+                assert_eq!(
+                    errors.severity(ErrorKind::OverlappingOverloadEmptyVariadic),
+                    Severity::Ignore
+                );
+                assert_eq!(
+                    errors.severity(ErrorKind::InconsistentOverload),
+                    Severity::Error
+                );
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn test_migrate_from_mypy_with_both_error_codes() {
         let mut mypy_cfg = Ini::new();
