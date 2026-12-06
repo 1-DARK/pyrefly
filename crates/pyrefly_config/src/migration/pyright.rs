@@ -823,11 +823,110 @@ pub(super) fn parse_pyproject_section(
 #[cfg(test)]
 mod tests {
 
+    use pyrefly_python::module_path::ModulePath;
     use pyrefly_python::sys_info::PythonPlatform;
 
     use super::*;
     use crate::base::Preset;
     use crate::environment::environment::PythonEnvironment;
+
+    // Bug: overlap settings are discarded, leaving Pyrefly's preset policy in effect.
+    #[test]
+    fn test_overlapping_overload_migration_policy() {
+        for checker in ["pyright", "basedpyright"] {
+            for mode in [
+                None,
+                Some("off"),
+                Some("basic"),
+                Some("standard"),
+                Some("strict"),
+            ] {
+                for level in [
+                    None,
+                    Some("false"),
+                    Some("true"),
+                    Some("\"none\""),
+                    Some("\"information\""),
+                    Some("\"warning\""),
+                    Some("\"error\""),
+                ] {
+                    let mut source = format!("[tool.{checker}]\n");
+                    if let Some(mode) = mode {
+                        source.push_str(&format!("typeCheckingMode = \"{mode}\"\n"));
+                    }
+                    if let Some(level) = level {
+                        source.push_str(&format!("reportOverlappingOverload = {level}\n"));
+                    }
+                    let mut config = parse_pyproject_toml(&source).unwrap().convert();
+                    config.configure();
+                    let errors = config.errors(&ModulePath::filesystem(PathBuf::from("module.py")));
+                    let (main, child) = match (checker, mode) {
+                        (_, Some("off")) => (Severity::Ignore, Severity::Ignore),
+                        ("basedpyright", None) => (Severity::Error, Severity::Error),
+                        _ => (Severity::Warn, Severity::Ignore),
+                    };
+                    assert_eq!(
+                        errors.severity(ErrorKind::OverlappingOverload),
+                        main,
+                        "{source}"
+                    );
+                    assert_eq!(
+                        errors.severity(ErrorKind::OverlappingOverloadEmptyVariadic),
+                        child,
+                        "{source}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_overlapping_overload_execution_environment_override() {
+        for (global, local) in [("error", "none"), ("none", "warning"), ("warning", "error")] {
+            let source = format!(
+                r#"{{
+                "typeCheckingMode": "off",
+                "reportOverlappingOverload": "{global}",
+                "executionEnvironments": [{{"root": "src/**", "reportOverlappingOverload": "{local}"}}]
+            }}"#
+            );
+            let mut config = serde_jsonrc::from_str::<PyrightConfig>(&source)
+                .unwrap()
+                .convert();
+            config.configure();
+            for path in ["outside.py", "src/module.py"] {
+                let errors = config.errors(&ModulePath::filesystem(PathBuf::from(path)));
+                assert_eq!(
+                    errors.severity(ErrorKind::OverlappingOverload),
+                    Severity::Ignore
+                );
+                assert_eq!(
+                    errors.severity(ErrorKind::OverlappingOverloadEmptyVariadic),
+                    Severity::Ignore
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_overlapping_overload_basedpyright_all_override() {
+        for mode in ["recommended", "all"] {
+            let source = format!(
+                "[tool.basedpyright]\ntypeCheckingMode = \"{mode}\"\nreportOverlappingOverload = false\n"
+            );
+            let mut config = parse_pyproject_toml(&source).unwrap().convert();
+            config.configure();
+            let errors = config.errors(&ModulePath::filesystem(PathBuf::from("module.py")));
+            assert_eq!(
+                errors.severity(ErrorKind::OverlappingOverload),
+                Severity::Error
+            );
+            assert_eq!(
+                errors.severity(ErrorKind::OverlappingOverloadEmptyVariadic),
+                Severity::Error
+            );
+        }
+    }
 
     #[test]
     fn test_convert_pyright_config() -> anyhow::Result<()> {
