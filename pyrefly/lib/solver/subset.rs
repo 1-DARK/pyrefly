@@ -411,7 +411,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                     l_arg = l_args.next();
                 }
                 (None, Some(Param::Varargs(_, Type::Unpack(u, ..)))) => {
-                    self.is_subset_eq(&self.solver.heap.mk_concrete_tuple(Vec::new()), u)
+                    self.compare_unmatched_varargs_unpack(u)
                         .map_err(|e| lists.error_at(None, u_arg, e))?;
                     u_arg = u_args.next();
                 }
@@ -544,7 +544,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                     // `u`'s unpacked `*args` has no positionals left to consume (l's remaining
                     // params are keyword-only / **kwargs), so the TypeVarTuple binds to the empty
                     // tuple. Keep `l_arg` so its keyword params match the rest of `u` below.
-                    self.is_subset_eq(&self.solver.heap.mk_concrete_tuple(Vec::new()), u)
+                    self.compare_unmatched_varargs_unpack(u)
                         .map_err(|e| lists.error_at(None, u_arg, e))?;
                     u_arg = u_args.next();
                 }
@@ -702,7 +702,9 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                 (l_kwargs, u_kwargs)
             }
         };
-        match (&l_kwargs, &u_kwargs) {
+        let l_explicit_kwargs = l_kwargs.as_ref();
+        let u_kwargs = u_kwargs.as_ref();
+        match (l_explicit_kwargs, u_kwargs) {
             (Some(l_ty), Some(u_ty)) => compare(self, u_ty, l_ty)
                 .map_err(|e| lists.error_at(l_kwargs_param, u_kwargs_param, e))?,
             // The gradual `**kwargs` of `u` stands for any remaining keyword parameters of `l`.
@@ -736,7 +738,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                 }
                 compare(self, u_ty, &l_ty)
                     .map_err(|e| lists.error_at(Some(l_param), Some(u_param), e))?;
-            } else if let Some(l_ty) = &l_kwargs {
+            } else if let Some(l_ty) = l_explicit_kwargs {
                 compare(self, u_ty, l_ty)
                     .map_err(|e| lists.error_at(l_kwargs_param, Some(u_param), e))?;
             } else {
@@ -754,7 +756,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                 }
                 compare(self, u_ty, &l_ty)
                     .map_err(|e| lists.error_at(Some(l_param), Some(u_param), e))?;
-            } else if let Some(l_ty) = &l_kwargs {
+            } else if let Some(l_ty) = l_explicit_kwargs {
                 compare(self, u_ty, l_ty)
                     .map_err(|e| lists.error_at(l_kwargs_param, Some(u_param), e))?;
             } else {
@@ -762,7 +764,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
             }
         }
         if !u_gradual
-            && let Some(u_ty) = &u_kwargs
+            && let Some(u_ty) = u_kwargs
             // An Any keyword tail paired with Any variadics is gradual evidence, even when
             // strict mode checks the retained signature's arity and parameter types.
             && !(u_ty.is_any()
@@ -806,6 +808,11 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
             return Err(error);
         }
         Ok(())
+    }
+
+    fn compare_unmatched_varargs_unpack(&mut self, upper: &Type) -> Result<(), SubsetError> {
+        let empty = self.solver.heap.mk_concrete_tuple(Vec::new());
+        self.is_subset_eq(&empty, upper)
     }
 
     /// Splits the type of a `**kwargs` parameter into the keyword parameters expanded from an
