@@ -603,8 +603,9 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                 _ => return Err(lists.error_at(l_arg, u_arg, SubsetError::Other)),
             }
         }
-        // `l_keywords` is a `HashMap` because entries are removed one at a time as they are
-        // matched, and a TypedDict may expand into thousands of keyword parameters.
+        // Hash lookup keeps removal linear across large TypedDict interfaces. All parameter
+        // references point into the same original slice, so their addresses preserve declaration
+        // order; field names order entries attributed to the same kwargs parameter.
         let mut l_keywords = HashMap::new();
         let mut l_kwargs_param = None;
         for arg in Option::into_iter(l_arg).chain(l_args) {
@@ -742,10 +743,14 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
             return Err(error);
         }
         // `u` may pass an extra keyword argument to any keyword parameter of `l` that it does not
-        // declare itself. Sorting by name keeps the reported error independent of `HashMap`
-        // iteration order.
+        // declare itself. All parameter references belong to the same slice, so their addresses
+        // order explicit parameters by declaration. TypedDict fields share their kwargs parameter;
+        // sorting those by name makes their comparisons deterministic too.
         if let Some(u_ty) = &u_kwargs {
-            for (_, (l_ty, _, l_param)) in l_keywords.iter().sorted_by_key(|(name, _)| *name) {
+            for (_, (l_ty, _, l_param)) in l_keywords
+                .iter()
+                .sorted_by_key(|(name, (_, _, param))| (ptr::from_ref(*param), *name))
+            {
                 compare(self, u_ty, l_ty)
                     .map_err(|e| lists.error_at(Some(l_param), u_kwargs_param, e))?;
             }
