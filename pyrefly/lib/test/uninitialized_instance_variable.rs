@@ -277,6 +277,81 @@ class EagerClassBody:
 "#,
 );
 
+fn called_local_initializer_env() -> TestEnv {
+    constructor_helper_env().enable_possibly_uninitialized_attribute_error()
+}
+
+testcase!(
+    bug = "Called local initializers do not count",
+    test_called_local_constructor_initializer,
+    called_local_initializer_env(),
+    r#"
+from typing import assert_type
+
+class FromLoop:
+    value: type[int]  # E: Instance attribute `value` is declared but never initialized  # E: Attribute `value` may be uninitialized
+    def __init__(self, values: list[int]) -> None:
+        def initialize(value: int) -> None:
+            self.value = type(value)
+        for value in values:
+            initialize(value)
+        if not values:
+            raise ValueError()
+
+class Inferred:
+    def __init__(self) -> None:
+        def initialize() -> None:
+            self.value = 1  # E: Attribute `value` may be uninitialized
+        initialize()
+
+assert_type(Inferred().value, int)
+"#,
+);
+
+testcase!(
+    bug = "Called local initializers do not count in skipped bodies",
+    test_unchecked_called_local_constructor_initializer,
+    unchecked_constructor_site_env(),
+    r#"
+class C:
+    value: int  # E: Instance attribute `value` is declared but never initialized
+    def __init__(self):
+        def initialize():
+            self.value = 1
+        initialize()
+"#,
+);
+
+testcase!(
+    test_called_local_constructor_initializer_boundaries,
+    TestEnv::new().enable_uninitialized_instance_variable_error(),
+    r#"
+class Rebound:
+    value: int  # E: Instance attribute `value` is declared but never initialized
+    def __init__(self) -> None:
+        def initialize() -> None:
+            self.value = 1
+        initialize = lambda: None
+        initialize()
+
+class Generator:
+    value: int  # E: Instance attribute `value` is declared but never initialized
+    def __init__(self) -> None:
+        def initialize():
+            self.value = 1
+            yield 0
+        initialize()
+
+class Deleted:
+    value: int  # E: Instance attribute `value` is declared but never initialized
+    def __init__(self) -> None:
+        def initialize() -> None:
+            self.value = 1
+        initialize()
+        del self.value
+"#,
+);
+
 testcase!(
     test_uninitialized_instance_variable,
     TestEnv::new().enable_uninitialized_instance_variable_error(),
