@@ -11,7 +11,6 @@ use crate::test::util::TestEnv;
 use crate::testcase;
 
 testcase!(
-    bug = "Callable inputs do not promise hashing",
     test_overlapping_overload_callable_coverage,
     TestEnv::new().enable_overlapping_overload_error(),
     r#"
@@ -24,16 +23,16 @@ class Unhashable:
         return 1
 
 @overload
-def direct(key: Hashable) -> Literal["scalar"]: ...
+def direct(key: Hashable) -> Literal["scalar"]: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
 @overload
-def direct(key: Callable[[], int]) -> Literal["callable"]: ...  # E: Overload 2 is shadowed by overload 1
+def direct(key: Callable[[], int]) -> Literal["callable"]: ...
 def direct(key: object) -> Any: ...
 assert_type(direct(Unhashable()), Literal["callable"])
 
 @overload
-def bounded(key: Hashable) -> Literal["scalar"]: ...
+def bounded(key: Hashable) -> Literal["scalar"]: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
 @overload
-def bounded[T: Callable[[], int]](key: T) -> Literal["callable"]: ...  # E: Overload 2 is shadowed by overload 1
+def bounded[T: Callable[[], int]](key: T) -> Literal["callable"]: ...
 def bounded(key: object) -> Any: ...
 assert_type(bounded(Unhashable()), Literal["callable"])
 
@@ -82,7 +81,6 @@ def unsafe(x: int | str | None) -> bool: ...
 );
 
 testcase!(
-    bug = "Protocol representatives do not prove universal input coverage",
     test_overlapping_overload_protocol_coverage,
     TestEnv::new().enable_overlapping_overload_error(),
     r#"
@@ -90,9 +88,9 @@ from collections.abc import Hashable, Iterable, Mapping
 from typing import Any, Literal, Protocol, assert_type, overload
 
 @overload
-def get(key: Hashable) -> Literal["scalar"]: ...
+def get(key: Hashable) -> Literal["scalar"]: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
 @overload
-def get(key: Iterable[Hashable]) -> Literal["dataset"]: ...  # E: Overload 2 is shadowed by overload 1
+def get(key: Iterable[Hashable]) -> Literal["dataset"]: ...
 def get(key: object) -> Any: ...
 assert_type(get(["a"]), Literal["dataset"])
 
@@ -100,16 +98,16 @@ class DatasetView:
     @overload
     def __getitem__(self, key: Mapping) -> Literal["dataset"]: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
     @overload
-    def __getitem__(self, key: Hashable) -> Literal["scalar"]: ...
+    def __getitem__(self, key: Hashable) -> Literal["scalar"]: ...  # E: Overload 2 overlaps overload 3 with an incompatible return type
     @overload
-    def __getitem__(self, key: Any) -> Literal["dataset"]: ...  # E: Overload 3 is shadowed by overload 2
+    def __getitem__(self, key: Any) -> Literal["dataset"]: ...
     def __getitem__(self, key: object) -> Any: ...
 assert_type(DatasetView()[["a"]], Literal["dataset"])
 
 @overload
-def object_fallback(key: Hashable) -> Literal["scalar"]: ...
+def object_fallback(key: Hashable) -> Literal["scalar"]: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
 @overload
-def object_fallback(key: object) -> Literal["dataset"]: ...  # E: Overload 2 is shadowed by overload 1
+def object_fallback(key: object) -> Literal["dataset"]: ...
 def object_fallback(key: object) -> Any: ...
 assert_type(object_fallback(["a"]), Literal["dataset"])
 
@@ -243,7 +241,6 @@ class Predicates:
 );
 
 testcase!(
-    bug = "Protocol coverage guards must apply to union arms",
     test_overlapping_overload_protocol_union_coverage,
     TestEnv::new().enable_overlapping_overload_error(),
     r#"
@@ -251,30 +248,30 @@ from collections.abc import Hashable, Iterable
 from typing import Any, Literal, Protocol, assert_type, overload
 
 @overload
-def input_union(key: Hashable) -> Literal["scalar"]: ...
+def input_union(key: Hashable) -> Literal["scalar"]: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
 @overload
-def input_union(key: Iterable[Hashable] | int) -> Literal["dataset"]: ...  # E: Overload 2 is shadowed by overload 1
+def input_union(key: Iterable[Hashable] | int) -> Literal["dataset"]: ...
 def input_union(key: object) -> Any: ...
 assert_type(input_union(["a"]), Literal["dataset"])
 
 @overload
-def target_union(key: Hashable | float) -> Literal["scalar"]: ...
+def target_union(key: Hashable | float) -> Literal["scalar"]: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
 @overload
-def target_union(key: Iterable[Hashable]) -> Literal["dataset"]: ...  # E: Overload 2 is shadowed by overload 1
+def target_union(key: Iterable[Hashable]) -> Literal["dataset"]: ...
 def target_union(key: object) -> Any: ...
 assert_type(target_union(["a"]), Literal["dataset"])
 
 @overload
-def rigid(key: Hashable) -> Literal["scalar"]: ...
+def rigid(key: Hashable) -> Literal["scalar"]: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
 @overload
-def rigid[T: Iterable[Hashable]](key: T) -> Literal["dataset"]: ...  # E: Overload 2 is shadowed by overload 1
+def rigid[T: Iterable[Hashable]](key: T) -> Literal["dataset"]: ...
 def rigid(key: object) -> Any: ...
 assert_type(rigid(["a"]), Literal["dataset"])
 
 @overload
-def rigid_object(key: Hashable) -> Literal["scalar"]: ...
+def rigid_object(key: Hashable) -> Literal["scalar"]: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
 @overload
-def rigid_object[T: object](key: T) -> Literal["dataset"]: ...  # E: Overload 2 is shadowed by overload 1
+def rigid_object[T: object](key: T) -> Literal["dataset"]: ...
 def rigid_object(key: object) -> Any: ...
 assert_type(rigid_object(["a"]), Literal["dataset"])
 
@@ -414,7 +411,6 @@ assert_type(classes(A), int)
 );
 
 testcase!(
-    bug = "An inferred protocol bound does not prove universal coverage",
     test_overlapping_overload_inferred_protocol_bound,
     TestEnv::new().enable_overlapping_overload_error(),
     r#"
@@ -424,7 +420,7 @@ from typing import Any, Literal, assert_type, overload
 @overload
 def get[T: Hashable](key: T) -> Literal["scalar"]: ...
 @overload
-def get(key: Iterable[Hashable]) -> Literal["dataset"]: ...  # E: Overload 2 is shadowed by overload 1
+def get(key: Iterable[Hashable]) -> Literal["dataset"]: ...
 def get(key: object) -> Any: ...
 assert_type(get(["a"]), Literal["dataset"])
 "#,

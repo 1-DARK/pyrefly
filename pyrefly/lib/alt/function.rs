@@ -2981,13 +2981,33 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         | OverloadType::Forall(Forall {
             body: later_func, ..
         })) = later;
-        // Recovered inputs and gradual parameter lists do not establish input coverage.
+        // Only concrete parameter lists without recovered inputs can establish coverage.
+        let (Params::List(earlier_params), Params::List(_)) =
+            (&earlier_func.signature.params, &later_func.signature.params)
+        else {
+            return false;
+        };
         if earlier_func.metadata.flags.unresolved_imports == Some(UnresolvedImports::Inputs)
             || later_func.metadata.flags.unresolved_imports == Some(UnresolvedImports::Inputs)
-            || !matches!(earlier_func.signature.params, Params::List(_))
-            || !matches!(later_func.signature.params, Params::List(_))
         {
             return false;
+        }
+        // Instantiation must not erase a protocol bound's universal member obligations.
+        if let OverloadType::Forall(generic) = earlier {
+            let mut input_quantifieds = SmallSet::new();
+            for param in earlier_params.items() {
+                param.as_type().collect_quantifieds(&mut input_quantifieds);
+            }
+            if generic.tparams.as_vec().iter().any(|q| {
+                input_quantifieds.contains(q)
+                    && q.upper_bound(self, self.heap).any(|ty| {
+                        matches!(ty, Type::UntypedAlias(_))
+                            || matches!(ty, Type::ClassType(cls)
+                                if self.type_order().is_protocol(cls.class_object()))
+                    })
+            }) {
+                return false;
+            }
         }
         // Later generics stay rigid: substituting their bounds does not preserve invariant or
         // contravariant input contracts. Only genuine gradual types are materialized.

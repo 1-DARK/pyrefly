@@ -461,7 +461,99 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                 let Some(got) = materialize_for_coverage(got) else {
                     return Err(SubsetError::Other);
                 };
-                me.is_subset_eq(&got, want)
+                if got == *want {
+                    return me.is_subset_eq(&got, want);
+                }
+                if want.any(|ty| matches!(ty, Type::UntypedAlias(_))) {
+                    return Err(SubsetError::Other);
+                }
+                // Preserve the full ordinary dispatch for bounds, type-object unions and scalars.
+                if !want.any(|ty| match ty {
+                    Type::ClassType(cls) => me.type_order.is_protocol(cls.class_object()),
+                    _ => false,
+                }) {
+                    return me.is_subset_eq(&got, want);
+                }
+                let got_members = got.into_unions();
+                let want_members = want.clone().into_unions();
+                all(got_members.iter(), |got| {
+                    let got_vars = got.collect_maybe_placeholder_vars();
+                    for (want, vars) in me.solver.partial_sort_by_vars(&want_members) {
+                        let vars = got_vars.iter().copied().chain(vars).collect::<Vec<_>>();
+                        if matches!(
+                            me.with_snapshot(&vars, |me| {
+                                let top_protocol = matches!(want, Type::ClassType(cls)
+                                    if me.type_order.is_protocol(cls.class_object()));
+                                if !top_protocol
+                                    && want.any(|ty| {
+                                        matches!(ty, Type::ClassType(cls)
+                                        if me.type_order.is_protocol(cls.class_object()))
+                                    })
+                                {
+                                    return Err(SubsetError::Other);
+                                }
+                                if let Type::ClassType(want_class) = want
+                                    && me.type_order.is_protocol(want_class.class_object())
+                                {
+                                    // Bounds supply guarantees, not substitutions for rigid inputs.
+                                    let contract: &Type = match got {
+                                        Type::Quantified(q) => {
+                                            match q.restriction(&me.type_order) {
+                                                Restriction::Bound(bound) => bound,
+                                                _ => return Err(SubsetError::Other),
+                                            }
+                                        }
+                                        _ => got,
+                                    };
+                                    for contract in contract.clone().into_unions() {
+                                        // Object defaults on representatives do not belong to
+                                        // every protocol implementation or materialization of Any.
+                                        let promised =
+                                            match &contract {
+                                                Type::ClassType(cls)
+                                                    if cls.is(KnownClass::Object)
+                                                        || me
+                                                            .type_order
+                                                            .is_protocol(cls.class_object()) =>
+                                                {
+                                                    Some(me.type_order.get_protocol_member_names(
+                                                        cls.class_object(),
+                                                    ))
+                                                }
+                                                Type::Callable(_) => {
+                                                    Some(SmallSet::from_iter([dunder::CALL]))
+                                                }
+                                                Type::Materialization => Some(SmallSet::new()),
+                                                Type::Quantified(_) | Type::UntypedAlias(_) => {
+                                                    return Err(SubsetError::Other);
+                                                }
+                                                _ => None,
+                                            };
+                                        if let Some(promised) = promised
+                                            && me
+                                                .type_order
+                                                .get_protocol_member_names(
+                                                    want_class.class_object(),
+                                                )
+                                                .iter()
+                                                .any(|name| {
+                                                    ProtocolMetadata::is_required_member(name)
+                                                        && !promised.contains(name)
+                                                })
+                                        {
+                                            return Err(SubsetError::Other);
+                                        }
+                                    }
+                                }
+                                me.is_subset_eq(got, want)
+                            }),
+                            SubsetWithSnapshotResult::Ok
+                        ) {
+                            return Ok(());
+                        }
+                    }
+                    Err(SubsetError::Other)
+                })
             },
         )
         .is_ok()
