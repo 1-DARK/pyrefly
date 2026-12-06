@@ -231,56 +231,79 @@ fn is_annotated<T>(returns: &Option<T>, params: &Parameters) -> bool {
     false
 }
 
-/// Simple visitor to find `self.<attr>` assignments in unannotated methods.
-/// Used by `unchecked_function_body_scope` to discover instance attributes
-/// without fully analyzing the function body.
+#[derive(Debug, PartialEq, Eq)]
+struct SelfAttrWrite {
+    range: TextRange,
+    has_value: bool,
+    defined_in_method_body: bool,
+    has_value_in_method_body: bool,
+}
+
+/// Receiver writes preserve attribute inference across nested bodies, but only writes in the
+/// method's own body establish its initialization coverage.
 struct SelfAttrNames<'a> {
     self_name: &'a Name,
-    /// The range of the first write to each attribute, and whether some write assigns a value.
-    names: SmallMap<Name, (TextRange, bool)>,
+    names: SmallMap<Name, SelfAttrWrite>,
 }
 
 impl<'a> SelfAttrNames<'a> {
-    fn expr_lvalue(&mut self, x: &Expr, has_value: bool) {
+    fn expr_lvalue(&mut self, x: &Expr, has_value: bool, in_nested_function: bool) {
         Ast::expr_assignment_targets(x, &mut |target| {
             if let AssignmentTargetKind::Attribute(x) = target.kind
                 && let Some(attr) = Ast::expr_receiver_attr(x, self.self_name)
             {
-                self.names
-                    .entry(attr.id.clone())
-                    .or_insert((attr.range(), false))
-                    .1 |= has_value;
+                let write = self.names.entry(attr.id.clone()).or_insert(SelfAttrWrite {
+                    range: attr.range(),
+                    has_value: false,
+                    defined_in_method_body: false,
+                    has_value_in_method_body: false,
+                });
+                write.has_value |= has_value;
+                write.defined_in_method_body |= !in_nested_function;
+                write.has_value_in_method_body |= has_value && !in_nested_function;
             }
         });
     }
 
-    fn stmt(&mut self, x: &Stmt) {
+    fn stmt(&mut self, x: &Stmt, in_nested_function: bool) {
         match x {
             Stmt::Assign(x) => {
                 for e in x.targets.iter() {
-                    self.expr_lvalue(e, true);
+                    self.expr_lvalue(e, true, in_nested_function);
                 }
             }
             Stmt::AnnAssign(x) => {
-                self.expr_lvalue(x.target.as_ref(), x.value.is_some());
+                self.expr_lvalue(x.target.as_ref(), x.value.is_some(), in_nested_function);
             }
             // An augmented assignment reads the attribute before writing it.
             Stmt::AugAssign(x) => {
-                self.expr_lvalue(x.target.as_ref(), false);
+                self.expr_lvalue(x.target.as_ref(), false, in_nested_function);
             }
             Stmt::For(x) => {
-                self.expr_lvalue(x.target.as_ref(), true);
+                self.expr_lvalue(x.target.as_ref(), true, in_nested_function);
             }
             Stmt::With(x) => {
                 for item in &x.items {
                     if let Some(optional_vars) = &item.optional_vars {
-                        self.expr_lvalue(optional_vars, true);
+                        self.expr_lvalue(optional_vars, true, in_nested_function);
                     }
                 }
             }
             _ => {}
         }
-        x.recurse(&mut |x| self.stmt(x))
+        let in_nested_function = in_nested_function || matches!(x, Stmt::FunctionDef(_));
+        x.recurse(&mut |x| self.stmt(x, in_nested_function))
+    }
+
+    fn from_body(self_name: &'a Name, body: &[Stmt]) -> Self {
+        let mut finder = SelfAttrNames {
+            self_name,
+            names: SmallMap::new(),
+        };
+        for stmt in body {
+            finder.stmt(stmt, false);
+        }
+        finder
     }
 
     /// Given an unannotated method (it is the caller's responsibility to
@@ -297,27 +320,22 @@ impl<'a> SelfAttrNames<'a> {
             .parameter
             .name
             .id;
-        let mut finder = SelfAttrNames {
-            self_name,
-            names: SmallMap::new(),
-        };
-        for x in body.iter() {
-            finder.stmt(x);
-        }
+        let finder = SelfAttrNames::from_body(self_name, &body);
         let instance_attributes = finder
             .names
             .into_iter()
-            .map(|(n, (r, has_value))| {
+            .map(|(n, write)| {
                 (
                     n,
                     MethodAttribute {
-                        attribute: InstanceAttribute(
-                            vec![ExprOrBinding::Binding(Binding::Any(AnyStyle::Implicit))],
-                            None,
-                            r,
-                            MethodSelfKind::Instance,
-                            has_value,
-                        ),
+                        attribute: InstanceAttribute {
+                            values: vec![ExprOrBinding::Binding(Binding::Any(AnyStyle::Implicit))],
+                            annotation: None,
+                            range: write.range,
+                            receiver_kind: MethodSelfKind::Instance,
+                            has_value: write.has_value,
+                            defined_in_method_body: write.defined_in_method_body,
+                        },
                         initialized: InitializationStatus::Initialized,
                     },
                 )
@@ -1537,6 +1555,7 @@ mod tests {
     use ruff_text_size::TextSize;
 
     use super::SelfAttrNames;
+    use super::SelfAttrWrite;
 
     #[test]
     fn self_attr_names_expr_lvalue_preserves_supported_targets() {
@@ -1556,7 +1575,7 @@ mod tests {
             self_name: &self_name,
             names: Default::default(),
         };
-        finder.expr_lvalue(&expr, true);
+        finder.expr_lvalue(&expr, true, false);
 
         assert_eq!(
             finder
@@ -1572,13 +1591,15 @@ mod tests {
             + "self.".len();
         assert_eq!(
             finder.names.get(&Name::new_static("repeated")),
-            Some(&(
-                TextRange::at(
+            Some(&SelfAttrWrite {
+                range: TextRange::at(
                     TextSize::new(repeated_start as u32),
                     TextSize::new("repeated".len() as u32),
                 ),
-                true,
-            ))
+                has_value: true,
+                defined_in_method_body: true,
+                has_value_in_method_body: true,
+            })
         );
     }
 }

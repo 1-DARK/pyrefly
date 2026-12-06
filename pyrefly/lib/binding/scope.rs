@@ -1278,7 +1278,7 @@ impl ScopeClass {
                         MethodThatSetsAttr {
                             method_name: method_name.clone(),
                             recognized_attribute_defining_method,
-                            instance_or_class: attribute.attribute.3,
+                            instance_or_class: attribute.attribute.receiver_kind,
                         },
                         attribute,
                     )
@@ -1326,14 +1326,16 @@ pub struct YieldsAndReturns {
 }
 
 #[derive(Clone, Debug)]
-pub struct InstanceAttribute(
-    pub Vec<ExprOrBinding>,
-    pub Option<Idx<KeyAnnotation>>,
-    pub TextRange,
-    pub MethodSelfKind,
+pub struct InstanceAttribute {
+    pub values: Vec<ExprOrBinding>,
+    pub annotation: Option<Idx<KeyAnnotation>>,
+    pub range: TextRange,
+    pub receiver_kind: MethodSelfKind,
     /// Whether some write assigns a value, rather than only annotating the attribute.
-    pub bool,
-);
+    pub has_value: bool,
+    /// A definition in the method's own body, rather than in a nested function body.
+    pub defined_in_method_body: bool,
+}
 
 /// An attribute assigned in a method, with its initialization at the end of the method.
 #[derive(Clone, Debug)]
@@ -2199,8 +2201,8 @@ impl Scopes {
         ] {
             if let Some(attributes) = attributes.get_mut(method_name) {
                 for MethodAttribute { attribute, .. } in attributes.values_mut() {
-                    if method_range.contains_range(attribute.2) {
-                        attribute.3 = MethodSelfKind::Class;
+                    if method_range.contains_range(attribute.range) {
+                        attribute.receiver_kind = MethodSelfKind::Class;
                     }
                 }
             }
@@ -2941,23 +2943,25 @@ impl Scopes {
         }
         if let Some(attr) = method_scope.instance_attributes.get_mut(&name.id) {
             // Accumulate subsequent assignments in the method.
-            attr.0.push(value);
-            attr.4 |= has_value;
+            attr.values.push(value);
+            attr.has_value |= has_value;
+            attr.defined_in_method_body |= !in_nested_function;
             // Keep the first type annotation encountered in the method.
-            if attr.1.is_none() {
-                attr.1 = annotation;
+            if attr.annotation.is_none() {
+                attr.annotation = annotation;
             }
         } else {
             // First time seeing this attribute in this method: record it.
             method_scope.instance_attributes.insert(
                 name.id.clone(),
-                InstanceAttribute(
-                    vec![value],
+                InstanceAttribute {
+                    values: vec![value],
                     annotation,
-                    name.range,
-                    method_scope.receiver_kind,
+                    range: name.range,
+                    receiver_kind: method_scope.receiver_kind,
                     has_value,
-                ),
+                    defined_in_method_body: !in_nested_function,
+                },
             );
         }
         true
@@ -4401,7 +4405,14 @@ impl Scopes {
                 method,
                 MethodAttribute {
                     attribute:
-                        InstanceAttribute(values, annotation, range, receiver_kind, has_value),
+                        InstanceAttribute {
+                            values,
+                            annotation,
+                            range,
+                            receiver_kind,
+                            has_value,
+                            ..
+                        },
                     initialized,
                 },
             )| {
