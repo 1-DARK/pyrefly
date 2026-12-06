@@ -3064,6 +3064,30 @@ impl Solver {
         subset.is_equivalent(got, want)
     }
 
+    /// Check coverage without treating open TypedDict payload subtyping as literal-keyword coverage.
+    pub(crate) fn overload_inputs_covered<Ans: LookupAnswer>(
+        &self,
+        first: &Params,
+        second: &Params,
+        type_order: TypeOrder<Ans>,
+    ) -> bool {
+        let (Params::List(first), Params::List(second)) = (first, second) else {
+            return false;
+        };
+        // Unpacked tails have a different call surface from ordinary variadics. Until
+        // that surface is compared explicitly, do not claim to cover either signature.
+        if first.items().iter().chain(second.items()).any(|param| {
+            matches!(
+                param,
+                Param::Varargs(_, Type::Unpack(..)) | Param::Kwargs(_, Type::Unpack(..))
+            )
+        }) {
+            return false;
+        }
+        self.subset(type_order)
+            .covers_overload_param_lists(first.items(), second.items())
+    }
+
     fn subset<'solver, 'subset, Ans: LookupAnswer>(
         &'solver self,
         type_order: TypeOrder<'solver, Ans>,

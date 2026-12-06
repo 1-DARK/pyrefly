@@ -100,6 +100,7 @@ use crate::types::function::Function;
 use crate::types::function::FunctionKind;
 use crate::types::function::PropertyMetadata;
 use crate::types::function::PropertyRole;
+use crate::types::function::UnresolvedImports;
 use crate::types::keywords::DataclassFieldDefault;
 use crate::types::keywords::DataclassTransformMetadata;
 use crate::types::types::CalleeKind;
@@ -2863,7 +2864,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         ts: Vec1<(TextRange, Type, FuncMetadata)>,
         errors: &ErrorCollector,
     ) -> Vec1<(TextRange, OverloadType)> {
-        ts.mapped(|(range, t, metadata)| {
+        let signatures = ts.mapped(|(range, t, metadata)| {
             (
                 range,
                 match t {
@@ -2925,7 +2926,76 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     }
                 },
             )
-        })
+        });
+        if errors.is_active() && self.base_errors().is_active() {
+            for (later_index, (range, later)) in signatures.iter().enumerate().skip(1) {
+                for (earlier_index, (_, earlier)) in signatures.iter().take(later_index).enumerate()
+                {
+                    if self.overload_shadows(earlier, later) {
+                        self.error(
+                            errors,
+                            *range,
+                            ErrorKind::OverlappingOverload,
+                            format!(
+                                "Overload {} is shadowed by overload {}",
+                                later_index + 1,
+                                earlier_index + 1,
+                            ),
+                        );
+                        break;
+                    }
+                }
+            }
+        }
+        signatures
+    }
+
+    /// Coverage ignores returns and must hold for every materialization of the later inputs.
+    fn overload_shadows(&self, earlier: &OverloadType, later: &OverloadType) -> bool {
+        let (OverloadType::Function(earlier_func)
+        | OverloadType::Forall(Forall {
+            body: earlier_func, ..
+        })) = earlier;
+        let (OverloadType::Function(later_func)
+        | OverloadType::Forall(Forall {
+            body: later_func, ..
+        })) = later;
+        // Recovered inputs and gradual parameter lists do not establish input coverage.
+        if earlier_func.metadata.flags.unresolved_imports == Some(UnresolvedImports::Inputs)
+            || later_func.metadata.flags.unresolved_imports == Some(UnresolvedImports::Inputs)
+            || !matches!(earlier_func.signature.params, Params::List(_))
+            || !matches!(later_func.signature.params, Params::List(_))
+        {
+            return false;
+        }
+        // Later generics stay rigid: substituting their bounds does not preserve invariant or
+        // contravariant input contracts. Only genuine gradual types are materialized.
+        let mut later = later_func.clone();
+        // Returns do not belong to input coverage and must not introduce inference variables
+        // or unnecessary materialization work into the probe.
+        later.signature.ret = self.heap.mk_any_implicit();
+        let later = self
+            .heap
+            .mk_callable_from(later.signature)
+            .materialize(self);
+        let (vars, mut earlier) = match earlier {
+            OverloadType::Function(f) => (QuantifiedHandle::empty(), f.clone()),
+            OverloadType::Forall(f) => self.instantiate_fresh_function(&f.tparams, f.body.clone()),
+        };
+        earlier.signature.ret = self.heap.mk_any_implicit();
+        let earlier = self.heap.mk_callable_from(earlier.signature);
+        // Receiver parameters remain part of the input contract. Fresh generic variables and any
+        // existing variables reached through the signatures must not constrain subsequent calls.
+        let snapshot = self.solver().snapshot_reachable_vars(&[&earlier, &later]);
+        let covered = match (&earlier, &later) {
+            (Type::Callable(earlier), Type::Callable(later)) => self
+                .solver()
+                .overload_inputs_covered(&earlier.params, &later.params, self.type_order()),
+            _ => unreachable!("coverage signatures are constructed as callables"),
+        };
+        let specialized = self.finish_quantified(vars, false).is_ok();
+        self.solver().restore_vars(snapshot);
+        covered && specialized
     }
 
     fn merge_overload_metadata_with_implementation(

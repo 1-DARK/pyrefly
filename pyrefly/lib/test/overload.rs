@@ -152,7 +152,6 @@ assert_type(g(1), object)
 );
 
 testcase!(
-    bug = "Covered overloads are not diagnosed",
     test_overlapping_overload_shadowed,
     TestEnv::new().enable_overlapping_overload_error(),
     r#"
@@ -161,7 +160,7 @@ from typing import Any, Never, Protocol, assert_type, overload
 @overload
 def broad(x: object) -> int: ...
 @overload
-def broad(x: int) -> str: ...
+def broad(x: int) -> str: ...  # E: Overload 2 is shadowed by overload 1
 def broad(x: Any) -> Any: ...
 assert_type(broad(1), int)
 
@@ -171,25 +170,24 @@ from missing_overload_backend import Result  # E: Cannot find module `missing_ov
 @overload
 def return_only(x: object) -> Result: ...
 @overload
-def return_only(x: int) -> str: ...
+def return_only(x: int) -> str: ...  # E: Overload 2 is shadowed by overload 1
 def return_only(x: Any) -> Any: ...
 
 @overload
 def identical(x: int) -> Never: ...
 @overload
-def identical(x: int) -> int: ...
+def identical(x: int) -> int: ...  # E: Overload 2 is shadowed by overload 1
 def identical(x: Any) -> Any: ...
 
 class Stub(Protocol):
     @overload
     def method(self, x: object) -> int: ...
     @overload
-    def method(self, x: str) -> str: ...
+    def method(self, x: str) -> str: ...  # E: Overload 2 is shadowed by overload 1
 "#,
 );
 
 testcase!(
-    bug = "Covered overload argument shapes are not diagnosed",
     test_overlapping_overload_shadowed_shapes,
     TestEnv::new().enable_overlapping_overload_error(),
     r#"
@@ -198,19 +196,19 @@ from typing import Any, overload
 @overload
 def defaults(x: float, y: float = 0, *, label: object = "") -> int: ...
 @overload
-def defaults(x: int) -> str: ...
+def defaults(x: int) -> str: ...  # E: Overload 2 is shadowed by overload 1
 def defaults(x: Any, y: Any = 0, *, label: Any = "") -> Any: ...
 
 @overload
 def variadic(*args: object, **kwargs: object) -> int: ...
 @overload
-def variadic(x: int, *, label: str) -> str: ...
+def variadic(x: int, *, label: str) -> str: ...  # E: Overload 2 is shadowed by overload 1
 def variadic(*args: Any, **kwargs: Any) -> Any: ...
 
 @overload
 def keywords(*, x: object, y: object = 0) -> int: ...
 @overload
-def keywords(*, y: int, x: int) -> str: ...
+def keywords(*, y: int, x: int) -> str: ...  # E: Overload 2 is shadowed by overload 1
 def keywords(**kwargs: Any) -> Any: ...
 "#,
 );
@@ -276,7 +274,7 @@ def variadic(*args: Any, **kwargs: Any) -> Any: ...
 );
 
 testcase!(
-    bug = "Generic overload consistency is not diagnosed",
+    bug = "Unsafe generic partial overlaps are not diagnosed",
     test_overlapping_overload_generics,
     TestEnv::new().enable_overlapping_overload_error(),
     r#"
@@ -285,14 +283,14 @@ from typing import Any, assert_type, overload
 @overload
 def generic[T](x: T) -> T: ...
 @overload
-def generic(x: int) -> str: ...
+def generic(x: int) -> str: ...  # E: Overload 2 is shadowed by overload 1
 def generic(x: Any) -> Any: ...
 assert_type(generic(1), int)
 
 @overload
 def bounded[T: int](x: T) -> T: ...
 @overload
-def bounded(x: bool) -> str: ...
+def bounded(x: bool) -> str: ...  # E: Overload 2 is shadowed by overload 1
 def bounded(x: Any) -> Any: ...
 
 @overload

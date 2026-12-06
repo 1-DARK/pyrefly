@@ -100,9 +100,11 @@ fn as_type_alias(ty: &Type) -> Option<&TypeAliasData> {
     }
 }
 
+/// Assignability permits gradual/payload compatibility; literal calls need a concrete input surface.
 #[derive(Clone, Copy)]
-struct ParamListCheck {
-    u_gradual: bool,
+enum ParamListCheck {
+    Assignable { u_gradual: bool },
+    LiteralCalls,
 }
 
 enum OverloadCapture {
@@ -331,9 +333,44 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
         self.compare_param_list(
             l_params,
             u_params,
-            ParamListCheck { u_gradual },
+            ParamListCheck::Assignable { u_gradual },
             Self::is_subset_eq,
         )
+    }
+
+    /// Input coverage concerns the literal call surface, not assignability of unpacked payloads.
+    /// The callable materializes raw input types; this relation also materializes expanded TD fields.
+    pub(crate) fn covers_overload_param_lists(
+        &mut self,
+        first: &[Param],
+        second: &[Param],
+    ) -> bool {
+        // Ordinary materialization can retain gradual bounds, and deferred aliases may expose
+        // Any only after lookup. Neither provides evidence for universal input coverage.
+        let type_order = self.type_order;
+        let materialize_for_coverage = |ty: &Type| {
+            let materialized = ty.materialize(&type_order);
+            (!materialized.any(|ty| matches!(ty, Type::Any(_) | Type::UntypedAlias(_))))
+                .then_some(materialized)
+        };
+        if second
+            .iter()
+            .any(|p| materialize_for_coverage(p.as_type()).is_none())
+        {
+            return false;
+        }
+        self.compare_param_list(
+            first,
+            second,
+            ParamListCheck::LiteralCalls,
+            |me, got, want| {
+                let Some(got) = materialize_for_coverage(got) else {
+                    return Err(SubsetError::Other);
+                };
+                me.is_subset_eq(&got, want)
+            },
+        )
+        .is_ok()
     }
 
     /// Match argument shapes once, with a relation for individual (non-unpacked) input types.
@@ -348,7 +385,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
             got: l_params,
             want: u_params,
         };
-        let u_gradual = check.u_gradual;
+        let u_gradual = matches!(check, ParamListCheck::Assignable { u_gradual: true });
         let mut l_args = l_params.iter();
         let mut u_args = u_params.iter();
         let mut l_arg = l_args.next();
@@ -765,9 +802,9 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
         }
         if !u_gradual
             && let Some(u_ty) = u_kwargs
-            // An Any keyword tail paired with Any variadics is gradual evidence, even when
-            // strict mode checks the retained signature's arity and parameter types.
-            && !(u_ty.is_any()
+            // Paired-Any tails remain compatible in assignability, but cannot prove literal coverage.
+            && !(matches!(check, ParamListCheck::Assignable { .. })
+                && u_ty.is_any()
                 && (params_are_gradual_variadic(l_params)
                     || params_are_gradual_variadic(u_params)))
         {
