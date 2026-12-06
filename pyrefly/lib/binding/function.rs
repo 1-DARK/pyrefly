@@ -7,6 +7,7 @@
 
 use std::iter;
 use std::mem;
+use std::slice;
 
 use dupe::Dupe as _;
 use pyrefly_graph::index::Idx;
@@ -43,6 +44,7 @@ use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
 use starlark_map::Hashed;
 use starlark_map::small_map::SmallMap;
+use starlark_map::small_set::SmallSet;
 use thin_vec::ThinVec;
 
 use crate::binding::binding::AnnotationTarget;
@@ -231,6 +233,48 @@ fn is_annotated<T>(returns: &Option<T>, params: &Parameters) -> bool {
     false
 }
 
+/// Ordinary synchronous method definitions that survive direct class-body rebindings.
+#[expect(
+    dead_code,
+    reason = "Consumed by constructor-helper coverage in the next slice"
+)]
+fn class_local_methods(body: &[Stmt]) -> SmallMap<Name, &StmtFunctionDef> {
+    let mut methods = SmallMap::new();
+    for stmt in body {
+        match stmt {
+            Stmt::FunctionDef(function) => {
+                if !function.is_async && function.decorator_list.is_empty() {
+                    methods.insert(function.name.id.clone(), function);
+                } else {
+                    methods.shift_remove(&function.name.id);
+                }
+            }
+            Stmt::ClassDef(class) => {
+                methods.shift_remove(&class.name.id);
+            }
+            _ => {
+                let targets = match stmt {
+                    Stmt::Assign(assign) => assign.targets.as_slice(),
+                    Stmt::AnnAssign(assign) if assign.value.is_some() => {
+                        slice::from_ref(&*assign.target)
+                    }
+                    Stmt::AugAssign(assign) => slice::from_ref(&*assign.target),
+                    Stmt::Delete(delete) => delete.targets.as_slice(),
+                    _ => &[],
+                };
+                for target in targets {
+                    Ast::expr_assignment_targets(target, &mut |target| {
+                        if let AssignmentTargetKind::Name(name) = target.kind {
+                            methods.shift_remove(&name.id);
+                        }
+                    });
+                }
+            }
+        }
+    }
+    methods
+}
+
 #[derive(Debug, PartialEq, Eq)]
 struct SelfAttrWrite {
     range: TextRange,
@@ -244,24 +288,32 @@ struct SelfAttrWrite {
 struct SelfAttrNames<'a> {
     self_name: &'a Name,
     names: SmallMap<Name, SelfAttrWrite>,
+    receiver_rebound: bool,
+    deleted_in_method_body: SmallSet<Name>,
 }
 
 impl<'a> SelfAttrNames<'a> {
     fn expr_lvalue(&mut self, x: &Expr, has_value: bool, in_nested_function: bool) {
-        Ast::expr_assignment_targets(x, &mut |target| {
-            if let AssignmentTargetKind::Attribute(x) = target.kind
-                && let Some(attr) = Ast::expr_receiver_attr(x, self.self_name)
+        Ast::expr_assignment_targets(x, &mut |target| match target.kind {
+            AssignmentTargetKind::Name(name)
+                if !in_nested_function && name.id == *self.self_name =>
             {
-                let write = self.names.entry(attr.id.clone()).or_insert(SelfAttrWrite {
-                    range: attr.range(),
-                    has_value: false,
-                    defined_in_method_body: false,
-                    has_value_in_method_body: false,
-                });
-                write.has_value |= has_value;
-                write.defined_in_method_body |= !in_nested_function;
-                write.has_value_in_method_body |= has_value && !in_nested_function;
+                self.receiver_rebound = true;
             }
+            AssignmentTargetKind::Attribute(x) => {
+                if let Some(attr) = Ast::expr_receiver_attr(x, self.self_name) {
+                    let write = self.names.entry(attr.id.clone()).or_insert(SelfAttrWrite {
+                        range: attr.range(),
+                        has_value: false,
+                        defined_in_method_body: false,
+                        has_value_in_method_body: false,
+                    });
+                    write.has_value |= has_value;
+                    write.defined_in_method_body |= !in_nested_function;
+                    write.has_value_in_method_body |= has_value && !in_nested_function;
+                }
+            }
+            _ => {}
         });
     }
 
@@ -282,6 +334,17 @@ impl<'a> SelfAttrNames<'a> {
             Stmt::For(x) => {
                 self.expr_lvalue(x.target.as_ref(), true, in_nested_function);
             }
+            Stmt::Delete(delete) if !in_nested_function => {
+                for target in &delete.targets {
+                    Ast::expr_assignment_targets(target, &mut |target| {
+                        if let AssignmentTargetKind::Attribute(attribute) = target.kind
+                            && let Some(name) = Ast::expr_receiver_attr(attribute, self.self_name)
+                        {
+                            self.deleted_in_method_body.insert(name.id.clone());
+                        }
+                    });
+                }
+            }
             Stmt::With(x) => {
                 for item in &x.items {
                     if let Some(optional_vars) = &item.optional_vars {
@@ -299,6 +362,8 @@ impl<'a> SelfAttrNames<'a> {
         let mut finder = SelfAttrNames {
             self_name,
             names: SmallMap::new(),
+            receiver_rebound: false,
+            deleted_in_method_body: SmallSet::new(),
         };
         for stmt in body {
             finder.stmt(stmt, false);
@@ -1578,6 +1643,8 @@ mod tests {
         let mut finder = SelfAttrNames {
             self_name: &self_name,
             names: Default::default(),
+            receiver_rebound: false,
+            deleted_in_method_body: Default::default(),
         };
         finder.expr_lvalue(&expr, true, false);
 
