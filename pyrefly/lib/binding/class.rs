@@ -82,6 +82,7 @@ use crate::binding::django::collect_django_queryset_only;
 use crate::binding::expr::Evaluation;
 use crate::binding::expr::StaticUsage;
 use crate::binding::expr::Usage;
+use crate::binding::function::constructor_helper_attributes;
 use crate::binding::metadata::ClassMetadata;
 use crate::binding::pydantic::PydanticConfigDict;
 use crate::binding::scope::ClassIndices;
@@ -274,6 +275,7 @@ impl<'a> BindingsBuilder<'a> {
         let mut pydantic_config_dict = PydanticConfigDict::default();
         let doc_ranges = class_doc_ranges(&x);
         let body = mem::take(&mut x.body);
+        let helper_initialized_attributes = constructor_helper_attributes(&body);
         let field_docstrings = Self::extract_field_docstrings(&body);
         let pydantic_before_validator_fields = self.extract_field_validator_fields(&body);
         let mut attrs_decorators = AttrsDecoratorMethods::default();
@@ -517,8 +519,26 @@ impl<'a> BindingsBuilder<'a> {
             ),
         );
         self.finish_classmethod_receivers();
-        let (field_definitions, nn_module_registrations, redefinitions) =
+        let (mut field_definitions, nn_module_registrations, redefinitions) =
             self.scopes.finish_class_and_get_field_definitions();
+        for name in helper_initialized_attributes {
+            if let Some((
+                ClassFieldDefinition::DeclaredByAnnotation {
+                    initialized_by_constructor_helper,
+                    ..
+                }
+                | ClassFieldDefinition::DefinedInMethod {
+                    initialized_by_constructor_helper,
+                    ..
+                },
+                _,
+                initialized,
+            )) = field_definitions.get_mut(&name)
+            {
+                *initialized_by_constructor_helper = true;
+                *initialized = InitializedInClass::Yes;
+            }
+        }
         for (name, new, existing) in redefinitions {
             self.insert_binding(
                 KeyExpect::Redefinition(self.idx_to_key(new).range()),

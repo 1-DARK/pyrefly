@@ -234,10 +234,6 @@ fn is_annotated<T>(returns: &Option<T>, params: &Parameters) -> bool {
 }
 
 /// Ordinary synchronous method definitions that survive direct class-body rebindings.
-#[expect(
-    dead_code,
-    reason = "Consumed by constructor-helper coverage in the next slice"
-)]
 fn class_local_methods(body: &[Stmt]) -> SmallMap<Name, &StmtFunctionDef> {
     let mut methods = SmallMap::new();
     for stmt in body {
@@ -416,6 +412,96 @@ impl<'a> SelfAttrNames<'a> {
             nn_module_registrations: SmallMap::new(),
         })
     }
+}
+
+/// Value writes in ordinary helpers reached by direct calls on the constructor's receiver.
+/// Coverage is syntactic; the existing constructor flow analysis remains independent.
+pub(super) fn constructor_helper_attributes(body: &[Stmt]) -> SmallSet<Name> {
+    let Some(init) = body.iter().rev().find_map(|stmt| match stmt {
+        Stmt::FunctionDef(function) if function.name.id == dunder::INIT => Some(function),
+        _ => None,
+    }) else {
+        return SmallSet::new();
+    };
+    if init.is_async || !init.decorator_list.is_empty() {
+        return SmallSet::new();
+    }
+    let Some(receiver) = init.parameters.iter_non_variadic_params().next() else {
+        return SmallSet::new();
+    };
+    let receiver = &receiver.parameter.name.id;
+    let mut pending: Vec<_> = direct_receiver_calls(&init.body, receiver).collect();
+    if pending.is_empty() {
+        return SmallSet::new();
+    }
+    let root_writes = SelfAttrNames::from_body(receiver, &init.body);
+    if root_writes.receiver_rebound {
+        return SmallSet::new();
+    }
+    let methods = class_local_methods(body);
+    if !methods.contains_key(&dunder::INIT) {
+        return SmallSet::new();
+    }
+    let mut visited = SmallSet::new();
+    visited.insert(dunder::INIT.clone());
+    let mut initialized = SmallSet::new();
+    while let Some(name) = pending.pop() {
+        if !visited.insert(name.clone())
+            || root_writes
+                .names
+                .get(name)
+                .is_some_and(|write| write.has_value_in_method_body)
+        {
+            continue;
+        }
+        let Some(method) = methods.get(name) else {
+            continue;
+        };
+        if Ast::body_contains_yield(&method.body) {
+            continue;
+        }
+        let Some(receiver) = method.parameters.iter_non_variadic_params().next() else {
+            continue;
+        };
+        let receiver = &receiver.parameter.name.id;
+        let writes = SelfAttrNames::from_body(receiver, &method.body);
+        if writes.receiver_rebound {
+            continue;
+        }
+        initialized.extend(
+            writes
+                .names
+                .into_iter()
+                .filter_map(|(name, write)| write.has_value_in_method_body.then_some(name)),
+        );
+    }
+    // Direct constructor writes and deletions retain their existing control-flow checks.
+    initialized.retain(|name| {
+        !root_writes.deleted_in_method_body.contains(name)
+            && !root_writes
+                .names
+                .get(name)
+                .is_some_and(|write| write.has_value_in_method_body)
+    });
+    initialized
+}
+
+fn direct_receiver_calls<'a>(
+    body: &'a [Stmt],
+    receiver: &'a Name,
+) -> impl Iterator<Item = &'a Name> {
+    body.iter().filter_map(move |stmt| {
+        let Stmt::Expr(statement) = stmt else {
+            return None;
+        };
+        let Expr::Call(call) = &*statement.value else {
+            return None;
+        };
+        let Expr::Attribute(attribute) = &*call.func else {
+            return None;
+        };
+        Ast::expr_receiver_attr(attribute, receiver).map(|name| &name.id)
+    })
 }
 
 impl<'a> BindingsBuilder<'a> {

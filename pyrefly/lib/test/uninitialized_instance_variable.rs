@@ -29,7 +29,7 @@ class Direct:
         self.value = 1
 
 class OneHelper:
-    value: int  # E: Instance attribute `value` is declared but never initialized
+    value: int
     def __init__(self) -> None:
         self.reset()
     def reset(self) -> None:
@@ -59,7 +59,7 @@ class SharedHelper:
         self.value = 1
 
 class CycleWithWrite:
-    value: int  # E: Instance attribute `value` is declared but never initialized
+    value: int
     def __init__(self) -> None:
         self.first()
     def first(self) -> None:
@@ -69,7 +69,7 @@ class CycleWithWrite:
         self.first()
 
 class ConditionalWrite:
-    value: int  # E: Instance attribute `value` is declared but never initialized
+    value: int
     def __init__(self, flag: bool) -> None:
         self.reset(flag)
     def reset(self, flag: bool) -> None:
@@ -77,7 +77,7 @@ class ConditionalWrite:
             self.value = 1
 
 class RenamedReceiver:
-    value: int  # E: Instance attribute `value` is declared but never initialized
+    value: int
     def __init__(instance, /) -> None:
         instance.reset()
     def reset(instance, /) -> None:
@@ -87,7 +87,7 @@ class InferredHelper:
     def __init__(self) -> None:
         self.reset()
     def reset(self) -> None:
-        self.value = 1  # E: Attribute `value` is implicitly defined by assignment in method `reset`, which is not a constructor
+        self.value = 1
 
 assert_type(InferredHelper().value, int)
 "#,

@@ -2050,7 +2050,6 @@ def f(c: C):
     "#,
 );
 
-// TODO: Should we implement simple control-flow heuristics so `C.x` is recognized here?
 testcase!(
     test_set_attribute_in_init_indirect,
     TestEnv::new().enable_implicitly_defined_attribute_error(),
@@ -2059,7 +2058,7 @@ class C:
     def __init__(self):
         self.f()
     def f(self):
-        self.x = 0  # E: Attribute `x` is implicitly defined by assignment in method `f`, which is not a constructor
+        self.x = 0
 def f(c: C) -> int:
     return c.x
     "#,
