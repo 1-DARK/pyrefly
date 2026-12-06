@@ -50,6 +50,32 @@ inhabited: Inhabited = accepts  # E: is not assignable
 );
 
 testcase!(
+    test_callable_partial_typed_dict_optional_overlay,
+    TestEnv::new().enable_strict_partial_subtyping(),
+    r#"
+from functools import partial
+from typing import Protocol, TypedDict, Unpack
+
+class Options(TypedDict):
+    kind: int
+    label: str
+type OptionsAlias = Options
+
+def configure(**kw: Unpack[OptionsAlias]) -> None: ...
+bound = partial(configure, kind=1)
+
+class Remaining(Protocol):
+    def __call__(self, *, label: str) -> None: ...
+class MissingLabel(Protocol):
+    def __call__(self) -> None: ...
+
+remaining: Remaining = bound
+missing: MissingLabel = bound  # E: is not assignable
+bound(label="s")
+"#,
+);
+
+testcase!(
     test_overload_open_typed_dict_splat_surface,
     r#"
 from typing import TypedDict, Unpack, assert_type, overload
