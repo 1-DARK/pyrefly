@@ -100,6 +100,11 @@ fn as_type_alias(ty: &Type) -> Option<&TypeAliasData> {
     }
 }
 
+#[derive(Clone, Copy)]
+struct ParamListCheck {
+    u_gradual: bool,
+}
+
 enum OverloadCapture {
     NotApplicable,
     NoMatch,
@@ -323,7 +328,12 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
         u_params: &[Param],
         u_gradual: bool,
     ) -> Result<(), Box<ParamsSubsetError>> {
-        self.compare_param_list(l_params, u_params, u_gradual, Self::is_subset_eq)
+        self.compare_param_list(
+            l_params,
+            u_params,
+            ParamListCheck { u_gradual },
+            Self::is_subset_eq,
+        )
     }
 
     /// Match argument shapes once, with a relation for individual (non-unpacked) input types.
@@ -331,13 +341,14 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
         &mut self,
         l_params: &[Param],
         u_params: &[Param],
-        u_gradual: bool,
+        check: ParamListCheck,
         mut compare: impl FnMut(&mut Self, &Type, &Type) -> Result<(), SubsetError>,
     ) -> Result<(), Box<ParamsSubsetError>> {
         let lists = ParamLists {
             got: l_params,
             want: u_params,
         };
+        let u_gradual = check.u_gradual;
         let mut l_args = l_params.iter();
         let mut u_args = u_params.iter();
         let mut l_arg = l_args.next();
