@@ -321,6 +321,44 @@ class C:
 );
 
 testcase!(
+    bug = "Attribute and keyword labels incorrectly invalidate local initializers",
+    test_called_local_constructor_initializer_name_collisions,
+    TestEnv::new().enable_uninitialized_instance_variable_error(),
+    r#"
+class Timer:
+    def reset(self) -> None: ...
+
+class AttributeLabel:
+    value: int  # E: Instance attribute `value` is declared but never initialized
+    def __init__(self, timer: Timer) -> None:
+        def reset() -> None:
+            self.value = 1
+        timer.reset()
+        reset()
+
+def configure(*, reset: bool) -> None: ...
+
+class KeywordLabel:
+    value: int  # E: Instance attribute `value` is declared but never initialized
+    def __init__(self) -> None:
+        def reset() -> None:
+            self.value = 1
+        configure(reset=True)
+        reset()
+
+def consume(*, callback: object) -> None: ...
+
+class ReboundInKeywordValue:
+    value: int  # E: Instance attribute `value` is declared but never initialized
+    def __init__(self) -> None:
+        def reset() -> None:
+            self.value = 1
+        consume(callback=(reset := lambda: None))
+        reset()
+"#,
+);
+
+testcase!(
     test_called_local_constructor_initializer_boundaries,
     TestEnv::new().enable_uninitialized_instance_variable_error(),
     r#"
