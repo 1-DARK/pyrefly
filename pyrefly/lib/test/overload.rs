@@ -964,6 +964,61 @@ optional_keyword_tail: OptionalKeywordTail = optional_name  # E: is not assignab
 );
 
 testcase!(
+    test_overlapping_overload_witness_shape_controls,
+    TestEnv::new().enable_overlapping_overload_error(),
+    r#"
+from typing import Any, Never, assert_type, overload
+
+@overload
+def named(x: int, /, *, left: int) -> int: ...
+@overload
+def named(x: int, /, *, right: int) -> str: ...
+def named(x: int, /, **kwargs: Any) -> Any: ...
+
+assert_type(named(1, left=1), int)
+assert_type(named(1, right=1), str)
+
+@overload
+def mixed(x: int, /, y: int) -> int: ...
+@overload
+def mixed(x: int, /, *, z: int) -> str: ...
+def mixed(x: int, /, *args: Any, **kwargs: Any) -> Any: ...
+
+assert_type(mixed(1, 1), int)
+assert_type(mixed(1, z=1), str)
+
+# Omitting optional keywords still supplies a shared finite call.
+@overload
+def optional(x: int, /, *, left: int = 0) -> int: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+@overload
+def optional(x: object, /, *, right: int = 0) -> str: ...
+def optional(x: object, /, **kwargs: Any) -> Any: ...
+
+assert_type(optional(1), int)
+assert_type(optional("s"), str)
+
+# A comparable union arm and an identical second input establish overlap.
+@overload
+def shared(x: int | str, /, *, marker: bool) -> int: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+@overload
+def shared(x: str | bytes, /, *, marker: bool) -> str: ...
+def shared(x: object, /, *, marker: bool) -> Any: ...
+
+assert_type(shared(1, marker=True), int)
+assert_type(shared(b"s", marker=True), str)
+
+# An uninhabited input cannot witness overlap, even with an identical second input.
+@overload
+def bottom(x: Never, /, *, marker: bool) -> int: ...
+@overload
+def bottom(x: object, /, *, marker: bool) -> str: ...
+def bottom(x: object, /, *, marker: bool) -> Any: ...
+
+assert_type(bottom(1, marker=True), str)
+"#,
+);
+
+testcase!(
     test_overlapping_overload_input_boundaries,
     TestEnv::new().enable_overlapping_overload_error(),
     r#"
