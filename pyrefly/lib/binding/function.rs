@@ -27,6 +27,7 @@ use ruff_python_ast::Decorator;
 use ruff_python_ast::ExceptHandler;
 use ruff_python_ast::Expr;
 use ruff_python_ast::ExprCall;
+use ruff_python_ast::ExprContext;
 use ruff_python_ast::Identifier;
 use ruff_python_ast::Operator;
 use ruff_python_ast::Parameters;
@@ -414,7 +415,100 @@ impl<'a> SelfAttrNames<'a> {
     }
 }
 
-/// Value writes in ordinary helpers reached by direct calls on the constructor's receiver.
+// Match direct calls in the constructor's executable statements, not calls in deferred bodies.
+// Keep only plain local definitions whose names aren't rebound in the constructor.
+struct LocalInitializerCalls<'a> {
+    definitions: SmallMap<&'a Name, &'a StmtFunctionDef>,
+    called: SmallSet<&'a Name>,
+}
+
+impl<'a> SourceOrderVisitor<'a> for LocalInitializerCalls<'a> {
+    fn visit_stmt(&mut self, stmt: &'a Stmt) {
+        match stmt {
+            Stmt::FunctionDef(def) => {
+                if self
+                    .definitions
+                    .get(&def.name.id)
+                    .is_some_and(|known| known.range != def.range)
+                {
+                    self.definitions.shift_remove(&def.name.id);
+                }
+                return;
+            }
+            Stmt::ClassDef(def) => {
+                self.definitions.shift_remove(&def.name.id);
+                return;
+            }
+            Stmt::Expr(StmtExpr { value, .. }) => {
+                if let Expr::Call(call) = &**value
+                    && let Expr::Name(callee) = &*call.func
+                    && self
+                        .definitions
+                        .get(&callee.id)
+                        .is_some_and(|def| def.range.end() <= stmt.range().start())
+                {
+                    self.called.insert(&callee.id);
+                }
+            }
+            _ => {}
+        }
+        walk_stmt(self, stmt);
+    }
+
+    fn visit_expr(&mut self, expr: &'a Expr) {
+        if let Expr::Name(name) = expr
+            && matches!(name.ctx, ExprContext::Store | ExprContext::Del)
+        {
+            self.definitions.shift_remove(&name.id);
+        }
+        walk_expr(self, expr);
+    }
+
+    // Conservatively exclude names reused by other syntactic binders.
+    fn visit_identifier(&mut self, identifier: &'a Identifier) {
+        self.definitions.shift_remove(&identifier.id);
+    }
+}
+
+fn called_local_initializer_attributes(body: &[Stmt], receiver: &Name) -> SmallSet<Name> {
+    let definitions: SmallMap<_, _> = body
+        .iter()
+        .filter_map(|stmt| match stmt {
+            Stmt::FunctionDef(def) if !def.is_async && def.decorator_list.is_empty() => {
+                Some((&def.name.id, def))
+            }
+            _ => None,
+        })
+        .collect();
+    if definitions.is_empty() {
+        return SmallSet::new();
+    }
+    let mut finder = LocalInitializerCalls {
+        definitions,
+        called: SmallSet::new(),
+    };
+    finder.visit_body(body);
+    finder
+        .called
+        .into_iter()
+        .filter_map(|name| finder.definitions.get(name))
+        .filter(|def| {
+            !def.parameters
+                .iter()
+                .any(|param| &param.name().id == receiver)
+                && !Ast::body_contains_yield(&def.body)
+        })
+        .flat_map(|def| {
+            let writes = SelfAttrNames::from_body(receiver, &def.body);
+            let captures_receiver = !writes.receiver_rebound;
+            writes.names.into_iter().filter_map(move |(name, write)| {
+                (captures_receiver && write.has_value_in_method_body).then_some(name)
+            })
+        })
+        .collect()
+}
+
+/// Value writes in ordinary helpers reached by direct calls from the constructor.
 /// Coverage is syntactic; the existing constructor flow analysis remains independent.
 pub(super) fn constructor_helper_attributes(body: &[Stmt]) -> SmallSet<Name> {
     let Some(init) = body.iter().rev().find_map(|stmt| match stmt {
@@ -431,7 +525,8 @@ pub(super) fn constructor_helper_attributes(body: &[Stmt]) -> SmallSet<Name> {
     };
     let receiver = &receiver.parameter.name.id;
     let mut pending: Vec<_> = direct_receiver_calls(&init.body, receiver).collect();
-    if pending.is_empty() {
+    let mut initialized = called_local_initializer_attributes(&init.body, receiver);
+    if pending.is_empty() && initialized.is_empty() {
         return SmallSet::new();
     }
     let root_writes = SelfAttrNames::from_body(receiver, &init.body);
@@ -444,7 +539,6 @@ pub(super) fn constructor_helper_attributes(body: &[Stmt]) -> SmallSet<Name> {
     }
     let mut visited = SmallSet::new();
     visited.insert(dunder::INIT.clone());
-    let mut initialized = SmallSet::new();
     while let Some(name) = pending.pop() {
         if !visited.insert(name.clone())
             || root_writes

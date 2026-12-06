@@ -282,14 +282,13 @@ fn called_local_initializer_env() -> TestEnv {
 }
 
 testcase!(
-    bug = "Called local initializers do not count",
     test_called_local_constructor_initializer,
     called_local_initializer_env(),
     r#"
 from typing import assert_type
 
 class FromLoop:
-    value: type[int]  # E: Instance attribute `value` is declared but never initialized  # E: Attribute `value` may be uninitialized
+    value: type[int]
     def __init__(self, values: list[int]) -> None:
         def initialize(value: int) -> None:
             self.value = type(value)
@@ -301,7 +300,7 @@ class FromLoop:
 class Inferred:
     def __init__(self) -> None:
         def initialize() -> None:
-            self.value = 1  # E: Attribute `value` may be uninitialized
+            self.value = 1
         initialize()
 
 assert_type(Inferred().value, int)
@@ -309,12 +308,11 @@ assert_type(Inferred().value, int)
 );
 
 testcase!(
-    bug = "Called local initializers do not count in skipped bodies",
     test_unchecked_called_local_constructor_initializer,
     unchecked_constructor_site_env(),
     r#"
 class C:
-    value: int  # E: Instance attribute `value` is declared but never initialized
+    value: int
     def __init__(self):
         def initialize():
             self.value = 1
