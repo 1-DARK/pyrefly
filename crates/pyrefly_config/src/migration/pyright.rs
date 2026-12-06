@@ -142,7 +142,21 @@ impl PyrightConfig {
         Ok(config)
     }
 
-    pub fn convert(self) -> ConfigFile {
+    pub fn convert(mut self) -> ConfigFile {
+        // Execution environments inherit this rule unless they override it explicitly.
+        let overlap_default = match self.type_checking_mode {
+            Some(TypeCheckingMode::Off | TypeCheckingMode::Basic) => Severity::Ignore,
+            Some(
+                TypeCheckingMode::Standard
+                | TypeCheckingMode::Strict
+                | TypeCheckingMode::Recommended
+                | TypeCheckingMode::All,
+            )
+            | None => Severity::Error,
+        };
+        self.errors
+            .report_overlapping_overload
+            .get_or_insert(overlap_default);
         let mut cfg = ConfigFile::default();
 
         // Create a list of all config options
@@ -286,6 +300,8 @@ pub struct RuleOverrides {
     pub report_call_issue: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
     pub report_inconsistent_overload: Option<Severity>,
+    #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
+    pub report_overlapping_overload: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
     pub report_index_issue: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
@@ -512,6 +528,10 @@ impl RuleOverrides {
         add(
             self.report_inconsistent_overload,
             ErrorKind::InvalidOverload,
+        );
+        add(
+            self.report_overlapping_overload,
+            ErrorKind::OverlappingOverload,
         );
         add(self.report_index_issue, ErrorKind::BadIndex);
         add(
@@ -830,7 +850,6 @@ mod tests {
     use crate::base::Preset;
     use crate::environment::environment::PythonEnvironment;
 
-    // Bug: overlap settings are discarded, leaving Pyrefly's preset policy in effect.
     #[test]
     fn test_overlapping_overload_migration_policy() {
         for checker in ["pyright", "basedpyright"] {
@@ -841,14 +860,14 @@ mod tests {
                 Some("standard"),
                 Some("strict"),
             ] {
-                for level in [
-                    None,
-                    Some("false"),
-                    Some("true"),
-                    Some("\"none\""),
-                    Some("\"information\""),
-                    Some("\"warning\""),
-                    Some("\"error\""),
+                for (level, override_level) in [
+                    (None, None),
+                    (Some("false"), Some(Severity::Ignore)),
+                    (Some("true"), Some(Severity::Error)),
+                    (Some("\"none\""), Some(Severity::Ignore)),
+                    (Some("\"information\""), Some(Severity::Info)),
+                    (Some("\"warning\""), Some(Severity::Warn)),
+                    (Some("\"error\""), Some(Severity::Error)),
                 ] {
                     let mut source = format!("[tool.{checker}]\n");
                     if let Some(mode) = mode {
@@ -860,19 +879,20 @@ mod tests {
                     let mut config = parse_pyproject_toml(&source).unwrap().convert();
                     config.configure();
                     let errors = config.errors(&ModulePath::filesystem(PathBuf::from("module.py")));
-                    let (main, child) = match (checker, mode) {
-                        (_, Some("off")) => (Severity::Ignore, Severity::Ignore),
-                        ("basedpyright", None) => (Severity::Error, Severity::Error),
-                        _ => (Severity::Warn, Severity::Ignore),
-                    };
+                    let expected =
+                        override_level.unwrap_or(if matches!(mode, Some("off" | "basic")) {
+                            Severity::Ignore
+                        } else {
+                            Severity::Error
+                        });
                     assert_eq!(
                         errors.severity(ErrorKind::OverlappingOverload),
-                        main,
+                        expected,
                         "{source}"
                     );
                     assert_eq!(
                         errors.severity(ErrorKind::OverlappingOverloadEmptyVariadic),
-                        child,
+                        expected,
                         "{source}"
                     );
                 }
@@ -894,15 +914,18 @@ mod tests {
                 .unwrap()
                 .convert();
             config.configure();
-            for path in ["outside.py", "src/module.py"] {
+            for (path, level) in [("outside.py", global), ("src/module.py", local)] {
+                let expected = match level {
+                    "none" => Severity::Ignore,
+                    "warning" => Severity::Warn,
+                    "error" => Severity::Error,
+                    _ => unreachable!("levels are enumerated above"),
+                };
                 let errors = config.errors(&ModulePath::filesystem(PathBuf::from(path)));
-                assert_eq!(
-                    errors.severity(ErrorKind::OverlappingOverload),
-                    Severity::Ignore
-                );
+                assert_eq!(errors.severity(ErrorKind::OverlappingOverload), expected);
                 assert_eq!(
                     errors.severity(ErrorKind::OverlappingOverloadEmptyVariadic),
-                    Severity::Ignore
+                    expected
                 );
             }
         }
@@ -919,11 +942,11 @@ mod tests {
             let errors = config.errors(&ModulePath::filesystem(PathBuf::from("module.py")));
             assert_eq!(
                 errors.severity(ErrorKind::OverlappingOverload),
-                Severity::Error
+                Severity::Ignore
             );
             assert_eq!(
                 errors.severity(ErrorKind::OverlappingOverloadEmptyVariadic),
-                Severity::Error
+                Severity::Ignore
             );
         }
     }
@@ -977,10 +1000,10 @@ mod tests {
                     interpreter_pyrefly_version: None,
                 },
                 root: ConfigBase {
-                    errors: Some(ErrorDisplayConfig::new(HashMap::from([(
-                        ErrorKind::VarianceMismatch,
-                        Severity::Warn
-                    ),]))),
+                    errors: Some(ErrorDisplayConfig::new(HashMap::from([
+                        (ErrorKind::VarianceMismatch, Severity::Warn),
+                        (ErrorKind::OverlappingOverload, Severity::Error),
+                    ]))),
                     infer_with_first_use: Some(false),
                     legacy_generator_send_type: Some(true),
                     ..Default::default()
@@ -1031,10 +1054,10 @@ mod tests {
                     interpreter_pyrefly_version: None,
                 },
                 root: ConfigBase {
-                    errors: Some(ErrorDisplayConfig::new(HashMap::from([(
-                        ErrorKind::VarianceMismatch,
-                        Severity::Warn
-                    ),]))),
+                    errors: Some(ErrorDisplayConfig::new(HashMap::from([
+                        (ErrorKind::VarianceMismatch, Severity::Warn),
+                        (ErrorKind::OverlappingOverload, Severity::Error),
+                    ]))),
                     infer_with_first_use: Some(false),
                     legacy_generator_send_type: Some(true),
                     ..Default::default()
@@ -1212,8 +1235,12 @@ include = ["basedpyright.py"]
             let raw = format!(r#"{{"reportAssertAlwaysTrue": "{level}"}}"#);
             let config = serde_json::from_str::<PyrightConfig>(&raw)?.convert();
             let errors = config.root.errors.expect("root migration defaults");
-            assert_eq!(errors.iter().count(), 1);
+            assert_eq!(errors.iter().count(), 2);
             assert_eq!(errors.severity(ErrorKind::VarianceMismatch), Severity::Warn);
+            assert_eq!(
+                errors.severity(ErrorKind::OverlappingOverload),
+                Severity::Error
+            );
         }
         Ok(())
     }

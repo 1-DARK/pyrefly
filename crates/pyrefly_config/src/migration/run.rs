@@ -1132,8 +1132,10 @@ files = ["mypy.py"]
         config_migration(&original_config_path, MigrationSource::Auto, false, false)?;
         let output = fs_anyhow::read_to_string(&pyrefly_config_path)?;
         assert_eq!(
-            output,
-            "legacy-generator-send-type = true\ninfer-with-first-use = false\n\n[errors]\nvariance-mismatch = \"warn\"\n"
+            toml::from_str::<toml::Value>(&output)?,
+            toml::from_str::<toml::Value>(
+                "legacy-generator-send-type = true\ninfer-with-first-use = false\n\n[errors]\nvariance-mismatch = \"warn\"\noverlapping-overload = \"error\"\n"
+            )?
         );
         Ok(())
     }
