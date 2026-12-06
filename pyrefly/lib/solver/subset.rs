@@ -750,16 +750,6 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                 return Err(lists.error_at(None, Some(u_param), SubsetError::Other));
             }
         }
-        // Report the first required keyword parameter of `l` that `u` does not provide.
-        if !u_gradual
-            && let Some(error) = l_keywords
-                .values()
-                .filter(|(_, l_req, _)| *l_req)
-                .map(|(_, _, l_param)| lists.error_at(Some(l_param), None, SubsetError::Other))
-                .min_by_key(|error| error.got_index)
-        {
-            return Err(error);
-        }
         // `u` may pass an extra keyword argument to any keyword parameter of `l` that it does not
         // declare itself. All parameter references belong to the same slice, so their addresses
         // order explicit parameters by declaration. TypedDict fields share their kwargs parameter;
@@ -772,6 +762,16 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                 compare(self, u_ty, l_ty)
                     .map_err(|e| lists.error_at(Some(l_param), u_kwargs_param, e))?;
             }
+        }
+        // Report the first required keyword parameter of `l` that `u` does not provide.
+        if !u_gradual
+            && let Some(error) = l_keywords
+                .values()
+                .filter(|(_, l_req, _)| *l_req)
+                .map(|(_, _, l_param)| lists.error_at(Some(l_param), None, SubsetError::Other))
+                .min_by_key(|error| error.got_index)
+        {
+            return Err(error);
         }
         Ok(())
     }
