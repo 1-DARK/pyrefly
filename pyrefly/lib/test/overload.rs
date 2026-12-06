@@ -118,6 +118,40 @@ assert_type(f(name="s"), int)
 );
 
 testcase!(
+    test_overload_unpacked_tails_can_reach_later_overload,
+    TestEnv::new().enable_overlapping_overload_error(),
+    r#"
+from typing import TypedDict, Unpack, assert_type, overload
+
+class Closed(TypedDict, closed=True):
+    name: str
+class Open(TypedDict):
+    name: str
+class More(Open):
+    extra: int
+
+@overload
+def f(**kw: Unpack[Closed]) -> int: ...
+@overload
+def f(**kw: Unpack[Open]) -> object: ...
+def f(**kw: object) -> object: ...
+
+def use(d: More) -> None:
+    assert_type(f(**d), object)
+assert_type(f(name="s"), int)
+
+@overload
+def g() -> int: ...
+@overload
+def g(*args: *tuple[int, ...]) -> object: ...
+def g(*args: int) -> object: ...
+
+assert_type(g(), int)
+assert_type(g(1), object)
+"#,
+);
+
+testcase!(
     bug = "Covered overloads are not diagnosed",
     test_overlapping_overload_shadowed,
     TestEnv::new().enable_overlapping_overload_error(),
