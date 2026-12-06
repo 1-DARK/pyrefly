@@ -96,6 +96,7 @@ bound(label="s")
 
 testcase!(
     test_overload_open_typed_dict_splat_surface,
+    TestEnv::new().enable_overlapping_overload_error(),
     r#"
 from typing import TypedDict, Unpack, assert_type, overload
 

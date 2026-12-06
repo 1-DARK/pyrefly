@@ -107,6 +107,12 @@ enum ParamListCheck {
     LiteralCalls,
 }
 
+struct KeywordTail {
+    ty: Type,
+    // Implicitly open TypedDicts accept extra keys in splats, not as explicit keywords.
+    splat_only: bool,
+}
+
 enum OverloadCapture {
     NotApplicable,
     NoMatch,
@@ -448,7 +454,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                     l_arg = l_args.next();
                 }
                 (None, Some(Param::Varargs(_, Type::Unpack(u, ..)))) => {
-                    self.compare_unmatched_varargs_unpack(u)
+                    self.compare_unmatched_varargs_unpack(u, check)
                         .map_err(|e| lists.error_at(None, u_arg, e))?;
                     u_arg = u_args.next();
                 }
@@ -581,7 +587,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                     // `u`'s unpacked `*args` has no positionals left to consume (l's remaining
                     // params are keyword-only / **kwargs), so the TypeVarTuple binds to the empty
                     // tuple. Keep `l_arg` so its keyword params match the rest of `u` below.
-                    self.compare_unmatched_varargs_unpack(u)
+                    self.compare_unmatched_varargs_unpack(u, check)
                         .map_err(|e| lists.error_at(None, u_arg, e))?;
                     u_arg = u_args.next();
                 }
@@ -703,19 +709,25 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
             (
                 Some(Param::Kwargs(_, l @ Type::Var(_))),
                 Some(Param::Kwargs(_, u @ Type::Unpack(_, UnpackKind::Kwargs))),
-            ) if l_keywords.is_empty() => {
+            ) if l_keywords.is_empty() && matches!(check, ParamListCheck::Assignable { .. }) => {
                 self.is_subset_eq(u, l)
                     .map_err(|e| lists.error_at(l_kwargs_param, u_kwargs_param, e))?;
                 let object_type = self
                     .solver
                     .heap
                     .mk_class_type(self.type_order.stdlib().object().clone());
-                (Some(object_type), None)
+                (
+                    Some(KeywordTail {
+                        ty: object_type,
+                        splat_only: false,
+                    }),
+                    None,
+                )
             }
             _ => {
                 // Keyword parameters expanded from a TypedDict are attributed to its `**kwargs`.
                 let l_kwargs = l_kwargs_param.and_then(|l_param| {
-                    let (keywords, extra) = self.split_kwargs(l_param.as_type());
+                    let (keywords, extra) = self.split_kwargs(l_param.as_type(), check);
                     for (name, ty, required) in keywords {
                         l_keywords.entry(name).or_insert((
                             ty,
@@ -726,7 +738,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                     extra
                 });
                 let u_kwargs = u_kwargs_param.and_then(|u_param| {
-                    let (keywords, extra) = self.split_kwargs(u_param.as_type());
+                    let (keywords, extra) = self.split_kwargs(u_param.as_type(), check);
                     for (name, ty, required) in keywords {
                         u_keywords.entry(name).or_insert((
                             ty,
@@ -739,9 +751,19 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                 (l_kwargs, u_kwargs)
             }
         };
-        let l_explicit_kwargs = l_kwargs.as_ref();
-        let u_kwargs = u_kwargs.as_ref();
-        match (l_explicit_kwargs, u_kwargs) {
+        let l_explicit_kwargs = l_kwargs
+            .as_ref()
+            .filter(|tail| !tail.splat_only)
+            .map(|tail| &tail.ty);
+        // A splat-only tail cannot cover arbitrary explicit keys. Declared upper fields can
+        // always be passed explicitly, so their matching below must use l_explicit_kwargs.
+        let l_covering_kwargs = if u_kwargs.as_ref().is_some_and(|tail| tail.splat_only) {
+            l_kwargs.as_ref().map(|tail| &tail.ty)
+        } else {
+            l_explicit_kwargs
+        };
+        let u_kwargs = u_kwargs.as_ref().map(|tail| &tail.ty);
+        match (l_covering_kwargs, u_kwargs) {
             (Some(l_ty), Some(u_ty)) => compare(self, u_ty, l_ty)
                 .map_err(|e| lists.error_at(l_kwargs_param, u_kwargs_param, e))?,
             // The gradual `**kwargs` of `u` stands for any remaining keyword parameters of `l`.
@@ -847,26 +869,57 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
         Ok(())
     }
 
-    fn compare_unmatched_varargs_unpack(&mut self, upper: &Type) -> Result<(), SubsetError> {
+    fn compare_unmatched_varargs_unpack(
+        &mut self,
+        upper: &Type,
+        check: ParamListCheck,
+    ) -> Result<(), SubsetError> {
         let empty = self.solver.heap.mk_concrete_tuple(Vec::new());
-        self.is_subset_eq(&empty, upper)
+        if matches!(check, ParamListCheck::LiteralCalls) {
+            // Accepting the empty tuple is weaker than accepting only the empty tuple.
+            self.is_subset_eq(upper, &empty)
+        } else {
+            self.is_subset_eq(&empty, upper)
+        }
     }
 
     /// Splits the type of a `**kwargs` parameter into the keyword parameters expanded from an
     /// `Unpack[TypedDict]` annotation and the type of the remaining keyword arguments it accepts,
     /// which is `None` for a closed TypedDict.
-    fn split_kwargs(&self, kwargs: &Type) -> (Vec<(Name, Type, Required)>, Option<Type>) {
+    fn split_kwargs(
+        &self,
+        kwargs: &Type,
+        check: ParamListCheck,
+    ) -> (Vec<(Name, Type, Required)>, Option<KeywordTail>) {
         match kwargs {
             Type::Unpack(inner, UnpackKind::Kwargs)
                 if let Type::ClassType(typed_dict) = &**inner =>
             {
-                let extra = match self.type_order.typed_dict_extra_items(typed_dict) {
-                    ExtraItems::Closed => None,
-                    extra => Some(extra.extra_item(self.type_order.stdlib()).ty),
+                let extra = self.type_order.typed_dict_extra_items(typed_dict);
+                let nonempty =
+                    |ty: &Type| !matches!(check, ParamListCheck::LiteralCalls) || !ty.is_never();
+                let tail = if matches!(extra, ExtraItems::Closed) {
+                    None
+                } else {
+                    let ty = extra.extra_item(self.type_order.stdlib()).ty;
+                    nonempty(&ty).then_some(KeywordTail {
+                        ty,
+                        splat_only: matches!(check, ParamListCheck::LiteralCalls)
+                            && matches!(extra, ExtraItems::Default),
+                    })
                 };
-                (self.type_order.typed_dict_kw_param_info(typed_dict), extra)
+                (self.type_order.typed_dict_kw_param_info(typed_dict), tail)
             }
-            _ => (Vec::new(), Some(kwargs.clone())),
+            _ if matches!(check, ParamListCheck::LiteralCalls) && kwargs.is_never() => {
+                (Vec::new(), None)
+            }
+            _ => (
+                Vec::new(),
+                Some(KeywordTail {
+                    ty: kwargs.clone(),
+                    splat_only: false,
+                }),
+            ),
         }
     }
 
