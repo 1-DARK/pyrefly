@@ -29,6 +29,7 @@ use ruff_python_ast::Expr;
 use ruff_python_ast::ExprCall;
 use ruff_python_ast::ExprContext;
 use ruff_python_ast::Identifier;
+use ruff_python_ast::Keyword;
 use ruff_python_ast::Operator;
 use ruff_python_ast::Parameters;
 use ruff_python_ast::Stmt;
@@ -461,7 +462,17 @@ impl<'a> SourceOrderVisitor<'a> for LocalInitializerCalls<'a> {
         {
             self.definitions.shift_remove(&name.id);
         }
-        walk_expr(self, expr);
+        if let Expr::Attribute(attr) = expr {
+            // The receiver can contain a binding, but the attribute label cannot.
+            self.visit_expr(&attr.value);
+        } else {
+            walk_expr(self, expr);
+        }
+    }
+
+    fn visit_keyword(&mut self, keyword: &'a Keyword) {
+        // A keyword label does not bind a local; its value can contain an assignment.
+        self.visit_expr(&keyword.value);
     }
 
     // Conservatively exclude names reused by other syntactic binders.
