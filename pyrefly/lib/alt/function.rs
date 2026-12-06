@@ -2938,7 +2938,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         signatures: &Vec1<(TextRange, OverloadType)>,
         errors: &ErrorCollector,
     ) {
-        if errors.is_active() && self.base_errors().is_active() {
+        if errors.is_active() && self.base_errors().is_active() && self.overload_check_required() {
             for (later_index, (range, later)) in signatures.iter().enumerate().skip(1) {
                 let earlier = || signatures.iter().take(later_index).enumerate();
                 if let Some((earlier_index, _)) =

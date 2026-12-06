@@ -449,6 +449,8 @@ pub struct Answers {
     /// On cache lines of its own, like the solver's locks, because solves write its lock. Only
     /// the module's collector is padded: the collectors that solves create per key stay small.
     errors: CachePadded<ErrorCollector>,
+    /// Module-local execution policy, refreshed when its effective severity changes.
+    overload_check_required: bool,
     index: Option<Arc<Mutex<Index>>>,
     trace: Option<Mutex<Traces>>,
     /// The contextual types of lambda parameters, published by the solve that computed each
@@ -1554,6 +1556,7 @@ impl Answers {
         enable_index: bool,
         enable_trace: bool,
         error_style: ErrorStyle,
+        overload_check_required: bool,
     ) -> Self {
         fn presize<K: Keyed>(items: &mut AnswerEntry<K>, bindings: &Bindings)
         where
@@ -1585,6 +1588,7 @@ impl Answers {
             table,
             solutions,
             errors: CachePadded::new(errors),
+            overload_check_required,
             index,
             trace,
             lambda_param_types: CachePadded::new(Mutex::new(SmallMap::new())),
@@ -1709,6 +1713,10 @@ impl Answers {
 
     pub(crate) fn errors(&self) -> &ErrorCollector {
         &self.errors
+    }
+
+    pub(crate) fn overload_check_required(&self) -> bool {
+        self.overload_check_required
     }
 
     /// # Safety

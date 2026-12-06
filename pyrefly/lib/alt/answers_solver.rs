@@ -2420,6 +2420,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         self.base_errors
     }
 
+    pub(crate) fn overload_check_required(&self) -> bool {
+        self.answers.needs_ignored_diagnostics() || self.current().overload_check_required()
+    }
+
     pub fn module(&self) -> &ModuleInfo {
         self.bindings().module()
     }

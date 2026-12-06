@@ -559,7 +559,7 @@ impl Step {
     }
 
     #[inline(never)]
-    fn step_answers<Lookup: LookupExport>(
+    fn step_answers<Lookup: LookupExport + LookupAnswer>(
         ctx: &Context<Lookup>,
         load: Arc<Load>,
         parsed_ast: Arc<ParsedModule>,
@@ -602,6 +602,8 @@ impl Step {
             enable_index,
             enable_trace,
             load.error_style,
+            load.error_style != ErrorStyle::Never
+                && ctx.lookup.error_display_config().overload_check_required(),
         ))
     }
 

@@ -286,6 +286,15 @@ fn test_overload_error_policy_config_reload() {
             .get_errors([&handle])
             .collect_display_errors();
         assert_eq!(errors.len(), count, "policy {severity}: {errors:?}");
+        assert_eq!(
+            transaction
+                .as_mut()
+                .get_answers(&handle)
+                .unwrap()
+                .overload_check_required(),
+            count != 0,
+            "the cached execution policy must refresh in both directions",
+        );
         assert!(
             errors
                 .iter()
@@ -316,6 +325,7 @@ fn test_overload_error_policy_config_reload() {
     );
     let main_before = enabled.as_mut().get_answers(&handle).unwrap();
     let dependency_before = enabled.as_mut().get_answers(&dependency).unwrap();
+    assert!(!dependency_before.overload_check_required());
     enabled.as_mut().require_ignored_diagnostics();
     enabled
         .as_mut()
@@ -337,6 +347,14 @@ fn test_overload_error_policy_config_reload() {
     enabled
         .as_mut()
         .run(&[dependency.dupe()], Require::Everything, None);
+    assert!(
+        enabled
+            .as_mut()
+            .get_answers(&dependency)
+            .unwrap()
+            .overload_check_required(),
+        "promoting a dependency to checked code must refresh its execution policy"
+    );
     enabled_state.commit_transaction(enabled, None);
 }
 
