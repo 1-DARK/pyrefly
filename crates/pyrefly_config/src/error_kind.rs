@@ -919,6 +919,15 @@ mod tests {
         assert_eq!(ErrorKind::ParseError.to_name(), "parse-error");
     }
 
+    // Bug: empty-variadic overlaps cannot be configured separately yet.
+    #[test]
+    fn test_empty_variadic_error_kind() {
+        assert_eq!(
+            "overlapping-overload-empty-variadic".parse::<ErrorKind>(),
+            Err(())
+        );
+    }
+
     #[test]
     fn test_overlapping_overload_is_opt_in() {
         assert_eq!(

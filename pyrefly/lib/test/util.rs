@@ -331,6 +331,7 @@ pub struct TestEnv {
     potential_bad_keyword_argument_error: bool,
     protected_access_error: bool,
     overlapping_overload_error: bool,
+    error_overrides: Vec<(ErrorKind, Severity)>,
     default_require_level: Require,
     extra_file_extensions: Vec<String>,
     replace_imports_with_any: Vec<String>,
@@ -430,6 +431,7 @@ impl TestEnv {
             potential_bad_keyword_argument_error: false,
             protected_access_error: false,
             overlapping_overload_error: false,
+            error_overrides: Vec::new(),
             default_require_level: Require::Exports,
             extra_file_extensions: Vec::new(),
             replace_imports_with_any: Vec::new(),
@@ -900,6 +902,11 @@ impl TestEnv {
         self
     }
 
+    pub fn with_error(mut self, kind: ErrorKind, severity: Severity) -> Self {
+        self.error_overrides.push((kind, severity));
+        self
+    }
+
     pub fn enable_protected_access_error(mut self) -> Self {
         self.protected_access_error = true;
         self
@@ -1239,6 +1246,9 @@ impl TestEnv {
         }
         if self.unknown_attribute_access_error {
             errors.set_error_severity(ErrorKind::UnknownAttributeAccess, Severity::Error);
+        }
+        for &(kind, severity) in &self.error_overrides {
+            errors.set_error_severity(kind, severity);
         }
         config.extra_file_extensions = self.extra_file_extensions.clone();
         config.django_model_modules = self.django_model_modules.clone();

@@ -7,6 +7,8 @@
 
 // @lint-ignore-every SPELL
 
+use crate::config::error_kind::ErrorKind;
+use crate::config::error_kind::Severity;
 use crate::test::util::TestEnv;
 use crate::testcase;
 
@@ -76,6 +78,121 @@ def unsafe(x: int | Literal["a"]) -> TypeIs[int]: ...  # E: Overload 1 overlaps 
 @overload
 def unsafe(x: int | None) -> TypeIs[bool]: ...
 def unsafe(x: int | str | None) -> bool: ...
+"#,
+);
+
+testcase!(
+    bug = "Empty variadic overlaps do not have a separate diagnostic kind",
+    test_overlapping_overload_empty_variadic_classification,
+    TestEnv::new().with_error(ErrorKind::OverlappingOverload, Severity::Error),
+    r#"
+from typing import Any, Literal, Protocol, overload
+
+@overload
+def args(*values: int) -> int: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+@overload
+def args(*values: str) -> str: ...
+def args(*values: Any) -> Any: ...
+
+@overload
+def keywords(**values: int) -> int: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+@overload
+def keywords(**values: str) -> str: ...
+def keywords(**values: Any) -> Any: ...
+
+@overload
+def axis(*values: int, axis: None, keepdims: Literal[False] = False) -> int: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+@overload
+def axis(*values: str, axis: None, keepdims: Literal[False] = False) -> str: ...
+def axis(*values: Any, axis: Any, keepdims: Any = False) -> Any: ...
+
+@overload
+def named_prefix(x: int = 0, **values: int) -> int: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+@overload
+def named_prefix(x: int = 0, **values: str) -> str: ...
+def named_prefix(*values: Any, **keywords: Any) -> Any: ...
+
+@overload
+def mixed(*values: int) -> int: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+@overload
+def mixed(**values: str) -> str: ...
+def mixed(*values: Any, **keywords: Any) -> Any: ...
+
+class P(Protocol):
+    def p(self) -> None: ...
+class Q(Protocol):
+    def q(self) -> None: ...
+@overload
+def structural(*values: P) -> int: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+@overload
+def structural(*values: Q) -> str: ...
+def structural(*values: Any) -> Any: ...
+
+class A: ...
+class B: ...
+@overload
+def nominal(*values: A) -> int: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+@overload
+def nominal(*values: B) -> str: ...
+def nominal(*values: Any) -> Any: ...
+"#,
+);
+
+testcase!(
+    test_overlapping_overload_regular_variadic_controls,
+    TestEnv::new().with_error(ErrorKind::OverlappingOverload, Severity::Error),
+    r#"
+from typing import Any, assert_type, overload
+
+@overload
+def nonempty(*values: int) -> int: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+@overload
+def nonempty(*values: object) -> str: ...
+def nonempty(*values: Any) -> Any: ...
+
+@overload
+def optional_prefix(x: int = 0, label: str = "", *values: int) -> int: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+@overload
+def optional_prefix(x: int = 0, label: str = "", *values: object) -> str: ...
+def optional_prefix(*values: Any, **keywords: Any) -> Any: ...
+
+@overload
+def defaults(x: None = None, *values: int) -> None: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+@overload
+def defaults(x: bool = False, *values: str) -> bool: ...
+def defaults(*values: Any, **keywords: Any) -> Any: ...
+
+@overload
+def ordinary(x: None = None) -> None: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+@overload
+def ordinary(x: bool = False) -> bool: ...
+def ordinary(x: Any = None) -> Any: ...
+
+class A: ...
+class B: ...
+class Box[T]:
+    @overload
+    def put(self, *items: T) -> A: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+    @overload
+    def put(self, *items: str) -> B: ...
+    def put(self, *items: Any) -> Any: ...
+assert_type(Box[str]().put("a"), A)
+"#,
+);
+
+testcase!(
+    test_overlapping_overload_variadic_priority,
+    TestEnv::new().with_error(ErrorKind::OverlappingOverload, Severity::Error),
+    r#"
+from typing import Any, overload
+
+@overload
+def priority(*values: str) -> str: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type  # E: Overload 1 overlaps overload 3 with an incompatible return type
+@overload
+def priority(*values: bool) -> float: ...
+@overload
+def priority(*values: int) -> int: ...
+def priority(*values: Any) -> Any: ...
 "#,
 );
 

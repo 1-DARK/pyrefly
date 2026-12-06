@@ -183,7 +183,39 @@ impl ErrorConfig {
 
 #[cfg(test)]
 mod tests {
+    use enum_iterator::all;
+
     use super::*;
+
+    #[test]
+    fn test_severity_parent_families() {
+        for child in all::<ErrorKind>() {
+            let Some(parent) = child.parent_kind() else {
+                continue;
+            };
+            let mut preset = ErrorDisplayConfig::new(HashMap::from([
+                (parent, Severity::Error),
+                (child, Severity::Ignore),
+            ]));
+            assert_eq!(preset.severity(child), Severity::Ignore);
+            preset.merge_user_overrides(&ErrorDisplayConfig::new(HashMap::from([(
+                parent,
+                Severity::Warn,
+            )])));
+            assert_eq!(preset.severity(child), Severity::Warn);
+            preset.merge_user_overrides(&ErrorDisplayConfig::new(HashMap::from([
+                (parent, Severity::Ignore),
+                (child, Severity::Error),
+            ])));
+            assert_eq!(preset.severity(parent), Severity::Ignore);
+            assert_eq!(preset.severity(child), Severity::Error);
+            assert!(
+                child
+                    .suppression_names()
+                    .any(|name| name == parent.to_name())
+            );
+        }
+    }
 
     #[test]
     fn test_unknown_column_can_be_downgraded() {
