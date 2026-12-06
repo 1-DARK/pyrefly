@@ -323,6 +323,17 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
         u_params: &[Param],
         u_gradual: bool,
     ) -> Result<(), Box<ParamsSubsetError>> {
+        self.compare_param_list(l_params, u_params, u_gradual, Self::is_subset_eq)
+    }
+
+    /// Match argument shapes once, with a relation for individual (non-unpacked) input types.
+    fn compare_param_list(
+        &mut self,
+        l_params: &[Param],
+        u_params: &[Param],
+        u_gradual: bool,
+        mut compare: impl FnMut(&mut Self, &Type, &Type) -> Result<(), SubsetError>,
+    ) -> Result<(), Box<ParamsSubsetError>> {
         let lists = ParamLists {
             got: l_params,
             want: u_params,
@@ -359,8 +370,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                     Some(Param::PosOnly(_, l, l_req) | Param::Pos(_, l, l_req)),
                     Some(Param::PosOnly(_, u, u_req)),
                 ) if (*u_req == Required::Required || matches!(l_req, Required::Optional(_))) => {
-                    self.is_subset_eq(u, l)
-                        .map_err(|e| lists.error_at(l_arg, u_arg, e))?;
+                    compare(self, u, l).map_err(|e| lists.error_at(l_arg, u_arg, e))?;
                     l_arg = l_args.next();
                     u_arg = u_args.next();
                 }
@@ -374,8 +384,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                             SubsetError::PosParamName(l_name.clone(), u_name.clone()),
                         ));
                     }
-                    self.is_subset_eq(u, l)
-                        .map_err(|e| lists.error_at(l_arg, u_arg, e))?;
+                    compare(self, u, l).map_err(|e| lists.error_at(l_arg, u_arg, e))?;
                     l_arg = l_args.next();
                     u_arg = u_args.next();
                 }
@@ -520,15 +529,13 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                     u_arg = u_args.next();
                 }
                 (Some(Param::Varargs(_, l)), Some(Param::PosOnly(_, u, _))) => {
-                    self.is_subset_eq(u, l)
-                        .map_err(|e| lists.error_at(l_arg, u_arg, e))?;
+                    compare(self, u, l).map_err(|e| lists.error_at(l_arg, u_arg, e))?;
                     u_arg = u_args.next();
                 }
                 (Some(Param::Varargs(_, l)), Some(u_param @ Param::Pos(name, u, _))) => {
                     // Param::Pos can be passed positionally or by name, so if it matches *args
                     // we need to make sure it matches an optional kw-only argument or *kwargs
-                    self.is_subset_eq(u, l)
-                        .map_err(|e| lists.error_at(l_arg, u_arg, e))?;
+                    compare(self, u, l).map_err(|e| lists.error_at(l_arg, u_arg, e))?;
                     u_param_matched_with_l_varargs.push((name, u, u_param));
                     u_arg = u_args.next();
                 }
@@ -573,8 +580,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                     u_arg = u_args.next();
                 }
                 (Some(Param::Varargs(_, l)), Some(Param::Varargs(_, u))) => {
-                    self.is_subset_eq(u, l)
-                        .map_err(|e| lists.error_at(l_arg, u_arg, e))?;
+                    compare(self, u, l).map_err(|e| lists.error_at(l_arg, u_arg, e))?;
                     l_arg = l_args.next();
                     u_arg = u_args.next();
                 }
@@ -673,8 +679,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
             }
         };
         match (&l_kwargs, &u_kwargs) {
-            (Some(l_ty), Some(u_ty)) => self
-                .is_subset_eq(u_ty, l_ty)
+            (Some(l_ty), Some(u_ty)) => compare(self, u_ty, l_ty)
                 .map_err(|e| lists.error_at(l_kwargs_param, u_kwargs_param, e))?,
             // The gradual `**kwargs` of `u` stands for any remaining keyword parameters of `l`.
             (None, Some(_)) if !u_gradual => {
@@ -702,10 +707,10 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                 if l_req {
                     return Err(lists.error_at(Some(l_param), Some(u_param), SubsetError::Other));
                 }
-                self.is_subset_eq(u_ty, &l_ty)
+                compare(self, u_ty, &l_ty)
                     .map_err(|e| lists.error_at(Some(l_param), Some(u_param), e))?;
             } else if let Some(l_ty) = &l_kwargs {
-                self.is_subset_eq(u_ty, l_ty)
+                compare(self, u_ty, l_ty)
                     .map_err(|e| lists.error_at(l_kwargs_param, Some(u_param), e))?;
             } else {
                 return Err(lists.error_at(None, Some(u_param), SubsetError::Other));
@@ -717,10 +722,10 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                 if !*u_req && l_req {
                     return Err(lists.error_at(Some(l_param), Some(u_param), SubsetError::Other));
                 }
-                self.is_subset_eq(u_ty, &l_ty)
+                compare(self, u_ty, &l_ty)
                     .map_err(|e| lists.error_at(Some(l_param), Some(u_param), e))?;
             } else if let Some(l_ty) = &l_kwargs {
-                self.is_subset_eq(u_ty, l_ty)
+                compare(self, u_ty, l_ty)
                     .map_err(|e| lists.error_at(l_kwargs_param, Some(u_param), e))?;
             } else {
                 return Err(lists.error_at(None, Some(u_param), SubsetError::Other));
@@ -741,7 +746,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
         // iteration order.
         if let Some(u_ty) = &u_kwargs {
             for (_, (l_ty, _, l_param)) in l_keywords.iter().sorted_by_key(|(name, _)| *name) {
-                self.is_subset_eq(u_ty, l_ty)
+                compare(self, u_ty, l_ty)
                     .map_err(|e| lists.error_at(Some(l_param), u_kwargs_param, e))?;
             }
         }
