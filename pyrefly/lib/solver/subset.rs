@@ -323,6 +323,94 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
         self.is_subset_eq(unpack, &accepted)
     }
 
+    /// Prove overlap using finite calls that omit defaults and variadic arguments. Each witness
+    /// is lowered from one signature alone; `compare_param_list` owns all matching between them.
+    /// Calls needing optional arguments or additional required keywords from both signatures can
+    /// be missed. Unpacked variadics are left unchecked.
+    pub(crate) fn overlaps_param_lists(&mut self, first: &[Param], second: &[Param]) -> bool {
+        if first
+            .iter()
+            .chain(second)
+            .any(|p| matches!(p.as_type(), Type::Unpack(..)))
+        {
+            return false;
+        }
+        let types = first
+            .iter()
+            .chain(second)
+            .map(Param::as_type)
+            .collect::<Vec<_>>();
+        for (accepts, source) in [(first, second), (second, first)] {
+            let required = source
+                .iter()
+                .filter(|p| {
+                    matches!(
+                        p,
+                        Param::PosOnly(_, _, Required::Required)
+                            | Param::Pos(_, _, Required::Required)
+                            | Param::KwOnly(_, _, Required::Required)
+                    )
+                })
+                .collect::<Vec<_>>();
+            let min_positional = required
+                .iter()
+                .take_while(|p| matches!(p, Param::PosOnly(..)))
+                .count();
+            let max_positional = required
+                .iter()
+                .take_while(|p| matches!(p, Param::PosOnly(..) | Param::Pos(..)))
+                .count();
+            for positional in min_positional..=max_positional {
+                let witness = required
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| match p {
+                        Param::Pos(_, ty, _) if i < positional => {
+                            Param::PosOnly(None, ty.clone(), Required::Required)
+                        }
+                        Param::Pos(name, ty, _) => {
+                            Param::KwOnly(name.clone(), ty.clone(), Required::Required)
+                        }
+                        p => (**p).clone(),
+                    })
+                    .collect::<Vec<_>>();
+                if self.probe_reachable(&types, |me| {
+                    me.compare_param_list(
+                        accepts,
+                        &witness,
+                        ParamListCheck::LiteralCalls,
+                        Self::is_overlapping_type,
+                    )
+                    .map_err(|e| e.error)
+                }) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Comparable union arms provide a common input. Unrelated nominal classes are not searched
+    /// for hypothetical multiple-inheritance subclasses, and no general intersection is solved.
+    fn is_overlapping_type(&mut self, got: &Type, want: &Type) -> Result<(), SubsetError> {
+        let got_members = got.clone().into_unions();
+        let want_members = want.clone().into_unions();
+        any(got_members.iter(), |got| {
+            any(want_members.iter(), |want| {
+                if matches!(got, Type::Never(_)) || matches!(want, Type::Never(_)) {
+                    return Err(SubsetError::Other);
+                }
+                if self.probe_reachable(&[got, want], |me| me.is_subset_eq(got, want))
+                    || self.probe_reachable(&[got, want], |me| me.is_subset_eq(want, got))
+                {
+                    Ok(())
+                } else {
+                    Err(SubsetError::Other)
+                }
+            })
+        })
+    }
+
     /// Can a function with l_args be called as a function with u_args?
     ///
     /// If `u_gradual` is set, the `*args: Any` and `**kwargs: Any` parameters of `u_args` are a

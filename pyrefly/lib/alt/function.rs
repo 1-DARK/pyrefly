@@ -2927,27 +2927,48 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 },
             )
         });
+        self.check_overlapping_overloads(&signatures, errors);
+        signatures
+    }
+
+    /// Check overload coverage and return compatibility independently of an implementation.
+    fn check_overlapping_overloads(
+        &self,
+        signatures: &Vec1<(TextRange, OverloadType)>,
+        errors: &ErrorCollector,
+    ) {
         if errors.is_active() && self.base_errors().is_active() {
             for (later_index, (range, later)) in signatures.iter().enumerate().skip(1) {
-                for (earlier_index, (_, earlier)) in signatures.iter().take(later_index).enumerate()
+                let earlier = || signatures.iter().take(later_index).enumerate();
+                if let Some((earlier_index, _)) =
+                    earlier().find(|(_, (_, earlier))| self.overload_shadows(earlier, later))
                 {
-                    if self.overload_shadows(earlier, later) {
-                        self.error(
-                            errors,
-                            *range,
-                            ErrorKind::OverlappingOverload,
-                            format!(
-                                "Overload {} is shadowed by overload {}",
-                                later_index + 1,
-                                earlier_index + 1,
-                            ),
-                        );
-                        break;
-                    }
+                    self.error(
+                        errors,
+                        *range,
+                        ErrorKind::OverlappingOverload,
+                        format!(
+                            "Overload {} is shadowed by overload {}",
+                            later_index + 1,
+                            earlier_index + 1,
+                        ),
+                    );
+                } else if let Some((earlier_index, (earlier_range, _))) = earlier()
+                    .find(|(_, (_, earlier))| self.overloads_unsafely_overlap(earlier, later))
+                {
+                    self.error(
+                        errors,
+                        *earlier_range,
+                        ErrorKind::OverlappingOverload,
+                        format!(
+                            "Overload {} overlaps overload {} with an incompatible return type",
+                            earlier_index + 1,
+                            later_index + 1,
+                        ),
+                    );
                 }
             }
         }
-        signatures
     }
 
     /// Coverage ignores returns and must hold for every materialization of the later inputs.
@@ -2996,6 +3017,61 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let specialized = self.finish_quantified(vars, false).is_ok();
         self.solver().restore_vars(snapshot);
         covered && specialized
+    }
+
+    /// Unsafe overlap is directional return incompatibility, not a return intersection check.
+    fn overloads_unsafely_overlap(&self, earlier: &OverloadType, later: &OverloadType) -> bool {
+        let (OverloadType::Function(earlier_func)
+        | OverloadType::Forall(Forall {
+            body: earlier_func, ..
+        })) = earlier;
+        let (OverloadType::Function(later_func)
+        | OverloadType::Forall(Forall {
+            body: later_func, ..
+        })) = later;
+        // Instance descriptors distinguish class access from instance access at runtime, even
+        // when the declared instance type accepts None. Partial-overlap checking exempts __get__.
+        if earlier_func.metadata.kind.function_name(self).as_ref() == &dunder::GET
+            && earlier_func.metadata.kind.class(self).is_some()
+            && !earlier_func.metadata.flags.is_staticmethod
+            && !earlier_func.metadata.flags.is_classmethod
+        {
+            return false;
+        }
+        if earlier_func.metadata.flags.unresolved_imports == Some(UnresolvedImports::Inputs)
+            || later_func.metadata.flags.unresolved_imports == Some(UnresolvedImports::Inputs)
+        {
+            return false;
+        }
+        // Dependent generic returns require reasoning over the shared input region and remain
+        // unchecked rather than losing their correlation through upper-bound substitution.
+        let mut quantifieds = SmallSet::new();
+        earlier_func
+            .signature
+            .ret
+            .collect_quantifieds(&mut quantifieds);
+        later_func
+            .signature
+            .ret
+            .collect_quantifieds(&mut quantifieds);
+        if !quantifieds.is_empty() {
+            return false;
+        }
+        let earlier_ty = self.heap.mk_callable_from(earlier_func.signature.clone());
+        let later_ty = self.heap.mk_callable_from(later_func.signature.clone());
+        let snapshot = self
+            .solver()
+            .snapshot_reachable_vars(&[&earlier_ty, &later_ty]);
+        let incompatible_return =
+            !self.is_subset_eq(&earlier_func.signature.ret, &later_func.signature.ret);
+        let overlaps = incompatible_return
+            && self.solver().overload_inputs_overlap(
+                &earlier_func.signature.params,
+                &later_func.signature.params,
+                self.type_order(),
+            );
+        self.solver().restore_vars(snapshot);
+        overlaps
     }
 
     fn merge_overload_metadata_with_implementation(

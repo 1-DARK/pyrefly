@@ -3078,6 +3078,20 @@ impl Solver {
             .covers_overload_param_lists(first.items(), second.items())
     }
 
+    /// Conservatively check for common finite calls using ordinary type comparison.
+    pub(crate) fn overload_inputs_overlap<Ans: LookupAnswer>(
+        &self,
+        first: &Params,
+        second: &Params,
+        type_order: TypeOrder<Ans>,
+    ) -> bool {
+        let (Params::List(first), Params::List(second)) = (first, second) else {
+            return false;
+        };
+        self.subset(type_order)
+            .overlaps_param_lists(first.items(), second.items())
+    }
+
     fn subset<'solver, 'subset, Ans: LookupAnswer>(
         &'solver self,
         type_order: TypeOrder<'solver, Ans>,
@@ -3979,9 +3993,28 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
 
     /// Run `f` as a probe, unconditionally rolling back state afterwards.
     pub(crate) fn probe<T>(&mut self, vars: &[Var], f: impl FnOnce(&mut Self) -> T) -> T {
+        self.probe_with_snapshot(self.solver.snapshot_exact_vars(vars), |me, _| f(me))
+    }
+
+    /// Probe types without leaking bindings reached through their existing bounds or answers.
+    pub(crate) fn probe_reachable(
+        &mut self,
+        types: &[&Type],
+        f: impl FnOnce(&mut Self) -> Result<(), SubsetError>,
+    ) -> bool {
+        self.probe_with_snapshot(
+            self.solver.snapshot_reachable_vars(types),
+            |me, snapshot| f(me).is_ok() && !me.solver.has_new_instantiation_errors(snapshot),
+        )
+    }
+
+    fn probe_with_snapshot<T>(
+        &mut self,
+        vars_snapshot: VarSnapshot,
+        f: impl FnOnce(&mut Self, &VarSnapshot) -> T,
+    ) -> T {
         let subset_snapshot = self.snapshot_subset_state();
-        let vars_snapshot = self.solver.snapshot_exact_vars(vars);
-        let result = f(self);
+        let result = f(self, &vars_snapshot);
         self.solver.restore_vars(vars_snapshot);
         self.restore_subset_state(subset_snapshot);
         result

@@ -215,59 +215,57 @@ def keywords(**kwargs: Any) -> Any: ...
 );
 
 testcase!(
-    bug = "Unsafe partial overlaps are not diagnosed",
     test_overlapping_overload_partial,
     TestEnv::new().enable_overlapping_overload_error(),
     r#"
 from typing import Any, Protocol, overload
 
 @overload
-def union(x: int | str) -> int | bytes: ...
+def union(x: int | str) -> int | bytes: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
 @overload
 def union(x: str | bytes) -> str | bytes: ...
 def union(x: Any) -> Any: ...
 
 @overload
-def narrow(x: int) -> str: ...
+def narrow(x: int) -> str: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
 @overload
 def narrow(x: float) -> int: ...
 def narrow(x: Any) -> Any: ...
 
 class Stub(Protocol):
     @overload
-    def method(self, x: int) -> str: ...
+    def method(self, x: int) -> str: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
     @overload
     def method(self, x: object) -> int: ...
 "#,
 );
 
 testcase!(
-    bug = "Unsafe overlaps through omitted defaults are not diagnosed",
     test_overlapping_overload_partial_shapes,
     TestEnv::new().enable_overlapping_overload_error(),
     r#"
 from typing import Any, overload
 
 @overload
-def omitted(x: None = None) -> None: ...
+def omitted(x: None = None) -> None: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
 @overload
 def omitted(x: bool = False) -> bool: ...
 def omitted(x: Any = None) -> Any: ...
 
 @overload
-def keywords(*, x: int, mode: None = None) -> int: ...
+def keywords(*, x: int, mode: None = None) -> int: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
 @overload
 def keywords(*, x: object, mode: bool = False) -> str: ...
 def keywords(**kwargs: Any) -> Any: ...
 
 @overload
-def positional(x: int, /) -> int: ...
+def positional(x: int, /) -> int: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
 @overload
 def positional(y: object, /) -> str: ...
 def positional(*args: Any) -> Any: ...
 
 @overload
-def variadic(x: int) -> int: ...
+def variadic(x: int) -> int: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
 @overload
 def variadic(*args: object, **kwargs: object) -> str: ...
 def variadic(*args: Any, **kwargs: Any) -> Any: ...
@@ -275,7 +273,6 @@ def variadic(*args: Any, **kwargs: Any) -> Any: ...
 );
 
 testcase!(
-    bug = "Unsafe generic partial overlaps are not diagnosed",
     test_overlapping_overload_generics,
     TestEnv::new().enable_overlapping_overload_error(),
     r#"
@@ -295,7 +292,7 @@ def bounded(x: bool) -> str: ...  # E: Overload 2 is shadowed by overload 1
 def bounded(x: Any) -> Any: ...
 
 @overload
-def fixed_return[T: int](x: T) -> str: ...
+def fixed_return[T: int](x: T) -> str: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
 @overload
 def fixed_return(x: object) -> int: ...
 def fixed_return(x: Any) -> Any: ...
@@ -427,7 +424,6 @@ optional_keyword_tail: OptionalKeywordTail = optional_name  # E: is not assignab
 );
 
 testcase!(
-    bug = "Unsafe nested callable overlap is not diagnosed",
     test_overlapping_overload_input_boundaries,
     TestEnv::new().enable_overlapping_overload_error(),
     r#"
@@ -440,7 +436,7 @@ def generic[T](xs: list[T]) -> int: ...
 def generic(xs: Any) -> Any: ...
 
 @overload
-def callback(fn: Callable[[object], None]) -> str: ...
+def callback(fn: Callable[[object], None]) -> str: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
 @overload
 def callback[T](fn: Callable[[T], None]) -> int: ...
 def callback(fn: Any) -> Any: ...
@@ -807,6 +803,7 @@ callback: Callback = gradual
 
 testcase!(
     test_overlapping_overload_deferred_alias_input,
+    TestEnv::new().enable_overlapping_overload_error(),
     r#"
 from typing import Any, Generic, TypeVar, assert_type, overload
 
@@ -817,7 +814,7 @@ type Wrap[S] = Box[S]
 type WrappedLoose = Wrap[Loose]
 
 @overload
-def f(x: Box[list[int]]) -> int: ...
+def f(x: Box[list[int]]) -> int: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
 @overload
 def f(x: WrappedLoose) -> str: ...
 def f(x: Any) -> Any: ...
