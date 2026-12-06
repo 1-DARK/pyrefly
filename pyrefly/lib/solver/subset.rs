@@ -379,6 +379,19 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                         p => (**p).clone(),
                     })
                     .collect::<Vec<_>>();
+                // Required-only witnesses without unpacked parameters make shape matching type-independent.
+                // Reject impossible bindings before probing potentially expensive input types.
+                if self
+                    .compare_param_list(
+                        accepts,
+                        &witness,
+                        ParamListCheck::LiteralCalls,
+                        |_, _, _| Ok(()),
+                    )
+                    .is_err()
+                {
+                    continue;
+                }
                 if self.probe_reachable(&types, |me| {
                     me.compare_param_list(
                         accepts,
