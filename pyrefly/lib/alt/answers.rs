@@ -72,6 +72,7 @@ use crate::binding::bindings::Bindings;
 use crate::binding::metadata::BindingsMetadata;
 use crate::binding::table::TableKeyed;
 use crate::config::base::RecursionLimitConfig;
+use crate::config::error::ErrorDisplayConfig;
 use crate::dispatch_anyidx;
 use crate::error::collector::ErrorCollector;
 use crate::error::collector::ModuleDiagnostics;
@@ -1429,6 +1430,12 @@ pub trait LookupAnswer: Sized {
 
     /// Return the configured Django model modules that can currently be resolved.
     fn django_model_modules(&self) -> Vec<ModuleKey>;
+
+    /// Resolved diagnostic policy of the module being solved, not its importer.
+    fn error_display_config(&self) -> Arc<ErrorDisplayConfig>;
+
+    /// Whether an explicit consumer needs evidence from otherwise ignored diagnostics.
+    fn needs_ignored_diagnostics(&self) -> bool;
 
     /// Look up the value of `k` in `module`.
     ///

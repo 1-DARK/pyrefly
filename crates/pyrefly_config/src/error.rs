@@ -59,6 +59,16 @@ impl ErrorDisplayConfig {
         kind.default_severity()
     }
 
+    /// Resolve both overload kinds so an explicit child override remains effective.
+    pub fn overload_check_required(&self) -> bool {
+        [
+            ErrorKind::OverlappingOverload,
+            ErrorKind::OverlappingOverloadEmptyVariadic,
+        ]
+        .into_iter()
+        .any(|kind| self.severity(kind) != Severity::Ignore)
+    }
+
     pub fn set_error_severity(&mut self, kind: ErrorKind, severity: Severity) {
         self.0.insert(kind, severity);
     }
@@ -186,6 +196,24 @@ mod tests {
     use enum_iterator::all;
 
     use super::*;
+
+    #[test]
+    fn test_overload_check_ignores_unused_reporting_policy() {
+        let mut config = ErrorDisplayConfig::new(HashMap::from([
+            (ErrorKind::OverlappingOverload, Severity::Ignore),
+            (ErrorKind::UnusedIgnore, Severity::Error),
+            (ErrorKind::UnusedTypeIgnore, Severity::Error),
+        ]));
+        assert!(!config.overload_check_required());
+        config.set_error_severity(ErrorKind::OverlappingOverloadEmptyVariadic, Severity::Error);
+        assert!(config.overload_check_required());
+        config.set_error_severity(
+            ErrorKind::OverlappingOverloadEmptyVariadic,
+            Severity::Ignore,
+        );
+        config.set_error_severity(ErrorKind::OverlappingOverload, Severity::Warn);
+        assert!(config.overload_check_required());
+    }
 
     #[test]
     fn test_severity_parent_families() {

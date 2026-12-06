@@ -243,12 +243,14 @@ fn test_overload_error_policy_config_reload() {
     let root = TempDir::new().unwrap();
     let config_path = root.path().join(ConfigFile::PYREFLY_FILE_NAME);
     let source_path = root.path().join("main.py");
+    fs::write(root.path().join("lib.py"), "value: int = 1\n").unwrap();
     fs::write(
         &source_path,
         "from typing import Any, assert_type, overload\n\
+         from lib import value\n\
          @overload\ndef f(x: object) -> int: ...\n\
          @overload\ndef f(x: int) -> str: ...\n\
-         def f(x: Any) -> Any: ...\nassert_type(f(1), int)\n",
+         def f(x: Any) -> Any: ...\nassert_type(f(1), int)\nassert_type(value, int)\n",
     )
     .unwrap();
     let state = State::new(default_config_finder(None), TEST_THREAD_COUNT);
@@ -274,7 +276,7 @@ fn test_overload_error_policy_config_reload() {
             format!("skip-interpreter-query = true\n[errors]\noverlapping-overload = \"{severity}\"\n{sub_config}"),
         )
         .unwrap();
-        let mut transaction = state.new_committable_transaction(Require::Everything, None);
+        let mut transaction = state.new_committable_transaction(Require::Exports, None);
         transaction.as_mut().invalidate_config();
         transaction
             .as_mut()
@@ -291,6 +293,103 @@ fn test_overload_error_policy_config_reload() {
         );
         state.commit_transaction(transaction, None);
     }
+
+    fs::write(
+        &config_path,
+        "skip-interpreter-query = true\n[errors]\noverlapping-overload = \"error\"\n",
+    )
+    .unwrap();
+    let enabled_state = State::new(default_config_finder(None), TEST_THREAD_COUNT);
+    let mut enabled = enabled_state.new_committable_transaction(Require::Exports, None);
+    enabled.as_mut().invalidate_config();
+    enabled
+        .as_mut()
+        .run(&[handle.dupe()], Require::Everything, None);
+    let dependency = enabled
+        .as_mut()
+        .import_handle(&handle, ModuleName::from_str("lib"), None)
+        .finding()
+        .unwrap();
+    assert_eq!(
+        enabled.as_mut().get_require(&dependency),
+        Some(Require::Exports)
+    );
+    let main_before = enabled.as_mut().get_answers(&handle).unwrap();
+    let dependency_before = enabled.as_mut().get_answers(&dependency).unwrap();
+    enabled.as_mut().require_ignored_diagnostics();
+    enabled
+        .as_mut()
+        .run(&[handle.dupe()], Require::Everything, None);
+    assert!(
+        Arc::ptr_eq(
+            &main_before,
+            &enabled.as_mut().get_answers(&handle).unwrap()
+        ),
+        "raw requests must reuse an enabled module's answers"
+    );
+    assert!(
+        Arc::ptr_eq(
+            &dependency_before,
+            &enabled.as_mut().get_answers(&dependency).unwrap()
+        ),
+        "raw requests must not rebuild export-only dependencies"
+    );
+    enabled
+        .as_mut()
+        .run(&[dependency.dupe()], Require::Everything, None);
+    enabled_state.commit_transaction(enabled, None);
+}
+
+#[test]
+fn test_ignored_overload_raw_diagnostics_reentry() {
+    let root = TempDir::new().unwrap();
+    let source_path = root.path().join("main.py");
+    fs::write(
+        root.path().join(ConfigFile::PYREFLY_FILE_NAME),
+        "skip-interpreter-query = true\n[errors]\noverlapping-overload = \"ignore\"\n",
+    )
+    .unwrap();
+    fs::write(
+        &source_path,
+        "from typing import Any, assert_type, overload\n\
+         @overload\ndef f(x: object) -> int: ...\n\
+         @overload\ndef f(x: int) -> str: ...\n\
+         def f(x: Any) -> Any: ...\nassert_type(f(1), int)\n",
+    )
+    .unwrap();
+    let state = State::new(default_config_finder(None), TEST_THREAD_COUNT);
+    let handle = Handle::new(
+        ModuleName::from_str("main"),
+        ModulePath::filesystem(source_path),
+        SysInfo::default(),
+    );
+    let mut ignored = state.new_committable_transaction(Require::Exports, None);
+    ignored
+        .as_mut()
+        .run(&[handle.dupe()], Require::Errors, None);
+    assert!(
+        ignored
+            .as_mut()
+            .get_errors([&handle])
+            .collect_display_errors()
+            .is_empty()
+    );
+    state.commit_transaction(ignored, None);
+
+    let mut raw = state.new_committable_transaction(Require::Exports, None);
+    raw.as_mut().require_ignored_diagnostics();
+    raw.as_mut().run(&[handle.dupe()], Require::Errors, None);
+    let errors = raw.as_mut().get_errors([&handle]).collect_errors();
+    assert_eq!(
+        errors
+            .disabled
+            .iter()
+            .filter(|error| error.error_kind() == ErrorKind::OverlappingOverload)
+            .count(),
+        1,
+        "explicit raw inspection needs the ignored overlap diagnostic",
+    );
+    state.commit_transaction(raw, None);
 }
 
 #[test]

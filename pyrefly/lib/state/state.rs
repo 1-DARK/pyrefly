@@ -128,6 +128,7 @@ use crate::binding::scope::builtin_module_for_name;
 use crate::binding::table::TableKeyed;
 use crate::config::config::ConfigFile;
 use crate::config::environment::environment::PythonEnvironment;
+use crate::config::error::ErrorDisplayConfig;
 use crate::config::finder::ConfigError;
 use crate::config::finder::ConfigFinder;
 use crate::error::collector::ErrorCollector;
@@ -1014,6 +1015,8 @@ pub(crate) struct TransactionData<'a> {
     updated_loaders: LockedMap<(ArcId<ConfigFile>, Option<SitePackagePath>), Arc<LoaderFindCache>>,
     memory_overlay: MemoryFilesOverlay,
     default_require: Require,
+    /// Explicit raw inspection may need diagnostics omitted by disabled checks.
+    needs_ignored_diagnostics: bool,
     /// Whether to record dependency edges (`deps`/`rdeps`) between modules.
     /// Invariant: if false, no export of a module computed in this transaction ever changes,
     /// so no module needs to find its dependents, and the transaction is never committed.
@@ -3024,6 +3027,38 @@ impl<'a> Transaction<'a> {
         self.invalidate(|_| true, |state| state.set_dirty_find());
     }
 
+    /// Request underlying ignored diagnostics before checking, for explicit raw inspection.
+    /// Cached results may omit them; only checked modules with disabled overlap policy rebuild.
+    pub fn require_ignored_diagnostics(&mut self) {
+        if !self.data.needs_ignored_diagnostics {
+            self.data.needs_ignored_diagnostics = true;
+            let possibly_skipped = self
+                .data
+                .updated_modules
+                .iter_unordered()
+                .map(|(handle, _)| handle)
+                .chain(self.readable.modules.keys())
+                .filter(|handle| {
+                    self.get_require(handle)
+                        .expect("a known module has a require level")
+                        .compute_errors()
+                        && self
+                            .with_module_config_inner(handle, |config, _| {
+                                Some(!config.errors(handle.path()).overload_check_required())
+                            })
+                            .expect("a known module has a config")
+                })
+                .cloned()
+                .collect::<SmallSet<_>>();
+            if !possibly_skipped.is_empty() {
+                self.invalidate(
+                    |handle| possibly_skipped.contains(handle),
+                    |state| state.set_dirty_deps(),
+                );
+            }
+        }
+    }
+
     /// The data returned by the ConfigFinder might have changed. Note: invalidate find is not also required to run. When
     /// a config changes, this function guarantees the next transaction run will invalidate find accordingly.
     pub fn invalidate_config(&mut self) {
@@ -3038,9 +3073,16 @@ impl<'a> Transaction<'a> {
         for (handle, module_data) in self.data.updated_modules.iter_unordered() {
             let config2 = self.data.state.get_config(handle);
             if config2 != *module_data.config.read() {
-                // Comment parsing must be refreshed even when import paths are unchanged.
+                // Execution-policy changes need fresh evidence even when import paths are unchanged.
                 if config2.use_shape_comments_and_stubs
                     != module_data.config.read().use_shape_comments_and_stubs
+                    || (module_data.state.require().compute_errors()
+                        && config2.errors(handle.path()).overload_check_required()
+                            != module_data
+                                .config
+                                .read()
+                                .errors(handle.path())
+                                .overload_check_required())
                 {
                     module_data.state.set_dirty_deps();
                 }
@@ -3053,10 +3095,16 @@ impl<'a> Transaction<'a> {
             if self.data.updated_modules.get(handle).is_none() {
                 let config2 = self.data.state.get_config(handle);
                 if module_data.config != config2 {
-                    let compatibility_changed = config2.use_shape_comments_and_stubs
-                        != module_data.config.use_shape_comments_and_stubs;
+                    let rebuild_required = config2.use_shape_comments_and_stubs
+                        != module_data.config.use_shape_comments_and_stubs
+                        || (module_data.state.require.compute_errors()
+                            && config2.errors(handle.path()).overload_check_required()
+                                != module_data
+                                    .config
+                                    .errors(handle.path())
+                                    .overload_check_required());
                     let module_data = self.get_module(handle);
-                    if compatibility_changed {
+                    if rebuild_required {
                         module_data.state.set_dirty_deps();
                     }
                     *module_data.config.write() = config2;
@@ -4197,6 +4245,17 @@ impl<'a> LookupAnswer for TransactionHandle<'a> {
             .collect()
     }
 
+    fn error_display_config(&self) -> Arc<ErrorDisplayConfig> {
+        self.module_data
+            .config
+            .read()
+            .errors(self.module_data.handle.path())
+    }
+
+    fn needs_ignored_diagnostics(&self) -> bool {
+        self.transaction.data.needs_ignored_diagnostics
+    }
+
     fn get<'answer, K: Solve<Self> + Exported>(
         &self,
         module: LookupModule,
@@ -4642,6 +4701,7 @@ impl State {
                 base: now,
                 now,
                 default_require,
+                needs_ignored_diagnostics: false,
                 track_deps,
                 todo: Default::default(),
                 changed: Default::default(),
@@ -4748,6 +4808,7 @@ impl State {
                             base,
                             now,
                             default_require: _,
+                            needs_ignored_diagnostics: _,
                             track_deps: _,
                             state: _,
                             todo,
