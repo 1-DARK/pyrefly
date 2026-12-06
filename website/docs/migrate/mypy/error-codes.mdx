@@ -119,8 +119,8 @@ kind does not make every diagnostic identical to mypy's.
 | `maybe-unrecognized-str-typeform` | `invalid-annotation` or `not-a-type`                                        | Manual           | Related       |                                                                                                                                                            |
 | `syntax`                          | `parse-error`                                                               | Automatic        | Direct-ish    | Pyrefly also has `invalid-syntax` for checker-level syntax restrictions.                                                                                   |
 | `misc`                            | `variance-mismatch` (protocol advice only)                                  | Automatic        | Partial       | Migration defaults this advice to error and preserves explicit code overrides; there is no general `misc` umbrella.                                        |
-| `overload-cannot-match`           | `inconsistent-overload`                                                     | Manual           | Related       | No exact one-to-one rule.                                                                                                                                  |
-| `overload-overlap`                | `inconsistent-overload`                                                     | Manual           | Related       | No exact one-to-one rule.                                                                                                                                  |
+| `overload-cannot-match`           | `overlapping-overload`                                                       | Automatic        | Combined      | Shadowing shares a Pyrefly kind with unsafe overlap.                                                                                                       |
+| `overload-overlap`                | `overlapping-overload`                                                       | Automatic        | Combined      | The parent override also controls `overlapping-overload-empty-variadic`.                                                                                    |
 | `prop-decorator`                  | `invalid-decorator`                                                         | Manual           | Related       |                                                                                                                                                            |
 | <Since version="1.2.0">`untyped-decorator`</Since> | `untyped-function-decorator`                                                | Manual           | Direct-ish    | Class decorators use `untyped-class-decorator`.                                                                                                            |
 | `narrowed-type-not-subtype`       | No direct equivalent                                                        | Not mapped       | None          | A more specific annotation or argument error may be emitted instead.                                                                                       |
@@ -128,6 +128,11 @@ kind does not make every diagnostic identical to mypy's.
 | `deprecated`                      | `deprecated`                                                                | Automatic        | Direct        |                                                                                                                                                            |
 
 ## Configuration example
+
+Both codes share a family; enable wins within a section. Only the first matching
+per-module error-code section applies; an overload setting there replaces the
+global family setting. By default, `legacy` warns for the parent and ignores the
+child.
 
 Mypy:
 

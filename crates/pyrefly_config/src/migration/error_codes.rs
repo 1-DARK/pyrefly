@@ -399,7 +399,6 @@ enable_error_code = "misc"
         Ok(())
     }
 
-    // Bug: both config formats lose mypy overload overrides at root and module scope.
     #[test]
     fn test_overload_migration_formats() -> anyhow::Result<()> {
         let tmp = tempfile::tempdir()?;
@@ -425,15 +424,16 @@ disable_error_code = ["overload-cannot-match"]
         for mut cfg in [ini, toml] {
             assert_eq!(cfg.root.preset, Some(Preset::Legacy));
             cfg.configure();
-            for path in ["outside.py", "enabled/module.py", "disabled/module.py"] {
+            for (path, expected) in [
+                ("outside.py", Severity::Ignore),
+                ("enabled/module.py", Severity::Error),
+                ("disabled/module.py", Severity::Ignore),
+            ] {
                 let errors = cfg.errors(&ModulePath::filesystem(PathBuf::from(path)));
-                assert_eq!(
-                    errors.severity(ErrorKind::OverlappingOverload),
-                    Severity::Warn
-                );
+                assert_eq!(errors.severity(ErrorKind::OverlappingOverload), expected);
                 assert_eq!(
                     errors.severity(ErrorKind::OverlappingOverloadEmptyVariadic),
-                    Severity::Ignore
+                    expected
                 );
                 assert_eq!(
                     errors.severity(ErrorKind::InconsistentOverload),
