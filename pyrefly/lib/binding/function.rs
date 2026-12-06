@@ -468,6 +468,14 @@ pub(super) fn constructor_helper_attributes(body: &[Stmt]) -> SmallSet<Name> {
         if writes.receiver_rebound {
             continue;
         }
+        pending.extend(
+            direct_receiver_calls(&method.body, receiver).filter(|name| {
+                !writes
+                    .names
+                    .get(*name)
+                    .is_some_and(|write| write.has_value_in_method_body)
+            }),
+        );
         initialized.extend(
             writes
                 .names

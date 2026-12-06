@@ -17,7 +17,6 @@ fn constructor_helper_env() -> TestEnv {
 }
 
 testcase!(
-    bug = "Constructor helper calls do not establish initialization",
     test_constructor_helper_initialization,
     constructor_helper_env(),
     r#"
@@ -36,7 +35,7 @@ class OneHelper:
         self.value = 1
 
 class HelperChain:
-    value: int  # E: Instance attribute `value` is declared but never initialized
+    value: int
     def __init__(self) -> None:
         self.first()
     def first(self) -> None:
@@ -47,7 +46,7 @@ class HelperChain:
         self.value = 1
 
 class SharedHelper:
-    value: int  # E: Instance attribute `value` is declared but never initialized
+    value: int
     def __init__(self) -> None:
         self.first()
         self.second()
