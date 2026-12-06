@@ -123,7 +123,7 @@
     "not-required-key-access": ["all"],
     "open-unpacking": ["strict", "all"],
     "ordered-dataclass-inheritance": ["legacy", "default", "strict", "all"],
-    "overlapping-overload": ["all"],
+    "overlapping-overload": ["legacy", "default", "strict", "all"],
     "overlapping-overload-empty-variadic": ["all"],
     "parse-error": ["basic", "legacy", "default", "strict", "all"],
     "partially-any-return": ["all"],

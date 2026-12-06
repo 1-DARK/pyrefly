@@ -2202,9 +2202,9 @@ Child(1) < Parent(2)  # TypeError
 
 ## overlapping-overload
 
-Default severity: `ignore`
+Default severity: `warn`
 
-This provisional, opt-in diagnostic reports a later overload covered by an earlier
+This diagnostic reports a later overload covered by an earlier
 input signature, regardless of returns, or a partial input overlap whose earlier
 return is not assignable to the later return. Put narrower inputs first and keep
 returns compatible where inputs overlap.
@@ -2219,8 +2219,8 @@ def f(x: object) -> int: ...
 def f(x: object) -> int | str: ...
 ```
 
-Enable it with `pyrefly check --error overlapping-overload` or configure
-`overlapping-overload = "error"` in the `[errors]` section of `pyrefly.toml`.
+The `strict` preset reports this diagnostic as an error. Override its severity with
+`pyrefly check --ignore overlapping-overload` or the `[errors]` section of `pyrefly.toml`.
 
 </Since>
 

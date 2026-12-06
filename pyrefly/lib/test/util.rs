@@ -1061,6 +1061,8 @@ impl TestEnv {
         let errors = config.root.errors.as_mut().unwrap();
         if self.overlapping_overload_error {
             errors.set_error_severity(ErrorKind::OverlappingOverload, Severity::Error);
+        } else {
+            errors.set_default_severity(ErrorKind::OverlappingOverload, Severity::Ignore);
         }
         if self.protected_access_error {
             errors.set_error_severity(ErrorKind::ProtectedAccess, Severity::Error);

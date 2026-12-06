@@ -233,6 +233,7 @@ impl Preset {
                     (ErrorKind::MethodAssign, Severity::Error),
                     (ErrorKind::MissingOverrideDecorator, Severity::Error),
                     (ErrorKind::OpenUnpacking, Severity::Error),
+                    (ErrorKind::OverlappingOverload, Severity::Error),
                     (
                         ErrorKind::OverlappingOverloadEmptyVariadic,
                         Severity::Ignore,
@@ -683,6 +684,44 @@ mod tests {
                         parent_severity
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn test_overlapping_overload_configuration() {
+        for (preset, expected) in [
+            (Preset::Off, Severity::Ignore),
+            (Preset::Basic, Severity::Ignore),
+            (Preset::Legacy, Severity::Warn),
+            (Preset::Default, Severity::Warn),
+            (Preset::Strict, Severity::Error),
+            (Preset::All, Severity::Error),
+        ] {
+            let defaults = preset.apply().errors.unwrap_or_default();
+            assert_eq!(defaults.severity(ErrorKind::OverlappingOverload), expected);
+            assert_eq!(
+                defaults.severity(ErrorKind::OverlappingOverloadEmptyVariadic),
+                if preset == Preset::All {
+                    Severity::Error
+                } else {
+                    Severity::Ignore
+                }
+            );
+            for (label, severity) in [
+                ("ignore", Severity::Ignore),
+                ("warn", Severity::Warn),
+                ("error", Severity::Error),
+            ] {
+                let raw = format!(r#"{{"overlapping-overload": "{label}"}}"#);
+                let user = serde_json::from_str::<ErrorDisplayConfig>(&raw).unwrap();
+                let mut errors = defaults.clone();
+                errors.merge_user_overrides(&user);
+                assert_eq!(errors.severity(ErrorKind::OverlappingOverload), severity);
+                assert_eq!(
+                    errors.severity(ErrorKind::OverlappingOverloadEmptyVariadic),
+                    severity
+                );
             }
         }
     }

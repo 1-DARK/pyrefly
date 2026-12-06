@@ -29,6 +29,12 @@ $ mkdir $TMPDIR/globbing && touch $TMPDIR/globbing/pyrefly.toml && \
 ```scrut
 $ touch $TYPESHED_ROOT/pyrefly.toml && \
 > $PYREFLY check --python-version 3.13.0 $TYPESHED_ROOT/typeshed/stdlib/builtins.pyi --typeshed-path $TYPESHED_ROOT/typeshed --ignore invalid-variance --output-format=min-text --use-ignore-files=false --permissive-ignores=true 2>&1 | grep -v "overrides"
+ WARN */typeshed/stdlib/builtins.pyi:1564:9-15: Overload 1 overlaps overload 2 with an incompatible return type [overlapping-overload] (glob)
+ WARN */typeshed/stdlib/builtins.pyi:1618:9-14: Overload 1 overlaps overload 2 with an incompatible return type [overlapping-overload] (glob)
+ WARN */typeshed/stdlib/builtins.pyi:1663:9-19: Overload 1 overlaps overload 2 with an incompatible return type [overlapping-overload] (glob)
+ WARN */typeshed/stdlib/builtins.pyi:6346:5-8: Overload 7 overlaps overload 8 with an incompatible return type [overlapping-overload] (glob)
+ WARN */typeshed/stdlib/builtins.pyi:6395:5-8: Overload 12 is shadowed by overload 11 [overlapping-overload] (glob)
+ WARN */typeshed/stdlib/builtins.pyi:6584:5-9: Overload 1 overlaps overload 2 with an incompatible return type [overlapping-overload] (glob)
  INFO * errors* (glob)
 [0]
 ```

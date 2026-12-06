@@ -767,7 +767,7 @@ impl ErrorKind {
             ErrorKind::NotRequiredKeyAccess => Severity::Ignore,
             ErrorKind::OpenUnpacking => Severity::Ignore,
             ErrorKind::OrderedDataclassInheritance => Severity::Warn,
-            ErrorKind::OverlappingOverload => Severity::Ignore,
+            ErrorKind::OverlappingOverload => Severity::Warn,
             ErrorKind::OverlappingOverloadEmptyVariadic => Severity::Ignore,
             ErrorKind::PossiblyUninitializedAttribute => Severity::Ignore,
             ErrorKind::PossiblyUnsolvedTypeVar => Severity::Warn,
@@ -871,6 +871,7 @@ impl ErrorKind {
                 self,
                 ErrorKind::Deprecated
                     | ErrorKind::InvalidIgnoreComment
+                    | ErrorKind::OverlappingOverload
                     | ErrorKind::RedundantCast
                     | ErrorKind::UnnecessaryTypeConversion
                     | ErrorKind::UnusedImport
@@ -950,14 +951,14 @@ mod tests {
     }
 
     #[test]
-    fn test_overlapping_overload_is_opt_in() {
+    fn test_overlapping_overload_is_soft_warning() {
         assert_eq!(
             ErrorKind::OverlappingOverload.to_name(),
             "overlapping-overload"
         );
         assert_eq!(
             ErrorKind::OverlappingOverload.default_severity(),
-            Severity::Ignore
+            Severity::Warn
         );
         assert!(ErrorKind::OverlappingOverload.is_soft());
     }

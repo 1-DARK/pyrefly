@@ -989,6 +989,8 @@ The default Pyrefly configuration. Equivalent to having no preset at all.
 #### Preset: `strict`
 
 Enables additional error codes on top of the default for stricter checking.
+The [`overlapping-overload`](./error-kinds.mdx#overlapping-overload) diagnostic is
+promoted from warning to error.
 
 - Sets [`strict-callable-subtyping`](#strict-callable-subtyping) `= true`
 - Enables or raises to errors: [`bad-descriptor-inheritance`](./error-kinds.mdx#bad-descriptor-inheritance), [`bad-override-descriptor`](./error-kinds.mdx#bad-override-descriptor), [`direct-abstract-base-instantiation`](./error-kinds.mdx#direct-abstract-base-instantiation), [`implicit-any`](./error-kinds.mdx#implicit-any) (covers every implicit-`Any` sub-kind), [`instance-var-assign`](./error-kinds.mdx#instance-var-assign), <Since version="1.6.0">[`invalid-variance-data-field`](./error-kinds.mdx#invalid-variance-data-field)</Since>, [`method-assign`](./error-kinds.mdx#method-assign), [`missing-override-decorator`](./error-kinds.mdx#missing-override-decorator), [`open-unpacking`](./error-kinds.mdx#open-unpacking), [`possibly-uninitialized-attribute`](./error-kinds.mdx#possibly-uninitialized-attribute), [`potential-bad-keyword-argument`](./error-kinds.mdx#potential-bad-keyword-argument), [`property-type-mismatch`](./error-kinds.mdx#property-type-mismatch), [`unused-ignore`](./error-kinds.mdx#unused-ignore)

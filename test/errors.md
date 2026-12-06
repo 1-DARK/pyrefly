@@ -34,6 +34,8 @@ $ touch $TMPDIR/pyrefly.toml && \
 > echo "x: str = 12" > $TMPDIR/shown1.py && \
 > echo "import shown1; y: int = shown1.x" > $TMPDIR/shown2.py && \
 > $PYREFLY check --python-version 3.13.0 $TMPDIR/shown2.py --check-all --output-format=min-text --min-severity=warn
+ WARN _codecs.pyi:89:5-11: Overload 2 overlaps overload 3 with an incompatible return type [overlapping-overload]
+ WARN _codecs.pyi:114:5-11: Overload 1 overlaps overload 5 with an incompatible return type [overlapping-overload]
  WARN ast.pyi:1230:16-21: `slice` is deprecated [deprecated]
  WARN ast.pyi:1234:13-18: `slice` is deprecated [deprecated]
  WARN ast.pyi:2176:36-44: `ExtSlice` is deprecated [deprecated]
@@ -42,6 +44,12 @@ $ touch $TMPDIR/pyrefly.toml && \
  WARN ast.pyi:2179:35-42: `AugLoad` is deprecated [deprecated]
  WARN ast.pyi:2180:36-44: `AugStore` is deprecated [deprecated]
  WARN ast.pyi:2181:33-38: `Param` is deprecated [deprecated]
+ WARN builtins.pyi:1564:9-15: Overload 1 overlaps overload 2 with an incompatible return type [overlapping-overload]
+ WARN builtins.pyi:1618:9-14: Overload 1 overlaps overload 2 with an incompatible return type [overlapping-overload]
+ WARN builtins.pyi:1663:9-19: Overload 1 overlaps overload 2 with an incompatible return type [overlapping-overload]
+ WARN builtins.pyi:6346:5-8: Overload 7 overlaps overload 8 with an incompatible return type [overlapping-overload]
+ WARN builtins.pyi:6395:5-8: Overload 12 is shadowed by overload 11 [overlapping-overload]
+ WARN builtins.pyi:6584:5-9: Overload 1 overlaps overload 2 with an incompatible return type [overlapping-overload]
  WARN importlib/abc.pyi:96:50-64: `ResourceLoader` is deprecated [deprecated]
  WARN importlib/abc.pyi:162:9-41: `ResourceReader` is deprecated [deprecated]
  WARN importlib/machinery.pyi:14:5-51: `WindowsRegistryFinder` is deprecated [deprecated]
