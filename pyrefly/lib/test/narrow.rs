@@ -1521,7 +1521,7 @@ def f(x: Never) -> None:
 testcase!(
     test_not_issubclass_preserves_non_class_members,
     r#"
-from typing import Never, assert_type
+from typing import Any, Iterable, Never, assert_type
 
 def f(x: type[int] | str) -> None:
     if not issubclass(x, dict):  # E: Argument `str | type[int]` is not assignable to parameter `cls` with type `type`
@@ -1545,6 +1545,29 @@ def m(x: type[int]) -> None:
     if issubclass(x, str):
         if not issubclass(x, bytes):
             assert_type(x, Never)
+
+def n(x: type[int] | type[str], y: type[int] | bytes) -> None:
+    # An empty tuple of classes subtracts nothing, so the subject is unchanged.
+    if not issubclass(x, ()):
+        assert_type(x, type[int] | type[str])
+    if not issubclass(y, ()):  # E: Argument `bytes | type[int]` is not assignable to parameter `cls` with type `type`
+        assert_type(y, type[int] | bytes)
+
+def p(x: None, y: type[int] | None) -> None:
+    # The value `None` is not a class object, so it is preserved rather than read as `type[None]`.
+    if not issubclass(x, dict):  # E: Argument `None` is not assignable to parameter `cls` with type `type`
+        assert_type(x, None)
+    if not issubclass(y, dict):  # E: Argument `type[int] | None` is not assignable to parameter `cls` with type `type`
+        assert_type(y, type[int] | None)
+
+class A:
+    choices: Iterable[Any] | None
+
+def q(a: A) -> None:
+    if isinstance(a.choices, type) and issubclass(a.choices, dict):
+        assert_type(a.choices, Never)
+    else:
+        assert_type(a.choices, Iterable[Any] | None)
     "#,
 );
 

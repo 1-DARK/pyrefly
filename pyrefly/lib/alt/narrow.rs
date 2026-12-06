@@ -1297,7 +1297,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // that `issubclass` cannot narrow.
         self.distribute_over_union(left, |left| {
             // If `left` cannot be untyped, then `issubclass` cannot narrow it, so the negation
-            // preserves it.
+            // preserves it. The value `None` is not a class object either, even though `untype`
+            // would read it as the type expression `None`.
+            if left.is_none() {
+                return left.clone();
+            }
             let Some(mut result) = self.untype_opt(left.clone(), right_expr.range(), errors) else {
                 return left.clone();
             };
