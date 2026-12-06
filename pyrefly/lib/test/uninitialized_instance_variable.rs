@@ -277,13 +277,9 @@ class EagerClassBody:
 "#,
 );
 
-fn called_local_initializer_env() -> TestEnv {
-    constructor_helper_env().enable_possibly_uninitialized_attribute_error()
-}
-
 testcase!(
     test_called_local_constructor_initializer,
-    called_local_initializer_env(),
+    constructor_helper_env().enable_possibly_uninitialized_attribute_error(),
     r#"
 from typing import assert_type
 

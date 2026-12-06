@@ -4337,19 +4337,22 @@ impl Scopes {
                         FlowStyle::ClassField {
                             initial_value: None,
                         } => match static_info.annotation() {
-                            Some(annotation) => ClassFieldDefinition::DeclaredByAnnotation {
-                                annotation,
-                                initialized_in_recognized_method: recognized_instance_attrs
-                                    .contains_key(name.key().as_str()),
-                                defined_in_recognized_method_body: recognized_instance_attrs
-                                    .get(name.key().as_str())
-                                    .is_some_and(|defined| *defined),
-                                // Set below for each method that assigns the field.
-                                initialized_in_method: false,
-                                initialized_by_constructor_helper: false,
-                                initialized_on_new_instance: attributes_set_on_new_instance
-                                    .contains(name.key().as_str()),
-                            },
+                            Some(annotation) => {
+                                let recognized_site =
+                                    recognized_instance_attrs.get(name.key().as_str());
+                                ClassFieldDefinition::DeclaredByAnnotation {
+                                    annotation,
+                                    initialized_in_recognized_method: recognized_site.is_some(),
+                                    defined_in_recognized_method_body: recognized_site
+                                        .copied()
+                                        .unwrap_or(false),
+                                    // Set below for each method that assigns the field.
+                                    initialized_in_method: false,
+                                    initialized_by_constructor_helper: false,
+                                    initialized_on_new_instance: attributes_set_on_new_instance
+                                        .contains(name.key().as_str()),
+                                }
+                            }
                             // A `global` or `nonlocal` declaration makes the name a mutable
                             // capture of a binding in another scope, which carries no
                             // annotation of its own. Python rejects annotating such a name,
