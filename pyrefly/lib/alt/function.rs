@@ -3039,6 +3039,140 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         covered && specialized
     }
 
+    /// Predicate contracts must guard the same argument, not merely the same parameter index.
+    fn overload_guarded_inputs<'a>(
+        &self,
+        earlier: &'a Function,
+        later: &'a Function,
+    ) -> Option<(&'a Type, &'a Type)> {
+        let [Some((earlier_index, earlier)), Some((later_index, later))] =
+            [earlier, later].map(|function| {
+                let Params::List(params) = &function.signature.params else {
+                    return None;
+                };
+                let receiver = usize::from(
+                    function.metadata.kind.class(self).is_some()
+                        && !function.metadata.flags.is_staticmethod,
+                );
+                params.items().get(receiver).map(|param| (receiver, param))
+            })
+        else {
+            return None;
+        };
+        if earlier_index != later_index {
+            return None;
+        }
+        match (earlier, later) {
+            (
+                Param::PosOnly(_, earlier, Required::Required),
+                Param::PosOnly(_, later, Required::Required),
+            ) => Some((earlier, later)),
+            (
+                Param::Pos(earlier_name, earlier, Required::Required),
+                Param::Pos(later_name, later, Required::Required),
+            ) if earlier_name == later_name => Some((earlier, later)),
+            _ => None,
+        }
+    }
+
+    /// Structural and erased classes do not have a unique runtime-class membership test.
+    fn predicate_nominal_class(&self, cls: &ClassType) -> bool {
+        !self.type_order().is_protocol(cls.class_object())
+            && !self.extends_any(cls.class_object())
+            && !self.is_typed_dict_class(cls.class_object())
+            && !self
+                .get_metadata_for_class(cls.class_object())
+                .is_new_type()
+    }
+
+    /// A nominal representative fixes its runtime class, but not a particular literal value.
+    fn predicate_type_membership(&self, value: &Type, domain: &Type) -> Option<bool> {
+        if matches!(domain, Type::ClassType(cls) if cls.is(KnownClass::Object)) {
+            return Some(true);
+        }
+        let class = match value {
+            Type::ClassType(cls) if self.predicate_nominal_class(cls) => cls,
+            Type::Literal(lit) => lit.value.general_class_type(self.stdlib),
+            Type::None => self.stdlib.none_type(),
+            _ => return None,
+        };
+        let mut unknown = false;
+        for ty in domain.as_unions() {
+            let member = match ty {
+                Type::ClassType(target)
+                    if target.targs().is_empty() && self.predicate_nominal_class(target) =>
+                {
+                    Some(
+                        self.type_order()
+                            .has_superclass(class.class_object(), target.class_object()),
+                    )
+                }
+                Type::Literal(target) => match value {
+                    Type::Literal(value) => Some(value.value == target.value),
+                    _ => None,
+                },
+                Type::None => Some(class.class_object() == self.stdlib.none_type().class_object()),
+                Type::Never(_) => Some(false),
+                _ => None,
+            };
+            match member {
+                Some(true) => return Some(true),
+                Some(false) => {}
+                None => unknown = true,
+            }
+        }
+        if unknown { None } else { Some(false) }
+    }
+
+    fn overload_typeis_returns_conflict(
+        &self,
+        earlier_input: &Type,
+        later_input: &Type,
+        earlier_target: &Type,
+        later_target: &Type,
+    ) -> bool {
+        // Numeric TypeIs refinements use input-relative intersections, not nominal membership.
+        if [earlier_target, later_target].iter().any(|target| {
+            target.any(|ty| {
+                matches!(ty, Type::ClassType(cls)
+                if cls.is(KnownClass::Float) || cls.is(KnownClass::Complex))
+            })
+        }) {
+            return false;
+        }
+        let is_candidate = |ty: &Type| match ty {
+            Type::ClassType(cls) if cls.targs().is_empty() && self.predicate_nominal_class(cls) => {
+                let metadata = self.get_metadata_for_class(cls.class_object());
+                !metadata.is_explicitly_abstract()
+                    && !metadata.is_enum()
+                    && self
+                        .get_abstract_members_for_class(cls.class_object())
+                        .unimplemented_abstract_methods()
+                        .is_empty()
+            }
+            Type::Literal(_) | Type::None => true,
+            _ => false,
+        };
+        // An inhabited declared representative must lie in both inputs and disagree on targets.
+        // Abstract, opaque and general intersection domains remain unchecked.
+        [earlier_input, later_input, earlier_target, later_target]
+            .into_iter()
+            .flat_map(Type::as_unions)
+            .filter(|ty| is_candidate(ty))
+            .any(|value| {
+                matches!(
+                    [
+                        self.predicate_type_membership(value, earlier_input),
+                        self.predicate_type_membership(value, later_input),
+                        self.predicate_type_membership(value, earlier_target),
+                        self.predicate_type_membership(value, later_target),
+                    ],
+                    [Some(true), Some(true), Some(earlier_holds), Some(later_holds)]
+                        if earlier_holds != later_holds
+                )
+            })
+    }
+
     /// Unsafe overlap is directional return incompatibility, not a return intersection check.
     fn overloads_unsafely_overlap(&self, earlier: &OverloadType, later: &OverloadType) -> bool {
         let (OverloadType::Function(earlier_func)
@@ -3082,8 +3216,31 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let snapshot = self
             .solver()
             .snapshot_reachable_vars(&[&earlier_ty, &later_ty]);
-        let incompatible_return =
-            !self.is_subset_eq(&earlier_func.signature.ret, &later_func.signature.ret);
+        let incompatible_return = match (&earlier_func.signature.ret, &later_func.signature.ret) {
+            (Type::TypeIs(earlier), Type::TypeIs(later)) => self
+                .overload_guarded_inputs(earlier_func, later_func)
+                .is_some_and(|(earlier_input, later_input)| {
+                    self.overload_typeis_returns_conflict(
+                        earlier_input,
+                        later_input,
+                        earlier,
+                        later,
+                    )
+                }),
+            (Type::ClassType(cls), Type::TypeGuard(target)) if cls.is(KnownClass::Bool) => {
+                // A TypeGuard has no false refinement. Its true target must already follow
+                // from the same guarded input, without numeric-promotion assignability.
+                !self
+                    .overload_guarded_inputs(earlier_func, later_func)
+                    .is_some_and(|(input, _)| {
+                        input == target.as_ref()
+                            || input.as_unions().iter().all(|input| {
+                                self.predicate_type_membership(input, target) == Some(true)
+                            })
+                    })
+            }
+            _ => !self.is_subset_eq(&earlier_func.signature.ret, &later_func.signature.ret),
+        };
         let overlaps = incompatible_return
             && self.solver().overload_inputs_overlap(
                 &earlier_func.signature.params,
