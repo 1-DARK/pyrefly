@@ -10,6 +10,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::LazyLock;
 
 use anyhow::anyhow;
 use clap::ValueEnum;
@@ -295,8 +296,10 @@ fn has_foreign_linter_pragma(line: &str, comment_start: Option<usize>) -> bool {
 /// Extracts error codes from the comment at `comment_start`.
 pub(crate) fn parse_ignore_comment_at(line: &str, comment_start: usize) -> Option<Vec<String>> {
     let comment_part = &line[comment_start..];
-    let regex = Regex::new(r"#\s*pyrefly:\s*ignore\s*\[([^\]]*)\]").unwrap();
-    regex.captures(comment_part).map(|caps| {
+    static REGEX: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"#\s*pyrefly:\s*ignore\s*\[([^\]]*)\]").expect("invalid regex")
+    });
+    REGEX.captures(comment_part).map(|caps| {
         caps.get(1)
             .map(|m| {
                 m.as_str()
@@ -373,11 +376,12 @@ pub(crate) fn replace_ignore_comment_at(
 ) -> String {
     let code_part = &line[..comment_start];
     let comment_part = &line[comment_start..];
-    let regex = Regex::new(r"#\s*pyrefly:\s*ignore\s*\[[^\]]*\]").unwrap();
+    static REGEX: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"#\s*pyrefly:\s*ignore\s*\[[^\]]*\]").expect("invalid regex"));
     format!(
         "{}{}",
         code_part,
-        regex.replace(comment_part, merged_comment)
+        REGEX.replace(comment_part, merged_comment)
     )
 }
 
@@ -854,6 +858,9 @@ pub fn remove_unused_ignores_from_serialized(
     );
     Ok(removals)
 }
+
+#[cfg(test)]
+mod regex_reuse_measurement;
 
 #[cfg(test)]
 mod tests {
