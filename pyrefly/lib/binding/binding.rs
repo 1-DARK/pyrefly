@@ -3988,6 +3988,9 @@ pub enum ClassFieldDefinition {
         /// A definition site outside deferred nested functions. Final compatibility uses the
         /// broader constructor-scope flag above; the ordinary uninitialized check uses this one.
         defined_in_recognized_method_body: bool,
+        /// Syntactic initialization coverage from constructor helpers, independent of
+        /// constructor-only annotation and descriptor policy.
+        initialized_by_constructor_helper: bool,
         initialized_in_method: bool,
         initialized_on_new_instance: bool,
     },
@@ -4040,6 +4043,8 @@ pub enum ClassFieldDefinition {
         // `__slots__` only limits instance attributes, so a field written only through `cls`
         // is not checked against it.
         has_instance_write: bool,
+        /// Initialization coverage does not change the defining method's classification.
+        initialized_by_constructor_helper: bool,
     },
 }
 
@@ -4050,15 +4055,17 @@ impl DisplayWith<Bindings> for ClassFieldDefinition {
                 annotation,
                 initialized_in_recognized_method,
                 defined_in_recognized_method_body,
+                initialized_by_constructor_helper,
                 initialized_in_method,
                 initialized_on_new_instance,
             } => {
                 write!(
                     f,
-                    "ClassFieldDefinition::DeclaredByAnnotation({}, initialized_in_recognized_method={}, defined_in_recognized_method_body={}, initialized_in_method={}, initialized_on_new_instance={})",
+                    "ClassFieldDefinition::DeclaredByAnnotation({}, initialized_in_recognized_method={}, defined_in_recognized_method_body={}, initialized_by_constructor_helper={}, initialized_in_method={}, initialized_on_new_instance={})",
                     ctx.display(*annotation),
                     initialized_in_recognized_method,
                     defined_in_recognized_method_body,
+                    initialized_by_constructor_helper,
                     initialized_in_method,
                     initialized_on_new_instance,
                 )

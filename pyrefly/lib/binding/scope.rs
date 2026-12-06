@@ -4346,6 +4346,7 @@ impl Scopes {
                                     .is_some_and(|defined| *defined),
                                 // Set below for each method that assigns the field.
                                 initialized_in_method: false,
+                                initialized_by_constructor_helper: false,
                                 initialized_on_new_instance: attributes_set_on_new_instance
                                     .contains(name.key().as_str()),
                             },
@@ -4425,6 +4426,7 @@ impl Scopes {
                         method: existing_method,
                         receiver_kind: existing_receiver,
                         has_instance_write: existing_instance_write,
+                        ..
                     },
                     _,
                     existing_initialized,
@@ -4486,6 +4488,7 @@ impl Scopes {
                                     receiver_kind,
                                     MethodSelfKind::Instance
                                 ),
+                                initialized_by_constructor_helper: false,
                             },
                             range,
                             initialized.into(),

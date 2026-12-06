@@ -1892,6 +1892,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 annotation: annot,
                 initialized_in_recognized_method,
                 defined_in_recognized_method_body,
+                initialized_by_constructor_helper,
                 initialized_in_method,
                 initialized_on_new_instance,
             } => {
@@ -1995,6 +1996,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 // `__new__` on the instance it creates. Final fields are already reported
                 // by the check above, so skip them here to avoid a duplicate diagnostic.
                 let is_uninit_instance_var = !defined_in_recognized_method_body
+                    && !initialized_by_constructor_helper
                     && !initialized_on_new_instance
                     && !direct_annotation.as_ref().is_some_and(|a| a.is_final())
                     && matches!(
@@ -2266,7 +2268,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 method: _,
                 annotation: annot,
                 receiver_kind,
-                has_instance_write: _,
+                ..
             } => {
                 let direct_annotation = annot.map(|a| self.get_idx(a).annotation.clone());
                 // Inherited properties and descriptors keep their setters.
@@ -2908,6 +2910,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     recognized_attribute_defining_method,
                     instance_or_class: _,
                 },
+            initialized_by_constructor_helper,
             ..
         } = field_definition
         {
@@ -2928,7 +2931,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         "Protocol variables must be explicitly declared in the class body"
                             .to_owned(),
                     );
-                } else if !recognized_attribute_defining_method {
+                } else if !recognized_attribute_defining_method
+                    && !initialized_by_constructor_helper
+                {
                     self.error(
                         errors,
                         range,
