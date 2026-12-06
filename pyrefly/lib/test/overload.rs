@@ -76,6 +76,7 @@ assert_type(f(name="s"), int)
 testcase!(
     bug = "Covered overloads are not diagnosed",
     test_overlapping_overload_shadowed,
+    TestEnv::new().enable_overlapping_overload_error(),
     r#"
 from typing import Any, Never, Protocol, assert_type, overload
 
@@ -112,6 +113,7 @@ class Stub(Protocol):
 testcase!(
     bug = "Covered overload argument shapes are not diagnosed",
     test_overlapping_overload_shadowed_shapes,
+    TestEnv::new().enable_overlapping_overload_error(),
     r#"
 from typing import Any, overload
 
@@ -138,6 +140,7 @@ def keywords(**kwargs: Any) -> Any: ...
 testcase!(
     bug = "Unsafe partial overlaps are not diagnosed",
     test_overlapping_overload_partial,
+    TestEnv::new().enable_overlapping_overload_error(),
     r#"
 from typing import Any, Protocol, overload
 
@@ -164,6 +167,7 @@ class Stub(Protocol):
 testcase!(
     bug = "Unsafe overlaps through omitted defaults are not diagnosed",
     test_overlapping_overload_partial_shapes,
+    TestEnv::new().enable_overlapping_overload_error(),
     r#"
 from typing import Any, overload
 
@@ -194,8 +198,9 @@ def variadic(*args: Any, **kwargs: Any) -> Any: ...
 );
 
 testcase!(
-    bug = "Generic overload coverage is not diagnosed",
+    bug = "Generic overload consistency is not diagnosed",
     test_overlapping_overload_generics,
+    TestEnv::new().enable_overlapping_overload_error(),
     r#"
 from typing import Any, assert_type, overload
 
@@ -232,6 +237,7 @@ assert_type(Box[str]().method(1), str)
 
 testcase!(
     test_overlapping_overload_valid,
+    TestEnv::new().enable_overlapping_overload_error(),
     r#"
 from typing import Any, Never, assert_type, overload
 
@@ -347,6 +353,7 @@ optional_keyword_tail: OptionalKeywordTail = optional_name  # E: is not assignab
 testcase!(
     bug = "Unsafe nested callable overlap is not diagnosed",
     test_overlapping_overload_input_boundaries,
+    TestEnv::new().enable_overlapping_overload_error(),
     r#"
 from typing import Any, Callable, assert_type, overload
 
@@ -406,6 +413,7 @@ def calls(xs: list[int], cb: Callable[[int], None]) -> None:
 
 testcase!(
     test_overlapping_overload_descriptor,
+    TestEnv::new().enable_overlapping_overload_error(),
     r#"
 from typing import Any, assert_type, overload
 
@@ -510,6 +518,7 @@ positional_control: Variadic = positional_only
 // Gradual parameter bounds are not sufficient evidence for universal overload coverage.
 testcase!(
     test_overlapping_overload_materialized_bound_control,
+    TestEnv::new().enable_overlapping_overload_error(),
     r#"
 from typing import Any, Generic, TypeVar, assert_type, overload
 
@@ -573,6 +582,7 @@ wants_payload: WantsPayload = only
 
 testcase!(
     test_overlapping_overload_unpacked_keyword_control,
+    TestEnv::new().enable_overlapping_overload_error(),
     r#"
 from typing import Any, TypedDict, Unpack, assert_type, overload
 class Opts(TypedDict, total=False):
@@ -599,6 +609,7 @@ assert_type(N(mu=1), N)
 
 testcase!(
     test_overlapping_overload_typed_dict_payload_surface,
+    TestEnv::new().enable_overlapping_overload_error(),
     r#"
 from typing import Any, TypedDict, Unpack, assert_type, overload
 
@@ -662,6 +673,7 @@ positional_control: Positional = positional_only
 
 testcase!(
     test_overlapping_overload_declared_typed_dict_tail,
+    TestEnv::new().enable_overlapping_overload_error(),
     r#"
 from typing import Any, TypedDict, Unpack, assert_type, overload
 class Extra(TypedDict, extra_items=str): ...
@@ -685,7 +697,9 @@ assert_type(g(x="s"), int | str)
 
 testcase!(
     test_overlapping_overload_declared_any_keyword_tail,
-    TestEnv::new().enable_strict_callable_subtyping(),
+    TestEnv::new()
+        .enable_strict_callable_subtyping()
+        .enable_overlapping_overload_error(),
     r#"
 from typing import Any, Protocol, TypedDict, Unpack, assert_type, overload
 
@@ -794,6 +808,7 @@ positional_control: Want = positional_only
 
 testcase!(
     test_overlapping_overload_varargs_matched_keyword,
+    TestEnv::new().enable_overlapping_overload_error(),
     r#"
 from typing import assert_type, overload
 

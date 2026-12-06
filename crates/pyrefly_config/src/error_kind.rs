@@ -432,6 +432,8 @@ pub enum ErrorKind {
     OpenUnpacking,
     /// A class inherits from a stdlib dataclass with `order=True`.
     OrderedDataclassInheritance,
+    /// A later overload is shadowed, or overlapping inputs have incompatible returns.
+    OverlappingOverload,
     /// An error related to parsing or syntax.
     ParseError,
     /// A returned value is assignable to a fully static declared return type only through an
@@ -761,6 +763,7 @@ impl ErrorKind {
             ErrorKind::NotRequiredKeyAccess => Severity::Ignore,
             ErrorKind::OpenUnpacking => Severity::Ignore,
             ErrorKind::OrderedDataclassInheritance => Severity::Warn,
+            ErrorKind::OverlappingOverload => Severity::Ignore,
             ErrorKind::PossiblyUninitializedAttribute => Severity::Ignore,
             ErrorKind::PossiblyUnsolvedTypeVar => Severity::Warn,
             ErrorKind::PotentialBadKeywordArgument => Severity::Ignore,
@@ -914,6 +917,19 @@ mod tests {
     fn test_error_kind_name() {
         assert_eq!(ErrorKind::Unsupported.to_name(), "unsupported");
         assert_eq!(ErrorKind::ParseError.to_name(), "parse-error");
+    }
+
+    #[test]
+    fn test_overlapping_overload_is_opt_in() {
+        assert_eq!(
+            ErrorKind::OverlappingOverload.to_name(),
+            "overlapping-overload"
+        );
+        assert_eq!(
+            ErrorKind::OverlappingOverload.default_severity(),
+            Severity::Ignore
+        );
+        assert!(ErrorKind::OverlappingOverload.is_soft());
     }
 
     #[test]

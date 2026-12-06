@@ -2198,6 +2198,32 @@ Child(1) < Parent(2)  # TypeError
 
 </Since>
 
+<Since version="1.6.0">
+
+## overlapping-overload
+
+Default severity: `ignore`
+
+This provisional, opt-in diagnostic reports a later overload covered by an earlier
+input signature, regardless of returns, or a partial input overlap whose earlier
+return is not assignable to the later return. Put narrower inputs first and keep
+returns compatible where inputs overlap.
+
+```python
+from typing import overload
+
+@overload
+def f(x: int) -> str: ...  # overlapping-overload: incompatible returns
+@overload
+def f(x: object) -> int: ...
+def f(x: object) -> int | str: ...
+```
+
+Enable it with `pyrefly check --error overlapping-overload` or configure
+`overlapping-overload = "error"` in the `[errors]` section of `pyrefly.toml`.
+
+</Since>
+
 ## parse-error
 
 An error related to parsing or syntax. This covers a variety of cases, such as function calls with duplicate keyword args, some poorly defined functions, and so on.

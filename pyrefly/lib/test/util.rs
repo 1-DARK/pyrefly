@@ -330,6 +330,7 @@ pub struct TestEnv {
     implicit_reexport_error: bool,
     potential_bad_keyword_argument_error: bool,
     protected_access_error: bool,
+    overlapping_overload_error: bool,
     default_require_level: Require,
     extra_file_extensions: Vec<String>,
     replace_imports_with_any: Vec<String>,
@@ -428,6 +429,7 @@ impl TestEnv {
             implicit_reexport_error: false,
             potential_bad_keyword_argument_error: false,
             protected_access_error: false,
+            overlapping_overload_error: false,
             default_require_level: Require::Exports,
             extra_file_extensions: Vec::new(),
             replace_imports_with_any: Vec::new(),
@@ -893,6 +895,11 @@ impl TestEnv {
         self
     }
 
+    pub fn enable_overlapping_overload_error(mut self) -> Self {
+        self.overlapping_overload_error = true;
+        self
+    }
+
     pub fn enable_protected_access_error(mut self) -> Self {
         self.protected_access_error = true;
         self
@@ -1045,6 +1052,9 @@ impl TestEnv {
             config.root.errors = Some(ErrorDisplayConfig::new(HashMap::new()));
         };
         let errors = config.root.errors.as_mut().unwrap();
+        if self.overlapping_overload_error {
+            errors.set_error_severity(ErrorKind::OverlappingOverload, Severity::Error);
+        }
         if self.protected_access_error {
             errors.set_error_severity(ErrorKind::ProtectedAccess, Severity::Error);
         }
