@@ -434,6 +434,9 @@ pub enum ErrorKind {
     OrderedDataclassInheritance,
     /// A later overload is shadowed, or overlapping inputs have incompatible returns.
     OverlappingOverload,
+    /// An incompatible-return overlap witnessed with empty variadic tails, without a
+    /// comparable nonempty-tail witness. Suppressing [OverlappingOverload] suppresses this kind.
+    OverlappingOverloadEmptyVariadic,
     /// An error related to parsing or syntax.
     ParseError,
     /// A returned value is assignable to a fully static declared return type only through an
@@ -672,6 +675,7 @@ impl ErrorKind {
             }
             ErrorKind::NonExhaustiveMatchOpenType => Some(ErrorKind::NonExhaustiveMatch),
             ErrorKind::OrderedDataclassInheritance => Some(ErrorKind::InvalidInheritance),
+            ErrorKind::OverlappingOverloadEmptyVariadic => Some(ErrorKind::OverlappingOverload),
             ErrorKind::PytorchEfficiencyLintCudaCall
             | ErrorKind::PytorchEfficiencyLintItemCall
             | ErrorKind::PytorchEfficiencyLintPrintTensor
@@ -764,6 +768,7 @@ impl ErrorKind {
             ErrorKind::OpenUnpacking => Severity::Ignore,
             ErrorKind::OrderedDataclassInheritance => Severity::Warn,
             ErrorKind::OverlappingOverload => Severity::Ignore,
+            ErrorKind::OverlappingOverloadEmptyVariadic => Severity::Ignore,
             ErrorKind::PossiblyUninitializedAttribute => Severity::Ignore,
             ErrorKind::PossiblyUnsolvedTypeVar => Severity::Warn,
             ErrorKind::PotentialBadKeywordArgument => Severity::Ignore,
@@ -902,6 +907,7 @@ mod tests {
     use pulldown_cmark::TagEnd;
 
     use super::*;
+    use crate::base::Preset;
 
     fn severity_str(s: Severity) -> &'static str {
         match s {
@@ -919,13 +925,28 @@ mod tests {
         assert_eq!(ErrorKind::ParseError.to_name(), "parse-error");
     }
 
-    // Bug: empty-variadic overlaps cannot be configured separately yet.
     #[test]
     fn test_empty_variadic_error_kind() {
+        let kind = ErrorKind::OverlappingOverloadEmptyVariadic;
         assert_eq!(
             "overlapping-overload-empty-variadic".parse::<ErrorKind>(),
-            Err(())
+            Ok(kind)
         );
+        assert_eq!(kind.default_severity(), Severity::Ignore);
+        assert_eq!(kind.parent_kind(), Some(ErrorKind::OverlappingOverload));
+        assert!(kind.is_soft());
+        for preset in all::<Preset>() {
+            let errors = preset.apply().errors.unwrap_or_default();
+            let expected = if preset == Preset::All {
+                Severity::Error
+            } else {
+                Severity::Ignore
+            };
+            assert_eq!(errors.severity(kind), expected);
+        }
+        let mut strict = Preset::Strict.apply().errors.unwrap_or_default();
+        strict.set_error_severity(ErrorKind::OverlappingOverload, Severity::Error);
+        assert_eq!(strict.severity(kind), Severity::Ignore);
     }
 
     #[test]

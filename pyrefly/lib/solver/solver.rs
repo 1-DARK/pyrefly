@@ -3084,9 +3084,9 @@ impl Solver {
         first: &Params,
         second: &Params,
         type_order: TypeOrder<Ans>,
-    ) -> bool {
+    ) -> Option<OverloadInputOverlap> {
         let (Params::List(first), Params::List(second)) = (first, second) else {
-            return false;
+            return None;
         };
         self.subset(type_order)
             .overlaps_param_lists(first.items(), second.items())
@@ -3326,6 +3326,13 @@ impl OpenTypedDictSubsetError {
         };
         format!("{msg}. Hint: add `closed=True` to the definition of `{got}` to close it.")
     }
+}
+
+/// The class of a proven common overload call.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum OverloadInputOverlap {
+    Regular,
+    EmptyVariadic,
 }
 
 /// The part of a callable signature that made a callable subset check fail.

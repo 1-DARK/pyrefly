@@ -82,6 +82,7 @@ use crate::error::collector::ErrorCollector;
 use crate::error::context::TypeCheckContext;
 use crate::error::context::TypeCheckKind;
 use crate::error::style::ErrorStyle;
+use crate::solver::solver::OverloadInputOverlap;
 use crate::solver::solver::QuantifiedHandle;
 use crate::solver::solver::SubsetError;
 use crate::types::callable::Callable;
@@ -2953,19 +2954,41 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             earlier_index + 1,
                         ),
                     );
-                } else if let Some((earlier_index, (earlier_range, _))) = earlier()
-                    .find(|(_, (_, earlier))| self.overloads_unsafely_overlap(earlier, later))
-                {
-                    self.error(
-                        errors,
-                        *earlier_range,
-                        ErrorKind::OverlappingOverload,
-                        format!(
-                            "Overload {} overlaps overload {} with an incompatible return type",
-                            earlier_index + 1,
-                            later_index + 1,
-                        ),
-                    );
+                } else {
+                    let mut empty_overlap = None;
+                    let overlap = earlier()
+                        .find_map(|(earlier_index, (earlier_range, earlier))| {
+                            match self.overloads_unsafely_overlap(earlier, later) {
+                                Some(OverloadInputOverlap::Regular) => Some((
+                                    earlier_index,
+                                    earlier_range,
+                                    ErrorKind::OverlappingOverload,
+                                )),
+                                Some(OverloadInputOverlap::EmptyVariadic) => {
+                                    empty_overlap.get_or_insert((
+                                        earlier_index,
+                                        earlier_range,
+                                        ErrorKind::OverlappingOverloadEmptyVariadic,
+                                    ));
+                                    None
+                                }
+                                None => None,
+                            }
+                        })
+                        .or(empty_overlap);
+                    // A lower-confidence empty-tail pair must not hide a regular unsafe pair.
+                    if let Some((earlier_index, earlier_range, kind)) = overlap {
+                        self.error(
+                            errors,
+                            *earlier_range,
+                            kind,
+                            format!(
+                                "Overload {} overlaps overload {} with an incompatible return type",
+                                earlier_index + 1,
+                                later_index + 1,
+                            ),
+                        );
+                    }
                 }
             }
         }
@@ -3174,7 +3197,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Unsafe overlap is directional return incompatibility, not a return intersection check.
-    fn overloads_unsafely_overlap(&self, earlier: &OverloadType, later: &OverloadType) -> bool {
+    fn overloads_unsafely_overlap(
+        &self,
+        earlier: &OverloadType,
+        later: &OverloadType,
+    ) -> Option<OverloadInputOverlap> {
         let (OverloadType::Function(earlier_func)
         | OverloadType::Forall(Forall {
             body: earlier_func, ..
@@ -3190,12 +3217,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             && !earlier_func.metadata.flags.is_staticmethod
             && !earlier_func.metadata.flags.is_classmethod
         {
-            return false;
+            return None;
         }
         if earlier_func.metadata.flags.unresolved_imports == Some(UnresolvedImports::Inputs)
             || later_func.metadata.flags.unresolved_imports == Some(UnresolvedImports::Inputs)
         {
-            return false;
+            return None;
         }
         // Dependent generic returns require reasoning over the shared input region and remain
         // unchecked rather than losing their correlation through upper-bound substitution.
@@ -3209,7 +3236,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             .ret
             .collect_quantifieds(&mut quantifieds);
         if !quantifieds.is_empty() {
-            return false;
+            return None;
         }
         let earlier_ty = self.heap.mk_callable_from(earlier_func.signature.clone());
         let later_ty = self.heap.mk_callable_from(later_func.signature.clone());
@@ -3242,11 +3269,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             _ => !self.is_subset_eq(&earlier_func.signature.ret, &later_func.signature.ret),
         };
         let overlaps = incompatible_return
-            && self.solver().overload_inputs_overlap(
-                &earlier_func.signature.params,
-                &later_func.signature.params,
-                self.type_order(),
-            );
+            .then(|| {
+                self.solver().overload_inputs_overlap(
+                    &earlier_func.signature.params,
+                    &later_func.signature.params,
+                    self.type_order(),
+                )
+            })
+            .flatten();
         self.solver().restore_vars(snapshot);
         overlaps
     }

@@ -2224,6 +2224,32 @@ Enable it with `pyrefly check --error overlapping-overload` or configure
 
 </Since>
 
+<Since version="1.6.0">
+
+## overlapping-overload-empty-variadic
+
+Default severity: `ignore`
+
+Reports an incompatible-return overlap established with empty variadic tails and
+matching fixed parameter contracts, without a comparable nonempty-tail witness.
+This is lower-confidence evidence, not proof that all nonempty calls are impossible.
+It stays ignored in the default and strict presets.
+
+```python
+from typing import overload
+
+@overload
+def f(*values: int) -> int: ...
+@overload
+def f(*values: str) -> str: ...
+def f(*values: int | str) -> int | str: ...
+```
+
+Enable it with `--error overlapping-overload-empty-variadic`. Suppressing
+`overlapping-overload` also suppresses this sub-kind.
+
+</Since>
+
 ## parse-error
 
 An error related to parsing or syntax. This covers a variety of cases, such as function calls with duplicate keyword args, some poorly defined functions, and so on.

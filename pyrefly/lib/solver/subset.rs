@@ -59,6 +59,7 @@ use crate::solver::solver::ArgumentSide;
 use crate::solver::solver::CallableSubsetError;
 use crate::solver::solver::MatchedArgument;
 use crate::solver::solver::OpenTypedDictSubsetError;
+use crate::solver::solver::OverloadInputOverlap;
 use crate::solver::solver::ParamsSubsetError;
 use crate::solver::solver::QuantifiedHandle;
 use crate::solver::solver::Subset;
@@ -327,13 +328,17 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
     /// is lowered from one signature alone; `compare_param_list` owns all matching between them.
     /// Calls needing optional arguments or additional required keywords from both signatures can
     /// be missed. Unpacked variadics are left unchecked.
-    pub(crate) fn overlaps_param_lists(&mut self, first: &[Param], second: &[Param]) -> bool {
+    pub(crate) fn overlaps_param_lists(
+        &mut self,
+        first: &[Param],
+        second: &[Param],
+    ) -> Option<OverloadInputOverlap> {
         if first
             .iter()
             .chain(second)
             .any(|p| matches!(p.as_type(), Type::Unpack(..)))
         {
-            return false;
+            return None;
         }
         let types = first
             .iter()
@@ -383,11 +388,69 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                     )
                     .map_err(|e| e.error)
                 }) {
-                    return true;
+                    return Some(self.classify_variadic_overlap(first, second));
                 }
             }
         }
-        false
+        None
+    }
+
+    /// With matching fixed contracts, comparable tail types establish nonempty-tail overlap.
+    /// Otherwise the existing empty-tail witness is lower-confidence evidence, not proof that
+    /// every nonempty call is impossible.
+    fn classify_variadic_overlap(
+        &mut self,
+        first: &[Param],
+        second: &[Param],
+    ) -> OverloadInputOverlap {
+        // A generic tail may become comparable after receiver or call specialization.
+        if first
+            .iter()
+            .chain(second)
+            .filter(|param| matches!(param, Param::Varargs(..) | Param::Kwargs(..)))
+            .any(|param| {
+                param
+                    .as_type()
+                    .any(|ty| matches!(ty, Type::Quantified(_) | Type::Var(_)))
+            })
+        {
+            return OverloadInputOverlap::Regular;
+        }
+        let first_args = first.iter().find_map(|p| match p {
+            Param::Varargs(_, ty) => Some(ty),
+            _ => None,
+        });
+        let second_args = second.iter().find_map(|p| match p {
+            Param::Varargs(_, ty) => Some(ty),
+            _ => None,
+        });
+        let first_keywords = first.iter().find_map(|p| match p {
+            Param::Kwargs(_, ty) => Some(ty),
+            _ => None,
+        });
+        let second_keywords = second.iter().find_map(|p| match p {
+            Param::Kwargs(_, ty) => Some(ty),
+            _ => None,
+        });
+        if (first_args.is_none() && first_keywords.is_none())
+            || (second_args.is_none() && second_keywords.is_none())
+            || !first
+                .iter()
+                .filter(|p| !matches!(p, Param::Varargs(..) | Param::Kwargs(..)))
+                .eq(second
+                    .iter()
+                    .filter(|p| !matches!(p, Param::Varargs(..) | Param::Kwargs(..))))
+        {
+            return OverloadInputOverlap::Regular;
+        }
+        for (first, second) in [(first_args, second_args), (first_keywords, second_keywords)] {
+            if let (Some(first), Some(second)) = (first, second)
+                && self.is_overlapping_type(first, second).is_ok()
+            {
+                return OverloadInputOverlap::Regular;
+            }
+        }
+        OverloadInputOverlap::EmptyVariadic
     }
 
     /// Comparable union arms provide a common input. Unrelated nominal classes are not searched

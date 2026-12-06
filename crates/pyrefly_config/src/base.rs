@@ -233,6 +233,10 @@ impl Preset {
                     (ErrorKind::MethodAssign, Severity::Error),
                     (ErrorKind::MissingOverrideDecorator, Severity::Error),
                     (ErrorKind::OpenUnpacking, Severity::Error),
+                    (
+                        ErrorKind::OverlappingOverloadEmptyVariadic,
+                        Severity::Ignore,
+                    ),
                     (ErrorKind::PossiblyUninitializedAttribute, Severity::Error),
                     (ErrorKind::PotentialBadKeywordArgument, Severity::Error),
                     (ErrorKind::PropertyTypeMismatch, Severity::Error),

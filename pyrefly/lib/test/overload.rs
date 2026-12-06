@@ -82,9 +82,10 @@ def unsafe(x: int | str | None) -> bool: ...
 );
 
 testcase!(
-    bug = "Empty variadic overlaps do not have a separate diagnostic kind",
     test_overlapping_overload_empty_variadic_classification,
-    TestEnv::new().with_error(ErrorKind::OverlappingOverload, Severity::Error),
+    TestEnv::new()
+        .with_error(ErrorKind::OverlappingOverload, Severity::Ignore)
+        .with_error(ErrorKind::OverlappingOverloadEmptyVariadic, Severity::Error),
     r#"
 from typing import Any, Literal, Protocol, overload
 
@@ -140,7 +141,12 @@ def nominal(*values: Any) -> Any: ...
 
 testcase!(
     test_overlapping_overload_regular_variadic_controls,
-    TestEnv::new().with_error(ErrorKind::OverlappingOverload, Severity::Error),
+    TestEnv::new()
+        .with_error(ErrorKind::OverlappingOverload, Severity::Error)
+        .with_error(
+            ErrorKind::OverlappingOverloadEmptyVariadic,
+            Severity::Ignore
+        ),
     r#"
 from typing import Any, assert_type, overload
 
@@ -182,14 +188,19 @@ assert_type(Box[str]().put("a"), A)
 
 testcase!(
     test_overlapping_overload_variadic_priority,
-    TestEnv::new().with_error(ErrorKind::OverlappingOverload, Severity::Error),
+    TestEnv::new()
+        .with_error(ErrorKind::OverlappingOverload, Severity::Error)
+        .with_error(
+            ErrorKind::OverlappingOverloadEmptyVariadic,
+            Severity::Ignore
+        ),
     r#"
 from typing import Any, overload
 
 @overload
-def priority(*values: str) -> str: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type  # E: Overload 1 overlaps overload 3 with an incompatible return type
+def priority(*values: str) -> str: ...
 @overload
-def priority(*values: bool) -> float: ...
+def priority(*values: bool) -> float: ...  # E: Overload 2 overlaps overload 3 with an incompatible return type
 @overload
 def priority(*values: int) -> int: ...
 def priority(*values: Any) -> Any: ...
