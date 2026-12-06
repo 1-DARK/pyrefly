@@ -3985,6 +3985,9 @@ pub enum ClassFieldDefinition {
     DeclaredByAnnotation {
         annotation: Idx<KeyAnnotation>,
         initialized_in_recognized_method: bool,
+        /// A definition site outside deferred nested functions. Final compatibility uses the
+        /// broader constructor-scope flag above; the ordinary uninitialized check uses this one.
+        defined_in_recognized_method_body: bool,
         initialized_in_method: bool,
         initialized_on_new_instance: bool,
     },
@@ -4046,14 +4049,16 @@ impl DisplayWith<Bindings> for ClassFieldDefinition {
             Self::DeclaredByAnnotation {
                 annotation,
                 initialized_in_recognized_method,
+                defined_in_recognized_method_body,
                 initialized_in_method,
                 initialized_on_new_instance,
             } => {
                 write!(
                     f,
-                    "ClassFieldDefinition::DeclaredByAnnotation({}, initialized_in_recognized_method={}, initialized_in_method={}, initialized_on_new_instance={})",
+                    "ClassFieldDefinition::DeclaredByAnnotation({}, initialized_in_recognized_method={}, defined_in_recognized_method_body={}, initialized_in_method={}, initialized_on_new_instance={})",
                     ctx.display(*annotation),
                     initialized_in_recognized_method,
+                    defined_in_recognized_method_body,
                     initialized_in_method,
                     initialized_on_new_instance,
                 )

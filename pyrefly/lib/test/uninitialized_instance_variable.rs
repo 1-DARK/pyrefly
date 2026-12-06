@@ -182,7 +182,6 @@ fn unchecked_constructor_env() -> TestEnv {
 }
 
 testcase!(
-    bug = "Skipped method bodies credit uncalled nested assignments",
     test_unchecked_constructor_nested_initialization,
     unchecked_constructor_env(),
     r#"
@@ -191,19 +190,19 @@ from typing import Any, assert_type
 class NestedOnly:
     def __init__(self):
         def later():
-            self.value = 1
+            self.value = 1  # E: Attribute `value` may be uninitialized
 
 class NestedClassOnly:
     def __init__(self):
         class Inner:
             def later(inner):
-                self.value = 1
+                self.value = 1  # E: Attribute `value` may be uninitialized
 
 class Direct:
     def __init__(self):
         self.value = 1
         def later():
-            self.other = 1
+            self.other = 1  # E: Attribute `other` may be uninitialized
 
 assert_type(NestedOnly().value, Any)
 assert_type(NestedClassOnly().value, Any)
@@ -228,12 +227,11 @@ assert_type(EagerClassBody().value, Any)
 );
 
 testcase!(
-    bug = "Nested definitions count as constructor initialization sites",
     test_constructor_nested_definition_site,
     TestEnv::new().enable_uninitialized_instance_variable_error(),
     r#"
 class NestedOnly:
-    value: int
+    value: int  # E: Instance attribute `value` is declared but never initialized
     def __init__(self) -> None:
         self.bump()
         def later() -> None:
@@ -258,12 +256,11 @@ fn unchecked_constructor_site_env() -> TestEnv {
 }
 
 testcase!(
-    bug = "Skipped nested definitions count as initialization sites",
     test_unchecked_constructor_nested_definition_site,
     unchecked_constructor_site_env(),
     r#"
 class NestedOnly:
-    value: int
+    value: int  # E: Instance attribute `value` is declared but never initialized
     def __init__(self):
         self.bump()
         def later():

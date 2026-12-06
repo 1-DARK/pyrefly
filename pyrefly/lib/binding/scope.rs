@@ -4262,18 +4262,17 @@ impl Scopes {
         let attributes_set_on_new_instance =
             mem::take(&mut class_scope.attributes_set_on_new_instance);
         let method_attrs: Vec<_> = class_scope.method_defined_attributes().collect();
-        let recognized_instance_attrs: SmallSet<Name> = method_attrs
-            .iter()
-            .filter_map(|(name, method, _)| {
-                if method.recognized_attribute_defining_method
-                    && matches!(method.instance_or_class, MethodSelfKind::Instance)
-                {
-                    Some(name.key().clone())
-                } else {
-                    None
-                }
-            })
-            .collect();
+        // Preserve Final's constructor-scope policy separately from direct definition sites.
+        let mut recognized_instance_attrs = SmallMap::new();
+        for (name, method, attribute) in &method_attrs {
+            if method.recognized_attribute_defining_method
+                && matches!(method.instance_or_class, MethodSelfKind::Instance)
+            {
+                *recognized_instance_attrs
+                    .entry(name.key().clone())
+                    .or_insert(false) |= attribute.attribute.defined_in_method_body;
+            }
+        }
 
         class_body
             .stat
@@ -4341,7 +4340,10 @@ impl Scopes {
                             Some(annotation) => ClassFieldDefinition::DeclaredByAnnotation {
                                 annotation,
                                 initialized_in_recognized_method: recognized_instance_attrs
-                                    .contains(name.key().as_str()),
+                                    .contains_key(name.key().as_str()),
+                                defined_in_recognized_method_body: recognized_instance_attrs
+                                    .get(name.key().as_str())
+                                    .is_some_and(|defined| *defined),
                                 // Set below for each method that assigns the field.
                                 initialized_in_method: false,
                                 initialized_on_new_instance: attributes_set_on_new_instance

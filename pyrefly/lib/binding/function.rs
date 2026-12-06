@@ -336,7 +336,11 @@ impl<'a> SelfAttrNames<'a> {
                             has_value: write.has_value,
                             defined_in_method_body: write.defined_in_method_body,
                         },
-                        initialized: InitializationStatus::Initialized,
+                        initialized: if write.has_value && !write.has_value_in_method_body {
+                            InitializationStatus::PossiblyUninitialized
+                        } else {
+                            InitializationStatus::Initialized
+                        },
                     },
                 )
             })

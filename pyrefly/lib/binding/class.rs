@@ -1159,6 +1159,7 @@ impl<'a> BindingsBuilder<'a> {
                     Some(annotation) => ClassFieldDefinition::DeclaredByAnnotation {
                         annotation,
                         initialized_in_recognized_method: false,
+                        defined_in_recognized_method_body: false,
                         initialized_in_method: false,
                         initialized_on_new_instance: false,
                     },

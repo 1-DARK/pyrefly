@@ -1891,6 +1891,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             ClassFieldDefinition::DeclaredByAnnotation {
                 annotation: annot,
                 initialized_in_recognized_method,
+                defined_in_recognized_method_body,
                 initialized_in_method,
                 initialized_on_new_instance,
             } => {
@@ -1993,7 +1994,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 // initialized there, in a recognized method such as `__init__`, or by
                 // `__new__` on the instance it creates. Final fields are already reported
                 // by the check above, so skip them here to avoid a duplicate diagnostic.
-                let is_uninit_instance_var = !initialized_in_recognized_method
+                let is_uninit_instance_var = !defined_in_recognized_method_body
                     && !initialized_on_new_instance
                     && !direct_annotation.as_ref().is_some_and(|a| a.is_final())
                     && matches!(
