@@ -345,6 +345,8 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
         // This holds any Param::Pos from `u` that matched *args from `l`.
         // When handling keyword params, we make sure that they can be passed by name.
         let mut u_param_matched_with_l_varargs = Vec::new();
+        // Positional-only names may occur in **kwargs; only named positional parameters bind keys.
+        let mut l_positional_names = SmallSet::new();
         // Handle positional args
         loop {
             match (l_arg, u_arg) {
@@ -370,6 +372,9 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                     Some(Param::PosOnly(_, l, l_req) | Param::Pos(_, l, l_req)),
                     Some(Param::PosOnly(_, u, u_req)),
                 ) if (*u_req == Required::Required || matches!(l_req, Required::Optional(_))) => {
+                    if let Some(Param::Pos(name, ..)) = l_arg {
+                        l_positional_names.insert(name.clone());
+                    }
                     compare(self, u, l).map_err(|e| lists.error_at(l_arg, u_arg, e))?;
                     l_arg = l_args.next();
                     u_arg = u_args.next();
@@ -384,6 +389,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                             SubsetError::PosParamName(l_name.clone(), u_name.clone()),
                         ));
                     }
+                    l_positional_names.insert(l_name.clone());
                     compare(self, u, l).map_err(|e| lists.error_at(l_arg, u_arg, e))?;
                     l_arg = l_args.next();
                     u_arg = u_args.next();
@@ -483,6 +489,9 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                                 Required::Required => l_optional_prefixes.clear(),
                                 Required::Optional(_) => l_optional_prefixes
                                     .push(self.solver.heap.mk_concrete_tuple(l_types.clone())),
+                            }
+                            if let Some(Param::Pos(name, ..)) = l_arg {
+                                l_positional_names.insert(name.clone());
                             }
                             l_types.push(l.clone());
                             l_arg = l_args.next();
@@ -705,6 +714,9 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
         // These parameters from `u` may be passed by name or position. We matched the positional
         // case with *args from `l` already; now we check that they can be passed by name.
         for (name, u_ty, u_param) in u_param_matched_with_l_varargs {
+            if l_positional_names.contains(name) {
+                return Err(lists.error_at(None, Some(u_param), SubsetError::Other));
+            }
             if let Some((l_ty, l_req, l_param)) = l_keywords.remove(name) {
                 // Matched kw-only param from `l` must be optional, since the argument will not be
                 // present if passed positionally.
@@ -722,6 +734,9 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
         }
         // Handle keyword-only args
         for (name, (u_ty, u_req, u_param)) in u_keywords.iter() {
+            if l_positional_names.contains(name) {
+                return Err(lists.error_at(None, Some(u_param), SubsetError::Other));
+            }
             if let Some((l_ty, l_req, l_param)) = l_keywords.remove(name) {
                 if !*u_req && l_req {
                     return Err(lists.error_at(Some(l_param), Some(u_param), SubsetError::Other));

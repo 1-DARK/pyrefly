@@ -333,7 +333,7 @@ class DuplicateKeyword(Protocol):
 def consumes_name(x: int, **kwargs: str) -> int:
     return x
 
-duplicate_keyword: DuplicateKeyword = consumes_name
+duplicate_keyword: DuplicateKeyword = consumes_name  # E: is not assignable
 
 class KeywordTail(Protocol):
     def __call__(self, y: int, /, **kwargs: str) -> int: ...
@@ -785,7 +785,6 @@ def bounds(first: Array[tuple[int], int], gradual: Array[tuple[Any, ...], int]) 
 );
 
 testcase!(
-    bug = "Varargs-matched keywords can rebind consumed positional parameters",
     test_callable_varargs_matched_keyword_collision,
     r#"
 from typing import Protocol
@@ -796,7 +795,7 @@ class Want(Protocol):
 def source(x: int, *args: int, **kwargs: int) -> int:
     return x
 
-p: Want = source
+p: Want = source  # E: is not assignable
 
 # Positional-only names remain valid keyword keys.
 def positional_only(x: int, /, *args: int, **kwargs: int) -> int:
