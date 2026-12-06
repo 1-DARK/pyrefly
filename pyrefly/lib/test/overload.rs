@@ -10,6 +10,426 @@
 use crate::test::util::TestEnv;
 use crate::testcase;
 
+testcase!(
+    bug = "Callable inputs do not promise hashing",
+    test_overlapping_overload_callable_coverage,
+    TestEnv::new().enable_overlapping_overload_error(),
+    r#"
+from collections.abc import Callable, Hashable
+from typing import Any, Literal, Protocol, assert_type, overload
+
+class Unhashable:
+    __hash__ = None
+    def __call__(self) -> int:
+        return 1
+
+@overload
+def direct(key: Hashable) -> Literal["scalar"]: ...
+@overload
+def direct(key: Callable[[], int]) -> Literal["callable"]: ...  # E: Overload 2 is shadowed by overload 1
+def direct(key: object) -> Any: ...
+assert_type(direct(Unhashable()), Literal["callable"])
+
+@overload
+def bounded(key: Hashable) -> Literal["scalar"]: ...
+@overload
+def bounded[T: Callable[[], int]](key: T) -> Literal["callable"]: ...  # E: Overload 2 is shadowed by overload 1
+def bounded(key: object) -> Any: ...
+assert_type(bounded(Unhashable()), Literal["callable"])
+
+class Callback(Protocol):
+    def __call__(self) -> int: ...
+
+@overload
+def covered(key: Callback) -> Literal["protocol"]: ...
+@overload
+def covered(key: Callable[[], int]) -> Literal["callable"]: ...  # E: Overload 2 is shadowed by overload 1
+def covered(key: object) -> Any: ...
+"#,
+);
+
+testcase!(
+    bug = "Predicate union membership must retain proven arms",
+    test_overlapping_overload_predicate_union_membership,
+    TestEnv::new().enable_overlapping_overload_error(),
+    r#"
+from typing import Literal, TypeGuard, TypeIs, overload
+
+@overload
+def nominal(x: int) -> bool: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+@overload
+def nominal(x: object) -> TypeGuard[int | str]: ...
+def nominal(x: object) -> bool: ...
+
+@overload
+def literal(x: int) -> bool: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+@overload
+def literal(x: object) -> TypeGuard[int | Literal["a"]]: ...
+def literal(x: object) -> bool: ...
+
+@overload
+def literal_first(x: int) -> bool: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+@overload
+def literal_first(x: object) -> TypeGuard[Literal["a"] | int]: ...
+def literal_first(x: object) -> bool: ...
+
+@overload
+def unsafe(x: int | Literal["a"]) -> TypeIs[int]: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+@overload
+def unsafe(x: int | None) -> TypeIs[bool]: ...
+def unsafe(x: int | str | None) -> bool: ...
+"#,
+);
+
+testcase!(
+    bug = "Protocol representatives do not prove universal input coverage",
+    test_overlapping_overload_protocol_coverage,
+    TestEnv::new().enable_overlapping_overload_error(),
+    r#"
+from collections.abc import Hashable, Iterable, Mapping
+from typing import Any, Literal, Protocol, assert_type, overload
+
+@overload
+def get(key: Hashable) -> Literal["scalar"]: ...
+@overload
+def get(key: Iterable[Hashable]) -> Literal["dataset"]: ...  # E: Overload 2 is shadowed by overload 1
+def get(key: object) -> Any: ...
+assert_type(get(["a"]), Literal["dataset"])
+
+class DatasetView:
+    @overload
+    def __getitem__(self, key: Mapping) -> Literal["dataset"]: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+    @overload
+    def __getitem__(self, key: Hashable) -> Literal["scalar"]: ...
+    @overload
+    def __getitem__(self, key: Any) -> Literal["dataset"]: ...  # E: Overload 3 is shadowed by overload 2
+    def __getitem__(self, key: object) -> Any: ...
+assert_type(DatasetView()[["a"]], Literal["dataset"])
+
+@overload
+def object_fallback(key: Hashable) -> Literal["scalar"]: ...
+@overload
+def object_fallback(key: object) -> Literal["dataset"]: ...  # E: Overload 2 is shadowed by overload 1
+def object_fallback(key: object) -> Any: ...
+assert_type(object_fallback(["a"]), Literal["dataset"])
+
+class HashableIterable(Iterable[Hashable], Hashable, Protocol): ...
+
+@overload
+def covered(key: Hashable) -> Literal["scalar"]: ...
+@overload
+def covered(key: HashableIterable) -> Literal["dataset"]: ...  # E: Overload 2 is shadowed by overload 1
+def covered(key: object) -> Any: ...
+
+# Coverage must not change ordinary assignability or concrete call selection.
+def accepts_hashable(key: Hashable) -> None: ...
+def assignments(key: Iterable[Hashable], value: object) -> None:
+    accepts_hashable(key)
+    accepts_hashable(value)
+    accepts_hashable(["a"])  # E: Argument `list[str]` is not assignable to parameter `key` with type `Hashable`
+"#,
+);
+
+testcase!(
+    bug = "TypeIs compatibility must be restricted to common inputs",
+    test_overlapping_overload_typeis_common_inputs,
+    TestEnv::new().enable_overlapping_overload_error(),
+    r#"
+from _typeshed import DataclassInstance
+from collections.abc import Hashable, Iterable
+from typing import TypeIs, assert_type, overload
+
+@overload
+def protocol_safe(x: Iterable[Hashable]) -> TypeIs[Iterable[Hashable]]: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+@overload
+def protocol_safe(x: object) -> TypeIs[Iterable[Hashable] | Hashable]: ...
+def protocol_safe(x: object) -> bool: ...
+
+@overload
+def safe(x: int) -> TypeIs[int]: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+@overload
+def safe(x: object) -> TypeIs[int | str]: ...
+def safe(x: object) -> bool: ...
+
+def probe(x: int | str | bytes) -> None:
+    if safe(x):
+        assert_type(x, int | str)
+
+@overload
+def is_dataclass(x: type) -> TypeIs[type[DataclassInstance]]: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+@overload
+def is_dataclass(x: object) -> TypeIs[DataclassInstance | type[DataclassInstance]]: ...
+def is_dataclass(x: object) -> bool: ...
+
+@overload
+def unsafe(x: int) -> TypeIs[bool]: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+@overload
+def unsafe(x: object) -> TypeIs[int]: ...
+def unsafe(x: object) -> bool: ...
+
+@overload
+def unsafe_reversed(x: int) -> TypeIs[int]: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+@overload
+def unsafe_reversed(x: object) -> TypeIs[bool]: ...
+def unsafe_reversed(x: object) -> bool: ...
+
+class Predicates:
+    @overload
+    def safe(self, x: int) -> TypeIs[int]: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+    @overload
+    def safe(self, x: object) -> TypeIs[int | str]: ...
+    def safe(self, x: object) -> bool: ...
+    @overload
+    def unsafe(self, x: int) -> TypeIs[bool]: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+    @overload
+    def unsafe(self, x: object) -> TypeIs[int]: ...
+    def unsafe(self, x: object) -> bool: ...
+"#,
+);
+
+testcase!(
+    bug = "A true TypeGuard cannot contradict an already guaranteed input type",
+    test_overlapping_overload_typeguard_common_inputs,
+    TestEnv::new().enable_overlapping_overload_error(),
+    r#"
+from collections.abc import Hashable, Iterable
+from typing import Any, Callable, Generator, ParamSpec, TypeGuard, overload
+
+@overload
+def gradual_input(x: list[Any]) -> bool: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+@overload
+def gradual_input(x: object) -> TypeGuard[list[int]]: ...
+def gradual_input(x: object) -> bool: ...
+
+@overload
+def protocol_input(x: Iterable[Hashable]) -> bool: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+@overload
+def protocol_input(x: object) -> TypeGuard[Hashable]: ...
+def protocol_input(x: object) -> bool: ...
+
+_P = ParamSpec("_P")
+@overload
+def isgeneratorfunction(obj: Callable[..., Generator[Any, Any, Any]]) -> bool: ...  # E: Overload 1 overlaps overload 3 with an incompatible return type
+@overload
+def isgeneratorfunction(obj: Callable[_P, Any]) -> TypeGuard[Callable[_P, Generator[Any, Any, Any]]]: ...
+@overload
+def isgeneratorfunction(obj: object) -> TypeGuard[Callable[..., Generator[Any, Any, Any]]]: ...
+def isgeneratorfunction(obj: object) -> bool: ...
+
+@overload
+def safe(x: int) -> bool: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+@overload
+def safe(x: object) -> TypeGuard[int]: ...
+def safe(x: object) -> bool: ...
+
+@overload
+def unsafe(x: int) -> bool: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+@overload
+def unsafe(x: object) -> TypeGuard[bool]: ...
+def unsafe(x: object) -> bool: ...
+
+class Predicates:
+    @overload
+    def safe(self, x: int) -> bool: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+    @overload
+    def safe(self, x: object) -> TypeGuard[int]: ...
+    def safe(self, x: object) -> bool: ...
+    @overload
+    def unsafe(self, x: int) -> bool: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+    @overload
+    def unsafe(self, x: object) -> TypeGuard[bool]: ...
+    def unsafe(self, x: object) -> bool: ...
+"#,
+);
+
+testcase!(
+    bug = "Protocol coverage guards must apply to union arms",
+    test_overlapping_overload_protocol_union_coverage,
+    TestEnv::new().enable_overlapping_overload_error(),
+    r#"
+from collections.abc import Hashable, Iterable
+from typing import Any, Literal, Protocol, assert_type, overload
+
+@overload
+def input_union(key: Hashable) -> Literal["scalar"]: ...
+@overload
+def input_union(key: Iterable[Hashable] | int) -> Literal["dataset"]: ...  # E: Overload 2 is shadowed by overload 1
+def input_union(key: object) -> Any: ...
+assert_type(input_union(["a"]), Literal["dataset"])
+
+@overload
+def target_union(key: Hashable | float) -> Literal["scalar"]: ...
+@overload
+def target_union(key: Iterable[Hashable]) -> Literal["dataset"]: ...  # E: Overload 2 is shadowed by overload 1
+def target_union(key: object) -> Any: ...
+assert_type(target_union(["a"]), Literal["dataset"])
+
+@overload
+def rigid(key: Hashable) -> Literal["scalar"]: ...
+@overload
+def rigid[T: Iterable[Hashable]](key: T) -> Literal["dataset"]: ...  # E: Overload 2 is shadowed by overload 1
+def rigid(key: object) -> Any: ...
+assert_type(rigid(["a"]), Literal["dataset"])
+
+@overload
+def rigid_object(key: Hashable) -> Literal["scalar"]: ...
+@overload
+def rigid_object[T: object](key: T) -> Literal["dataset"]: ...  # E: Overload 2 is shadowed by overload 1
+def rigid_object(key: object) -> Any: ...
+assert_type(rigid_object(["a"]), Literal["dataset"])
+
+@overload
+def rigid_covered(key: Hashable) -> Literal["scalar"]: ...
+@overload
+def rigid_covered[T: Hashable](key: T) -> Literal["dataset"]: ...  # E: Overload 2 is shadowed by overload 1
+def rigid_covered(key: object) -> Any: ...
+
+class HashableIterable(Iterable[Hashable], Hashable, Protocol): ...
+@overload
+def covered(key: Hashable | bytes) -> Literal["scalar"]: ...
+@overload
+def covered(key: HashableIterable | bytes) -> Literal["dataset"]: ...  # E: Overload 2 is shadowed by overload 1
+def covered(key: object) -> Any: ...
+"#,
+);
+
+testcase!(
+    bug = "Predicate proofs need the same guarded argument",
+    test_overlapping_overload_predicate_keyword_binding,
+    TestEnv::new().enable_overlapping_overload_error(),
+    r#"
+from typing import Any, Literal, TypeGuard, TypeIs, overload
+
+@overload
+def guard(x: int, *, y: str) -> bool: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+@overload
+def guard(y: object, *, x: int) -> TypeGuard[int]: ...
+def guard(*args: Any, **kwargs: Any) -> bool: ...
+
+@overload
+def predicate(x: int, *, y: str) -> TypeIs[int]: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+@overload
+def predicate(y: object, *, x: int) -> TypeIs[str]: ...
+def predicate(*args: Any, **kwargs: Any) -> bool: ...
+
+@overload
+def promoted(x: int) -> bool: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+@overload
+def promoted(x: object) -> TypeGuard[float]: ...
+def promoted(x: object) -> bool: ...
+
+@overload
+def booleans(x: bool) -> bool: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+@overload
+def booleans(x: object) -> TypeGuard[int]: ...
+def booleans(x: object) -> bool: ...
+
+@overload
+def numeric_predicate(x: int) -> TypeIs[float]: ...  # E: Return type `float` must be assignable to the first argument type `int`  # E: Overload 1 overlaps overload 2 with an incompatible return type
+@overload
+def numeric_predicate(x: object) -> TypeIs[int]: ...
+def numeric_predicate(x: object) -> bool: ...
+
+@overload
+def literals(x: int) -> TypeIs[Literal[42]]: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+@overload
+def literals(x: object) -> TypeIs[Literal[43]]: ...
+def literals(x: object) -> bool: ...
+
+@overload
+def strings(x: str) -> TypeIs[str]: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+@overload
+def strings(x: object) -> TypeIs[bytes]: ...
+def strings(x: object) -> bool: ...
+
+class Animal: ...
+class Dog(Animal): ...
+@overload
+def animals(x: Animal) -> TypeIs[Dog]: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+@overload
+def animals(x: object) -> TypeIs[Animal]: ...
+def animals(x: object) -> bool: ...
+
+@overload
+def union(x: int | str) -> TypeIs[int]: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+@overload
+def union(x: object) -> TypeIs[int | str]: ...
+def union(x: object) -> bool: ...
+
+@overload
+def none(x: None) -> TypeIs[None]: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+@overload
+def none(x: object) -> TypeIs[int | None]: ...
+def none(x: object) -> bool: ...
+
+@overload
+def literal_safe(x: Literal[42]) -> TypeIs[Literal[42]]: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+@overload
+def literal_safe(x: object) -> TypeIs[int | None]: ...
+def literal_safe(x: object) -> bool: ...
+
+class Methods:
+    @overload
+    @staticmethod
+    def static(x: int) -> bool: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+    @overload
+    @staticmethod
+    def static(x: object) -> TypeGuard[int]: ...
+    @staticmethod
+    def static(x: object) -> bool: ...
+
+    @overload
+    @classmethod
+    def class_method(cls, x: int) -> bool: ...  # E: Overload 1 overlaps overload 2 with an incompatible return type
+    @overload
+    @classmethod
+    def class_method(cls, x: object) -> TypeGuard[int]: ...
+    @classmethod
+    def class_method(cls, x: object) -> bool: ...
+"#,
+);
+
+testcase!(
+    test_overlapping_overload_non_protocol_coverage,
+    TestEnv::new().enable_overlapping_overload_error(),
+    r#"
+from typing import Any, assert_type, overload
+
+@overload
+def bounded(x: int | str) -> int: ...
+@overload
+def bounded[T: int | str](x: T) -> str: ...  # E: Overload 2 is shadowed by overload 1
+def bounded(x: Any) -> Any: ...
+assert_type(bounded("a"), int)
+
+class A: ...
+class B: ...
+@overload
+def classes(x: type[A] | type[B]) -> int: ...
+@overload
+def classes(x: type[A | B]) -> str: ...  # E: Overload 2 is shadowed by overload 1
+def classes(x: Any) -> Any: ...
+assert_type(classes(A), int)
+"#,
+);
+
+testcase!(
+    bug = "An inferred protocol bound does not prove universal coverage",
+    test_overlapping_overload_inferred_protocol_bound,
+    TestEnv::new().enable_overlapping_overload_error(),
+    r#"
+from collections.abc import Hashable, Iterable
+from typing import Any, Literal, assert_type, overload
+
+@overload
+def get[T: Hashable](key: T) -> Literal["scalar"]: ...
+@overload
+def get(key: Iterable[Hashable]) -> Literal["dataset"]: ...  # E: Overload 2 is shadowed by overload 1
+def get(key: object) -> Any: ...
+assert_type(get(["a"]), Literal["dataset"])
+"#,
+);
+
 // Guided by pyright's overloadOverlap samples; call selection follows Pyrefly semantics.
 testcase!(
     test_callable_never_keyword_tail_collision,
