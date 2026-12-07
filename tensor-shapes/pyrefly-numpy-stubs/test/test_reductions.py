@@ -15,36 +15,50 @@ def make_array(shape: Any) -> Any:
     return np.ones(shape)
 
 
+if TYPE_CHECKING:
+
+    class _ReductionBuffer(np.ndarray[[3], np.dtype[np.float32]]): ...
+
+
+def check_reduction_preserves_buffer_subclass(
+    a: np.ndarray[[2, 3]], out: _ReductionBuffer
+) -> None:
+    assert_type(np.sum(a, axis=0, out=out), _ReductionBuffer)
+    assert_type(a.sum(0, None, out), _ReductionBuffer)
+
+
 def test_reduction_output_buffers() -> None:
     a = np.ones((2, 3), dtype=np.float64)
     out = np.empty(3, dtype=np.float32)
     assert_shape(a.shape, (2, 3))
-    assert np.sum(a, axis=0, out=out) is out  # E: No matching overload
-    assert np.mean(a, axis=0, out=out) is out  # E: Unexpected keyword
-    assert np.min(a, axis=0, out=out) is out  # E: No matching overload
-    assert np.max(a, axis=0, out=out) is out  # E: No matching overload
-    assert a.sum(0, None, out) is out  # E: Expected 1 positional argument
-    assert a.mean(0, None, out) is out  # E: Expected 1 positional argument
-    assert a.min(0, out) is out  # E: Expected 1 positional argument
-    assert a.max(0, out) is out  # E: Expected 1 positional argument
+    assert_type(np.sum(a, axis=0, out=out), np.ndarray[[3], np.dtype[np.float32]])
+    assert_shape(np.sum(a, axis=0, out=None).shape, (3,))
+    assert np.sum(a, axis=0, out=out) is out
+    assert np.mean(a, axis=0, out=out) is out
+    assert np.min(a, axis=0, out=out) is out
+    assert np.max(a, axis=0, out=out) is out
+    assert a.sum(0, None, out) is out
+    assert a.mean(0, None, out) is out
+    assert a.min(0, out) is out
+    assert a.max(0, out) is out
 
 
 def test_mean_positional_keepdims_with_output_buffer() -> None:
     a = np.ones((2, 3))
     out = np.empty((1, 3))
     assert_shape(out.shape, (1, 3))
-    assert np.mean(a, 0, None, out, True) is out  # E: Expected 2 positional arguments
+    assert np.mean(a, 0, None, out, True) is out
 
 
 def test_reductions_with_positional_keepdims() -> None:
     a = np.ones((2, 3))
     out = np.empty((1, 3))
     assert_shape(out.shape, (1, 3))
-    assert a.mean(0, None, out, True) is out  # E: positional argument
-    assert a.max(0, out, True) is out  # E: positional argument
-    method = a.sum(0, None, None, True)  # E: positional argument
-    minimum = np.min(a, 0, None, True)  # E: No matching overload
-    mean = np.mean(a, 0, None, None, True)  # E: positional argument
+    assert a.mean(0, None, out, True) is out
+    assert a.max(0, out, True) is out
+    method = a.sum(0, None, None, True)
+    minimum = np.min(a, 0, None, True)
+    mean = np.mean(a, 0, None, None, True)
     assert method.shape == minimum.shape == mean.shape == (1, 3)
 
 

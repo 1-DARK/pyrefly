@@ -1068,30 +1068,121 @@ class ndarray(Generic[_ShapeT_co, _DTypeT_co]):
     def __matmul__[OtherShape: _Shape](
         self, other: ndarray[OtherShape]
     ) -> ndarray[matmul_shape(_ShapeT_co, OtherShape), _DTypeT_co]: ...
+    # TODO: Validate reduction output shapes against the input and axis.
+    @overload
+    def mean[Out: ndarray, Axis: Flag[_Axis]](
+        self,
+        axis: Axis,
+        dtype: DTypeLike | None,
+        out: Out,
+        keepdims: py_bool = False,
+        *,
+        where: ArrayLike = ...,
+    ) -> Out: ...
+    @overload
+    def mean[Out: ndarray, Axis: Flag[_Axis]](
+        self,
+        axis: Axis = None,
+        dtype: DTypeLike | None = None,
+        *,
+        out: Out,
+        keepdims: py_bool = False,
+        where: ArrayLike = ...,
+    ) -> Out: ...
+    @overload
     def mean[Axis: Flag[_Axis], KeepDims: Flag[py_bool]](
         self,
         axis: Axis = None,
-        *,
+        dtype: None = None,
+        out: None = None,
         keepdims: KeepDims = False,
     ) -> ndarray[reduce_shape(_ShapeT_co, Axis, KeepDims), _DTypeT_co]: ...
+    @overload
+    def sum[Out: ndarray, Axis: Flag[_Axis]](
+        self,
+        axis: Axis,
+        dtype: DTypeLike | None,
+        out: Out,
+        keepdims: py_bool = False,
+        *,
+        initial: _ArrayScalar = ...,
+        where: ArrayLike = ...,
+    ) -> Out: ...
+    @overload
+    def sum[Out: ndarray, Axis: Flag[_Axis]](
+        self,
+        axis: Axis = None,
+        dtype: DTypeLike | None = None,
+        *,
+        out: Out,
+        keepdims: py_bool = False,
+        initial: _ArrayScalar = ...,
+        where: ArrayLike = ...,
+    ) -> Out: ...
+    @overload
     def sum[Axis: Flag[_Axis], KeepDims: Flag[py_bool]](
         self,
         axis: Axis = None,
-        *,
+        dtype: None = None,
+        out: None = None,
         keepdims: KeepDims = False,
     ) -> ndarray[reduce_shape(_ShapeT_co, Axis, KeepDims), _DTypeT_co]: ...
+    @overload
+    def min[Out: ndarray, Axis: Flag[_Axis]](
+        self,
+        axis: Axis,
+        out: Out,
+        keepdims: py_bool = False,
+        *,
+        initial: _ArrayScalar = ...,
+        where: ArrayLike = ...,
+    ) -> Out: ...
+    @overload
+    def min[Out: ndarray, Axis: Flag[_Axis]](
+        self,
+        axis: Axis = None,
+        *,
+        out: Out,
+        keepdims: py_bool = False,
+        initial: _ArrayScalar = ...,
+        where: ArrayLike = ...,
+    ) -> Out: ...
+    @overload
     def min[Axis: Flag[_Axis], KeepDims: Flag[py_bool]](
         self,
         axis: Axis = None,
-        *,
+        out: None = None,
         keepdims: KeepDims = False,
+        *,
         initial: _ArrayScalar = ...,
     ) -> ndarray[reduce_shape(_ShapeT_co, Axis, KeepDims), _DTypeT_co]: ...
-    def max[Axis: Flag[_Axis], KeepDims: Flag[py_bool]](
+    @overload
+    def max[Out: ndarray, Axis: Flag[_Axis]](
+        self,
+        axis: Axis,
+        out: Out,
+        keepdims: py_bool = False,
+        *,
+        initial: _ArrayScalar = ...,
+        where: ArrayLike = ...,
+    ) -> Out: ...
+    @overload
+    def max[Out: ndarray, Axis: Flag[_Axis]](
         self,
         axis: Axis = None,
         *,
+        out: Out,
+        keepdims: py_bool = False,
+        initial: _ArrayScalar = ...,
+        where: ArrayLike = ...,
+    ) -> Out: ...
+    @overload
+    def max[Axis: Flag[_Axis], KeepDims: Flag[py_bool]](
+        self,
+        axis: Axis = None,
+        out: None = None,
         keepdims: KeepDims = False,
+        *,
         initial: _ArrayScalar = ...,
     ) -> ndarray[reduce_shape(_ShapeT_co, Axis, KeepDims), _DTypeT_co]: ...
     def all[Axis: Flag[_Axis], KeepDims: Flag[py_bool]](
@@ -2272,6 +2363,29 @@ def nan_to_num(
 ) -> Any: ...
 
 # These stubs track reduction shapes but leave reduction dtype gradual.
+# TODO: Validate the shape of supplied output buffers.
+@overload
+def sum[Out: ndarray, Axis: Flag[_Axis]](
+    a: ArrayLike,
+    axis: Axis,
+    dtype: DTypeLike | None,
+    out: Out,
+    keepdims: py_bool = False,
+    *,
+    initial: _ArrayScalar = ...,
+    where: ArrayLike = ...,
+) -> Out: ...
+@overload
+def sum[Out: ndarray, Axis: Flag[_Axis]](
+    a: ArrayLike,
+    axis: Axis = None,
+    dtype: DTypeLike | None = None,
+    *,
+    out: Out,
+    keepdims: py_bool = False,
+    initial: _ArrayScalar = ...,
+    where: ArrayLike = ...,
+) -> Out: ...
 @overload
 def sum[
     Shape: _Shape,
@@ -2279,18 +2393,73 @@ def sum[
     Axis: Flag[_Axis],
     KeepDims: Flag[py_bool],
 ](
-    a: ndarray[Shape, DType], axis: Axis = None, *, keepdims: KeepDims = False
+    a: ndarray[Shape, DType],
+    axis: Axis = None,
+    dtype: None = None,
+    out: None = None,
+    keepdims: KeepDims = False,
 ) -> ndarray[reduce_shape(Shape, Axis, KeepDims), Any]: ...
 @overload
-def sum(a: object, axis: None = None, *, keepdims: Literal[False] = False) -> Any: ...
+def sum(
+    a: object,
+    axis: None = None,
+    dtype: None = None,
+    out: None = None,
+    keepdims: Literal[False] = False,
+) -> Any: ...
+@overload
+def mean[Out: ndarray, Axis: Flag[_Axis]](
+    a: ArrayLike,
+    axis: Axis,
+    dtype: DTypeLike | None,
+    out: Out,
+    keepdims: py_bool = False,
+    *,
+    where: ArrayLike = ...,
+) -> Out: ...
+@overload
+def mean[Out: ndarray, Axis: Flag[_Axis]](
+    a: ArrayLike,
+    axis: Axis = None,
+    dtype: DTypeLike | None = None,
+    *,
+    out: Out,
+    keepdims: py_bool = False,
+    where: ArrayLike = ...,
+) -> Out: ...
+@overload
 def mean[
     Shape: _Shape,
     DType,
     Axis: Flag[_Axis],
     KeepDims: Flag[py_bool],
 ](
-    a: ndarray[Shape, DType], axis: Axis = None, *, keepdims: KeepDims = False
+    a: ndarray[Shape, DType],
+    axis: Axis = None,
+    dtype: None = None,
+    out: None = None,
+    keepdims: KeepDims = False,
 ) -> ndarray[reduce_shape(Shape, Axis, KeepDims), Any]: ...
+@overload
+def min[Out: ndarray, Axis: Flag[_Axis]](
+    a: ArrayLike,
+    axis: Axis,
+    out: Out,
+    keepdims: py_bool = False,
+    *,
+    initial: _ArrayScalar = ...,
+    where: ArrayLike = ...,
+) -> Out: ...
+@overload
+def min[Out: ndarray, Axis: Flag[_Axis]](
+    a: ArrayLike,
+    axis: Axis = None,
+    *,
+    out: Out,
+    keepdims: py_bool = False,
+    initial: _ArrayScalar = ...,
+    where: ArrayLike = ...,
+) -> Out: ...
 @overload
 def min[
     Shape: _Shape,
@@ -2300,18 +2469,40 @@ def min[
 ](
     a: ndarray[Shape, DType],
     axis: Axis = None,
-    *,
+    out: None = None,
     keepdims: KeepDims = False,
+    *,
     initial: _ArrayScalar = ...,
 ) -> ndarray[reduce_shape(Shape, Axis, KeepDims), Any]: ...
 @overload
 def min(
     a: Sequence[ArrayLike],
     axis: _Axis = None,
-    *,
+    out: None = None,
     keepdims: py_bool = False,
+    *,
     initial: _ArrayScalar = ...,
 ) -> Any: ...
+@overload
+def max[Out: ndarray, Axis: Flag[_Axis]](
+    a: ArrayLike,
+    axis: Axis,
+    out: Out,
+    keepdims: py_bool = False,
+    *,
+    initial: _ArrayScalar = ...,
+    where: ArrayLike = ...,
+) -> Out: ...
+@overload
+def max[Out: ndarray, Axis: Flag[_Axis]](
+    a: ArrayLike,
+    axis: Axis = None,
+    *,
+    out: Out,
+    keepdims: py_bool = False,
+    initial: _ArrayScalar = ...,
+    where: ArrayLike = ...,
+) -> Out: ...
 @overload
 def max[
     Shape: _Shape,
@@ -2321,16 +2512,18 @@ def max[
 ](
     a: ndarray[Shape, DType],
     axis: Axis = None,
-    *,
+    out: None = None,
     keepdims: KeepDims = False,
+    *,
     initial: _ArrayScalar = ...,
 ) -> ndarray[reduce_shape(Shape, Axis, KeepDims), Any]: ...
 @overload
 def max(
     a: Sequence[ArrayLike],
     axis: _Axis = None,
-    *,
+    out: None = None,
     keepdims: py_bool = False,
+    *,
     initial: _ArrayScalar = ...,
 ) -> Any: ...
 @overload
