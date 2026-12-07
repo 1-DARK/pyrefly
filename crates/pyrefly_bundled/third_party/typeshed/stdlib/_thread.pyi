@@ -32,7 +32,7 @@ def _count() -> int:
 
 @final
 class RLock:
-    def acquire(self, blocking: bool = True, timeout: FloatInt = -1) -> bool:
+    def acquire(self, blocking: bool = True, timeout: float | int = -1) -> bool:
         """
         acquire(blocking=True) -> bool
 
@@ -99,11 +99,11 @@ if sys.version_info >= (3, 13):
 
     @final
     class lock:
-        def acquire(self, blocking: bool = True, timeout: FloatInt = -1) -> bool: ...
+        def acquire(self, blocking: bool = True, timeout: float | int = -1) -> bool: ...
         def release(self) -> None: ...
         def locked(self) -> bool: ...
         @deprecated("Obsolete synonym. Use `acquire()` instead.")
-        def acquire_lock(self, blocking: bool = True, timeout: FloatInt = -1) -> bool: ...  # undocumented
+        def acquire_lock(self, blocking: bool = True, timeout: float | int = -1) -> bool: ...  # undocumented
         @deprecated("Obsolete synonym. Use `release()` instead.")
         def release_lock(self) -> None: ...  # undocumented
         @deprecated("Obsolete synonym. Use `locked()` instead.")
@@ -129,7 +129,7 @@ else:
         unlock it.  A thread attempting to lock a lock that it has already locked
         will block until another thread unlocks it.  Deadlocks may ensue.
         """
-        def acquire(self, blocking: bool = True, timeout: FloatInt = -1) -> bool:
+        def acquire(self, blocking: bool = True, timeout: float | int = -1) -> bool:
             """
             acquire(blocking=True, timeout=-1) -> bool
             (acquire_lock() is an obsolete synonym)
@@ -161,7 +161,7 @@ else:
             """
             ...
         @deprecated("Obsolete synonym. Use `acquire()` instead.")
-        def acquire_lock(self, blocking: bool = True, timeout: FloatInt = -1) -> bool:
+        def acquire_lock(self, blocking: bool = True, timeout: float | int = -1) -> bool:
             """
             acquire(blocking=True, timeout=-1) -> bool
             (acquire_lock() is an obsolete synonym)

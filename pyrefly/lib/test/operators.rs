@@ -2016,6 +2016,20 @@ def f(d: date, dt: datetime[None]):
 "#,
 );
 
+// https://github.com/pyrefly-org/pyrefly/issues/5847
+testcase!(
+    test_bare_datetime_comparison_and_subtraction,
+    r#"
+from datetime import datetime, timedelta
+from typing import assert_type
+
+def f(a: datetime, b: datetime):
+    assert_type(a - b, timedelta)
+    assert_type(a < b, bool)
+    assert_type(a >= b, bool)
+"#,
+);
+
 testcase!(
     test_bitor_unknown_operands,
     r#"

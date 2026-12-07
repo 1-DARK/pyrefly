@@ -343,13 +343,13 @@ class timedelta:
     resolution: ClassVar[timedelta]
     def __new__(
         cls,
-        days: FloatInt = 0,
-        seconds: FloatInt = 0,
-        microseconds: FloatInt = 0,
-        milliseconds: FloatInt = 0,
-        minutes: FloatInt = 0,
-        hours: FloatInt = 0,
-        weeks: FloatInt = 0,
+        days: float | int = 0,
+        seconds: float | int = 0,
+        microseconds: float | int = 0,
+        milliseconds: float | int = 0,
+        minutes: float | int = 0,
+        hours: float | int = 0,
+        weeks: float | int = 0,
     ) -> Self: ...
     @property
     def days(self) -> int:
@@ -744,8 +744,10 @@ class datetime(date, Generic[_TzInfoT]):
         """Return self.tzinfo.dst(self)."""
         ...
 
+    # These operators narrow the operand types accepted by date. A Never fallback
+    # for mixed awareness would make the result ambiguous for datetime[Any].
     @overload  # type: ignore[override]
-    def __le__(  # type: ignore[overload-overlap]
+    def __le__(
         self: datetime[_TzInfo] | datetime[_TzInfo | None], value: datetime[_TzInfo] | datetime[_TzInfo | None], /
     ) -> bool:
         """Return self<=value."""
@@ -754,13 +756,9 @@ class datetime(date, Generic[_TzInfoT]):
     def __le__(self: datetime[None] | datetime[_TzInfo | None], value: datetime[None] | datetime[_TzInfo | None], /) -> bool:
         """Return self<=value."""
         ...
-    @overload
-    def __le__(self: datetime[Any], value: datetime[Any], /) -> Never:
-        """Return self<=value."""
-        ...
 
     @overload  # type: ignore[override]
-    def __lt__(  # type: ignore[overload-overlap]
+    def __lt__(
         self: datetime[_TzInfo] | datetime[_TzInfo | None], value: datetime[_TzInfo] | datetime[_TzInfo | None], /
     ) -> bool:
         """Return self<value."""
@@ -769,13 +767,9 @@ class datetime(date, Generic[_TzInfoT]):
     def __lt__(self: datetime[None] | datetime[_TzInfo | None], value: datetime[None] | datetime[_TzInfo | None], /) -> bool:
         """Return self<value."""
         ...
-    @overload
-    def __lt__(self: datetime[Any], value: datetime[Any], /) -> Never:
-        """Return self<value."""
-        ...
 
     @overload  # type: ignore[override]
-    def __ge__(  # type: ignore[overload-overlap]
+    def __ge__(
         self: datetime[_TzInfo] | datetime[_TzInfo | None], value: datetime[_TzInfo] | datetime[_TzInfo | None], /
     ) -> bool:
         """Return self>=value."""
@@ -784,23 +778,15 @@ class datetime(date, Generic[_TzInfoT]):
     def __ge__(self: datetime[None] | datetime[_TzInfo | None], value: datetime[None] | datetime[_TzInfo | None], /) -> bool:
         """Return self>=value."""
         ...
-    @overload
-    def __ge__(self: datetime[Any], value: datetime[Any], /) -> Never:
-        """Return self>=value."""
-        ...
 
     @overload  # type: ignore[override]
-    def __gt__(  # type: ignore[overload-overlap]
+    def __gt__(
         self: datetime[_TzInfo] | datetime[_TzInfo | None], value: datetime[_TzInfo] | datetime[_TzInfo | None], /
     ) -> bool:
         """Return self>value."""
         ...
     @overload
     def __gt__(self: datetime[None] | datetime[_TzInfo | None], value: datetime[None] | datetime[_TzInfo | None], /) -> bool:
-        """Return self>value."""
-        ...
-    @overload
-    def __gt__(self: datetime[Any], value: datetime[Any], /) -> Never:
         """Return self>value."""
         ...
 
@@ -812,19 +798,15 @@ class datetime(date, Generic[_TzInfoT]):
         ...
 
     @overload  # type: ignore[override]
-    def __sub__(  # type: ignore[overload-overlap]
+    def __sub__(
         self: datetime[_TzInfo] | datetime[_TzInfo | None], value: datetime[_TzInfo] | datetime[_TzInfo | None], /
     ) -> timedelta:
         """Return self-value."""
         ...
     @overload
-    def __sub__(  # type: ignore[overload-overlap]
+    def __sub__(
         self: datetime[None] | datetime[_TzInfo | None], value: datetime[None] | datetime[_TzInfo | None], /
     ) -> timedelta:
-        """Return self-value."""
-        ...
-    @overload
-    def __sub__(self: datetime[Any], value: datetime[Any], /) -> Never:
         """Return self-value."""
         ...
     @overload

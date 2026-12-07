@@ -549,8 +549,36 @@ class Connection:
               The limit category to be queried.
             """
             ...
-        def serialize(self, *, name: str = "main") -> bytes: ...
-        def deserialize(self, data: ReadableBuffer, /, *, name: str = "main") -> None: ...
+        def serialize(self, *, name: str = "main") -> bytes:
+            """
+            Serialize a database into a byte string.
+
+              name
+                Which database to serialize.
+
+            For an ordinary on-disk database file, the serialization is just a copy of the
+            disk file. For an in-memory database or a "temp" database, the serialization is
+            the same sequence of bytes which would be written to disk if that database
+            were backed up to disk.
+            """
+            ...
+        def deserialize(self, data: ReadableBuffer, /, *, name: str = "main") -> None:
+            """
+            Load a serialized database.
+
+              data
+                The serialized database content.
+              name
+                Which database to reopen with the deserialization.
+
+            The deserialize interface causes the database connection to disconnect from the
+            target database, and then reopen it as an in-memory database based on the given
+            serialized data.
+
+            The deserialize interface will fail with SQLITE_BUSY if the database is
+            currently in a read transaction or is involved in a backup operation.
+            """
+            ...
     if sys.version_info >= (3, 12):
         def getconfig(self, op: int, /) -> bool:
             """
