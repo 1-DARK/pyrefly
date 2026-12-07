@@ -279,7 +279,7 @@ impl Transaction<'_> {
                                 overload: callable
                                     .toplevel_func_metadata()
                                     .and_then(|metadata| metadata.kind.as_func_def_id())
-                                    .map(|id| Arc::new(id.clone())),
+                                    .map(|id| Arc::new(*id)),
                                 callable,
                                 receiver: TraceReceiver::Unknown,
                             }
