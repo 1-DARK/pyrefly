@@ -163,6 +163,24 @@ def test_full_3d_explicit_dtype() -> None:
     assert_shape(result.shape, (2, 3, 4))
 
 
+def test_constructor_device_and_like() -> None:
+    shape = (2, 3)
+    f32, i32 = np.float32, np.int32
+    zeros = np.zeros(shape, f32, device="cpu", like=None)  # E: No matching overload
+    ones = np.ones(4, device="cpu")  # E: No matching overload
+    empty = np.empty((2, 3), dtype=np.float32, like=None)  # E: No matching overload
+    full = np.full(shape, 7, i32, device="cpu", like=None)  # E: No matching overload
+    wide = np.eye(3, 4, device="cpu", like=None)  # E: No matching overload
+    shifted = np.eye(3, k=1, dtype=np.float32, device="cpu")  # E: No matching overload
+    assert_shape(zeros.shape, IntTuple, runtime=(2, 3))
+    assert zeros.dtype == np.dtype(np.float32)
+    assert_shape(ones.shape, IntTuple, runtime=(4,))
+    assert_shape(empty.shape, IntTuple, runtime=(2, 3))
+    assert full.dtype == np.dtype(np.int32)
+    assert_shape(wide.shape, IntTuple, runtime=(3, 4))
+    assert shifted.dtype == np.dtype(np.float32)
+
+
 def check_tuple_shape_symbolic[N: IntVar, M: IntVar, K: IntVar](
     n: Int[N], m: Int[M], k: Int[K]
 ) -> None:
