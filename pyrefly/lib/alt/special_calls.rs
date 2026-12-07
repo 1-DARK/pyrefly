@@ -1131,7 +1131,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         {
             let arg_errors = self.error_collector();
             let mut wrapper = arg.infer(self, &arg_errors);
-            if wrapper.set_wrapped(wrapped.clone()) {
+            if !wrapper
+                .toplevel_func_metadata()
+                .is_some_and(|meta| matches!(meta.kind, FunctionKind::Lambda(_)))
+                && wrapper.set_wrapped(wrapped.clone())
+            {
                 errors.extend(arg_errors);
                 return Some(wrapper);
             }
@@ -1153,12 +1157,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             // this is the argument's sole inference.
             let arg_errors = self.error_collector();
             let mut arg_ty = arg.infer(self, &arg_errors);
-            // Try to apply the decorator to arg_ty. Does nothing if the decorator does not have known
-            // typing effects or if arg_ty is not a function.
-            let mut applied = false;
-            if let Some(meta) = arg_ty.toplevel_func_metadata_mut() {
-                applied |=
-                    self.set_flag_from_special_decorator(&mut meta.flags, &special_decorator);
+            // Anonymous functions still use the ordinary call signature of a wrapper such as
+            // `classmethod` or `property`, including its context for the lambda argument.
+            let applied = if let Some(meta) = arg_ty.toplevel_func_metadata_mut()
+                && !matches!(meta.kind, FunctionKind::Lambda(_))
+            {
+                self.set_flag_from_special_decorator(&mut meta.flags, &special_decorator)
+            } else {
+                false
             };
             if applied {
                 errors.extend(arg_errors);

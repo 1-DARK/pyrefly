@@ -1033,6 +1033,9 @@ impl<'a> CalleesWithLocation<'a> {
                 let (_members, fallback) = &**intersection;
                 self.callee_from_type(fallback, call_target, callee_range, call_arguments)
             }
+            Type::BoundMethod(m) if matches!(m.func.metadata().kind, FunctionKind::Lambda(_)) => {
+                self.for_callable(callee_range)
+            }
             Type::BoundMethod(m) => {
                 let env = &self.transaction.type_env(&self.handle);
                 self.class_info_from_bound_obj(env, &m.obj)
@@ -1052,6 +1055,9 @@ impl<'a> CalleesWithLocation<'a> {
                     .collect_vec()
             }
 
+            Type::Function(f) if matches!(f.metadata.kind, FunctionKind::Lambda(_)) => {
+                self.for_callable(callee_range)
+            }
             Type::Function(f) => {
                 vec![self.callee_from_function(f, call_target, call_arguments)]
             }
@@ -1079,6 +1085,11 @@ impl<'a> CalleesWithLocation<'a> {
             Type::ClassDef(cls) => self.find_init_or_new(cls),
             Type::SpecializedClassDef(cls) => self.find_init_or_new(cls.class_object()),
             Type::Forall(v) => match &v.body {
+                Forallable::Function(func)
+                    if matches!(func.metadata.kind, FunctionKind::Lambda(_)) =>
+                {
+                    self.for_callable(callee_range)
+                }
                 Forallable::Function(func) => {
                     vec![self.callee_from_function(func, call_target, call_arguments)]
                 }

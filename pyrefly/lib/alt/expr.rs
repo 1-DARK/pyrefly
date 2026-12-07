@@ -23,6 +23,9 @@ use pyrefly_types::dimension::Int;
 use pyrefly_types::dimension::canonicalize;
 use pyrefly_types::dimension::gradual_size;
 use pyrefly_types::dimension::int_type_is_provably_negative;
+use pyrefly_types::function::FuncFlags;
+use pyrefly_types::function::FuncMetadata;
+use pyrefly_types::function::Function;
 use pyrefly_types::function::FunctionKind;
 use pyrefly_types::known_class::KnownClass;
 use pyrefly_types::literal::LitStyle;
@@ -115,11 +118,13 @@ use crate::error::context::ErrorContext;
 use crate::error::context::TypeCheckContext;
 use crate::error::context::TypeCheckKind;
 use crate::solver::solver::CallContext;
+use crate::types::callable::Callable;
 use crate::types::callable::DefaultValue;
 use crate::types::callable::Param;
 use crate::types::callable::ParamList;
 use crate::types::callable::Params;
 use crate::types::callable::Required;
+use crate::types::callable::params_are_gradual_variadic;
 use crate::types::class::Class;
 use crate::types::class::ClassType;
 use crate::types::env::TypeEnv;
@@ -1396,6 +1401,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             self.set_lambda_param_type(id, body_ty);
                             params.push(Param::Kwargs(Some(name.id.clone()), ty));
                         }
+                        let has_gradual_variadic_params = vararg.is_some()
+                            && kwarg.is_some()
+                            && params_are_gradual_variadic(&params);
                         let params = Params::List(ParamList::new(params));
                         let return_hint = return_hint.as_ref().map(|return_hint| {
                             HintRef::new(
@@ -1460,7 +1468,18 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         } else {
                             ret
                         };
-                        self.heap.mk_callable(params, ret)
+                        self.heap.mk_function(Function {
+                            signature: Callable { params, ret },
+                            metadata: FuncMetadata {
+                                kind: FunctionKind::Lambda(self.module().name()),
+                                flags: FuncFlags {
+                                    has_gradual_variadic_params,
+                                    // Preserve literal-return branch settling for lambdas.
+                                    module_style: self.module().path().style(),
+                                    ..Default::default()
+                                },
+                            },
+                        })
                     },
                     |callable| callable,
                 )

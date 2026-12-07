@@ -740,16 +740,14 @@ class B(A):
         );
         assert_eq!(messages.len(), 1, "Expected one error, got {messages:?}");
         let expected = r#"Class member `B.foo` overrides parent class `A` in an inconsistent manner
-  `B.foo` has type `(self: Unknown) -> None`, which is not assignable to `(x: int) -> int`, the type of `A.foo`
+  `B.foo` has type `() -> None`, which is not assignable to `(x: int) -> int`, the type of `A.foo`
   Signature mismatch:
   expected: def foo(self: B, x: int) -> int: ...
                              ^^^^^^     ^^^ return type
                              |
                              parameter
-  found:    (self: Unknown) -> None
-             ^^^^^^^^^^^^^     ^^^^ return type
-             |
-             parameter"#;
+  found:    def foo(self: Unknown) -> None: ...
+                                      ^^^^ return type"#;
         assert_eq!(messages[0], expected);
     }
 

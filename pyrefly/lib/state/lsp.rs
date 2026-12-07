@@ -4077,9 +4077,9 @@ impl<'a> Transaction<'a> {
         }
 
         match &metadata.kind {
-            // A synthesized function, such as a dataclass `__init__`, has no source to
-            // point at, so the caller falls back to walking the type.
-            FunctionKind::Synthesized(_) => None,
+            // Synthesized functions and anonymous lambdas do not have a named definition
+            // to resolve here. Fall back to the existing type or value lookup.
+            FunctionKind::Synthesized(_) | FunctionKind::Lambda(_) => None,
             // A callback protocol borrows the signature of a class's `__call__`, so the
             // class is what defines it.
             FunctionKind::CallbackProtocol(cls) => {

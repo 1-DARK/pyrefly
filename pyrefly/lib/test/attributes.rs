@@ -2175,7 +2175,6 @@ C().f()  # E: While checking parameter `self`: `C` is not assignable to upper bo
 );
 
 testcase!(
-    bug = "Class attributes holding lambdas lose their function descriptor",
     test_lambda_function_descriptor_binding,
     r#"
 from typing import assert_type
@@ -2196,8 +2195,8 @@ class C:
         self.instance_only = lambda: 1
 
 c = C()
-c.direct()  # E: Missing argument `receiver`
-c.alias()  # E: Missing argument `receiver`
+c.direct()
+c.alias()
 C.direct(c)
 C.alias(c)
 C.direct()  # E: Missing argument `receiver`
@@ -2205,6 +2204,9 @@ C.alias()  # E: Missing argument `receiver`
 c.static()
 c.instance_only()
 assert_type(c.callable_object(), int)
+
+callbacks = [lambda *args, **kwargs: None]
+callbacks.append(lambda: None)
 "#,
 );
 

@@ -21,6 +21,7 @@ use pyrefly_python::short_identifier::ShortIdentifier;
 use pyrefly_types::callable::Param;
 use pyrefly_types::callable::Params;
 use pyrefly_types::class::Class;
+use pyrefly_types::function::FunctionKind;
 use pyrefly_types::known_class::KnownClass;
 use pyrefly_types::type_var::Restriction;
 use pyrefly_types::types::BoundMethod;
@@ -2195,6 +2196,12 @@ impl<'a> CallGraphVisitor<'a> {
     ) -> CallCallees<FunctionRef> {
         match pyrefly_target {
             Some(CallTargetLookup::Ok(ct)) => match *ct {
+                CallTarget::Function(target) | CallTarget::BoundMethod(_, target)
+                    if matches!(target.1.metadata.kind, FunctionKind::Lambda(_)) =>
+                {
+                    // Anonymous lambdas have no named target in the call graph.
+                    CallCallees::new_unresolved(UnresolvedReason::UnexpectedPyreflyTarget)
+                }
                 CallTarget::BoundMethod(type_, target) => {
                     // Calling a method on a class instance.
                     self.call_targets_from_method_name(

@@ -568,6 +568,8 @@ pub enum FunctionKind {
     RuntimeCheckable,
     Synthesized(Arc<FuncSymbol>),
     Def(Arc<FuncDefId>),
+    /// An anonymous Python function. Like a `def`, it is a descriptor.
+    Lambda(ModuleName),
     AbstractMethod,
     /// A function decorated with `typing.no_type_check` or `typing_extensions.no_type_check`.
     NoTypeCheck,
@@ -719,6 +721,7 @@ impl FunctionKind {
             Self::NumbaNjit => ModuleName::from_str("numba"),
             Self::Synthesized(id) => id.module.name(),
             Self::Def(func_id) => func_id.module_name(),
+            Self::Lambda(module) => *module,
             Self::TypeShapeDsl(id, _) => id.module_name(),
             Self::DefinesAssertShape => ModuleName::from_str("shape_extensions"),
             Self::SqlAlchemyMappedColumn(id) => id.module_name(),
@@ -763,6 +766,7 @@ impl FunctionKind {
             Self::NumbaNjit => Cow::Owned(Name::new_static("njit")),
             Self::Synthesized(id) => Cow::Borrowed(&id.name),
             Self::Def(func_id) => Cow::Borrowed(func_id.name(env)),
+            Self::Lambda(_) => Cow::Owned(Name::new_static("<lambda>")),
             Self::TypeShapeDsl(id, _) => Cow::Borrowed(id.name(env)),
             Self::DefinesAssertShape => Cow::Owned(Name::new_static("defines_assert_shape")),
             Self::SqlAlchemyMappedColumn(id) => Cow::Borrowed(id.name(env)),
@@ -807,6 +811,7 @@ impl FunctionKind {
             Self::TotalOrdering => None,
             Self::DisjointBase => None,
             Self::Def(func_id) => func_id.def(env).cls,
+            Self::Lambda(_) => None,
             Self::TypeShapeDsl(id, _) => id.def(env).cls,
             Self::DefinesAssertShape => None,
             Self::SqlAlchemyMappedColumn(id) => id.def(env).cls,

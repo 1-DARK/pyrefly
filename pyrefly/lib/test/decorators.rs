@@ -3915,6 +3915,9 @@ class C:
     a = property(lambda self: self.name)
     b = cached_property(lambda self: self.name)
     c = staticmethod(lambda x: x.name)  # E: Type of lambda parameter `x` is unknown  # E: The type of attribute `name` is unknown
+    d = classmethod(lambda cls: 1)
+
+C.d()
 "#,
 );
 

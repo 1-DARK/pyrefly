@@ -1287,7 +1287,7 @@ impl<'a> TypeDisplayContext<'a> {
                     LspDisplayMode::Hover
                     | LspDisplayMode::SignatureHelp
                     | LspDisplayMode::ProvideType
-                        if is_toplevel =>
+                        if is_toplevel && !matches!(metadata.kind, FunctionKind::Lambda(_)) =>
                     {
                         let func_name = metadata.kind.function_name(self.env);
                         output.write_str("def ")?;
