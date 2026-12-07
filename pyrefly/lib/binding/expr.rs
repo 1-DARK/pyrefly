@@ -7,8 +7,10 @@
 
 use pyrefly_graph::index::Idx;
 use pyrefly_python::ast::Ast;
+use pyrefly_python::dunder;
 use pyrefly_python::module_path::ModuleStyle;
 use pyrefly_python::short_identifier::ShortIdentifier;
+use pyrefly_util::visit::Visit;
 use pyrefly_util::visit::VisitMut;
 use ruff_python_ast::AtomicNodeIndex;
 use ruff_python_ast::BoolOp;
@@ -71,6 +73,27 @@ use crate::export::deprecation::parse_deprecation;
 use crate::export::special::SpecialExport;
 use crate::types::callable::unexpected_keyword;
 use crate::types::types::AnyStyle;
+
+/// Detect assignments to `__class__` in the current lambda scope before binding any reads.
+fn assigns_dunder_class(expr: &Expr) -> bool {
+    match expr {
+        Expr::Named(named) if matches!(&*named.target, Expr::Name(name) if name.id == dunder::CLASS) => {
+            true
+        }
+        // The defaults, but not the body, of a nested lambda execute in this scope.
+        Expr::Lambda(lambda) => lambda.parameters.as_ref().is_some_and(|params| {
+            params
+                .iter_non_variadic_params()
+                .filter_map(|param| param.default.as_deref())
+                .any(assigns_dunder_class)
+        }),
+        _ => {
+            let mut found = false;
+            expr.recurse(&mut |child: &Expr| found = found || assigns_dunder_class(child));
+            found
+        }
+    }
+}
 
 /// Match on an expression by name. Should be used only for special names that we essentially treat like keywords,
 /// like reveal_type.
@@ -619,12 +642,28 @@ impl<'a> BindingsBuilder<'a> {
                 }
             }
         }
+        let directly_in_class_body = self.scopes.in_class_body();
+        let enclosing_class = if matches!(kind, LambdaKind::Ordinary) {
+            self.scopes.enclosing_class_object_idx()
+        } else {
+            None
+        };
         let name = Identifier::new("<lambda>", lambda.range);
         self.def_path(&name);
         self.scopes.push(Scope::lambda(lambda.range, name, false));
         if let Some(parameters) = &lambda.parameters {
             for x in parameters {
                 self.bind_lambda_param(x.name(), kind, usage);
+            }
+        }
+        if let Some(class_object_idx) = enclosing_class
+            && !self.scopes.current_static_contains(&dunder::CLASS)
+        {
+            // A local assignment shadows the cell even before the assignment executes.
+            if assigns_dunder_class(&lambda.body) {
+                self.bind_dunder_class(lambda.range, None);
+            } else if directly_in_class_body {
+                self.bind_dunder_class(lambda.range, Some(class_object_idx));
             }
         }
         self.ensure_expr(&mut lambda.body, usage);

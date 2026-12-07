@@ -829,6 +829,22 @@ impl<'a> BindingsBuilder<'a> {
         (return_ann_with_range, legacy_tparams)
     }
 
+    /// Seed the class cell, or an uninitialized lambda local that shadows it.
+    pub(super) fn bind_dunder_class(
+        &mut self,
+        range: TextRange,
+        class_object_idx: Option<Idx<Key>>,
+    ) {
+        let name = Identifier::new(dunder::CLASS.clone(), TextRange::empty(range.start()));
+        let (binding, style) = match class_object_idx {
+            Some(idx) => (Binding::Forward(idx), FlowStyle::Other),
+            None => (Binding::Any(AnyStyle::Error), FlowStyle::Uninitialized),
+        };
+        self.scopes.add_name_to_current_static(&name);
+        let idx = self.insert_binding(Key::Definition(ShortIdentifier::new(&name)), binding);
+        self.bind_name(&name.id, idx, style);
+    }
+
     /// Handle creating a scope and binding the function body.
     ///
     /// Note that are some aspects of function analysis (such as implicit return analysis) that also depend on the
@@ -866,16 +882,8 @@ impl<'a> BindingsBuilder<'a> {
         self.init_static_scope(&body, false);
         self.seed_captured_variables();
         if class_key.is_some() && !self.scopes.current_static_contains(&dunder::CLASS) {
-            let implicit_range = TextRange::empty(range.start());
-            let dunder_class_identifier = Identifier::new(dunder::CLASS.clone(), implicit_range);
-            self.scopes
-                .add_name_to_current_static(&dunder_class_identifier);
             let class_object_idx = self.scopes.enclosing_class_object_idx().unwrap();
-            let idx = self.insert_binding(
-                Key::Definition(ShortIdentifier::new(&dunder_class_identifier)),
-                Binding::Forward(class_object_idx),
-            );
-            self.bind_name(&dunder_class_identifier.id, idx, FlowStyle::Other);
+            self.bind_dunder_class(range, Some(class_object_idx));
         }
         let (_, index) = self
             .def_paths
