@@ -27,6 +27,8 @@ use pyrefly_util::prelude::SliceExt;
 use pyrefly_util::thread_pool::TEST_THREAD_COUNT;
 use pyrefly_util::thread_pool::ThreadCount;
 use ruff_python_ast::name::Name;
+use ruff_text_size::TextRange;
+use ruff_text_size::TextSize;
 use starlark_map::Hashed;
 use starlark_map::small_map::SmallMap;
 
@@ -5487,6 +5489,47 @@ fn test_generic_class_moved_rechecks_only_its_module() {
     i.check(&["main"], &["main", "foo", "bar"]);
     i.set("foo", "x = 1\n\nclass A[T]:\n    def get(self) -> T: ...\n");
     i.check(&["main"], &["foo"]);
+}
+
+/// Moving a function down its module keeps its id, so a module that holds the function is not
+/// rechecked, and the function's definition is found at its new position, which is read from the
+/// rebuilt module.
+#[test]
+fn test_function_moved_definition_found_at_new_position() {
+    let mut i = Incremental::new();
+    // Finding a definition reads the bindings of the module that defines it.
+    i.require = Some(Require::Everything);
+    let main = "from foo import f\ng = f\n";
+    let definition = |i: &Incremental| {
+        let position = TextSize::try_from(main.rfind('f').unwrap()).unwrap();
+        let definitions = i
+            .state
+            .transaction()
+            .goto_type_definition(&i.handle("main"), position)
+            .unwrap();
+        definitions
+            .into_iter()
+            .map(|definition| (definition.module.name(), definition.range))
+            .collect::<Vec<_>>()
+    };
+    let name_of_f = |foo: &str| {
+        let start = TextSize::try_from(foo.find("def f").unwrap() + "def ".len()).unwrap();
+        vec![(
+            ModuleName::from_str("foo"),
+            TextRange::at(start, TextSize::new(1)),
+        )]
+    };
+
+    let foo = "def f(x: int) -> str: ...\n";
+    i.set("foo", foo);
+    i.set("main", main);
+    i.check(&["main"], &["main", "foo"]);
+    assert_eq!(definition(&i), name_of_f(foo));
+
+    let foo = "x = 1\n\n\ndef f(x: int) -> str: ...\n";
+    i.set("foo", foo);
+    i.check(&["main"], &["foo"]);
+    assert_eq!(definition(&i), name_of_f(foo));
 }
 
 /// A legacy generic class moves down its module, and another module subclasses an instance of it.

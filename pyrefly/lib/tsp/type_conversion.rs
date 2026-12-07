@@ -98,9 +98,9 @@ fn next_id() -> i32 {
 }
 
 /// Callback that resolves a `FuncDefId` to the `TextRange` of the function
-/// name in source. When available, the resolver looks up the range via the
-/// binding table's `KeyUndecoratedFunctionRange` entry for the function's
-/// `FuncDefIndex`, avoiding the need to store ranges on every `FuncDefId`.
+/// name in source. When available, the resolver reads the range from the
+/// function's row in its module's metadata, avoiding the need to store ranges
+/// on every `FuncDefId`.
 pub type FuncRangeResolver<'a> = dyn Fn(&FuncDefId) -> Option<TextRange> + 'a;
 
 /// Callback that resolves a module name (e.g. `pkg.subpkg`) to a canonical

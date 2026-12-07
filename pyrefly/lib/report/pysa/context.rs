@@ -32,7 +32,6 @@ use crate::alt::answers::Answers;
 use crate::alt::answers_solver::AnswersSolver;
 use crate::alt::types::decorated_function::UndecoratedFunction;
 use crate::binding::binding::KeyDecoratedFunction;
-use crate::binding::binding::KeyUndecoratedFunctionRange;
 use crate::binding::bindings::Bindings;
 use crate::report::pysa::PysaSolutions;
 use crate::report::pysa::class::ClassId;
@@ -247,10 +246,12 @@ impl ModuleAnswersContext {
 
     /// The position of the function with `def_index`, which this module defines.
     pub fn func_def_position(&self, def_index: FuncDefIndex) -> FuncDefPosition {
-        let idx = self
+        let position = self
             .bindings()
-            .key_to_idx(&KeyUndecoratedFunctionRange(def_index));
-        FuncDefPosition(idx.idx() as u32)
+            .metadata()
+            .function_position(def_index)
+            .expect("the binding records every function of its module");
+        FuncDefPosition(position as u32)
     }
 
     pub fn undecorated_function(&self, idx: Idx<KeyDecoratedFunction>) -> &UndecoratedFunction {

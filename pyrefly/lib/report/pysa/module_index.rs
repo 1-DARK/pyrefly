@@ -17,7 +17,6 @@ use ruff_python_ast::name::Name;
 use ruff_text_size::TextRange;
 
 use crate::binding::binding::KeyDecoratedFunction;
-use crate::binding::binding::KeyUndecoratedFunctionRange;
 use crate::report::pysa::class::ClassId;
 use crate::report::pysa::class::get_all_classes;
 use crate::report::pysa::class::get_class_field_declaration;
@@ -183,17 +182,18 @@ impl PysaModuleIndex {
             }
         }
 
-        // Step 2: Build func_def_to_function_ref by iterating all
-        // KeyUndecoratedFunctionRange entries and reusing short_identifier_to_function_ref.
-        let mut func_def_to_function_ref = HashMap::new();
-
-        for idx in context.bindings().keys::<KeyUndecoratedFunctionRange>() {
-            let func_def_index = context.bindings().idx_to_key(idx).0;
-            let short_identifier = context.bindings().get(idx).0;
-            if let Some(function_ref) = short_identifier_to_function_ref.get(&short_identifier) {
-                func_def_to_function_ref.insert(func_def_index, function_ref.clone());
-            }
-        }
+        // Step 2: Build func_def_to_function_ref from the function rows of the module's metadata,
+        // reusing short_identifier_to_function_ref.
+        let func_def_to_function_ref = context
+            .bindings()
+            .metadata()
+            .functions()
+            .filter_map(|(func_def_index, def)| {
+                let short_identifier = ShortIdentifier::from_text_range(def.qname.range());
+                let function_ref = short_identifier_to_function_ref.get(&short_identifier)?;
+                Some((*func_def_index, function_ref.clone()))
+            })
+            .collect::<HashMap<_, _>>();
 
         // Step 3: Build class field mappings.
         let mut class_field_to_function_ref = HashMap::new();

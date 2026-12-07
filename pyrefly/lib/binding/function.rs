@@ -55,7 +55,6 @@ use crate::binding::binding::BindingAnnotation;
 use crate::binding::binding::BindingDecoratedFunction;
 use crate::binding::binding::BindingExpect;
 use crate::binding::binding::BindingUndecoratedFunction;
-use crate::binding::binding::BindingUndecoratedFunctionRange;
 use crate::binding::binding::BindingYield;
 use crate::binding::binding::BindingYieldFrom;
 use crate::binding::binding::ExprOrBinding;
@@ -68,7 +67,6 @@ use crate::binding::binding::KeyDecorator;
 use crate::binding::binding::KeyExpect;
 use crate::binding::binding::KeyLegacyTypeParam;
 use crate::binding::binding::KeyUndecoratedFunction;
-use crate::binding::binding::KeyUndecoratedFunctionRange;
 use crate::binding::binding::LastStmt;
 use crate::binding::binding::MethodSelfKind;
 use crate::binding::binding::NNModuleRegistrations;
@@ -1394,12 +1392,6 @@ impl<'a> BindingsBuilder<'a> {
 
         let undecorated_idx =
             self.idx_for_promise(KeyUndecoratedFunction(ShortIdentifier::new(&func_name)));
-
-        // Map FuncDefIndex to ShortIdentifier for reverse lookup.
-        self.insert_binding(
-            KeyUndecoratedFunctionRange(func_def_index),
-            BindingUndecoratedFunctionRange(ShortIdentifier::new(&func_name)),
-        );
 
         // Get preceding function definition, if any. Used for building an overload type.
         let (function_idx, pred_idx, is_contiguous) = self.create_function_index(&func_name);

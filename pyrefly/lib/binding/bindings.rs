@@ -95,7 +95,6 @@ use crate::binding::binding::KeyTParamDefault;
 use crate::binding::binding::KeyTParamRestriction;
 use crate::binding::binding::KeyTypeAlias;
 use crate::binding::binding::KeyUndecoratedFunction;
-use crate::binding::binding::KeyUndecoratedFunctionRange;
 use crate::binding::binding::KeyYield;
 use crate::binding::binding::KeyYieldFrom;
 use crate::binding::binding::Keyed;
@@ -764,9 +763,12 @@ impl Bindings {
     /// Returns `None` if no function in this module has the index, such as a stale index after an
     /// incremental rebuild.
     pub fn function_def_range(&self, def_index: FuncDefIndex) -> Option<TextRange> {
-        let key = KeyUndecoratedFunctionRange(def_index);
-        let idx = self.key_to_idx_hashed_opt(Hashed::new(&key))?;
-        Some(KeyUndecoratedFunctionRange::range_with(idx, self))
+        Some(
+            self.metadata()
+                .get_function_checked(def_index)?
+                .qname
+                .range(),
+        )
     }
 
     pub fn unused_imports(&self) -> &[UnusedImport] {

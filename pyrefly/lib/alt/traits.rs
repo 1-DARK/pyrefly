@@ -59,7 +59,6 @@ use crate::binding::binding::BindingTParamVariance;
 use crate::binding::binding::BindingTParams;
 use crate::binding::binding::BindingTypeAlias;
 use crate::binding::binding::BindingUndecoratedFunction;
-use crate::binding::binding::BindingUndecoratedFunctionRange;
 use crate::binding::binding::BindingVariance;
 use crate::binding::binding::BindingYield;
 use crate::binding::binding::BindingYieldFrom;
@@ -89,7 +88,6 @@ use crate::binding::binding::KeyTParamVariance;
 use crate::binding::binding::KeyTParams;
 use crate::binding::binding::KeyTypeAlias;
 use crate::binding::binding::KeyUndecoratedFunction;
-use crate::binding::binding::KeyUndecoratedFunctionRange;
 use crate::binding::binding::KeyVariance;
 use crate::binding::binding::KeyYield;
 use crate::binding::binding::KeyYieldFrom;
@@ -373,21 +371,6 @@ impl<Ans: LookupAnswer> Solve<Ans> for KeyUndecoratedFunction {
     fn promote_recursive(_heap: &TypeHeap, _: Var) -> Self::Answer {
         // This shouldn't happen
         UndecoratedFunction::recursive()
-    }
-}
-
-impl<Ans: LookupAnswer> Solve<Ans> for KeyUndecoratedFunctionRange {
-    fn solve(
-        _answers: &AnswersSolver<Ans>,
-        _binding: &BindingUndecoratedFunctionRange,
-        _range: TextRange,
-        _errors: &ErrorCollector,
-    ) -> SolveResult<Self> {
-        SolveResult::Answer(EmptyAnswer)
-    }
-
-    fn promote_recursive(_heap: &TypeHeap, _: Var) -> Self::Answer {
-        unreachable!("KeyUndecoratedFunctionRange should never be recursive")
     }
 }
 

@@ -188,7 +188,6 @@ pub enum AnyIdx {
     KeyDecorator(Idx<KeyDecorator>),
     KeyDecoratedFunction(Idx<KeyDecoratedFunction>),
     KeyUndecoratedFunction(Idx<KeyUndecoratedFunction>),
-    KeyUndecoratedFunctionRange(Idx<KeyUndecoratedFunctionRange>),
     KeyAnnotation(Idx<KeyAnnotation>),
     KeyClassMetadata(Idx<KeyClassMetadata>),
     KeyClassDeprecation(Idx<KeyClassDeprecation>),
@@ -252,9 +251,6 @@ macro_rules! dispatch_anyidx {
             }
             AnyIdx::KeyUndecoratedFunction(idx) => {
                 $self.$method::<$crate::binding::binding::KeyUndecoratedFunction>(*idx)
-            }
-            AnyIdx::KeyUndecoratedFunctionRange(idx) => {
-                $self.$method::<$crate::binding::binding::KeyUndecoratedFunctionRange>(*idx)
             }
             AnyIdx::KeyAnnotation(idx) => {
                 $self.$method::<$crate::binding::binding::KeyAnnotation>(*idx)
@@ -341,9 +337,6 @@ macro_rules! dispatch_anyidx {
             AnyIdx::KeyUndecoratedFunction(idx) => {
                 $self.$method::<$crate::binding::binding::KeyUndecoratedFunction>(*idx, $($args),+)
             }
-            AnyIdx::KeyUndecoratedFunctionRange(idx) => {
-                $self.$method::<$crate::binding::binding::KeyUndecoratedFunctionRange>(*idx, $($args),+)
-            }
             AnyIdx::KeyAnnotation(idx) => {
                 $self.$method::<$crate::binding::binding::KeyAnnotation>(*idx, $($args),+)
             }
@@ -414,7 +407,6 @@ impl DisplayWith<Bindings> for AnyIdx {
             Self::KeyDecorator(idx) => write!(f, "{}", ctx.display(*idx)),
             Self::KeyDecoratedFunction(idx) => write!(f, "{}", ctx.display(*idx)),
             Self::KeyUndecoratedFunction(idx) => write!(f, "{}", ctx.display(*idx)),
-            Self::KeyUndecoratedFunctionRange(idx) => write!(f, "{}", ctx.display(*idx)),
             Self::KeyAnnotation(idx) => write!(f, "{}", ctx.display(*idx)),
             Self::KeyClassMetadata(idx) => write!(f, "{}", ctx.display(*idx)),
             Self::KeyClassDeprecation(idx) => write!(f, "{}", ctx.display(*idx)),
@@ -777,19 +769,6 @@ impl Keyed for KeyUndecoratedFunction {
         BindingTable: TableKeyed<Self, Value = BindingEntry<Self>>,
     {
         bindings.idx_to_key(idx).range()
-    }
-}
-impl Keyed for KeyUndecoratedFunctionRange {
-    type Value = BindingUndecoratedFunctionRange;
-    type Answer = EmptyAnswer;
-    fn to_anyidx(idx: Idx<Self>) -> AnyIdx {
-        AnyIdx::KeyUndecoratedFunctionRange(idx)
-    }
-    fn range_with(idx: Idx<Self>, bindings: &Bindings) -> TextRange
-    where
-        BindingTable: TableKeyed<Self, Value = BindingEntry<Self>>,
-    {
-        bindings.get(idx).0.range()
     }
 }
 impl Keyed for KeyAnnotation {
@@ -2106,31 +2085,6 @@ impl DisplayWith<ModuleInfo> for KeyUndecoratedFunction {
             "KeyUndecoratedFunction({} {})",
             ctx.display(&self.0),
             ctx.display(&self.0.range())
-        )
-    }
-}
-
-/// Maps a FuncDefIndex to the function's ShortIdentifier, enabling lookup of
-/// the corresponding KeyUndecoratedFunction.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct KeyUndecoratedFunctionRange(pub FuncDefIndex);
-
-impl DisplayWith<ModuleInfo> for KeyUndecoratedFunctionRange {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>, _: &ModuleInfo) -> fmt::Result {
-        write!(f, "KeyUndecoratedFunctionRange({})", self.0)
-    }
-}
-
-/// Binding value for KeyUndecoratedFunctionRange.
-#[derive(Clone, Debug)]
-pub struct BindingUndecoratedFunctionRange(pub ShortIdentifier);
-
-impl DisplayWith<Bindings> for BindingUndecoratedFunctionRange {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>, ctx: &Bindings) -> fmt::Result {
-        write!(
-            f,
-            "BindingUndecoratedFunctionRange({})",
-            ctx.module().display(&self.0)
         )
     }
 }

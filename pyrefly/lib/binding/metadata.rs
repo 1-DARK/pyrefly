@@ -188,10 +188,27 @@ impl BindingsMetadata {
         id
     }
 
+    /// The row of the function with `id`, or `None` if the module does not have it, because the id
+    /// is stale after an incremental rebuild.
+    pub fn get_function_checked(&self, id: FuncDefIndex) -> Option<&FuncDef> {
+        self.functions.get(id)
+    }
+
     /// The row of the function with `id`, or the module's placeholder row if the module does not
     /// have it, because the module was rebuilt without it during this epoch.
     pub fn get_function_or_placeholder(&self, id: FuncDefIndex) -> &FuncDef {
-        self.functions.get(id).unwrap_or(&self.function_placeholder)
+        self.get_function_checked(id)
+            .unwrap_or(&self.function_placeholder)
+    }
+
+    /// The position of the function with `id` among the functions of the module, in source order.
+    pub fn function_position(&self, id: FuncDefIndex) -> Option<usize> {
+        self.functions.position(id)
+    }
+
+    /// The ids and rows of the functions of the module, in no particular order.
+    pub fn functions(&self) -> impl Iterator<Item = (&FuncDefIndex, &FuncDef)> {
+        self.functions.iter()
     }
 
     /// Record the type alias `def` under `id`, told apart from the earlier type aliases with the
