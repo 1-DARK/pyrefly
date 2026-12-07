@@ -584,3 +584,29 @@ def test_dtype_newbyteorder() -> None:
     assert not swapped.isnative
     assert not default.isnative
     assert native.isnative
+
+
+def test_structured_dtype_getitem() -> None:
+    array = np.zeros((2,), dtype=np.int32)
+    scalar = array.dtype
+    record = np.dtype([("x", np.int32), ("y", np.float64)])
+
+    assert_shape(array.shape, (2,))
+    assert_type(record["x"], np.dtype)  # E: assert_type  # E: Cannot index
+    assert_type(record[1], np.dtype)  # E: assert_type  # E: Cannot index
+    assert_type(record[np.int64(0)], np.dtype)  # E: assert_type  # E: Cannot index
+    selected = record[["y", "x"]]  # E: Cannot index
+    assert_type(selected, np.dtype[np.void])  # E: assert_type
+    assert record["x"] == np.dtype(np.int32)  # E: Cannot index
+    assert record[1] == np.dtype(np.float64)  # E: Cannot index
+    assert record[np.int64(0)] == np.dtype(np.int32)  # E: Cannot index
+    assert selected.names == ("y", "x")
+
+    with assert_raises(KeyError):
+        scalar["x"]  # E: Cannot index
+    with assert_raises(KeyError):
+        scalar[["x"]]  # E: Cannot index
+    with assert_raises(TypeError):
+        record[1.5]  # E: Cannot index
+    with assert_raises(TypeError):
+        record[("x", "y")]  # E: Cannot index
