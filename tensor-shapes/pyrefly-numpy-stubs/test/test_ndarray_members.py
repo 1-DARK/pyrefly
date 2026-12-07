@@ -443,3 +443,30 @@ def test_view_with_positional_array_subclass() -> None:
     assert positional.dtype == np.dtype(np.float64)
     with assert_raises(TypeError):
         values.view(object)  # E: No matching overload
+
+
+def test_view_dtype_keyword_and_type_combinations() -> None:
+    values = np.ones((2, 3))
+    int32 = np.dtype(np.int32)
+
+    cls = values.view(dtype=np.int32)  # E: Missing argument # E: Unexpected keyword
+    inst = values.view(dtype=int32)  # E: Missing argument # E: Unexpected keyword
+    text = values.view(dtype="i4")  # E: Missing argument # E: Unexpected keyword
+    pos_pair = values.view(np.int32, _ViewSubclass)  # E: No matching overload
+    kw_type = values.view(np.int32, type=_ViewSubclass)  # E: No matching overload
+    kw_pair = values.view(dtype=np.int32, type=np.ndarray)  # E: No matching overload
+    swapped = values.view(type=_ViewSubclass, dtype=np.int32)  # E: No matching overload
+    str_pair = values.view("i4", _ViewSubclass)  # E: No matching overload
+    assert_shape(values.shape, (2, 3))
+
+    for reinterpreted in (cls, inst, text):
+        assert type(reinterpreted) is np.ndarray
+        assert reinterpreted.dtype == np.dtype(np.int32)
+        assert reinterpreted.shape == (2, 6)
+    assert type(kw_pair) is np.ndarray
+    assert kw_pair.dtype == np.dtype(np.int32)
+    assert kw_pair.shape == (2, 6)
+    for subclassed in (pos_pair, kw_type, swapped, str_pair):
+        assert type(subclassed) is _ViewSubclass
+        assert subclassed.dtype == np.dtype(np.int32)
+        assert subclassed.shape == (2, 6)
