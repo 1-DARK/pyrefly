@@ -2174,6 +2174,40 @@ C().f()  # E: While checking parameter `self`: `C` is not assignable to upper bo
     "#,
 );
 
+testcase!(
+    bug = "Class attributes holding lambdas lose their function descriptor",
+    test_lambda_function_descriptor_binding,
+    r#"
+from typing import assert_type
+
+callback = lambda receiver: 1
+
+class CallableObject:
+    def __call__(self) -> int:
+        return 1
+
+class C:
+    direct = lambda receiver: 1
+    alias = callback
+    static = staticmethod(lambda: 1)
+    callable_object = CallableObject()
+
+    def __init__(self) -> None:
+        self.instance_only = lambda: 1
+
+c = C()
+c.direct()  # E: Missing argument `receiver`
+c.alias()  # E: Missing argument `receiver`
+C.direct(c)
+C.alias(c)
+C.direct()  # E: Missing argument `receiver`
+C.alias()  # E: Missing argument `receiver`
+c.static()
+c.instance_only()
+assert_type(c.callable_object(), int)
+"#,
+);
+
 // Make sure we treat `callable_attr` as a bare instance attribute, not a bound method.
 testcase!(
     test_callable_instance_only_attribute,
