@@ -175,7 +175,7 @@
         "key": {
           "callee": {
             "id": 0,
-            "key": "inherited_members.Child.greet"
+            "key": "inherited_members.Base.greet"
           },
           "caller": {
             "id": 0,
@@ -2005,6 +2005,10 @@
             {
               "length": 5,
               "start": 268
+            },
+            {
+              "length": 5,
+              "start": 284
             }
           ],
           "target": {
@@ -2086,36 +2090,6 @@
                 "name": {
                   "id": 0,
                   "key": "inherited_members.use.<locals>.child"
-                }
-              }
-            }
-          }
-        }
-      },
-      {
-        "id": 0,
-        "key": {
-          "file": {
-            "id": 0,
-            "key": "inherited_members.py"
-          },
-          "spans": [
-            {
-              "length": 5,
-              "start": 284
-            }
-          ],
-          "target": {
-            "local": {
-              "id": 0,
-              "key": {
-                "file": {
-                  "id": 0,
-                  "key": "inherited_members.py"
-                },
-                "name": {
-                  "id": 0,
-                  "key": "inherited_members.Child.greet"
                 }
               }
             }
@@ -2402,6 +2376,10 @@
             {
               "length": 5,
               "start": 268
+            },
+            {
+              "length": 5,
+              "start": 284
             }
           ],
           "target": {
@@ -2453,25 +2431,6 @@
           "target": {
             "id": 0,
             "key": "inherited_members.use.<locals>.child"
-          }
-        }
-      },
-      {
-        "id": 0,
-        "key": {
-          "file": {
-            "id": 0,
-            "key": "inherited_members.py"
-          },
-          "spans": [
-            {
-              "length": 5,
-              "start": 284
-            }
-          ],
-          "target": {
-            "id": 0,
-            "key": "inherited_members.Child.greet"
           }
         }
       },
@@ -2725,7 +2684,7 @@
               },
               "target": {
                 "id": 0,
-                "key": "inherited_members.Child.greet"
+                "key": "inherited_members.Base.greet"
               }
             },
             {
@@ -3032,7 +2991,7 @@
                 },
                 "name": {
                   "id": 0,
-                  "key": "inherited_members.Child.greet"
+                  "key": "inherited_members.Base.greet"
                 }
               }
             },
