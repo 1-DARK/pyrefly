@@ -2391,70 +2391,157 @@ def argmax[Axis: Flag[_SingleAxis], KeepDims: Flag[py_bool]](
 # so this order keeps unknown shapes gradual instead of typing them as rank one.
 @overload
 def zeros[Shape: IntTuple, ScalarT: generic](
-    shape: Shape, dtype: type[ScalarT], order: str = ...
+    shape: Shape,
+    dtype: type[ScalarT],
+    order: str = ...,
+    *,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
 ) -> ndarray[Shape, dtype[ScalarT]]: ...
 @overload
 def zeros[N: IntVar, ScalarT: generic](
-    shape: Int[N], dtype: type[ScalarT], order: str = ...
+    shape: Int[N],
+    dtype: type[ScalarT],
+    order: str = ...,
+    *,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
 ) -> ndarray[[N], dtype[ScalarT]]: ...
 @overload
 def zeros[Shape: IntTuple, ScalarT: generic](
-    shape: Shape, dtype: dtype[ScalarT], order: str = ...
+    shape: Shape,
+    dtype: dtype[ScalarT],
+    order: str = ...,
+    *,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
 ) -> ndarray[Shape, dtype[ScalarT]]: ...
 @overload
 def zeros[N: IntVar, ScalarT: generic](
-    shape: Int[N], dtype: dtype[ScalarT], order: str = ...
+    shape: Int[N],
+    dtype: dtype[ScalarT],
+    order: str = ...,
+    *,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
 ) -> ndarray[[N], dtype[ScalarT]]: ...
 @overload
 def zeros[Shape: IntTuple](
-    shape: Shape, dtype: None = ..., order: str = ...
+    shape: Shape,
+    dtype: None = ...,
+    order: str = ...,
+    *,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
 ) -> ndarray[Shape, dtype[float64]]: ...
 @overload
 def zeros[N: IntVar](
-    shape: Int[N], dtype: None = ..., order: str = ...
+    shape: Int[N],
+    dtype: None = ...,
+    order: str = ...,
+    *,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
 ) -> ndarray[[N], dtype[float64]]: ...
 @overload
 def zeros[Shape: IntTuple](
-    shape: Shape, dtype: Any, order: str = ...
+    shape: Shape,
+    dtype: Any,
+    order: str = ...,
+    *,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
 ) -> ndarray[Shape]: ...
 @overload
-def zeros[N: IntVar](shape: Int[N], dtype: Any, order: str = ...) -> ndarray[[N]]: ...
+def zeros[N: IntVar](
+    shape: Int[N],
+    dtype: Any,
+    order: str = ...,
+    *,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
+) -> ndarray[[N]]: ...
 @overload
 def ones[Shape: IntTuple, ScalarT: generic](
-    shape: Shape, dtype: type[ScalarT], order: str = ...
+    shape: Shape,
+    dtype: type[ScalarT],
+    order: str = ...,
+    *,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
 ) -> ndarray[Shape, dtype[ScalarT]]: ...
 @overload
 def ones[N: IntVar, ScalarT: generic](
-    shape: Int[N], dtype: type[ScalarT], order: str = ...
+    shape: Int[N],
+    dtype: type[ScalarT],
+    order: str = ...,
+    *,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
 ) -> ndarray[[N], dtype[ScalarT]]: ...
 @overload
 def ones[Shape: IntTuple, ScalarT: generic](
-    shape: Shape, dtype: dtype[ScalarT], order: str = ...
+    shape: Shape,
+    dtype: dtype[ScalarT],
+    order: str = ...,
+    *,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
 ) -> ndarray[Shape, dtype[ScalarT]]: ...
 @overload
 def ones[N: IntVar, ScalarT: generic](
-    shape: Int[N], dtype: dtype[ScalarT], order: str = ...
+    shape: Int[N],
+    dtype: dtype[ScalarT],
+    order: str = ...,
+    *,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
 ) -> ndarray[[N], dtype[ScalarT]]: ...
 @overload
 def ones[Shape: IntTuple](
-    shape: Shape, dtype: None = ..., order: str = ...
+    shape: Shape,
+    dtype: None = ...,
+    order: str = ...,
+    *,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
 ) -> ndarray[Shape, dtype[float64]]: ...
 @overload
 def ones[N: IntVar](
-    shape: Int[N], dtype: None = ..., order: str = ...
+    shape: Int[N],
+    dtype: None = ...,
+    order: str = ...,
+    *,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
 ) -> ndarray[[N], dtype[float64]]: ...
 @overload
 def ones[Shape: IntTuple](
-    shape: Shape, dtype: Any, order: str = ...
+    shape: Shape,
+    dtype: Any,
+    order: str = ...,
+    *,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
 ) -> ndarray[Shape]: ...
 @overload
-def ones[N: IntVar](shape: Int[N], dtype: Any, order: str = ...) -> ndarray[[N]]: ...
+def ones[N: IntVar](
+    shape: Int[N],
+    dtype: Any,
+    order: str = ...,
+    *,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
+) -> ndarray[[N]]: ...
 @overload
 def full[Shape: IntTuple, ScalarT: generic](
     shape: Shape,
     fill_value: Any,
     dtype: type[ScalarT],
     order: str = ...,
+    *,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
 ) -> ndarray[Shape, dtype[ScalarT]]: ...
 @overload
 def full[N: IntVar, ScalarT: generic](
@@ -2462,6 +2549,9 @@ def full[N: IntVar, ScalarT: generic](
     fill_value: Any,
     dtype: type[ScalarT],
     order: str = ...,
+    *,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
 ) -> ndarray[[N], dtype[ScalarT]]: ...
 @overload
 def full[Shape: IntTuple, ScalarT: generic](
@@ -2469,6 +2559,9 @@ def full[Shape: IntTuple, ScalarT: generic](
     fill_value: Any,
     dtype: dtype[ScalarT],
     order: str = ...,
+    *,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
 ) -> ndarray[Shape, dtype[ScalarT]]: ...
 @overload
 def full[N: IntVar, ScalarT: generic](
@@ -2476,52 +2569,123 @@ def full[N: IntVar, ScalarT: generic](
     fill_value: Any,
     dtype: dtype[ScalarT],
     order: str = ...,
+    *,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
 ) -> ndarray[[N], dtype[ScalarT]]: ...
 @overload
 def full[Shape: IntTuple](
-    shape: Shape, fill_value: Any, dtype: Any = ..., order: str = ...
+    shape: Shape,
+    fill_value: Any,
+    dtype: Any = ...,
+    order: str = ...,
+    *,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
 ) -> ndarray[Shape]: ...
 @overload
 def full[N: IntVar](
-    shape: Int[N], fill_value: Any, dtype: Any = ..., order: str = ...
+    shape: Int[N],
+    fill_value: Any,
+    dtype: Any = ...,
+    order: str = ...,
+    *,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
 ) -> ndarray[[N]]: ...
 @overload
 def empty[Shape: IntTuple, ScalarT: generic](
-    shape: Shape, dtype: type[ScalarT], order: str = ...
+    shape: Shape,
+    dtype: type[ScalarT],
+    order: str = ...,
+    *,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
 ) -> ndarray[Shape, dtype[ScalarT]]: ...
 @overload
 def empty[N: IntVar, ScalarT: generic](
-    shape: Int[N], dtype: type[ScalarT], order: str = ...
+    shape: Int[N],
+    dtype: type[ScalarT],
+    order: str = ...,
+    *,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
 ) -> ndarray[[N], dtype[ScalarT]]: ...
 @overload
 def empty[Shape: IntTuple, ScalarT: generic](
-    shape: Shape, dtype: dtype[ScalarT], order: str = ...
+    shape: Shape,
+    dtype: dtype[ScalarT],
+    order: str = ...,
+    *,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
 ) -> ndarray[Shape, dtype[ScalarT]]: ...
 @overload
 def empty[N: IntVar, ScalarT: generic](
-    shape: Int[N], dtype: dtype[ScalarT], order: str = ...
+    shape: Int[N],
+    dtype: dtype[ScalarT],
+    order: str = ...,
+    *,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
 ) -> ndarray[[N], dtype[ScalarT]]: ...
 @overload
 def empty[Shape: IntTuple](
-    shape: Shape, dtype: None = ..., order: str = ...
+    shape: Shape,
+    dtype: None = ...,
+    order: str = ...,
+    *,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
 ) -> ndarray[Shape, dtype[float64]]: ...
 @overload
 def empty[N: IntVar](
-    shape: Int[N], dtype: None = ..., order: str = ...
+    shape: Int[N],
+    dtype: None = ...,
+    order: str = ...,
+    *,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
 ) -> ndarray[[N], dtype[float64]]: ...
 @overload
 def empty[Shape: IntTuple](
-    shape: Shape, dtype: Any, order: str = ...
+    shape: Shape,
+    dtype: Any,
+    order: str = ...,
+    *,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
 ) -> ndarray[Shape]: ...
 @overload
-def empty[N: IntVar](shape: Int[N], dtype: Any, order: str = ...) -> ndarray[[N]]: ...
+def empty[N: IntVar](
+    shape: Int[N],
+    dtype: Any,
+    order: str = ...,
+    *,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
+) -> ndarray[[N]]: ...
 @overload
 def eye[N: IntVar, ScalarT: generic](
-    N: Int[N], M: None = ..., k: int = ..., *, dtype: type[ScalarT], order: str = ...
+    N: Int[N],
+    M: None = ...,
+    k: int = ...,
+    *,
+    dtype: type[ScalarT],
+    order: str = ...,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
 ) -> ndarray[[N, N], dtype[ScalarT]]: ...
 @overload
 def eye[N: IntVar, ScalarT: generic](
-    N: Int[N], M: None, k: int, dtype: type[ScalarT], order: str = ...
+    N: Int[N],
+    M: None,
+    k: int,
+    dtype: type[ScalarT],
+    order: str = ...,
+    *,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
 ) -> ndarray[[N, N], dtype[ScalarT]]: ...
 @overload
 def eye[N: IntVar, ScalarT: generic](
@@ -2531,18 +2695,41 @@ def eye[N: IntVar, ScalarT: generic](
     *,
     dtype: dtype[ScalarT],
     order: str = ...,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
 ) -> ndarray[[N, N], dtype[ScalarT]]: ...
 @overload
 def eye[N: IntVar, ScalarT: generic](
-    N: Int[N], M: None, k: int, dtype: dtype[ScalarT], order: str = ...
+    N: Int[N],
+    M: None,
+    k: int,
+    dtype: dtype[ScalarT],
+    order: str = ...,
+    *,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
 ) -> ndarray[[N, N], dtype[ScalarT]]: ...
 @overload
 def eye[N: IntVar](
-    N: Int[N], M: None = ..., k: int = ..., dtype: None = ..., order: str = ...
+    N: Int[N],
+    M: None = ...,
+    k: int = ...,
+    dtype: None = ...,
+    order: str = ...,
+    *,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
 ) -> ndarray[[N, N], dtype[float64]]: ...
 @overload
 def eye[N: IntVar](
-    N: Int[N], M: None = ..., k: int = ..., dtype: Any = ..., order: str = ...
+    N: Int[N],
+    M: None = ...,
+    k: int = ...,
+    dtype: Any = ...,
+    order: str = ...,
+    *,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
 ) -> ndarray[[N, N]]: ...
 @overload
 def eye[N: IntVar, M: IntVar, ScalarT: generic](
@@ -2552,6 +2739,8 @@ def eye[N: IntVar, M: IntVar, ScalarT: generic](
     *,
     dtype: type[ScalarT] | dtype[ScalarT],
     order: str = ...,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
 ) -> ndarray[[N, M], dtype[ScalarT]]: ...
 @overload
 def eye[N: IntVar, M: IntVar, ScalarT: generic](
@@ -2560,14 +2749,31 @@ def eye[N: IntVar, M: IntVar, ScalarT: generic](
     k: int,
     dtype: type[ScalarT] | dtype[ScalarT],
     order: str = ...,
+    *,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
 ) -> ndarray[[N, M], dtype[ScalarT]]: ...
 @overload
 def eye[N: IntVar, M: IntVar](
-    N: Int[N], M: Int[M], k: int = ..., dtype: None = ..., order: str = ...
+    N: Int[N],
+    M: Int[M],
+    k: int = ...,
+    dtype: None = ...,
+    order: str = ...,
+    *,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
 ) -> ndarray[[N, M], dtype[float64]]: ...
 @overload
 def eye[N: IntVar, M: IntVar](
-    N: Int[N], M: Int[M], k: int = ..., dtype: Any = ..., order: str = ...
+    N: Int[N],
+    M: Int[M],
+    k: int = ...,
+    dtype: Any = ...,
+    order: str = ...,
+    *,
+    device: Literal["cpu"] | None = None,
+    like: None = None,
 ) -> ndarray[[N, M]]: ...
 @overload
 def identity[N: IntVar, ScalarT: generic](

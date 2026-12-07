@@ -164,21 +164,45 @@ def test_full_3d_explicit_dtype() -> None:
 
 
 def test_constructor_device_and_like() -> None:
-    shape = (2, 3)
-    f32, i32 = np.float32, np.int32
-    zeros = np.zeros(shape, f32, device="cpu", like=None)  # E: No matching overload
-    ones = np.ones(4, device="cpu")  # E: No matching overload
-    empty = np.empty((2, 3), dtype=np.float32, like=None)  # E: No matching overload
-    full = np.full(shape, 7, i32, device="cpu", like=None)  # E: No matching overload
-    wide = np.eye(3, 4, device="cpu", like=None)  # E: No matching overload
-    shifted = np.eye(3, k=1, dtype=np.float32, device="cpu")  # E: No matching overload
-    assert_shape(zeros.shape, IntTuple, runtime=(2, 3))
+    zeros = np.zeros((2, 3), np.float32, device="cpu", like=None)
+    ones = np.ones(4, device="cpu")
+    empty = np.empty((2, 3), dtype=np.float32, like=None)
+    full = np.full((2, 3), 7, dtype=np.int32, device="cpu", like=None)
+    wide = np.eye(3, 4, device="cpu", like=None)
+    shifted = np.eye(3, k=1, dtype=np.float32, device="cpu")
+    unspecified = np.zeros((2, 3), device=None)
+    assert_type(zeros, np.ndarray[[2, 3], np.dtype[np.float32]])
+    assert_type(ones, np.ndarray[[4], np.dtype[np.float64]])
+    assert_type(empty, np.ndarray[[2, 3], np.dtype[np.float32]])
+    assert_type(full, np.ndarray[[2, 3], np.dtype[np.int32]])
+    assert_type(wide, np.ndarray[[3, 4], np.dtype[np.float64]])
+    assert_type(shifted, np.ndarray[[3, 3], np.dtype[np.float32]])
+    assert_type(unspecified, np.ndarray[[2, 3], np.dtype[np.float64]])
+    assert_shape(zeros.shape, (2, 3))
     assert zeros.dtype == np.dtype(np.float32)
-    assert_shape(ones.shape, IntTuple, runtime=(4,))
-    assert_shape(empty.shape, IntTuple, runtime=(2, 3))
+    assert_shape(ones.shape, (4,))
+    assert_shape(empty.shape, (2, 3))
     assert full.dtype == np.dtype(np.int32)
-    assert_shape(wide.shape, IntTuple, runtime=(3, 4))
+    assert_shape(wide.shape, (3, 4))
     assert shifted.dtype == np.dtype(np.float32)
+    assert_shape(unspecified.shape, (2, 3))
+
+
+def check_constructor_device_and_like_symbolic[N: IntVar, M: IntVar](
+    n: Int[N], m: Int[M]
+) -> None:
+    assert_type(np.zeros(n, device="cpu"), np.ndarray[[N], np.dtype[np.float64]])
+    assert_type(
+        np.ones((n, m), np.int8, like=None), np.ndarray[[N, M], np.dtype[np.int8]]
+    )
+    assert_type(np.full((n, m), 1.0, device="cpu"), np.ndarray[[N, M], Any])
+    assert_type(np.eye(n, m, device="cpu"), np.ndarray[[N, M], np.dtype[np.float64]])
+
+
+def check_constructor_rejects_other_device_and_like(other: np.ndarray) -> None:
+    np.zeros(3, device="cuda")  # E: No matching overload
+    np.ones(3, like=other)  # E: No matching overload
+    np.eye(3, like=other)  # E: No matching overload
 
 
 def check_tuple_shape_symbolic[N: IntVar, M: IntVar, K: IntVar](
