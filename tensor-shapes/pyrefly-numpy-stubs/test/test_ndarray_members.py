@@ -449,14 +449,22 @@ def test_view_dtype_keyword_and_type_combinations() -> None:
     values = np.ones((2, 3))
     int32 = np.dtype(np.int32)
 
-    cls = values.view(dtype=np.int32)  # E: Missing argument # E: Unexpected keyword
-    inst = values.view(dtype=int32)  # E: Missing argument # E: Unexpected keyword
-    text = values.view(dtype="i4")  # E: Missing argument # E: Unexpected keyword
-    pos_pair = values.view(np.int32, _ViewSubclass)  # E: No matching overload
-    kw_type = values.view(np.int32, type=_ViewSubclass)  # E: No matching overload
-    kw_pair = values.view(dtype=np.int32, type=np.ndarray)  # E: No matching overload
-    swapped = values.view(type=_ViewSubclass, dtype=np.int32)  # E: No matching overload
-    str_pair = values.view("i4", _ViewSubclass)  # E: No matching overload
+    cls = values.view(dtype=np.int32)
+    inst = values.view(dtype=int32)
+    text = values.view(dtype="i4")
+    pos_pair = values.view(np.int32, _ViewSubclass)
+    kw_type = values.view(np.int32, type=_ViewSubclass)
+    kw_pair = values.view(dtype=np.int32, type=np.ndarray)
+    swapped = values.view(type=_ViewSubclass, dtype=np.int32)
+    str_pair = values.view("i4", _ViewSubclass)
+    assert_type(cls, np.ndarray[IntTuple, np.dtype[np.int32]])
+    assert_type(inst, np.ndarray[IntTuple, np.dtype[np.int32]])
+    assert_type(text, np.ndarray[IntTuple])
+    assert_type(pos_pair, _ViewSubclass)
+    assert_type(kw_type, _ViewSubclass)
+    assert_type(kw_pair, np.ndarray)
+    assert_type(swapped, _ViewSubclass)
+    assert_type(str_pair, _ViewSubclass)
     assert_shape(values.shape, (2, 3))
 
     for reinterpreted in (cls, inst, text):

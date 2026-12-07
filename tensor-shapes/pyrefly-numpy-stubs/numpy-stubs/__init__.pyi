@@ -1654,10 +1654,14 @@ class ndarray(Generic[_ShapeT_co, _DTypeT_co]):
     def view[ArrayT: ndarray](self, type: type[ArrayT], /) -> ArrayT: ...
     @overload
     def view[ScalarT: generic](
-        self, dtype: type[ScalarT] | _dtype[ScalarT], /
+        self, /, dtype: type[ScalarT] | _dtype[ScalarT]
     ) -> ndarray[IntTuple, _dtype[ScalarT]]: ...
     @overload
-    def view(self, dtype: str, /) -> ndarray[IntTuple]: ...
+    def view(self, /, dtype: str) -> ndarray[IntTuple]: ...
+    @overload
+    def view[ArrayT: ndarray](
+        self, /, dtype: type[generic] | _dtype | str, type: type[ArrayT]
+    ) -> ArrayT: ...
 
 class ufunc:
     __name__: str
