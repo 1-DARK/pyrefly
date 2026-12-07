@@ -21,8 +21,6 @@ use compact_str::CompactString;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModulePath;
 use pyrefly_python::module_path::ModuleStyle;
-use pyrefly_python::qname::QName;
-use pyrefly_python::short_identifier::ShortIdentifier;
 use pyrefly_util::uniques::Unique;
 use ruff_python_ast::name::Name;
 use starlark_map::ordered_map::OrderedMap;
@@ -89,8 +87,6 @@ impl TypeOrd for Name {}
 impl TypeOrd for ModuleName {}
 impl TypeOrd for ModulePath {}
 impl TypeOrd for ModuleStyle {}
-impl TypeOrd for ShortIdentifier {}
-impl TypeOrd for QName {}
 impl TypeOrd for Unique {}
 
 impl<T0: TypeOrd, T1: TypeOrd> TypeOrd for (T0, T1) {
@@ -208,6 +204,7 @@ mod tests {
 
     use pyrefly_python::module::Module;
     use pyrefly_python::nesting_context::NestingContext;
+    use pyrefly_python::short_identifier::ShortIdentifier;
     use ruff_python_ast::Identifier;
     use ruff_text_size::TextRange;
     use ruff_text_size::TextSize;

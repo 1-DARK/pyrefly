@@ -1160,7 +1160,7 @@ impl Linearization {
                         .iter()
                         .rev()
                         .skip(1)
-                        .any(|class| class.qname(env) == candidate.qname(env))
+                        .any(|class| class.class_object() == candidate.class_object())
                     {
                         rejected = true;
                         break;
@@ -1175,9 +1175,7 @@ impl Linearization {
                 // Strip the selected class from all chains. Any empty chain is removed.
                 let mut chains_to_remove = Vec::new();
                 for (idx, ancestors) in ancestor_chains.iter_mut().enumerate() {
-                    if ancestors.0.last().class_object().qname(env)
-                        == selected.class_object().qname(env)
-                    {
+                    if ancestors.0.last().class_object() == selected.class_object() {
                         match ancestors.0.pop() {
                             Ok(_) => {}
                             Err(_) => chains_to_remove.push(idx),

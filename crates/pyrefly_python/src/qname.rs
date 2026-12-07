@@ -7,23 +7,21 @@
 
 //! A qualified name - name plus its location.
 
-use std::cmp::Ordering;
 use std::fmt;
 use std::fmt::Debug;
 use std::fmt::Display;
-use std::hash::Hash;
-use std::hash::Hasher;
 
 use ruff_python_ast::Identifier;
 use ruff_python_ast::name::Name;
 use ruff_text_size::TextRange;
-use ruff_text_size::TextSize;
 
 use crate::module::Module;
 use crate::module_name::ModuleName;
 use crate::module_path::ModulePath;
 use crate::nesting_context::NestingContext;
-/// A name, plus where it is defined.
+/// A name, plus where it is defined. It has no equality, hashing or ordering: it holds its
+/// identifier's range, which an edit that only moves code changes, so code identifies a definition
+/// by its id and uses a `QName` only to name and locate it.
 #[derive(Clone)]
 pub struct QName {
     name: Identifier,
@@ -45,32 +43,6 @@ impl Debug for QName {
     }
 }
 
-impl PartialEq for QName {
-    fn eq(&self, other: &Self) -> bool {
-        self.key() == other.key()
-    }
-}
-
-impl Hash for QName {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.key().hash(state);
-    }
-}
-
-impl Eq for QName {}
-
-impl PartialOrd for QName {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for QName {
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.key().cmp(&other.key())
-    }
-}
-
 impl Display for QName {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.fmt_with_location(f)
@@ -78,16 +50,6 @@ impl Display for QName {
 }
 
 impl QName {
-    fn key(&self) -> (&Name, TextSize, TextSize, ModuleName, &ModulePath) {
-        (
-            &self.name.id,
-            self.name.range.start(),
-            self.name.range.end(),
-            self.module.name(),
-            self.module.path(),
-        )
-    }
-
     pub fn new(name: Identifier, parent: NestingContext, module: Module) -> Self {
         Self {
             name,

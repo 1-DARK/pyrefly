@@ -7,11 +7,12 @@
 
 use std::path::PathBuf;
 
+use dupe::Dupe;
 use pyrefly_python::module_path::ModulePath;
 use pyrefly_python::module_path::ModulePathDetails;
 use pyrefly_python::qname::QName;
 use pyrefly_types::types::Type;
-use starlark_map::small_set::SmallSet;
+use starlark_map::small_map::SmallMap;
 #[cfg(not(target_arch = "wasm32"))]
 use tracing::warn;
 
@@ -79,11 +80,18 @@ pub fn to_real_path(path: &ModulePath) -> Option<PathBuf> {
 }
 
 pub fn collect_symbol_def_paths(env: &dyn TypeEnv, t: &Type) -> Vec<(QName, PathBuf)> {
-    let mut tracked_def_locs = SmallSet::new();
-    t.universe(&mut |t| tracked_def_locs.extend(t.qname(env)));
-    tracked_def_locs
+    // A type can name a definition more than once, so keep one entry per location.
+    let mut definitions = SmallMap::new();
+    t.universe(&mut |t| {
+        if let Some(qname) = t.qname(env) {
+            definitions
+                .entry((qname.module_path().dupe(), qname.range()))
+                .or_insert(qname);
+        }
+    });
+    definitions
         .into_iter()
-        .map(|qname| {
+        .map(|(_, qname)| {
             let module_path = qname.module_path();
             let file_path = match module_path.details() {
                 ModulePathDetails::BundledTypeshed(_)
