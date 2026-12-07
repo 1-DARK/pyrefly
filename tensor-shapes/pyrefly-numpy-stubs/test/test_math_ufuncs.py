@@ -102,6 +102,31 @@ def test_binary_ufunc_at_is_in_place() -> None:
     assert_shape(values.shape, (3,))
 
 
+def test_binary_ufunc_reduceat_accepts_indices_keyword() -> None:
+    values = np.arange(6)
+    out = np.zeros(2, dtype=values.dtype)
+
+    positional = np.add.reduceat(values, [0, 3])
+    keyword = np.add.reduceat(
+        values,
+        indices=[0, 3],  # E: Missing positional argument `indices`
+    )
+    configured = np.add.reduceat(
+        values,
+        indices=[0, 3],  # E: Missing positional argument `indices`
+        axis=0,
+        dtype=np.float64,
+    )
+    positional_options = np.add.reduceat(values, [0, 3], 0, None, out)
+
+    assert_shape(positional.shape, IntTuple, runtime=(2,))
+    assert_shape(keyword.shape, IntTuple, runtime=(2,))
+    assert positional.dtype == keyword.dtype == values.dtype
+    assert_shape(configured.shape, IntTuple, runtime=(2,))
+    assert configured.dtype == np.float64
+    assert positional_options is out
+
+
 def test_multi_output_ufuncs_preserve_shapes() -> None:
     matrix = np.ones((2, 3))
     row = np.full((1, 3), 2.0)
