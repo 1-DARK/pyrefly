@@ -1085,7 +1085,6 @@ def test(kwargs: Mapping[str, int]):
 );
 
 testcase!(
-    bug = "Call keyword splats require a full Mapping",
     test_splat_kwargs_structural_mapping,
     r#"
 from collections.abc import Iterable
@@ -1113,10 +1112,10 @@ def test(
     incompatible_lookup: IncompatibleLookup,
 ) -> None:
     assert_type({**good}, dict[str, int])
-    accept(**good)  # E: Expected argument after ** to be a mapping
-    named(**good)  # E: Expected argument after ** to be a mapping # E: Missing argument `x`
-    accept(**wrong_key)  # E: Expected argument after ** to be a mapping
-    accept(**wrong_value)  # E: Expected argument after ** to be a mapping
+    accept(**good)
+    named(**good)
+    accept(**wrong_key)  # E: Expected argument after ** to have `str` keys, got: int
+    accept(**wrong_value)  # E: Unpacked keyword argument `bytes` is not assignable to parameter `**kwargs` with type `int`
     accept(**missing_lookup)  # E: Expected argument after ** to be a mapping
     accept(**incompatible_lookup)  # E: Expected argument after ** to be a mapping
 "#,

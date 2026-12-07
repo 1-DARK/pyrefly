@@ -2032,7 +2032,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             }
                         }
                     } else {
-                        match self.unwrap_mapping(&ty) {
+                        match self.unwrap_mapping_for_unpacking(&ty) {
                             Some((key, value)) => {
                                 if self.is_subset_eq(
                                     &key,
