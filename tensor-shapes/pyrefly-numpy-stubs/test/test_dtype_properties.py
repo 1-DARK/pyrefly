@@ -537,10 +537,10 @@ def test_dtype_hasobject() -> None:
 
 def test_dtype_class_getitem() -> None:
     values = np.zeros((2,), dtype=np.float64)
-    alias = np.dtype.__class_getitem__(np.float64)  # E: no class attribute
+    alias = np.dtype.__class_getitem__(np.float64)
 
     assert_shape(values.shape, (2,))
-    assert_type(alias, GenericAlias)  # E: assert_type
+    assert_type(alias, GenericAlias)
     assert alias.__origin__ is np.dtype
     assert alias.__args__ == (np.float64,)
 
@@ -549,23 +549,23 @@ def test_dtype_ordering_comparisons() -> None:
     narrow = np.dtype(np.float32)
     wide = np.dtype(np.float64)
 
-    assert_type(narrow < wide, bool)  # E: not supported
-    assert_type(narrow <= wide, bool)  # E: not supported
-    assert_type(wide > narrow, bool)  # E: not supported
-    assert_type(wide >= narrow, bool)  # E: not supported
-    assert narrow < wide  # E: not supported
-    assert narrow <= wide  # E: not supported
-    assert wide > narrow  # E: not supported
-    assert wide >= narrow  # E: not supported
-    assert not wide < narrow  # E: not supported
-    assert not narrow > wide  # E: not supported
+    assert_type(narrow < wide, bool)
+    assert_type(narrow <= wide, bool)
+    assert_type(wide > narrow, bool)
+    assert_type(wide >= narrow, bool)
+    assert narrow < wide
+    assert narrow <= wide
+    assert wide > narrow
+    assert wide >= narrow
+    assert not wide < narrow
+    assert not narrow > wide
 
-    assert_type(narrow <= "f8", bool)  # E: not supported
-    assert_type(wide >= np.float32, bool)  # E: not supported
-    assert_type(wide <= None, bool)  # E: not supported
-    assert narrow <= "f8"  # E: not supported
-    assert wide >= np.float32  # E: not supported
-    assert wide <= None  # E: not supported
+    assert_type(narrow <= "f8", bool)
+    assert_type(wide >= np.float32, bool)
+    assert_type(wide <= None, bool)
+    assert narrow <= "f8"
+    assert wide >= np.float32
+    assert wide <= None
 
     with assert_raises(TypeError):
         _ = wide < 1  # E: not supported
@@ -573,14 +573,14 @@ def test_dtype_ordering_comparisons() -> None:
 
 def test_dtype_newbyteorder() -> None:
     array = np.zeros((2,), dtype=np.float64)
-    swapped = array.dtype.newbyteorder("S")  # E: no attribute
-    default = array.dtype.newbyteorder()  # E: no attribute
+    swapped = array.dtype.newbyteorder("S")
+    default = array.dtype.newbyteorder()
     native = swapped.newbyteorder("=")
 
     assert_shape(array.shape, (2,))
-    assert_type(swapped, np.dtype[np.float64])  # E: assert_type
-    assert_type(default, np.dtype[np.float64])  # E: assert_type
-    assert_type(native, np.dtype[np.float64])  # E: assert_type
+    assert_type(swapped, np.dtype[np.float64])
+    assert_type(default, np.dtype[np.float64])
+    assert_type(native, np.dtype[np.float64])
     assert not swapped.isnative
     assert not default.isnative
     assert native.isnative
