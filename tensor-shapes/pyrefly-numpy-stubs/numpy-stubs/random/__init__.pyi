@@ -32,6 +32,7 @@ from numpy.random._generator import (
     _DTypeLikeI64,
     _MethodExp,
     _NDArrayLikeFloat,
+    _NDArrayLikeInt,
     Generator as _NumpyGenerator,
 )
 
@@ -719,6 +720,84 @@ class Generator(_NumpyGenerator):
     def exponential(
         self, /, scale: _ArrayLikeFloat_co, size: None = None
     ) -> _ArrayF64 | Any: ...
+    @overload
+    def poisson(self, /, lam: _FloatLike_co = 1.0, size: None = None) -> int: ...
+    # With `size`, the result has exactly that shape, and NumPy raises if `lam`
+    # does not broadcast to it.
+    @overload
+    def poisson[N: IntVar](
+        self, /, lam: _ArrayLikeFloat_co, size: Int[N]
+    ) -> ndarray[[N], dtype[int64]]: ...
+    @overload
+    def poisson[Shape: IntTuple](
+        self, /, lam: _ArrayLikeFloat_co, size: Shape
+    ) -> ndarray[Shape, dtype[int64]]: ...
+    @overload
+    def poisson[N: IntVar](
+        self, /, lam: _ArrayLikeFloat_co = 1.0, *, size: Int[N]
+    ) -> ndarray[[N], dtype[int64]]: ...
+    @overload
+    def poisson[Shape: IntTuple](
+        self, /, lam: _ArrayLikeFloat_co = 1.0, *, size: Shape
+    ) -> ndarray[Shape, dtype[int64]]: ...
+    # Without `size`, the result has the shape of `lam`.
+    @overload
+    def poisson[Shape: IntTuple](
+        self, /, lam: ndarray[Shape], size: None = None
+    ) -> ndarray[Shape, dtype[int64]]: ...
+    @overload
+    def poisson(
+        self, /, lam: _ArrayLikeFloat_co = 1.0, *, size: _ShapeLike
+    ) -> NDArray[int64]: ...
+    @overload
+    def poisson(
+        self, /, lam: _ArrayLikeFloat_co, size: _ShapeLike
+    ) -> NDArray[int64]: ...
+    @overload
+    def poisson(
+        self, /, lam: _NDArrayLikeFloat, size: None = None
+    ) -> NDArray[int64]: ...
+    @overload
+    def poisson(
+        self, /, lam: _ArrayLikeFloat_co, size: None = None
+    ) -> NDArray[int64] | Any: ...
+    @overload
+    def binomial(self, /, n: int, p: _FloatLike_co, size: None = None) -> int: ...
+    # With `size`, the result has exactly that shape, and NumPy raises if `n` or
+    # `p` does not broadcast to it.
+    @overload
+    def binomial[N: IntVar](
+        self, /, n: _ArrayLikeInt_co, p: _ArrayLikeFloat_co, size: Int[N]
+    ) -> ndarray[[N], dtype[int64]]: ...
+    @overload
+    def binomial[Shape: IntTuple](
+        self, /, n: _ArrayLikeInt_co, p: _ArrayLikeFloat_co, size: Shape
+    ) -> ndarray[Shape, dtype[int64]]: ...
+    # Without `size`, the result has the broadcast shape of `n` and `p`.
+    @overload
+    def binomial[NShape: IntTuple = [], PShape: IntTuple = []](
+        self,
+        /,
+        n: ndarray[NShape] | int,
+        p: ndarray[PShape] | float,
+        size: None = None,
+    ) -> ndarray[broadcast(NShape, PShape), dtype[int64]]: ...
+    @overload
+    def binomial(
+        self, /, n: _ArrayLikeInt_co, p: _ArrayLikeFloat_co, size: _ShapeLike
+    ) -> NDArray[int64]: ...
+    @overload
+    def binomial(
+        self, /, n: _ArrayLikeInt_co, p: _NDArrayLikeFloat, size: None = None
+    ) -> NDArray[int64]: ...
+    @overload
+    def binomial(
+        self, /, n: _NDArrayLikeInt, p: _ArrayLikeFloat_co, size: None = None
+    ) -> NDArray[int64]: ...
+    @overload
+    def binomial(
+        self, /, n: _ArrayLikeInt_co, p: _ArrayLikeFloat_co, size: None = None
+    ) -> NDArray[int64] | Any: ...
     @overload
     def choice(
         self,

@@ -499,3 +499,87 @@ def check_choice_and_permutation_symbolic_shapes[N: IntVar, M: IntVar](
     assert_type(rng.choice(10, n), np.ndarray[[N], np.dtype[np.int64]])
     assert_type(rng.permutation(n), np.ndarray[[N], np.dtype[np.int64]])
     assert_type(rng.permutation(a), np.ndarray[[N, M], np.dtype[np.float64]])
+
+
+def check_poisson_and_binomial_return_int_without_size() -> None:
+    rng = np.random.default_rng(0)
+    assert_type(rng.poisson(), int)
+    assert_type(rng.poisson(3.0), int)
+    assert_type(rng.binomial(10, 0.5), int)
+
+
+def test_poisson_and_binomial_int_size() -> None:
+    rng = np.random.default_rng(0)
+    result = rng.poisson(size=5)
+    assert_type(result, np.ndarray[[5], np.dtype[np.int64]])
+    assert_shape(result.shape, (5,))
+    positional = rng.poisson(3.0, 5)
+    assert_type(positional, np.ndarray[[5], np.dtype[np.int64]])
+    assert_shape(positional.shape, (5,))
+    assert_shape(rng.binomial(10, 0.5, 5).shape, (5,))
+    assert_shape(rng.binomial(10, 0.5, size=5).shape, (5,))
+
+
+def test_poisson_and_binomial_tuple_size() -> None:
+    rng = np.random.default_rng(0)
+    result = rng.binomial(10, 0.5, (2, 3))
+    assert_type(result, np.ndarray[[2, 3], np.dtype[np.int64]])
+    assert_shape(result.shape, (2, 3))
+    keyword = rng.poisson(size=(2, 3))
+    assert_type(keyword, np.ndarray[[2, 3], np.dtype[np.int64]])
+    assert_shape(keyword.shape, (2, 3))
+    positional = rng.poisson(3.0, (2, 3))
+    assert_type(positional, np.ndarray[[2, 3], np.dtype[np.int64]])
+    assert_shape(positional.shape, (2, 3))
+
+
+def test_poisson_and_binomial_array_parameters_with_size() -> None:
+    rng = np.random.default_rng(0)
+    result = rng.binomial(np.full(3, 10), 0.5, size=(2, 3))
+    assert_type(result, np.ndarray[[2, 3], np.dtype[np.int64]])
+    assert_shape(result.shape, (2, 3))
+    assert_shape(rng.poisson(np.ones(3), size=(2, 3)).shape, (2, 3))
+
+
+def test_poisson_array_lam_without_size() -> None:
+    rng = np.random.default_rng(0)
+    result = rng.poisson(np.ones((2, 3)))
+    assert_type(result, np.ndarray[[2, 3], np.dtype[np.int64]])
+    assert_shape(result.shape, (2, 3))
+
+
+def test_binomial_array_parameters_without_size() -> None:
+    rng = np.random.default_rng(0)
+    result = rng.binomial(np.full(3, 10), np.full((2, 1), 0.5))
+    assert_type(result, np.ndarray[[2, 3], np.dtype[np.int64]])
+    assert_shape(result.shape, (2, 3))
+    assert_shape(rng.binomial(np.full(3, 10), 0.5).shape, (3,))
+    assert_shape(rng.binomial(10, np.full((2, 1), 0.5)).shape, (2, 1))
+    assert_shape(rng.binomial(np.ones(3, dtype=np.bool_), 0.5).shape, (3,))
+
+
+def test_poisson_and_binomial_list_size_and_parameters() -> None:
+    rng = np.random.default_rng(0)
+    assert_shape(rng.poisson(size=[2, 3]).shape, IntTuple, runtime=(2, 3))
+    assert_shape(rng.binomial(10, 0.5, [2, 3]).shape, IntTuple, runtime=(2, 3))
+    assert_shape(rng.poisson([1.0, 2.0]).shape, IntTuple, runtime=(2,))
+    assert_shape(rng.binomial([10, 20], 0.5).shape, IntTuple, runtime=(2,))
+
+
+def test_binomial_mismatched_parameters() -> None:
+    rng = np.random.default_rng(0)
+    with assert_raises(ValueError):
+        rng.binomial(np.full(3, 10), np.full(2, 0.5))  # E: Cannot broadcast
+
+
+def check_poisson_and_binomial_symbolic_shapes[N: IntVar, M: IntVar](
+    n: Int[N],
+    trials: np.ndarray[[N, 1], np.dtype[np.int64]],
+    p: np.ndarray[[M]],
+    lam: np.ndarray[[N, M]],
+) -> None:
+    rng = np.random.default_rng(0)
+    assert_type(rng.poisson(size=n), np.ndarray[[N], np.dtype[np.int64]])
+    assert_type(rng.poisson(lam), np.ndarray[[N, M], np.dtype[np.int64]])
+    assert_type(rng.binomial(10, 0.5, n), np.ndarray[[N], np.dtype[np.int64]])
+    assert_type(rng.binomial(trials, p), np.ndarray[[N, M], np.dtype[np.int64]])
