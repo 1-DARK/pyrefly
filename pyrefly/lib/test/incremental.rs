@@ -218,31 +218,10 @@ impl Incremental {
         res
     }
 
-    /// Run a check, and expect the same errors, at the same locations, as a check of the same files
-    /// from scratch.
-    fn check_matches_fresh_check(&mut self, want: &[&str]) {
-        let incremental = self.unchecked(want);
-        let mut fresh = Incremental::with_files(self.files.clone());
-        for (module, contents) in self.data.0.lock().iter() {
-            fresh.set(module.as_str(), contents);
-        }
-        let fresh = fresh.unchecked(want);
-        let show = |result: &IncrementalResult| {
-            result
-                .errors
-                .collect_display_errors()
-                .iter()
-                .map(|e| format!("{} {}: {}", e.path(), e.display_range(), e.msg()))
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(show(&incremental), show(&fresh));
-    }
-
-    /// Run a check, expecting to recompute `recompute`, and check that the modules in `want` have
-    /// the errors and exported answers that checking the same sources from scratch gives.
-    fn check_matches_clean(&mut self, want: &[&str], recompute: &[&str]) -> IncrementalResult {
+    /// Run a check, and check that the modules in `want` have the errors, at the same locations,
+    /// and the exported answers that checking the same sources from scratch gives.
+    fn check_matches_clean(&mut self, want: &[&str]) -> IncrementalResult {
         let res = self.unchecked(want);
-        res.check_recompute(recompute);
         let mut clean = Incremental::with_files(self.files.clone());
         for (m, contents) in self.data.0.lock().iter() {
             clean.set(m.as_str(), contents);
@@ -1199,7 +1178,8 @@ fn test_stale_typed_dict() {
     i.set("foo", "class D: x: int");
 
     // `baz` uses `D2` without reading anything of `D`, so it is not rechecked.
-    i.check_matches_clean(&["main"], &["main", "foo", "bar"]);
+    i.check_matches_clean(&["main"])
+        .check_recompute(&["main", "foo", "bar"]);
 }
 
 #[test]
@@ -1763,10 +1743,8 @@ fn test_changes_after_cycle_detection_are_committed() {
     i.check(&["foo", "bar", "main"], &["bar", "foo", "main"]);
 
     i.set("foo", "import bar\nz = ''\nx = (bar.y, z)");
-    i.check_matches_clean(
-        &["foo", "bar", "main"],
-        &["bar", "bar", "foo", "foo", "foo", "main", "main"],
-    );
+    i.check_matches_clean(&["foo", "bar", "main"])
+        .check_recompute(&["bar", "bar", "foo", "foo", "foo", "main", "main"]);
 }
 
 /// Test a more complex non-overlapping case with a chain of re-exports.
@@ -1813,7 +1791,8 @@ fn test_class_field_type_change_propagates() {
     // Change A's field type from int to str - modules should be recomputed
     i.set("foo", "class A:\n    x: str = 'hello'");
     // `bar` declares a field of type `A` without reading `x`, so it is not rechecked.
-    i.check_matches_clean(&["main"], &["main", "foo"]);
+    i.check_matches_clean(&["main"])
+        .check_recompute(&["main", "foo"]);
 }
 
 /// Test that class base type change propagates through the dependency chain.
@@ -1836,7 +1815,8 @@ fn test_class_base_type_change_propagates() {
     // Change Base's method return type - main should be recomputed
     i.set("foo", "class Base:\n    def m(self) -> str: return 'hello'");
     // `bar` declares `Derived` without reading `m`, so it is not rechecked.
-    i.check_matches_clean(&["main"], &["main", "foo"]);
+    i.check_matches_clean(&["main"])
+        .check_recompute(&["main", "foo"]);
 }
 
 /// Test that class MRO change propagates when a base class is added/removed.
@@ -1883,7 +1863,8 @@ fn test_base_class_field_change_derived_import_only() {
     // Change x to str - main should see the updated type (error)
     i.set("foo", "class Base:\n    x: str = 'hello'");
     // `bar` declares `Derived` without reading `x`, so it is not rechecked.
-    i.check_matches_clean(&["foo", "main"], &["main", "foo"]);
+    i.check_matches_clean(&["foo", "main"])
+        .check_recompute(&["main", "foo"]);
 }
 
 /// Test that dataclass field changes propagate through the dependency chain.
@@ -1986,7 +1967,8 @@ fn test_class_method_signature_change_propagates() {
     // Change method to require an argument - main should see an error
     i.set("foo", "class A:\n    def m(self, n: int) -> int: return n");
     // `bar` declares a field of type `A` without reading `m`, so it is not rechecked.
-    i.check_matches_clean(&["main"], &["main", "foo"]);
+    i.check_matches_clean(&["main"])
+        .check_recompute(&["main", "foo"]);
 }
 
 /// Test generic class type parameter changes propagate.
@@ -2013,7 +1995,8 @@ fn test_generic_class_type_param_change_propagates() {
     i.set("foo", "class Container:\n    items: list[str]");
     // `bar` declares a field of type `Container` without reading `items`, so it is not
     // rechecked.
-    i.check_matches_clean(&["main"], &["main", "foo"]);
+    i.check_matches_clean(&["main"])
+        .check_recompute(&["main", "foo"]);
 }
 
 /// Test that NamedTuple field changes propagate correctly.
@@ -2100,7 +2083,8 @@ fn test_four_level_class_field_chain() {
 
     i.set("foo", "class A:\n    val: str = 'hello'");
     // `bar` declares a field of type `A` without reading `val`, so it is not rechecked.
-    i.check_matches_clean(&["main"], &["main", "foo"]);
+    i.check_matches_clean(&["main"])
+        .check_recompute(&["main", "foo"]);
 }
 
 /// Test that star import invalidates when the export *set* changes.
@@ -2997,7 +2981,7 @@ fn test_type_var_added_before_another_type_var() {
         "from typing import TypeVar\nU = TypeVar(\"U\")\ndef f():\n    T = TypeVar(\"T\")\nT = TypeVar(\"T\")\nX = (T,)\n",
     );
     i.check_ignoring_expectations(&["main", "foo"], &["foo"]);
-    i.check_matches_fresh_check(&["main", "foo"]);
+    i.check_matches_clean(&["main", "foo"]);
 }
 
 /// A function added before another function with the same name in the same scope, such as an
@@ -4668,7 +4652,8 @@ fn test_own_class_read_through_cycle_after_fewer_classes() {
     i.check(&["foo", "bar"], &["foo", "bar"]);
 
     i.set("foo", "from bar import Sub\nclass Foo: ...\nsub = Sub()");
-    i.check_matches_clean(&["foo", "bar"], &["foo"]);
+    i.check_matches_clean(&["foo", "bar"])
+        .check_recompute(&["foo"]);
 }
 
 /// Like `test_own_class_read_through_cycle_after_fewer_classes`, but `foo` reads its enum `E` back
@@ -4690,7 +4675,8 @@ fn test_own_enum_read_through_cycle_after_fewer_classes() {
     i.check(&["foo", "bar"], &["foo", "bar"]);
 
     i.set("foo", &foo(""));
-    i.check_matches_clean(&["foo", "bar"], &["foo"]);
+    i.check_matches_clean(&["foo", "bar"])
+        .check_recompute(&["foo"]);
 }
 
 // In the `test_stale_cycle_` tests below, the edit makes `a` read back, through `b`, a value that
@@ -5672,10 +5658,10 @@ class C:
     let main = format!("from foo import C\nv = C().d\n{}", "x = 1\n".repeat(40));
     i.set("foo", &foo(""));
     i.set("main", &main);
-    i.check_matches_fresh_check(&["main", "foo"]);
+    i.check_matches_clean(&["main", "foo"]);
 
     i.set("foo", &foo("# a\n# b\n# c"));
-    i.check_matches_fresh_check(&["main", "foo"]);
+    i.check_matches_clean(&["main", "foo"]);
 }
 
 /// A dataclass reports the descriptors of its own fields only, so an edit to the module of its
@@ -5703,10 +5689,10 @@ class Base:
     );
     i.set("foo", &foo(""));
     i.set("main", &main);
-    i.check_matches_fresh_check(&["main", "foo"]);
+    i.check_matches_clean(&["main", "foo"]);
 
     i.set("foo", &foo("# a\n# b\n# c"));
-    i.check_matches_fresh_check(&["main", "foo"]);
+    i.check_matches_clean(&["main", "foo"]);
 }
 
 /// A module that reads one field of a class is not rechecked when another field of the class
@@ -5726,7 +5712,8 @@ fn test_reader_of_unchanged_class_field_is_not_rechecked() {
     i.check(&["main", "bar", "foo"], &["main", "bar", "foo"]);
 
     i.set("foo", "class Hub:\n    a: int = 1\n    b: str = ''");
-    i.check_matches_clean(&["main", "bar", "foo"], &["foo", "main"]);
+    i.check_matches_clean(&["main", "bar", "foo"])
+        .check_recompute(&["foo", "main"]);
 }
 
 /// Renaming a reverse relation changes only the synthesized fields of the related model. A module
@@ -5803,7 +5790,8 @@ fn test_class_declarations_change_rechecks_attribute_readers() {
         "foo",
         "# moved\n\nclass Hub:\n    a: int = 1\n    b: int = 2\n    c: int = 3",
     );
-    i.check_matches_clean(&["main", "bar", "foo"], &["bar", "foo", "main"]);
+    i.check_matches_clean(&["main", "bar", "foo"])
+        .check_recompute(&["bar", "foo", "main"]);
 }
 
 const FIELDS: ClassRowChange = ClassRowChange {
@@ -6248,6 +6236,6 @@ class Mixed(Generic[{parameter}, U]):
             result.errors.collect_display_errors().len(),
             expected_errors
         );
-        i.check_matches_fresh_check(&["main"]);
+        i.check_matches_clean(&["main"]);
     }
 }
