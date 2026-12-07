@@ -49,6 +49,48 @@ assert_type(Child().test2(), type[Child])
 );
 
 testcase!(
+    bug = "Class-body lambdas do not capture the implicit class",
+    test_class_body_lambda_captures_dunder_class,
+    r#"
+from collections.abc import Callable
+from typing import assert_type
+
+class Base:
+    capture = lambda: __class__  # E: Could not find name `__class__`
+    nested = lambda: lambda: __class__  # E: Could not find name `__class__`
+    parameter: Callable[[int], int] = lambda __class__: __class__
+
+    def through_method(self):
+        return lambda: __class__
+
+    class Inner:
+        capture = lambda: __class__  # E: Could not find name `__class__`
+
+class Child(Base): ...
+
+assert_type(Base.capture(), type[Base])  # E: assert_type
+assert_type(Child.capture(), type[Base])  # E: assert_type
+assert_type(Base.nested()(), type[Base])  # E: assert_type
+assert_type(Base().through_method()(), type[Base])
+assert_type(Base.Inner.capture(), type[Base.Inner])  # E: assert_type
+assert_type(Base.parameter(42), int)
+"#,
+);
+
+testcase!(
+    test_class_body_lambda_dunder_class_shadowing,
+    r#"
+class C:
+    ordinary_name = 1
+    lookup = lambda: ordinary_name  # E: Could not find name `ordinary_name`
+    read_before_assignment = lambda: (__class__, (__class__ := int))  # E: Could not find name `__class__`
+    nested_read_before_assignment = lambda: lambda: (__class__, (__class__ := int))  # E: Could not find name `__class__`
+    read_before_nested_default = lambda: (__class__, lambda x=(__class__ := int): x)  # E: Could not find name `__class__`
+    read_before_comprehension_assignment = lambda: (__class__, [(__class__ := int) for _ in [0]])  # E: Could not find name `__class__`
+"#,
+);
+
+testcase!(
     test_nested_function_can_access_dunder_class,
     r#"
 class Base:
