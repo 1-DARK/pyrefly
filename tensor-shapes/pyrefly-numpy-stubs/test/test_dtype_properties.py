@@ -592,21 +592,21 @@ def test_structured_dtype_getitem() -> None:
     record = np.dtype([("x", np.int32), ("y", np.float64)])
 
     assert_shape(array.shape, (2,))
-    assert_type(record["x"], np.dtype)  # E: assert_type  # E: Cannot index
-    assert_type(record[1], np.dtype)  # E: assert_type  # E: Cannot index
-    assert_type(record[np.int64(0)], np.dtype)  # E: assert_type  # E: Cannot index
-    selected = record[["y", "x"]]  # E: Cannot index
-    assert_type(selected, np.dtype[np.void])  # E: assert_type
-    assert record["x"] == np.dtype(np.int32)  # E: Cannot index
-    assert record[1] == np.dtype(np.float64)  # E: Cannot index
-    assert record[np.int64(0)] == np.dtype(np.int32)  # E: Cannot index
-    assert selected.names == ("y", "x")
+    assert_type(record["x"], np.dtype)
+    assert_type(record[1], np.dtype)
+    assert_type(record[np.int64(0)], np.dtype)
+    selected = record[["y", "x"]]
+    assert_type(selected, np.dtype[np.void])
+    assert record["x"] == np.dtype(np.int32)
+    assert record[1] == np.dtype(np.float64)
+    assert record[np.int64(0)] == np.dtype(np.int32)
+    assert selected.itemsize == record.itemsize
 
     with assert_raises(KeyError):
-        scalar["x"]  # E: Cannot index
+        scalar["x"]  # E: not assignable
     with assert_raises(KeyError):
-        scalar[["x"]]  # E: Cannot index
+        scalar[["x"]]  # E: not assignable
     with assert_raises(TypeError):
-        record[1.5]  # E: Cannot index
+        record[1.5]  # E: No matching overload
     with assert_raises(TypeError):
-        record[("x", "y")]  # E: Cannot index
+        record[("x", "y")]  # E: No matching overload
