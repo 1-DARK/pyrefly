@@ -52,14 +52,18 @@ env:
 jobs:
   size:
     if: >-
-      ${{ github.event_name == 'pull_request_target'
-          && contains(fromJSON('["opened", "synchronize", "reopened"]'), github.event.action) }}
+      ${{ (github.event_name == 'pull_request_target'
+           && contains(fromJSON('["opened", "synchronize", "reopened"]'), github.event.action))
+          || (github.event_name == 'workflow_dispatch'
+              && inputs.scenario == 'Update state on one PR' && !inputs.dry_run) }}
     # A called workflow can only narrow the permissions it inherits.
     permissions:
       contents: read
       issues: write
       pull-requests: write
     uses: ./.github/workflows/automation_label_pr_size.yml
+    with:
+      pr_number: ${{ github.event.pull_request.number || inputs.pr_number }}
 
   select-prs:
     if: >-
