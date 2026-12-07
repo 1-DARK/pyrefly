@@ -1085,6 +1085,44 @@ def test(kwargs: Mapping[str, int]):
 );
 
 testcase!(
+    bug = "Call keyword splats require a full Mapping",
+    test_splat_kwargs_structural_mapping,
+    r#"
+from collections.abc import Iterable
+from typing import assert_type
+
+class KeywordSource[K, V]:
+    def keys(self) -> Iterable[K]: ...
+    def __getitem__(self, key: K, /) -> V: ...
+
+class KeysOnly:
+    def keys(self) -> Iterable[str]: ...
+
+class IncompatibleLookup:
+    def keys(self) -> Iterable[str]: ...
+    def __getitem__(self, key: int, /) -> int: ...
+
+def accept(**kwargs: int) -> None: ...
+def named(*, x: int) -> None: ...
+
+def test(
+    good: KeywordSource[str, int],
+    wrong_key: KeywordSource[int, int],
+    wrong_value: KeywordSource[str, bytes],
+    missing_lookup: KeysOnly,
+    incompatible_lookup: IncompatibleLookup,
+) -> None:
+    assert_type({**good}, dict[str, int])
+    accept(**good)  # E: Expected argument after ** to be a mapping
+    named(**good)  # E: Expected argument after ** to be a mapping # E: Missing argument `x`
+    accept(**wrong_key)  # E: Expected argument after ** to be a mapping
+    accept(**wrong_value)  # E: Expected argument after ** to be a mapping
+    accept(**missing_lookup)  # E: Expected argument after ** to be a mapping
+    accept(**incompatible_lookup)  # E: Expected argument after ** to be a mapping
+"#,
+);
+
+testcase!(
     test_splat_kwargs_subclass,
     r#"
 class Counter[T](dict[T, int]): ...
