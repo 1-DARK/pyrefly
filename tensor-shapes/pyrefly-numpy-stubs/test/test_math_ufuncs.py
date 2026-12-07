@@ -109,11 +109,11 @@ def test_binary_ufunc_reduceat_accepts_indices_keyword() -> None:
     positional = np.add.reduceat(values, [0, 3])
     keyword = np.add.reduceat(
         values,
-        indices=[0, 3],  # E: Missing positional argument `indices`
+        indices=[0, 3],
     )
     configured = np.add.reduceat(
         values,
-        indices=[0, 3],  # E: Missing positional argument `indices`
+        indices=[0, 3],
         axis=0,
         dtype=np.float64,
     )
