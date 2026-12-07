@@ -1663,11 +1663,9 @@ impl Type {
                 *found = true;
                 return;
             }
-            // Unknown types in `__wrapped__` do not make the wrapper's signature unknown.
-            if ty
-                .toplevel_func_metadata()
-                .is_some_and(|metadata| metadata.flags.wrapped.is_some())
-            {
+            // Unknown types in function metadata, such as `__wrapped__` or a descriptor class
+            // from `@cached_property`, do not make the function's signature unknown.
+            if ty.toplevel_func_metadata().is_some() {
                 for (signature, _) in ty.toplevel_callable_signatures() {
                     signature.visit(&mut |child| walk(child, style, found));
                 }

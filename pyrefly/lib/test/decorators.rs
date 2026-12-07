@@ -3922,6 +3922,23 @@ C.d()
 );
 
 testcase!(
+    test_cached_property_decoratee_not_partially_unknown,
+    TestEnv::new().enable_partially_unknown_type_error(),
+    r#"
+from functools import cached_property
+
+def deco[T](fn: T) -> T:
+    return fn
+
+class Foo:
+    @cached_property
+    @deco
+    def foo(self) -> int:
+        return 1
+"#,
+);
+
+testcase!(
     test_desugared_classmethod_docstring_write,
     r#"
 from typing import assert_type
