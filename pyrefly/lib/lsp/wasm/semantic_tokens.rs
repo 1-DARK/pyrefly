@@ -109,11 +109,11 @@ impl OverriddenOperatorFinder<'_, '_> {
     /// Whether `ty` overrides `dunder`, or `None` if `ty` has no such method.
     fn type_overrides(&self, ty: &Type, dunder: &Name) -> Option<bool> {
         let members = self.solver.lookup_attribute_members(ty, dunder)?;
-        (!members.is_empty()).then(|| {
+        Some(
             members
                 .iter()
-                .all(|member| !is_default_dunder_module(member.defining_class.module_name()))
-        })
+                .all(|member| !is_default_dunder_module(member.defining_class.module_name())),
+        )
     }
 
     /// Whether a call of a `builtins` function or class calls an overridden dunder method, or

@@ -2814,7 +2814,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         &self,
         base: &Type,
         name: &Name,
-    ) -> Option<Vec<WithDefiningClass<&ClassField>>> {
+    ) -> Option<Vec1<WithDefiningClass<&ClassField>>> {
         let result = self.lookup_attr_static(self.as_attribute_base(base.clone())?, name);
         if !result.not_found.is_empty() || !result.internal_error.is_empty() {
             return None;
@@ -2830,7 +2830,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 })
             })
             .collect::<Option<Vec<_>>>()?;
-        (!members.is_empty()).then_some(members)
+        Vec1::try_from_vec(members).ok()
     }
 
     fn as_attribute_base1(&self, ty: Type, acc: &mut Vec<AttributeBase1>) {
