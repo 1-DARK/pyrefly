@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+from typing import Any, assert_type, Literal
+
 import numpy as np
 from shape_extensions import assert_shape
 
@@ -12,30 +14,39 @@ from shape_extensions import assert_shape
 def test_scalar_item_index() -> None:
     value = np.int8(3)
     assert_shape(value.shape, ())
-    assert value.item(0) == 3  # E: no attribute
-    assert value.item((-1,)) == 3  # E: no attribute
+    assert value.item(0) == 3
+    assert value.item((-1,)) == 3
 
 
 def test_scalar_layout_properties() -> None:
     value = np.float64(1.5)
-    assert value.ndim == 0  # E: has no attribute `ndim`
-    assert value.size == 1  # E: has no attribute `size`
-    assert value.itemsize == 8  # E: has no attribute `itemsize`
-    assert value.nbytes == 8  # E: has no attribute `nbytes`
+    assert_type(value.ndim, Literal[0])
+    assert_type(value.size, Literal[1])
+    assert_type(value.itemsize, int)
+    assert_type(value.nbytes, int)
+    assert value.ndim == 0
+    assert value.size == 1
+    assert value.itemsize == 8
+    assert value.nbytes == 8
     assert_shape(value.shape, ())
 
 
 def test_scalar_transpose_and_copy() -> None:
     value = np.int8(3)
-    assert value.T == 3  # E: has no attribute `T`
-    assert value.copy() == 3  # E: has no attribute `copy`
-    assert type(value.copy(order="K")) is np.int8  # E: has no attribute `copy`
-    assert type(value.copy("F")) is np.int8  # E: has no attribute `copy`
+    assert_type(value.T, np.int8)
+    assert_type(value.copy(), np.int8)
+    assert_type(value.copy("F"), np.int8)
+    assert int(value.T) == 3
+    assert value.copy() == 3
+    assert type(value.copy(order="K")) is np.int8
+    assert type(value.copy("F")) is np.int8
     assert_shape(value.shape, ())
 
 
 def test_scalar_dtype_and_item() -> None:
     value = np.complex64(1j)
-    assert value.dtype == np.dtype(np.complex64)  # E: has no attribute `dtype`
-    assert value.item() == 1j  # E: has no attribute `item`
+    assert_type(value.dtype, np.dtype[np.complex64])
+    assert_type(value.item(), Any)
+    assert value.dtype == np.dtype(np.complex64)
+    assert value.item() == 1j
     assert_shape(value.shape, ())
