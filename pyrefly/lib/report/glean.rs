@@ -262,7 +262,7 @@ class Child(Base):
 
 def use(child: Child, parser: argparse.ArgumentParser) -> str:
     parser.add_argument("--name")
-    return child.greet() + Later().name()
+    return child.greet() + Child.greet(child) + Later().name()
 
 class Later:
     def name(self) -> str:

@@ -56,7 +56,7 @@
           "call_args": [],
           "callee_span": {
             "length": 14,
-            "start": 278
+            "start": 299
           },
           "file": {
             "id": 0,
@@ -70,7 +70,7 @@
           "call_args": [],
           "callee_span": {
             "length": 7,
-            "start": 278
+            "start": 299
           },
           "file": {
             "id": 0,
@@ -98,6 +98,27 @@
           "callee_span": {
             "length": 29,
             "start": 221
+          },
+          "file": {
+            "id": 0,
+            "key": "inherited_members.py"
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "call_args": [
+            {
+              "span": {
+                "length": 5,
+                "start": 290
+              }
+            }
+          ],
+          "callee_span": {
+            "length": 18,
+            "start": 278
           },
           "file": {
             "id": 0,
@@ -142,6 +163,19 @@
           "callee": {
             "id": 0,
             "key": "inherited_members.Base.greet"
+          },
+          "caller": {
+            "id": 0,
+            "key": "inherited_members.use"
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "callee": {
+            "id": 0,
+            "key": "inherited_members.Child.greet"
           },
           "caller": {
             "id": 0,
@@ -635,7 +669,7 @@
           },
           "span": {
             "length": 62,
-            "start": 294
+            "start": 315
           }
         }
       },
@@ -707,7 +741,7 @@
           },
           "span": {
             "length": 45,
-            "start": 311
+            "start": 332
           }
         }
       },
@@ -730,7 +764,7 @@
             "key": "inherited_members.py"
           },
           "span": {
-            "length": 138,
+            "length": 159,
             "start": 154
           }
         }
@@ -782,7 +816,7 @@
             "key": "inherited_members.py"
           },
           "span": {
-            "length": 357,
+            "length": 378,
             "start": 0
           }
         }
@@ -855,7 +889,7 @@
           },
           "span": {
             "length": 4,
-            "start": 320
+            "start": 341
           }
         }
       },
@@ -990,7 +1024,7 @@
           },
           "span": {
             "length": 62,
-            "start": 294
+            "start": 315
           }
         }
       },
@@ -1248,7 +1282,7 @@
           },
           "span": {
             "length": 45,
-            "start": 311
+            "start": 332
           }
         }
       },
@@ -1388,7 +1422,7 @@
             "key": "inherited_members.py"
           },
           "span": {
-            "length": 138,
+            "length": 159,
             "start": 154
           }
         }
@@ -1417,7 +1451,7 @@
             "key": "inherited_members.py"
           },
           "span": {
-            "length": 357,
+            "length": 378,
             "start": 0
           }
         }
@@ -1538,7 +1572,7 @@
           },
           "span": {
             "length": 4,
-            "start": 320
+            "start": 341
           }
         }
       },
@@ -1697,8 +1731,8 @@
         "id": 0,
         "key": {
           "digest": {
-            "hash": "f4e006a71a19f6bed937a8ec4f8a4cfc708b39a1a09f687c208890548038771a",
-            "size": 357
+            "hash": "62d81fcd9a739dee679dabaefc25a19716c94c93dce04be577a7283f8e222ff7",
+            "size": 378
           },
           "file": {
             "id": 0,
@@ -1736,7 +1770,7 @@
             28,
             28,
             34,
-            42,
+            63,
             63
           ]
         }
@@ -1851,7 +1885,7 @@
             },
             {
               "length": 3,
-              "start": 329
+              "start": 350
             },
             {
               "length": 3,
@@ -1906,7 +1940,7 @@
           "spans": [
             {
               "length": 4,
-              "start": 286
+              "start": 307
             }
           ],
           "target": {
@@ -2001,6 +2035,10 @@
             {
               "length": 5,
               "start": 169
+            },
+            {
+              "length": 5,
+              "start": 278
             }
           ],
           "target": {
@@ -2031,6 +2069,10 @@
             {
               "length": 5,
               "start": 262
+            },
+            {
+              "length": 5,
+              "start": 290
             }
           ],
           "target": {
@@ -2060,7 +2102,37 @@
           "spans": [
             {
               "length": 5,
-              "start": 278
+              "start": 284
+            }
+          ],
+          "target": {
+            "local": {
+              "id": 0,
+              "key": {
+                "file": {
+                  "id": 0,
+                  "key": "inherited_members.py"
+                },
+                "name": {
+                  "id": 0,
+                  "key": "inherited_members.Child.greet"
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "file": {
+            "id": 0,
+            "key": "inherited_members.py"
+          },
+          "spans": [
+            {
+              "length": 5,
+              "start": 299
             }
           ],
           "target": {
@@ -2245,7 +2317,7 @@
             },
             {
               "length": 3,
-              "start": 329
+              "start": 350
             },
             {
               "length": 3,
@@ -2287,7 +2359,7 @@
           "spans": [
             {
               "length": 4,
-              "start": 286
+              "start": 307
             }
           ],
           "target": {
@@ -2349,6 +2421,10 @@
             {
               "length": 5,
               "start": 169
+            },
+            {
+              "length": 5,
+              "start": 278
             }
           ],
           "target": {
@@ -2368,6 +2444,10 @@
             {
               "length": 5,
               "start": 262
+            },
+            {
+              "length": 5,
+              "start": 290
             }
           ],
           "target": {
@@ -2386,7 +2466,26 @@
           "spans": [
             {
               "length": 5,
-              "start": 278
+              "start": 284
+            }
+          ],
+          "target": {
+            "id": 0,
+            "key": "inherited_members.Child.greet"
+          }
+        }
+      },
+      {
+        "id": 0,
+        "key": {
+          "file": {
+            "id": 0,
+            "key": "inherited_members.py"
+          },
+          "spans": [
+            {
+              "length": 5,
+              "start": 299
             }
           ],
           "target": {
@@ -2522,7 +2621,7 @@
             {
               "source": {
                 "length": 3,
-                "start": 329
+                "start": 350
               },
               "target": {
                 "id": 0,
@@ -2552,7 +2651,7 @@
             {
               "source": {
                 "length": 4,
-                "start": 286
+                "start": 307
               },
               "target": {
                 "id": 0,
@@ -2613,6 +2712,36 @@
               "source": {
                 "length": 5,
                 "start": 278
+              },
+              "target": {
+                "id": 0,
+                "key": "inherited_members.Child"
+              }
+            },
+            {
+              "source": {
+                "length": 5,
+                "start": 284
+              },
+              "target": {
+                "id": 0,
+                "key": "inherited_members.Child.greet"
+              }
+            },
+            {
+              "source": {
+                "length": 5,
+                "start": 290
+              },
+              "target": {
+                "id": 0,
+                "key": "inherited_members.use.<locals>.child"
+              }
+            },
+            {
+              "source": {
+                "length": 5,
+                "start": 299
               },
               "target": {
                 "id": 0,
@@ -2742,7 +2871,7 @@
             {
               "source": {
                 "length": 3,
-                "start": 329
+                "start": 350
               },
               "target": {
                 "name": {
@@ -2782,7 +2911,7 @@
             {
               "source": {
                 "length": 4,
-                "start": 286
+                "start": 307
               },
               "target": {
                 "file": {
@@ -2879,6 +3008,54 @@
               "source": {
                 "length": 5,
                 "start": 278
+              },
+              "target": {
+                "file": {
+                  "id": 0,
+                  "key": "inherited_members.py"
+                },
+                "name": {
+                  "id": 0,
+                  "key": "inherited_members.Child"
+                }
+              }
+            },
+            {
+              "source": {
+                "length": 5,
+                "start": 284
+              },
+              "target": {
+                "file": {
+                  "id": 0,
+                  "key": "inherited_members.py"
+                },
+                "name": {
+                  "id": 0,
+                  "key": "inherited_members.Child.greet"
+                }
+              }
+            },
+            {
+              "source": {
+                "length": 5,
+                "start": 290
+              },
+              "target": {
+                "file": {
+                  "id": 0,
+                  "key": "inherited_members.py"
+                },
+                "name": {
+                  "id": 0,
+                  "key": "inherited_members.use.<locals>.child"
+                }
+              }
+            },
+            {
+              "source": {
+                "length": 5,
+                "start": 299
               },
               "target": {
                 "file": {
