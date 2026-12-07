@@ -5518,6 +5518,71 @@ fn test_function_moved_definition_found_at_new_position() {
     assert_eq!(definition(&i), name_of_f(foo));
 }
 
+/// A module with an attrs class whose `@<field>.default` and `@<field>.converter` methods give its
+/// fields their defaults and `y` its `__init__` parameter type. The default of `z` has the wrong
+/// type, which the class's module reports by reading the method's return type.
+fn attrs_decorated_class(above_methods: &str, converter_input: &str) -> String {
+    format!(
+        "from attrs import define, field\n\n@define\nclass A:\n    x: int = field()\n    y: str = field()\n    z: int = field()\n{above_methods}\n    @x.default\n    def _x_default(self) -> int:\n        return 1\n\n    @y.converter\n    def _y_convert(self, attribute, value: {converter_input}) -> str:\n        return str(value)\n\n    @z.default\n    def _z_default(self) -> str:\n        return ''\n"
+    )
+}
+
+/// Moving the decorated methods of an attrs class keeps the class's field facts, which record only
+/// that each decorator exists, so a module that constructs the class is not rechecked, and it
+/// matches a clean check.
+#[test]
+fn test_attrs_decorated_methods_moved() {
+    let site_package_path = [PathBuf::from(env::var("ATTRS_TEST_PATH").unwrap())];
+    let main = "from foo import A\nA(y=1)\nA(y='no')\n";
+    for threads in [1, 3, 8] {
+        let rebuild = rebuild_against_clean(
+            &[("foo", &attrs_decorated_class("", "int")), ("main", main)],
+            &[(
+                "foo",
+                &attrs_decorated_class("\n    # The methods move down.\n\n", "int"),
+            )],
+            ThreadCount::NumThreads(NonZeroUsize::new(threads).unwrap()),
+            &site_package_path,
+        );
+        let mut rechecked = rebuild.rechecked.clone();
+        rechecked.dedup();
+        assert_eq!(rechecked, ["foo"], "rechecked modules at {threads} threads");
+        assert_eq!(
+            rebuild.stale(),
+            SmallMap::new(),
+            "stale modules at {threads} threads"
+        );
+    }
+}
+
+/// Changing the input type of an attrs `@<field>.converter` method changes the class's `__init__`,
+/// so a module that constructs the class is rechecked, and it matches a clean check.
+#[test]
+fn test_attrs_converter_method_changed() {
+    let site_package_path = [PathBuf::from(env::var("ATTRS_TEST_PATH").unwrap())];
+    let main = "from foo import A\nA(y=1)\n";
+    for threads in [1, 3, 8] {
+        let rebuild = rebuild_against_clean(
+            &[("foo", &attrs_decorated_class("", "int")), ("main", main)],
+            &[("foo", &attrs_decorated_class("", "bytes"))],
+            ThreadCount::NumThreads(NonZeroUsize::new(threads).unwrap()),
+            &site_package_path,
+        );
+        let mut rechecked = rebuild.rechecked.clone();
+        rechecked.dedup();
+        assert_eq!(
+            rechecked,
+            ["foo", "main"],
+            "rechecked modules at {threads} threads"
+        );
+        assert_eq!(
+            rebuild.stale(),
+            SmallMap::new(),
+            "stale modules at {threads} threads"
+        );
+    }
+}
+
 /// A legacy generic class moves down its module, and another module subclasses an instance of it.
 #[test]
 fn test_legacy_generic_class_moved_under_subclass() {
