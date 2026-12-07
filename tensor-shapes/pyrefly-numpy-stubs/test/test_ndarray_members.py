@@ -490,40 +490,40 @@ def test_ndarray_copy_protocol() -> None:
     values = np.ones((2, 3), dtype=np.float32)
     buffer = values.view(_CopyBuffer)
 
-    shallow = values.__copy__()  # E: has no attribute `__copy__`
-    deep = values.__deepcopy__({})  # E: has no attribute `__deepcopy__`
-    unmemoized = values.__deepcopy__(None)  # E: has no attribute `__deepcopy__`
-    assert_type(shallow, _Float32Matrix)  # E: assert_type(Unknown
-    assert_type(deep, _Float32Matrix)  # E: assert_type(Unknown
-    assert_type(unmemoized, _Float32Matrix)  # E: assert_type(Unknown
+    shallow = values.__copy__()
+    deep = values.__deepcopy__({})
+    unmemoized = values.__deepcopy__(None)
+    assert_type(shallow, np.ndarray[[2, 3], np.dtype[np.float32]])
+    assert_type(deep, np.ndarray[[2, 3], np.dtype[np.float32]])
+    assert_type(unmemoized, np.ndarray[[2, 3], np.dtype[np.float32]])
     assert shallow is not values
     assert deep is not values
     assert unmemoized is not values
     assert shallow.shape == deep.shape == unmemoized.shape == (2, 3)
     assert shallow.dtype == deep.dtype == unmemoized.dtype == np.dtype(np.float32)
 
-    shallow_buffer = buffer.__copy__()  # E: has no attribute `__copy__`
-    deep_buffer = buffer.__deepcopy__({})  # E: has no attribute `__deepcopy__`
-    assert_type(shallow_buffer, _CopyBuffer)  # E: assert_type(Unknown
-    assert_type(deep_buffer, _CopyBuffer)  # E: assert_type(Unknown
+    shallow_buffer = buffer.__copy__()
+    deep_buffer = buffer.__deepcopy__({})
+    assert_type(shallow_buffer, _CopyBuffer)
+    assert_type(deep_buffer, _CopyBuffer)
     assert type(shallow_buffer) is _CopyBuffer
     assert type(deep_buffer) is _CopyBuffer
 
     with assert_raises(TypeError):
-        values.__copy__(1)  # E: has no attribute `__copy__`
+        values.__copy__(1)  # E: Expected 0 positional arguments
     with assert_raises(TypeError):
-        values.__deepcopy__()  # E: has no attribute `__deepcopy__`
+        values.__deepcopy__()  # E: Missing positional argument `memo`
     with assert_raises(TypeError):
-        values.__deepcopy__({}, 1)  # E: has no attribute `__deepcopy__`
+        values.__deepcopy__({}, 1)  # E: Expected 1 positional argument
     with assert_raises(TypeError):
-        values.__deepcopy__(memo={})  # E: has no attribute `__deepcopy__`
+        values.__deepcopy__(memo={})  # E: Expected argument `memo` to be positional
 
 
 def test_ndarray_array_priority() -> None:
     values = np.ones((2, 3))
 
-    priority = values.__array_priority__  # E: has no attribute `__array_priority__`
-    assert_type(priority, float)  # E: assert_type(Unknown
+    priority = values.__array_priority__
+    assert_type(priority, float)
     assert priority == 0.0
     with assert_raises(AttributeError):
-        values.__array_priority__ = 1.0  # E: has no attribute `__array_priority__`
+        values.__array_priority__ = 1.0  # E: read-only property
