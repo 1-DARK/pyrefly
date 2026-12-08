@@ -980,3 +980,31 @@ class C:
     L: TypeAlias = Any
 "#,
 );
+
+testcase!(
+    test_shaped_unknown_extent_against_arithmetic,
+    shaped_env(),
+    r#"
+from typing import Literal
+from shape_extensions import Shaped, shape_vars
+
+class Box[S: tuple[int, ...]]: ...
+
+@shape_vars("N")
+def same(a: Box[Shaped[tuple[int], "[N]"]], b: Box[Shaped[tuple[int], "[N]"]]) -> None: ...
+
+@shape_vars("N")
+def adjacent(a: Box[Shaped[tuple[int], "[N]"]], b: Box[Shaped[tuple[int], "[N + 1]"]]) -> None: ...
+
+def check(
+    x: Box[tuple[int]],
+    y: Box[tuple[int]],
+    two: Box[tuple[Literal[2]]],
+    three: Box[tuple[Literal[3]]],
+) -> None:
+    same(x, y)
+    adjacent(x, y)
+    adjacent(two, three)
+    adjacent(three, three)  # E: not assignable
+"#,
+);

@@ -3182,11 +3182,6 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
             {
                 Ok(())
             }
-            (Type::ClassType(cls), want @ Type::Int(_))
-                if cls.is(KnownClass::Int) && is_gradual_size(want) =>
-            {
-                Ok(())
-            }
             (Type::ClassType(cls), Type::Int(Int::Symbolic(inner)))
                 if cls.is(KnownClass::Int)
                     && matches!(inner.as_ref(), Type::Var(_) | Type::Quantified(_)) =>
@@ -3215,6 +3210,14 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                     }
                     _ => Err(SubsetError::Other),
                 }
+            }
+            // An `int` argument is compatible with a size expression whose solved form is
+            // gradual, such as `N + 1` after `N` is solved to the gradual size.
+            (Type::ClassType(cls), Type::Int(_)) if cls.is(KnownClass::Int) => {
+                let mut want_expanded = want.clone();
+                self.solver
+                    .expand_with_bounds(&mut want_expanded, &self.type_order);
+                ok_or(type_is_gradual_fast(&want_expanded), SubsetError::Other)
             }
             (Type::Kwargs(_), _) => {
                 // We know kwargs will always be a dict w/ str keys
