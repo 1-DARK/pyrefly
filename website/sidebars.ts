@@ -74,6 +74,7 @@ let docsSidebar = [
                     'migrate/pyright/strict-mode',
                     'migrate/pyright/missing-imports',
                     'migrate/pyright/unknown-member-type',
+                    'migrate/pyright/source-rewrites',
                     'migrate/pyright/config-reference',
                     'migrate/pyright/diagnostics-reference',
                 ],

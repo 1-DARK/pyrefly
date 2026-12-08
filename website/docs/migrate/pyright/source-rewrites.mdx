@@ -1,0 +1,74 @@
+---
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+#
+# This source code is licensed under the MIT license found in the
+# LICENSE file in the root directory of this source tree.
+title: Small source rewrites when migrating from Pyright
+slug: /migrate/pyright/source-rewrites
+description: Make recursive type alias intent explicit without changing the alias expression or weakening type checks.
+---
+
+[`pyrefly init`](index.mdx) converts configuration, not Python source. Apply
+source rewrites only after comparing both checkers on the same code,
+configuration scope, Python version, and dependencies. Do not replace a
+migration discrepancy with an ignore or `Any` without understanding it.
+
+## Make recursive alias intent explicit
+
+Pyrefly can fail to recognize an implicit alias containing a quoted recursive
+reference:
+
+```python
+from typing import Sequence
+
+Nested = int | Sequence["Nested"]
+```
+
+For an assignment intended as a type alias, keep the right-hand side and add
+[`TypeAlias`](https://typing.python.org/en/latest/spec/aliases.html#typealias):
+
+```python
+from typing import Sequence, TypeAlias
+
+Nested: TypeAlias = int | Sequence["Nested"]
+
+
+def accept_nested(value: Nested) -> None:
+    pass
+
+
+accept_nested([1, [2]])  # Accepted by Pyrefly and Pyright.
+accept_nested([1.5])  # Must still be rejected by both checkers.
+```
+
+Use `typing.TypeAlias` on Python 3.10 and later, or a compatible
+`typing_extensions.TypeAlias` when needed. Resolve it to the canonical typing
+symbol, including through re-exports; do not insert a shadowed name. Confirm
+that `Nested` is an alias, not a value variable or a reassigned binding.
+
+The annotation leaves the runtime alias expression and representation intact,
+but adds annotation metadata. Check runtime imports, annotation consumers, and
+any public library API that exposes the alias. Do not automatically replace it
+with a Python 3.12 `type` statement: that creates a different runtime alias
+object with different evaluation semantics.
+
+Freeze before/after examples and run both checkers plus relevant runtime tests.
+Include valid nested integers and invalid floats; removing the alias diagnostic
+alone is not evidence that the recursive type is checked correctly. This recipe
+works around an alias-recognition gap, not invalid Python typing syntax.
+
+## Ignore placement and diagnostic ranges
+
+Pyright may report one error across a whole dict display where Pyrefly reports
+separate errors on individual entries. An ignore on the closing brace can
+therefore suppress Pyright's error while lying outside Pyrefly's error ranges.
+This is a diagnostic-granularity difference, not necessarily an attachment bug.
+
+Review the intended suppression and each reported range before moving or changing
+an ignore. Do not broaden suppressions, change annotations to `Any`, or widen
+diagnostic ranges merely to force parity. See the
+[error suppression reference](../../error-suppressions.mdx).
+
+For manual configuration and ignore-dialect decisions, use the
+[existing migration guide](index.mdx#2-check-the-config-was-mapped-correctly) and
+[error suppression reference](../../error-suppressions.mdx).
