@@ -2462,6 +2462,69 @@ First line
     }
 
     #[test]
+    fn test_docstring_first_line_google_args_only() {
+        let doc = "\"\"\"Args:\n        timeout: Maximum wait.\n    \"\"\"";
+        // The section body should survive dedenting even without another section.
+        assert_eq!(
+            Docstring::clean(doc).replace("  \n", "\n"),
+            "**Args:**\ntimeout: Maximum wait.\n"
+        );
+        assert_eq!(parse_parameter_documentation(doc).get("timeout"), None);
+    }
+
+    #[test]
+    fn test_docstring_first_line_sphinx_param_continuation() {
+        let doc = "\"\"\":param timeout: Maximum wait.\n        Zero means no wait.\n    \"\"\"";
+        // The continuation should be included in the parameter description.
+        assert_eq!(
+            parse_parameter_documentation(doc)
+                .get("timeout")
+                .map(String::as_str),
+            Some("Maximum wait.")
+        );
+    }
+
+    #[test]
+    fn test_docstring_google_args_in_literal_block() {
+        let doc = r#""""Configure a client.
+
+    Sample input::
+
+        Args:
+            timeout: Example value.
+
+    Args:
+        timeout: Actual timeout.
+    """"#;
+        // The first `Args:` should be treated as code, not documentation.
+        assert_eq!(
+            Docstring::clean(doc).replace("  \n", "\n"),
+            "Configure a client.\n\nSample input:\n\n**Args:**\n- **`timeout`**: Example value.\n\n**Args:**\n- **`timeout`**: Actual timeout.\n"
+        );
+        assert_eq!(
+            parse_parameter_documentation(doc)
+                .get("timeout")
+                .map(String::as_str),
+            Some("Example value.")
+        );
+    }
+
+    #[test]
+    fn test_docstring_google_field_after_doctest() {
+        let doc = r#""""Configure a client.
+
+    Args:
+        >>> example()
+        timeout: Maximum wait.
+    """"#;
+        // The field should be rendered after the closing fence.
+        assert_eq!(
+            Docstring::clean(doc).replace("  \n", "\n"),
+            "Configure a client.\n\n**Args:**\n```python\n>>> example()\n- **`timeout`**: Maximum wait.\n\n```"
+        );
+    }
+
+    #[test]
     fn test_docstring_google_line_zero_section_closes_at_next_section() {
         let docstring = r#""""Args:
         x (int): Input value.

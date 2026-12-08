@@ -5875,3 +5875,39 @@ The name.
         report.trim(),
     );
 }
+
+#[test]
+fn test_hover_docstring_first_line_google_args_only() {
+    let code = r#"
+def connect(timeout: int) -> None:
+    """Args:
+        timeout: Maximum wait.
+    """
+
+connect(timeout=1)
+# ^
+connect(timeout=1)
+#       ^
+"#;
+    let report = get_batched_lsp_operations_report_allow_error(
+        &[("main", code)],
+        |state: &State, handle: &Handle, position: TextSize| match get_hover(
+            &state.transaction(),
+            handle,
+            position,
+            false,
+        ) {
+            Some(Hover {
+                contents: Contents::MarkupContent(markup),
+                ..
+            }) => markup.value,
+            _ => "None".to_owned(),
+        },
+    );
+    // The first-line section is rendered but its argument is not recognized.
+    assert!(
+        report.contains("**Args:**  \ntimeout: Maximum wait."),
+        "{report}"
+    );
+    assert!(!report.contains("**Parameter `timeout`**"), "{report}");
+}
