@@ -89,7 +89,6 @@ enum OperatorCallOutcome {
 
 // A successful result records whether the two tuples are equal, which is needed
 // to know whether a containing tuple continues to the next position.
-#[cfg(test)]
 fn known_tuple_ordering(left: &[Type], right: &[Type], budget: &mut usize) -> Option<bool> {
     for (left, right) in left.iter().zip(right) {
         *budget = budget.checked_sub(1)?;
@@ -1237,13 +1236,29 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                                 ];
                                 let identity_fallback = matches!(op, CmpOp::Eq | CmpOp::NotEq)
                                     .then(|| self.heap.mk_class_type(self.stdlib.bool().clone()));
+                                // The tuple stub's homogeneous element bound cannot express
+                                // lexicographic ordering. Suppress only its unsupported-operation
+                                // diagnostic when concrete singleton values prove it safe.
+                                let literal_tuple_errors = (matches!(
+                                    op,
+                                    CmpOp::Lt | CmpOp::LtE | CmpOp::Gt | CmpOp::GtE,
+                                ) && matches!(
+                                    (left, right),
+                                    (Type::Tuple(Tuple::Concrete(left)), Type::Tuple(Tuple::Concrete(right)))
+                                        if known_tuple_ordering(left, right, &mut 256).is_some()
+                                )).then(|| self.error_collector());
                                 let ret = self.try_binop_calls(
                                     &calls_to_try,
                                     x.range,
-                                    errors,
+                                    literal_tuple_errors.as_ref().unwrap_or(errors),
                                     &context,
                                     identity_fallback,
                                 );
+                                if let Some(literal_errors) = literal_tuple_errors {
+                                    errors.extend_filtered(literal_errors, |error| {
+                                        error.error_kind() != ErrorKind::UnsupportedOperation
+                                    });
+                                }
                                 if ret.is_error() {
                                     self.heap.mk_class_type(self.stdlib.bool().clone())
                                 } else {

@@ -786,25 +786,32 @@ testcase!(
 );
 
 testcase!(
-    bug = "Tuple ordering compares whole typeshed argument types rather than aligned elements",
     test_concrete_tuple_ordering,
     r#"
+from enum import Enum
 from typing import Literal, assert_type
 
 # https://github.com/pyrefly-org/pyrefly/issues/896
-assert_type((3, 12) <= (3, 14), bool)  # E: `<=` is not supported
-assert_type((1,) < (2,), bool)  # E: `<` is not supported
-assert_type((2,) > (1,), bool)  # E: `>` is not supported
-assert_type((2,) >= (1,), bool)  # E: `>=` is not supported
+assert_type((3, 12) <= (3, 14), bool)
+assert_type((1,) < (2,), bool)
+assert_type((2,) > (1,), bool)
+assert_type((2,) >= (1,), bool)
 
 # Equal elements and an exhausted prefix do not need ordering methods.
 assert_type((None,) < (None, 1), bool)
+assert_type((True, None) < (1, None, 2), bool)
+
+class Color(Enum):
+    RED = 1
+
+assert_type((Color.RED, 1) < (Color.RED, 2), bool)
 # A known unequal prefix makes the rest irrelevant.
-assert_type((1, None) < (2, "unreached"), bool)  # E: `<` is not supported
+assert_type((1, None) < (2, "unreached"), bool)
+assert_type(((1,), None) < ((2,), "unreached"), bool)
 
 def narrowed(a: int, b: int) -> bool:
     if a == 1 and b == 2:
-        return (a,) < (b,)  # E: `<` is not supported
+        return (a,) < (b,)
     return False
 
 def incompatible(a: tuple[int], b: tuple[str]) -> bool:
