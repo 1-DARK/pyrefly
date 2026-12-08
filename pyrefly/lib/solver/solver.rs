@@ -1643,14 +1643,7 @@ impl Solver {
         uniques: &UniqueFactory,
         env: &dyn TypeEnv,
     ) -> (QuantifiedHandle, Type) {
-        if params.is_empty() {
-            return (QuantifiedHandle::empty(), t);
-        }
-        let qs = params.iter().collect::<Vec<_>>();
-        let vs = self.fresh_quantified_vars(&qs, uniques, env);
-        let ts = vs.0.map(|v| v.to_type(&self.heap));
-        let t = t.subst(&qs.into_iter().zip(&ts).collect());
-        (vs, t)
+        self.fresh_quantified_with(params, t, uniques, false, env)
     }
 
     /// Like `fresh_quantified`, but a variable left unsolved becomes the gradual form of its
@@ -1662,11 +1655,22 @@ impl Solver {
         uniques: &UniqueFactory,
         env: &dyn TypeEnv,
     ) -> (QuantifiedHandle, Type) {
+        self.fresh_quantified_with(params, t, uniques, true, env)
+    }
+
+    fn fresh_quantified_with(
+        &self,
+        params: &TParams,
+        t: Type,
+        uniques: &UniqueFactory,
+        ignore_default: bool,
+        env: &dyn TypeEnv,
+    ) -> (QuantifiedHandle, Type) {
         if params.is_empty() {
             return (QuantifiedHandle::empty(), t);
         }
         let qs = params.iter().collect::<Vec<_>>();
-        let vs = self.fresh_quantified_vars_with(&qs, uniques, true, env);
+        let vs = self.fresh_quantified_vars_with(&qs, uniques, ignore_default, env);
         let ts = vs.0.map(|v| v.to_type(&self.heap));
         let t = t.subst(&qs.into_iter().zip(&ts).collect());
         (vs, t)
