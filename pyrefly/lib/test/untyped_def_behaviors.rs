@@ -532,6 +532,55 @@ assert_type(C(42).x, Any)
 
 // @no_type_check must return Any even when infer-return-types=never.
 testcase!(
+    bug = "@no_type_check still resolves and checks signature annotations",
+    test_no_type_check_signature_annotations,
+    r#"
+from __future__ import annotations
+from typing import no_type_check, Any, assert_type
+from typing_extensions import no_type_check as no_check
+
+@no_type_check
+def ignored(value: Missing) -> Missing:  # E: Could not find name `Missing`  # E: Could not find name `Missing`
+    return body_missing
+
+@no_check
+def quoted(value: "Missing") -> "Missing":  # E: Could not find name `Missing`  # E: Could not find name `Missing`
+    return body_missing
+
+@no_type_check
+def invalid(value: 123) -> list[123]:  # E: Expected a type form
+    return body_missing
+
+assert_type(ignored(1), Any)
+assert_type(quoted(1), Any)
+assert_type(invalid(1), Any)
+
+def checked(value: Missing) -> Missing:  # E: Could not find name `Missing`  # E: Could not find name `Missing`
+    return body_missing  # E: Could not find name `body_missing`
+    "#,
+);
+
+testcase!(
+    bug = "@no_type_check still checks generic bounds and defaults",
+    test_no_type_check_generic_annotations,
+    r#"
+from __future__ import annotations
+from typing import no_type_check, assert_type, Any
+
+@no_type_check
+def generic[T: Missing](value: T) -> T:  # E: Could not find name `Missing`
+    return body_missing
+
+@no_type_check
+def defaults[T = Missing](value: T) -> T:  # E: Could not find name `Missing`
+    return body_missing
+
+assert_type(generic(1), Any)
+assert_type(defaults(1), Any)
+    "#,
+);
+
+testcase!(
     test_no_type_check_with_skip_check_no_infer,
     TestEnv::new_skip_check_no_infer(),
     r#"
