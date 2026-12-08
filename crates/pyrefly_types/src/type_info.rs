@@ -357,10 +357,6 @@ impl TypeInfo {
         Arc::unwrap_or_clone(self)
     }
 
-    pub fn arc_clone_ty(self: Arc<Self>) -> Type {
-        self.arc_clone().into_ty()
-    }
-
     fn get_at_facet(&self, facet: &FacetKind) -> Option<&NarrowedFacet> {
         if let Some(narrowed_facets) = &self.facets {
             narrowed_facets.get(facet)

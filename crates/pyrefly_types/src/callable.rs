@@ -976,15 +976,6 @@ impl Param {
         }
     }
 
-    pub fn is_required(&self) -> bool {
-        match self {
-            Param::PosOnly(_, _, Required::Required)
-            | Param::Pos(_, _, Required::Required)
-            | Param::KwOnly(_, _, Required::Required) => true,
-            _ => false,
-        }
-    }
-
     /// Format a parameter for display using the proper type display infrastructure.
     /// This ensures consistent formatting with default values, position-only markers, etc.
     ///

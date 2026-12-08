@@ -79,13 +79,6 @@ impl Int {
         Self::Literal(value)
     }
 
-    pub fn as_literal(&self) -> Option<i64> {
-        match self {
-            Self::Literal(n) => Some(*n),
-            _ => None,
-        }
-    }
-
     pub fn is_literal(&self) -> bool {
         matches!(self, Self::Literal(_))
     }
@@ -1657,13 +1650,6 @@ impl<'e> DisplayWith<dyn TypeEnv + 'e> for ShapeError {
 impl ShapeError {
     pub fn rank_mismatch(got: usize, want: usize) -> Self {
         Self::RankMismatch { got, want }
-    }
-
-    pub fn invalid_dimension(value: i64, reason: impl Into<String>) -> Self {
-        Self::InvalidDimension {
-            value,
-            reason: reason.into(),
-        }
     }
 
     pub fn structural_mismatch(

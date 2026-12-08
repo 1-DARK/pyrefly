@@ -143,7 +143,6 @@ pub const DELATTR: Name = Name::new_static("__delattr__");
 pub const DELETE: Name = Name::new_static("__delete__");
 pub const DELITEM: Name = Name::new_static("__delitem__");
 pub const DICT: Name = Name::new_static("__dict__");
-pub const DOC: Name = Name::new_static("__doc__");
 pub const ENTER: Name = Name::new_static("__enter__");
 pub const EQ: Name = Name::new_static("__eq__");
 pub const EXIT: Name = Name::new_static("__exit__");

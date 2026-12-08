@@ -431,13 +431,6 @@ impl<'a> TypeDisplayContext<'a> {
         Fmt(|f| self.fmt_helper(t, f, false))
     }
 
-    pub fn display_quantified(&'a self, quantified: &'a Quantified) -> impl Display + 'a {
-        Fmt(|f| {
-            let output = &mut DisplayOutput::new(self, f);
-            self.fmt_quantified(quantified, output)
-        })
-    }
-
     fn fmt_quantified(&self, quantified: &Quantified, output: &mut impl TypeOutput) -> fmt::Result {
         write!(output, "{}", quantified.name)?;
         if self.always_display_module_name

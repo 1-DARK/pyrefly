@@ -352,18 +352,6 @@ impl<T: Dupe> Calculation<T> {
         )
     }
 
-    /// Release the write lock without writing a value.
-    /// Used by the RAII guard for panic cleanup.
-    pub fn write_unlock_empty(&self) {
-        let mut lock = self.write_locked.lock();
-        if *lock {
-            *lock = false;
-            // Keep the predicate change and notification under the wait mutex
-            // to avoid a lost wakeup.
-            self.condvar.notify_all();
-        }
-    }
-
     /// Perform or use the cached result of a calculation without using the full
     /// power of cycle-breaking plumbing.
     ///

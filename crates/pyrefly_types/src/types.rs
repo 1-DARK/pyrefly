@@ -816,13 +816,6 @@ pub struct BoundMethod {
 }
 
 impl BoundMethod {
-    pub fn with_bound_object(&self, obj: Type) -> Self {
-        Self {
-            obj,
-            func: self.func.clone(),
-        }
-    }
-
     pub fn as_type(self) -> Type {
         Type::BoundMethod(Box::new(self))
     }

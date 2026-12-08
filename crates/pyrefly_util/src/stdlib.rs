@@ -24,11 +24,6 @@ pub fn register_stdlib_paths(paths: Vec<PathBuf>) {
     INTERPRETER_STDLIB_PATH_REGISTRY.write().extend(paths);
 }
 
-/// Returns a reference to the stdlib path registry for reading.
-pub fn get_stdlib_path_registry() -> &'static LazyLock<RwLock<SmallSet<PathBuf>>> {
-    &INTERPRETER_STDLIB_PATH_REGISTRY
-}
-
 /// Determines whether a file path belongs to the Python standard library.
 ///
 /// This function checks if the given path is located within any of the configured

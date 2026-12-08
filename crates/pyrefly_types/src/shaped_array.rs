@@ -488,32 +488,11 @@ impl IntTuple {
         }
     }
 
-    /// Get a slice of dimensions (only valid for concrete shapes)
-    pub fn dims_slice(&self) -> &[Int] {
-        match &self.0 {
-            IntTupleRepr::Concrete(dims) => dims,
-            IntTupleRepr::Gradual | IntTupleRepr::Unpacked { .. } => {
-                panic!("Cannot get dims_slice for variadic tensor shape")
-            }
-        }
-    }
-
     /// Get the concrete dims if this is a concrete shape.
     pub fn as_concrete(&self) -> Option<&[Int]> {
         match &self.0 {
             IntTupleRepr::Concrete(dims) => Some(dims),
             IntTupleRepr::Gradual | IntTupleRepr::Unpacked { .. } => None,
-        }
-    }
-
-    /// Get a mutable reference to concrete dims (for meta-shape operations)
-    /// Panics if called on Unpacked shape
-    pub fn dims_mut(&mut self) -> &mut Vec<Int> {
-        match &mut self.0 {
-            IntTupleRepr::Concrete(dims) => dims,
-            IntTupleRepr::Gradual | IntTupleRepr::Unpacked { .. } => {
-                panic!("Cannot get mutable dims for variadic tensor shape")
-            }
         }
     }
 
@@ -526,81 +505,6 @@ impl IntTuple {
                 panic!("Meta-shape operations do not yet support variadic tensor shapes")
             }
         }
-    }
-
-    /// Check if all dimensions are literal (concrete integers)
-    /// Returns false for variadic shapes
-    pub fn all_literal(&self) -> bool {
-        match &self.0 {
-            IntTupleRepr::Concrete(dims) => dims.iter().all(|dim| matches!(dim, Int::Literal(_))),
-            IntTupleRepr::Gradual | IntTupleRepr::Unpacked { .. } => false,
-        }
-    }
-
-    /// Extract literal dimension values if all are literal
-    /// Returns None for variadic shapes
-    pub fn as_literals(&self) -> Option<Vec<i64>> {
-        match &self.0 {
-            IntTupleRepr::Concrete(dims) if self.all_literal() => Some(
-                dims.iter()
-                    .map(|dim| match dim {
-                        Int::Literal(n) => *n,
-                        _ => unreachable!("all_literal checked every concrete dimension"),
-                    })
-                    .collect(),
-            ),
-            _ => None,
-        }
-    }
-
-    /// Get a dimension by index (only for concrete shapes)
-    pub fn get_dim(&self, index: usize) -> Type {
-        match &self.0 {
-            IntTupleRepr::Concrete(dims) => dim_to_type(dims.get(index).unwrap()),
-            IntTupleRepr::Gradual | IntTupleRepr::Unpacked { .. } => {
-                panic!("Cannot get dimension by index for variadic tensor shape")
-            }
-        }
-    }
-
-    /// Normalize a dimension index to handle negative indices
-    ///
-    /// Negative indices count from the end: -1 is the last dimension, -2 is second-to-last, etc.
-    /// Returns an error if the index is out of range.
-    pub fn normalize_dim(&self, dim: i64) -> Result<usize, ShapeError> {
-        // Check for variadic shape first - cannot normalize dims for unpacked shapes
-        if !matches!(self.0, IntTupleRepr::Concrete(_)) {
-            return Err(ShapeError::InvalidDimension {
-                value: dim,
-                reason: "Cannot normalize dimension index for variadic tensor shape".to_owned(),
-            });
-        }
-
-        let rank = self.rank() as i64;
-
-        if rank == 0 {
-            return Err(ShapeError::InvalidDimension {
-                value: dim,
-                reason: "Cannot normalize dimension for scalar tensor (rank 0)".to_owned(),
-            });
-        }
-
-        let normalized = if dim < 0 { rank + dim } else { dim };
-
-        if normalized < 0 || normalized >= rank {
-            return Err(ShapeError::InvalidDimension {
-                value: dim,
-                reason: format!(
-                    "Dimension {} out of range for tensor with rank {} (valid range: {} to {})",
-                    dim,
-                    rank,
-                    -rank,
-                    rank - 1
-                ),
-            });
-        }
-
-        Ok(normalized as usize)
     }
 }
 

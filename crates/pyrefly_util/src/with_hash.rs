@@ -15,12 +15,11 @@ use std::hash::Hasher;
 use std::ops::Deref;
 
 use dupe::Dupe;
-use equivalent::Equivalent;
 use starlark_map::StarlarkHasher;
 
 /// A key and its hash.
 #[derive(PartialEq, Eq, Debug, Clone, Copy, Dupe)]
-pub struct WithHash<K> {
+pub(crate) struct WithHash<K> {
     hash: u64,
     key: K,
 }
@@ -68,7 +67,7 @@ impl<K: Ord> Ord for WithHash<K> {
 
 impl<K> WithHash<K> {
     /// Create a new [`WithHash`] value using the [`Hash`] of the key.
-    pub fn new(key: K) -> Self
+    pub(crate) fn new(key: K) -> Self
     where
         K: Hash,
     {
@@ -80,61 +79,22 @@ impl<K> WithHash<K> {
 
     /// Directly create a new [`WithHash`] using a given hash value.
     /// If the hash does not correspond to the key, its will cause issues.
-    pub fn new_unchecked(hash: u64, key: K) -> Self {
+    pub(crate) fn new_unchecked(hash: u64, key: K) -> Self {
         WithHash { hash, key }
     }
 
     /// Get the underlying key.
-    pub fn key(&self) -> &K {
+    pub(crate) fn key(&self) -> &K {
         &self.key
     }
 
-    /// Get the underlying key, as mutable.
-    pub fn key_mut(&mut self) -> &mut K {
-        &mut self.key
-    }
-
     /// Get the underlying key taking ownership.
-    pub fn into_key(self) -> K {
+    pub(crate) fn into_key(self) -> K {
         self.key
     }
 
     /// Get the underlying hash.
-    pub fn hash(&self) -> u64 {
+    pub(crate) fn hash(&self) -> u64 {
         self.hash
-    }
-
-    /// Convert `WithHash<K>` to `WithHash<&K>`.
-    pub fn as_ref(&self) -> WithHash<&K> {
-        WithHash::new_unchecked(self.hash, &self.key)
-    }
-}
-
-impl<'a, K> WithHash<&'a K> {
-    /// Make `WithHash<K>` from `WithHash<&K>`.
-    pub fn copied(self) -> WithHash<K>
-    where
-        K: Copy,
-    {
-        WithHash::new_unchecked(self.hash, *self.key)
-    }
-
-    /// Make `WithHash<K>` from `WithHash<&K>`, where `K` is `Clone`.
-    pub fn cloned(self) -> WithHash<K>
-    where
-        K: Clone,
-    {
-        WithHash::new_unchecked(self.hash, self.key.clone())
-    }
-}
-
-impl<'a, K: ?Sized> WithHash<&'a K> {
-    /// Make `WithHash<K>` from `WithHash<&K>`, where `T` is the owned form of `K`.
-    pub fn owned<T>(self) -> WithHash<T>
-    where
-        K: Equivalent<T>,
-        K: ToOwned<Owned = T>,
-    {
-        WithHash::new_unchecked(self.hash, self.key.to_owned())
     }
 }

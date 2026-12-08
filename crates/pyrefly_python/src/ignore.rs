@@ -796,20 +796,6 @@ impl Ignore {
     }
 
     // gets either just pyrefly ignores or pyrefly and type: ignore comments
-    pub fn get_pyrefly_ignores(&self, all: bool) -> SmallSet<LineNumber> {
-        let ignore_iter = self.ignores.iter();
-        let filtered_ignores: Box<dyn Iterator<Item = (&LineNumber, &Vec<Suppression>)>> = if all {
-            Box::new(ignore_iter.filter(|ignore| {
-                ignore
-                    .1
-                    .iter()
-                    .any(|s| s.tool == Tool::Pyrefly || s.tool == Tool::Type)
-            }))
-        } else {
-            Box::new(ignore_iter.filter(|ignore| ignore.1.iter().any(|s| s.tool == Tool::Pyrefly)))
-        };
-        filtered_ignores.map(|(line, _)| *line).collect()
-    }
 
     /// Returns an iterator over all suppressions in the file.
     /// Each item is a (line_number, suppressions) pair where line_number is where the suppression applies.

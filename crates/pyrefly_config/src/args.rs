@@ -811,14 +811,6 @@ impl ConfigOverrideArgs {
         self.environment.disable_project_excludes_heuristics
     }
 
-    /// Set the `untyped_def_behavior` override, but only if the user hasn't
-    /// already specified one via the CLI.
-    pub fn set_untyped_def_behavior_if_unset(&mut self, behavior: UntypedDefBehavior) {
-        if self.untyped_def_behavior.is_none() {
-            self.untyped_def_behavior = Some(behavior);
-        }
-    }
-
     /// Set `check_unannotated_defs` if not already specified via CLI.
     pub fn set_check_unannotated_defs_if_unset(&mut self, value: bool) {
         if self.check_unannotated_defs.is_none() {

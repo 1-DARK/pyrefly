@@ -25,7 +25,6 @@ use ruff_python_ast::name::Name;
 use crate::callable::Callable;
 use crate::callable::Param;
 use crate::callable::ParamList;
-use crate::callable::Params;
 use crate::callable::PrefixParam;
 use crate::class::Class;
 use crate::class::ClassType;
@@ -37,7 +36,6 @@ use crate::keywords::CallMetadata;
 use crate::keywords::CallWithMetadata;
 use crate::keywords::KwCall;
 use crate::literal::LitStyle;
-use crate::literal::Literal;
 use crate::module::ModuleType;
 use crate::param_spec::ParamSpec;
 use crate::quantified::Quantified;
@@ -45,7 +43,6 @@ use crate::sentinel::Sentinel;
 use crate::shaped_array::IntTuple;
 use crate::special_form::SpecialForm;
 use crate::tuple::Tuple;
-use crate::type_alias::TypeAliasData;
 use crate::type_var::TypeVar;
 use crate::type_var_tuple::TypeVarTuple;
 use crate::typed_dict::AnonymousTypedDictInner;
@@ -161,11 +158,6 @@ impl TypeHeap {
             members,
             display_name: IdentityIgnored(Some(display_name)),
         }))
-    }
-
-    /// Create a `Type::Callable` from params and return type.
-    pub fn mk_callable(&self, params: Params, ret: Type) -> Type {
-        Type::Callable(Box::new(Callable { params, ret }))
     }
 
     /// Create a `Type::Callable` from an existing Callable.
@@ -361,11 +353,6 @@ impl TypeHeap {
         Type::callable_concatenate(params, param_spec, ret)
     }
 
-    /// Create a `Type::Literal` from a Literal.
-    pub fn mk_literal(&self, literal: Literal) -> Type {
-        Type::Literal(Box::new(literal))
-    }
-
     /// Create a `Type::LiteralString` with the given style.
     pub fn mk_literal_string(&self, style: LitStyle) -> Type {
         Type::LiteralString(style)
@@ -396,11 +383,6 @@ impl TypeHeap {
         Type::Module(module)
     }
 
-    /// Create a `Type::QuantifiedValue` from a Quantified.
-    pub fn mk_quantified_value(&self, quantified: Quantified) -> Type {
-        Type::QuantifiedValue(Box::new(quantified))
-    }
-
     /// Create a `Type::TypeVar` from a TypeVar.
     pub fn mk_type_var(&self, type_var: TypeVar) -> Type {
         Type::TypeVar(type_var)
@@ -429,16 +411,6 @@ impl TypeHeap {
     /// Create a `Type::Kwargs` from a Quantified.
     pub fn mk_kwargs(&self, quantified: Quantified) -> Type {
         Type::Kwargs(Box::new(quantified))
-    }
-
-    /// Create a `Type::TypeAlias` from a TypeAliasData.
-    pub fn mk_type_alias(&self, type_alias: TypeAliasData) -> Type {
-        Type::TypeAlias(Box::new(type_alias))
-    }
-
-    /// Create a `Type::Materialization`.
-    pub fn mk_materialization(&self) -> Type {
-        Type::Materialization
     }
 
     /// Create a `Type::Any` with the given style.

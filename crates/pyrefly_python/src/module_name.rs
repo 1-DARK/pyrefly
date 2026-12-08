@@ -261,20 +261,12 @@ impl ModuleName {
         Self::from_str("pydantic_settings.main")
     }
 
-    pub fn pydantic_root_model() -> Self {
-        Self::from_str("pydantic.root_model")
-    }
-
     pub fn pydantic_dataclasses() -> Self {
         Self::from_str("pydantic.dataclasses")
     }
 
     pub fn pydantic_alias_generators() -> Self {
         Self::from_str("pydantic.alias_generators")
-    }
-
-    pub fn django_models_enums() -> Self {
-        Self::from_str("django.db.models.enums")
     }
 
     pub fn attr() -> Self {
@@ -297,32 +289,8 @@ impl ModuleName {
         Self::from_str("django.db.models.fields")
     }
 
-    pub fn django_models_fields_related() -> Self {
-        Self::from_str("django.db.models.fields.related")
-    }
-
     pub fn django_models_fields_related_descriptors() -> Self {
         Self::from_str("django.db.models.fields.related_descriptors")
-    }
-
-    pub fn django_utils_functional() -> Self {
-        Self::from_str("django.utils.functional")
-    }
-
-    pub fn factory_base() -> Self {
-        Self::from_str("factory.base")
-    }
-
-    pub fn marshmallow_schema() -> Self {
-        Self::from_str("marshmallow.schema")
-    }
-
-    pub fn rest_framework_fields() -> Self {
-        Self::from_str("rest_framework.fields")
-    }
-
-    pub fn rest_framework_serializers() -> Self {
-        Self::from_str("rest_framework.serializers")
     }
 
     pub fn pydantic_types() -> Self {
