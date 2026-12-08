@@ -18,13 +18,12 @@ use ruff_text_size::TextSize;
 
 /// Finds a class definition at a specific position in an AST.
 pub fn find_class_at_position_in_ast(ast: &ModModule, position: TextSize) -> Option<&StmtClassDef> {
-    let covering_nodes = Ast::locate_node(ast, position);
-    for node in covering_nodes.iter() {
-        if let AnyNodeRef::StmtClassDef(class_def) = node {
-            return Some(class_def);
-        }
-    }
-    None
+    Ast::locate_node(ast, position)
+        .into_iter()
+        .find_map(|node| match node {
+            AnyNodeRef::StmtClassDef(class_def) => Some(class_def),
+            _ => None,
+        })
 }
 
 /// Creates the LSP TypeHierarchyItem representation for a class definition.

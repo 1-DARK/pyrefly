@@ -62,16 +62,13 @@ pub fn find_function_at_position_in_ast(
     ast: &ModModule,
     position: TextSize,
 ) -> Option<&StmtFunctionDef> {
-    let covering_nodes = Ast::locate_node(ast, position);
-
-    // Find the first StmtFunctionDef in the covering nodes
-    // This returns the innermost function containing the position
-    for node in covering_nodes.iter() {
-        if let AnyNodeRef::StmtFunctionDef(func_def) = node {
-            return Some(func_def);
-        }
-    }
-    None
+    // The covering nodes go from innermost to outermost, so this finds the innermost function.
+    Ast::locate_node(ast, position)
+        .into_iter()
+        .find_map(|node| match node {
+            AnyNodeRef::StmtFunctionDef(func_def) => Some(func_def),
+            _ => None,
+        })
 }
 
 /// Creates call hierarchy information for the function containing a call site.
