@@ -2052,58 +2052,32 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                                 );
                             }
                         }
-                    } else {
-                        match self.unwrap_mapping_for_unpacking(&ty) {
-                            Some((key, value)) => {
-                                if self.is_subset_eq(
-                                    &key,
-                                    &self.heap.mk_class_type(self.stdlib.str().clone()),
-                                ) {
-                                    if let Some((name, Some(want))) = kwargs.as_ref() {
-                                        self.check_type_with_options(
-                                            &value,
-                                            want,
-                                            kw.range,
-                                            TypeCheckOptions::new(call_errors, &|| {
-                                                TypeCheckContext::of_kind(
-                                                    TypeCheckKind::CallKwArgs(
-                                                        None,
-                                                        name.cloned(),
-                                                        callable_name.cloned(),
-                                                    ),
-                                                )
-                                                .with_context(context.map(|ctx| ctx()))
-                                            })
-                                            .with_call_context(call_context),
-                                        );
-                                    };
-                                    splat_kwargs.push((value, kw.range, SplatSource::MappingValue));
-                                    if let Some(capture) = &mut named_ints_capture {
-                                        capture.mark_open();
-                                    }
-                                } else {
-                                    error(
-                                        call_errors,
-                                        kw.value.range(),
-                                        ErrorKind::BadUnpacking,
-                                        format!(
-                                            "Expected argument after ** to have `str` keys, got: {}",
-                                            self.display(key)
-                                        ),
-                                    );
-                                }
-                            }
-                            None => {
-                                error(
-                                    call_errors,
-                                    kw.value.range(),
-                                    ErrorKind::BadUnpacking,
-                                    format!(
-                                        "Expected argument after ** to be a mapping, got: {}",
-                                        self.display(ty)
-                                    ),
-                                );
-                            }
+                    } else if let Some(value) = self.unpack_keyword_argument(
+                        &ty,
+                        kw.value.range(),
+                        call_errors,
+                        context,
+                        callable_name,
+                    ) {
+                        if let Some((name, Some(want))) = kwargs.as_ref() {
+                            self.check_type_with_options(
+                                &value,
+                                want,
+                                kw.range,
+                                TypeCheckOptions::new(call_errors, &|| {
+                                    TypeCheckContext::of_kind(TypeCheckKind::CallKwArgs(
+                                        None,
+                                        name.cloned(),
+                                        callable_name.cloned(),
+                                    ))
+                                    .with_context(context.map(|ctx| ctx()))
+                                })
+                                .with_call_context(call_context),
+                            );
+                        }
+                        splat_kwargs.push((value, kw.range, SplatSource::MappingValue));
+                        if let Some(capture) = &mut named_ints_capture {
+                            capture.mark_open();
                         }
                     }
                 }
@@ -2527,6 +2501,44 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         ret
     }
 
+    /// Extract the value type of a keyword splat with string keys.
+    pub(crate) fn unpack_keyword_argument(
+        &self,
+        ty: &Type,
+        range: TextRange,
+        errors: &ErrorCollector,
+        context: Option<&dyn Fn() -> ErrorContext>,
+        callable_name: Option<&FunctionKind>,
+    ) -> Option<Type> {
+        let message = match self.unwrap_mapping_for_unpacking(ty) {
+            Some((key, value)) => {
+                if self.is_subset_eq(&key, &self.heap.mk_class_type(self.stdlib.str().clone())) {
+                    return Some(value);
+                }
+                format!(
+                    "Expected argument after ** to have `str` keys, got: {}",
+                    self.display(key)
+                )
+            }
+            None => format!(
+                "Expected argument after ** to be a mapping, got: {}",
+                self.display(ty.clone())
+            ),
+        };
+        self.error_with_context(
+            errors,
+            range,
+            ErrorKind::BadUnpacking,
+            format!(
+                "{}{}",
+                message,
+                function_suffix(self, callable_name, self.module().name())
+            ),
+            context,
+        );
+        None
+    }
+
     // Call a function with the given arguments. The arguments are contextually typed, if possible.
     // We pass two error collectors into this function and return late resolution errors separately:
     // * arg_errors is used to infer the types of arguments, before passing them to the function.
@@ -2760,6 +2772,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             self.heap.mk_any_implicit(),
                             None,
                             Some(ty),
+                        );
+                    } else {
+                        self.unpack_keyword_argument(
+                            &ty,
+                            keyword.value.range(),
+                            call_errors,
+                            context,
+                            callable_name,
                         );
                     }
                 }

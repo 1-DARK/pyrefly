@@ -2730,16 +2730,29 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 ctor_targs,
             ),
             CallTarget::Any(style) => {
-                // Make sure we still catch errors in the arguments.
+                // Any callees validate splat shape without applying argument-quality policy.
                 for arg in args {
                     match arg {
-                        CallArg::Arg(e) | CallArg::Star(e, _) => {
-                            e.infer(self, errors);
+                        CallArg::Arg(value) => {
+                            value.infer(self, errors);
+                        }
+                        CallArg::Star(value, range) => {
+                            let ty = value.infer(self, errors);
+                            self.iterate(&ty, *range, errors, None);
                         }
                     }
                 }
-                for kw in keywords {
-                    kw.value.infer(self, errors);
+                for keyword in keywords {
+                    let ty = keyword.value.infer(self, errors);
+                    if keyword.arg.is_none() {
+                        self.unpack_keyword_argument(
+                            &ty,
+                            keyword.value.range(),
+                            call_errors,
+                            context,
+                            None,
+                        );
+                    }
                 }
                 CallOutcome::of_ty(Type::Any(style))
             }

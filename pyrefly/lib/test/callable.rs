@@ -1170,7 +1170,6 @@ def test(kwargs: dict[int, str]):
 );
 
 testcase!(
-    bug = "Gradual callees skip unpack validation",
     test_gradual_callable_unpack_validation,
     r#"
 from typing import Any, Callable, Mapping, TypedDict, assert_type
@@ -1188,18 +1187,18 @@ def test(
     unknown: Any,
     keywords: Keywords,
 ) -> None:
-    assert_type(f(**bad), int)
-    dynamic(**bad)
-    f(**mixed)
-    dynamic(**mixed)
-    f(**3)
-    dynamic(**3)
-    f(**[1, 2])
-    dynamic(**[1, 2])
+    assert_type(f(**bad), int)  # E: Expected argument after ** to have `str` keys, got: int
+    dynamic(**bad)  # E: Expected argument after ** to have `str` keys, got: int
+    f(**mixed)  # E: Expected argument after ** to have `str` keys, got: int | str
+    dynamic(**mixed)  # E: Expected argument after ** to have `str` keys, got: int | str
+    f(**3)  # E: Expected argument after ** to be a mapping, got: Literal[3]
+    dynamic(**3)  # E: Expected argument after ** to be a mapping, got: Literal[3]
+    f(**[1, 2])  # E: Expected argument after ** to be a mapping, got: list[int]
+    dynamic(**[1, 2])  # E: Expected argument after ** to be a mapping, got: list[int]
     f(*3)  # E: `Literal[3]` is not iterable
-    dynamic(*3)
-    f(**bad, **mixed)
-    dynamic(**bad, **mixed)
+    dynamic(*3)  # E: `Literal[3]` is not iterable
+    f(**bad, **mixed)  # E: Expected argument after ** to have `str` keys, got: int # E: Expected argument after ** to have `str` keys, got: int | str
+    dynamic(**bad, **mixed)  # E: Expected argument after ** to have `str` keys, got: int # E: Expected argument after ** to have `str` keys, got: int | str
 
     assert_type(f(1, label="x", *[2, 3], **good), int)
     dynamic(1, label="x", *[2, 3], **good)
