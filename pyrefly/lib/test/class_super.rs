@@ -8,6 +8,63 @@
 use crate::testcase;
 
 testcase!(
+    test_super_any_bound_preserves_gradual_receiver,
+    r#"
+from typing import Any, TypeVar, assert_type
+
+class A: ...
+T = TypeVar("T", bound=Any)
+
+def explicit(value: T) -> None:
+    assert_type(super(A, value), Any)
+    assert_type(super(A, value).unknown_member, Any)
+    "#,
+);
+
+// A variable bounded by `type[B]` denotes a class object. An inherited `Self`
+// result denotes an instance of B, not that class-object variable.
+testcase!(
+    bug = "Class-object-bound super receivers must bind Self to an instance",
+    test_super_class_object_bound,
+    r#"
+from typing import Self, TypeVar, assert_type
+
+class A:
+    @classmethod
+    def make(cls) -> str:
+        return "ok"
+
+    @classmethod
+    def identity(cls) -> Self:
+        return cls()
+
+class B(A):
+    pass
+
+class Other:
+    pass
+
+T = TypeVar("T", bound=type[B])
+U = TypeVar("U", bound=type[Other])
+
+def legacy(c: T) -> str:
+    return super(B, c).make()
+
+def pep695[T: type[B]](c: T) -> str:
+    return super(B, c).make()
+
+def factory(c: T) -> B:
+    return super(B, c).__new__(c)  # E: Argument `T` is not assignable to parameter `cls` with type `type[Self@B]`
+
+def identity(c: T) -> None:
+    assert_type(super(B, c).identity(), B)  # E: assert_type(Self@B, B)
+
+def unrelated(c: U) -> str:
+    return super(B, c).make()  # E: is not an instance or subclass
+    "#,
+);
+
+testcase!(
     test_class_super_no_args,
     r#"
 from typing import assert_type
@@ -513,6 +570,41 @@ def from_concrete(cls: type[A]) -> str:
 
 def unrelated_bound(cls: type[U]) -> None:
     super(A, cls).make()  # E: `Unrelated` is not an instance or subclass of `type[A]`
+"#,
+);
+
+// A `super` call whose second argument is the enclosing method's own receiver keeps
+// `Self`, so a `Self`-returning method stays `Self` through it, whether the call is
+// zero-argument or passes `self` or `cls` explicitly.
+testcase!(
+    test_super_preserves_self,
+    r#"
+from typing import Self, assert_type
+
+class A:
+    def clone(self) -> Self:
+        return self
+    @classmethod
+    def build(cls) -> Self:
+        return cls()
+
+class B(A):
+    def clone(self) -> Self:
+        return super().clone()
+    @classmethod
+    def build(cls) -> Self:
+        return super().build()
+
+class C(B):
+    def clone(self) -> Self:
+        return super(C, self).clone()
+    @classmethod
+    def build(cls) -> Self:
+        return super(C, cls).build()
+
+def f(c: C) -> None:
+    assert_type(c.clone(), C)
+    assert_type(C.build(), C)
 "#,
 );
 
