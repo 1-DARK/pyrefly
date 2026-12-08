@@ -7,6 +7,7 @@
 
 use std::collections::HashSet;
 
+use dupe::Dupe;
 use pyrefly_build::handle::Handle;
 use pyrefly_python::ast::Ast;
 use pyrefly_python::module::Module;
@@ -34,6 +35,7 @@ use crate::ModuleInfo;
 use crate::state::ide::prepare_import_insertion;
 use crate::state::lsp::FindDefinitionItemWithDocstring;
 use crate::state::lsp::FindPreference;
+use crate::state::lsp::ReferenceOptions;
 use crate::state::lsp::Transaction;
 use crate::types::env::TypeEnv;
 use crate::types::type_output::AnnotationPart;
@@ -369,6 +371,119 @@ pub(crate) struct MethodInfo {
     pub class_name: String,
     /// Name of the receiver parameter (typically `self` or `cls`).
     pub receiver_name: String,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct MethodContext {
+    pub info: MethodInfo,
+    pub is_staticmethod: bool,
+    pub is_classmethod: bool,
+}
+
+/// A function definition, with its method context when it is defined directly in a class body.
+#[derive(Clone, Debug)]
+pub(crate) struct FunctionContext<'a> {
+    pub function_def: &'a StmtFunctionDef,
+    pub method: Option<MethodContext>,
+}
+
+/// Finds the innermost function definition that contains `selection`.
+pub(crate) fn find_function_context(
+    ast: &ModModule,
+    selection: TextRange,
+) -> Option<FunctionContext<'_>> {
+    let covering_nodes = Ast::locate_node(ast, selection.start());
+    for (idx, node) in covering_nodes.iter().enumerate() {
+        if let AnyNodeRef::StmtFunctionDef(function_def) = node
+            && function_def.range().contains_range(selection)
+        {
+            let method = match covering_nodes.get(idx + 1) {
+                Some(AnyNodeRef::StmtClassDef(class_def)) => Some(MethodContext {
+                    info: MethodInfo {
+                        class_name: class_def.name.id.to_string(),
+                        receiver_name: first_parameter_name(&function_def.parameters)?,
+                    },
+                    is_staticmethod: function_has_decorator(function_def, "staticmethod"),
+                    is_classmethod: function_has_decorator(function_def, "classmethod"),
+                }),
+                _ => None,
+            };
+            return Some(FunctionContext {
+                function_def,
+                method,
+            });
+        }
+    }
+    None
+}
+
+/// Builds an edit for every call of `function_def` in every module, where `rewrite` maps a call
+/// and the source of its module to the range to replace and the replacement text. Returns `None`
+/// if the definition cannot be resolved or `rewrite` rejects any call, so that a refactor never
+/// updates only some of the call sites.
+pub(crate) fn build_callsite_edits(
+    transaction: &Transaction<'_>,
+    handle: &Handle,
+    module_info: &ModuleInfo,
+    function_def: &StmtFunctionDef,
+    mut rewrite: impl FnMut(&ExprCall, &str) -> Option<(TextRange, String)>,
+) -> Option<Vec<(Module, TextRange, String)>> {
+    let definition = transaction
+        .find_definition(
+            handle,
+            function_def.name.range.start(),
+            FindPreference::default(),
+        )
+        .map(Vec1::into_vec)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|def| {
+            def.module.path() == module_info.path()
+                && def.definition_range.contains_range(function_def.name.range)
+        })?;
+
+    let mut edits = Vec::new();
+    for module_handle in transaction.handles() {
+        let Some(other_module_info) = transaction.get_module_info(&module_handle) else {
+            continue;
+        };
+        let Some(refs) = transaction.local_references_from_definition(
+            &module_handle,
+            definition.metadata.clone(),
+            definition.definition_range,
+            &definition.module,
+            ReferenceOptions {
+                include_reassignments: false,
+                ..ReferenceOptions::textual_only(true)
+            },
+            None,
+        ) else {
+            continue;
+        };
+        if refs.is_empty() {
+            continue;
+        }
+        let Some(ast) = transaction.get_ast(&module_handle) else {
+            continue;
+        };
+        let ref_set: HashSet<TextRange> = refs.into_iter().collect();
+        let mut module_edits = Vec::new();
+        let mut failed = false;
+        visit_referenced_calls(ast.as_ref(), &ref_set, |call| {
+            if failed {
+                return;
+            }
+            match rewrite(call, other_module_info.contents()) {
+                Some((range, text)) => module_edits.push((other_module_info.dupe(), range, text)),
+                None => failed = true,
+            }
+        });
+        if failed {
+            return None;
+        }
+        edits.extend(module_edits);
+    }
+    Some(edits)
 }
 
 /// Extracts the text at the given range from a source string.

@@ -13,7 +13,6 @@ use lsp_types::CodeActionKind;
 use pyrefly_build::handle::Handle;
 use pyrefly_python::ast::Ast;
 use pyrefly_python::module_path::ModulePath;
-use ruff_python_ast::AnyNodeRef;
 use ruff_python_ast::Expr;
 use ruff_python_ast::ExprCall;
 use ruff_python_ast::ExprContext;
@@ -21,7 +20,6 @@ use ruff_python_ast::ExprRef;
 use ruff_python_ast::ModModule;
 use ruff_python_ast::Parameters;
 use ruff_python_ast::Stmt;
-use ruff_python_ast::StmtClassDef;
 use ruff_python_ast::StmtFunctionDef;
 use ruff_python_ast::visitor::Visitor;
 use ruff_text_size::Ranged;
@@ -29,36 +27,20 @@ use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
 use vec1::Vec1;
 
-use super::extract_shared::MethodInfo;
+use super::extract_shared::MethodContext;
+use super::extract_shared::build_callsite_edits;
 use super::extract_shared::code_at_range;
-use super::extract_shared::first_parameter_name;
-use super::extract_shared::function_has_decorator;
+use super::extract_shared::find_function_context;
 use super::extract_shared::is_exact_expression;
 use super::extract_shared::is_local_scope_stmt;
 use super::extract_shared::split_selection;
 use super::extract_shared::unique_name;
 use super::extract_shared::validate_non_empty_selection;
-use super::extract_shared::visit_referenced_calls;
 use super::types::LocalRefactorCodeAction;
-use crate::module::module_info::ModuleInfo;
 use crate::state::lsp::FindPreference;
-use crate::state::lsp::ReferenceOptions;
 use crate::state::lsp::Transaction;
 
 const DEFAULT_PARAMETER_PREFIX: &str = "param";
-
-#[derive(Clone, Debug)]
-struct MethodContext {
-    info: MethodInfo,
-    is_staticmethod: bool,
-    is_classmethod: bool,
-}
-
-#[derive(Clone, Debug)]
-struct FunctionContext<'a> {
-    function_def: &'a StmtFunctionDef,
-    method: Option<MethodContext>,
-}
 
 #[derive(Clone, Debug)]
 struct ParamInfo {
@@ -143,13 +125,19 @@ pub(crate) fn introduce_parameter_code_actions(
     let call_edits = build_callsite_edits(
         transaction,
         handle,
-        ast.as_ref(),
         &module_info,
-        &param_info,
-        &template,
-        &param_name,
-        insert_style,
-        &function_ctx,
+        function_ctx.function_def,
+        |call, source| {
+            let argument_text = build_argument_expression_for_call(
+                ast.as_ref(),
+                call,
+                source,
+                &param_info,
+                &template,
+                function_ctx.method.as_ref(),
+            )?;
+            build_call_argument_insertion(call, source, &param_name, &argument_text, insert_style)
+        },
     )?;
 
     let selection_replacement = format!("{leading_ws}{param_name}{trailing_ws}");
@@ -184,46 +172,6 @@ pub(crate) fn introduce_parameter_code_actions(
     }
 
     Some(actions)
-}
-
-fn find_function_context<'a>(
-    ast: &'a ModModule,
-    selection: TextRange,
-) -> Option<FunctionContext<'a>> {
-    let covering_nodes = Ast::locate_node(ast, selection.start());
-    for (idx, node) in covering_nodes.iter().enumerate() {
-        if let AnyNodeRef::StmtFunctionDef(function_def) = node {
-            if !function_def.range().contains_range(selection) {
-                continue;
-            }
-            let method = match covering_nodes.get(idx + 1) {
-                Some(AnyNodeRef::StmtClassDef(class_def)) => {
-                    Some(method_context_from_class(class_def, function_def)?)
-                }
-                _ => None,
-            };
-            return Some(FunctionContext {
-                function_def,
-                method,
-            });
-        }
-    }
-    None
-}
-
-fn method_context_from_class(
-    class_def: &StmtClassDef,
-    function_def: &StmtFunctionDef,
-) -> Option<MethodContext> {
-    let receiver_name = first_parameter_name(&function_def.parameters)?;
-    Some(MethodContext {
-        info: MethodInfo {
-            class_name: class_def.name.id.to_string(),
-            receiver_name,
-        },
-        is_staticmethod: function_has_decorator(function_def, "staticmethod"),
-        is_classmethod: function_has_decorator(function_def, "classmethod"),
-    })
 }
 
 impl ParamInfo {
@@ -474,95 +422,6 @@ fn collect_matching_expression_ranges(
         finder.visit_stmt(stmt);
     }
     finder.matches
-}
-
-fn build_callsite_edits(
-    transaction: &Transaction<'_>,
-    handle: &Handle,
-    defining_ast: &ModModule,
-    module_info: &ModuleInfo,
-    param_info: &ParamInfo,
-    template: &ExpressionTemplate,
-    new_param_name: &str,
-    insert_style: ParameterInsertStyle,
-    function_ctx: &FunctionContext<'_>,
-) -> Option<Vec<(pyrefly_python::module::Module, TextRange, String)>> {
-    let definition = transaction
-        .find_definition(
-            handle,
-            function_ctx.function_def.name.range.start(),
-            FindPreference::default(),
-        )
-        .map(Vec1::into_vec)
-        .unwrap_or_default()
-        .into_iter()
-        .find(|def| {
-            def.module.path() == module_info.path()
-                && def
-                    .definition_range
-                    .contains_range(function_ctx.function_def.name.range)
-        })?;
-
-    let mut edits = Vec::new();
-    for module_handle in transaction.handles() {
-        let Some(other_module_info) = transaction.get_module_info(&module_handle) else {
-            continue;
-        };
-        let Some(refs) = transaction.local_references_from_definition(
-            &module_handle,
-            definition.metadata.clone(),
-            definition.definition_range,
-            &definition.module,
-            ReferenceOptions {
-                include_reassignments: false,
-                ..ReferenceOptions::textual_only(true)
-            },
-            None,
-        ) else {
-            continue;
-        };
-        if refs.is_empty() {
-            continue;
-        }
-        let Some(ast) = transaction.get_ast(&module_handle) else {
-            continue;
-        };
-        let ref_set: HashSet<TextRange> = refs.into_iter().collect();
-        let mut module_edits = Vec::new();
-        let mut failed = false;
-        visit_referenced_calls(ast.as_ref(), &ref_set, |call| {
-            if failed {
-                return;
-            }
-            let Some(argument_text) = build_argument_expression_for_call(
-                defining_ast,
-                call,
-                other_module_info.contents(),
-                param_info,
-                template,
-                function_ctx.method.as_ref(),
-            ) else {
-                failed = true;
-                return;
-            };
-            let Some((range, text)) = build_call_argument_insertion(
-                call,
-                other_module_info.contents(),
-                new_param_name,
-                &argument_text,
-                insert_style,
-            ) else {
-                failed = true;
-                return;
-            };
-            module_edits.push((other_module_info.dupe(), range, text));
-        });
-        if failed {
-            return None;
-        }
-        edits.extend(module_edits);
-    }
-    Some(edits)
 }
 
 fn build_argument_expression_for_call(

@@ -8,16 +8,12 @@
 use dupe::Dupe;
 use lsp_types::CodeActionKind;
 use pyrefly_build::handle::Handle;
-use pyrefly_python::ast::Ast;
 use pyrefly_python::module_path::ModulePath;
-use ruff_python_ast::AnyNodeRef;
 use ruff_python_ast::Expr;
 use ruff_python_ast::ExprCall;
 use ruff_python_ast::ExprContext;
-use ruff_python_ast::ModModule;
 use ruff_python_ast::Parameters;
 use ruff_python_ast::Stmt;
-use ruff_python_ast::StmtClassDef;
 use ruff_python_ast::StmtFunctionDef;
 use ruff_python_ast::visitor::Visitor;
 use ruff_python_ast::visitor::walk_expr;
@@ -27,28 +23,14 @@ use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
 use vec1::Vec1;
 
-use super::extract_shared::MethodInfo;
+use super::extract_shared::FunctionContext;
+use super::extract_shared::MethodContext;
+use super::extract_shared::build_callsite_edits;
 use super::extract_shared::code_at_range;
-use super::extract_shared::first_parameter_name;
-use super::extract_shared::function_has_decorator;
-use super::extract_shared::visit_referenced_calls;
+use super::extract_shared::find_function_context;
 use super::types::LocalRefactorCodeAction;
 use crate::state::lsp::FindPreference;
-use crate::state::lsp::ReferenceOptions;
 use crate::state::lsp::Transaction;
-
-#[derive(Clone, Debug)]
-struct MethodContext {
-    info: MethodInfo,
-    is_staticmethod: bool,
-    is_classmethod: bool,
-}
-
-#[derive(Clone, Debug)]
-struct FunctionContext<'a> {
-    function_def: &'a StmtFunctionDef,
-    method: Option<MethodContext>,
-}
 
 #[derive(Clone, Debug)]
 struct ParamSlot {
@@ -70,7 +52,7 @@ pub(crate) fn change_signature_code_actions(
     let position = selection.start();
     let module_info = transaction.get_module_info(handle)?;
     let ast = transaction.get_ast(handle)?;
-    let function_ctx = find_function_context(ast.as_ref(), position)?;
+    let function_ctx = find_function_context(ast.as_ref(), TextRange::empty(position))?;
     if !supports_change_signature(&function_ctx) {
         return None;
     }
@@ -193,40 +175,6 @@ pub(crate) fn change_signature_code_actions(
     (!actions.is_empty()).then_some(actions)
 }
 
-fn find_function_context(ast: &ModModule, position: TextSize) -> Option<FunctionContext<'_>> {
-    let covering_nodes = Ast::locate_node(ast, position);
-    for (idx, node) in covering_nodes.iter().enumerate() {
-        if let AnyNodeRef::StmtFunctionDef(function_def) = node {
-            let method = match covering_nodes.get(idx + 1) {
-                Some(AnyNodeRef::StmtClassDef(class_def)) => {
-                    Some(method_context_from_class(class_def, function_def)?)
-                }
-                _ => None,
-            };
-            return Some(FunctionContext {
-                function_def,
-                method,
-            });
-        }
-    }
-    None
-}
-
-fn method_context_from_class(
-    class_def: &StmtClassDef,
-    function_def: &StmtFunctionDef,
-) -> Option<MethodContext> {
-    let receiver_name = first_parameter_name(&function_def.parameters)?;
-    Some(MethodContext {
-        info: MethodInfo {
-            class_name: class_def.name.id.to_string(),
-            receiver_name,
-        },
-        is_staticmethod: function_has_decorator(function_def, "staticmethod"),
-        is_classmethod: function_has_decorator(function_def, "classmethod"),
-    })
-}
-
 fn parameter_is_referenced_in_body(
     transaction: &Transaction<'_>,
     handle: &Handle,
@@ -311,9 +259,12 @@ fn build_signature_edits(
         transaction,
         handle,
         &module_info,
-        function_ctx,
-        editable_params,
-        &new_order,
+        function_ctx.function_def,
+        |call, source| {
+            let new_call =
+                rewrite_call_arguments(call, source, function_ctx, editable_params, &new_order)?;
+            Some((call.arguments.range(), new_call))
+        },
     )?);
     Some(edits)
 }
@@ -351,81 +302,6 @@ fn parameters_inner_range(parameters: &Parameters) -> Option<TextRange> {
     let start = parameters.range().start().checked_add(TextSize::from(1))?;
     let end = parameters.range().end().checked_sub(TextSize::from(1))?;
     Some(TextRange::new(start, end))
-}
-
-fn build_callsite_edits(
-    transaction: &Transaction<'_>,
-    handle: &Handle,
-    module_info: &crate::module::module_info::ModuleInfo,
-    function_ctx: &FunctionContext<'_>,
-    old_params: &[ParamSlot],
-    new_params: &[ParamSlot],
-) -> Option<Vec<(pyrefly_python::module::Module, TextRange, String)>> {
-    let definition = transaction
-        .find_definition(
-            handle,
-            function_ctx.function_def.name.range.start(),
-            FindPreference::default(),
-        )
-        .map(Vec1::into_vec)
-        .unwrap_or_default()
-        .into_iter()
-        .find(|def| {
-            def.module.path() == module_info.path()
-                && def
-                    .definition_range
-                    .contains_range(function_ctx.function_def.name.range)
-        })?;
-
-    let mut edits = Vec::new();
-    for module_handle in transaction.handles() {
-        let Some(other_module_info) = transaction.get_module_info(&module_handle) else {
-            continue;
-        };
-        let Some(refs) = transaction.local_references_from_definition(
-            &module_handle,
-            definition.metadata.clone(),
-            definition.definition_range,
-            &definition.module,
-            ReferenceOptions {
-                include_reassignments: false,
-                ..ReferenceOptions::textual_only(true)
-            },
-            None,
-        ) else {
-            continue;
-        };
-        if refs.is_empty() {
-            continue;
-        }
-        let Some(ast) = transaction.get_ast(&module_handle) else {
-            continue;
-        };
-        let ref_set: std::collections::HashSet<TextRange> = refs.into_iter().collect();
-        let mut module_edits = Vec::new();
-        let mut failed = false;
-        visit_referenced_calls(ast.as_ref(), &ref_set, |call| {
-            if failed {
-                return;
-            }
-            let Some(new_call) = rewrite_call_arguments(
-                call,
-                other_module_info.contents(),
-                function_ctx,
-                old_params,
-                new_params,
-            ) else {
-                failed = true;
-                return;
-            };
-            module_edits.push((other_module_info.dupe(), call.arguments.range(), new_call));
-        });
-        if failed {
-            return None;
-        }
-        edits.extend(module_edits);
-    }
-    Some(edits)
 }
 
 fn rewrite_call_arguments(
