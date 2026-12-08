@@ -65,7 +65,7 @@ type BundleContents = LazyLock<
 ///
 /// Package initializers take precedence over same-name modules, and modules block descendants.
 #[derive(Clone)]
-pub(crate) struct Bundle {
+pub struct Bundle {
     find: SmallMap<ModuleName, usize>,
     paths: SmallSet<PathBuf>,
     contents: Arc<BundleContents>,
@@ -246,9 +246,15 @@ pub trait BundledStub {
     fn new() -> anyhow::Result<Self>
     where
         Self: Sized;
+    /// The bundled files.
+    fn bundle(&self) -> &Bundle;
     fn find(&self, module: ModuleName) -> Option<ModulePath>;
-    fn load(&self, path: &Path) -> Option<Arc<String>>;
-    fn modules(&self) -> impl Iterator<Item = ModuleName>;
+    fn load(&self, path: &Path) -> Option<Arc<String>> {
+        self.bundle().load(path)
+    }
+    fn modules(&self) -> impl Iterator<Item = ModuleName> {
+        self.bundle().modules()
+    }
     fn config() -> ArcId<ConfigFile>;
     /// Obtain a materialized path for bundled stubs, writing it all to disk the first time.
     /// This function tracks which paths have been written to disk, so it will only write a path that
@@ -339,7 +345,9 @@ pub trait BundledStub {
         Ok(())
     }
     fn get_path_name(&self) -> String;
-    fn load_map(&self) -> impl Iterator<Item = (&PathBuf, &Arc<String>)>;
+    fn load_map(&self) -> impl Iterator<Item = (&PathBuf, &Arc<String>)> {
+        self.bundle().load_map()
+    }
 }
 
 #[cfg(test)]

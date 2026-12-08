@@ -5,9 +5,6 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-use std::path::Path;
-use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::LazyLock;
 
 use anyhow::anyhow;
@@ -62,22 +59,14 @@ impl BundledStub for BundledTypeshedThirdParty {
         })
     }
 
+    fn bundle(&self) -> &Bundle {
+        &self.bundle
+    }
+
     fn find(&self, module: ModuleName) -> Option<ModulePath> {
         self.bundle
             .find(module)
             .map(|path| ModulePath::bundled_typeshed_third_party(path.clone()))
-    }
-
-    fn load(&self, path: &Path) -> Option<Arc<String>> {
-        self.bundle.load(path)
-    }
-
-    fn load_map(&self) -> impl Iterator<Item = (&PathBuf, &Arc<String>)> {
-        self.bundle.load_map()
-    }
-
-    fn modules(&self) -> impl Iterator<Item = ModuleName> {
-        self.bundle.modules()
     }
 
     fn get_path_name(&self) -> String {
@@ -106,10 +95,9 @@ static BUNDLED_TYPESHED_THIRD_PARTY: LazyLock<anyhow::Result<BundledTypeshedThir
     LazyLock::new(BundledTypeshedThirdParty::new);
 
 pub fn typeshed_third_party() -> anyhow::Result<&'static BundledTypeshedThirdParty> {
-    match &*BUNDLED_TYPESHED_THIRD_PARTY {
-        Ok(typeshed) => Ok(typeshed),
-        Err(error) => Err(anyhow!("{error:#}")),
-    }
+    BUNDLED_TYPESHED_THIRD_PARTY
+        .as_ref()
+        .map_err(|error| anyhow!("{error:#}"))
 }
 
 #[cfg(test)]

@@ -8,7 +8,6 @@
 use std::path::Component;
 use std::path::Path;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::LazyLock;
 
 use anyhow::anyhow;
@@ -64,18 +63,14 @@ impl BundledStub for BundledThirdParty {
         })
     }
 
+    fn bundle(&self) -> &Bundle {
+        &self.bundle
+    }
+
     fn find(&self, module: ModuleName) -> Option<ModulePath> {
         self.bundle
             .find(module)
             .map(|path| ModulePath::bundled_third_party(path.clone()))
-    }
-
-    fn load(&self, path: &Path) -> Option<Arc<String>> {
-        self.bundle.load(path)
-    }
-
-    fn modules(&self) -> impl Iterator<Item = ModuleName> {
-        self.bundle.modules()
     }
 
     fn config() -> ArcId<ConfigFile> {
@@ -92,20 +87,15 @@ impl BundledStub for BundledThirdParty {
             faster_hex::hex_string(&pyrefly_bundled::BUNDLED_THIRD_PARTY_DIGEST[0..6])
         )
     }
-
-    fn load_map(&self) -> impl Iterator<Item = (&PathBuf, &Arc<String>)> {
-        self.bundle.load_map()
-    }
 }
 
 static BUNDLED_THIRD_PARTY: LazyLock<anyhow::Result<BundledThirdParty>> =
     LazyLock::new(BundledThirdParty::new);
 
 pub fn get_bundled_third_party() -> anyhow::Result<&'static BundledThirdParty> {
-    match &*BUNDLED_THIRD_PARTY {
-        Ok(stub) => Ok(stub),
-        Err(error) => Err(anyhow!("{error:#}")),
-    }
+    BUNDLED_THIRD_PARTY
+        .as_ref()
+        .map_err(|error| anyhow!("{error:#}"))
 }
 
 #[cfg(test)]

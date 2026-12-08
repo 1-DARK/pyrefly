@@ -8,7 +8,6 @@
 use std::collections::HashMap;
 use std::iter::successors;
 use std::path::Path;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::LazyLock;
 
@@ -112,22 +111,14 @@ impl BundledStub for BundledTypeshedStdlib {
         Ok(Self { bundle, versions })
     }
 
+    fn bundle(&self) -> &Bundle {
+        &self.bundle
+    }
+
     fn find(&self, module: ModuleName) -> Option<ModulePath> {
         self.bundle
             .find(module)
             .map(|path| ModulePath::bundled_typeshed(path.clone()))
-    }
-
-    fn load(&self, path: &Path) -> Option<Arc<String>> {
-        self.bundle.load(path)
-    }
-
-    fn load_map(&self) -> impl Iterator<Item = (&PathBuf, &Arc<String>)> {
-        self.bundle.load_map()
-    }
-
-    fn modules(&self) -> impl Iterator<Item = ModuleName> {
-        self.bundle.modules()
     }
 
     fn get_path_name(&self) -> String {
@@ -356,10 +347,9 @@ static BUNDLED_TYPESHED: LazyLock<anyhow::Result<BundledTypeshedStdlib>> =
     LazyLock::new(BundledTypeshedStdlib::new);
 
 pub fn typeshed() -> anyhow::Result<&'static BundledTypeshedStdlib> {
-    match &*BUNDLED_TYPESHED {
-        Ok(typeshed) => Ok(typeshed),
-        Err(error) => Err(anyhow!("{error:#}")),
-    }
+    BUNDLED_TYPESHED
+        .as_ref()
+        .map_err(|error| anyhow!("{error:#}"))
 }
 
 #[cfg(test)]
