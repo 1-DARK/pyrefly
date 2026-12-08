@@ -786,6 +786,70 @@ testcase!(
 );
 
 testcase!(
+    bug = "Tuple ordering compares whole typeshed argument types rather than aligned elements",
+    test_concrete_tuple_ordering,
+    r#"
+from typing import Literal, assert_type
+
+# https://github.com/pyrefly-org/pyrefly/issues/896
+assert_type((3, 12) <= (3, 14), bool)  # E: `<=` is not supported
+assert_type((1,) < (2,), bool)  # E: `<` is not supported
+assert_type((2,) > (1,), bool)  # E: `>` is not supported
+assert_type((2,) >= (1,), bool)  # E: `>=` is not supported
+
+# Equal elements and an exhausted prefix do not need ordering methods.
+assert_type((None,) < (None, 1), bool)
+# A known unequal prefix makes the rest irrelevant.
+assert_type((1, None) < (2, "unreached"), bool)  # E: `<` is not supported
+
+def narrowed(a: int, b: int) -> bool:
+    if a == 1 and b == 2:
+        return (a,) < (b,)  # E: `<` is not supported
+    return False
+
+def incompatible(a: tuple[int], b: tuple[str]) -> bool:
+    return a < b  # E: `<` is not supported
+
+def could_reach_incompatible_suffix(a: tuple[int, str], b: tuple[int, int]) -> bool:
+    return a < b
+
+class TupleSubclass(tuple[int, ...]):
+    def __lt__(self, other: object, /) -> Literal[True]:
+        return True
+
+assert_type(TupleSubclass() < ("s",), Literal[True])
+"#,
+);
+
+testcase!(
+    test_tuple_ordering_keeps_shallow_compatibility,
+    r#"
+from typing import assert_type
+
+# The broad annotation loses the association between the tag and the payload.
+# Keep the existing typeshed verdict when lexicographic checking cannot prove safety.
+type TaggedKey = tuple[int, tuple[int, ...] | tuple[str, ...]]
+
+def order_tagged(a: TaggedKey, b: TaggedKey) -> None:
+    assert_type(a < b, bool)
+
+# A mixed None/int pair can fail at runtime when the filenames tie, but this
+# change only fixes false positives; it does not impose stricter key checking.
+def order_optional(a: tuple[str, int | None], b: tuple[str, int | None]) -> None:
+    assert_type(a < b, bool)
+"#,
+);
+
+testcase!(
+    test_tuple_ordering_explicit_method_uses_typeshed,
+    r#"
+# The structural ordering check is for operators only. A direct method lookup
+# exposes the typeshed signature, which cannot express lexicographic comparison.
+(3, 12).__lt__((3, 14))  # E: is not assignable to parameter `value`
+"#,
+);
+
+testcase!(
     test_inplace_operator_rhs_union,
     r#"
 class A:
