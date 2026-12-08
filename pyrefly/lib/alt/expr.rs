@@ -1814,8 +1814,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             self.check_legacy_typevar_scoping(&mut callee.ty, callee.expr.func.range(), errors);
         }
 
-        self.check_pytorch_tensor_item_call(callee.expr, &callee.ty, errors);
-        self.check_pytorch_tensor_cuda_call(callee.expr, &callee.ty, errors);
+        self.check_pytorch_tensor_method_call(callee.expr, &callee.ty, errors);
         self.check_pytorch_print_tensor(callee.expr, &callee.ty, errors);
         self.check_pytorch_redundant_to_call(callee.expr, &callee.ty, errors);
         self.check_sqlalchemy_keyword_call(callee.expr, errors);
@@ -2078,9 +2077,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    /// Warn when `.item()` is called on a `torch.Tensor`. This forces GPU→CPU
-    /// synchronization, stalling the training loop until all pending GPU ops finish.
-    fn check_pytorch_tensor_item_call(
+    /// Warn when a `torch.Tensor` method that hurts GPU efficiency is called with no arguments.
+    /// `.item()` forces GPU→CPU synchronization, stalling the training loop until all pending GPU
+    /// ops finish. `.cuda()` hard-codes the target device, where `.to(device)` is preferred for
+    /// device-agnostic code.
+    fn check_pytorch_tensor_method_call(
         &self,
         x: &ExprCall,
         callee_ty: &Type,
@@ -2089,9 +2090,26 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let Expr::Attribute(attr_expr) = &*x.func else {
             return;
         };
-        if attr_expr.attr.id.as_str() != "item" {
-            return;
-        }
+        let (kind, message, detail) = match attr_expr.attr.id.as_str() {
+            "item" => (
+                ErrorKind::PytorchEfficiencyLintItemCall,
+                "`Tensor.item()` causes implicit GPU-to-CPU synchronization",
+                "This call blocks until all pending GPU operations complete, \
+                 which can reduce GPU utilization from >90% to under 50%. \
+                 Consider `tensor[0]` for scalar tensors, accumulate values \
+                 on the GPU with `torch.sum()`, or defer `.item()` to outside \
+                 the training loop.",
+            ),
+            "cuda" => (
+                ErrorKind::PytorchEfficiencyLintCudaCall,
+                "`Tensor.cuda()` hard-codes the target device",
+                "Use `.to(device)` instead so your code works on any \
+                 accelerator (CUDA, XPU, MPS, etc.). For example: \
+                 `tensor.to(device)` where `device` is set at the top of \
+                 your script.",
+            ),
+            _ => return,
+        };
         if !x.arguments.is_empty() {
             return;
         }
@@ -2099,54 +2117,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // rather than re-inferring the base expression.
         if matches!(callee_ty, Type::BoundMethod(bm) if Self::is_pytorch_tensor_type(&bm.obj)) {
             errors
-                .error_builder(
-                    x.range(),
-                    ErrorKind::PytorchEfficiencyLintItemCall,
-                    "`Tensor.item()` causes implicit GPU-to-CPU synchronization".to_owned(),
-                )
-                .with_detail(
-                    "This call blocks until all pending GPU operations complete, \
-                     which can reduce GPU utilization from >90% to under 50%. \
-                     Consider `tensor[0]` for scalar tensors, accumulate values \
-                     on the GPU with `torch.sum()`, or defer `.item()` to outside \
-                     the training loop."
-                        .to_owned(),
-                )
-                .emit();
-        }
-    }
-
-    /// Warn when `.cuda()` is called on a `torch.Tensor`. This hard-codes the
-    /// target device; `.to(device)` is preferred for device-agnostic code.
-    fn check_pytorch_tensor_cuda_call(
-        &self,
-        x: &ExprCall,
-        callee_ty: &Type,
-        errors: &ErrorCollector,
-    ) {
-        let Expr::Attribute(attr_expr) = &*x.func else {
-            return;
-        };
-        if attr_expr.attr.id.as_str() != "cuda" {
-            return;
-        }
-        if !x.arguments.is_empty() {
-            return;
-        }
-        if matches!(callee_ty, Type::BoundMethod(bm) if Self::is_pytorch_tensor_type(&bm.obj)) {
-            errors
-                .error_builder(
-                    x.range(),
-                    ErrorKind::PytorchEfficiencyLintCudaCall,
-                    "`Tensor.cuda()` hard-codes the target device".to_owned(),
-                )
-                .with_detail(
-                    "Use `.to(device)` instead so your code works on any \
-                     accelerator (CUDA, XPU, MPS, etc.). For example: \
-                     `tensor.to(device)` where `device` is set at the top of \
-                     your script."
-                        .to_owned(),
-                )
+                .error_builder(x.range(), kind, message.to_owned())
+                .with_detail(detail.to_owned())
                 .emit();
         }
     }
