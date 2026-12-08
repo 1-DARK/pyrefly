@@ -1,28 +1,14 @@
 name: "Automation: Label PR size"
 
 # Called from automation_pr_state.yml so that jobs there can read the size
-# label after it is set. It can also be dispatched manually to relabel one PR.
-on:
-  workflow_call:
-    inputs:
-      pr_number:
-        type: number
-        required: true
-  workflow_dispatch:
-    inputs:
-      pr_number:
-        description: 'PR number'
-        type: number
-        required: true
+# label after it is set. Do not add other triggers: a second run would race
+# with this run's removal and re-adding of size labels.
+on: workflow_call
 
 permissions: {}
 
 jobs:
   labeler:
-    # Runs on the same PR would race with each other's removal and re-adding of
-    # size labels.
-    concurrency:
-      group: pr-size-${{ inputs.pr_number }}
     permissions:
       pull-requests: write
       contents: read
@@ -30,14 +16,6 @@ jobs:
     runs-on: ubuntu-latest
     name: Label the PR size
     steps:
-      # The labeler reads the PR number from the event payload, which only
-      # pull_request events have.
-      - name: Set the PR number in the event payload
-        env:
-          PR_NUMBER: ${{ inputs.pr_number }}
-        run: |
-          jq --argjson n "$PR_NUMBER" '.pull_request.number = $n' "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/event.json"
-          mv "$RUNNER_TEMP/event.json" "$GITHUB_EVENT_PATH"
       - name: Remove existing size labels
         uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7
         continue-on-error: true
@@ -49,7 +27,7 @@ jobs:
                 await github.rest.issues.removeLabel({
                   owner: context.repo.owner,
                   repo: context.repo.repo,
-                  issue_number: ${{ inputs.pr_number }},
+                  issue_number: context.payload.pull_request.number,
                   name: label,
                 });
               } catch (e) {
