@@ -117,7 +117,10 @@ fn nests_calls_to_depth_with(x: &Expr, depth: u32, container: fn(&Expr) -> bool)
 /// This is used to avoid re-inferring types for arguments multiple times.
 ///
 /// Implemented by keeping an `Owner` to hand out references to `Type`.
-pub struct CallWithTypes(Owner<Type>);
+pub struct CallWithTypes {
+    types: Owner<Type>,
+    preserve_dict_comprehensions: bool,
+}
 
 /// A call argument retains its expression when contextual checking is needed.
 /// Prepared values share inference only within their owning constructor invocation.
@@ -269,35 +272,52 @@ impl ConstructorArguments {
 
 impl CallWithTypes {
     pub fn new() -> Self {
-        Self(Owner::new())
+        Self {
+            types: Owner::new(),
+            preserve_dict_comprehensions: false,
+        }
+    }
+
+    pub(crate) fn for_overload_selection() -> Self {
+        Self {
+            preserve_dict_comprehensions: true,
+            ..Self::new()
+        }
     }
 
     fn call_value<'a, 'b: 'a, Ans: LookupAnswer>(
         &'a self,
         value: CallValue<'b>,
+        unpacked: bool,
         solver: &AnswersSolver<Ans>,
         errors: &ErrorCollector,
     ) -> CallValue<'a> {
         match value {
-            CallValue::Plain(value) => CallValue::Plain(self.type_or_expr(value, solver, errors)),
+            CallValue::Plain(value) => {
+                CallValue::Plain(self.type_or_expr(value, unpacked, solver, errors))
+            }
             // Only calls are prepared, so flattening cannot discard a lambda or literal hint.
             CallValue::Prepared(expr, _) => CallValue::Plain(TypeOrExpr::Type(
-                self.0.push(value.infer(solver, errors)),
+                self.types.push(value.infer(solver, errors)),
                 expr.range(),
             )),
         }
     }
 
-    pub fn type_or_expr<'a, 'b: 'a, Ans: LookupAnswer>(
+    fn type_or_expr<'a, 'b: 'a, Ans: LookupAnswer>(
         &'a self,
         x: TypeOrExpr<'b>,
+        unpacked: bool,
         solver: &AnswersSolver<Ans>,
         errors: &ErrorCollector,
     ) -> TypeOrExpr<'a> {
         match x {
             TypeOrExpr::Expr(Expr::Lambda(_)) => x,
             TypeOrExpr::Expr(e @ (Expr::ListComp(_) | Expr::SetComp(_) | Expr::DictComp(_)))
-                if solver.preserves_contextual_comprehensions()
+                if (solver.preserves_contextual_comprehensions()
+                    || self.preserve_dict_comprehensions
+                        && !unpacked
+                        && matches!(e, Expr::DictComp(_)))
                     && !nests_calls_to_depth_with(e, MIN_FLATTEN_CALL_DEPTH, |arg| {
                         is_non_empty_container_literal(arg)
                             || matches!(
@@ -318,7 +338,7 @@ impl CallWithTypes {
             }
             TypeOrExpr::Expr(e) => {
                 let t = x.infer(solver, errors);
-                TypeOrExpr::Type(self.0.push(t), e.range())
+                TypeOrExpr::Type(self.types.push(t), e.range())
             }
             TypeOrExpr::Type(t, r) => TypeOrExpr::Type(t, r),
         }
@@ -331,8 +351,9 @@ impl CallWithTypes {
         errors: &ErrorCollector,
     ) -> CallArg<'a> {
         match x {
-            CallArg::Arg(x) => CallArg::Arg(self.call_value(*x, solver, errors)),
-            CallArg::Star(x, r) => CallArg::Star(self.call_value(*x, solver, errors), *r),
+            CallArg::Arg(x) => CallArg::Arg(self.call_value(*x, false, solver, errors)),
+            // Unpacking infers the operand without a parameter hint.
+            CallArg::Star(x, r) => CallArg::Star(self.call_value(*x, true, solver, errors), *r),
         }
     }
 
@@ -345,7 +366,7 @@ impl CallWithTypes {
         CallKeyword {
             range: x.range,
             arg: x.arg,
-            value: self.call_value(x.value, solver, errors),
+            value: self.call_value(x.value, x.arg.is_none(), solver, errors),
         }
     }
 

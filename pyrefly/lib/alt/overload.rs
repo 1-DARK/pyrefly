@@ -366,8 +366,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // There may be Expr values in args and keywords.
         // If we infer them for each overload, we may end up inferring them multiple times.
         // If those overloads contain nested overloads, then we can easily end up with O(2^n) perf.
-        // Therefore, flatten all TypeOrExpr's into Type before we start
-        let call = CallWithTypes::new();
+        // Infer arguments once unless they need contextual typing against each signature.
+        let call = CallWithTypes::for_overload_selection();
         let args = call.vec_call_arg(args, self, errors);
         let keywords = call.vec_call_keyword(keywords, self, errors);
 
