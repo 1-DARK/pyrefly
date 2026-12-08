@@ -1170,6 +1170,100 @@ def test(kwargs: dict[int, str]):
 );
 
 testcase!(
+    bug = "Gradual callees skip unpack validation",
+    test_gradual_callable_unpack_validation,
+    r#"
+from typing import Any, Callable, Mapping, TypedDict, assert_type
+
+class Keywords(TypedDict):
+    x: int
+
+def test(
+    f: Callable[..., int],
+    dynamic: Any,
+    bad: dict[int, int],
+    mixed: dict[str | int, int],
+    good: Mapping[str, int],
+    unknown_keys: dict[Any, int],
+    unknown: Any,
+    keywords: Keywords,
+) -> None:
+    assert_type(f(**bad), int)
+    dynamic(**bad)
+    f(**mixed)
+    dynamic(**mixed)
+    f(**3)
+    dynamic(**3)
+    f(**[1, 2])
+    dynamic(**[1, 2])
+    f(*3)  # E: `Literal[3]` is not iterable
+    dynamic(*3)
+    f(**bad, **mixed)
+    dynamic(**bad, **mixed)
+
+    assert_type(f(1, label="x", *[2, 3], **good), int)
+    dynamic(1, label="x", *[2, 3], **good)
+    f(**unknown_keys)
+    dynamic(**unknown_keys)
+    f(*unknown, **unknown)
+    dynamic(*unknown, **unknown)
+    f(**keywords)
+    dynamic(**keywords)
+    f(**{"x": 1})
+    dynamic(**{"x": 1})
+    f(missing)  # E: Could not find name `missing`
+    dynamic(missing)  # E: Could not find name `missing`
+"#,
+);
+
+testcase!(
+    test_any_callee_unknown_unpack_policy,
+    TestEnv::new().enable_unknown_argument_type_error(),
+    r#"
+from typing import Any, Callable
+
+def untyped(value):
+    return value
+
+def known(value: int) -> None: ...
+
+def test(dynamic: Any, ellipsis: Callable[..., None]) -> None:
+    dynamic(untyped(1))
+    dynamic(*untyped([1]))
+    dynamic(**untyped({"x": 1}))
+    dynamic(*untyped([1]), **untyped({"x": 1}))
+    dynamic(*missing)  # E: Could not find name `missing`
+    ellipsis(untyped(1))
+    ellipsis(*untyped([1]))  # E: The type of this argument is unknown
+    known(*untyped([1]))  # E: The type of this argument is unknown
+"#,
+);
+
+testcase!(
+    test_any_callee_partial_unpack_policy,
+    TestEnv::new().enable_partially_unknown_type_error(),
+    r#"
+from typing import Any, Callable
+
+def values() -> list:
+    return [1]
+
+def keywords() -> dict:
+    return {"x": 1}
+
+def known(value: int) -> None: ...
+
+def test(dynamic: Any, ellipsis: Callable[..., None]) -> None:
+    dynamic(*values())
+    dynamic(**keywords())
+    dynamic(*values(), **keywords())
+    ellipsis(**keywords())
+    ellipsis(*values())  # E: The type of this argument is partially unknown
+    known(*values())  # E: The type of this argument is partially unknown
+"#,
+);
+
+testcase!(
     test_splat_kwargs_to_kwargs_param,
     r#"
 def f(**kwargs: int): ...
