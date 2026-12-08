@@ -748,22 +748,23 @@ impl Flow {
 
 /// Copy new or newly-initialized entries from `source` into `target`.
 /// Entries absent from `target` are inserted; entries present but uninitialized
-/// are overwritten when `source` has an initialized binding.
-fn propagate_new_flow_entries(
-    source: &SmallMap<Name, FlowInfo>,
-    target: &mut SmallMap<Name, FlowInfo>,
-) {
-    for (name, info) in source.iter() {
-        if let Some(existing) = target.get(name) {
+/// are overwritten when `source` has an initialized binding. The `None` exclusions
+/// of `target` keep only those that `source` also has.
+fn propagate_new_flow_entries(source: &Flow, target: &mut Flow) {
+    for (name, info) in source.info.iter() {
+        if let Some(existing) = target.info.get(name) {
             if existing.initialized() == InitializationStatus::Uninitialized
                 && info.initialized() != InitializationStatus::Uninitialized
             {
-                target.insert(name.clone(), info.clone());
+                target.info.insert(name.clone(), info.clone());
             }
         } else {
-            target.insert(name.clone(), info.clone());
+            target.info.insert(name.clone(), info.clone());
         }
     }
+    target.excluded_none_pairs = ExcludedNonePairs::intersection(
+        [&target.excluded_none_pairs, &source.excluded_none_pairs].into_iter(),
+    );
 }
 
 /// Bound names can accumulate facet narrows from long assignment chains (e.g. huge
@@ -3489,14 +3490,7 @@ impl Scopes {
             .forks
             .last_mut()
             .expect("propagate_new_flow_entries_to_fork_base called outside of a fork");
-        propagate_new_flow_entries(&scope.flow.info, &mut fork.base.info);
-        fork.base.excluded_none_pairs = ExcludedNonePairs::intersection(
-            [
-                &fork.base.excluded_none_pairs,
-                &scope.flow.excluded_none_pairs,
-            ]
-            .into_iter(),
-        );
+        propagate_new_flow_entries(&scope.flow, &mut fork.base);
     }
 
     /// Copy walrus-defined names from the current flow into the innermost
@@ -3510,15 +3504,8 @@ impl Scopes {
             .loops
             .last_mut()
             .expect("propagate_new_flow_entries_to_loop_base called outside of a loop");
-        propagate_new_flow_entries(&scope.flow.info, &mut loop_.base.info);
         // Header writes also affect the path that skips the body entirely.
-        loop_.base.excluded_none_pairs = ExcludedNonePairs::intersection(
-            [
-                &loop_.base.excluded_none_pairs,
-                &scope.flow.excluded_none_pairs,
-            ]
-            .into_iter(),
-        );
+        propagate_new_flow_entries(&scope.flow, &mut loop_.base);
     }
 
     /// Return the current binding index and flow style for `name`, if it exists
