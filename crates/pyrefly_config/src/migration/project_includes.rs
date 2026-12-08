@@ -55,20 +55,14 @@ impl ConfigOptionMigrater for ProjectIncludes {
         pyrefly_cfg: &mut ConfigFile,
     ) -> anyhow::Result<()> {
         // In pyright, project includes are specified in the "include" field
-        let includes = match &pyright_cfg.project_includes {
-            Some(includes) => includes,
-            None => {
-                return Err(anyhow::anyhow!(
-                    "No project includes found in pyright config"
-                ));
-            }
-        };
-        if includes.is_empty() {
-            return Err(anyhow::anyhow!(
-                "Empty project includes found in pyright config"
-            ));
-        }
-
+        let includes = pyright_cfg
+            .project_includes
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("No project includes found in pyright config"))?;
+        anyhow::ensure!(
+            !includes.is_empty(),
+            "Empty project includes found in pyright config"
+        );
         pyrefly_cfg.project_includes = includes.clone();
         Ok(())
     }
