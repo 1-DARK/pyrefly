@@ -1352,7 +1352,6 @@ def f(x: A):
 );
 
 testcase!(
-    bug = "None iteration slots allow sequence fallback",
     test_none_iter_blocks_getitem_fallback,
     r#"
 from builtins import iter as builtin_iter
@@ -1376,7 +1375,7 @@ class OtherDisabled(Indexable):
 
 class ShadowedDisabled(NotIterable):
     def __init__(self) -> None:
-        self.__iter__ = lambda: iter([1, 2, 3])
+        self.__iter__ = lambda: iter([1, 2, 3])  # E: is not assignable to attribute `__iter__` with type `None`
 
 class CallableIndexable(NotIterable):
     def __call__(self) -> int:
@@ -1417,48 +1416,48 @@ def test(
     iter(unknown)
     assert_type(iter(callable_value, 0), Iterator[int])
 
-    for value in bad:
+    for value in bad:  # E: Type `NotIterable` is not iterable
         pass
-    for value in inherited:
+    for value in inherited:  # E: Type `Inherited` is not iterable
         pass
-    for value in annotated:
+    for value in annotated:  # E: Type `AnnotatedNone` is not iterable
         pass
-    for value in union:
+    for value in union:  # E: Type `NotIterable` is not iterable
         pass
-    for value in ClassObject:
+    for value in ClassObject:  # E: Type `type[ClassObject]` is not iterable
         pass
-    iter(bad)
-    iter(inherited)
-    iter(annotated)
-    for value in shadowed:
+    iter(bad)  # E: Type `NotIterable` is not iterable
+    iter(inherited)  # E: Type `Inherited` is not iterable
+    iter(annotated)  # E: Type `AnnotatedNone` is not iterable
+    for value in shadowed:  # E: Type `ShadowedDisabled` is not iterable
         pass
-    iter(shadowed)
-    iter(union)
-    iter(ClassObject)
-    iter(callable_value)
-    builtin_iter(bad)
+    iter(shadowed)  # E: Type `ShadowedDisabled` is not iterable
+    iter(union)  # E: Type `NotIterable` is not iterable
+    iter(ClassObject)  # E: Type `type[ClassObject]` is not iterable
+    iter(callable_value)  # E: Type `CallableIndexable` is not iterable
+    builtin_iter(bad)  # E: Type `NotIterable` is not iterable
     local_iter = iter
-    local_iter(bad)
-    iter(*(bad,))
-    iter(bad, *())
-    iter(*(bad,), *())
-    [value for value in bad]
-    first, *rest = bad
+    local_iter(bad)  # E: Type `NotIterable` is not iterable
+    iter(*(bad,))  # E: Type `NotIterable` is not iterable
+    iter(bad, *())  # E: Type `NotIterable` is not iterable
+    iter(*(bad,), *())  # E: Type `NotIterable` is not iterable
+    [value for value in bad]  # E: Type `NotIterable` is not iterable
+    first, *rest = bad  # E: Type `NotIterable` is not iterable
     def consume(*args: int) -> None: ...
-    consume(*bad)
+    consume(*bad)  # E: Type `NotIterable` is not iterable
 
 def bound[T: NotIterable](value: T) -> T:
-    for item in value:
+    for item in value:  # E: Type `NotIterable` is not iterable
         pass
-    iter(value)
+    iter(value)  # E: is not iterable
     return value
 
 def bound_union[T: NotIterable | OtherDisabled](value: T) -> T:
-    iter(value)
+    iter(value)  # E: Type `T` is not iterable
     return value
 
 def class_bound_union[T: ClassObject | OtherClassObject](value: type[T]) -> type[T]:
-    iter(value)
+    iter(value)  # E: Type `type[T]` is not iterable
     return value
 "#,
 );

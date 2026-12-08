@@ -1509,6 +1509,28 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                                 context,
                                 call_context,
                             );
+                            // The single-argument iter overloads cannot express a disabled
+                            // iteration slot. Validate the matched element before discarding
+                            // splat types; the callable/sentinel overload is unaffected.
+                            if params.items().len() == 1
+                                && matches!(callable_name, Some(FunctionKind::Def(func))
+                                    if func.has_toplevel_qname(self, "builtins", "iter"))
+                                && let Some(arg_ty) = &arg_ty
+                            {
+                                for member in arg_ty.as_unions() {
+                                    if self.is_iteration_disabled(member) {
+                                        self.error(
+                                            arg_errors,
+                                            arg.range(),
+                                            ErrorKind::NotIterable,
+                                            ErrorContext::Iteration(
+                                                self.for_display(member.clone()),
+                                            )
+                                            .format(self),
+                                        );
+                                    }
+                                }
+                            }
                             let arg_ty = if matches!(arg, CallArg::Arg(_)) {
                                 arg_ty
                             } else {

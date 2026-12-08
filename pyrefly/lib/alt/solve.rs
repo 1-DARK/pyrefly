@@ -1159,6 +1159,16 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             )
         };
         match iterable {
+            Type::ClassType(_) | Type::SelfType(_) | Type::ClassDef(_) | Type::Type(_)
+                if self.is_iteration_disabled(iterable) =>
+            {
+                vec![Iterable::OfType(self.error(
+                    errors,
+                    range,
+                    ErrorKind::NotIterable,
+                    context().format(self),
+                ))]
+            }
             Type::ClassType(cls) | Type::SelfType(cls)
                 if self.has_named_tuple_iter_override(cls) =>
             {

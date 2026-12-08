@@ -3692,6 +3692,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let inferred_ty = match value {
             ExprOrBinding::Expr(e) => {
                 match inherited_ty {
+                    // Only a class-body None value disables the iteration slot. Instance-only
+                    // attributes keep ordinary optional-attribute inference.
+                    _ if !inferred_from_method
+                        && *name == dunder::ITER
+                        && matches!(e, Expr::NoneLiteral(_)) =>
+                    {
+                        self.heap.mk_none()
+                    }
                     Some(inherited_ty) if inferred_from_method => {
                         // Inherit the previous type of the attribute if the only declaration-like
                         // thing the current class does is assign to the attribute in a method.
@@ -5878,6 +5886,55 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     pub(crate) fn get_class_member(&self, cls: &Class, name: &Name) -> Option<Cow<'_, ClassField>> {
         self.get_class_member_with_defining_class(cls, name)
             .map(|member| member.value)
+    }
+
+    /// Whether a class-body `__iter__` slot explicitly disables iteration.
+    pub(crate) fn is_iteration_disabled(&self, ty: &Type) -> bool {
+        let cls = match ty {
+            Type::ClassType(cls) | Type::SelfType(cls) => cls,
+            Type::ClassDef(cls) => self.get_metadata_for_class(cls).metaclass(self.stdlib),
+            Type::SpecializedClassDef(cls) => self
+                .get_metadata_for_class(cls.class_object())
+                .metaclass(self.stdlib),
+            Type::Type(inner) => match &**inner {
+                Type::ClassType(cls) | Type::SelfType(cls) => self
+                    .get_metadata_for_class(cls.class_object())
+                    .metaclass(self.stdlib),
+                Type::Quantified(q) if q.is_type_var() => {
+                    return q
+                        .upper_bound(self, self.heap)
+                        .as_unions()
+                        .iter()
+                        .any(|bound| {
+                            self.is_iteration_disabled(&self.heap.mk_type_of(bound.clone()))
+                        });
+                }
+                _ => return false,
+            },
+            Type::Quantified(q) if q.is_type_var() => {
+                return q
+                    .upper_bound(self, self.heap)
+                    .as_unions()
+                    .iter()
+                    .any(|bound| self.is_iteration_disabled(bound));
+            }
+            _ => return false,
+        };
+        self.get_field_from_mro(cls.class_object(), &dunder::ITER, &|cls, name| {
+            self.get_field_from_current_class_only(cls, name)
+                .filter(|field| {
+                    matches!(
+                        field.initialization(),
+                        ClassFieldInitialization::ClassBody(_)
+                    )
+                })
+        })
+        .and_then(|member| {
+            member
+                .value
+                .as_raw_special_method_type(self.heap, &Instance::of_class(cls), self)
+        })
+        .is_some_and(|ty| ty.is_none())
     }
 
     pub fn get_instance_attribute(
