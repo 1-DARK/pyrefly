@@ -845,7 +845,16 @@ impl GleanState<'_> {
             let fqname_type = type_name.map(|name| name.id().as_str()).unwrap_or_default();
             let fqname = join_names(fqname_type, local_name);
             if module_name == ModuleName::builtins() {
-                vec![DefinitionLocation { name: fqname, file }]
+                // Builtins are referenced by their bare name, e.g. `str`. A builtin that this
+                // file reaches through an import, e.g. `import builtins` or
+                // `from builtins import len as length`, also references that import.
+                let mut definitions = vec![DefinitionLocation { name: fqname, file }];
+                definitions.extend(
+                    additional_definitions
+                        .into_iter()
+                        .filter(|def| self.import_names.contains_key(&def.name)),
+                );
+                definitions
             } else {
                 let name = join_names(emitted_name.as_str(), &fqname);
                 let mut definitions = vec![DefinitionLocation {
