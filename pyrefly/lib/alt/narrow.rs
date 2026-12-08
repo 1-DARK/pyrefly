@@ -161,7 +161,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// `Self` and bounded type variables inherit the representative of their
     /// class/bound, since every value they can denote is constrained by it.
     /// Falls back to `object` for anything not explicitly disjoint.
-    pub fn disjoint_base(&self, t: &Type) -> Class {
+    fn disjoint_base(&self, t: &Type) -> Class {
         match t {
             Type::ClassType(cls) | Type::SelfType(cls) => {
                 let class = cls.class_object();
@@ -1508,7 +1508,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     // For example, if we have a `x.y == 0` check and `x` is some union,
     // we can eliminate cases from the union where `x.y` is some other
     // literal.
-    pub fn atomic_narrow_for_facet(
+    fn atomic_narrow_for_facet(
         &self,
         base: &Type,
         facet: &FacetKind,
