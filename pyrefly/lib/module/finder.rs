@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::sync::LazyLock;
 use std::sync::atomic::Ordering;
 
+use dupe::Dupe;
 pub use pyrefly_build::module_resolver::DirEntryCache;
 use pyrefly_build::module_resolver::FindResult;
 use pyrefly_build::module_resolver::ModuleResolutionObserver;
@@ -579,8 +580,9 @@ impl<'a> FindImportOptions<'a> {
     }
 }
 
-/// Controls whether a lookup follows `replace-imports-with-any`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Controls whether a lookup follows `replace-imports-with-any` and
+/// `replace-untyped-imports-with-any`.
+#[derive(Clone, Copy, Dupe, Debug, Eq, PartialEq, Hash)]
 pub(crate) enum ImportReplacementPolicy {
     Respect,
     Bypass,
@@ -592,6 +594,9 @@ pub(crate) enum ImportReplacementPolicy {
 pub(crate) enum ImportLookupMode {
     /// Resolve the import as the type checker would.
     TypeChecking,
+    /// Resolve the import in type-checking precedence order, ignoring
+    /// `replace-imports-with-any` and `replace-untyped-imports-with-any`.
+    TypeCheckingBypass,
     /// Resolve the import for a particular module style.
     Style {
         style: ModuleStyle,
@@ -614,7 +619,7 @@ impl ImportLookupMode {
 
     fn style_filter(self) -> Option<ModuleStyle> {
         match self {
-            Self::TypeChecking => None,
+            Self::TypeChecking | Self::TypeCheckingBypass => None,
             Self::Style { style, .. } => Some(style),
         }
     }
@@ -622,6 +627,7 @@ impl ImportLookupMode {
     fn replacement_policy(self) -> ImportReplacementPolicy {
         match self {
             Self::TypeChecking => ImportReplacementPolicy::Respect,
+            Self::TypeCheckingBypass => ImportReplacementPolicy::Bypass,
             Self::Style {
                 replacement_policy, ..
             } => replacement_policy,
@@ -630,7 +636,7 @@ impl ImportLookupMode {
 
     fn include_interpreter_stdlib(self) -> bool {
         match self {
-            Self::TypeChecking => false,
+            Self::TypeChecking | Self::TypeCheckingBypass => false,
             Self::Style {
                 include_interpreter_stdlib,
                 ..
@@ -826,10 +832,10 @@ pub(crate) fn find_import_with_mode(
                 editable_roots: &config.python_environment.interpreter_editable_path,
                 typeshed_third_party_stub: find_third_party_stub(module, style_filter),
                 from_real_config_file,
-                // A style-filtered search asks where a module's implementation file
-                // lives, not whether to trust the package's types, so it must keep
-                // resolving to the real source.
+                // A style-filtered or replacement-bypassing search asks for the module's
+                // real source or stub, not whether to replace untyped packages with `Any`.
                 replace_untyped: style_filter.is_none()
+                    && lookup_mode.replacement_policy() == ImportReplacementPolicy::Respect
                     && config.replace_untyped_imports_with_any(origin, module),
             }),
             ..options.module_options(style_filter, include_shape_stubs, &mut namespaces_found)
@@ -851,6 +857,7 @@ pub(crate) fn find_import_with_mode(
         // Before namespace packages and the directory-relative fallback, which only guess.
         FindingOrError::new_finding(path)
     } else if style_filter.is_none()
+        && lookup_mode.replacement_policy() == ImportReplacementPolicy::Respect
         && config.replace_untyped_imports_with_any(origin, module)
         && !namespaces_found.is_empty()
         && namespaces_found.iter().all(|namespace| {
@@ -3672,6 +3679,32 @@ mod tests {
         assert_eq!(
             find("namespace.typed_package"),
             found(root.join("site_packages/namespace/typed_package/__init__.py"))
+        );
+
+        // `TypeCheckingBypass` resolves untyped packages and namespaces to their real files.
+        let find_bypass = |module| {
+            find_import_with_mode(
+                &config,
+                ModuleName::from_str(module),
+                ImportLookupMode::TypeCheckingBypass,
+                FindImportOptions::new(&DirEntryCache::new()),
+            )
+        };
+        assert_eq!(
+            find_bypass("untyped_package").finding(),
+            Some(ModulePath::filesystem(
+                root.join("site_packages/untyped_package/__init__.py")
+            ))
+        );
+        assert_eq!(
+            find_bypass("namespace").finding(),
+            Some(ModulePath::namespace(root.join("site_packages/namespace")))
+        );
+        assert_eq!(
+            find_bypass("namespace.untyped_package").finding(),
+            Some(ModulePath::filesystem(
+                root.join("site_packages/namespace/untyped_package/__init__.py")
+            ))
         );
     }
 

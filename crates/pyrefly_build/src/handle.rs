@@ -48,6 +48,10 @@ pub struct Handle {
     /// importer's environment rather than its own config's. One file can therefore have several
     /// handles.
     importer_site_package_path: Option<SitePackagePath>,
+    /// Whether import resolution for this handle and its transitive imports ignores
+    /// `replace-imports-with-any` and `replace-untyped-imports-with-any`. Used on demand by IDE
+    /// queries while keeping the type-checking view untouched.
+    ignore_import_replacements: bool,
 }
 
 impl Handle {
@@ -58,6 +62,7 @@ impl Handle {
             path,
             sys_info,
             importer_site_package_path: None,
+            ignore_import_replacements: false,
         }
     }
 
@@ -78,6 +83,7 @@ impl Handle {
             path,
             sys_info,
             importer_site_package_path: None,
+            ignore_import_replacements: false,
         }
     }
 
@@ -86,6 +92,14 @@ impl Handle {
     pub fn with_importer_site_package_path(self, path: Option<SitePackagePath>) -> Self {
         Self {
             importer_site_package_path: path,
+            ..self
+        }
+    }
+
+    /// This module, with import-replacement bypassing enabled or disabled.
+    pub fn with_ignore_import_replacements(self, ignore: bool) -> Self {
+        Self {
+            ignore_import_replacements: ignore,
             ..self
         }
     }
@@ -110,6 +124,10 @@ impl Handle {
 
     pub fn importer_site_package_path(&self) -> Option<SitePackagePath> {
         self.importer_site_package_path
+    }
+
+    pub fn ignore_import_replacements(&self) -> bool {
+        self.ignore_import_replacements
     }
 
     /// Returns true if this handle's module name was created using fallback heuristics.

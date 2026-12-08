@@ -1491,6 +1491,21 @@ impl ConfigFile {
         )
     }
 
+    /// Whether `replace-imports-with-any` or `replace-untyped-imports-with-any` has any pattern
+    /// configured for `path`.
+    pub fn has_import_replacements(&self, path: Option<&ModulePath>) -> bool {
+        let resolved = match path {
+            Some(path) => self.resolved(path),
+            None => self.resolve(ResolvedConfigKey::SubConfigs(Vec::new()), &[]),
+        };
+        !ConfigBase::get_replace_imports_with_any(&resolved.settings)
+            .expect(RESOLVED_SETTING)
+            .is_empty()
+            || !ConfigBase::get_replace_untyped_imports_with_any(&resolved.settings)
+                .expect(RESOLVED_SETTING)
+                .is_empty()
+    }
+
     /// Whether to use shape comments and shape-stub packages throughout this project.
     pub fn use_shape_comments_and_stubs(&self) -> bool {
         self.use_shape_comments_and_stubs
