@@ -2111,6 +2111,21 @@ def f(t: tuple[object, int] | tuple[object, str]) -> None:
 "#,
 );
 
+testcase!(
+    test_match_class_pattern_alias_error,
+    r#"
+from typing import TypeAlias
+X: TypeAlias = list[int]
+Y = list[int]
+def f(x: object) -> None:
+    match x:
+        case X():  # E: Expected class object, got parameterized generic type: `type[list[int]]`
+            pass
+        case Y():  # E: Expected class object, got parameterized generic type: `type[list[int]]`
+            pass
+"#,
+);
+
 // https://github.com/pyrefly-org/pyrefly/issues/3883
 testcase!(
     test_match_sequence_literal_element,

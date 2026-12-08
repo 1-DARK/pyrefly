@@ -1672,6 +1672,27 @@ isinstance(1, Y)  # E: Expected class object
 );
 
 testcase!(
+    test_isinstance_old_style_alias_error,
+    r#"
+from typing import TypeAlias
+X: TypeAlias = list[int]
+Y = list[int]
+isinstance(1, X) # E: Expected class object, got parameterized generic type: `type[list[int]]`
+isinstance(1, Y) # E: Expected class object, got parameterized generic type: `type[list[int]]`
+issubclass(list, X) # E: Expected class object, got parameterized generic type: `type[list[int]]`
+    "#,
+);
+
+testcase!(
+    bug = "y[0] may be a plain class object at runtime, so this call is legal",
+    test_isinstance_subscript_of_class_objects,
+    r#"
+def f(x, y: list[type[list[int]]]):
+    return isinstance(x, y[0]) # E: Expected class object, got parameterized generic type: `type[list[int]]`
+    "#,
+);
+
+testcase!(
     test_isinstance_error,
     r#"
 from typing import assert_type
