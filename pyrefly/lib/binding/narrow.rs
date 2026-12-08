@@ -1130,20 +1130,29 @@ impl NarrowOps {
         }
     }
 
+    /// Adds the atomic `op` on `subject`, which narrows the facets of the subject if it has any,
+    /// combined with `and` with any operation already on the name of the subject.
+    fn and_atomic_for_subject(
+        &mut self,
+        subject: NarrowingSubject,
+        op: AtomicNarrowOp,
+        range: TextRange,
+    ) {
+        let (name, prop) = match subject {
+            NarrowingSubject::Name(name) => (name, None),
+            NarrowingSubject::Facets(name, facets) => (name, Some(facets)),
+        };
+        if let Some((existing, _)) = self.0.get_mut(&name) {
+            existing.and(NarrowOp::Atomic(prop, op));
+        } else {
+            self.0.insert(name, (NarrowOp::Atomic(prop, op), range));
+        }
+    }
+
     pub fn from_single_narrow_op(left: &Expr, op: AtomicNarrowOp, range: TextRange) -> Self {
         let mut narrow_ops = Self::new();
         for subject in expr_to_subjects(left) {
-            let (name, prop) = match subject {
-                NarrowingSubject::Name(name) => (name, None),
-                NarrowingSubject::Facets(name, facets) => (name, Some(facets)),
-            };
-            if let Some((existing, _)) = narrow_ops.0.get_mut(&name) {
-                existing.and(NarrowOp::Atomic(prop, op.clone()));
-            } else {
-                narrow_ops
-                    .0
-                    .insert(name, (NarrowOp::Atomic(prop, op.clone()), range));
-            }
+            narrow_ops.and_atomic_for_subject(subject, op.clone(), range);
         }
         narrow_ops
     }
@@ -1154,17 +1163,7 @@ impl NarrowOps {
         range: TextRange,
     ) -> Self {
         let mut narrow_ops = Self::new();
-        let (name, prop) = match subject {
-            NarrowingSubject::Name(name) => (name, None),
-            NarrowingSubject::Facets(name, facets) => (name, Some(facets)),
-        };
-        if let Some((existing, _)) = narrow_ops.0.get_mut(&name) {
-            existing.and(NarrowOp::Atomic(prop, op.clone()));
-        } else {
-            narrow_ops
-                .0
-                .insert(name, (NarrowOp::Atomic(prop, op.clone()), range));
-        }
+        narrow_ops.and_atomic_for_subject(subject, op, range);
         narrow_ops
     }
 
