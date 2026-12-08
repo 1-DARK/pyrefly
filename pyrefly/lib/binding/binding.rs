@@ -496,7 +496,23 @@ pub trait Keyed: Hash + Eq + Clone + DisplayWith<ModuleInfo> + Debug + 'static {
 /// Should be equivalent to Keyed<EXPORTED=true>.
 /// Once `associated_const_equality` is stabilised, can switch to that.
 pub trait Exported: Keyed {
-    fn to_anykey(&self) -> AnyExportedKey;
+    fn to_anykey(&self) -> AnyExportedKey {
+        self.try_to_anykey()
+            .expect("an exported key converts to an `AnyExportedKey`")
+    }
+}
+
+/// Implements `Keyed::range_with` with the body of a closure whose parameters name the index of
+/// the key and the bindings.
+macro_rules! range_with {
+    (|$idx:ident, $bindings:ident| $body:expr) => {
+        fn range_with($idx: Idx<Self>, $bindings: &Bindings) -> TextRange
+        where
+            BindingTable: TableKeyed<Self, Value = BindingEntry<Self>>,
+        {
+            $body
+        }
+    };
 }
 
 impl Keyed for Key {
@@ -505,12 +521,7 @@ impl Keyed for Key {
     fn to_anyidx(idx: Idx<Self>) -> AnyIdx {
         AnyIdx::Key(idx)
     }
-    fn range_with(idx: Idx<Self>, bindings: &Bindings) -> TextRange
-    where
-        BindingTable: TableKeyed<Self, Value = BindingEntry<Self>>,
-    {
-        bindings.idx_to_key(idx).range()
-    }
+    range_with!(|idx, bindings| bindings.idx_to_key(idx).range());
 }
 impl Keyed for KeyExpect {
     type Value = BindingExpect;
@@ -518,12 +529,7 @@ impl Keyed for KeyExpect {
     fn to_anyidx(idx: Idx<Self>) -> AnyIdx {
         AnyIdx::KeyExpect(idx)
     }
-    fn range_with(idx: Idx<Self>, bindings: &Bindings) -> TextRange
-    where
-        BindingTable: TableKeyed<Self, Value = BindingEntry<Self>>,
-    {
-        bindings.idx_to_key(idx).range()
-    }
+    range_with!(|idx, bindings| bindings.idx_to_key(idx).range());
 }
 impl Keyed for KeyTypeAlias {
     const EXPORTED: bool = true;
@@ -532,37 +538,25 @@ impl Keyed for KeyTypeAlias {
     fn to_anyidx(idx: Idx<Self>) -> AnyIdx {
         AnyIdx::KeyTypeAlias(idx)
     }
-    fn range_with(idx: Idx<Self>, bindings: &Bindings) -> TextRange
-    where
-        BindingTable: TableKeyed<Self, Value = BindingEntry<Self>>,
-    {
+    range_with!(|idx, bindings| {
         match bindings.get(idx) {
             BindingTypeAlias::Legacy { range, .. }
             | BindingTypeAlias::Scoped { range, .. }
             | BindingTypeAlias::TypeAliasType { range, .. } => *range,
         }
-    }
+    });
     fn try_to_anykey(&self) -> Option<AnyExportedKey> {
         Some(AnyExportedKey::KeyTypeAlias(self.clone()))
     }
 }
-impl Exported for KeyTypeAlias {
-    fn to_anykey(&self) -> AnyExportedKey {
-        AnyExportedKey::KeyTypeAlias(self.clone())
-    }
-}
+impl Exported for KeyTypeAlias {}
 impl Keyed for KeyClassChecks {
     type Value = BindingClassChecks;
     type Answer = EmptyAnswer;
     fn to_anyidx(idx: Idx<Self>) -> AnyIdx {
         AnyIdx::KeyClassChecks(idx)
     }
-    fn range_with(idx: Idx<Self>, bindings: &Bindings) -> TextRange
-    where
-        BindingTable: TableKeyed<Self, Value = BindingEntry<Self>>,
-    {
-        bindings.idx_to_key(bindings.get(idx).class_idx).range()
-    }
+    range_with!(|idx, bindings| bindings.idx_to_key(bindings.get(idx).class_idx).range());
 }
 impl Keyed for KeyClass {
     type Value = BindingClass;
@@ -570,12 +564,7 @@ impl Keyed for KeyClass {
     fn to_anyidx(idx: Idx<Self>) -> AnyIdx {
         AnyIdx::KeyClass(idx)
     }
-    fn range_with(idx: Idx<Self>, bindings: &Bindings) -> TextRange
-    where
-        BindingTable: TableKeyed<Self, Value = BindingEntry<Self>>,
-    {
-        bindings.idx_to_key(idx).range()
-    }
+    range_with!(|idx, bindings| bindings.idx_to_key(idx).range());
 }
 impl Keyed for KeyTParams {
     const EXPORTED: bool = true;
@@ -584,21 +573,12 @@ impl Keyed for KeyTParams {
     fn to_anyidx(idx: Idx<Self>) -> AnyIdx {
         AnyIdx::KeyTParams(idx)
     }
-    fn range_with(idx: Idx<Self>, bindings: &Bindings) -> TextRange
-    where
-        BindingTable: TableKeyed<Self, Value = BindingEntry<Self>>,
-    {
-        bindings.get(idx).name.range()
-    }
+    range_with!(|idx, bindings| bindings.get(idx).name.range());
     fn try_to_anykey(&self) -> Option<AnyExportedKey> {
         Some(AnyExportedKey::KeyTParams(self.clone()))
     }
 }
-impl Exported for KeyTParams {
-    fn to_anykey(&self) -> AnyExportedKey {
-        AnyExportedKey::KeyTParams(self.clone())
-    }
-}
+impl Exported for KeyTParams {}
 impl Keyed for KeyClassBaseType {
     const EXPORTED: bool = true;
     type Value = BindingClassBaseType;
@@ -606,21 +586,12 @@ impl Keyed for KeyClassBaseType {
     fn to_anyidx(idx: Idx<Self>) -> AnyIdx {
         AnyIdx::KeyClassBaseType(idx)
     }
-    fn range_with(idx: Idx<Self>, bindings: &Bindings) -> TextRange
-    where
-        BindingTable: TableKeyed<Self, Value = BindingEntry<Self>>,
-    {
-        bindings.idx_to_key(bindings.get(idx).class_idx).range()
-    }
+    range_with!(|idx, bindings| bindings.idx_to_key(bindings.get(idx).class_idx).range());
     fn try_to_anykey(&self) -> Option<AnyExportedKey> {
         Some(AnyExportedKey::KeyClassBaseType(self.clone()))
     }
 }
-impl Exported for KeyClassBaseType {
-    fn to_anykey(&self) -> AnyExportedKey {
-        AnyExportedKey::KeyClassBaseType(self.clone())
-    }
-}
+impl Exported for KeyClassBaseType {}
 impl Keyed for KeyClassField {
     const EXPORTED: bool = true;
     type Value = BindingClassField;
@@ -628,21 +599,12 @@ impl Keyed for KeyClassField {
     fn to_anyidx(idx: Idx<Self>) -> AnyIdx {
         AnyIdx::KeyClassField(idx)
     }
-    fn range_with(idx: Idx<Self>, bindings: &Bindings) -> TextRange
-    where
-        BindingTable: TableKeyed<Self, Value = BindingEntry<Self>>,
-    {
-        bindings.get(idx).range
-    }
+    range_with!(|idx, bindings| bindings.get(idx).range);
     fn try_to_anykey(&self) -> Option<AnyExportedKey> {
         Some(AnyExportedKey::KeyClassField(self.clone()))
     }
 }
-impl Exported for KeyClassField {
-    fn to_anykey(&self) -> AnyExportedKey {
-        AnyExportedKey::KeyClassField(self.clone())
-    }
-}
+impl Exported for KeyClassField {}
 impl Keyed for KeyClassSynthesizedFields {
     const EXPORTED: bool = true;
     type Value = BindingClassSynthesizedFields;
@@ -650,12 +612,7 @@ impl Keyed for KeyClassSynthesizedFields {
     fn to_anyidx(idx: Idx<Self>) -> AnyIdx {
         AnyIdx::KeyClassSynthesizedFields(idx)
     }
-    fn range_with(idx: Idx<Self>, bindings: &Bindings) -> TextRange
-    where
-        BindingTable: TableKeyed<Self, Value = BindingEntry<Self>>,
-    {
-        bindings.idx_to_key(bindings.get(idx).class_idx).range()
-    }
+    range_with!(|idx, bindings| bindings.idx_to_key(bindings.get(idx).class_idx).range());
     fn try_to_anykey(&self) -> Option<AnyExportedKey> {
         Some(AnyExportedKey::KeyClassSynthesizedFields(self.clone()))
     }
@@ -684,11 +641,7 @@ impl Keyed for KeyClassSynthesizedFields {
         changed.0.classes.extend(fields);
     }
 }
-impl Exported for KeyClassSynthesizedFields {
-    fn to_anykey(&self) -> AnyExportedKey {
-        AnyExportedKey::KeyClassSynthesizedFields(self.clone())
-    }
-}
+impl Exported for KeyClassSynthesizedFields {}
 impl Keyed for KeyVariance {
     const EXPORTED: bool = true;
     type Value = BindingVariance;
@@ -696,21 +649,12 @@ impl Keyed for KeyVariance {
     fn to_anyidx(idx: Idx<Self>) -> AnyIdx {
         AnyIdx::KeyVariance(idx)
     }
-    fn range_with(idx: Idx<Self>, bindings: &Bindings) -> TextRange
-    where
-        BindingTable: TableKeyed<Self, Value = BindingEntry<Self>>,
-    {
-        bindings.idx_to_key(bindings.get(idx).class_key).range()
-    }
+    range_with!(|idx, bindings| bindings.idx_to_key(bindings.get(idx).class_key).range());
     fn try_to_anykey(&self) -> Option<AnyExportedKey> {
         Some(AnyExportedKey::KeyVariance(self.clone()))
     }
 }
-impl Exported for KeyVariance {
-    fn to_anykey(&self) -> AnyExportedKey {
-        AnyExportedKey::KeyVariance(self.clone())
-    }
-}
+impl Exported for KeyVariance {}
 impl Keyed for KeyExport {
     const EXPORTED: bool = true;
     type Value = BindingExport;
@@ -718,33 +662,19 @@ impl Keyed for KeyExport {
     fn to_anyidx(idx: Idx<Self>) -> AnyIdx {
         AnyIdx::KeyExport(idx)
     }
-    fn range_with(idx: Idx<Self>, bindings: &Bindings) -> TextRange
-    where
-        BindingTable: TableKeyed<Self, Value = BindingEntry<Self>>,
-    {
-        bindings.idx_to_key(bindings.get(idx).key_idx()).range()
-    }
+    range_with!(|idx, bindings| bindings.idx_to_key(bindings.get(idx).key_idx()).range());
     fn try_to_anykey(&self) -> Option<AnyExportedKey> {
         Some(AnyExportedKey::KeyExport(self.clone()))
     }
 }
-impl Exported for KeyExport {
-    fn to_anykey(&self) -> AnyExportedKey {
-        AnyExportedKey::KeyExport(self.clone())
-    }
-}
+impl Exported for KeyExport {}
 impl Keyed for KeyDecorator {
     type Value = BindingDecorator;
     type Answer = Decorator;
     fn to_anyidx(idx: Idx<Self>) -> AnyIdx {
         AnyIdx::KeyDecorator(idx)
     }
-    fn range_with(idx: Idx<Self>, bindings: &Bindings) -> TextRange
-    where
-        BindingTable: TableKeyed<Self, Value = BindingEntry<Self>>,
-    {
-        bindings.idx_to_key(idx).range()
-    }
+    range_with!(|idx, bindings| bindings.idx_to_key(idx).range());
 }
 impl Keyed for KeyDecoratedFunction {
     type Value = BindingDecoratedFunction;
@@ -752,12 +682,7 @@ impl Keyed for KeyDecoratedFunction {
     fn to_anyidx(idx: Idx<Self>) -> AnyIdx {
         AnyIdx::KeyDecoratedFunction(idx)
     }
-    fn range_with(idx: Idx<Self>, bindings: &Bindings) -> TextRange
-    where
-        BindingTable: TableKeyed<Self, Value = BindingEntry<Self>>,
-    {
-        bindings.idx_to_key(idx).range()
-    }
+    range_with!(|idx, bindings| bindings.idx_to_key(idx).range());
 }
 impl Keyed for KeyUndecoratedFunction {
     type Value = BindingUndecoratedFunction;
@@ -765,12 +690,7 @@ impl Keyed for KeyUndecoratedFunction {
     fn to_anyidx(idx: Idx<Self>) -> AnyIdx {
         AnyIdx::KeyUndecoratedFunction(idx)
     }
-    fn range_with(idx: Idx<Self>, bindings: &Bindings) -> TextRange
-    where
-        BindingTable: TableKeyed<Self, Value = BindingEntry<Self>>,
-    {
-        bindings.idx_to_key(idx).range()
-    }
+    range_with!(|idx, bindings| bindings.idx_to_key(idx).range());
 }
 impl Keyed for KeyAnnotation {
     type Value = BindingAnnotation;
@@ -778,12 +698,7 @@ impl Keyed for KeyAnnotation {
     fn to_anyidx(idx: Idx<Self>) -> AnyIdx {
         AnyIdx::KeyAnnotation(idx)
     }
-    fn range_with(idx: Idx<Self>, bindings: &Bindings) -> TextRange
-    where
-        BindingTable: TableKeyed<Self, Value = BindingEntry<Self>>,
-    {
-        bindings.idx_to_key(idx).range()
-    }
+    range_with!(|idx, bindings| bindings.idx_to_key(idx).range());
 }
 impl Keyed for KeyClassDeprecation {
     const EXPORTED: bool = true;
@@ -792,22 +707,15 @@ impl Keyed for KeyClassDeprecation {
     fn to_anyidx(idx: Idx<Self>) -> AnyIdx {
         AnyIdx::KeyClassDeprecation(idx)
     }
-    fn range_with(idx: Idx<Self>, bindings: &Bindings) -> TextRange
-    where
-        BindingTable: TableKeyed<Self, Value = BindingEntry<Self>>,
-    {
+    range_with!(|idx, bindings| {
         let metadata = bindings.get(bindings.get(idx).class_metadata_idx);
         bindings.idx_to_key(metadata.class_idx).range()
-    }
+    });
     fn try_to_anykey(&self) -> Option<AnyExportedKey> {
         Some(AnyExportedKey::KeyClassDeprecation(self.clone()))
     }
 }
-impl Exported for KeyClassDeprecation {
-    fn to_anykey(&self) -> AnyExportedKey {
-        AnyExportedKey::KeyClassDeprecation(self.clone())
-    }
-}
+impl Exported for KeyClassDeprecation {}
 
 impl Keyed for KeyClassMetadata {
     const EXPORTED: bool = true;
@@ -816,21 +724,12 @@ impl Keyed for KeyClassMetadata {
     fn to_anyidx(idx: Idx<Self>) -> AnyIdx {
         AnyIdx::KeyClassMetadata(idx)
     }
-    fn range_with(idx: Idx<Self>, bindings: &Bindings) -> TextRange
-    where
-        BindingTable: TableKeyed<Self, Value = BindingEntry<Self>>,
-    {
-        bindings.idx_to_key(bindings.get(idx).class_idx).range()
-    }
+    range_with!(|idx, bindings| bindings.idx_to_key(bindings.get(idx).class_idx).range());
     fn try_to_anykey(&self) -> Option<AnyExportedKey> {
         Some(AnyExportedKey::KeyClassMetadata(self.clone()))
     }
 }
-impl Exported for KeyClassMetadata {
-    fn to_anykey(&self) -> AnyExportedKey {
-        AnyExportedKey::KeyClassMetadata(self.clone())
-    }
-}
+impl Exported for KeyClassMetadata {}
 impl Keyed for KeyDjangoRelations {
     const EXPORTED: bool = true;
     type Value = BindingDjangoRelations;
@@ -838,21 +737,12 @@ impl Keyed for KeyDjangoRelations {
     fn to_anyidx(idx: Idx<Self>) -> AnyIdx {
         AnyIdx::KeyDjangoRelations(idx)
     }
-    fn range_with(_idx: Idx<Self>, _bindings: &Bindings) -> TextRange
-    where
-        BindingTable: TableKeyed<Self, Value = BindingEntry<Self>>,
-    {
-        TextRange::default()
-    }
+    range_with!(|_idx, _bindings| TextRange::default());
     fn try_to_anykey(&self) -> Option<AnyExportedKey> {
         Some(AnyExportedKey::KeyDjangoRelations(self.clone()))
     }
 }
-impl Exported for KeyDjangoRelations {
-    fn to_anykey(&self) -> AnyExportedKey {
-        AnyExportedKey::KeyDjangoRelations(self.clone())
-    }
-}
+impl Exported for KeyDjangoRelations {}
 impl Keyed for KeyClassMro {
     const EXPORTED: bool = true;
     type Value = BindingClassMro;
@@ -860,21 +750,12 @@ impl Keyed for KeyClassMro {
     fn to_anyidx(idx: Idx<Self>) -> AnyIdx {
         AnyIdx::KeyClassMro(idx)
     }
-    fn range_with(idx: Idx<Self>, bindings: &Bindings) -> TextRange
-    where
-        BindingTable: TableKeyed<Self, Value = BindingEntry<Self>>,
-    {
-        bindings.idx_to_key(bindings.get(idx).class_idx).range()
-    }
+    range_with!(|idx, bindings| bindings.idx_to_key(bindings.get(idx).class_idx).range());
     fn try_to_anykey(&self) -> Option<AnyExportedKey> {
         Some(AnyExportedKey::KeyClassMro(self.clone()))
     }
 }
-impl Exported for KeyClassMro {
-    fn to_anykey(&self) -> AnyExportedKey {
-        AnyExportedKey::KeyClassMro(self.clone())
-    }
-}
+impl Exported for KeyClassMro {}
 impl Keyed for KeyClassDisjointBase {
     const EXPORTED: bool = true;
     type Value = BindingClassDisjointBase;
@@ -882,21 +763,12 @@ impl Keyed for KeyClassDisjointBase {
     fn to_anyidx(idx: Idx<Self>) -> AnyIdx {
         AnyIdx::KeyClassDisjointBase(idx)
     }
-    fn range_with(idx: Idx<Self>, bindings: &Bindings) -> TextRange
-    where
-        BindingTable: TableKeyed<Self, Value = BindingEntry<Self>>,
-    {
-        bindings.idx_to_key(bindings.get(idx).class_idx).range()
-    }
+    range_with!(|idx, bindings| bindings.idx_to_key(bindings.get(idx).class_idx).range());
     fn try_to_anykey(&self) -> Option<AnyExportedKey> {
         Some(AnyExportedKey::KeyClassDisjointBase(self.clone()))
     }
 }
-impl Exported for KeyClassDisjointBase {
-    fn to_anykey(&self) -> AnyExportedKey {
-        AnyExportedKey::KeyClassDisjointBase(self.clone())
-    }
-}
+impl Exported for KeyClassDisjointBase {}
 impl Keyed for KeyAbstractClassCheck {
     const EXPORTED: bool = true;
     type Value = BindingAbstractClassCheck;
@@ -904,21 +776,12 @@ impl Keyed for KeyAbstractClassCheck {
     fn to_anyidx(idx: Idx<Self>) -> AnyIdx {
         AnyIdx::KeyAbstractClassCheck(idx)
     }
-    fn range_with(idx: Idx<Self>, bindings: &Bindings) -> TextRange
-    where
-        BindingTable: TableKeyed<Self, Value = BindingEntry<Self>>,
-    {
-        bindings.idx_to_key(bindings.get(idx).class_idx).range()
-    }
+    range_with!(|idx, bindings| bindings.idx_to_key(bindings.get(idx).class_idx).range());
     fn try_to_anykey(&self) -> Option<AnyExportedKey> {
         Some(AnyExportedKey::KeyAbstractClassCheck(self.clone()))
     }
 }
-impl Exported for KeyAbstractClassCheck {
-    fn to_anykey(&self) -> AnyExportedKey {
-        AnyExportedKey::KeyAbstractClassCheck(self.clone())
-    }
-}
+impl Exported for KeyAbstractClassCheck {}
 impl Keyed for KeyTParamRestriction {
     const EXPORTED: bool = true;
     type Value = BindingTParamRestriction;
@@ -926,21 +789,12 @@ impl Keyed for KeyTParamRestriction {
     fn to_anyidx(idx: Idx<Self>) -> AnyIdx {
         AnyIdx::KeyTParamRestriction(idx)
     }
-    fn range_with(idx: Idx<Self>, bindings: &Bindings) -> TextRange
-    where
-        BindingTable: TableKeyed<Self, Value = BindingEntry<Self>>,
-    {
-        bindings.get(idx).range
-    }
+    range_with!(|idx, bindings| bindings.get(idx).range);
     fn try_to_anykey(&self) -> Option<AnyExportedKey> {
         Some(AnyExportedKey::KeyTParamRestriction(self.clone()))
     }
 }
-impl Exported for KeyTParamRestriction {
-    fn to_anykey(&self) -> AnyExportedKey {
-        AnyExportedKey::KeyTParamRestriction(self.clone())
-    }
-}
+impl Exported for KeyTParamRestriction {}
 impl Keyed for KeyTParamDefault {
     const EXPORTED: bool = true;
     type Value = BindingTParamDefault;
@@ -948,21 +802,12 @@ impl Keyed for KeyTParamDefault {
     fn to_anyidx(idx: Idx<Self>) -> AnyIdx {
         AnyIdx::KeyTParamDefault(idx)
     }
-    fn range_with(idx: Idx<Self>, bindings: &Bindings) -> TextRange
-    where
-        BindingTable: TableKeyed<Self, Value = BindingEntry<Self>>,
-    {
-        bindings.get(idx).range
-    }
+    range_with!(|idx, bindings| bindings.get(idx).range);
     fn try_to_anykey(&self) -> Option<AnyExportedKey> {
         Some(AnyExportedKey::KeyTParamDefault(self.clone()))
     }
 }
-impl Exported for KeyTParamDefault {
-    fn to_anykey(&self) -> AnyExportedKey {
-        AnyExportedKey::KeyTParamDefault(self.clone())
-    }
-}
+impl Exported for KeyTParamDefault {}
 impl Keyed for KeySentinelName {
     const EXPORTED: bool = true;
     type Value = BindingSentinelName;
@@ -970,21 +815,12 @@ impl Keyed for KeySentinelName {
     fn to_anyidx(idx: Idx<Self>) -> AnyIdx {
         AnyIdx::KeySentinelName(idx)
     }
-    fn range_with(idx: Idx<Self>, bindings: &Bindings) -> TextRange
-    where
-        BindingTable: TableKeyed<Self, Value = BindingEntry<Self>>,
-    {
-        bindings.get(idx).range
-    }
+    range_with!(|idx, bindings| bindings.get(idx).range);
     fn try_to_anykey(&self) -> Option<AnyExportedKey> {
         Some(AnyExportedKey::KeySentinelName(self.clone()))
     }
 }
-impl Exported for KeySentinelName {
-    fn to_anykey(&self) -> AnyExportedKey {
-        AnyExportedKey::KeySentinelName(self.clone())
-    }
-}
+impl Exported for KeySentinelName {}
 impl Keyed for KeyTParamVariance {
     const EXPORTED: bool = true;
     type Value = BindingTParamVariance;
@@ -992,33 +828,19 @@ impl Keyed for KeyTParamVariance {
     fn to_anyidx(idx: Idx<Self>) -> AnyIdx {
         AnyIdx::KeyTParamVariance(idx)
     }
-    fn range_with(idx: Idx<Self>, bindings: &Bindings) -> TextRange
-    where
-        BindingTable: TableKeyed<Self, Value = BindingEntry<Self>>,
-    {
-        bindings.get(idx).range
-    }
+    range_with!(|idx, bindings| bindings.get(idx).range);
     fn try_to_anykey(&self) -> Option<AnyExportedKey> {
         Some(AnyExportedKey::KeyTParamVariance(self.clone()))
     }
 }
-impl Exported for KeyTParamVariance {
-    fn to_anykey(&self) -> AnyExportedKey {
-        AnyExportedKey::KeyTParamVariance(self.clone())
-    }
-}
+impl Exported for KeyTParamVariance {}
 impl Keyed for KeyLegacyTypeParam {
     type Value = BindingLegacyTypeParam;
     type Answer = LegacyTypeParameterLookup;
     fn to_anyidx(idx: Idx<Self>) -> AnyIdx {
         AnyIdx::KeyLegacyTypeParam(idx)
     }
-    fn range_with(idx: Idx<Self>, bindings: &Bindings) -> TextRange
-    where
-        BindingTable: TableKeyed<Self, Value = BindingEntry<Self>>,
-    {
-        bindings.idx_to_key(idx).range()
-    }
+    range_with!(|idx, bindings| bindings.idx_to_key(idx).range());
 }
 impl Keyed for KeyYield {
     type Value = BindingYield;
@@ -1026,12 +848,7 @@ impl Keyed for KeyYield {
     fn to_anyidx(idx: Idx<Self>) -> AnyIdx {
         AnyIdx::KeyYield(idx)
     }
-    fn range_with(idx: Idx<Self>, bindings: &Bindings) -> TextRange
-    where
-        BindingTable: TableKeyed<Self, Value = BindingEntry<Self>>,
-    {
-        bindings.idx_to_key(idx).range()
-    }
+    range_with!(|idx, bindings| bindings.idx_to_key(idx).range());
 }
 impl Keyed for KeyYieldFrom {
     type Value = BindingYieldFrom;
@@ -1039,12 +856,7 @@ impl Keyed for KeyYieldFrom {
     fn to_anyidx(idx: Idx<Self>) -> AnyIdx {
         AnyIdx::KeyYieldFrom(idx)
     }
-    fn range_with(idx: Idx<Self>, bindings: &Bindings) -> TextRange
-    where
-        BindingTable: TableKeyed<Self, Value = BindingEntry<Self>>,
-    {
-        bindings.idx_to_key(idx).range()
-    }
+    range_with!(|idx, bindings| bindings.idx_to_key(idx).range());
 }
 
 /// Location at which a narrowing operation is used. We've seen the same narrowing operation be
@@ -1233,21 +1045,24 @@ impl Ranged for Key {
     }
 }
 
+/// Displays an identifier in a key with its range.
+fn short(ctx: &ModuleInfo, x: ShortIdentifier) -> String {
+    format!("{} {}", ctx.display(&x), ctx.display(&x.range()))
+}
+
 impl DisplayWith<ModuleInfo> for Key {
     fn fmt(&self, f: &mut fmt::Formatter<'_>, ctx: &ModuleInfo) -> fmt::Result {
-        let short = |x: &ShortIdentifier| format!("{} {}", ctx.display(x), ctx.display(&x.range()));
-
         match self {
             Self::Import(x) => write!(f, "Key::Import({} {})", x.0, ctx.display(&x.1)),
             Self::ModuleAlias(x) => write!(f, "Key::ModuleAlias({} {})", x.0, ctx.display(&x.1)),
             Self::ImplicitGlobal(n) => write!(f, "Key::Global({n})"),
-            Self::Definition(x) => write!(f, "Key::Definition({})", short(x)),
-            Self::MutableCapture(x) => write!(f, "Key::MutableCapture({})", short(x)),
-            Self::FacetAssign(x) => write!(f, "Key::FacetAssign({})", short(x)),
+            Self::Definition(x) => write!(f, "Key::Definition({})", short(ctx, *x)),
+            Self::MutableCapture(x) => write!(f, "Key::MutableCapture({})", short(ctx, *x)),
+            Self::FacetAssign(x) => write!(f, "Key::FacetAssign({})", short(ctx, *x)),
             Self::FinallyFacets(x) => {
                 write!(f, "Key::FinallyFacets({} {})", x.0, ctx.display(&x.1))
             }
-            Self::BoundName(x) => write!(f, "Key::BoundName({})", short(x)),
+            Self::BoundName(x) => write!(f, "Key::BoundName({})", short(ctx, *x)),
             Self::Anon(r) => write!(f, "Key::Anon({})", ctx.display(r)),
             Self::InvalidTarget(r) => write!(f, "Key::InvalidTarget({})", ctx.display(r)),
             Self::StmtExpr(r) => write!(f, "Key::StmtExpr({})", ctx.display(r)),
@@ -1265,9 +1080,9 @@ impl DisplayWith<ModuleInfo> for Key {
                 )
             }
             Self::Anywhere(x) => write!(f, "Key::Anywhere({} {})", x.0, ctx.display(&x.1)),
-            Self::ReturnType(x) => write!(f, "Key::Return({})", short(x)),
+            Self::ReturnType(x) => write!(f, "Key::Return({})", short(ctx, *x)),
             Self::ReturnExplicit(r) => write!(f, "Key::ReturnExplicit({})", ctx.display(r)),
-            Self::ReturnImplicit(x) => write!(f, "Key::ReturnImplicit({})", short(x)),
+            Self::ReturnImplicit(x) => write!(f, "Key::ReturnImplicit({})", short(ctx, *x)),
             Self::SuperInstance(r) => write!(f, "Key::SuperInstance({})", ctx.display(r)),
             Self::Unpack(r) => write!(f, "Key::Unpack({})", ctx.display(r)),
             Self::UsageLink(r) => write!(f, "Key::UsageLink({})", ctx.display(r)),
@@ -2196,10 +2011,11 @@ impl Ranged for KeyAnnotation {
 
 impl DisplayWith<ModuleInfo> for KeyAnnotation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>, ctx: &ModuleInfo) -> fmt::Result {
-        let short = |x: &ShortIdentifier| format!("{} {}", ctx.display(x), ctx.display(&x.range()));
         match self {
-            Self::Annotation(x) => write!(f, "KeyAnnotation::Annotation({})", short(x)),
-            Self::ReturnAnnotation(x) => write!(f, "KeyAnnotation::ReturnAnnotation({})", short(x)),
+            Self::Annotation(x) => write!(f, "KeyAnnotation::Annotation({})", short(ctx, *x)),
+            Self::ReturnAnnotation(x) => {
+                write!(f, "KeyAnnotation::ReturnAnnotation({})", short(ctx, *x))
+            }
             Self::AttrAnnotation(r) => {
                 write!(f, "KeyAnnotation::AttAnnotation({})", ctx.display(r))
             }
