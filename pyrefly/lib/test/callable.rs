@@ -69,6 +69,36 @@ def check(xs: tuple[int, str]) -> None:
 );
 
 testcase!(
+    bug = "Overload argument preparation discards dict comprehension hints",
+    test_dict_comprehension_update_literal_context,
+    r#"
+from _typeshed import SupportsKeysAndGetItem
+from typing import Literal, assert_type, overload
+
+type Kind = Literal["created", "removed"]
+names = ["test.py"]
+changes: dict[str, Kind] = {}
+changes.update({name: "removed" for name in names})  # E: No matching overload
+changes.update({name: "misspelled" for name in names})  # E: No matching overload
+changes.update({"test.py": "removed"})
+patch: dict[str, Kind] = {name: "removed" for name in names}
+changes.update(patch)
+
+def takes_mapping(arg: SupportsKeysAndGetItem[str, Kind]) -> None: ...
+takes_mapping({name: "removed" for name in names})
+
+@overload
+def select(arg: dict[str, Kind]) -> int: ...
+@overload
+def select(arg: bytes) -> str: ...
+def select(arg: dict[str, Kind] | bytes) -> int | str: ...
+
+assert_type(select({name: "removed" for name in names}), int)  # E: No matching overload  # E: assert_type(Unknown, int) failed
+assert_type(select(b"ordinary overload"), str)
+"#,
+);
+
+testcase!(
     test_lambda_parameter_kinds,
     r#"
 from typing import Callable, Protocol, assert_type
