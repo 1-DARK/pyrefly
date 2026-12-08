@@ -501,6 +501,110 @@ fn test_fallback_search_path_relative_import_emits_dedicated_diagnostic() {
     );
 }
 
+/// Checks the files at `checked` in a project made of `files`, and returns its errors as
+/// `path:line: message`, sorted.
+fn project_errors(files: &[(&str, &str)], checked: &[&str]) -> Vec<String> {
+    let tdir = TempDir::new().unwrap();
+    let root = tdir.path();
+    for (path, contents) in files {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contents).unwrap();
+    }
+    let (mut config, _) = ConfigFile::from_file(&root.join(ConfigFile::PYPROJECT_FILE_NAME));
+    config.python_environment.set_empty_to_default();
+    config.interpreters.skip_interpreter_query = true;
+    config.configure();
+    let config = ArcId::new(config);
+    let handles =
+        checked.map(|path| config.handle_from_module_path(ModulePath::filesystem(root.join(path))));
+    let state = State::new(ConfigFinder::new_constant(config), TEST_THREAD_COUNT);
+    let mut transaction = state.new_transaction(Require::Errors, None);
+
+    transaction.run(&handles, Require::Errors, None);
+    let mut errors = transaction
+        .get_errors(&handles)
+        .collect_display_errors()
+        .map(|e| {
+            format!(
+                "{}:{}: {}",
+                e.path_string_with_fragment(root).replace('\\', "/"),
+                e.display_range().start.line_within_file(),
+                e.msg_header()
+            )
+        });
+    errors.sort();
+    errors
+}
+
+/// A test package beside `src/` keeps its relative imports once the project has a config file.
+/// Absolute imports of it still fail, because its folder is not an import root.
+#[test]
+fn test_relative_import_resolves_outside_import_root() {
+    let errors = project_errors(
+        &[
+            ("pyproject.toml", "[tool.pyrefly]\n"),
+            ("src/mypkg/__init__.py", ""),
+            ("src/mypkg/core.py", "import tests.sub.helpers\n"),
+            ("tests/__init__.py", ""),
+            ("tests/test_b.py", "from .sub.helpers import X\n"),
+            ("tests/sub/__init__.py", ""),
+            ("tests/sub/helpers.py", "X = 1\n"),
+            (
+                "tests/sub/test_a.py",
+                "from .helpers import X\nimport helpers\nimport tests.sub.helpers\n",
+            ),
+        ],
+        &[
+            "src/mypkg/core.py",
+            "tests/test_b.py",
+            "tests/sub/test_a.py",
+        ],
+    );
+
+    assert_eq!(
+        errors,
+        [
+            "src/mypkg/core.py:1: Cannot find module `tests.sub.helpers`",
+            // bug: `from .helpers import X` should resolve to `tests/sub/helpers.py`.
+            // https://github.com/facebook/pyrefly/issues/5594
+            "tests/sub/test_a.py:1: Cannot find module `helpers`",
+            "tests/sub/test_a.py:2: Cannot find module `helpers`",
+            "tests/sub/test_a.py:3: Cannot find module `tests.sub.helpers`",
+            // bug: `from .sub.helpers import X` should resolve to `tests/sub/helpers.py`.
+            "tests/test_b.py:1: Cannot find module `sub.helpers`",
+        ]
+    );
+}
+
+/// The same holds with `enable-fallback-search-path`, which also searches the importing file's
+/// ancestor directories outside any package.
+#[test]
+fn test_relative_import_resolves_outside_import_root_with_fallback_search_path() {
+    let errors = project_errors(
+        &[
+            (
+                "pyproject.toml",
+                "[tool.pyrefly]\nenable-fallback-search-path = true\n",
+            ),
+            ("src/mypkg/__init__.py", ""),
+            ("tests/__init__.py", ""),
+            ("tests/factories.py", "X = 1\n"),
+            ("tests/test_a.py", "from .factories import X\n"),
+        ],
+        &["tests/test_a.py"],
+    );
+
+    assert_eq!(
+        errors,
+        [
+            // bug: `from .factories import X` should resolve to `tests/factories.py`.
+            // https://github.com/facebook/pyrefly/issues/5823
+            "tests/test_a.py:1: Cannot find module `factories`",
+        ]
+    );
+}
+
 #[derive(Debug)]
 struct MutableShapeExtensionsSourceDb {
     sys_info: SysInfo,
