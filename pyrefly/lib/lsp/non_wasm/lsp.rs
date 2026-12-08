@@ -9,6 +9,8 @@
 
 use lsp_server::RequestId;
 use lsp_server::ResponseError;
+use lsp_types::ClientCapabilities;
+use lsp_types::ResourceOperationKind;
 use serde::de::DeserializeOwned;
 
 use crate::lsp::non_wasm::protocol::Notification;
@@ -94,4 +96,29 @@ where
             }),
         },
     }
+}
+
+/// Whether the client accepts `documentChanges` in a `WorkspaceEdit`.
+pub(crate) fn supports_workspace_edit_document_changes(capabilities: &ClientCapabilities) -> bool {
+    capabilities
+        .workspace
+        .as_ref()
+        .and_then(|workspace| workspace.workspace_edit.as_ref())
+        .and_then(|workspace_edit| workspace_edit.document_changes)
+        .unwrap_or(false)
+}
+
+/// Whether the client accepts every resource operation in `required` in a `WorkspaceEdit`.
+pub(crate) fn supports_workspace_edit_resource_ops(
+    capabilities: &ClientCapabilities,
+    required: &[ResourceOperationKind],
+) -> bool {
+    let supported = capabilities
+        .workspace
+        .as_ref()
+        .and_then(|workspace| workspace.workspace_edit.as_ref())
+        .and_then(|workspace_edit| workspace_edit.resource_operations.as_ref());
+    required
+        .iter()
+        .all(|kind| supported.is_some_and(|ops| ops.contains(kind)))
 }

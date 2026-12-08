@@ -32,34 +32,13 @@ use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModulePath;
 use ruff_text_size::TextRange;
 
+use crate::lsp::non_wasm::lsp::supports_workspace_edit_document_changes;
+use crate::lsp::non_wasm::lsp::supports_workspace_edit_resource_ops;
 use crate::lsp::non_wasm::module_helpers::PathRemapper;
 use crate::lsp::non_wasm::module_helpers::module_info_to_uri;
 use crate::lsp::non_wasm::module_helpers::path_to_uri;
 use crate::state::lsp::ImportFormat;
 use crate::state::state::Transaction;
-
-fn supports_workspace_edit_document_changes(capabilities: &ClientCapabilities) -> bool {
-    capabilities
-        .workspace
-        .as_ref()
-        .and_then(|workspace| workspace.workspace_edit.as_ref())
-        .and_then(|workspace_edit| workspace_edit.document_changes)
-        .unwrap_or(false)
-}
-
-fn supports_workspace_edit_resource_ops(
-    capabilities: &ClientCapabilities,
-    required: &[ResourceOperationKind],
-) -> bool {
-    let supported = capabilities
-        .workspace
-        .as_ref()
-        .and_then(|workspace| workspace.workspace_edit.as_ref())
-        .and_then(|workspace_edit| workspace_edit.resource_operations.as_ref());
-    required
-        .iter()
-        .all(|kind| supported.is_some_and(|ops| ops.contains(kind)))
-}
 
 fn supports_code_action_disabled(capabilities: &ClientCapabilities) -> bool {
     capabilities

@@ -21,28 +21,8 @@ use lsp_types::ResourceOperationKind;
 use lsp_types::Uri;
 use lsp_types::WorkspaceEdit;
 
-fn supports_workspace_edit_document_changes(capabilities: &ClientCapabilities) -> bool {
-    capabilities
-        .workspace
-        .as_ref()
-        .and_then(|workspace| workspace.workspace_edit.as_ref())
-        .and_then(|workspace_edit| workspace_edit.document_changes)
-        .unwrap_or(false)
-}
-
-fn supports_workspace_edit_resource_ops(
-    capabilities: &ClientCapabilities,
-    required: &[ResourceOperationKind],
-) -> bool {
-    let supported = capabilities
-        .workspace
-        .as_ref()
-        .and_then(|workspace| workspace.workspace_edit.as_ref())
-        .and_then(|workspace_edit| workspace_edit.resource_operations.as_ref());
-    required
-        .iter()
-        .all(|kind| supported.is_some_and(|ops| ops.contains(kind)))
-}
+use crate::lsp::non_wasm::lsp::supports_workspace_edit_document_changes;
+use crate::lsp::non_wasm::lsp::supports_workspace_edit_resource_ops;
 
 fn package_dir_is_empty(dir: &Path, init_file: &OsStr) -> bool {
     let entries = match fs::read_dir(dir) {
