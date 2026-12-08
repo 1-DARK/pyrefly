@@ -211,22 +211,29 @@ const HASH_KIND_LITERAL: u8 = 3;
 const HASH_KIND_OTHER_FORM: u8 = 4;
 const HASH_KIND_BOUND_METHOD: u8 = 5;
 
+/// Hashes the parts that `write` writes after the discriminant `kind`.
+fn hash_of_kind(kind: u8, write: impl FnOnce(&mut Xxh64)) -> u64 {
+    let mut h = Xxh64::new(0);
+    h.write_u8(kind);
+    write(&mut h);
+    h.finish()
+}
+
 /// Compute structural hash for a class-kind type.
 ///
 /// Traits are included in the hash because they are part of the structural
 /// identity (e.g. a `TypedDict` and `PartialTypedDict` with the same qname
 /// must not collide).
 pub(crate) fn hash_class(qname: &str, arg_hashes: &[u64], traits: &[&str]) -> u64 {
-    let mut h = Xxh64::new(0);
-    h.write_u8(HASH_KIND_CLASS);
-    h.write(qname.as_bytes());
-    for &ah in arg_hashes {
-        h.write_u64(ah);
-    }
-    for t in traits {
-        h.write(t.as_bytes());
-    }
-    h.finish()
+    hash_of_kind(HASH_KIND_CLASS, |h| {
+        h.write(qname.as_bytes());
+        for &ah in arg_hashes {
+            h.write_u64(ah);
+        }
+        for t in traits {
+            h.write(t.as_bytes());
+        }
+    })
 }
 
 /// Compute structural hash for a callable-kind type.
@@ -239,27 +246,25 @@ pub(crate) fn hash_callable(
     return_hash: u64,
     defining_func: Option<&str>,
 ) -> u64 {
-    let mut h = Xxh64::new(0);
-    h.write_u8(HASH_KIND_CALLABLE);
-    for &ph in param_hashes {
-        h.write_u64(ph);
-    }
-    h.write_u64(return_hash);
-    if let Some(df) = defining_func {
-        h.write(df.as_bytes());
-    }
-    h.finish()
+    hash_of_kind(HASH_KIND_CALLABLE, |h| {
+        for &ph in param_hashes {
+            h.write_u64(ph);
+        }
+        h.write_u64(return_hash);
+        if let Some(df) = defining_func {
+            h.write(df.as_bytes());
+        }
+    })
 }
 
 /// Compute structural hash for a variable-kind type.
 pub(crate) fn hash_variable(name: &str, bound_hashes: &[u64]) -> u64 {
-    let mut h = Xxh64::new(0);
-    h.write_u8(HASH_KIND_VARIABLE);
-    h.write(name.as_bytes());
-    for &bh in bound_hashes {
-        h.write_u64(bh);
-    }
-    h.finish()
+    hash_of_kind(HASH_KIND_VARIABLE, |h| {
+        h.write(name.as_bytes());
+        for &bh in bound_hashes {
+            h.write_u64(bh);
+        }
+    })
 }
 
 /// Compute structural hash for a literal-kind type.
@@ -268,22 +273,20 @@ pub(crate) fn hash_variable(name: &str, bound_hashes: &[u64]) -> u64 {
 /// string representation but different promoted types (which shouldn't happen
 /// in practice, but could in theory) get distinct hashes.
 pub(crate) fn hash_literal(value: &str, promoted_hash: u64) -> u64 {
-    let mut h = Xxh64::new(0);
-    h.write_u8(HASH_KIND_LITERAL);
-    h.write(value.as_bytes());
-    h.write_u64(promoted_hash);
-    h.finish()
+    hash_of_kind(HASH_KIND_LITERAL, |h| {
+        h.write(value.as_bytes());
+        h.write_u64(promoted_hash);
+    })
 }
 
 /// Compute structural hash for an other-form-kind type.
 pub(crate) fn hash_other_form(qname: &str, arg_hashes: &[u64]) -> u64 {
-    let mut h = Xxh64::new(0);
-    h.write_u8(HASH_KIND_OTHER_FORM);
-    h.write(qname.as_bytes());
-    for &ah in arg_hashes {
-        h.write_u64(ah);
-    }
-    h.finish()
+    hash_of_kind(HASH_KIND_OTHER_FORM, |h| {
+        h.write(qname.as_bytes());
+        for &ah in arg_hashes {
+            h.write_u64(ah);
+        }
+    })
 }
 
 /// Compute structural hash for a bound-method-kind type.
@@ -292,12 +295,11 @@ pub(crate) fn hash_bound_method(
     func_hash: u64,
     defining_class: Option<&str>,
 ) -> u64 {
-    let mut h = Xxh64::new(0);
-    h.write_u8(HASH_KIND_BOUND_METHOD);
-    h.write_u64(self_hash);
-    h.write_u64(func_hash);
-    if let Some(dc) = defining_class {
-        h.write(dc.as_bytes());
-    }
-    h.finish()
+    hash_of_kind(HASH_KIND_BOUND_METHOD, |h| {
+        h.write_u64(self_hash);
+        h.write_u64(func_hash);
+        if let Some(dc) = defining_class {
+            h.write(dc.as_bytes());
+        }
+    })
 }
