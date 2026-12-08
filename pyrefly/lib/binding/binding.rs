@@ -92,8 +92,9 @@ use crate::binding::shape_type::TypeParameterBound;
 use crate::binding::table::TableKeyed;
 use crate::export::special::SpecialExport;
 use crate::module::module_info::ModuleInfo;
+use crate::state::state::ClassRead;
+use crate::state::state::ClassReadLog;
 use crate::state::state::ModuleChanges;
-use crate::state::state::ModuleDep;
 use crate::types::annotation::Annotation;
 use crate::types::class::AttrsFieldSpecifierKind;
 use crate::types::class::Class;
@@ -668,6 +669,7 @@ impl Keyed for KeyClassSynthesizedFields {
         changed: &mut ModuleChanges,
     ) {
         changed.add_key(self.to_anykey());
+        let mut fields = ClassReadLog::default();
         for name in old
             .into_iter()
             .chain(new)
@@ -676,11 +678,10 @@ impl Keyed for KeyClassSynthesizedFields {
             let old_field = old.and_then(|fields| fields.get(name));
             let new_field = new.and_then(|fields| fields.get(name));
             if !old_field.type_eq(&new_field, ctx) {
-                changed
-                    .0
-                    .add_dep(ModuleDep::SynthesizedField(self.0, name.clone()));
+                fields.push(ClassRead::field(self.0, name));
             }
         }
+        changed.0.classes.extend(fields);
     }
 }
 impl Exported for KeyClassSynthesizedFields {

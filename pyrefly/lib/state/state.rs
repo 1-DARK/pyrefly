@@ -33,6 +33,7 @@ use std::time::Duration;
 use dupe::Dupe;
 use enum_iterator::Sequence;
 use fxhash::FxHashMap;
+use fxhash::FxHashSet;
 use itertools::Either;
 use itertools::EitherOrBoth;
 use itertools::Itertools;
@@ -239,6 +240,8 @@ pub struct ModuleDeps {
 /// A long-lived session keeps a set for every module that each module reads from, so a set is one
 /// allocation behind a pointer, or none when it is empty. Adding a class or a field builds a new
 /// allocation, in O(n); adding a kind of key to a class that the set has changes its row in place.
+/// Reads recorded one at a time go to a `ClassReadLog` first, which `ClassReads::extend` adds with
+/// one build.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct ClassReads(Option<ThinTable<ClassDefId, u32, u32>>);
 
@@ -351,8 +354,7 @@ impl ClassReads {
         *self = Self::union(self.classes(), class, rows + 1, tail);
     }
 
-    fn insert_field(&mut self, class: ClassDefId, name: &Name) {
-        let field = Hashed::new(name).hash().get();
+    fn insert_field_hash(&mut self, class: ClassDefId, field: u32) {
         let (classes, values, fields) = self.parts();
         let rows = match classes.binary_search(&class) {
             Ok(i) => {
@@ -371,6 +373,49 @@ impl ClassReads {
         let tail = fields.len() + 1;
         let class = iter::once((class, 0, slice::from_ref(&field)));
         *self = Self::union(self.classes(), class, rows, tail);
+    }
+
+    fn insert(&mut self, read: ClassRead) {
+        match read.field {
+            Some(field) => self.insert_field_hash(read.class, field),
+            None => self.insert_kinds(read.class, read.kinds),
+        }
+    }
+
+    /// Add the reads of `log`, building the set once.
+    pub(crate) fn extend(&mut self, log: ClassReadLog) {
+        if log.0.is_empty() {
+            return;
+        }
+        let mut reads = log.0.into_iter().collect::<Vec<_>>();
+        reads.sort_unstable();
+        // The reads are in order of class, and within a class the reads of kinds come first and
+        // then the fields in order, each once, since a field read has no kinds.
+        let mut fields = Vec::new();
+        let mut rows: Vec<(ClassDefId, u32, usize, usize)> = Vec::new();
+        for read in reads {
+            if rows.last().is_none_or(|row| row.0 != read.class) {
+                rows.push((read.class, 0, fields.len(), fields.len()));
+            }
+            let row = rows.last_mut().expect("a row was pushed for the class");
+            row.1 |= read.kinds;
+            if let Some(field) = read.field {
+                fields.push(field);
+                row.3 += 1;
+            }
+        }
+        let added = Self::union(
+            iter::empty(),
+            rows.iter()
+                .map(|&(class, kinds, start, end)| (class, kinds, &fields[start..end])),
+            rows.len(),
+            fields.len(),
+        );
+        if self.is_empty() {
+            *self = added;
+        } else {
+            self.merge(&added);
+        }
     }
 
     fn merge(&mut self, other: &ClassReads) {
@@ -402,6 +447,95 @@ impl ClassReads {
                 }
                 EitherOrBoth::Left(_) | EitherOrBoth::Right(_) => false,
             })
+    }
+}
+
+/// The hash of a field name that `ClassReads` keeps.
+fn field_hash(name: &Name) -> u32 {
+    Hashed::new(name).hash().get()
+}
+
+/// One read of a class: kinds of its keys, or one of its fields (see `ClassReads`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ClassRead {
+    class: ClassDefId,
+    /// The hash of the field's name, for a read of a field.
+    field: Option<u32>,
+    kinds: u32,
+}
+
+impl ClassRead {
+    fn kinds(class: ClassDefId, kinds: u32) -> Self {
+        Self {
+            class,
+            field: None,
+            kinds,
+        }
+    }
+
+    pub(crate) fn field(class: ClassDefId, name: &Name) -> Self {
+        Self {
+            class,
+            field: Some(field_hash(name)),
+            kinds: 0,
+        }
+    }
+
+    /// The read of `key`, if it is a key of a class.
+    fn of_key(key: &AnyExportedKey) -> Option<Self> {
+        let (class, kinds) = match key {
+            AnyExportedKey::KeyClassField(KeyClassField(c, name)) => {
+                return Some(Self::field(*c, name));
+            }
+            AnyExportedKey::KeyTParams(KeyTParams(c)) => (c, ClassReads::TPARAMS),
+            AnyExportedKey::KeyClassBaseType(KeyClassBaseType(c)) => (c, ClassReads::BASE_TYPE),
+            AnyExportedKey::KeyClassSynthesizedFields(KeyClassSynthesizedFields(c)) => {
+                (c, ClassReads::SYNTHESIZED_FIELDS)
+            }
+            AnyExportedKey::KeyVariance(KeyVariance(c)) => (c, ClassReads::VARIANCE),
+            AnyExportedKey::KeyClassDeprecation(KeyClassDeprecation(c)) => {
+                (c, ClassReads::DEPRECATION)
+            }
+            AnyExportedKey::KeyClassMetadata(KeyClassMetadata(c)) => (c, ClassReads::METADATA),
+            AnyExportedKey::KeyClassMro(KeyClassMro(c)) => (c, ClassReads::MRO),
+            AnyExportedKey::KeyClassDisjointBase(KeyClassDisjointBase(c)) => {
+                (c, ClassReads::DISJOINT_BASE)
+            }
+            AnyExportedKey::KeyAbstractClassCheck(KeyAbstractClassCheck(c)) => {
+                (c, ClassReads::ABSTRACT_CLASS_CHECK)
+            }
+            AnyExportedKey::KeyExport(_)
+            | AnyExportedKey::KeyTypeAlias(_)
+            | AnyExportedKey::KeyTParamRestriction(_)
+            | AnyExportedKey::KeyTParamDefault(_)
+            | AnyExportedKey::KeySentinelName(_)
+            | AnyExportedKey::KeyTParamVariance(_)
+            | AnyExportedKey::KeyDjangoRelations(_) => return None,
+        };
+        Some(Self::kinds(*class, kinds))
+    }
+
+    /// The read that `dep` records, if it is a dependency on a class.
+    fn of_dep(dep: &ModuleDep) -> Option<Self> {
+        match dep {
+            ModuleDep::Key(key) => Self::of_key(key),
+            ModuleDep::Class(c) => Some(Self::kinds(*c, ClassReads::ROW)),
+            ModuleDep::ClassDef(c) => Some(Self::kinds(*c, ClassReads::DEF)),
+            ModuleDep::SynthesizedField(c, name) => Some(Self::field(*c, name)),
+            _ => None,
+        }
+    }
+}
+
+/// Class reads recorded one at a time, kept until `ClassReads::extend` adds them with one build,
+/// which costs O(n log n) for all of them rather than O(n) for each. Each read is kept once, since a
+/// module reads the same field of a class many times.
+#[derive(Debug, Default)]
+pub struct ClassReadLog(FxHashSet<ClassRead>);
+
+impl ClassReadLog {
+    pub fn push(&mut self, read: ClassRead) {
+        self.0.insert(read);
     }
 }
 
@@ -593,36 +727,18 @@ impl ModuleDeps {
             AnyExportedKey::KeyDjangoRelations(_) => {
                 self.django_relations = true;
             }
-            AnyExportedKey::KeyClassField(KeyClassField(c, name)) => {
-                self.classes.insert_field(c, &name);
-            }
-            AnyExportedKey::KeyTParams(KeyTParams(c)) => {
-                self.classes.insert_kinds(c, ClassReads::TPARAMS);
-            }
-            AnyExportedKey::KeyClassBaseType(KeyClassBaseType(c)) => {
-                self.classes.insert_kinds(c, ClassReads::BASE_TYPE);
-            }
-            AnyExportedKey::KeyClassSynthesizedFields(KeyClassSynthesizedFields(c)) => {
-                self.classes.insert_kinds(c, ClassReads::SYNTHESIZED_FIELDS);
-            }
-            AnyExportedKey::KeyVariance(KeyVariance(c)) => {
-                self.classes.insert_kinds(c, ClassReads::VARIANCE);
-            }
-            AnyExportedKey::KeyClassDeprecation(KeyClassDeprecation(c)) => {
-                self.classes.insert_kinds(c, ClassReads::DEPRECATION);
-            }
-            AnyExportedKey::KeyClassMetadata(KeyClassMetadata(c)) => {
-                self.classes.insert_kinds(c, ClassReads::METADATA);
-            }
-            AnyExportedKey::KeyClassMro(KeyClassMro(c)) => {
-                self.classes.insert_kinds(c, ClassReads::MRO);
-            }
-            AnyExportedKey::KeyClassDisjointBase(KeyClassDisjointBase(c)) => {
-                self.classes.insert_kinds(c, ClassReads::DISJOINT_BASE);
-            }
-            AnyExportedKey::KeyAbstractClassCheck(KeyAbstractClassCheck(c)) => {
-                self.classes
-                    .insert_kinds(c, ClassReads::ABSTRACT_CLASS_CHECK);
+            AnyExportedKey::KeyClassField(_)
+            | AnyExportedKey::KeyTParams(_)
+            | AnyExportedKey::KeyClassBaseType(_)
+            | AnyExportedKey::KeyClassSynthesizedFields(_)
+            | AnyExportedKey::KeyVariance(_)
+            | AnyExportedKey::KeyClassDeprecation(_)
+            | AnyExportedKey::KeyClassMetadata(_)
+            | AnyExportedKey::KeyClassMro(_)
+            | AnyExportedKey::KeyClassDisjointBase(_)
+            | AnyExportedKey::KeyAbstractClassCheck(_) => {
+                let read = ClassRead::of_key(&key).expect("a key of a class");
+                self.classes.insert(read);
             }
         }
     }
@@ -648,14 +764,9 @@ impl ModuleDeps {
             ModuleDep::Wildcard => {
                 self.wildcard = true;
             }
-            ModuleDep::Class(idx) => {
-                self.classes.insert_kinds(idx, ClassReads::ROW);
-            }
-            ModuleDep::ClassDef(idx) => {
-                self.classes.insert_kinds(idx, ClassReads::DEF);
-            }
-            ModuleDep::SynthesizedField(idx, name) => {
-                self.classes.insert_field(idx, &name);
+            ModuleDep::Class(_) | ModuleDep::ClassDef(_) | ModuleDep::SynthesizedField(..) => {
+                let read = ClassRead::of_dep(&dep).expect("a dependency on a class");
+                self.classes.insert(read);
             }
         }
     }
@@ -3576,9 +3687,27 @@ pub(crate) struct TransactionHandle<'a> {
 struct DeferredDeps<'a> {
     handle: Handle,
     module_data: &'a ArcId<ModuleDataMut>,
+    /// The dependencies other than those on classes, which are in `class_reads` until the flush.
     deps: ModuleDeps,
+    class_reads: ClassReadLog,
     /// What reads of the target module's rows use, from the first read onwards.
     rows: Option<ModuleRows>,
+}
+
+impl DeferredDeps<'_> {
+    fn add_dep(&mut self, dep: ModuleDep) {
+        match ClassRead::of_dep(&dep) {
+            Some(read) => self.class_reads.push(read),
+            None => self.deps.add_dep(dep),
+        }
+    }
+
+    /// The dependencies, with the class reads added.
+    fn into_deps(self) -> ModuleDeps {
+        let mut deps = self.deps;
+        deps.classes.extend(self.class_reads);
+        deps
+    }
 }
 
 /// What a `TransactionHandle` reads the rows of the classes and functions of one target module
@@ -3591,18 +3720,21 @@ struct ModuleRows {
 }
 
 impl ModuleRows {
-    /// Record the dependency of `read` of the class at `index` in `deps`, unless this handle
-    /// already has. `ClassReads` merges a dependency recorded twice, so recording it once gives
-    /// the same dependencies.
-    fn record(&mut self, index: ClassDefId, read: ClassRowRead, deps: &mut ModuleDeps) {
+    /// Record the dependency of `read` of the class at `index` in `class_reads`, unless this
+    /// handle already has. `ClassReads` merges a dependency recorded twice, so recording it once
+    /// gives the same dependencies.
+    fn record(&mut self, index: ClassDefId, read: ClassRowRead, class_reads: &mut ClassReadLog) {
         let recorded = self.recorded.entry(index).or_insert(0);
         let bit = read as u8;
         if *recorded & bit == 0 {
             *recorded |= bit;
-            deps.add_dep(match read {
-                ClassRowRead::Fields => ModuleDep::Class(index),
-                ClassRowRead::Definition => ModuleDep::ClassDef(index),
-            });
+            class_reads.push(ClassRead::kinds(
+                index,
+                match read {
+                    ClassRowRead::Fields => ClassReads::ROW,
+                    ClassRowRead::Definition => ClassReads::DEF,
+                },
+            ));
         }
     }
 }
@@ -3659,7 +3791,7 @@ impl<'a> TransactionHandle<'a> {
         let mut deferred_deps = self.deferred_deps.borrow_mut();
         let DeferredDeps {
             module_data,
-            deps,
+            class_reads,
             rows,
             ..
         } = self.deferred_entry(&mut deferred_deps, key, &|| self.exact_handle(key));
@@ -3688,7 +3820,7 @@ impl<'a> TransactionHandle<'a> {
         if self.transaction.data.track_deps
             && let Some((class, read)) = class_read
         {
-            rows.record(class, read, deps);
+            rows.record(class, read, class_reads);
         }
         let metadata: *const BindingsMetadata = &*rows.metadata;
         // SAFETY: the metadata is behind an `Arc` in an entry of `deferred_deps`, which keeps the
@@ -3712,6 +3844,7 @@ impl<'a> TransactionHandle<'a> {
                 handle,
                 module_data,
                 deps: ModuleDeps::default(),
+                class_reads: ClassReadLog::default(),
                 rows: None,
             }
         })
@@ -3737,7 +3870,7 @@ impl<'a> TransactionHandle<'a> {
             let mut deferred_deps = self.deferred_deps.borrow_mut();
             let deferred = self.deferred_entry(&mut deferred_deps, key, handle);
             if self.transaction.data.track_deps {
-                deferred.deps.add_dep(dep);
+                deferred.add_dep(dep);
             }
             deferred.module_data
         };
@@ -3931,16 +4064,10 @@ impl Drop for TransactionHandle<'_> {
         let mut deps_lock = self.module_data.deps.write();
         // Detach from the frozen snapshot on first write, if still shared.
         let deps = Arc::make_mut(&mut deps_lock);
-        for (
-            _,
-            DeferredDeps {
-                handle: target_handle,
-                module_data: target,
-                deps: new_deps,
-                rows: _,
-            },
-        ) in deferred
-        {
+        for (_, deferred) in deferred {
+            let target_handle = deferred.handle.dupe();
+            let target = deferred.module_data;
+            let new_deps = deferred.into_deps();
             match deps.entry(target_handle) {
                 Entry::Occupied(mut e) => {
                     e.get_mut().merge(new_deps);
@@ -4966,6 +5093,8 @@ mod tests {
     use pyrefly_types::def_path::DefPath;
     use ruff_python_ast::name::Name;
 
+    use super::ClassRead;
+    use super::ClassReadLog;
     use super::ClassReads;
 
     #[test]
@@ -4974,10 +5103,10 @@ mod tests {
         let c1 = ClassDefId::new(DefPath::top_level().child("C1", 0));
         let mut reads = ClassReads::default();
         reads.insert_kinds(c1, ClassReads::MRO);
-        reads.insert_field(c0, &Name::new_static("x"));
+        reads.insert(ClassRead::field(c0, &Name::new_static("x")));
         reads.insert_kinds(c0, ClassReads::ROW);
         reads.insert_kinds(c1, ClassReads::METADATA);
-        reads.insert_field(c0, &Name::new_static("x"));
+        reads.insert(ClassRead::field(c0, &Name::new_static("x")));
 
         let with = |f: &dyn Fn(&mut ClassReads)| {
             let mut changes = ClassReads::default();
@@ -4988,10 +5117,16 @@ mod tests {
         assert!(reads.intersects(&with(&|c| {
             c.insert_kinds(c0, ClassReads::ROW | ClassReads::MRO)
         })));
-        assert!(reads.intersects(&with(&|c| c.insert_field(c0, &Name::new_static("x")))));
+        assert!(reads.intersects(&with(&|c| {
+            c.insert(ClassRead::field(c0, &Name::new_static("x")))
+        })));
         assert!(!reads.intersects(&with(&|c| c.insert_kinds(c0, ClassReads::MRO))));
-        assert!(!reads.intersects(&with(&|c| c.insert_field(c0, &Name::new_static("y")))));
-        assert!(!reads.intersects(&with(&|c| c.insert_field(c1, &Name::new_static("x")))));
+        assert!(!reads.intersects(&with(&|c| {
+            c.insert(ClassRead::field(c0, &Name::new_static("y")))
+        })));
+        assert!(!reads.intersects(&with(&|c| {
+            c.insert(ClassRead::field(c1, &Name::new_static("x")))
+        })));
         assert!(!reads.intersects(&with(&|c| c.insert_kinds(c1, ClassReads::ROW))));
         // A class's definition facts and its declared fields are separate reads.
         assert!(!reads.intersects(&with(&|c| c.insert_kinds(c0, ClassReads::DEF))));
@@ -5004,13 +5139,13 @@ mod tests {
         // Merging keeps one kinds entry per class and drops repeated fields.
         let mut merged = with(&|c| {
             c.insert_kinds(c0, ClassReads::TPARAMS);
-            c.insert_field(c0, &Name::new_static("x"));
-            c.insert_field(c1, &Name::new_static("z"));
+            c.insert(ClassRead::field(c0, &Name::new_static("x")));
+            c.insert(ClassRead::field(c1, &Name::new_static("z")));
         });
         merged.merge(&reads);
         let mut expected = reads.clone();
         expected.insert_kinds(c0, ClassReads::TPARAMS);
-        expected.insert_field(c1, &Name::new_static("z"));
+        expected.insert(ClassRead::field(c1, &Name::new_static("z")));
         assert_eq!(merged, expected);
         // The rows are in order of class id.
         let mut rows = vec![
@@ -5025,5 +5160,42 @@ mod tests {
                 .collect::<Vec<_>>(),
             rows
         );
+    }
+
+    #[test]
+    fn test_class_read_log() {
+        let classes = (0..7)
+            .map(|i| ClassDefId::new(DefPath::top_level().child(&format!("C{i}"), 0)))
+            .collect::<Vec<_>>();
+        let names = (0..13)
+            .map(|i| Name::new(format!("f{i}")))
+            .collect::<Vec<_>>();
+        // Reads with repeats, in no order.
+        let reads = (0..500usize)
+            .map(|i| {
+                let class = classes[i * 5 % classes.len()];
+                if i % 3 == 0 {
+                    ClassRead::kinds(class, 1 << (i % 11))
+                } else {
+                    ClassRead::field(class, &names[i * 7 % names.len()])
+                }
+            })
+            .collect::<Vec<_>>();
+        let mut one_by_one = ClassReads::default();
+        one_by_one.insert_kinds(classes[0], ClassReads::MRO);
+        let mut batched = one_by_one.clone();
+        let mut log = ClassReadLog::default();
+        for &read in &reads {
+            one_by_one.insert(read);
+            log.push(read);
+        }
+        batched.extend(log);
+        assert_eq!(batched, one_by_one);
+        let mut from_empty = ClassReads::default();
+        let mut log = ClassReadLog::default();
+        reads.iter().for_each(|&read| log.push(read));
+        from_empty.extend(log);
+        one_by_one.merge(&from_empty);
+        assert_eq!(batched, one_by_one);
     }
 }

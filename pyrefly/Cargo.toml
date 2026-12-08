@@ -22,6 +22,10 @@ name = "pyrefly_laziness_tests"
 path = "test_laziness/mod.rs"
 
 [[bench]]
+name = "class_reads"
+harness = false
+
+[[bench]]
 name = "commit"
 harness = false
 
