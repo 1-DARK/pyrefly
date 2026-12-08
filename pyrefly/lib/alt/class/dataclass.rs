@@ -296,8 +296,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     );
                 }
             }
-            fields.insert(dunder::SETATTR, self.get_frozen_setattr(cls));
-            fields.insert(dunder::DELATTR, self.get_frozen_delattr(cls));
+            for method in [dunder::SETATTR, dunder::DELATTR] {
+                fields.insert(method.clone(), self.get_frozen_attr_mutator(cls, method));
+            }
         }
         // `__hash__` synthesis: stdlib dataclass follows CPython's rules; attrs follows its
         // `hash=`/`unsafe_hash=` arguments. https://docs.python.org/3/library/dataclasses.html#module-contents
@@ -1551,42 +1552,26 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         ClassSynthesizedField::new(self.synthesized_method(cls, dunder::HASH, params, ret))
     }
 
-    fn get_frozen_setattr(&self, cls: &Class) -> ClassSynthesizedField {
-        // Match typeshed's `object.__setattr__(self, name: str, value: Any, /) -> None`
-        // — all parameters are positional-only.
-        let params = vec![
+    /// The `__setattr__` or `__delattr__` of a frozen dataclass, which is final. It matches
+    /// typeshed's `object.__setattr__(self, name: str, value: Any, /) -> None` and
+    /// `object.__delattr__(self, name: str, /) -> None`, where all parameters are positional-only.
+    fn get_frozen_attr_mutator(&self, cls: &Class, method: Name) -> ClassSynthesizedField {
+        let mut params = vec![
             self.class_self_param(cls, true),
             Param::PosOnly(
                 Some(Name::new_static("name")),
                 self.heap.mk_class_type(self.stdlib.str().clone()),
                 Required::Required,
             ),
-            Param::PosOnly(
+        ];
+        if method == dunder::SETATTR {
+            params.push(Param::PosOnly(
                 Some(Name::new_static("value")),
                 self.heap.mk_any_implicit(),
                 Required::Required,
-            ),
-        ];
-        let mut metadata = FuncMetadata::synthesized(self.module(), Some(cls), dunder::SETATTR);
-        metadata.flags.has_final_decoration = true;
-        ClassSynthesizedField::new(self.heap.mk_function(Function {
-            signature: Callable::list(ParamList::new(params), self.heap.mk_none()),
-            metadata,
-        }))
-    }
-
-    fn get_frozen_delattr(&self, cls: &Class) -> ClassSynthesizedField {
-        // Match typeshed's `object.__delattr__(self, name: str, /) -> None`
-        // — all parameters are positional-only.
-        let params = vec![
-            self.class_self_param(cls, true),
-            Param::PosOnly(
-                Some(Name::new_static("name")),
-                self.heap.mk_class_type(self.stdlib.str().clone()),
-                Required::Required,
-            ),
-        ];
-        let mut metadata = FuncMetadata::synthesized(self.module(), Some(cls), dunder::DELATTR);
+            ));
+        }
+        let mut metadata = FuncMetadata::synthesized(self.module(), Some(cls), method);
         metadata.flags.has_final_decoration = true;
         ClassSynthesizedField::new(self.heap.mk_function(Function {
             signature: Callable::list(ParamList::new(params), self.heap.mk_none()),
