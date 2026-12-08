@@ -200,7 +200,7 @@ class CausalSelfAttention[
         att = jnp.matmul(q_heads, k_heads.swapaxes(-2, -1)) / math.sqrt(head_dim)
         assert_type(att, Array[[B, NHead, T, T]])
         causal_mask = jnp.tril(jnp.ones((t, t), dtype=jnp.bool_))
-        assert_type(causal_mask, Array[[T, T]])
+        assert_type(causal_mask, Array[[T, T], np.dtype[np.bool_]])
         att = jnp.where(causal_mask, att, -1e9)
         assert_type(att, Array[[B, NHead, T, T]])
         att = jax.nn.softmax(att, axis=-1)
@@ -529,7 +529,7 @@ class GPT[
         probs = jax.nn.softmax(logits, axis=-1)
         assert_type(probs, Array[[B, VocabSize]])
         idx_next = jnp.argmax(probs, axis=-1, keepdims=True)
-        assert_type(idx_next, Array[[B, 1]])
+        assert_type(idx_next, Array[[B, 1], np.dtype[np.integer]])
         next_seq = jnp.concatenate((idx, idx_next), axis=1)
         if TYPE_CHECKING:
             assert_type(next_seq, Array[[B, T + 1]])

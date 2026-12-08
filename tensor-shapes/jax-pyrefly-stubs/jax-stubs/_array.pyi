@@ -51,10 +51,27 @@ type _Shape = IntTuple
 type _DType = np.dtype[Any]
 type _Axis = int | tuple[int, ...] | None
 type _SingleAxis = int | None
-type _Scalar = bool | int | float | complex | np.number | np.bool_
+type _PyScalar = bool | int | float | complex
+type _Scalar = _PyScalar | np.number | np.bool_
 # Note: when using _ArrayLike in an annotation, the Shape passed to it must
 # have a default value of [] for scalars to be handled properly.
 type ArrayLike[Shape: _Shape] = Array[Shape] | np.ndarray[Shape] | _Scalar
+type TypedArrayLike[
+    Shape: _Shape,
+    ScalarT: np.generic = Any,
+    PyScalar = _PyScalar,
+] = (
+    Array[Shape, np.dtype[ScalarT]]
+    | np.ndarray[Shape, np.dtype[ScalarT]]
+    | ScalarT
+    | PyScalar
+)
+type BoolArrayLike[Shape: _Shape] = TypedArrayLike[Shape, np.bool_, bool]
+type IntArrayLike[Shape: _Shape] = TypedArrayLike[Shape, np.integer, int]
+type FloatArrayLike[Shape: _Shape] = TypedArrayLike[Shape, np.floating, float]
+type RealArrayLike[Shape: _Shape] = TypedArrayLike[
+    Shape, np.floating | np.integer | np.bool_, float
+]
 
 class _SupportsDType[ScalarT: np.generic](Protocol):
     @property
@@ -795,16 +812,23 @@ class Array[Shape: _Shape = _Shape, DType: _DType = _DType]:
     def nonzero[Size: IntVar](
         self,
         *,
-        fill_value: Any = None,
+        fill_value: None | int | np.integer | Sequence[int | np.integer] = None,
         size: Int[Size],
     ) -> tuple[Array[[Size], np.dtype[np.integer]], ...]: ...
     @overload
     def nonzero(
         self,
         *,
-        fill_value: Any = None,
+        fill_value: None | int | np.integer | Sequence[int | np.integer] = None,
         size: int | None = None,
     ) -> tuple[Array[IntTuple, np.dtype[np.integer]], ...]: ...
+    @overload
+    def nonzero(
+        self,
+        *,
+        fill_value: Any,
+        size: int | None = None,
+    ) -> tuple[Array[IntTuple], ...]: ...
     @overload
     def searchsorted[OtherShape: _Shape = []](
         self,

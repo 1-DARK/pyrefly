@@ -5,7 +5,12 @@
 
 from typing import Any, Sequence
 
-from jax._array import Array as _Array, ArrayLike as _ArrayLike
+import numpy as np
+from jax._array import (
+    Array as _Array,
+    ArrayLike as _ArrayLike,
+    TypedArrayLike as _TypedArrayLike,
+)
 from jax._shapes import (
     fft2_shape,
     fft_shape,
@@ -37,7 +42,7 @@ def fft[
     n: N = None,
     axis: Dim = -1,
     norm: str | None = None,
-) -> _Array[fft_shape(Shape, N, Dim)]: ...
+) -> _Array[fft_shape(Shape, N, Dim), np.dtype[np.complexfloating]]: ...
 def ifft[
     Shape: _Shape = [],
     N: Int | None = None,
@@ -47,7 +52,7 @@ def ifft[
     n: N = None,
     axis: Dim = -1,
     norm: str | None = None,
-) -> _Array[fft_shape(Shape, N, Dim)]: ...
+) -> _Array[fft_shape(Shape, N, Dim), np.dtype[np.complexfloating]]: ...
 def rfft[
     Shape: _Shape = [],
     N: Int | None = None,
@@ -57,7 +62,7 @@ def rfft[
     n: N = None,
     axis: Dim = -1,
     norm: str | None = None,
-) -> _Array[rfft_shape(Shape, N, Dim)]: ...
+) -> _Array[rfft_shape(Shape, N, Dim), np.dtype[np.complexfloating]]: ...
 def irfft[
     Shape: _Shape = [],
     N: Int | None = None,
@@ -67,7 +72,7 @@ def irfft[
     n: N = None,
     axis: Dim = -1,
     norm: str | None = None,
-) -> _Array[irfft_shape(Shape, N, Dim)]: ...
+) -> _Array[irfft_shape(Shape, N, Dim), np.dtype[np.floating]]: ...
 def hfft[
     Shape: _Shape = [],
     N: Int | None = None,
@@ -77,7 +82,7 @@ def hfft[
     n: N = None,
     axis: Dim = -1,
     norm: str | None = None,
-) -> _Array[irfft_shape(Shape, N, Dim)]: ...
+) -> _Array[irfft_shape(Shape, N, Dim), np.dtype[np.floating]]: ...
 def ihfft[
     Shape: _Shape = [],
     N: Int | None = None,
@@ -87,7 +92,7 @@ def ihfft[
     n: N = None,
     axis: Dim = -1,
     norm: str | None = None,
-) -> _Array[rfft_shape(Shape, N, Dim)]: ...
+) -> _Array[rfft_shape(Shape, N, Dim), np.dtype[np.complexfloating]]: ...
 
 # 2D FFT operations
 def fft2[
@@ -99,7 +104,7 @@ def fft2[
     s: S = None,
     axes: Axes = (-2, -1),
     norm: str | None = None,
-) -> _Array[fft2_shape(Shape, S, Axes)]: ...
+) -> _Array[fft2_shape(Shape, S, Axes), np.dtype[np.complexfloating]]: ...
 def ifft2[
     Shape: _Shape = [],
     S: Flag[_Axis] = None,
@@ -109,7 +114,7 @@ def ifft2[
     s: S = None,
     axes: Axes = (-2, -1),
     norm: str | None = None,
-) -> _Array[fft2_shape(Shape, S, Axes)]: ...
+) -> _Array[fft2_shape(Shape, S, Axes), np.dtype[np.complexfloating]]: ...
 def rfft2[
     Shape: _Shape = [],
     S: Flag[_Axis] = None,
@@ -119,7 +124,7 @@ def rfft2[
     s: S = None,
     axes: Axes = (-2, -1),
     norm: str | None = None,
-) -> _Array[rfft2_shape(Shape, S, Axes)]: ...
+) -> _Array[rfft2_shape(Shape, S, Axes), np.dtype[np.complexfloating]]: ...
 def irfft2[
     Shape: _Shape = [],
     S: Flag[_Axis] = None,
@@ -129,7 +134,7 @@ def irfft2[
     s: S = None,
     axes: Axes = (-2, -1),
     norm: str | None = None,
-) -> _Array[irfft2_shape(Shape, S, Axes)]: ...
+) -> _Array[irfft2_shape(Shape, S, Axes), np.dtype[np.floating]]: ...
 
 # ND FFT operations
 def fftn[
@@ -141,7 +146,7 @@ def fftn[
     s: S = None,
     axes: Axes = None,
     norm: str | None = None,
-) -> _Array[fftn_shape(Shape, S, Axes)]: ...
+) -> _Array[fftn_shape(Shape, S, Axes), np.dtype[np.complexfloating]]: ...
 def ifftn[
     Shape: _Shape = [],
     S: Flag[_Axis] = None,
@@ -151,7 +156,7 @@ def ifftn[
     s: S = None,
     axes: Axes = None,
     norm: str | None = None,
-) -> _Array[fftn_shape(Shape, S, Axes)]: ...
+) -> _Array[fftn_shape(Shape, S, Axes), np.dtype[np.complexfloating]]: ...
 def rfftn[
     Shape: _Shape = [],
     S: Flag[_Axis] = None,
@@ -190,11 +195,11 @@ def rfftfreq[N: Int](
 ) -> _Array[rfftfreq_shape(N)]: ...
 
 # Shift helpers
-def fftshift[Shape: _Shape = []](
-    x: _ArrayLike[Shape],
+def fftshift[Shape: _Shape = [], ScalarT: np.generic = Any](
+    x: _TypedArrayLike[Shape, ScalarT],
     axes: None | int | Sequence[int] = None,
-) -> _Array[Shape]: ...
-def ifftshift[Shape: _Shape = []](
-    x: _ArrayLike[Shape],
+) -> _Array[Shape, np.dtype[ScalarT]]: ...
+def ifftshift[Shape: _Shape = [], ScalarT: np.generic = Any](
+    x: _TypedArrayLike[Shape, ScalarT],
     axes: None | int | Sequence[int] = None,
-) -> _Array[Shape]: ...
+) -> _Array[Shape, np.dtype[ScalarT]]: ...

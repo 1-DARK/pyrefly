@@ -10,7 +10,7 @@ from typing import Any, assert_type, TYPE_CHECKING
 import jax
 import jax.numpy as jnp
 import numpy as np
-from shape_extensions import assert_shape, IntTuple
+from shape_extensions import assert_raises, assert_shape, IntTuple
 
 
 def check_array_dtype_covariance(
@@ -325,3 +325,191 @@ def test_lax_scan_with_gradual_and_typed_carry() -> None:
     assert_type(ys_t, jax.Array[[5, 2]])
     assert_shape(carry_t.shape, (3,))
     assert_shape(ys_t.shape, (5, 2))
+
+
+def test_unary_and_structural_dtype_preservation() -> None:
+    xf = jnp.ones((2, 3), dtype=jnp.float32)
+    xi = jnp.ones((2, 3), dtype=jnp.int32)
+    xb = jnp.ones((2, 3), dtype=jnp.bool_)
+
+    # Elementwise unary ops that always preserve input dtype.
+    assert_type(jnp.negative(xf), jax.Array[[2, 3], np.dtype[np.float32]])
+    assert_type(jnp.positive(xi), jax.Array[[2, 3], np.dtype[np.int32]])
+    assert_type(jnp.conj(xf), jax.Array[[2, 3], np.dtype[np.float32]])
+    assert_type(jnp.sign(xi), jax.Array[[2, 3], np.dtype[np.int32]])
+    assert_type(jnp.floor(xf), jax.Array[[2, 3], np.dtype[np.float32]])
+    assert_type(jnp.ceil(xi), jax.Array[[2, 3], np.dtype[np.int32]])
+    assert_type(jnp.trunc(xf), jax.Array[[2, 3], np.dtype[np.float32]])
+    assert_type(jnp.round(xf), jax.Array[[2, 3], np.dtype[np.float32]])
+    assert_type(jnp.bitwise_not(xb), jax.Array[[2, 3], np.dtype[np.bool_]])
+    assert_type(jnp.invert(xi), jax.Array[[2, 3], np.dtype[np.int32]])
+    assert_type(jnp.nan_to_num(xf), jax.Array[[2, 3], np.dtype[np.float32]])
+    assert jnp.negative(xf).dtype == np.dtype(np.float32)
+    assert jnp.bitwise_not(xb).dtype == np.dtype(np.bool_)
+
+    # Structural ops that preserve input dtype.
+    assert_type(jnp.tril(xi), jax.Array[[2, 3], np.dtype[np.int32]])
+    assert_type(jnp.triu(xf), jax.Array[[2, 3], np.dtype[np.float32]])
+    assert_type(jnp.diag(xi), jax.Array[[2], np.dtype[np.int32]])
+    assert_type(jnp.ravel(xf), jax.Array[[6], np.dtype[np.float32]])
+    assert_type(jnp.matrix_transpose(xf), jax.Array[[3, 2], np.dtype[np.float32]])
+    assert_type(jnp.fliplr(xi), jax.Array[[2, 3], np.dtype[np.int32]])
+    assert_type(jnp.flipud(xi), jax.Array[[2, 3], np.dtype[np.int32]])
+    assert_shape(jnp.tril(xi).shape, (2, 3))
+    assert jnp.tril(xi).dtype == np.dtype(np.int32)
+
+    # jax.nn unary ops that always preserve input dtype.
+    assert_type(jax.nn.relu(xi), jax.Array[[2, 3], np.dtype[np.int32]])
+    assert_type(jax.nn.relu(xf), jax.Array[[2, 3], np.dtype[np.float32]])
+    assert_type(jax.nn.identity(xb), jax.Array[[2, 3], np.dtype[np.bool_]])
+    assert jax.nn.relu(xi).dtype == np.dtype(np.int32)
+
+    # jax.lax strict unary ops preserve dtype; comparisons return bool_.
+    assert_type(jax.lax.sin(xf), jax.Array[[2, 3], np.dtype[np.float32]])
+    assert_type(jax.lax.exp(xf), jax.Array[[2, 3], np.dtype[np.float32]])
+    assert_type(jax.lax.neg(xi), jax.Array[[2, 3], np.dtype[np.int32]])
+    assert_type(jax.lax.is_finite(xf), jax.Array[[2, 3], np.dtype[np.bool_]])
+    assert_type(jax.lax.lt(xf, xf), jax.Array[[2, 3], np.dtype[np.bool_]])
+    assert jax.lax.sin(xf).dtype == np.dtype(np.float32)
+    assert jax.lax.is_finite(xf).dtype == np.dtype(np.bool_)
+
+
+def test_fixed_output_dtype_functions() -> None:
+    xf = jnp.ones((2, 3), dtype=jnp.float32)
+    xi = jnp.ones((2, 3), dtype=jnp.int32)
+
+    # Window functions -> floating.
+    w = jnp.hanning(4)
+    assert_type(w, jax.Array[[4], np.dtype[np.floating]])
+    assert_shape(w.shape, (4,))
+    assert np.issubdtype(w.dtype, np.floating)
+
+    # Boolean / comparison functions -> bool_.
+    assert_type(jnp.all(xf), jax.Array[[], np.dtype[np.bool_]])
+    assert_type(jnp.any(xf, axis=1), jax.Array[[2], np.dtype[np.bool_]])
+    assert_type(jnp.equal(xf, xf), jax.Array[[2, 3], np.dtype[np.bool_]])
+    assert_type(jnp.isnan(xf), jax.Array[[2, 3], np.dtype[np.bool_]])
+    assert_type(jnp.signbit(xf), jax.Array[[2, 3], np.dtype[np.bool_]])
+    assert_type(jnp.logical_not(xi), jax.Array[[2, 3], np.dtype[np.bool_]])
+    assert_type(jnp.allclose(xf, xf), jax.Array[[], np.dtype[np.bool_]])
+    assert jnp.isnan(xf).dtype == np.dtype(np.bool_)
+
+    # Index / count functions -> integer (with dtype / non-int fill_value overrides).
+    assert_type(jnp.argmax(xf, axis=1), jax.Array[[2], np.dtype[np.integer]])
+    assert_type(jnp.argmin(xf, axis=0), jax.Array[[3], np.dtype[np.integer]])
+    assert_type(jnp.argsort(xf), jax.Array[[2, 3], np.dtype[np.integer]])
+    argsort_f32 = jnp.argsort(xf, dtype=jnp.float32)
+    assert_type(argsort_f32, jax.Array[[2, 3], np.dtype[np.float32]])
+    assert argsort_f32.dtype == np.dtype(np.float32)
+    assert_type(jnp.count_nonzero(xi), jax.Array[[], np.dtype[np.integer]])
+    assert np.issubdtype(jnp.argmax(xf, axis=1).dtype, np.integer)
+    assert np.issubdtype(jnp.count_nonzero(xi).dtype, np.integer)
+
+    nz_int = jnp.nonzero(xi, size=3, fill_value=0)
+    assert_type(nz_int, tuple[jax.Array[[3], np.dtype[np.integer]], ...])
+    assert np.issubdtype(nz_int[0].dtype, np.integer)
+    nz_float = jnp.nonzero(xi, size=3, fill_value=0.5)
+    assert_type(nz_float, tuple[jax.Array[IntTuple], ...])
+    assert np.issubdtype(nz_float[0].dtype, np.floating)
+
+    fnz_float = jnp.flatnonzero(xi, size=3, fill_value=0.5)
+    assert_type(fnz_float, jax.Array[IntTuple])
+    assert np.issubdtype(fnz_float.dtype, np.floating)
+
+    aw_float = jnp.argwhere(xi, size=3, fill_value=0.5)
+    assert_type(aw_float, jax.Array[IntTuple])
+    assert np.issubdtype(aw_float.dtype, np.floating)
+
+    # uint8 bit functions.
+    assert_type(jnp.bitwise_count(xi), jax.Array[[2, 3], np.dtype[np.uint8]])
+    assert jnp.bitwise_count(xi).dtype == np.dtype(np.uint8)
+    packed = jnp.packbits(jnp.ones((2, 8), dtype=jnp.uint8), axis=-1)
+    assert_type(packed, jax.Array[[2, 1], np.dtype[np.uint8]])
+    assert packed.dtype == np.dtype(np.uint8)
+
+    # FFT functions.
+    spec = jnp.fft.fft(xf)
+    assert_type(spec, jax.Array[[2, 3], np.dtype[np.complexfloating]])
+    assert np.issubdtype(spec.dtype, np.complexfloating)
+    back = jnp.fft.irfft(jnp.fft.rfft(xf))
+    assert_type(back, jax.Array[[2, 2], np.dtype[np.floating]])
+    assert np.issubdtype(back.dtype, np.floating)
+    rfftn_empty = jnp.fft.rfftn(xi, axes=())
+    assert_type(rfftn_empty, jax.Array[[2, 3]])
+    assert np.issubdtype(rfftn_empty.dtype, np.floating)
+    irfftn_empty = jnp.fft.irfftn(xi, axes=())
+    assert_type(irfftn_empty, jax.Array[[2, 3]])
+    assert np.issubdtype(irfftn_empty.dtype, np.complexfloating)
+    shifted = jnp.fft.fftshift(xf)
+    assert_type(shifted, jax.Array[[2, 3], np.dtype[np.float32]])
+    assert shifted.dtype == np.dtype(np.float32)
+
+
+def test_typed_arraylike_scalar_constraints() -> None:
+    # NumPy scalars preserve their exact dtype through TypedArrayLike.
+    neg_scalar = jnp.negative(np.float32(1.0))
+    assert_type(neg_scalar, jax.Array[[], np.dtype[np.float32]])
+    assert_shape(neg_scalar.shape, ())
+    assert neg_scalar.dtype == np.dtype(np.float32)
+
+    # Real-only and int-only ops accept matching Python scalars and reject invalid ones.
+    assert_type(jnp.floor(1.5), jax.Array[[]])
+    assert_type(jnp.signbit(1.5), jax.Array[[], np.dtype[np.bool_]])
+    assert_type(jnp.bitwise_not(1), jax.Array[[]])
+
+    xc = jnp.ones((2,), dtype=jnp.complex64)
+    xf = jnp.ones((2,), dtype=jnp.float32)
+    with assert_raises(TypeError):
+        jnp.floor(1j)  # E: not assignable
+    with assert_raises(TypeError):
+        jnp.floor(xc)  # E: not assignable
+    with assert_raises(ValueError):
+        jnp.signbit(1j)  # E: not assignable
+    with assert_raises(ValueError):
+        jnp.signbit(xc)  # E: not assignable
+    with assert_raises(TypeError):
+        jnp.bitwise_not(1.5)  # E: not assignable
+    with assert_raises(TypeError):
+        jnp.bitwise_not(xf)  # E: not assignable
+    with assert_raises(TypeError):
+        jnp.bitwise_count(1.5)  # E: not assignable
+
+    # jax.lax unary ops reject unsupported array/NumPy-scalar dtypes.
+    xi = jnp.ones((2,), dtype=jnp.int32)
+    xb = jnp.ones((2,), dtype=jnp.bool_)
+    assert_type(jax.lax.conj(xf), jax.Array[[2], np.dtype[np.complexfloating]])
+    assert np.issubdtype(jax.lax.conj(xf).dtype, np.complexfloating)
+    with assert_raises(TypeError):
+        jax.lax.sin(xi)  # E: not assignable
+    with assert_raises(TypeError):
+        jax.lax.sin(xb)  # E: not assignable
+    with assert_raises(TypeError):
+        jax.lax.sin(np.int32(1))  # E: not assignable
+    with assert_raises(TypeError):
+        jax.lax.floor(xi)  # E: not assignable
+    with assert_raises(TypeError):
+        jax.lax.floor(xc)  # E: not assignable
+    with assert_raises(TypeError):
+        jax.lax.is_finite(xi)  # E: not assignable
+    with assert_raises(TypeError):
+        jax.lax.clz(xf)  # E: not assignable
+    with assert_raises(TypeError):
+        jax.lax.clz(xb)  # E: not assignable
+    with assert_raises(TypeError):
+        jax.lax.neg(xb)  # E: not assignable
+    with assert_raises(TypeError):
+        jax.lax.conj(xi)  # E: not assignable
+
+    # nn.relu promotes bool to integer; jnp.{negative,sign,round,around} reject bool.
+    relu_bool = jax.nn.relu(xb)
+    assert_type(relu_bool, jax.Array[[2], np.dtype[np.integer]])
+    assert np.issubdtype(relu_bool.dtype, np.integer)
+    assert_type(jax.nn.relu(True), jax.Array[[], np.dtype[np.integer]])
+    with assert_raises(TypeError):
+        jnp.negative(xb)  # E: not assignable
+    with assert_raises(TypeError):
+        jnp.sign(xb)  # E: not assignable
+    with assert_raises(ValueError):
+        jnp.round(xb)  # E: not assignable
+    with assert_raises(ValueError):
+        jnp.around(xb)  # E: not assignable
