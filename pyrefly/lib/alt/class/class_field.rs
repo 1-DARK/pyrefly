@@ -59,6 +59,7 @@ use crate::alt::attr::AttrSubsetError;
 use crate::alt::attr::ClassBase;
 use crate::alt::attr::NoAccessReason;
 use crate::alt::call::CallTargetLookup;
+use crate::alt::callable::AnyTypeSite;
 use crate::alt::types::class_bases::ClassBases;
 use crate::alt::types::class_metadata::ClassMetadata;
 use crate::alt::types::class_metadata::DataclassKind;
@@ -3026,47 +3027,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         };
         self.expand_mut(&mut ty);
         if annotation.is_none() {
-            self.check_unannotated_attribute_type(&ty, x.range(), errors);
+            self.error_any_type(AnyTypeSite::UnannotatedAttribute, &ty, x.range(), errors);
         }
         ty
-    }
-
-    /// Diagnose the effective attribute type after inference and specialization.
-    fn check_unannotated_attribute_type(
-        &self,
-        ty: &Type,
-        range: TextRange,
-        errors: &ErrorCollector,
-    ) {
-        // An unannotated attribute whose value has a bare `Any` type is reported separately from
-        // the `None`/empty-tuple sentinel cases above, under the kind for the style of that `Any`:
-        // an untyped call gives an implicit `Any`, a failed import an error `Any`, and a library
-        // function annotated `-> Any` an explicit `Any`.
-        match ty {
-            Type::Any(AnyStyle::Implicit) => {
-                self.error(
-                    errors,
-                    range,
-                    ErrorKind::UnknownAttributeType,
-                    "This expression is implicitly inferred to be `Any`. Please provide an explicit type annotation.".to_owned(),
-                );
-            }
-            Type::Any(AnyStyle::Error | AnyStyle::MissingImport) => {
-                self.error_unknown_from_error(errors, range, range, "The type of this attribute")
-            }
-            Type::Any(AnyStyle::Explicit) => {
-                self.error_explicit_any_use(errors, range, "The type of this attribute")
-            }
-            _ if ty.contains_implicit_any() => {
-                self.error(
-                    errors,
-                    range,
-                    ErrorKind::PartiallyUnknownType,
-                    "This expression's type is partially unknown; it contains an implicit `Any`. Please provide an explicit type annotation.".to_owned(),
-                );
-            }
-            _ => {}
-        }
     }
 
     /// Apply any class-specific logic for postprocessing the type of a class field. Hook into this
@@ -3655,7 +3618,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             // Standard manager interfaces allow model rebinding. Explicit custom interfaces
             // retain their declared type and use ordinary assignment checking below.
             self.expand_mut(&mut manager);
-            self.check_unannotated_attribute_type(&manager, e.range(), errors);
+            self.error_any_type(
+                AnyTypeSite::UnannotatedAttribute,
+                &manager,
+                e.range(),
+                errors,
+            );
             let annotation = inherited_annotation.and_then(|mut ann| {
                 ann.ty = None;
                 ann.qualifiers

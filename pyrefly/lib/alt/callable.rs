@@ -451,6 +451,15 @@ pub enum CallArg<'a> {
     Star(CallValue<'a>, TextRange),
 }
 
+/// Where a value whose type may be `Any` is reported.
+#[derive(Clone, Copy)]
+pub(crate) enum AnyTypeSite {
+    /// An argument of a call.
+    Argument,
+    /// The value of an attribute without an annotation, which was inferred from the value.
+    UnannotatedAttribute,
+}
+
 /// An error discovered while resolving or finalizing a call candidate's return type.
 ///
 /// These errors do not make an otherwise valid candidate ineligible during overload or
@@ -579,7 +588,7 @@ impl<'a> CallArg<'a> {
                     }
                 }
                 let ty = e.infer(solver, arg_errors);
-                solver.maybe_error_any_argument_type(&ty, *_range, arg_errors);
+                solver.error_any_type(AnyTypeSite::Argument, &ty, *_range, arg_errors);
                 let iterables = solver.iterate(&ty, *_range, arg_errors, None);
                 // If we have a union of iterables, use a fixed length only if every iterable is
                 // fixed and has the same length. Otherwise, use star.
@@ -761,7 +770,7 @@ impl CallArgPreEval<'_> {
                 call_context,
                 context,
             );
-            solver.maybe_error_any_argument_type(&arg_ty, range, arg_errors);
+            solver.error_any_type(AnyTypeSite::Argument, &arg_ty, range, arg_errors);
             return Some(arg_ty);
         }
         match self {
@@ -782,7 +791,7 @@ impl CallArgPreEval<'_> {
                 {
                     call_errors.extend(fresh_call_errors);
                 }
-                solver.maybe_error_any_argument_type(&ty, range, arg_errors);
+                solver.error_any_type(AnyTypeSite::Argument, &ty, range, arg_errors);
                 Some(ty)
             }
             Self::Expr(x, cache, _) => {
@@ -801,7 +810,7 @@ impl CallArgPreEval<'_> {
                         call_context,
                     )
                 {
-                    solver.maybe_error_any_argument_type(&ty, range, arg_errors);
+                    solver.error_any_type(AnyTypeSite::Argument, &ty, range, arg_errors);
                     return Some(ty);
                 }
                 let (checked, inferred) = solver.expr_with_argument_cache_and_inferred(
@@ -809,7 +818,7 @@ impl CallArgPreEval<'_> {
                     ExprOptions::check(hint, arg_errors, call_errors, tcc, Some(call_context)),
                     cache,
                 );
-                solver.maybe_error_any_argument_type(checked.ty(), range, arg_errors);
+                solver.error_any_type(AnyTypeSite::Argument, checked.ty(), range, arg_errors);
                 Some(inferred)
             }
             Self::Star {
@@ -851,7 +860,7 @@ impl CallArgPreEval<'_> {
                     TypeCheckOptions::new(call_errors, tcc).with_call_context(call_context),
                 );
                 if let Some(merged_any) = merged_any {
-                    solver.maybe_error_any_argument_type(&merged_any, range, arg_errors);
+                    solver.error_any_type(AnyTypeSite::Argument, &merged_any, range, arg_errors);
                 }
                 Some(arg_ty)
             }
@@ -1056,37 +1065,45 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         })
     }
 
-    /// Flag a call argument whose type is an implicit, error or explicit `Any`, each under its own
-    /// error kind. The error goes into `arg_errors` rather than `call_errors`, because
-    /// `arg_errors` is not used to decide which overload or hint matches.
-    fn maybe_error_any_argument_type(
+    /// Flag a value whose type is an implicit, error or explicit `Any`, or contains an implicit
+    /// `Any`, each under its own error kind. For a call argument, the error goes into
+    /// `arg_errors` rather than `call_errors`, because `arg_errors` is not used to decide which
+    /// overload or hint matches.
+    pub(crate) fn error_any_type(
         &self,
+        site: AnyTypeSite,
         ty: &Type,
         range: TextRange,
-        arg_errors: &ErrorCollector,
+        errors: &ErrorCollector,
     ) {
+        let (subject, unknown_kind, unknown, partially_unknown) = match site {
+            AnyTypeSite::Argument => (
+                "The type of this argument",
+                ErrorKind::UnknownArgumentType,
+                "The type of this argument is unknown",
+                "The type of this argument is partially unknown; it contains an implicit `Any`",
+            ),
+            AnyTypeSite::UnannotatedAttribute => (
+                "The type of this attribute",
+                ErrorKind::UnknownAttributeType,
+                "This expression is implicitly inferred to be `Any`. Please provide an explicit type annotation.",
+                "This expression's type is partially unknown; it contains an implicit `Any`. Please provide an explicit type annotation.",
+            ),
+        };
         match ty {
             Type::Any(AnyStyle::Implicit) => {
-                self.error(
-                    arg_errors,
-                    range,
-                    ErrorKind::UnknownArgumentType,
-                    "The type of this argument is unknown".to_owned(),
-                );
+                self.error(errors, range, unknown_kind, unknown.to_owned());
             }
             Type::Any(AnyStyle::Error | AnyStyle::MissingImport) => {
-                self.error_unknown_from_error(arg_errors, range, range, "The type of this argument")
+                self.error_unknown_from_error(errors, range, range, subject)
             }
-            Type::Any(AnyStyle::Explicit) => {
-                self.error_explicit_any_use(arg_errors, range, "The type of this argument")
-            }
+            Type::Any(AnyStyle::Explicit) => self.error_explicit_any_use(errors, range, subject),
             _ if ty.contains_implicit_any() => {
                 self.error(
-                    arg_errors,
+                    errors,
                     range,
                     ErrorKind::PartiallyUnknownType,
-                    "The type of this argument is partially unknown; it contains an implicit `Any`"
-                        .to_owned(),
+                    partially_unknown.to_owned(),
                 );
             }
             _ => {}
@@ -1657,7 +1674,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     } => {
                         let report_unknown = |ty: &Type| {
                             if map_pattern.is_some() {
-                                self.maybe_error_any_argument_type(ty, range, arg_errors);
+                                self.error_any_type(AnyTypeSite::Argument, ty, range, arg_errors);
                             }
                         };
                         // Only elements landing between two variadic portions lose
@@ -1679,7 +1696,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     }
                 };
                 if map_pattern.is_some() {
-                    self.maybe_error_any_argument_type(&ty, range, arg_errors);
+                    self.error_any_type(AnyTypeSite::Argument, &ty, range, arg_errors);
                 }
                 if middle.is_empty() {
                     prefix.push(ty)
@@ -1935,7 +1952,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             match kw.arg {
                 None => {
                     let ty = kw.value.infer(self, arg_errors);
-                    self.maybe_error_any_argument_type(&ty, kw.range, arg_errors);
+                    self.error_any_type(AnyTypeSite::Argument, &ty, kw.range, arg_errors);
                     // Both declared and anonymous TypedDicts splat into individual keyword
                     // arguments, but they resolve their name, fields and extra items differently.
                     // A non-closed declared TypedDict may carry arbitrary unknown keys, which can
@@ -2217,7 +2234,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             }
                         }
                     };
-                    self.maybe_error_any_argument_type(&arg_ty, kw.range, arg_errors);
+                    self.error_any_type(AnyTypeSite::Argument, &arg_ty, kw.range, arg_errors);
                     if named_ints_capture.is_some()
                         && !has_matching_param
                         && let Some(value) = self.captured_named_int(&arg_ty)
