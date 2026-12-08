@@ -24,7 +24,6 @@ def explicit(value: T) -> None:
 // A variable bounded by `type[B]` denotes a class object. An inherited `Self`
 // result denotes an instance of B, not that class-object variable.
 testcase!(
-    bug = "Class-object-bound super receivers must bind Self to an instance",
     test_super_class_object_bound,
     r#"
 from typing import Self, TypeVar, assert_type
@@ -54,10 +53,10 @@ def pep695[T: type[B]](c: T) -> str:
     return super(B, c).make()
 
 def factory(c: T) -> B:
-    return super(B, c).__new__(c)  # E: Argument `T` is not assignable to parameter `cls` with type `type[Self@B]`
+    return super(B, c).__new__(c)
 
 def identity(c: T) -> None:
-    assert_type(super(B, c).identity(), B)  # E: assert_type(Self@B, B)
+    assert_type(super(B, c).identity(), B)
 
 def unrelated(c: U) -> str:
     return super(B, c).make()  # E: is not an instance or subclass
@@ -608,12 +607,10 @@ def f(c: C) -> None:
 "#,
 );
 
-// Pyrefly models the second argument of an explicit two-argument `super` as the `Self`
-// of the first argument, so a known class object is rejected where `type[Self]` is
-// expected. This is independent of type variables, as the concrete case shows, and
-// mypy, pyright and ty accept both of these.
+// The MRO class and an instance-bounded TypeVar's identity are distinct: a
+// `Self` result for that receiver must retain the variable.
 testcase!(
-    bug = "Explicit `super` binds `Self` rather than the second argument's own type",
+    bug = "Explicit super erases the bounded receiver's TypeVar identity",
     test_super_explicit_self_binding,
     r#"
 from typing import TypeVar
@@ -623,9 +620,9 @@ class A: ...
 T = TypeVar("T", bound=A)
 
 def concrete(cls: type[A]) -> A:
-    return super(A, cls).__new__(cls)  # E: Argument `type[A]` is not assignable to parameter `cls` with type `type[Self@A]`
+    return super(A, cls).__new__(cls)
 
 def bounded(cls: type[T]) -> T:
-    return super(A, cls).__new__(cls)  # E: Returned type `Self@A` is not assignable to declared return type `T`  # E: Argument `type[T]` is not assignable to parameter `cls` with type `type[Self@A]`
+    return super(A, cls).__new__(cls)  # E: Returned type `A` is not assignable to declared return type `T`
 "#,
 );

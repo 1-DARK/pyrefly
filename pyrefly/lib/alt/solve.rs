@@ -4487,17 +4487,17 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 match self.super_obj_upper_bound(self.get_idx(*obj_binding).ty()) {
                     Type::Any(style) => style.propagate(),
                     Type::ClassType(obj_cls) => make_super_instance(obj_cls, &|| {
-                        SuperObj::Instance(obj_cls.clone(), SuperReceiver::SelfType)
+                        SuperObj::Instance(obj_cls.clone(), SuperReceiver::Exact)
                     }),
                     Type::Type(f) if let Type::ClassType(obj_cls) = self.super_obj_upper_bound(f) => {
                         make_super_instance(obj_cls, &|| {
-                            SuperObj::Class(obj_cls.clone(), SuperReceiver::SelfType)
+                            SuperObj::Class(obj_cls.clone(), SuperReceiver::Exact)
                         })
                     }
                     Type::ClassDef(obj_cls) => {
                         let obj_type = self.type_order().as_class_type_unchecked(obj_cls);
                         make_super_instance(&obj_type, &|| {
-                            SuperObj::Class(obj_type.clone(), SuperReceiver::SelfType)
+                            SuperObj::Class(obj_type.clone(), SuperReceiver::Exact)
                         })
                     }
                     Type::SelfType(obj_cls) => make_super_instance(obj_cls, &|| {

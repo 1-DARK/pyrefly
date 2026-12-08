@@ -1133,6 +1133,9 @@ impl Forallable {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[derive(Visit, VisitMut, TypeEq, TypeOrd)]
 pub enum SuperReceiver {
+    /// Attributes bind through the ordinary class type, as in `super(B, C())`
+    /// or `super(B, C)`, rather than through a method receiver or instance TypeVar.
+    Exact,
     /// The argument is the enclosing method's `Self`, as in a zero-argument
     /// `super()` or an explicit `super(B, self)`.
     SelfType,

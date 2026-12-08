@@ -118,6 +118,7 @@ use crate::types::types::Forallable;
 use crate::types::types::Overload;
 use crate::types::types::OverloadType;
 use crate::types::types::SuperObj;
+use crate::types::types::SuperReceiver;
 use crate::types::types::TArgs;
 use crate::types::types::Type;
 use crate::types::types::Union;
@@ -6279,15 +6280,21 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             ClassAttribute::no_access(reason)
         } else {
             match super_obj {
-                SuperObj::Instance(obj, _) => self.as_instance_attribute(
+                SuperObj::Instance(obj, receiver) => self.as_instance_attribute(
                     name,
                     member.value.as_ref(),
-                    &Instance::of_self_type(obj),
+                    &match receiver {
+                        SuperReceiver::Exact => Instance::of_class(obj),
+                        SuperReceiver::SelfType => Instance::of_self_type(obj),
+                    },
                 ),
-                SuperObj::Class(obj, _) => self.as_class_attribute(
+                SuperObj::Class(obj, receiver) => self.as_class_attribute(
                     name,
                     member.value.as_ref(),
-                    &ClassBase::SelfType(obj.clone()),
+                    &match receiver {
+                        SuperReceiver::Exact => ClassBase::ClassType(obj.clone()),
+                        SuperReceiver::SelfType => ClassBase::SelfType(obj.clone()),
+                    },
                 ),
             }
         };
