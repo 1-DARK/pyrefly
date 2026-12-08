@@ -118,15 +118,15 @@ pub fn expand_config_file_dir(path: &str) -> String {
 
 #[derive(Default)]
 pub struct MypyErrorConfigFlags {
-    pub warn_return_any: bool,
-    pub warn_redundant_casts: bool,
-    pub disallow_untyped_defs: bool,
-    pub disallow_incomplete_defs: bool,
-    pub disallow_any_generics: bool,
-    pub disallow_any_explicit: bool,
+    pub(crate) warn_return_any: bool,
+    pub(crate) warn_redundant_casts: bool,
+    pub(crate) disallow_untyped_defs: bool,
+    pub(crate) disallow_incomplete_defs: bool,
+    pub(crate) disallow_any_generics: bool,
+    pub(crate) disallow_any_explicit: bool,
     pub strict: bool,
-    pub report_deprecated_as_note: bool,
-    pub allow_redefinition: bool,
+    pub(crate) report_deprecated_as_note: bool,
+    pub(crate) allow_redefinition: bool,
 }
 
 /// Create an error config from disable and enable error codes

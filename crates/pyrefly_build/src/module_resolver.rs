@@ -198,7 +198,7 @@ impl DirEntryCache {
         }
     }
 
-    pub fn dir_exists(&self, dir: &Path) -> bool {
+    pub(crate) fn dir_exists(&self, dir: &Path) -> bool {
         match (dir.parent(), dir.file_name()) {
             (Some(parent), Some(name)) => {
                 if let Some(entries) = self.get_entries(parent) {

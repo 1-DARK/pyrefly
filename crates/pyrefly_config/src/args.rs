@@ -236,7 +236,7 @@ impl EnvironmentArgs {
     /// Apply environment-related overrides to the config. Called by
     /// `ConfigOverrideArgs::override_config` and directly by commands
     /// that only flatten `EnvironmentArgs`.
-    pub fn override_environment_config(&self, config: &mut ConfigFile) {
+    pub(crate) fn override_environment_config(&self, config: &mut ConfigFile) {
         if let Some(x) = self.preset {
             config.root.preset = Some(x);
             config.synthesized_preset_reason = Some(SynthesizedPresetReason::UserOverride);

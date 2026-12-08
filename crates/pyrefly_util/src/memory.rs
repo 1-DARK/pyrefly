@@ -60,7 +60,7 @@ impl Display for MemoryUsage {
 }
 
 impl MemoryUsage {
-    pub fn now() -> Self {
+    pub(crate) fn now() -> Self {
         let jemalloc = get_jemalloc_stats();
         Self {
             physical: memory_stats().map(|x| Bytes(x.physical_mem as u64)),
@@ -69,7 +69,7 @@ impl MemoryUsage {
         }
     }
 
-    pub fn max_by_field(x: &Self, y: &Self) -> Self {
+    pub(crate) fn max_by_field(x: &Self, y: &Self) -> Self {
         Self {
             physical: cmp::max(x.physical, y.physical),
             allocated: cmp::max(x.allocated, y.allocated),

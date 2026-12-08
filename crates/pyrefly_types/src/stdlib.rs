@@ -163,7 +163,7 @@ impl Stdlib {
     /// Like `new`, but a class that is missing or has the wrong number of type parameters is an
     /// error in the stdlib's field rather than a panic. Without an `env`, no type parameter has a
     /// default, so a generic class is never accepted where a concrete one is expected.
-    pub fn new_with_bootstrapping(
+    pub(crate) fn new_with_bootstrapping(
         bootstrapping: bool,
         version: PythonVersion,
         lookup_class: &dyn Fn(ModuleName, &Name) -> Option<(Class, Option<Arc<TParams>>)>,
@@ -558,7 +558,7 @@ impl Stdlib {
         Self::apply(&self.async_iterable, vec![x])
     }
 
-    pub fn mutable_sequence(&self, x: Type) -> ClassType {
+    pub(crate) fn mutable_sequence(&self, x: Type) -> ClassType {
         Self::apply(&self.mutable_sequence, vec![x])
     }
 
@@ -666,7 +666,7 @@ impl Stdlib {
         Self::primitive(&self.property)
     }
 
-    pub fn special_form_qname(&self, name: &str) -> Option<&QName> {
+    pub(crate) fn special_form_qname(&self, name: &str) -> Option<&QName> {
         self.special_form_qnames.get(name)
     }
 

@@ -112,7 +112,7 @@ mod watchman_query {
     use watchman_client::prelude::*;
 
     query_result_type! {
-        pub struct SubscriptionFields {
+        pub(crate) struct SubscriptionFields {
             name: NameField,
             file_type: FileTypeField,
             exists: ExistsField,

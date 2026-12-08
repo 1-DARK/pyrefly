@@ -41,7 +41,7 @@ pub struct CustomQueryArgs {
 }
 
 impl CustomQueryArgs {
-    pub fn get_repo_root(&self, cwd: &std::path::Path) -> anyhow::Result<PathBuf> {
+    pub(crate) fn get_repo_root(&self, cwd: &std::path::Path) -> anyhow::Result<PathBuf> {
         Ok(self.repo_root.as_deref().unwrap_or(cwd).to_path_buf())
     }
 }

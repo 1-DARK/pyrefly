@@ -107,20 +107,20 @@ pub enum AnnotationPart {
 }
 
 /// Type output that preserves references for alias and import resolution.
-pub struct AnnotationOutput<'a> {
+pub(crate) struct AnnotationOutput<'a> {
     parts: Vec<AnnotationPart>,
     context: &'a TypeDisplayContext<'a>,
 }
 
 impl<'a> AnnotationOutput<'a> {
-    pub fn new(context: &'a TypeDisplayContext<'a>) -> Self {
+    pub(crate) fn new(context: &'a TypeDisplayContext<'a>) -> Self {
         Self {
             parts: Vec::new(),
             context,
         }
     }
 
-    pub fn into_parts(self) -> Vec<AnnotationPart> {
+    pub(crate) fn into_parts(self) -> Vec<AnnotationPart> {
         self.parts
     }
 
@@ -211,14 +211,14 @@ pub struct OutputWithLocations<'a> {
 }
 
 impl<'a> OutputWithLocations<'a> {
-    pub fn new(context: &'a TypeDisplayContext<'a>) -> Self {
+    pub(crate) fn new(context: &'a TypeDisplayContext<'a>) -> Self {
         Self {
             parts: Vec::new(),
             context,
         }
     }
 
-    pub fn parts(&self) -> &[(String, Option<TextRangeWithModule>)] {
+    pub(crate) fn parts(&self) -> &[(String, Option<TextRangeWithModule>)] {
         &self.parts
     }
 

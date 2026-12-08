@@ -73,7 +73,7 @@ impl Target {
         Target(TARGET_INTERNER.intern(x))
     }
 
-    pub fn to_os_str(&self) -> &OsStr {
+    pub(crate) fn to_os_str(&self) -> &OsStr {
         OsStr::new(self.0.as_str())
     }
 }
@@ -101,14 +101,14 @@ impl fmt::Debug for ConfigName {
 /// that only works if we reuse the `ModulePath` and don't create new ones each time.
 /// Use this cache to ensure we are reusing them.
 #[derive(Debug)]
-pub struct ModulePathCache(RwLock<SmallMap<PathBuf, ModulePath>>);
+pub(crate) struct ModulePathCache(RwLock<SmallMap<PathBuf, ModulePath>>);
 
 impl ModulePathCache {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         ModulePathCache(RwLock::new(SmallMap::new()))
     }
 
-    pub fn get(&self, path: &Path) -> ModulePath {
+    pub(crate) fn get(&self, path: &Path) -> ModulePath {
         let read = self.0.read();
         if let Some(module_path) = read.get(path) {
             return module_path.dupe();

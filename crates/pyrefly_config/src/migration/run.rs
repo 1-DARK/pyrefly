@@ -96,7 +96,7 @@ fn has_toml_section(raw: &str, section: &str) -> bool {
 /// candidate config was found but couldn't be parsed; callers that want to
 /// fall back to a plain `Basic` preset on parse failure should catch the
 /// error themselves (see `resolve_unconfigured_config`).
-pub fn find_and_migrate_in_memory(
+pub(crate) fn find_and_migrate_in_memory(
     start: &Path,
 ) -> anyhow::Result<Option<(ConfigFile, MigratedFromKind)>> {
     let Some(path) = find_upward_config(start, MigrationSource::Auto) else {

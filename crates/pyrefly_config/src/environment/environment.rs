@@ -143,14 +143,18 @@ impl PythonEnvironment {
     /// version, platform, and site package path. Return an error in the case of failure during
     /// execution, parsing, or deserializing.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn get_env_from_interpreter(interpreter: &Path) -> anyhow::Result<PythonEnvironment> {
+    pub(crate) fn get_env_from_interpreter(
+        interpreter: &Path,
+    ) -> anyhow::Result<PythonEnvironment> {
         let env = interpreter_query::query(interpreter)?;
         Self::cache_interpreter_stdlib_path(env.interpreter_stdlib_path.clone());
         Ok(env)
     }
 
     #[cfg(target_arch = "wasm32")]
-    pub fn get_env_from_interpreter(_interpreter: &Path) -> anyhow::Result<PythonEnvironment> {
+    pub(crate) fn get_env_from_interpreter(
+        _interpreter: &Path,
+    ) -> anyhow::Result<PythonEnvironment> {
         Err(anyhow::anyhow!(
             "Python interpreter queries are not supported on WebAssembly"
         ))

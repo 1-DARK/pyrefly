@@ -23,7 +23,7 @@ pub fn has_panicked() -> bool {
 }
 
 /// The code that Rust uses for panics.
-pub const PANIC_EXIT_CODE: u8 = 101;
+pub(crate) const PANIC_EXIT_CODE: u8 = 101;
 
 pub fn print_panic(info: &PanicHookInfo<'_>) {
     HAS_PANICKED.store(true, Ordering::Relaxed);

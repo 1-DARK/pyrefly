@@ -112,7 +112,7 @@ pub struct BuildSystem {
     #[serde(flatten)]
     pub args: BuildSystemArgs,
     #[serde(default)]
-    pub ignore_if_build_system_missing: bool,
+    pub(crate) ignore_if_build_system_missing: bool,
     // TODO(connernilsen): remove once internal stubs are deprecated
     /// Are there any sources we should use before looking at the build system (like stubs)?
     #[serde(default)]
@@ -122,10 +122,10 @@ pub struct BuildSystem {
     /// Are there any targets that should be included as a catch-all if the standard
     /// search strategy fails?
     #[serde(default)]
-    pub catch_all_targets: Vec<Target>,
+    pub(crate) catch_all_targets: Vec<Target>,
     /// Should we only use the catch_all_targets?
     #[serde(default)]
-    pub catch_all_targets_only: bool,
+    pub(crate) catch_all_targets_only: bool,
 }
 
 impl BuildSystem {

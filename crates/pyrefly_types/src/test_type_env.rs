@@ -393,7 +393,7 @@ impl TestTypeEnv {
     }
 
     /// Define a class `name` with type parameters `tparams` at the top level of `module`.
-    pub fn generic_class(&self, module: &str, name: &str, tparams: TParams) -> Class {
+    pub(crate) fn generic_class(&self, module: &str, name: &str, tparams: TParams) -> Class {
         self.define(
             Identifier::new(Name::new(name), TextRange::default()),
             NestingContext::toplevel(),

@@ -392,7 +392,7 @@ impl<'a> TypeDisplayContext<'a> {
         }
     }
 
-    pub fn set_stdlib(&mut self, stdlib: &'a Stdlib) {
+    pub(crate) fn set_stdlib(&mut self, stdlib: &'a Stdlib) {
         self.stdlib = Some(stdlib);
     }
 
@@ -427,7 +427,7 @@ impl<'a> TypeDisplayContext<'a> {
     }
 
     // Private method for internal use
-    pub fn display_internal(&'a self, t: &'a Type) -> impl Display + 'a {
+    pub(crate) fn display_internal(&'a self, t: &'a Type) -> impl Display + 'a {
         Fmt(|f| self.fmt_helper(t, f, false))
     }
 

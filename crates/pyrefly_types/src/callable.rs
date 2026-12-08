@@ -237,7 +237,7 @@ impl ParamList {
     }
 
     /// Format parameters each parameter on a new line
-    pub fn fmt_with_type_with_newlines<O: TypeOutput>(
+    pub(crate) fn fmt_with_type_with_newlines<O: TypeOutput>(
         &self,
         output: &mut O,
         write_type: &impl Fn(&Type, &mut O, usize) -> fmt::Result,
@@ -351,7 +351,7 @@ impl PrefixParam {
     /// Convert to a positional-only `Param`. Per the typing spec, params in
     /// `Concatenate` are positional-only at the call site. This is also appropriate
     /// for ParamSpec forwarding where prefix params must be passed positionally.
-    pub fn into_posonly_param(self) -> Param {
+    pub(crate) fn into_posonly_param(self) -> Param {
         match self {
             Self::PosOnly(name, ty, required) => Param::PosOnly(name, ty, required),
             Self::Pos(name, ty, required) => Param::PosOnly(Some(name), ty, required),
@@ -504,7 +504,7 @@ impl DefaultValue {
     }
 
     /// This formats the default from its display text or recorded type.
-    pub fn fmt_default(&self, env: &dyn TypeEnv) -> String {
+    pub(crate) fn fmt_default(&self, env: &dyn TypeEnv) -> String {
         match (&self.display, &self.ty) {
             (Some(text), _) => text.clone(),
             (_, Some(Type::Literal(lit))) => lit.value.display_with(env).to_string(),
@@ -582,7 +582,7 @@ impl Callable {
 
     /// Format the function type for use in a hover tooltip. This is similar to `fmt_with_type`, but
     /// it puts args on new lines if there is more than one argument
-    pub fn fmt_with_type_with_newlines<O: TypeOutput>(
+    pub(crate) fn fmt_with_type_with_newlines<O: TypeOutput>(
         &self,
         output: &mut O,
         write_type: &impl Fn(&Type, &mut O, usize) -> fmt::Result,

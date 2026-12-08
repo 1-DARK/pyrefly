@@ -80,11 +80,11 @@ pub struct PyrightConfig {
     #[serde(flatten)]
     pub errors: RuleOverrides,
     #[serde(default, rename = "executionEnvironments")]
-    pub execution_environments: Vec<ExecEnv>,
+    pub(crate) execution_environments: Vec<ExecEnv>,
     #[serde(rename = "baselineFile")]
     pub baseline_file: Option<PathBuf>,
     #[serde(skip, default)]
-    pub is_basedpyright: bool,
+    pub(crate) is_basedpyright: bool,
 }
 
 use crate::migration::config_option_migrater::ConfigOptionMigrater;
@@ -192,7 +192,7 @@ impl PyrightConfig {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum DiagnosticLevel {
+pub(crate) enum DiagnosticLevel {
     None,
     Hint,
     Information,
@@ -220,7 +220,7 @@ impl From<DiagnosticLevel> for Severity {
 
 #[derive(Deserialize)]
 #[serde(untagged)]
-pub enum DiagnosticLevelOrBool {
+pub(crate) enum DiagnosticLevelOrBool {
     DiagnosticLevel(DiagnosticLevel),
     Bool(bool),
 }
@@ -255,196 +255,196 @@ impl From<DiagnosticLevelOrBool> for Severity {
 pub struct RuleOverrides {
     // Import rules
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_import_cycles: Option<Severity>,
+    pub(crate) report_import_cycles: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_unused_import: Option<Severity>,
+    pub(crate) report_unused_import: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_missing_imports: Option<Severity>,
+    pub(crate) report_missing_imports: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_missing_module_source: Option<Severity>,
+    pub(crate) report_missing_module_source: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_missing_type_stubs: Option<Severity>,
+    pub(crate) report_missing_type_stubs: Option<Severity>,
 
     // Type annotation rules
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_invalid_type_form: Option<Severity>,
+    pub(crate) report_invalid_type_form: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_explicit_any: Option<Severity>,
+    pub(crate) report_explicit_any: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_any: Option<Severity>,
+    pub(crate) report_any: Option<Severity>,
 
     // Abstract/instantiation rules
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_invalid_abstract_method: Option<Severity>,
+    pub(crate) report_invalid_abstract_method: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_unsafe_multiple_inheritance: Option<Severity>,
+    pub(crate) report_unsafe_multiple_inheritance: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_implicit_abstract_class: Option<Severity>,
+    pub(crate) report_implicit_abstract_class: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_empty_abstract_usage: Option<Severity>,
+    pub(crate) report_empty_abstract_usage: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_inconsistent_constructor: Option<Severity>,
+    pub(crate) report_inconsistent_constructor: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_abstract_usage: Option<Severity>,
+    pub(crate) report_abstract_usage: Option<Severity>,
 
     // Type checking rules
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_argument_type: Option<Severity>,
+    pub(crate) report_argument_type: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_assert_type_failure: Option<Severity>,
+    pub(crate) report_assert_type_failure: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_assignment_type: Option<Severity>,
+    pub(crate) report_assignment_type: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_attribute_access_issue: Option<Severity>,
+    pub(crate) report_attribute_access_issue: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_call_issue: Option<Severity>,
+    pub(crate) report_call_issue: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_inconsistent_overload: Option<Severity>,
+    pub(crate) report_inconsistent_overload: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_overlapping_overload: Option<Severity>,
+    pub(crate) report_overlapping_overload: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_index_issue: Option<Severity>,
+    pub(crate) report_index_issue: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_invalid_type_arguments: Option<Severity>,
+    pub(crate) report_invalid_type_arguments: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_no_overload_implementation: Option<Severity>,
+    pub(crate) report_no_overload_implementation: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_operator_issue: Option<Severity>,
+    pub(crate) report_operator_issue: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_optional_subscript: Option<Severity>,
+    pub(crate) report_optional_subscript: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_optional_member_access: Option<Severity>,
+    pub(crate) report_optional_member_access: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_optional_call: Option<Severity>,
+    pub(crate) report_optional_call: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_optional_iterable: Option<Severity>,
+    pub(crate) report_optional_iterable: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_optional_context_manager: Option<Severity>,
+    pub(crate) report_optional_context_manager: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_optional_operand: Option<Severity>,
+    pub(crate) report_optional_operand: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_return_type: Option<Severity>,
+    pub(crate) report_return_type: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_typed_dict_not_required_access: Option<Severity>,
+    pub(crate) report_typed_dict_not_required_access: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_property_type_mismatch: Option<Severity>,
+    pub(crate) report_property_type_mismatch: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_private_usage: Option<Severity>,
+    pub(crate) report_private_usage: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_deprecated: Option<Severity>,
+    pub(crate) report_deprecated: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_incompatible_method_override: Option<Severity>,
+    pub(crate) report_incompatible_method_override: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_incompatible_variable_override: Option<Severity>,
+    pub(crate) report_incompatible_variable_override: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_possibly_unbound_variable: Option<Severity>,
+    pub(crate) report_possibly_unbound_variable: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_missing_super_call: Option<Severity>,
+    pub(crate) report_missing_super_call: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_uninitialized_instance_variable: Option<Severity>,
+    pub(crate) report_uninitialized_instance_variable: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
     #[expect(unused)]
-    pub report_invalid_string_escape_sequence: Option<Severity>,
+    pub(crate) report_invalid_string_escape_sequence: Option<Severity>,
 
     // Unknown/implicit any rules
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_unknown_parameter_type: Option<Severity>,
+    pub(crate) report_unknown_parameter_type: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_unknown_argument_type: Option<Severity>,
+    pub(crate) report_unknown_argument_type: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_unknown_lambda_type: Option<Severity>,
+    pub(crate) report_unknown_lambda_type: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_unknown_variable_type: Option<Severity>,
+    pub(crate) report_unknown_variable_type: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_unknown_member_type: Option<Severity>,
+    pub(crate) report_unknown_member_type: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_missing_parameter_type: Option<Severity>,
+    pub(crate) report_missing_parameter_type: Option<Severity>,
 
     // Type variable rules
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_invalid_type_var_use: Option<Severity>,
+    pub(crate) report_invalid_type_var_use: Option<Severity>,
 
     // Redundancy/unnecessary code rules
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_unnecessary_is_instance: Option<Severity>,
+    pub(crate) report_unnecessary_is_instance: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_invalid_cast: Option<Severity>,
+    pub(crate) report_invalid_cast: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_unnecessary_type_ignore_comment: Option<Severity>,
+    pub(crate) report_unnecessary_type_ignore_comment: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_unnecessary_cast: Option<Severity>,
+    pub(crate) report_unnecessary_cast: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_unnecessary_comparison: Option<Severity>,
+    pub(crate) report_unnecessary_comparison: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
     #[expect(unused)]
-    pub report_unnecessary_contains: Option<Severity>,
+    pub(crate) report_unnecessary_contains: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
     #[expect(
         unused,
         reason = "redundant-condition also covers non-assert conditions"
     )]
-    pub report_assert_always_true: Option<Severity>,
+    pub(crate) report_assert_always_true: Option<Severity>,
 
     // Name/variable rules
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_unused_variable: Option<Severity>,
+    pub(crate) report_unused_variable: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_unused_parameter: Option<Severity>,
+    pub(crate) report_unused_parameter: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_undefined_variable: Option<Severity>,
+    pub(crate) report_undefined_variable: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_unbound_variable: Option<Severity>,
+    pub(crate) report_unbound_variable: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_unhashable: Option<Severity>,
+    pub(crate) report_unhashable: Option<Severity>,
 
     // Coroutine rules
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_unused_call_result: Option<Severity>,
+    pub(crate) report_unused_call_result: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_unused_coroutine: Option<Severity>,
+    pub(crate) report_unused_coroutine: Option<Severity>,
 
     // Attribute/override rules
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_function_member_access: Option<Severity>,
+    pub(crate) report_function_member_access: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_implicit_override: Option<Severity>,
+    pub(crate) report_implicit_override: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_incompatible_unannotated_override: Option<Severity>,
+    pub(crate) report_incompatible_unannotated_override: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
     #[expect(unused)]
-    pub report_unannotated_class_attribute: Option<Severity>,
+    pub(crate) report_unannotated_class_attribute: Option<Severity>,
 
     // Decorator rules
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_untyped_class_decorator: Option<Severity>,
+    pub(crate) report_untyped_class_decorator: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_untyped_function_decorator: Option<Severity>,
+    pub(crate) report_untyped_function_decorator: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_untyped_named_tuple: Option<Severity>,
+    pub(crate) report_untyped_named_tuple: Option<Severity>,
 
     // Name/redeclaration rules
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_redeclaration: Option<Severity>,
+    pub(crate) report_redeclaration: Option<Severity>,
 
     // Match/reachability rules
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_match_not_exhaustive: Option<Severity>,
+    pub(crate) report_match_not_exhaustive: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_unused_except: Option<Severity>,
+    pub(crate) report_unused_except: Option<Severity>,
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_unreachable: Option<Severity>,
+    pub(crate) report_unreachable: Option<Severity>,
 
     // Import rules
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_implicit_relative_import: Option<Severity>,
+    pub(crate) report_implicit_relative_import: Option<Severity>,
 
     // Type argument rules
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_missing_type_argument: Option<Severity>,
+    pub(crate) report_missing_type_argument: Option<Severity>,
 
     // __all__ rules
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
-    pub report_unsupported_dunder_all: Option<Severity>,
+    pub(crate) report_unsupported_dunder_all: Option<Severity>,
 }
 
 impl RuleOverrides {

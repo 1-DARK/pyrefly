@@ -233,7 +233,7 @@ impl TParams {
 
     /// The type parameters with their bounds or constraints and their defaults, separated by
     /// commas (e.g. `T: int, U = T`).
-    pub fn display_with_bounds<'a>(&'a self, env: &'a dyn TypeEnv) -> impl Display + 'a {
+    pub(crate) fn display_with_bounds<'a>(&'a self, env: &'a dyn TypeEnv) -> impl Display + 'a {
         Fmt(move |f| {
             let heap = TypeHeap::new();
             for (index, q) in self.0.iter().enumerate() {
@@ -599,7 +599,7 @@ impl TArgs {
 
     /// Returns the number of type arguments to display, stripping trailing args
     /// that match their parameter defaults (WYSIWYG display per issue #2461).
-    pub fn display_count(&self, env: &dyn TypeEnv) -> usize {
+    pub(crate) fn display_count(&self, env: &dyn TypeEnv) -> usize {
         let mut last_non_default = 0;
         for (i, (param, arg)) in self.iter_paired().enumerate() {
             if param.default(env).is_none() || arg != &param.as_gradual_type(env) {
@@ -1478,7 +1478,7 @@ impl Type {
         Type::Callable(Box::new(Callable::ellipsis(ret)))
     }
 
-    pub fn callable_param_spec(p: Type, ret: Type) -> Self {
+    pub(crate) fn callable_param_spec(p: Type, ret: Type) -> Self {
         Type::Callable(Box::new(Callable::param_spec(p, ret)))
     }
 
@@ -1621,7 +1621,11 @@ impl Type {
         }
     }
 
-    pub fn callable_concatenate(args: Box<[PrefixParam]>, param_spec: Type, ret: Type) -> Self {
+    pub(crate) fn callable_concatenate(
+        args: Box<[PrefixParam]>,
+        param_spec: Type,
+        ret: Type,
+    ) -> Self {
         Type::Callable(Box::new(Callable::concatenate(args, param_spec, ret)))
     }
 
@@ -1645,7 +1649,7 @@ impl Type {
         Type::Tuple(Tuple::unpacked(prefix, middle, suffix))
     }
 
-    pub fn any_tuple() -> Self {
+    pub(crate) fn any_tuple() -> Self {
         Self::unbounded_tuple(Type::any_implicit())
     }
 
@@ -2674,7 +2678,7 @@ impl Type {
 
     /// For an intersection of a type and a truthiness marker, the type users see: the type without
     /// the marker. For any other type, the type itself.
-    pub fn ignoring_truthiness_marker(&self) -> &Type {
+    pub(crate) fn ignoring_truthiness_marker(&self) -> &Type {
         if let Type::Intersect(x) = self
             && let [a, b] = x.0.as_slice()
         {
@@ -2722,7 +2726,7 @@ impl Type {
     }
 
     /// Extract the literal value from a `Int::Literal`, if this is one.
-    pub fn as_shape_literal(&self) -> Option<i64> {
+    pub(crate) fn as_shape_literal(&self) -> Option<i64> {
         match self {
             Type::Int(Int::Literal(n)) => Some(*n),
             _ => None,

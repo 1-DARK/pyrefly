@@ -561,7 +561,7 @@ impl FallbackSearchPath {
         }
     }
 
-    pub fn repr_for_directory(&self, directory: Option<&Path>) -> String {
+    pub(crate) fn repr_for_directory(&self, directory: Option<&Path>) -> String {
         match (self, directory) {
             (Self::Explicit(paths), _) => format!("{:?}", **paths),
             (Self::DirectoryRelative(c), Some(start)) => format!("{:?}", &**c.get_ancestors(start)),
@@ -1176,9 +1176,9 @@ impl ConfigFile {
 
 impl ConfigFile {
     pub const PYREFLY_FILE_NAME: &str = "pyrefly.toml";
-    pub const PYREFLY_HIDDEN_FILE_NAME: &str = ".pyrefly.toml";
+    pub(crate) const PYREFLY_HIDDEN_FILE_NAME: &str = ".pyrefly.toml";
     pub const PYPROJECT_FILE_NAME: &str = "pyproject.toml";
-    pub const CONFIG_FILE_NAMES: &[&str] = &[
+    pub(crate) const CONFIG_FILE_NAMES: &[&str] = &[
         Self::PYREFLY_FILE_NAME,
         Self::PYREFLY_HIDDEN_FILE_NAME,
         Self::PYPROJECT_FILE_NAME,
@@ -1198,7 +1198,7 @@ impl ConfigFile {
 
     /// Files that don't contain pyrefly-specific config information but indicate that we're at the
     /// root of a Python project, which should be added to the search path.
-    pub const ADDITIONAL_ROOT_FILE_NAMES: &[&str] = &["mypy.ini", "pyrightconfig.json"];
+    pub(crate) const ADDITIONAL_ROOT_FILE_NAMES: &[&str] = &["mypy.ini", "pyrightconfig.json"];
 
     /// Typeshed's own record of which Python versions each stdlib module exists on, at the root
     /// of a typeshed's `stdlib/` directory.
@@ -1299,7 +1299,7 @@ impl ConfigFile {
 
     /// Explicit search paths from CLI args and config file, excluding the
     /// heuristic import_root.
-    pub fn explicit_search_path(&self) -> impl Iterator<Item = &PathBuf> + Clone {
+    pub(crate) fn explicit_search_path(&self) -> impl Iterator<Item = &PathBuf> + Clone {
         self.search_path_from_args
             .iter()
             .chain(self.search_path_from_file.iter())
@@ -1313,7 +1313,7 @@ impl ConfigFile {
     }
 
     /// The heuristic import_root, if search path heuristics are enabled.
-    pub fn heuristic_search_path(&self) -> impl Iterator<Item = &PathBuf> + Clone {
+    pub(crate) fn heuristic_search_path(&self) -> impl Iterator<Item = &PathBuf> + Clone {
         if self.disable_search_path_heuristics {
             None.iter()
         } else {
@@ -1324,7 +1324,7 @@ impl ConfigFile {
     /// The fallback search path, if search path heuristics are enabled. Module naming, import
     /// lookup, and the import lookup path in errors read the fallback search path through this
     /// method, so they agree on when it applies.
-    pub fn heuristic_fallback_search_path(&self) -> Option<&FallbackSearchPath> {
+    pub(crate) fn heuristic_fallback_search_path(&self) -> Option<&FallbackSearchPath> {
         (!self.disable_search_path_heuristics).then_some(&self.fallback_search_path)
     }
 

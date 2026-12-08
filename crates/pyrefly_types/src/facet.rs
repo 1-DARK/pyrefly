@@ -43,7 +43,7 @@ impl Display for FacetKind {
 }
 
 impl FacetKind {
-    pub fn invalidate_on_unknown_assignment(&self) -> bool {
+    pub(crate) fn invalidate_on_unknown_assignment(&self) -> bool {
         match self {
             Self::Attribute(_) => false,
             Self::Index(_) | Self::Key(_) => true,

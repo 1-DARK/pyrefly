@@ -55,7 +55,7 @@ pub struct Function {
 
 impl Function {
     /// Preserve a declared classification when rebuilding a substituted function.
-    pub fn initialize_unresolved_imports(&mut self, tparams: Option<&TParams>) {
+    pub(crate) fn initialize_unresolved_imports(&mut self, tparams: Option<&TParams>) {
         if self.metadata.flags.unresolved_imports.is_none() {
             self.metadata.flags.unresolved_imports =
                 Some(self.signature.classify_unresolved_imports(tparams));
@@ -817,7 +817,7 @@ impl FunctionKind {
         }
     }
 
-    pub fn outer_funcs<E: TypeEnv + ?Sized>(&self, env: &E) -> Option<Name> {
+    pub(crate) fn outer_funcs<E: TypeEnv + ?Sized>(&self, env: &E) -> Option<Name> {
         let qname = &self.as_func_def_id()?.def(env).qname;
         qname.parent().ancestor_function_path(qname.module())
     }

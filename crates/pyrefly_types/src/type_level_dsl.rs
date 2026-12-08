@@ -618,7 +618,7 @@ impl ResolvedTypeShapeDslFunction {
     }
 }
 
-pub const MAX_HELPER_CALL_DEPTH: usize = 32;
+pub(crate) const MAX_HELPER_CALL_DEPTH: usize = 32;
 pub const MAX_HELPER_GRAPH_NODES: usize = 4096;
 pub const MAX_HELPER_GRAPH_EDGES: usize = 16384;
 
@@ -1123,7 +1123,7 @@ pub enum TypeShapeDslParameterNarrowing {
 
 impl TypeShapeDslParameterNarrowing {
     /// Whether this use excludes `None`.
-    pub fn proves_not_none(self) -> bool {
+    pub(crate) fn proves_not_none(self) -> bool {
         matches!(self, Self::NonNone | Self::Integer)
     }
 
@@ -6187,7 +6187,7 @@ pub struct TypeLevelDslCall {
 
 /// The identity of a type-level DSL operation.
 #[derive(Debug, Clone, PartialEq, Eq, TypeEq, TypeOrd, PartialOrd, Ord, Hash)]
-pub enum TypeLevelDslFunction {
+pub(crate) enum TypeLevelDslFunction {
     IndexShape,
     UserDefined(Arc<ResolvedTypeShapeDslFunction>),
     /// A deferred `shape_extensions.MapIntTuples[<lambda>, <source>]` application.
@@ -6554,7 +6554,7 @@ impl TypeLevelDslCall {
     }
 
     /// Recurses through the call while respecting the binder introduced by a map's lambda.
-    pub fn subst_parts_mut(
+    pub(crate) fn subst_parts_mut(
         &mut self,
         shadowed: &mut Vec<Quantified>,
         f: &mut dyn FnMut(&mut Type, &mut Vec<Quantified>),
@@ -6568,7 +6568,7 @@ impl TypeLevelDslCall {
     }
 
     /// Recurses through the call while respecting the binder introduced by a map's lambda.
-    pub fn visit_parts<'a>(
+    pub(crate) fn visit_parts<'a>(
         &'a self,
         shadowed: &mut Vec<&'a Quantified>,
         f: &mut dyn FnMut(&'a Type, &mut Vec<&'a Quantified>),

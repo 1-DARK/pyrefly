@@ -987,16 +987,16 @@ fn is_shapeless(shape: &IntTuple) -> bool {
 }
 
 /// Library-specific scalar and empty-axis conventions for reductions.
-pub struct AxisReductionPolicy {
+pub(crate) struct AxisReductionPolicy {
     pub empty_means_all: bool,
     pub scalar_axis_ok: bool,
     pub scalar_tuple_axis_ok: bool,
-    pub invalid_axis_message: &'static str,
-    pub duplicate_axis_message: &'static str,
+    pub(crate) invalid_axis_message: &'static str,
+    pub(crate) duplicate_axis_message: &'static str,
 }
 
 /// Compute an axis reduction, retaining fixed dimensions around a symbolic-rank middle.
-pub fn reduce_axis_shape(
+pub(crate) fn reduce_axis_shape(
     shape: &IntTuple,
     axes: Option<&[i64]>,
     keepdims: bool,
@@ -1126,7 +1126,7 @@ pub fn reduce_axis_shape(
 ///    - unpacked + unpacked → if same TypeVarTuple with no extra suffix, broadcast prefixes;
 ///      if either is gradual, shapeless; otherwise error
 /// 3. Assemble result from step 2 output + broadcast suffix.
-pub fn broadcast_shapes(
+pub(crate) fn broadcast_shapes(
     a: &IntTuple,
     b: &IntTuple,
     env: &dyn TypeEnv,

@@ -151,7 +151,7 @@ impl QuantifiedOrigin {
     }
 
     /// Whether the quantified is a receiver, whose bound it stores.
-    pub fn is_receiver(&self) -> bool {
+    pub(crate) fn is_receiver(&self) -> bool {
         matches!(
             self,
             Self::SelfOf | Self::UnboundMethodSelf | Self::MethodReceiver
@@ -317,7 +317,7 @@ pub struct Quantified {
     pub owner: Option<Name>,
     /// Set when this must either be declared by an enclosing callable or replaced with its
     /// gradual fallback at a type boundary.
-    pub needs_finalization: bool,
+    pub(crate) needs_finalization: bool,
 }
 
 impl Quantified {
@@ -436,7 +436,11 @@ impl Display for QuantifiedIdentity {
 /// Type variables order as classes do: by name, then by module, then by the path of their
 /// declarations (see `cmp_defs`), and two copies of one declaration by kind. Ids are not
 /// compared.
-pub fn cmp_type_var_likes(x: &dyn TypeVarLike, y: &dyn TypeVarLike, env: &dyn TypeEnv) -> Ordering {
+pub(crate) fn cmp_type_var_likes(
+    x: &dyn TypeVarLike,
+    y: &dyn TypeVarLike,
+    env: &dyn TypeEnv,
+) -> Ordering {
     let (x_decl, y_decl) = (x.decl(), y.decl());
     if (x_decl.module, x_decl.id) == (y_decl.module, y_decl.id) {
         return x.kind().cmp(&y.kind());
@@ -586,7 +590,7 @@ impl Quantified {
 
     /// Display this type parameter with its bounds/constraints and `default`, in the format used
     /// for type parameter lists (e.g. `T: int = str`).
-    pub fn display_with_bounds<'a>(
+    pub(crate) fn display_with_bounds<'a>(
         &'a self,
         default: Option<&'a Type>,
         env: &'a dyn TypeEnv,

@@ -92,7 +92,7 @@ impl Condvar {
         self.0.wait_while(guard, condition).unwrap()
     }
 
-    pub fn wait_timeout_while<'a, T>(
+    pub(crate) fn wait_timeout_while<'a, T>(
         &self,
         guard: sync::MutexGuard<'a, T>,
         duration: std::time::Duration,

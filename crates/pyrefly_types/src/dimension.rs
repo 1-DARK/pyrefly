@@ -245,7 +245,7 @@ pub fn int_type_is_provably_nonnegative(ty: &Type) -> bool {
     }
 }
 
-pub fn int_is_provably_nonnegative(dim: &Int) -> bool {
+pub(crate) fn int_is_provably_nonnegative(dim: &Int) -> bool {
     match dim {
         Int::Literal(n) => *n >= 0,
         Int::Int => false,
@@ -332,7 +332,7 @@ pub fn int_type_is_provably_negative(ty: &Type) -> bool {
     }
 }
 
-pub fn int_is_provably_negative(dim: &Int) -> bool {
+pub(crate) fn int_is_provably_negative(dim: &Int) -> bool {
     match dim {
         Int::Literal(n) => *n < 0,
         Int::Int | Int::Symbolic(_) | Int::Abs(_) | Int::Pow(_, _) => false,
@@ -1559,22 +1559,22 @@ enum ShapeMessagePart {
 }
 
 impl ShapeMessage {
-    pub fn text(mut self, text: impl Into<String>) -> Self {
+    pub(crate) fn text(mut self, text: impl Into<String>) -> Self {
         self.0.push(ShapeMessagePart::Text(text.into()));
         self
     }
 
-    pub fn dim(mut self, dim: Int) -> Self {
+    pub(crate) fn dim(mut self, dim: Int) -> Self {
         self.0.push(ShapeMessagePart::Dim(dim));
         self
     }
 
-    pub fn ty(mut self, ty: Type) -> Self {
+    pub(crate) fn ty(mut self, ty: Type) -> Self {
         self.0.push(ShapeMessagePart::Type(ty));
         self
     }
 
-    pub fn error(mut self, error: ShapeError) -> Self {
+    pub(crate) fn error(mut self, error: ShapeError) -> Self {
         self.0.push(ShapeMessagePart::Error(Box::new(error)));
         self
     }

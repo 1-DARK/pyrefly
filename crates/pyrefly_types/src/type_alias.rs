@@ -218,7 +218,7 @@ impl TypeAliasDef {
 
 /// Type aliases order as classes and functions do: by name, then by module, then by path in the
 /// module (see `cmp_defs`). Neither positions nor hashes are compared.
-pub fn cmp_type_aliases(
+pub(crate) fn cmp_type_aliases(
     env: &dyn TypeEnv,
     x: (ModuleKey, TypeAliasIndex),
     y: (ModuleKey, TypeAliasIndex),

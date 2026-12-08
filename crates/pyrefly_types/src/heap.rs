@@ -255,7 +255,7 @@ impl TypeHeap {
     }
 
     /// Create a `Type::Var` from a Var.
-    pub fn mk_var(&self, var: Var) -> Type {
+    pub(crate) fn mk_var(&self, var: Var) -> Type {
         Type::Var(var)
     }
 
@@ -329,17 +329,17 @@ impl TypeHeap {
     }
 
     /// Create a `Type::TypeVar` from a TypeVar.
-    pub fn mk_type_var(&self, type_var: TypeVar) -> Type {
+    pub(crate) fn mk_type_var(&self, type_var: TypeVar) -> Type {
         Type::TypeVar(type_var)
     }
 
     /// Create a `Type::ParamSpec` from a ParamSpec.
-    pub fn mk_param_spec(&self, param_spec: ParamSpec) -> Type {
+    pub(crate) fn mk_param_spec(&self, param_spec: ParamSpec) -> Type {
         Type::ParamSpec(param_spec)
     }
 
     /// Create a `Type::TypeVarTuple` from a TypeVarTuple.
-    pub fn mk_type_var_tuple(&self, type_var_tuple: TypeVarTuple) -> Type {
+    pub(crate) fn mk_type_var_tuple(&self, type_var_tuple: TypeVarTuple) -> Type {
         Type::TypeVarTuple(type_var_tuple)
     }
 

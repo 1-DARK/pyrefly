@@ -53,7 +53,7 @@ impl NamedInts {
         &self.entries
     }
 
-    pub fn is_open(&self) -> bool {
+    pub(crate) fn is_open(&self) -> bool {
         self.open
     }
 }

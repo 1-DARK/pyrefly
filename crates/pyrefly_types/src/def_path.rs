@@ -54,7 +54,7 @@ impl DefPath {
 /// of each class or function that encloses them, outermost first, and then their own names and
 /// indices (see `DefPath`). The names are read from the modules of the definitions, and hashes are
 /// never compared, so a recheck orders definitions as a fresh check does.
-pub fn cmp_defs(x: (ModuleKey, &QName, u32), y: (ModuleKey, &QName, u32)) -> Ordering {
+pub(crate) fn cmp_defs(x: (ModuleKey, &QName, u32), y: (ModuleKey, &QName, u32)) -> Ordering {
     fn path(qname: &QName, index: u32) -> Vec<(&str, u32)> {
         let mut path = qname.parent().path(qname.module());
         path.push((qname.id().as_str(), index));
@@ -95,7 +95,7 @@ const _: () = assert!(ID_BITS + u8::BITS == u64::BITS);
 /// them. No id depends on another definition, unless their hashes are equal.
 #[derive(Clone, Copy, Dupe, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[derive(Display, Visit, VisitMut, TypeEq, TypeOrd)]
-pub struct DefId(u64);
+pub(crate) struct DefId(u64);
 
 impl Debug for DefId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -106,7 +106,7 @@ impl Debug for DefId {
 impl DefId {
     /// The id of the definition of `path`, if no earlier definition of its module has the same
     /// hash (see `disambiguate`).
-    pub fn new(path: DefPath) -> Self {
+    pub(crate) fn new(path: DefPath) -> Self {
         Self(path.0 & HASH_MASK)
     }
 
@@ -116,7 +116,7 @@ impl DefId {
     /// hash is the same.
     ///
     /// Panics if all the numbers of the hash are taken.
-    pub fn disambiguate(self, taken: impl Fn(Self) -> bool) -> Self {
+    pub(crate) fn disambiguate(self, taken: impl Fn(Self) -> bool) -> Self {
         let hash = self.0 & HASH_MASK;
         (0..1 << DISAMBIGUATOR_BITS)
             .map(|number| Self(hash | (number << HASH_BITS)))
@@ -132,18 +132,18 @@ impl DefId {
 
 /// A `DefId` and a byte of data, packed into one `u64`.
 #[derive(Clone, Copy, Dupe, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct TaggedDefId(u64);
+pub(crate) struct TaggedDefId(u64);
 
 impl TaggedDefId {
-    pub fn new(id: DefId, tag: u8) -> Self {
+    pub(crate) fn new(id: DefId, tag: u8) -> Self {
         Self(id.0 | (u64::from(tag) << ID_BITS))
     }
 
-    pub fn id(self) -> DefId {
+    pub(crate) fn id(self) -> DefId {
         DefId(self.0 & ID_MASK)
     }
 
-    pub fn tag(self) -> u8 {
+    pub(crate) fn tag(self) -> u8 {
         (self.0 >> ID_BITS) as u8
     }
 }

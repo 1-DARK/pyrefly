@@ -178,9 +178,9 @@ fn format_parse_error_context(content: &str, error_line_1indexed: usize) -> Stri
 pub struct QueryResult {
     pub db: anyhow::Result<TargetManifestDatabase>,
     pub build_id: Option<String>,
-    pub build_duration: Option<Duration>,
-    pub parse_duration: Option<Duration>,
-    pub stdout_size: Option<usize>,
+    pub(crate) build_duration: Option<Duration>,
+    pub(crate) parse_duration: Option<Duration>,
+    pub(crate) stdout_size: Option<usize>,
     pub exit_reason: Option<BuckExitReason>,
 }
 
@@ -327,13 +327,13 @@ pub trait SourceDbQuerier: Send + Sync + fmt::Debug {
 pub(crate) struct PythonLibraryManifest {
     #[serde(default)]
     pub deps: SmallSet<Target>,
-    pub srcs: SmallMap<ModuleName, Vec1<InternedPath>>,
+    pub(crate) srcs: SmallMap<ModuleName, Vec1<InternedPath>>,
     #[serde(default)]
     pub relative_to: Option<PathBuf>,
     #[serde(flatten)]
     pub sys_info: SysInfo,
     #[serde(default)]
-    pub buildfile_path: PathBuf,
+    pub(crate) buildfile_path: PathBuf,
     #[serde(default, skip)]
     pub packages: SmallMap<ModuleName, Vec1<InternedPath>>,
     /// Per-target override of the top-level `root`, used to absolutize this
@@ -486,7 +486,7 @@ pub(crate) struct TargetManifestDatabase {
     /// Non-Python file suffixes discovered by the BXL script (e.g. ["thrift"]).
     /// Used to watch for changes to files with these extensions.
     #[serde(default)]
-    pub extra_filetypes: SmallSet<String>,
+    pub(crate) extra_filetypes: SmallSet<String>,
 }
 
 impl TargetManifestDatabase {

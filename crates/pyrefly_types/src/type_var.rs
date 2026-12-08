@@ -126,7 +126,7 @@ impl<'e> DisplayWith<dyn TypeEnv + 'e> for Restriction {
 
 impl Restriction {
     /// The types that this restriction mentions.
-    pub fn as_types(&self) -> &[Type] {
+    pub(crate) fn as_types(&self) -> &[Type] {
         match self {
             Self::Bound(t) => std::slice::from_ref(t),
             Self::Constraints(ts) => ts,

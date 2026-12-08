@@ -58,7 +58,7 @@ pub trait TypeOrd: Ord {
 /// The order of union members: `TypeOrd`, except that a member marked with its truthiness sorts as
 /// the unmarked type, so the marker changes neither the display order of the union nor the order in
 /// which its members are solved.
-pub fn cmp_union_members(x: &Type, y: &Type, ctx: &TypeOrdCtx) -> Ordering {
+pub(crate) fn cmp_union_members(x: &Type, y: &Type, ctx: &TypeOrdCtx) -> Ordering {
     x.ignoring_truthiness_marker()
         .type_cmp(y.ignoring_truthiness_marker(), ctx)
         .then_with(|| x.type_cmp(y, ctx))

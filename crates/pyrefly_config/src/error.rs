@@ -91,7 +91,7 @@ impl ErrorDisplayConfig {
     /// and the user writes `bad-override = "error"`, we drop the preset's
     /// child entry so that `severity()` falls back to the user's parent
     /// override.
-    pub fn merge_user_overrides(&mut self, user: &ErrorDisplayConfig) {
+    pub(crate) fn merge_user_overrides(&mut self, user: &ErrorDisplayConfig) {
         self.0.retain(|kind, _| {
             if user.0.contains_key(kind) {
                 // Preset entry will be overwritten by user's entry below.

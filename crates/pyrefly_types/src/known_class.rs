@@ -45,7 +45,7 @@ macro_rules! known_classes {
             }
 
             /// The known class whose tag (`self as u8`) is `tag`, if any.
-            pub fn from_tag(tag: u8) -> Option<Self> {
+            pub(crate) fn from_tag(tag: u8) -> Option<Self> {
                 const ALL: &[KnownClass] = &[$(KnownClass::$variant),*];
                 ALL.get(tag as usize).copied()
             }

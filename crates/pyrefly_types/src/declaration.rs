@@ -97,7 +97,7 @@ pub enum DeclarationKind {
 
 /// Where a declaration is in the current version of its module.
 #[derive(Debug, Clone, Copy)]
-pub struct DeclarationPosition<'a> {
+pub(crate) struct DeclarationPosition<'a> {
     pub module: &'a Module,
     pub range: TextRange,
 }

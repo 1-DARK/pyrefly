@@ -53,7 +53,10 @@ impl Default for tsp::ResolveImportOptions {
 
 /// Handle TypeServer Protocol (TSP) requests that don't implement the LSP Request trait
 #[allow(dead_code)]
-pub fn as_tsp_request<T>(x: &Request, method_name: &str) -> Option<Result<T, serde_json::Error>>
+pub(crate) fn as_tsp_request<T>(
+    x: &Request,
+    method_name: &str,
+) -> Option<Result<T, serde_json::Error>>
 where
     T: DeserializeOwned,
 {
@@ -69,7 +72,7 @@ where
 
 /// Helper to build a JSON-RPC error response for TSP handlers
 #[allow(dead_code)]
-pub fn error_response(
+pub(crate) fn error_response(
     id: lsp_server::RequestId,
     code: i32,
     message: String,
@@ -119,7 +122,7 @@ pub struct GetTypeArgNode {
 
 impl GetTypeArg {
     /// Extract the URI from whichever variant we have.
-    pub fn uri(&self) -> &str {
+    pub(crate) fn uri(&self) -> &str {
         match self {
             GetTypeArg::Declaration { node, .. } => &node.uri,
             GetTypeArg::Node(n) => &n.uri,
@@ -127,7 +130,7 @@ impl GetTypeArg {
     }
 
     /// Extract the start position of the range (used as the query position).
-    pub fn position(&self) -> tsp::Position {
+    pub(crate) fn position(&self) -> tsp::Position {
         match self {
             GetTypeArg::Declaration { node, .. } => node.range.start.clone(),
             GetTypeArg::Node(n) => n.range.start.clone(),
@@ -137,7 +140,7 @@ impl GetTypeArg {
     /// Extract the end position of the range. Together with `position()` this
     /// recovers the full requested node range, which `getComputedType` uses to
     /// distinguish a whole call expression from its callee identifier.
-    pub fn end_position(&self) -> tsp::Position {
+    pub(crate) fn end_position(&self) -> tsp::Position {
         match self {
             GetTypeArg::Declaration { node, .. } => node.range.end.clone(),
             GetTypeArg::Node(n) => n.range.end.clone(),
