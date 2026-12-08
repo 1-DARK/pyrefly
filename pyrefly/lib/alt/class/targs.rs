@@ -12,6 +12,7 @@ use pyrefly_types::callable::Callable;
 use pyrefly_types::dimension::Int;
 use pyrefly_types::dimension::gradual_size;
 use pyrefly_types::function::Function;
+use pyrefly_types::type_var::Restriction;
 use pyrefly_util::display::commas_iter;
 use pyrefly_util::display::count;
 use pyrefly_util::prelude::SliceExt;
@@ -32,6 +33,7 @@ use crate::types::callable::ParamList;
 use crate::types::callable::Required;
 use crate::types::class::Class;
 use crate::types::class::ClassType;
+use crate::types::display::TypeDisplayContext;
 use crate::types::literal::Lit;
 use crate::types::quantified::AnchorIndex;
 use crate::types::quantified::Quantified;
@@ -39,6 +41,7 @@ use crate::types::quantified::QuantifiedAnchor;
 use crate::types::quantified::QuantifiedIdentity;
 use crate::types::quantified::QuantifiedKind;
 use crate::types::quantified::QuantifiedOrigin;
+use crate::types::quantified::TypeVarLike;
 use crate::types::tuple::Tuple;
 use crate::types::type_var::PreInferenceVariance;
 use crate::types::types::Forall;
@@ -709,7 +712,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         "`ParamSpec` cannot be used for type parameter".to_owned(),
                     )
                 } else {
-                    let restriction = param.restriction(self);
                     // Match the cheap `arg` literal shape before materializing the
                     // parameter's upper bound, so only an integer literal argument
                     // pays for computing the bound.
@@ -724,35 +726,78 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         } else {
                             arg.clone()
                         };
-                    if validate_restriction && restriction.is_restricted() {
-                        let tcc = &|| {
-                            TypeCheckContext::of_kind(TypeCheckKind::TypeVarSpecialization(
-                                param.name().clone(),
-                            ))
-                        };
-                        // In a legacy type alias, one old-style TypeVar can be specialized with
-                        // another, which we handle by checking their upper bounds against each other.
-                        let arg_for_check = {
-                            let arg = arg.clone();
-                            arg.transform(&mut |x| match x {
-                                Type::TypeVar(tv) => {
-                                    *x = tv.upper_bound(self, self.heap);
-                                }
-                                Type::TypeLevelDslCall(call) => {
-                                    *x = call.type_for_generic_bound_check(self)
-                                }
-                                _ => {}
-                            })
-                        };
-                        self.check_type(
-                            &arg_for_check,
-                            &param.upper_bound(self, self.heap),
-                            range,
-                            errors,
-                            tcc,
-                        );
+                    if validate_restriction {
+                        self.validate_restriction(&arg, param, range, errors);
                     }
                     arg
+                }
+            }
+        }
+    }
+
+    fn validate_restriction(
+        &self,
+        arg: &Type,
+        param: &Quantified,
+        range: TextRange,
+        errors: &ErrorCollector,
+    ) {
+        let tcc = &|| {
+            TypeCheckContext::of_kind(TypeCheckKind::TypeVarSpecialization(param.name().clone()))
+        };
+        // In a legacy type alias, one old-style TypeVar can be specialized with
+        // another, which we handle by checking their upper bounds against each other.
+        let arg_for_check = || {
+            let arg = arg.clone();
+            arg.transform(&mut |x| match x {
+                Type::TypeVar(tv) => {
+                    *x = tv.upper_bound(self, self.heap);
+                }
+                Type::TypeLevelDslCall(call) => *x = call.type_for_generic_bound_check(self),
+                _ => {}
+            })
+        };
+        match param.restriction(self) {
+            Restriction::Unrestricted => {}
+            Restriction::Bound(_) | Restriction::ShapeExtension(_) => {
+                self.check_type(
+                    &arg_for_check(),
+                    &param.upper_bound(self, self.heap),
+                    range,
+                    errors,
+                    tcc,
+                );
+            }
+            Restriction::Constraints(cs) => {
+                let is_constraint = |ty: &Type| cs.iter().any(|c| self.is_consistent(ty, c));
+                // A type variable argument can later be specialized to any of its own
+                // constraints, so each of them must be one of `cs`. A bounded or unrestricted
+                // type variable can be specialized to a subtype of a constraint, so it is invalid.
+                let has_valid_constraints = |restriction: &Restriction| {
+                    matches!(restriction, Restriction::Constraints(arg_cs)
+                        if arg_cs.iter().all(is_constraint))
+                };
+                let is_valid = match arg {
+                    Type::TypeVar(tv) => has_valid_constraints(tv.restriction(self)),
+                    Type::Quantified(q) => has_valid_constraints(q.restriction(self)),
+                    _ => is_constraint(&arg_for_check()),
+                };
+                if !is_valid {
+                    let cs = cs.map(|c| self.for_display(c.clone()));
+                    let arg = self.for_display(arg.clone());
+                    let ctx =
+                        TypeDisplayContext::new(self, &cs.iter().chain([&arg]).collect::<Vec<_>>());
+                    self.error(
+                        errors,
+                        range,
+                        ErrorKind::BadSpecialization,
+                        format!(
+                            "Expected one of constraints {} of type variable `{}`, got `{}`",
+                            commas_iter(|| cs.iter().map(|c| format!("`{}`", ctx.display(c)))),
+                            param.name(),
+                            ctx.display(&arg)
+                        ),
+                    );
                 }
             }
         }

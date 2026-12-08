@@ -858,9 +858,9 @@ ExplicitAlias: TypeAlias = list[T]
 type ScopedAlias[S: (int, bytes)] = list[S]
 
 def f(
-    x: ImplicitAlias[str],  # E: `str` is not assignable to upper bound `bytes | int` of type variable `T`
-    y: ExplicitAlias[str],  # E: `str` is not assignable to upper bound `bytes | int`
-    z: ScopedAlias[str],  # E: `str` is not assignable to upper bound `bytes | int`
+    x: ImplicitAlias[str],  # E: Expected one of constraints `int`, `bytes` of type variable `T`, got `str`
+    y: ExplicitAlias[str],  # E: Expected one of constraints `int`, `bytes` of type variable `T`, got `str`
+    z: ScopedAlias[str],  # E: Expected one of constraints `int`, `bytes` of type variable `S`, got `str`
 ): ...
     "#,
 );

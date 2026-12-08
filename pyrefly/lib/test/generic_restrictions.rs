@@ -400,7 +400,7 @@ class Foo[T: (B, C)]:
 
 class Bar(Foo[B]):  # OK
     pass
-class Bar(Foo[A]):  # E: `A` is not assignable to upper bound `B | C` of type variable `T`
+class Bar(Foo[A]):  # E: Expected one of constraints `B`, `C` of type variable `T`, got `A`
     pass
  "#,
 );
@@ -2232,4 +2232,94 @@ assert_type(Baz2(), Baz2[Bar2[Any]])
 assert_type(Bar2(), Bar2[Baz2[Any]])
 assert_type(Bar2(), Bar2[Baz2[Bar2[Any]]])  # E: assert_type
 "#,
+);
+
+testcase!(
+    test_explicit_specialization_of_constrained_typevar,
+    r#"
+class C[T: (int, str)]: ...
+class MyStr(str): ...
+def f(c: C[MyStr]): ...  # E: Expected one of constraints `int`, `str` of type variable `T`, got `MyStr`
+    "#,
+);
+
+testcase!(
+    test_explicit_specialization_with_overlapping_constraints,
+    r#"
+class A: ...
+class B(A): ...
+class B2(B): ...
+class C(A): ...
+
+class D[T: (A, B)]: ...
+
+def f(d1: D[B2], d2: D[C]): ...  # E: got `B2`  # E: got `C`
+    "#,
+);
+
+testcase!(
+    test_explicit_specialization_with_subclass_of_constraints,
+    r#"
+class A: ...
+class B: ...
+class C(A, B): ...
+
+class D[T: (A, B)]: ...
+
+def f(d: D[C]): ...  # E: got `C`
+    "#,
+);
+
+testcase!(
+    test_any_specialization_for_constraint,
+    r#"
+from typing import Any, assert_type
+
+class A[T]: ...
+class B: ...
+
+class C1[T: (A, B)]: ...
+class C2[T: (A[int], A[str])]: ...
+
+def f(c1: C1[Any], c2: C2[A[Any]]):
+    assert_type(c1, C1[Any])
+    assert_type(c2, C2[A[Any]])
+    "#,
+);
+
+testcase!(
+    test_constrained_typevar_as_constrained_type_argument,
+    r#"
+from typing import Generic, TypeVar
+T = TypeVar("T", str, bytes)
+U = TypeVar("U", str, int)
+class C(Generic[T]): ...
+class D[V: (str, bytes)]: ...
+def f(x: C[T], y: D[T]) -> T: ...
+def g[W: (str, bytes)](x: C[W], y: D[W]) -> W: ...
+def h(x: C[U]): ...  # E: Expected one of constraints `str`, `bytes` of type variable `T`, got `U`
+    "#,
+);
+
+testcase!(
+    test_bounded_typevar_as_constrained_type_argument,
+    r#"
+from typing import Generic, TypeVar
+T = TypeVar("T", str, bytes)
+S = TypeVar("S", bound=str)
+class C(Generic[T]): ...
+def f(x: S) -> C[S]: ...  # E: Expected one of constraints `str`, `bytes` of type variable `T`, got `S`
+Alias = C[S]  # E: Expected one of constraints `str`, `bytes` of type variable `T`, got `TypeVar[S]`
+    "#,
+);
+
+testcase!(
+    test_constraint_error_disambiguates_names,
+    TestEnv::one("foo", "class A: ..."),
+    r#"
+import foo
+class A: ...
+class C[T: (A, int)]: ...
+def f(c: C[foo.A]): ...  # E: Expected one of constraints `main.A`, `int` of type variable `T`, got `foo.A`
+    "#,
 );
