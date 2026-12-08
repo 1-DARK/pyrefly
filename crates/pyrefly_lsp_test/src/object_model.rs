@@ -1833,20 +1833,17 @@ impl LspInteraction {
             .unwrap()
     }
 
-    /// Testing helper: Sets a flag on the server to prevent the next recheck from committing.
-    /// The recheck queue task will loop without committing the transaction until
-    /// `continue_recheck` is called.
-    pub fn do_not_commit_next_recheck(&self) {
+    /// Sends the parameterless testing request `method` and waits for its response.
+    fn send_testing_request(&self, method: &str) {
         let id = self.client.next_request_id();
         self.client.send_message(Message::Request(Request {
             id: id.clone(),
-            method: "testing/doNotCommitNextRecheck".to_owned(),
+            method: method.to_owned(),
             params: json!(null),
             activity_key: None,
         }));
-        // Wait for the response
         self.client
-            .expect_message("Response for testing/doNotCommitNextRecheck", |msg| {
+            .expect_message(&format!("Response for {method}"), |msg| {
                 if let Message::Response(x) = msg
                     && x.id == id
                 {
@@ -1858,26 +1855,15 @@ impl LspInteraction {
             .unwrap();
     }
 
+    /// Testing helper: Sets a flag on the server to prevent the next recheck from committing.
+    /// The recheck queue task will loop without committing the transaction until
+    /// `continue_recheck` is called.
+    pub fn do_not_commit_next_recheck(&self) {
+        self.send_testing_request("testing/doNotCommitNextRecheck");
+    }
+
     /// Testing helper: Unsets the flag on the server, allowing the recheck to commit.
     pub fn continue_recheck(&self) {
-        let id = self.client.next_request_id();
-        self.client.send_message(Message::Request(Request {
-            id: id.clone(),
-            method: "testing/continueRecheck".to_owned(),
-            params: json!(null),
-            activity_key: None,
-        }));
-        // Wait for the response
-        self.client
-            .expect_message("Response for testing/continueRecheck", |msg| {
-                if let Message::Response(x) = msg
-                    && x.id == id
-                {
-                    Some(Ok(()))
-                } else {
-                    None
-                }
-            })
-            .unwrap();
+        self.send_testing_request("testing/continueRecheck");
     }
 }
