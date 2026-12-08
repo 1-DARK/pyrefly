@@ -4775,16 +4775,7 @@ impl State {
         default_require: Require,
         subscriber: Option<Box<dyn Subscriber + 'a>>,
     ) -> Transaction<'a> {
-        let start = Timer::start();
-        let readable = self.state.read();
-        let state_lock_blocked = start.elapsed();
-        self.transaction_from_guard(
-            readable,
-            default_require,
-            true,
-            subscriber,
-            state_lock_blocked,
-        )
+        self.read_transaction(default_require, true, subscriber)
     }
 
     /// Create a transaction for a one-off check, which records no dependencies between modules.
@@ -4792,10 +4783,26 @@ impl State {
     /// happens in a transaction that is not invalidated after it starts computing and is never
     /// committed (the return type is not a `CommittingTransaction`).
     pub fn new_one_shot_transaction<'a>(&'a self, default_require: Require) -> Transaction<'a> {
+        self.read_transaction(default_require, false, None)
+    }
+
+    /// Take the read lock, timing how long it blocks, and build a transaction over it.
+    fn read_transaction<'a>(
+        &'a self,
+        default_require: Require,
+        track_deps: bool,
+        subscriber: Option<Box<dyn Subscriber + 'a>>,
+    ) -> Transaction<'a> {
         let start = Timer::start();
         let readable = self.state.read();
         let state_lock_blocked = start.elapsed();
-        self.transaction_from_guard(readable, default_require, false, None, state_lock_blocked)
+        self.transaction_from_guard(
+            readable,
+            default_require,
+            track_deps,
+            subscriber,
+            state_lock_blocked,
+        )
     }
 
     /// Build a transaction over the state `readable` observes. Takes the guard
