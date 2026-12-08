@@ -474,3 +474,67 @@ class UnannotatedChild(UnannotatedParent):
         super().__init__(config, layer_idx)
     "#,
 );
+
+// A type variable bound by `A` denotes a subclass of `A`, so it is as valid a second
+// argument to `super(A, ...)` as `A` itself; mypy, pyright and ty all accept these.
+// A bound unrelated to the first argument stays an error in every checker.
+testcase!(
+    bug = "A bounded type variable is rejected as the second argument to `super`",
+    test_super_explicit_bounded_type_var,
+    r#"
+from typing import TypeVar
+
+class Base:
+    @classmethod
+    def make(cls) -> str:
+        return ""
+    def m(self) -> int:
+        return 0
+
+class A(Base):
+    @classmethod
+    def make(cls) -> str:
+        return "a"
+    def m(self) -> int:
+        return 1
+
+class Unrelated: ...
+
+T = TypeVar("T", bound=A)
+U = TypeVar("U", bound=Unrelated)
+
+def from_class(cls: type[T]) -> str:
+    return super(A, cls).make()  # E: Expected second argument to `super` to be a class object or instance, got `type[T]`
+
+def from_instance(x: T) -> int:
+    return super(A, x).m()  # E: Expected second argument to `super` to be a class object or instance, got `T`
+
+def from_concrete(cls: type[A]) -> str:
+    return super(A, cls).make()
+
+def unrelated_bound(cls: type[U]) -> None:
+    super(A, cls).make()  # E: Expected second argument to `super` to be a class object or instance, got `type[U]`
+"#,
+);
+
+// Pyrefly models the second argument of an explicit two-argument `super` as the `Self`
+// of the first argument, so a known class object is rejected where `type[Self]` is
+// expected. This is independent of type variables, as the concrete case shows, and
+// mypy, pyright and ty accept both of these.
+testcase!(
+    bug = "Explicit `super` binds `Self` rather than the second argument's own type",
+    test_super_explicit_self_binding,
+    r#"
+from typing import TypeVar
+
+class A: ...
+
+T = TypeVar("T", bound=A)
+
+def concrete(cls: type[A]) -> A:
+    return super(A, cls).__new__(cls)  # E: Argument `type[A]` is not assignable to parameter `cls` with type `type[Self@A]`
+
+def bounded(cls: type[T]) -> T:
+    return super(A, cls).__new__(cls)  # E: Expected second argument to `super` to be a class object or instance, got `type[T]`
+"#,
+);
