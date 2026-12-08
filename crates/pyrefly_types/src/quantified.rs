@@ -619,10 +619,6 @@ impl Quantified {
         self.variance
     }
 
-    pub fn name_in<'a, E: TypeEnv + ?Sized>(&'a self, _env: &'a E) -> &'a Name {
-        &self.name
-    }
-
     /// The bound or constraints of this type parameter.
     pub fn restriction<'a, E: TypeEnv + ?Sized>(&'a self, env: &'a E) -> &'a Restriction {
         match &self.identity.origin {
@@ -722,10 +718,6 @@ impl Quantified {
             | QuantifiedOrigin::MapIntTuplesParameter
             | QuantifiedOrigin::NormalizedMapIntTuplesParameter => None,
         }
-    }
-
-    pub fn variance_in<E: TypeEnv + ?Sized>(&self, _env: &E) -> PreInferenceVariance {
-        self.variance
     }
 
     pub fn is_type_var(&self) -> bool {

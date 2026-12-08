@@ -65,20 +65,12 @@ use crate::sys_info::PythonVersion;
 /// Just used for convenient namespacing - not a real type
 pub struct Ast;
 
-/// The kind of expression at an assignment-target leaf.
+/// A leaf in a flattened assignment target.
 #[derive(Clone, Copy, Debug)]
 pub enum AssignmentTargetKind<'a> {
     Name(&'a ExprName),
     Attribute(&'a ExprAttribute),
     Subscript(&'a ExprSubscript),
-}
-
-/// A leaf in a flattened assignment target.
-#[derive(Clone, Copy, Debug)]
-pub struct AssignmentTarget<'a> {
-    pub kind: AssignmentTargetKind<'a>,
-    /// Whether the leaf is nested beneath a starred target.
-    pub is_within_starred: bool,
 }
 
 struct CoveringNodeVisitor<'a> {
@@ -345,51 +337,34 @@ impl Ast {
     }
 
     /// Calls a function on every leaf in an assignment target, in source order.
-    pub fn expr_assignment_targets<'a>(x: &'a Expr, f: &mut impl FnMut(AssignmentTarget<'a>)) {
-        fn walk<'a>(
-            x: &'a Expr,
-            is_within_starred: bool,
-            f: &mut impl FnMut(AssignmentTarget<'a>),
-        ) {
-            let kind = match x {
-                Expr::Name(x) if !Ast::is_synthesized_empty_name(x) => {
-                    AssignmentTargetKind::Name(x)
+    pub fn expr_assignment_targets<'a>(x: &'a Expr, f: &mut impl FnMut(AssignmentTargetKind<'a>)) {
+        match x {
+            Expr::Name(x) if !Ast::is_synthesized_empty_name(x) => {
+                f(AssignmentTargetKind::Name(x));
+            }
+            Expr::Attribute(x) if !Ast::is_synthesized_empty_identifier(&x.attr) => {
+                f(AssignmentTargetKind::Attribute(x));
+            }
+            Expr::Subscript(x) => f(AssignmentTargetKind::Subscript(x)),
+            Expr::Tuple(x) => {
+                for x in &x.elts {
+                    Self::expr_assignment_targets(x, f);
                 }
-                Expr::Attribute(x) if !Ast::is_synthesized_empty_identifier(&x.attr) => {
-                    AssignmentTargetKind::Attribute(x)
+            }
+            Expr::List(x) => {
+                for x in &x.elts {
+                    Self::expr_assignment_targets(x, f);
                 }
-                Expr::Subscript(x) => AssignmentTargetKind::Subscript(x),
-                Expr::Tuple(x) => {
-                    for x in &x.elts {
-                        walk(x, is_within_starred, f);
-                    }
-                    return;
-                }
-                Expr::List(x) => {
-                    for x in &x.elts {
-                        walk(x, is_within_starred, f);
-                    }
-                    return;
-                }
-                Expr::Starred(x) => {
-                    walk(&x.value, true, f);
-                    return;
-                }
-                _ => return,
-            };
-            f(AssignmentTarget {
-                kind,
-                is_within_starred,
-            });
+            }
+            Expr::Starred(x) => Self::expr_assignment_targets(&x.value, f),
+            _ => {}
         }
-
-        walk(x, false, f);
     }
 
     /// Calls a function on all of the names bound by this lvalue expression.
     pub fn expr_lvalue<'a>(x: &'a Expr, f: &mut impl FnMut(&'a ExprName)) {
         Self::expr_assignment_targets(x, &mut |target| {
-            if let AssignmentTargetKind::Name(x) = target.kind {
+            if let AssignmentTargetKind::Name(x) = target {
                 f(x);
             }
         });
@@ -770,27 +745,27 @@ mod tests {
     }
 
     #[test]
-    fn assignment_target_leaves_preserve_source_order_and_starred_context() {
+    fn assignment_target_leaves_preserve_source_order() {
         let expr =
             parse_expr_stmt("(first, obj.attr, items[0], [*rest, *(nested.value, table[key])])");
         let mut leaves = Vec::new();
         Ast::expr_assignment_targets(&expr, &mut |target| {
-            let (kind, name) = match target.kind {
+            let (kind, name) = match target {
                 AssignmentTargetKind::Name(x) => ("name", x.id.as_str()),
                 AssignmentTargetKind::Attribute(x) => ("attribute", x.attr.as_str()),
                 AssignmentTargetKind::Subscript(_) => ("subscript", ""),
             };
-            leaves.push((kind, name, target.is_within_starred));
+            leaves.push((kind, name));
         });
         assert_eq!(
             leaves,
             vec![
-                ("name", "first", false),
-                ("attribute", "attr", false),
-                ("subscript", "", false),
-                ("name", "rest", true),
-                ("attribute", "value", true),
-                ("subscript", "", true),
+                ("name", "first"),
+                ("attribute", "attr"),
+                ("subscript", ""),
+                ("name", "rest"),
+                ("attribute", "value"),
+                ("subscript", ""),
             ]
         );
     }

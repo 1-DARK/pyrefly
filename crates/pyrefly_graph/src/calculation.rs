@@ -14,7 +14,6 @@ use std::sync::atomic::AtomicU8;
 use std::sync::atomic::Ordering;
 
 use dupe::Dupe;
-use pyrefly_util::lock::Condvar;
 use pyrefly_util::lock::Mutex;
 use starlark_map::small_set::SmallSet;
 
@@ -143,17 +142,15 @@ impl Drop for CalculationGuard {
 pub struct Calculation<T> {
     /// The monotonic status is the initialization marker for `result`.
     status: AtomicStatus,
-    /// True when an SCC batch commit has locked this cell for writing.
-    /// `record_value` blocks while this is set; reads are unaffected.
-    write_locked: Mutex<bool>,
+    /// Serializes writes to `result`; reads are unaffected.
+    write_lock: Mutex<()>,
     /// The final result is written once before `status` becomes `Calculated`.
     result: UnsafeCell<MaybeUninit<T>>,
-    condvar: Condvar,
     /// Keeps `Option<Calculation<T>>` the same size as `Calculation<T>`.
     _niche: NonZeroU8,
 }
 
-// SAFETY: `Calculation` writes `result` exactly once while holding `write_locked`,
+// SAFETY: `Calculation` writes `result` exactly once while holding `write_lock`,
 // then publishes terminal `Status::Calculated`. After that status is visible, the
 // result is never mutated again, so concurrent readers only take shared
 // references to initialized data.
@@ -162,7 +159,6 @@ unsafe impl<T: Send + Sync> Sync for Calculation<T> {}
 impl<T: fmt::Debug> fmt::Debug for Calculation<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let status = self.status.load();
-        let write_locked = self.write_locked.lock();
         // SAFETY: The acquire load observed the release publication of
         // `Status::Calculated`, after which `result` is never mutated.
         let result: &dyn fmt::Debug = if status == Status::Calculated {
@@ -172,9 +168,7 @@ impl<T: fmt::Debug> fmt::Debug for Calculation<T> {
         };
         f.debug_struct("Calculation")
             .field("status", &status)
-            .field("write_locked", &*write_locked)
             .field("result", result)
-            .field("condvar", &self.condvar)
             .finish()
     }
 }
@@ -189,9 +183,8 @@ impl<T> Calculation<T> {
     pub fn new() -> Self {
         Self {
             status: AtomicStatus::new(Status::NotCalculated),
-            write_locked: Mutex::new(false),
+            write_lock: Mutex::new(()),
             result: UnsafeCell::new(MaybeUninit::uninit()),
-            condvar: Condvar::new(),
             _niche: NonZeroU8::MIN,
         }
     }
@@ -253,8 +246,6 @@ impl<T: Dupe> Calculation<T> {
 
     /// Attempt to record a calculated value.
     ///
-    /// Blocks while the cell is write-locked by an SCC batch commit.
-    ///
     /// Returns `(final_value, did_write)` where:
     /// - `final_value` is the value that was recorded (which may be different from
     ///   the value passed in if another thread finished the calculation first)
@@ -264,14 +255,13 @@ impl<T: Dupe> Calculation<T> {
         if let Some(value) = self.get() {
             return (value, false);
         }
-        let mut lock = self.write_locked.lock();
-        lock = self.condvar.wait_while(lock, |write_locked| *write_locked);
+        let lock = self.write_lock.lock();
         match self.status.load() {
             Status::NotCalculated => {
                 unreachable!("Should not record a result before calculating")
             }
             Status::Calculating => {
-                // SAFETY: We hold `write_locked`, and `Status::Calculating` means no
+                // SAFETY: We hold `write_lock`, and `Status::Calculating` means no
                 // final result has been written yet. This write happens before
                 // publishing terminal `Status::Calculated`.
                 unsafe {
@@ -297,59 +287,6 @@ impl<T: Dupe> Calculation<T> {
                 )
             }
         }
-    }
-
-    /// Lock this cell for an SCC batch commit. Blocks if another SCC commit
-    /// already holds the lock. Returns false (no lock acquired) if the cell
-    /// is already `Calculated`, since `record_value` would be a no-op anyway.
-    pub fn write_lock(&self) -> bool {
-        if self.status.load() == Status::Calculated {
-            return false;
-        }
-        let mut lock = self.write_locked.lock();
-        lock = self.condvar.wait_while(lock, |write_locked| *write_locked);
-        if self.status.load() == Status::Calculated {
-            false
-        } else {
-            *lock = true;
-            true
-        }
-    }
-
-    /// Write a value to a write-locked cell and release the lock.
-    /// Panics if the cell is not write-locked.
-    pub fn write_unlock(&self, value: T) -> (T, bool) {
-        let mut lock = self.write_locked.lock();
-        assert!(*lock, "write_unlock called on non-locked cell");
-        *lock = false;
-        let result = match self.status.load() {
-            Status::NotCalculated => {
-                unreachable!("write_unlock called before calculating")
-            }
-            Status::Calculating => {
-                // SAFETY: We hold the `write_locked` mutex and the SCC write
-                // lock, and `Status::Calculating` means no final result has been written
-                // yet. This write happens before publishing terminal
-                // `Status::Calculated`.
-                unsafe {
-                    (*self.result.get()).write(value);
-                }
-                self.status.store_calculated();
-                true
-            }
-            Status::Calculated => false,
-        };
-        // The predicate change and notification happen under the mutex used by
-        // wait_while, so a waiter cannot observe the old value and miss this wakeup.
-        self.condvar.notify_all();
-        drop(lock);
-        // SAFETY: Either this call wrote `result` and published terminal
-        // `Status::Calculated`, or it observed that another writer had already
-        // done so while holding `inner`.
-        (
-            unsafe { (*self.result.get()).assume_init_ref() }.dupe(),
-            result,
-        )
     }
 
     /// Perform or use the cached result of a calculation without using the full
@@ -456,23 +393,5 @@ mod tests {
 
         assert!(detected_cycle.get());
         assert_eq!(*value.unwrap(), 2);
-    }
-
-    #[test]
-    fn write_unlock_publishes_one_final_result() {
-        let calculation = Calculation::new();
-
-        assert!(matches!(
-            // SAFETY: This test writes the value directly without recursively calculating.
-            unsafe { calculation.propose_calculation() },
-            ProposalResult::Calculatable
-        ));
-        assert!(calculation.write_lock());
-
-        let (value, did_write) = calculation.write_unlock(Arc::new(1));
-        assert!(did_write);
-        assert_eq!(*value, 1);
-        assert_eq!(*calculation.get().unwrap(), 1);
-        assert!(!calculation.write_lock());
     }
 }

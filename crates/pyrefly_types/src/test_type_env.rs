@@ -743,10 +743,8 @@ mod tests {
             Restriction::Bound(int.clone()),
             Some(int.clone()),
         );
-        assert_eq!(t.name_in(&env).as_str(), "T");
         assert_eq!(t.restriction(&env), &Restriction::Bound(int.clone()));
         assert_eq!(t.default(&env), Some(&int));
-        assert_eq!(t.variance_in(&env), PreInferenceVariance::Invariant);
 
         let u = env.type_param(
             "U",
@@ -827,7 +825,6 @@ mod tests {
         stdlib.dict(x(), x());
         stdlib.dict_object();
         stdlib.dict_items(x(), x());
-        stdlib.dict_keys(x(), x());
         stdlib.dict_values(x(), x());
         stdlib.mapping(x(), x());
         stdlib.mapping_object();
@@ -836,7 +833,6 @@ mod tests {
         stdlib.iterable(x());
         stdlib.iterator(x());
         stdlib.async_iterable(x());
-        stdlib.async_iterator(x());
         stdlib.mutable_sequence(x());
         stdlib.sequence(x());
         stdlib.generator(x(), x(), x());

@@ -16,7 +16,6 @@
 
 use std::sync::LazyLock;
 
-use dupe::Dupe;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_util::uniques::Unique;
 use pyrefly_util::uniques::UniqueFactory;
@@ -61,22 +60,6 @@ use crate::types::Var;
 /// Global factory for producing unique heap identifiers.
 static HEAP_UNIQUE_FACTORY: LazyLock<UniqueFactory> = LazyLock::new(UniqueFactory::new);
 
-/// A type reference with an erased lifetime.
-///
-/// Used in contexts where a lifetime parameter would be problematic,
-/// such as structs that own both a `TypeHeap` and store types.
-/// The `id` field records which `TypeHeap` created this pointer,
-/// and `TypeHeap::unptr` verifies the match at runtime (panicking on mismatch).
-#[derive(Debug, Clone, Copy, Dupe)]
-pub struct TypePtr {
-    /// Not used in Equality. Only used as a dynamic check to ensure the `unptr`
-    /// uses the same `TypeHeap` that created the `TypePtr`.
-    id: Unique,
-    /// The `'static` lifetime is erased; use `TypeHeap::unptr` to recover
-    /// a reference with the correct lifetime.
-    ptr: &'static Type,
-}
-
 /// A factory for constructing types.
 ///
 /// Currently returns boxed types; will be backed by an arena in the future.
@@ -97,34 +80,6 @@ impl TypeHeap {
     /// Get the unique identifier for this heap.
     pub fn unique(&self) -> Unique {
         self.unique
-    }
-
-    /// Erase the lifetime of a type reference, creating a `TypePtr`.
-    ///
-    /// # Safety invariant
-    ///
-    /// The caller must ensure that the referenced `Type` lives at least as long
-    /// as this `TypeHeap`. Once types are arena-allocated, this invariant will
-    /// be enforced by the arena's lifetime.
-    pub fn ptr(&self, ty: &Type) -> TypePtr {
-        // SAFETY: We erase the lifetime to 'static. The TypePtr stores our
-        // unique id, and unptr will verify it matches before returning the
-        // reference. The caller must ensure the Type outlives this heap.
-        let ptr: &'static Type = unsafe { &*(ty as *const Type) };
-        TypePtr {
-            id: self.unique,
-            ptr,
-        }
-    }
-
-    /// Recover a type reference from a `TypePtr`.
-    ///
-    /// # Panics
-    ///
-    /// Panics if this `TypePtr` was not created by this `TypeHeap`.
-    pub fn unptr<'t>(&'t self, type_ptr: &TypePtr) -> &'t Type {
-        assert_eq!(self.unique, type_ptr.id, "TypePtr used with wrong TypeHeap");
-        type_ptr.ptr
     }
 
     /// Allocate a type in the heap.
@@ -431,29 +386,5 @@ impl TypeHeap {
     /// Create a `Type::IntTuple` from a IntTuple.
     pub fn mk_int_tuple(&self, int_tuple: IntTuple) -> Type {
         Type::IntTuple(Box::new(int_tuple))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_type_ptr_round_trip() {
-        let heap = TypeHeap::new();
-        let ty = Type::None;
-        let ptr = heap.ptr(&ty);
-        let recovered = heap.unptr(&ptr);
-        assert_eq!(&ty, recovered);
-    }
-
-    #[test]
-    #[should_panic(expected = "TypePtr used with wrong TypeHeap")]
-    fn test_type_ptr_wrong_heap_panics() {
-        let heap1 = TypeHeap::new();
-        let heap2 = TypeHeap::new();
-        let ty = Type::None;
-        let ptr = heap1.ptr(&ty);
-        heap2.unptr(&ptr);
     }
 }

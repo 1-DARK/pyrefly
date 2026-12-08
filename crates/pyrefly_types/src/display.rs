@@ -1916,27 +1916,6 @@ impl<'a> TypeDisplayContext<'a> {
             _ => Ok(()),
         }
     }
-
-    /// This method wraps `fmt_helper_generic` with `OutputWithLocations` to track
-    /// the source location (module and text range) of each type component in the output
-    /// This is useful for IDE features like goto-type-definition
-    /// where you need to map displayed type names back to their source locations.
-    ///
-    /// # Returns
-    ///
-    /// Unlike fmt_helper and fmt_helper_generic this function will not return a Result.
-    /// Instead it will return an `OutputWithLocations` containing both the formatted string and location
-    /// information for each part that has a source location.
-    pub fn get_types_with_location<'b>(
-        &self,
-        t: &'b Type,
-        is_toplevel: bool,
-    ) -> OutputWithLocations<'_> {
-        let mut output = OutputWithLocations::new(self);
-        self.fmt_helper_generic(t, is_toplevel, &mut output)
-            .unwrap();
-        output
-    }
 }
 
 /// Render a type on its own, reading the definition data it refers to from the env.
@@ -3765,11 +3744,15 @@ def overloaded_func[T](
         assert_eq!(ctx.display(&x).to_string(), "((...) -> None) & Any");
     }
 
-    // Helper functions for testing get_types_with_location
-    fn get_parts(env: &TestTypeEnv, t: &Type) -> Vec<(String, Option<TextRangeWithModule>)> {
-        let ctx = TypeDisplayContext::new(env, &[t]);
-        let output = ctx.get_types_with_location(t, false);
+    // Helper functions for testing output with locations
+    fn ctx_parts(ctx: &TypeDisplayContext, t: &Type) -> Vec<(String, Option<TextRangeWithModule>)> {
+        let mut output = OutputWithLocations::new(ctx);
+        ctx.fmt_helper_generic(t, false, &mut output).unwrap();
         output.parts().to_vec()
+    }
+
+    fn get_parts(env: &TestTypeEnv, t: &Type) -> Vec<(String, Option<TextRangeWithModule>)> {
+        ctx_parts(&TypeDisplayContext::new(env, &[t]), t)
     }
 
     fn parts_to_string(parts: &[(String, Option<TextRangeWithModule>)]) -> String {
@@ -3836,8 +3819,8 @@ def overloaded_func[T](
         let union = Type::union(vec![t1.clone(), t2.clone()]);
         let ctx = TypeDisplayContext::new(&env, &[&union]);
 
-        let parts1 = ctx.get_types_with_location(&t1, false).parts().to_vec();
-        let parts2 = ctx.get_types_with_location(&t2, false).parts().to_vec();
+        let parts1 = ctx_parts(&ctx, &t1);
+        let parts2 = ctx_parts(&ctx, &t2);
 
         let loc1 = parts1.iter().find_map(|(_, loc)| loc.as_ref()).unwrap();
         let loc2 = parts2.iter().find_map(|(_, loc)| loc.as_ref()).unwrap();

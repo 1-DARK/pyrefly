@@ -23,27 +23,6 @@ use crate::protocol as tsp;
 // This references the generated TypeServerVersion::Current variant.
 pub const TSP_PROTOCOL_VERSION: tsp::TypeServerVersion = tsp::TypeServerVersion::Current;
 
-// Older handlers referenced GetSupportedProtocolVersionParams even though
-// the generator only emits a Request with no params. Provide an empty params
-// struct so existing handler signatures (before refactor) can compile or we
-// can simplify handlers to omit it. This can be removed once all handlers
-// are updated to not expect params.
-#[derive(Serialize, PartialEq, Debug, Eq, Clone, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct GetSupportedProtocolVersionParams {}
-
-// Custom Deserialize to allow `null`, `{}`, or any object with unknown fields.
-impl<'de> Deserialize<'de> for GetSupportedProtocolVersionParams {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        // Accept any JSON value (null / object / other) and ignore its contents.
-        let _ignored = serde_json::Value::deserialize(deserializer)?;
-        Ok(GetSupportedProtocolVersionParams {})
-    }
-}
-
 // -------------------------------------------------------------------------------------------------
 // Compatibility shims for legacy handwritten code expecting older enum shapes / helper builders.
 // These adapt the generated protocol.rs API (do NOT modify the generated file).
@@ -224,33 +203,5 @@ fn language_services_disabled_error() -> ResponseError {
         code: ErrorCode::RequestFailed as i32,
         message: "Language services disabled".to_owned(),
         data: None,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use serde_json;
-
-    use super::*;
-
-    #[test]
-    fn test_get_supported_protocol_version_params_deserialization() {
-        // Test null case
-        let null_json = serde_json::Value::Null;
-        let result: Result<GetSupportedProtocolVersionParams, _> =
-            serde_json::from_value(null_json);
-        assert!(result.is_ok());
-
-        // Test empty object case
-        let empty_obj_json = serde_json::json!({});
-        let result: Result<GetSupportedProtocolVersionParams, _> =
-            serde_json::from_value(empty_obj_json);
-        assert!(result.is_ok());
-
-        // Test object with unknown fields (should be ignored)
-        let obj_with_fields = serde_json::json!({"unknown_field": "value"});
-        let result: Result<GetSupportedProtocolVersionParams, _> =
-            serde_json::from_value(obj_with_fields);
-        assert!(result.is_ok());
     }
 }

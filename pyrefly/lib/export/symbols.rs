@@ -154,7 +154,7 @@ pub(crate) fn assignment_kind(name: &Name, scope: ScopeKind) -> SymbolKind {
 }
 
 fn push_assignment_targets(out: &mut Vec<FlatSymbol>, target: &Expr, scope: Scope<'_>) {
-    Ast::expr_assignment_targets(target, &mut |target| match target.kind {
+    Ast::expr_assignment_targets(target, &mut |target| match target {
         AssignmentTargetKind::Name(name) if scope.kind != ScopeKind::Function => {
             push_symbol(
                 out,

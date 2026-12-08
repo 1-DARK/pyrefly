@@ -261,7 +261,7 @@ fn class_local_methods(body: &[Stmt]) -> SmallMap<Name, &StmtFunctionDef> {
                 };
                 for target in targets {
                     Ast::expr_assignment_targets(target, &mut |target| {
-                        if let AssignmentTargetKind::Name(name) = target.kind {
+                        if let AssignmentTargetKind::Name(name) = target {
                             methods.shift_remove(&name.id);
                         }
                     });
@@ -291,7 +291,7 @@ struct SelfAttrNames<'a> {
 
 impl<'a> SelfAttrNames<'a> {
     fn expr_lvalue(&mut self, x: &Expr, has_value: bool, in_nested_function: bool) {
-        Ast::expr_assignment_targets(x, &mut |target| match target.kind {
+        Ast::expr_assignment_targets(x, &mut |target| match target {
             AssignmentTargetKind::Name(name)
                 if !in_nested_function && name.id == *self.self_name =>
             {
@@ -334,7 +334,7 @@ impl<'a> SelfAttrNames<'a> {
             Stmt::Delete(delete) if !in_nested_function => {
                 for target in &delete.targets {
                     Ast::expr_assignment_targets(target, &mut |target| {
-                        if let AssignmentTargetKind::Attribute(attribute) = target.kind
+                        if let AssignmentTargetKind::Attribute(attribute) = target
                             && let Some(name) = Ast::expr_receiver_attr(attribute, self.self_name)
                         {
                             self.deleted_in_method_body.insert(name.id.clone());

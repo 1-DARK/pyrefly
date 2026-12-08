@@ -75,7 +75,6 @@ pub struct Stdlib {
     deque: StdlibResult<(Class, Arc<TParams>)>,
     frozenset: StdlibResult<(Class, Arc<TParams>)>,
     dict_items: StdlibResult<(Class, Arc<TParams>)>,
-    dict_keys: StdlibResult<(Class, Arc<TParams>)>,
     dict_values: StdlibResult<(Class, Arc<TParams>)>,
     mapping: StdlibResult<(Class, Arc<TParams>)>,
     set: StdlibResult<(Class, Arc<TParams>)>,
@@ -84,7 +83,6 @@ pub struct Stdlib {
     iterable: StdlibResult<(Class, Arc<TParams>)>,
     iterator: StdlibResult<(Class, Arc<TParams>)>,
     async_iterable: StdlibResult<(Class, Arc<TParams>)>,
-    async_iterator: StdlibResult<(Class, Arc<TParams>)>,
     mutable_sequence: StdlibResult<(Class, Arc<TParams>)>,
     sequence: StdlibResult<(Class, Arc<TParams>)>,
     generator: StdlibResult<(Class, Arc<TParams>)>,
@@ -267,7 +265,6 @@ impl Stdlib {
             deque: lookup_generic(ModuleName::collections(), "deque", 1),
             frozenset: lookup_generic(builtins, "frozenset", 1),
             dict_items: lookup_generic(collections_abc, "dict_items", 2),
-            dict_keys: lookup_generic(collections_abc, "dict_keys", 2),
             dict_values: lookup_generic(collections_abc, "dict_values", 2),
             set: lookup_generic(builtins, "set", 1),
             tuple: lookup_generic(builtins, "tuple", 1),
@@ -278,7 +275,6 @@ impl Stdlib {
             iterable: lookup_generic(typing, "Iterable", 1),
             iterator: lookup_generic(typing, "Iterator", 1),
             async_iterable: lookup_generic(typing, "AsyncIterable", 1),
-            async_iterator: lookup_generic(typing, "AsyncIterator", 1),
             mutable_sequence: lookup_generic(typing, "MutableSequence", 1),
             sequence: lookup_generic(typing, "Sequence", 1),
             generator: lookup_generic(typing, "Generator", 3),
@@ -530,10 +526,6 @@ impl Stdlib {
         Self::apply(&self.dict_items, vec![key, value])
     }
 
-    pub fn dict_keys(&self, key: Type, value: Type) -> ClassType {
-        Self::apply(&self.dict_keys, vec![key, value])
-    }
-
     pub fn dict_values(&self, key: Type, value: Type) -> ClassType {
         Self::apply(&self.dict_values, vec![key, value])
     }
@@ -564,10 +556,6 @@ impl Stdlib {
 
     pub fn async_iterable(&self, x: Type) -> ClassType {
         Self::apply(&self.async_iterable, vec![x])
-    }
-
-    pub fn async_iterator(&self, x: Type) -> ClassType {
-        Self::apply(&self.async_iterator, vec![x])
     }
 
     pub fn mutable_sequence(&self, x: Type) -> ClassType {

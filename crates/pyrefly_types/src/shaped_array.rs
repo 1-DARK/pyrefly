@@ -850,29 +850,6 @@ fn unbounded_middle_element_to_dim(elt: &Type, env: &dyn TypeEnv) -> Int {
     }
 }
 
-/// Convert a projected tuple-carrier shape back to the class type argument.
-///
-/// A tuple-carrier `TypeVar` represents the whole shape tuple, so `ndarray[S,
-/// DType]` projects to `Unpacked([], S, [])` but must round-trip back to `S`,
-/// not `tuple[*S]`.
-pub fn shape_to_tuple_carrier_arg(shape: &IntTuple, env: &dyn TypeEnv) -> Type {
-    match shape.view() {
-        IntTupleView::Unpacked {
-            prefix,
-            middle,
-            suffix,
-        } => {
-            if prefix.is_empty() && suffix.is_empty() && is_tuple_carrier_shape_middle(middle, env)
-            {
-                middle.clone()
-            } else {
-                shape_to_tuple_carrier(shape)
-            }
-        }
-        _ => shape_to_tuple_carrier(shape),
-    }
-}
-
 /// Convert a tuple-carrier `Type` into an `IntTuple`.
 ///
 /// Returns `None` when the carrier is not a tuple or contains an element that is
@@ -1459,7 +1436,6 @@ mod tests {
     use crate::shaped_array::product_canonicalization_term_count;
     use crate::shaped_array::product_factor_is_definitely_one;
     use crate::shaped_array::shape_to_tuple_carrier;
-    use crate::shaped_array::shape_to_tuple_carrier_arg;
     use crate::shaped_array::tuple_carrier_to_shape;
     use crate::test_type_env::TestTypeEnv;
     use crate::test_type_env::test_decl;
@@ -2101,13 +2077,6 @@ mod tests {
             IntTuple::from_tuple(shape.to_tuple(env), env),
             IntTuple::unpacked(vec![dim(1)], gradual_shape_middle(), vec![dim(2)], env)
         );
-        assert_eq!(
-            shape_to_tuple_carrier_arg(&shape, env),
-            shape_to_tuple_carrier(&shape)
-        );
-
-        let whole_shape = IntTuple::unpacked(Vec::new(), middle.clone(), Vec::new(), env);
-        assert_eq!(shape_to_tuple_carrier_arg(&whole_shape, env), middle);
     }
 
     #[test]
@@ -2312,12 +2281,7 @@ mod tests {
         )));
         let shape = IntTuple::unpacked(Vec::new(), carrier.clone(), Vec::new(), env);
 
-        assert_eq!(tuple_carrier_to_shape(&carrier, env), Some(shape.clone()));
-        assert_eq!(shape_to_tuple_carrier_arg(&shape, env), carrier);
-
-        let carrier = Type::Var(Var::ZERO);
-        let shape = IntTuple::unpacked(Vec::new(), carrier.clone(), Vec::new(), env);
-        assert_eq!(shape_to_tuple_carrier_arg(&shape, env), carrier);
+        assert_eq!(tuple_carrier_to_shape(&carrier, env), Some(shape));
     }
 
     #[test]

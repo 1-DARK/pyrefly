@@ -737,20 +737,6 @@ impl Ignore {
         &self.malformed
     }
 
-    pub fn is_ignored(
-        &self,
-        start_line: LineNumber,
-        kind: &str,
-        enabled_ignores: &SmallSet<Tool>,
-    ) -> bool {
-        self.suppression_effect(
-            start_line,
-            kind,
-            enabled_ignores,
-            TypeIgnoreUnknownTagBehavior::default(),
-        ) == SuppressionEffect::Suppress
-    }
-
     pub fn suppression_effect(
         &self,
         start_line: LineNumber,
@@ -770,8 +756,7 @@ impl Ignore {
         SuppressionEffect::None
     }
 
-    /// Similar to `is_ignored`, but it only returns true if the error is ignored
-    /// by a suppression that targets a specific line.
+    /// Whether a suppression that targets `suppression_line` fully suppresses the error.
     pub fn is_ignored_by_suppression_line(
         &self,
         suppression_line: LineNumber,
@@ -1425,20 +1410,28 @@ x = """
     fn test_type_ignore_specific_codes_require_pyrefly_prefix() {
         let enabled = Tool::default_enabled();
         let line = LineNumber::from_zero_indexed(0);
+        let is_ignored = |ignore: &Ignore, kind| {
+            ignore.suppression_effect(
+                line,
+                kind,
+                &enabled,
+                TypeIgnoreUnknownTagBehavior::default(),
+            ) == SuppressionEffect::Suppress
+        };
 
         let blanket = Ignore::new("x: int = ''  # type: ignore");
-        assert!(blanket.is_ignored(line, "bad-assignment", &enabled));
+        assert!(is_ignored(&blanket, "bad-assignment"));
 
         let mypy_code = Ignore::new("x: int = ''  # type: ignore[assignment]");
-        assert!(mypy_code.is_ignored(line, "bad-assignment", &enabled));
+        assert!(is_ignored(&mypy_code, "bad-assignment"));
 
         let pyrefly_code = Ignore::new("x: int = ''  # type: ignore[pyrefly:bad-assignment]");
-        assert!(pyrefly_code.is_ignored(line, "bad-assignment", &enabled));
-        assert!(!pyrefly_code.is_ignored(line, "bad-return", &enabled));
+        assert!(is_ignored(&pyrefly_code, "bad-assignment"));
+        assert!(!is_ignored(&pyrefly_code, "bad-return"));
 
         let mixed_codes =
             Ignore::new("x: int = ''  # type: ignore[assignment, pyrefly:bad-assignment]");
-        assert!(mixed_codes.is_ignored(line, "bad-assignment", &enabled));
+        assert!(is_ignored(&mixed_codes, "bad-assignment"));
 
         assert_eq!(
             mypy_code.suppression_effect(
