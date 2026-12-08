@@ -30,7 +30,6 @@ use pyrefly_types::types::OverloadType;
 use pyrefly_types::types::SuperObj;
 use pyrefly_types::types::Type;
 use pyrefly_util::display::DisplayWithCtx;
-use pyrefly_util::prelude::SliceExt;
 use ruff_python_ast::AnyNodeRef;
 use ruff_python_ast::ArgOrKeyword;
 use ruff_python_ast::Comprehension;
@@ -58,6 +57,7 @@ use ruff_python_ast::StmtWith;
 use ruff_python_ast::name::Name;
 use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
+use ruff_text_size::TextSize;
 use serde::Serialize;
 use starlark_map::Hashed;
 use vec1::Vec1;
@@ -557,6 +557,20 @@ impl MaybeResolved<Vec1<PysaCallTarget<FunctionRef>>> {
     }
 }
 
+#[cfg(test)]
+fn map_call_targets<Function: FunctionTrait, OutputFunction: FunctionTrait, MapFunction>(
+    targets: Vec<PysaCallTarget<Function>>,
+    map: &MapFunction,
+) -> Vec<PysaCallTarget<OutputFunction>>
+where
+    MapFunction: Fn(Function) -> OutputFunction,
+{
+    targets
+        .into_iter()
+        .map(|call_target| PysaCallTarget::map_function(call_target, map))
+        .collect()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct HigherOrderParameter<Function: FunctionTrait> {
     pub index: u32,
@@ -576,11 +590,7 @@ impl<Function: FunctionTrait> HigherOrderParameter<Function> {
     {
         HigherOrderParameter {
             index: self.index,
-            call_targets: self
-                .call_targets
-                .into_iter()
-                .map(|call_target| PysaCallTarget::map_function(call_target, map))
-                .collect(),
+            call_targets: map_call_targets(self.call_targets, map),
             unresolved: self.unresolved,
         }
     }
@@ -650,16 +660,10 @@ impl<Function: FunctionTrait> CallCallees<Function> {
     where
         MapFunction: Fn(Function) -> OutputFunction,
     {
-        let map_call_targets = |targets: Vec<PysaCallTarget<Function>>| {
-            targets
-                .into_iter()
-                .map(|call_target| PysaCallTarget::map_function(call_target, map))
-                .collect()
-        };
         CallCallees {
-            call_targets: map_call_targets(self.call_targets),
-            init_targets: map_call_targets(self.init_targets),
-            new_targets: map_call_targets(self.new_targets),
+            call_targets: map_call_targets(self.call_targets, map),
+            init_targets: map_call_targets(self.init_targets, map),
+            new_targets: map_call_targets(self.new_targets, map),
             higher_order_parameters: self
                 .higher_order_parameters
                 .into_iter()
@@ -767,16 +771,10 @@ impl<Function: FunctionTrait> AttributeAccessCallees<Function> {
     where
         MapFunction: Fn(Function) -> OutputFunction,
     {
-        let map_call_targets = |targets: Vec<PysaCallTarget<Function>>| {
-            targets
-                .into_iter()
-                .map(|call_target| PysaCallTarget::map_function(call_target, map))
-                .collect()
-        };
         AttributeAccessCallees {
             if_called: self.if_called.map_function(map),
-            property_setters: map_call_targets(self.property_setters),
-            property_getters: map_call_targets(self.property_getters),
+            property_setters: map_call_targets(self.property_setters, map),
+            property_getters: map_call_targets(self.property_getters, map),
             global_targets: self.global_targets,
             is_attribute: self.is_attribute,
         }
@@ -888,11 +886,7 @@ impl<Function: FunctionTrait> DefineCallees<Function> {
         MapFunction: Fn(Function) -> OutputFunction,
     {
         DefineCallees {
-            define_targets: self
-                .define_targets
-                .into_iter()
-                .map(|call_target| PysaCallTarget::map_function(call_target, map))
-                .collect(),
+            define_targets: map_call_targets(self.define_targets, map),
         }
     }
 
@@ -926,11 +920,7 @@ impl<Function: FunctionTrait> FormatStringArtificialCallees<Function> {
         MapFunction: Fn(Function) -> OutputFunction,
     {
         FormatStringArtificialCallees {
-            targets: self
-                .targets
-                .into_iter()
-                .map(|call_target| PysaCallTarget::map_function(call_target, map))
-                .collect(),
+            targets: map_call_targets(self.targets, map),
         }
     }
 
@@ -967,11 +957,7 @@ impl<Function: FunctionTrait> FormatStringStringifyCallees<Function> {
         MapFunction: Fn(Function) -> OutputFunction,
     {
         FormatStringStringifyCallees {
-            targets: self
-                .targets
-                .into_iter()
-                .map(|call_target| PysaCallTarget::map_function(call_target, map))
-                .collect(),
+            targets: map_call_targets(self.targets, map),
             unresolved: self.unresolved,
         }
     }
@@ -1015,11 +1001,7 @@ impl<Function: FunctionTrait> ReturnShimCallees<Function> {
         MapFunction: Fn(Function) -> OutputFunction,
     {
         ReturnShimCallees {
-            targets: self
-                .targets
-                .into_iter()
-                .map(|call_target| PysaCallTarget::map_function(call_target, map))
-                .collect(),
+            targets: map_call_targets(self.targets, map),
             arguments: self.arguments,
         }
     }
@@ -1342,6 +1324,18 @@ fn find_class_type_for_new_method(new_method_parameters: &Params) -> Option<&Typ
     })
 }
 
+/// Joins the callees of alternative targets, of which there is at least one.
+fn join_callees<Function: FunctionTrait>(
+    callees: impl Iterator<Item = CallCallees<Function>>,
+) -> CallCallees<Function> {
+    callees
+        .reduce(|mut so_far, callees| {
+            so_far.join_in_place(callees);
+            so_far
+        })
+        .expect("there is at least one alternative target")
+}
+
 fn method_name_from_function<'a>(
     function: &'a pyrefly_types::function::Function,
     env: &'a dyn TypeEnv,
@@ -1564,6 +1558,31 @@ fn iterator_location_range_for_pysa(iterator: &Expr) -> TextRange {
 }
 
 impl<'a> CallGraphVisitor<'a> {
+    /// A visitor that records into `call_graphs` and reports no errors.
+    fn new(
+        call_graphs: &'a mut CallGraphs<ExpressionIdentifier, FunctionRef>,
+        module_context: &'a ModuleContext<'a>,
+        current_function: Option<FunctionRef>,
+        captured_variables: Option<&'a ModuleCapturedVariables<FunctionRef>>,
+    ) -> Self {
+        Self {
+            call_graphs,
+            module_context,
+            module_answers_context: module_context.answers_context.dupe(),
+            module_id: module_context.answers_context.module_id,
+            module_name: module_context.answers_context.module_info.name(),
+            captured_variables,
+            current_function,
+            debug: false,
+            debug_scopes: Vec::new(),
+            error_collector: ErrorCollector::new(
+                module_context.answers_context.module_info.dupe(),
+                ErrorStyle::Never,
+            ),
+            matching_graphql_decorators: Vec::new(),
+        }
+    }
+
     fn pysa_location(&self, location: TextRange) -> PysaLocation {
         PysaLocation::from_text_range(location, &self.module_answers_context.module_info)
     }
@@ -2194,6 +2213,46 @@ impl<'a> CallGraphVisitor<'a> {
         unknown_callee_as_direct_call: bool,
         exclude_object_methods: bool,
     ) -> CallCallees<FunctionRef> {
+        let method_callees = |function: &pyrefly_types::function::Function,
+                              receiver_type: Option<&Type>,
+                              is_bound_method: bool| {
+            self.call_targets_from_method_name(
+                &method_name_from_function(function, self.module_context.resolver.type_env()),
+                receiver_type,
+                callee_expr,
+                callee_type,
+                return_type,
+                is_bound_method,
+                callee_expr_suffix,
+                /* override_implicit_receiver*/ None,
+                /* override_is_direct_call */ None,
+                unknown_callee_as_direct_call,
+                exclude_object_methods,
+            )
+            .into_call_callees()
+        };
+        // The callees of a union of targets, or of the targets that a failed lookup still found.
+        let union_callees = |targets: Vec<CallTarget>| {
+            if targets.is_empty() {
+                debug_println!(
+                    self.debug,
+                    "Empty pyrefly target CallTargetLookup::Ok([]) or Error([]) for `{}`",
+                    callee_expr.display_with(self.module_context),
+                );
+                return CallCallees::new_unresolved(UnresolvedReason::EmptyPyreflyCallTarget);
+            }
+            join_callees(targets.into_iter().map(|target| {
+                self.resolve_pyrefly_target(
+                    Some(CallTargetLookup::Ok(Box::new(target))),
+                    callee_expr,
+                    callee_type,
+                    return_type,
+                    callee_expr_suffix,
+                    unknown_callee_as_direct_call,
+                    exclude_object_methods,
+                )
+            }))
+        };
         match pyrefly_target {
             Some(CallTargetLookup::Ok(ct)) => match *ct {
                 CallTarget::Function(target) | CallTarget::BoundMethod(_, target)
@@ -2204,51 +2263,12 @@ impl<'a> CallGraphVisitor<'a> {
                 }
                 CallTarget::BoundMethod(type_, target) => {
                     // Calling a method on a class instance.
-                    self.call_targets_from_method_name(
-                        &method_name_from_function(
-                            &target.1,
-                            self.module_context.resolver.type_env(),
-                        ),
-                        Some(&type_),
-                        callee_expr,
-                        callee_type,
-                        return_type,
-                        /* is_bound_method */ true,
-                        callee_expr_suffix,
-                        /* override_implicit_receiver*/ None,
-                        /* override_is_direct_call */ None,
-                        unknown_callee_as_direct_call,
-                        exclude_object_methods,
-                    )
-                    .into_call_callees()
+                    method_callees(&target.1, Some(&type_), /* is_bound_method */ true)
                 }
                 CallTarget::BoundMethodOverload(type_, targets, ..) => {
-                    targets
-                        .map(|target| {
-                            self.call_targets_from_method_name(
-                                &method_name_from_function(
-                                    &target.1,
-                                    self.module_context.resolver.type_env(),
-                                ),
-                                Some(&type_),
-                                callee_expr,
-                                callee_type,
-                                return_type,
-                                /* is_bound_method */ true,
-                                callee_expr_suffix,
-                                /* override_implicit_receiver*/ None,
-                                /* override_is_direct_call */ None,
-                                unknown_callee_as_direct_call,
-                                exclude_object_methods,
-                            )
-                            .into_call_callees()
-                        })
-                        .into_iter()
-                        .reduce(|mut left, right| {
-                            left.join_in_place(right);
-                            left
-                        })
-                        .unwrap()
+                    join_callees(targets.iter().map(|target| {
+                        method_callees(&target.1, Some(&type_), /* is_bound_method */ true)
+                    }))
                 }
                 CallTarget::Function(function) => self
                     .call_targets_from_callable_type(
@@ -2262,32 +2282,9 @@ impl<'a> CallGraphVisitor<'a> {
                     )
                     .into_call_callees(),
                 CallTarget::FunctionOverload(functions, ..) => {
-                    functions
-                        .map(|function| {
-                            self.call_targets_from_method_name(
-                                &method_name_from_function(
-                                    &function.1,
-                                    self.module_context.resolver.type_env(),
-                                ),
-                                callee_type,
-                                callee_expr,
-                                callee_type,
-                                return_type,
-                                /* is_bound_method */ false,
-                                callee_expr_suffix,
-                                /* override_implicit_receiver*/ None,
-                                /* override_is_direct_call */ None,
-                                unknown_callee_as_direct_call,
-                                exclude_object_methods,
-                            )
-                            .into_call_callees()
-                        })
-                        .into_iter()
-                        .reduce(|mut left, right| {
-                            left.join_in_place(right);
-                            left
-                        })
-                        .unwrap()
+                    join_callees(functions.iter().map(|function| {
+                        method_callees(&function.1, callee_type, /* is_bound_method */ false)
+                    }))
                 }
                 CallTarget::Class(class_type, _, _) => {
                     // Constructing a class instance.
@@ -2342,66 +2339,10 @@ impl<'a> CallGraphVisitor<'a> {
                     unknown_callee_as_direct_call,
                     exclude_object_methods,
                 ),
-                CallTarget::Union(targets) => {
-                    if targets.is_empty() {
-                        debug_println!(
-                            self.debug,
-                            "Empty pyrefly target CallTargetLookup::Ok([]) or Error([]) for `{}`",
-                            callee_expr.display_with(self.module_context),
-                        );
-                        CallCallees::new_unresolved(UnresolvedReason::EmptyPyreflyCallTarget)
-                    } else {
-                        targets
-                            .into_iter()
-                            .map(|target| {
-                                self.resolve_pyrefly_target(
-                                    Some(CallTargetLookup::Ok(Box::new(target))),
-                                    callee_expr,
-                                    callee_type,
-                                    return_type,
-                                    callee_expr_suffix,
-                                    unknown_callee_as_direct_call,
-                                    exclude_object_methods,
-                                )
-                            })
-                            .reduce(|mut so_far, call_target| {
-                                so_far.join_in_place(call_target);
-                                so_far
-                            })
-                            .unwrap()
-                    }
-                }
+                CallTarget::Union(targets) => union_callees(targets),
                 _ => CallCallees::new_unresolved(UnresolvedReason::UnexpectedPyreflyTarget),
             },
-            Some(CallTargetLookup::Error(_, targets)) => {
-                if targets.is_empty() {
-                    debug_println!(
-                        self.debug,
-                        "Empty pyrefly target CallTargetLookup::Ok([]) or Error([]) for `{}`",
-                        callee_expr.display_with(self.module_context),
-                    );
-                    CallCallees::new_unresolved(UnresolvedReason::EmptyPyreflyCallTarget)
-                } else {
-                    targets
-                        .into_iter()
-                        .map(|target| {
-                            self.resolve_pyrefly_target(
-                                Some(CallTargetLookup::Ok(Box::new(target))),
-                                callee_expr,
-                                callee_type,
-                                return_type,
-                                callee_expr_suffix,
-                                unknown_callee_as_direct_call,
-                                exclude_object_methods,
-                            )
-                        })
-                        .reduce(|mut so_far, call_target| {
-                            so_far.join_in_place(call_target);
-                            so_far
-                        })
-                        .unwrap()
-                }
-            }
+            Some(CallTargetLookup::Error(_, targets)) => union_callees(targets),
             None => {
                 debug_println!(
                     self.debug,
@@ -2836,6 +2777,19 @@ impl<'a> CallGraphVisitor<'a> {
         let has_property_callees = !property_getters.is_empty() || !property_setters.is_empty();
 
         let unknown_callee_as_direct_call = true;
+        let static_or_virtual_call = |function, return_type| {
+            self.call_target_from_static_or_virtual_call(
+                function,
+                callee_expr,
+                callee_type,
+                receiver_type.as_ref(),
+                return_type,
+                callee_expr_suffix,
+                /* override_implicit_receiver*/ None,
+                /* override_is_direct_call */ None,
+                unknown_callee_as_direct_call,
+            )
+        };
         let if_called = if non_property_callees.is_empty() {
             // Fall back to using the callee type.
             let DunderAttrCallees { callees, .. } = self.call_targets_from_magic_dunder_attr(
@@ -2852,19 +2806,7 @@ impl<'a> CallGraphVisitor<'a> {
             CallCallees {
                 call_targets: non_property_callees
                     .into_iter()
-                    .map(|function| {
-                        self.call_target_from_static_or_virtual_call(
-                            function,
-                            callee_expr,
-                            callee_type,
-                            receiver_type.as_ref(),
-                            return_type,
-                            callee_expr_suffix,
-                            /* override_implicit_receiver*/ None,
-                            /* override_is_direct_call */ None,
-                            unknown_callee_as_direct_call,
-                        )
-                    })
+                    .map(|function| static_or_virtual_call(function, return_type))
                     .collect::<Vec<_>>(),
                 init_targets: vec![],
                 new_targets: vec![],
@@ -2881,19 +2823,7 @@ impl<'a> CallGraphVisitor<'a> {
             if_called,
             property_setters: property_setters
                 .into_iter()
-                .map(|function| {
-                    self.call_target_from_static_or_virtual_call(
-                        function,
-                        callee_expr,
-                        callee_type,
-                        receiver_type.as_ref(),
-                        /* return_type */ ScalarTypeProperties::none(),
-                        callee_expr_suffix,
-                        /* override_implicit_receiver*/ None,
-                        /* override_is_direct_call */ None,
-                        unknown_callee_as_direct_call,
-                    )
-                })
+                .map(|function| static_or_virtual_call(function, ScalarTypeProperties::none()))
                 .collect::<Vec<_>>(),
             property_getters: {
                 // We cannot get the return types by treating the property getter expressions as callable types.
@@ -2905,19 +2835,7 @@ impl<'a> CallGraphVisitor<'a> {
                     });
                 property_getters
                     .into_iter()
-                    .map(|function| {
-                        self.call_target_from_static_or_virtual_call(
-                            function,
-                            callee_expr,
-                            callee_type,
-                            receiver_type.as_ref(),
-                            return_type,
-                            callee_expr_suffix,
-                            /* override_implicit_receiver*/ None,
-                            /* override_is_direct_call */ None,
-                            unknown_callee_as_direct_call,
-                        )
-                    })
+                    .map(|function| static_or_virtual_call(function, return_type))
                     .collect::<Vec<_>>()
             },
             global_targets,
@@ -3467,6 +3385,20 @@ impl<'a> CallGraphVisitor<'a> {
         current_statement: Option<&Stmt>,
     ) {
         let subscript_range = subscript.range();
+        // A `__setitem__` call from the subscript to `end` with the given origin kind.
+        let set_item = |kind: OriginKind, end: TextSize| {
+            (
+                dunder::SETITEM,
+                Origin {
+                    kind,
+                    location: self.pysa_location(TextRange::new(subscript_range.start(), end)),
+                },
+            )
+        };
+        let nested_set_item = |tail: OriginKind| OriginKind::Nested {
+            head: Box::new(OriginKind::SubscriptSetItem),
+            tail: Box::new(tail),
+        };
         let (callee_name, origin) = match current_statement {
             Some(Stmt::Assign(assign)) if assign.targets.len() > 1 => assign
                 .targets
@@ -3477,10 +3409,7 @@ impl<'a> CallGraphVisitor<'a> {
                         Some((
                             dunder::SETITEM,
                             Origin {
-                                kind: OriginKind::Nested {
-                                    head: Box::new(OriginKind::SubscriptSetItem),
-                                    tail: Box::new(OriginKind::ChainedAssign { index }),
-                                },
+                                kind: nested_set_item(OriginKind::ChainedAssign { index }),
                                 location: self.pysa_location(assign.range()),
                             },
                         ))
@@ -3498,57 +3427,20 @@ impl<'a> CallGraphVisitor<'a> {
             Some(Stmt::Assign(assign))
                 if assign.targets.len() == 1 && assign.targets[0].range() == subscript_range =>
             {
-                (
-                    dunder::SETITEM,
-                    Origin {
-                        kind: OriginKind::SubscriptSetItem,
-                        location: self.pysa_location(TextRange::new(
-                            subscript_range.start(),
-                            assign.range().end(),
-                        )),
-                    },
-                )
+                set_item(OriginKind::SubscriptSetItem, assign.range().end())
             }
-            Some(Stmt::AugAssign(assign)) if assign.target.range() == subscript_range => (
-                dunder::SETITEM,
-                Origin {
-                    kind: OriginKind::Nested {
-                        head: Box::new(OriginKind::SubscriptSetItem),
-                        tail: Box::new(OriginKind::AugmentedAssignStatement),
-                    },
-                    location: self.pysa_location(TextRange::new(
-                        subscript_range.start(),
-                        assign.range().end(),
-                    )),
-                },
+            Some(Stmt::AugAssign(assign)) if assign.target.range() == subscript_range => set_item(
+                nested_set_item(OriginKind::AugmentedAssignStatement),
+                assign.range().end(),
             ),
             Some(Stmt::AnnAssign(assign))
                 if assign.target.range() == subscript_range && assign.value.is_some() =>
             {
-                (
-                    dunder::SETITEM,
-                    Origin {
-                        kind: OriginKind::SubscriptSetItem,
-                        location: self.pysa_location(TextRange::new(
-                            subscript_range.start(),
-                            assign.range().end(),
-                        )),
-                    },
-                )
+                set_item(OriginKind::SubscriptSetItem, assign.range().end())
             }
-            Some(Stmt::For(stmt_for)) if stmt_for.target.range() == subscript_range => (
-                dunder::SETITEM,
-                Origin {
-                    kind: OriginKind::Nested {
-                        head: Box::new(OriginKind::SubscriptSetItem),
-                        tail: Box::new(OriginKind::ForAssign),
-                    },
-                    location: self.pysa_location(TextRange::new(
-                        subscript_range.start(),
-                        stmt_for.iter.end(),
-                    )),
-                },
-            ),
+            Some(Stmt::For(stmt_for)) if stmt_for.target.range() == subscript_range => {
+                set_item(nested_set_item(OriginKind::ForAssign), stmt_for.iter.end())
+            }
             _ => (
                 dunder::GETITEM,
                 Origin {
@@ -4510,22 +4402,7 @@ fn resolve_call(
     module_context: &ModuleContext,
 ) -> Vec<PysaCallTarget<FunctionRef>> {
     let mut call_graphs = CallGraphs::new();
-    let visitor = CallGraphVisitor {
-        call_graphs: &mut call_graphs,
-        module_context,
-        module_answers_context: module_context.answers_context.dupe(),
-        module_id: module_context.answers_context.module_id,
-        module_name: module_context.answers_context.module_info.name(),
-        current_function: None,
-        debug: false,
-        debug_scopes: Vec::new(),
-        captured_variables: None,
-        error_collector: ErrorCollector::new(
-            module_context.answers_context.module_info.dupe(),
-            ErrorStyle::Never,
-        ),
-        matching_graphql_decorators: Vec::new(),
-    };
+    let visitor = CallGraphVisitor::new(&mut call_graphs, module_context, None, None);
     let callees = visitor
         .resolve_call(
             /* callee */ &call.func,
@@ -4558,22 +4435,12 @@ fn resolve_expression(
         function_name: Name::new("artificial_function"),
     };
     let mut call_graphs = CallGraphs::new();
-    let mut visitor = CallGraphVisitor {
-        call_graphs: &mut call_graphs,
+    let mut visitor = CallGraphVisitor::new(
+        &mut call_graphs,
         module_context,
-        module_answers_context: module_context.answers_context.dupe(),
-        module_id: module_context.answers_context.module_id,
-        module_name: module_context.answers_context.module_info.name(),
-        current_function: Some(current_function.clone()),
-        debug: false,
-        debug_scopes: Vec::new(),
-        captured_variables: None,
-        error_collector: ErrorCollector::new(
-            module_context.answers_context.module_info.dupe(),
-            ErrorStyle::Never,
-        ),
-        matching_graphql_decorators: Vec::new(),
-    };
+        Some(current_function.clone()),
+        None,
+    );
     visitor.resolve_and_register_expression(
         expression,
         parent_expression,
@@ -4660,22 +4527,8 @@ pub fn export_call_graphs(
 ) -> CallGraphs<ExpressionIdentifier, FunctionRef> {
     let mut call_graphs = CallGraphs::new();
 
-    let mut visitor = CallGraphVisitor {
-        call_graphs: &mut call_graphs,
-        module_context: context,
-        module_answers_context: context.answers_context.dupe(),
-        module_id: context.answers_context.module_id,
-        module_name: context.answers_context.module_info.name(),
-        current_function: None,
-        debug: false,
-        debug_scopes: Vec::new(),
-        captured_variables: Some(captured_variables),
-        error_collector: ErrorCollector::new(
-            context.answers_context.module_info.dupe(),
-            ErrorStyle::Never,
-        ),
-        matching_graphql_decorators: Vec::new(),
-    };
+    let mut visitor =
+        CallGraphVisitor::new(&mut call_graphs, context, None, Some(captured_variables));
 
     visit_module_ast(&mut visitor, context);
     call_graphs.dedup_and_sort();
