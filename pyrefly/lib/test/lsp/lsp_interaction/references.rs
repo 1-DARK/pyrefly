@@ -1564,3 +1564,50 @@ fn test_references_cross_file_with_module_docstring() {
 
     interaction.shutdown().unwrap();
 }
+
+// bug = "Find-references cannot resolve attributes on objects from modules replaced with Any."
+#[test]
+fn references_for_import_replaced_with_any() {
+    let root = TempDir::new().unwrap();
+    fs::create_dir_all(root.path().join("site_packages/pandas/core")).unwrap();
+    fs::write(
+        root.path().join("pyrefly.toml"),
+        "search-path = [\".\"]\nsite-packages-path = [\"site_packages\"]\nreplace-imports-with-any = [\"pandas.*\"]\n",
+    )
+    .unwrap();
+    fs::write(
+        root.path().join("site_packages/pandas/__init__.py"),
+        "from pandas.core.frame import DataFrame\n",
+    )
+    .unwrap();
+    fs::write(
+        root.path().join("site_packages/pandas/core/__init__.py"),
+        "",
+    )
+    .unwrap();
+    fs::write(
+        root.path().join("site_packages/pandas/core/frame.py"),
+        "class DataFrame:\n    def head(self, n: int = 5) -> \"DataFrame\":\n        return self\n",
+    )
+    .unwrap();
+    fs::write(
+        root.path().join("main.py"),
+        "from pandas import DataFrame\n\ndf = DataFrame()\ndf.head()\n",
+    )
+    .unwrap();
+
+    let mut interaction = LspInteraction::new();
+    interaction.set_root(root.path().to_path_buf());
+    interaction
+        .initialize(InitializeSettings::default())
+        .unwrap();
+    interaction.client.did_open("main.py");
+
+    interaction
+        .client
+        .references("main.py", 3, 4, true)
+        .expect_response_with(|response| response.is_none())
+        .unwrap();
+
+    interaction.shutdown().unwrap();
+}

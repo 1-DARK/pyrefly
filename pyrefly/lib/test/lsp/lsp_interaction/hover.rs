@@ -401,3 +401,142 @@ fn hover_for_import_replaced_with_any_remains_unknown() {
 
     interaction.shutdown().unwrap();
 }
+
+// bug = "Hover and signature help cannot see real transitive sources for replace-imports-with-any."
+#[test]
+fn hover_and_signature_help_for_transitive_replace_imports_with_any() {
+    let root = TempDir::new().unwrap();
+    fs::create_dir_all(root.path().join("site_packages/pandas/core")).unwrap();
+    fs::write(
+        root.path().join("pyrefly.toml"),
+        "search-path = [\".\"]\nsite-packages-path = [\"site_packages\"]\nreplace-imports-with-any = [\"pandas.*\"]\n",
+    )
+    .unwrap();
+    fs::write(
+        root.path().join("site_packages/pandas/__init__.py"),
+        "from pandas.core.frame import DataFrame\n",
+    )
+    .unwrap();
+    fs::write(
+        root.path().join("site_packages/pandas/core/__init__.py"),
+        "",
+    )
+    .unwrap();
+    fs::write(
+        root.path().join("site_packages/pandas/core/frame.py"),
+        "class DataFrame:\n    \"\"\"Two-dimensional table.\"\"\"\n    def head(self, n: int = 5) -> \"DataFrame\":\n        \"\"\"Return the first n rows.\"\"\"\n        return self\n",
+    )
+    .unwrap();
+    fs::write(
+        root.path().join("main.py"),
+        "from pandas import DataFrame\n\ndf = DataFrame()\ndf.head(3)\nx: int = df\ndf.nonexistent()\n",
+    )
+    .unwrap();
+
+    let mut interaction = LspInteraction::new();
+    interaction.set_root(root.path().to_path_buf());
+    interaction
+        .initialize(InitializeSettings::default())
+        .unwrap();
+    interaction.client.did_open("main.py");
+
+    // Type checking keeps replaced imports as Any (no diagnostics on df).
+    interaction
+        .client
+        .diagnostic("main.py")
+        .expect_response(json!({"items": [], "kind": "full"}))
+        .unwrap();
+
+    interaction
+        .client
+        .hover("main.py", 2, 6)
+        .expect_hover_response_with_markup(|value| {
+            value.is_some_and(|text| text.contains("Unknown"))
+        })
+        .unwrap();
+    interaction
+        .client
+        .hover("main.py", 3, 4)
+        .expect_hover_response_with_markup(|value| {
+            value.is_some_and(|text| text.contains("Unknown"))
+        })
+        .unwrap();
+    interaction
+        .client
+        .signature_help("main.py", 3, 8)
+        .expect_response_with(|help| {
+            help.is_none_or(|h| h.signatures.iter().all(|sig| !sig.label.contains("n: int")))
+        })
+        .unwrap();
+
+    interaction.shutdown().unwrap();
+}
+
+// bug = "Hover and signature help cannot see real transitive sources for replace-untyped-imports-with-any."
+#[test]
+fn hover_and_signature_help_for_replace_untyped_imports_with_any() {
+    let root = TempDir::new().unwrap();
+    fs::create_dir_all(root.path().join("site_packages/untyped_pkg")).unwrap();
+    fs::write(
+        root.path().join("pyrefly.toml"),
+        "search-path = [\".\"]\nsite-packages-path = [\"site_packages\"]\nreplace-untyped-imports-with-any = [\"untyped_pkg.*\"]\n[errors]\nuntyped-import = false\n",
+    )
+    .unwrap();
+    fs::write(
+        root.path().join("site_packages/untyped_pkg/__init__.py"),
+        "from untyped_pkg.sub import Widget\n",
+    )
+    .unwrap();
+    fs::write(
+        root.path().join("site_packages/untyped_pkg/sub.py"),
+        "class Widget:\n    \"\"\"An untyped widget.\"\"\"\n    def render(self, width: int) -> str:\n        \"\"\"Render the widget.\"\"\"\n        return \"\"\n",
+    )
+    .unwrap();
+    fs::write(
+        root.path().join("main.py"),
+        "from untyped_pkg import Widget\n\nw = Widget()\nw.render(10)\nx: int = w\nw.nonexistent()\n",
+    )
+    .unwrap();
+
+    let mut interaction = LspInteraction::new();
+    interaction.set_root(root.path().to_path_buf());
+    interaction
+        .initialize(InitializeSettings::default())
+        .unwrap();
+    interaction.client.did_open("main.py");
+
+    // Type checking keeps untyped replaced imports as Any.
+    interaction
+        .client
+        .diagnostic("main.py")
+        .expect_response(json!({"items": [], "kind": "full"}))
+        .unwrap();
+
+    interaction
+        .client
+        .hover("main.py", 2, 5)
+        .expect_hover_response_with_markup(|value| {
+            value.is_some_and(|text| text.contains("Unknown"))
+        })
+        .unwrap();
+    interaction
+        .client
+        .hover("main.py", 3, 3)
+        .expect_hover_response_with_markup(|value| {
+            value.is_some_and(|text| text.contains("Unknown"))
+        })
+        .unwrap();
+    interaction
+        .client
+        .signature_help("main.py", 3, 9)
+        .expect_response_with(|help| {
+            help.is_none_or(|h| {
+                h.signatures
+                    .iter()
+                    .all(|sig| !sig.label.contains("width: int"))
+            })
+        })
+        .unwrap();
+
+    interaction.shutdown().unwrap();
+}

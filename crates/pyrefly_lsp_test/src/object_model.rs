@@ -575,6 +575,24 @@ impl TestClient {
         self.send_request(position_params(&self.file_uri(file), line, col))
     }
 
+    pub fn signature_help(
+        &self,
+        file: &'static str,
+        line: u32,
+        col: u32,
+    ) -> ClientRequestHandle<'_, SignatureHelpRequest> {
+        let path = self.get_root_or_panic().join(file);
+        self.send_request(json!({
+            "textDocument": {
+                "uri": Uri::from_file_path(&path).unwrap().to_string()
+            },
+            "position": {
+                "line": line,
+                "character": col
+            }
+        }))
+    }
+
     pub fn provide_type(
         &self,
         file: &'static str,

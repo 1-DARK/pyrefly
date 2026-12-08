@@ -6,6 +6,7 @@
  */
 
 use std::cell::RefCell;
+use std::fs;
 
 use itertools::Itertools;
 use lsp_types::CompletionItem;
@@ -25,6 +26,7 @@ use pyrefly_lsp_test::object_model::InitializeSettings;
 use pyrefly_lsp_test::object_model::LspInteraction;
 use pyrefly_lsp_test::object_model::LspInteractionArgs;
 use serde_json::json;
+use tempfile::TempDir;
 
 use crate::test::lsp::lsp_interaction::util::get_test_files_root;
 
@@ -1330,6 +1332,105 @@ fn completion_for_import_replaced_with_any_does_not_use_library_source() {
     interaction
         .client
         .completion("module_boundary.py", 7, 16)
+        .expect_completion_response_with(|list| list.items.is_empty())
+        .unwrap();
+
+    interaction.shutdown().unwrap();
+}
+
+// bug = "Completion does not resolve transitive exports/members for replace-imports-with-any."
+#[test]
+fn completion_for_transitive_replace_imports_with_any() {
+    let root = TempDir::new().unwrap();
+    fs::create_dir_all(root.path().join("site_packages/pandas/core")).unwrap();
+    fs::write(
+        root.path().join("pyrefly.toml"),
+        "search-path = [\".\"]\nsite-packages-path = [\"site_packages\"]\nreplace-imports-with-any = [\"pandas.*\"]\n",
+    )
+    .unwrap();
+    fs::write(
+        root.path().join("site_packages/pandas/__init__.py"),
+        "from pandas.core.frame import DataFrame\n",
+    )
+    .unwrap();
+    fs::write(
+        root.path().join("site_packages/pandas/core/__init__.py"),
+        "",
+    )
+    .unwrap();
+    fs::write(
+        root.path().join("site_packages/pandas/core/frame.py"),
+        "class DataFrame:\n    def head(self, n: int = 5) -> \"DataFrame\":\n        return self\n",
+    )
+    .unwrap();
+    fs::write(
+        root.path().join("main.py"),
+        "import pandas\nfrom pandas import DataFrame\n\ndf = DataFrame()\ndf.\npandas.\n",
+    )
+    .unwrap();
+
+    let mut interaction = LspInteraction::new();
+    interaction.set_root(root.path().to_path_buf());
+    interaction
+        .initialize(InitializeSettings::default())
+        .unwrap();
+    interaction.client.did_open("main.py");
+
+    interaction
+        .client
+        .completion("main.py", 4, 3)
+        .expect_completion_response_with(|list| list.items.is_empty())
+        .unwrap();
+    interaction
+        .client
+        .completion("main.py", 5, 7)
+        .expect_completion_response_with(|list| list.items.is_empty())
+        .unwrap();
+
+    interaction.shutdown().unwrap();
+}
+
+// bug = "Completion does not resolve transitive exports/members for replace-untyped-imports-with-any."
+#[test]
+fn completion_for_replace_untyped_imports_with_any() {
+    let root = TempDir::new().unwrap();
+    fs::create_dir_all(root.path().join("site_packages/untyped_pkg")).unwrap();
+    fs::write(
+        root.path().join("pyrefly.toml"),
+        "search-path = [\".\"]\nsite-packages-path = [\"site_packages\"]\nreplace-untyped-imports-with-any = [\"untyped_pkg.*\"]\n",
+    )
+    .unwrap();
+    fs::write(
+        root.path().join("site_packages/untyped_pkg/__init__.py"),
+        "from untyped_pkg.sub import Widget\n",
+    )
+    .unwrap();
+    fs::write(
+        root.path().join("site_packages/untyped_pkg/sub.py"),
+        "class Widget:\n    def render(self, width: int) -> str:\n        return \"\"\n",
+    )
+    .unwrap();
+    fs::write(
+        root.path().join("main.py"),
+        "import untyped_pkg\nfrom untyped_pkg import Widget\n\nw = Widget()\nw.\nuntyped_pkg.\n",
+    )
+    .unwrap();
+
+    let mut interaction = LspInteraction::new();
+    interaction.set_root(root.path().to_path_buf());
+    interaction
+        .initialize(InitializeSettings::default())
+        .unwrap();
+    interaction.client.did_open("main.py");
+
+    interaction
+        .client
+        .completion("main.py", 4, 2)
+        .expect_completion_response_with(|list| list.items.is_empty())
+        .unwrap();
+    interaction
+        .client
+        .completion("main.py", 5, 12)
         .expect_completion_response_with(|list| list.items.is_empty())
         .unwrap();
 
