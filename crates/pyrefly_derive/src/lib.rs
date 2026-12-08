@@ -13,6 +13,7 @@ extern crate proc_macro;
 
 use proc_macro::TokenStream;
 
+mod shared;
 mod type_eq;
 mod type_ord;
 mod visit;

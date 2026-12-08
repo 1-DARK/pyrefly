@@ -5,50 +5,18 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-use quote::ToTokens;
-use quote::format_ident;
 use quote::quote;
 use quote::quote_spanned;
 use syn::Data;
 use syn::DeriveInput;
-use syn::Fields;
-use syn::GenericParam;
-use syn::Generics;
-use syn::parse_macro_input;
 use syn::spanned::Spanned;
 
-pub(crate) fn derive_type_ord(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
-    let input = parse_macro_input!(input as DeriveInput);
-    match derive_type_ord_impl(&input) {
-        Ok(x) => x.into_token_stream().into(),
-        Err(e) => e.to_compile_error().into(),
-    }
-}
+use crate::shared::expand;
+use crate::shared::generic_params;
+use crate::shared::variant_pattern;
 
-fn generics(
-    generics: &Generics,
-) -> syn::Result<(proc_macro2::TokenStream, proc_macro2::TokenStream)> {
-    let mut lifetimes = Vec::new();
-    let mut ts = Vec::new();
-    for param in &generics.params {
-        match param {
-            GenericParam::Lifetime(l) => {
-                lifetimes.push(&l.lifetime);
-            }
-            GenericParam::Type(t) if t.bounds.is_empty() => {
-                ts.push(&t.ident);
-            }
-            _ => {
-                return Err(syn::Error::new_spanned(
-                    param,
-                    "Unsupported generic parameter",
-                ));
-            }
-        }
-    }
-    let before = quote_spanned! { generics.span() => < #(#lifetimes,)* #(#ts: crate::type_ord::TypeOrd),* > };
-    let after = quote_spanned! { generics.span() => < #(#lifetimes,)* #(#ts),* > };
-    Ok((before, after))
+pub(crate) fn derive_type_ord(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
+    expand(input, derive_type_ord_impl)
 }
 
 /// Compare the pairs in order, returning the first ordering that is not `Equal`, like the derived
@@ -70,65 +38,33 @@ fn lexicographic(
 
 fn derive_type_ord_impl(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
     let name = &input.ident;
-    let (generics_before, generics_after) = generics(&input.generics)?;
+    let (lifetimes, ts) = generic_params(&input.generics)?;
     let type_ord = quote! { crate::type_ord::TypeOrd };
     let type_ord_ctx = quote! { crate::type_ord::TypeOrdCtx };
+    let generics = input.generics.span();
+    let generics_before = quote_spanned! { generics => < #(#lifetimes,)* #(#ts: #type_ord),* > };
+    let generics_after = quote_spanned! { generics => < #(#lifetimes,)* #(#ts),* > };
     let body = match &input.data {
-        Data::Struct(data_struct) => match &data_struct.fields {
-            Fields::Named(fields_named) => lexicographic(fields_named.named.iter().map(|field| {
-                let field_name = &field.ident;
-                (quote! { &self.#field_name }, quote! { &other.#field_name })
-            })),
-            Fields::Unnamed(fields_unnamed) => {
-                lexicographic(fields_unnamed.unnamed.iter().enumerate().map(|(i, _)| {
-                    let index = syn::Index::from(i);
-                    (quote! { &self.#index }, quote! { &other.#index })
-                }))
-            }
-            Fields::Unit => quote! { ::std::cmp::Ordering::Equal },
-        },
+        Data::Struct(data_struct) => lexicographic(
+            data_struct
+                .fields
+                .members()
+                .map(|member| (quote! { &self.#member }, quote! { &other.#member })),
+        ),
         Data::Enum(data_enum) => {
             let indices = data_enum.variants.iter().enumerate().map(|(i, variant)| {
                 let variant_name = &variant.ident;
-                let pattern = match &variant.fields {
-                    Fields::Named(_) => quote! { #name::#variant_name { .. } },
-                    Fields::Unnamed(_) => quote! { #name::#variant_name(..) },
-                    Fields::Unit => quote! { #name::#variant_name },
-                };
-                quote! { #pattern => #i }
+                quote! { #name::#variant_name { .. } => #i }
             });
             let variants = data_enum.variants.iter().map(|variant| {
-                let variant_name = &variant.ident;
-                match &variant.fields {
-                    Fields::Named(fields_named) => {
-                        let field_names: Vec<_> = fields_named.named.iter().map(|f| &f.ident).collect();
-                        let lhs: Vec<_> = (0..fields_named.named.len()).map(|i| format_ident!("lhs{i}")).collect();
-                        let rhs: Vec<_> = (0..fields_named.named.len()).map(|i| format_ident!("rhs{i}")).collect();
-                        let bind_lhs = field_names.iter().zip(&lhs).map(|(name, var)| quote! {#name: #var});
-                        let bind_rhs = field_names.iter().zip(&rhs).map(|(name, var)| quote! {#name: #var});
-                        let body = lexicographic(lhs.iter().zip(&rhs).map(|(l, r)| (quote! { #l }, quote! { #r })));
-                        quote_spanned! { variant.span() =>
-                            (#name::#variant_name { #(#bind_lhs),*  }, #name::#variant_name {  #(#bind_rhs),*  }) => {
-                                #body
-                            }
-                        }
-                    }
-                    Fields::Unnamed(fields_unnamed) => {
-                        let lhs: Vec<_> = (0..fields_unnamed.unnamed.len()).map(|i| format_ident!("lhs{i}")).collect();
-                        let rhs: Vec<_> = (0..fields_unnamed.unnamed.len()).map(|i| format_ident!("rhs{i}")).collect();
-                        let body = lexicographic(lhs.iter().zip(&rhs).map(|(l, r)| (quote! { #l }, quote! { #r })));
-                        quote_spanned! { variant.span() =>
-                            (#name::#variant_name(#(#lhs),*), #name::#variant_name(#(#rhs),*)) => {
-                                #body
-                            }
-                        }
-                    }
-                    Fields::Unit => {
-                        quote_spanned! { variant.span() =>
-                            (#name::#variant_name, #name::#variant_name) => ::std::cmp::Ordering::Equal
-                        }
-                    }
-                }
+                let (lhs_pattern, lhs) = variant_pattern(name, variant, "lhs");
+                let (rhs_pattern, rhs) = variant_pattern(name, variant, "rhs");
+                let body = lexicographic(
+                    lhs.iter()
+                        .zip(&rhs)
+                        .map(|(l, r)| (quote! { #l }, quote! { #r })),
+                );
+                quote_spanned! { variant.span() => (#lhs_pattern, #rhs_pattern) => { #body } }
             });
             quote! {
                 match (self, other) {

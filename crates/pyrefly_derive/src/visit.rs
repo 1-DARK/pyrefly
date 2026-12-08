@@ -6,17 +6,15 @@
  */
 
 use proc_macro2::TokenStream;
-use quote::ToTokens;
-use quote::format_ident;
 use quote::quote;
 use quote::quote_spanned;
 use syn::Data;
 use syn::DeriveInput;
-use syn::Fields;
-use syn::GenericParam;
-use syn::Generics;
-use syn::parse_macro_input;
 use syn::spanned::Spanned;
+
+use crate::shared::expand;
+use crate::shared::generic_params;
+use crate::shared::variant_pattern;
 
 pub(crate) fn derive_visit(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     deriver(
@@ -38,50 +36,16 @@ pub(crate) fn derive_visit_mut(input: proc_macro::TokenStream) -> proc_macro::To
     )
 }
 
-pub(crate) fn deriver(
+fn deriver(
     input: proc_macro::TokenStream,
     reff: TokenStream,
     trait_name: TokenStream,
     method_name: TokenStream,
     signature: TokenStream,
 ) -> proc_macro::TokenStream {
-    let input = parse_macro_input!(input as DeriveInput);
-    match derive_visit_impl(&input, reff, trait_name, method_name, signature) {
-        Ok(x) => x.into_token_stream().into(),
-        Err(e) => e.to_compile_error().into(),
-    }
-}
-
-fn generics(
-    generics: &Generics,
-    trait_name: &TokenStream,
-) -> syn::Result<(
-    proc_macro2::TokenStream,
-    proc_macro2::TokenStream,
-    proc_macro2::TokenStream,
-)> {
-    let mut lifetimes = Vec::new();
-    let mut ts = Vec::new();
-    for param in &generics.params {
-        match param {
-            GenericParam::Lifetime(l) => {
-                lifetimes.push(&l.lifetime);
-            }
-            GenericParam::Type(t) if t.bounds.is_empty() => {
-                ts.push(&t.ident);
-            }
-            _ => {
-                return Err(syn::Error::new_spanned(
-                    param,
-                    "Unsupported generic parameter",
-                ));
-            }
-        }
-    }
-    let lt = quote_spanned! { generics.span() => #(#lifetimes,)* };
-    let before = quote_spanned! { generics.span() => #(#ts: #trait_name<To>),* };
-    let after = quote_spanned! { generics.span() => #(#lifetimes,)* #(#ts),* };
-    Ok((lt, before, after))
+    expand(input, |input| {
+        derive_visit_impl(input, reff, trait_name, method_name, signature)
+    })
 }
 
 fn derive_visit_impl(
@@ -92,79 +56,37 @@ fn derive_visit_impl(
     signature: TokenStream,
 ) -> syn::Result<proc_macro2::TokenStream> {
     let name = &input.ident;
-    let (generics_lt, generics_before, generics_after) = generics(&input.generics, &trait_name)?;
+    let (lifetimes, ts) = generic_params(&input.generics)?;
     let (body, types) = match &input.data {
-        Data::Struct(data_struct) => match &data_struct.fields {
-            Fields::Named(fields_named) => {
-                let fields = fields_named.named.iter().map(|x| &x.ident);
-                (
-                    quote_spanned! {fields_named.span() =>
-                        #( #trait_name::#method_name(#reff self.#fields, f); )*
-                    },
-                    fields_named.named.iter().map(|x| &x.ty).collect(),
-                )
-            }
-            Fields::Unnamed(fields_unnamed) => {
-                let indices = fields_unnamed
-                    .unnamed
-                    .iter()
-                    .enumerate()
-                    .map(|(i, _)| syn::Index::from(i));
-                (
-                    quote_spanned! {fields_unnamed.span() =>
-                        #( #trait_name::#method_name(#reff self.#indices, f); )*
-                    },
-                    fields_unnamed.unnamed.iter().map(|x| &x.ty).collect(),
-                )
-            }
-            Fields::Unit => (quote! {}, Vec::new()),
-        },
+        Data::Struct(data_struct) => {
+            let members = data_struct.fields.members();
+            (
+                quote_spanned! { data_struct.fields.span() =>
+                    #( #trait_name::#method_name(#reff self.#members, f); )*
+                },
+                data_struct.fields.iter().map(|x| &x.ty).collect::<Vec<_>>(),
+            )
+        }
         Data::Enum(data_enum) => {
-            let (variants, types): (Vec<_>, Vec<_>) = data_enum
-                .variants
-                .iter()
-                .map(|variant| {
-                    let variant_name = &variant.ident;
-                    match &variant.fields {
-                        Fields::Named(fields_named) => {
-                            let fields: Vec<_> =
-                                fields_named.named.iter().map(|x| &x.ident).collect();
-                            (
-                                quote_spanned! { variant.span() =>
-                                    #name::#variant_name { #(#fields),*  } => {
-                                        #( #trait_name::#method_name(#fields, f); )*
-                                    }
-                                },
-                                fields_named.named.iter().map(|x| &x.ty).collect(),
-                            )
-                        }
-                        Fields::Unnamed(fields_unnamed) => {
-                            let fields: Vec<_> = (0..fields_unnamed.unnamed.len())
-                                .map(|i| format_ident!("x{i}"))
-                                .collect();
-                            (
-                                quote_spanned! { variant.span() =>
-                                    #name::#variant_name(#(#fields),*) => {
-                                        #( #trait_name::#method_name(#fields, f); )*
-                                    }
-                                },
-                                fields_unnamed.unnamed.iter().map(|x| &x.ty).collect(),
-                            )
-                        }
-                        Fields::Unit => (
-                            quote_spanned! { variant.span() => #name::#variant_name => {} },
-                            Vec::new(),
-                        ),
+            let variants = data_enum.variants.iter().map(|variant| {
+                let (pattern, vars) = variant_pattern(name, variant, "x");
+                quote_spanned! { variant.span() =>
+                    #pattern => {
+                        #( #trait_name::#method_name(#vars, f); )*
                     }
-                })
-                .unzip();
+                }
+            });
             (
                 quote! {
                     match self {
                         #(#variants)*
                     }
                 },
-                types.into_iter().flatten().collect(),
+                data_enum
+                    .variants
+                    .iter()
+                    .flat_map(|variant| variant.fields.iter().map(|x| &x.ty))
+                    .collect(),
             )
         }
         _ => {
@@ -175,7 +97,7 @@ fn derive_visit_impl(
         }
     };
     Ok(quote! {
-        impl <#generics_lt To, #generics_before > #trait_name<To> for #name < #generics_after > where
+        impl <#(#lifetimes,)* To, #(#ts: #trait_name<To>),* > #trait_name<To> for #name < #(#lifetimes,)* #(#ts),* > where
             #(#types : #trait_name<To>,)*
          {
             const RECURSE_CONTAINS: bool = true;
