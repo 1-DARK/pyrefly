@@ -61,6 +61,7 @@ use crate::tsp::type_facts::TYPE_FACTS_METHOD;
 use crate::tsp::type_facts::TypeFactsParams;
 use crate::tsp::validation::internal_error;
 use crate::tsp::validation::invalid_params_error;
+use crate::tsp::validation::parse_uri;
 use crate::tsp::validation::snapshot_outdated_error;
 
 struct ExtraConnectionHandle {
@@ -415,7 +416,12 @@ impl<T: TspInterface> TspServer<T> {
             }
         };
         let snapshot = params.snapshot;
-        self.answer_at_snapshot(id, reply, snapshot, || handler(params));
+        self.answer_at_snapshot(id, reply, snapshot, || {
+            // Reject a malformed URI. Any valid scheme is accepted, because the handlers resolve
+            // notebook cell URIs to notebook paths.
+            parse_uri(params.uri())?;
+            handler(params)
+        });
     }
 }
 
