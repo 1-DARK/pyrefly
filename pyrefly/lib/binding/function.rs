@@ -37,6 +37,7 @@ use ruff_python_ast::StmtExpr;
 use ruff_python_ast::StmtFunctionDef;
 use ruff_python_ast::StmtRaise;
 use ruff_python_ast::StmtReturn;
+use ruff_python_ast::TypeParam;
 use ruff_python_ast::name::Name;
 use ruff_python_ast::visitor::source_order::SourceOrderVisitor;
 use ruff_python_ast::visitor::source_order::walk_expr;
@@ -782,11 +783,26 @@ impl<'a> BindingsBuilder<'a> {
         usage: &mut Usage,
         parent: &NestingContext,
         def_index: FuncDefIndex,
+        ignore_annotations: bool,
     ) -> (
         Option<(TextRange, Idx<KeyAnnotation>)>,
         Vec<Idx<KeyLegacyTypeParam>>,
     ) {
         let tparams = x.type_params.as_mut().map(|tparams| {
+            if ignore_annotations {
+                // Type parameter names can appear in evaluated argument defaults, but their
+                // bounds, constraints, and type defaults are part of the ignored signature.
+                for param in &mut tparams.type_params {
+                    match param {
+                        TypeParam::TypeVar(param) => {
+                            param.bound = None;
+                            param.default = None;
+                        }
+                        TypeParam::ParamSpec(param) => param.default = None,
+                        TypeParam::TypeVarTuple(param) => param.default = None,
+                    }
+                }
+            }
             let owner = parent.owner_path(&self.module_info, func_name.id.as_str());
             self.type_params(
                 tparams,
@@ -802,7 +818,7 @@ impl<'a> BindingsBuilder<'a> {
         // We need to bind all the parameters expressions _after_ the type params, but before the parameter names,
         // which might shadow some types.
         for (param, default) in Ast::parameters_iter_mut(&mut x.parameters) {
-            if let Some(annotation) = param.annotation.as_deref_mut() {
+            if !ignore_annotations && let Some(annotation) = param.annotation.as_deref_mut() {
                 self.ensure_type(annotation, Some(&mut legacy), self.annotation_evaluation());
             }
             if let Some(default) = default {
@@ -810,17 +826,21 @@ impl<'a> BindingsBuilder<'a> {
             }
         }
 
-        let return_ann_with_range = mem::take(&mut x.returns).map(|e| {
-            self.to_return_annotation_with_range(
-                *e,
-                func_name,
-                class_key,
-                override_func,
-                Some(&mut legacy),
-            )
-        });
+        let return_ann_with_range = mem::take(&mut x.returns)
+            .filter(|_| !ignore_annotations)
+            .map(|e| {
+                self.to_return_annotation_with_range(
+                    *e,
+                    func_name,
+                    class_key,
+                    override_func,
+                    Some(&mut legacy),
+                )
+            });
 
-        self.bind_docstring_param_types(x, class_docstring_range, &mut legacy);
+        if !ignore_annotations {
+            self.bind_docstring_param_types(x, class_docstring_range, &mut legacy);
+        }
 
         self.add_name_definitions(&legacy);
         let legacy_tparams = legacy.lookup_keys();
@@ -1431,6 +1451,7 @@ impl<'a> BindingsBuilder<'a> {
             def_idx.usage(),
             parent,
             func_def_index,
+            decorators.has_no_type_check,
         );
 
         let docstring_range = Docstring::range_from_stmts(x.body.as_slice());
