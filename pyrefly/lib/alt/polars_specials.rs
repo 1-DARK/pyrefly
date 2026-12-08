@@ -3418,14 +3418,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         args: &Arguments,
         errors: &ErrorCollector,
     ) -> Option<Type> {
-        let schema = polars_api_schema(base)?;
-        if let Some(ArgumentValue::Present(subset)) = extract_argument(args, 0, "subset") {
-            self.resolve_named_columns(schema, positional_elements(subset).iter(), errors);
-        }
+        // `unique` checks its `subset` columns as `drop_nulls` does, and also infers its keyword
+        // arguments.
+        let result = self.polars_drop_nulls(base, args, errors)?;
         for kw in args.keywords.iter() {
             self.expr_infer(&kw.value, errors);
         }
-        Some(base.clone())
+        Some(result)
     }
 
     fn polars_drop_nulls(
