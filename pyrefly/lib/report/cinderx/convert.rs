@@ -12,7 +12,6 @@ use pyrefly_types::callable::Params;
 use pyrefly_types::class::Class;
 use pyrefly_types::identity::IdentityIgnored;
 use pyrefly_types::literal::Lit;
-use pyrefly_types::quantified::Quantified;
 use pyrefly_types::quantified::TypeVarLike;
 use pyrefly_types::type_alias::TypeAliasData;
 use pyrefly_types::type_var::Restriction;
@@ -82,15 +81,15 @@ fn callable_to_structured(
     table.insert(sty, hash)
 }
 
-/// Convert a `Quantified` type parameter to a structured variable entry.
-fn quantified_to_structured(
+/// Convert a type variable, given by its name and restriction, to a structured variable entry.
+fn variable_to_structured(
     env: &dyn TypeEnv,
-    q: &Quantified,
+    name: String,
+    restriction: &Restriction,
     table: &mut TypeTable,
     pending_class_traits: &mut Vec<(usize, Class)>,
 ) -> usize {
-    let name = q.name.to_string();
-    let bound_indices: Vec<usize> = match q.restriction(env) {
+    let bound_indices: Vec<usize> = match restriction {
         Restriction::Bound(bound) => {
             vec![type_to_structured(env, bound, table, pending_class_traits)]
         }
@@ -406,34 +405,20 @@ pub(crate) fn type_to_structured(
             )
         }
         // Variable kinds
-        Type::Quantified(q) | Type::QuantifiedValue(q) => {
-            quantified_to_structured(env, q, table, pending_class_traits)
-        }
-        Type::TypeVar(tv) => {
-            let name = tv.name(env).to_string();
-            let bound_indices: Vec<usize> = match tv.restriction(env) {
-                Restriction::Bound(bound) => {
-                    vec![type_to_structured(env, bound, table, pending_class_traits)]
-                }
-                Restriction::Constraints(constraints) => constraints
-                    .iter()
-                    .map(|c| type_to_structured(env, c, table, pending_class_traits))
-                    .collect(),
-                Restriction::ShapeExtension(extension) => extension
-                    .upper_bound_class_names()
-                    .into_iter()
-                    .map(|name| insert_simple_class(name, table))
-                    .collect(),
-                Restriction::Unrestricted => vec![],
-            };
-            let bound_hashes: Vec<u64> = bound_indices.iter().map(|&i| table.hash_at(i)).collect();
-            let hash = hash_variable(&name, &bound_hashes);
-            let sty = StructuredType::Variable {
-                name,
-                bounds: bound_indices,
-            };
-            table.insert(sty, hash)
-        }
+        Type::Quantified(q) | Type::QuantifiedValue(q) => variable_to_structured(
+            env,
+            q.name.to_string(),
+            q.restriction(env),
+            table,
+            pending_class_traits,
+        ),
+        Type::TypeVar(tv) => variable_to_structured(
+            env,
+            tv.name(env).to_string(),
+            tv.restriction(env),
+            table,
+            pending_class_traits,
+        ),
         // Literal kind
         Type::Literal(lit) => {
             let promoted_idx = match &lit.value {
