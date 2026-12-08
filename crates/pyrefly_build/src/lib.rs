@@ -5,6 +5,8 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+//! Internal to [Pyrefly](https://github.com/pyrefly-org/pyrefly), with no stable API.
+
 #![warn(clippy::all)]
 #![allow(clippy::enum_variant_names)]
 #![allow(clippy::manual_flatten)]

@@ -5,6 +5,8 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+//! Internal to [Pyrefly](https://github.com/pyrefly-org/pyrefly), with no stable API.
+
 use std::io::Read;
 use std::path::Path;
 use std::path::PathBuf;

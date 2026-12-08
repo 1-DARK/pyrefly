@@ -24,6 +24,8 @@
 #![deny(clippy::trivially_copy_pass_by_ref)]
 
 //! Utility functions that are not specific to the things Pyre does.
+//!
+//! Internal to [Pyrefly](https://github.com/pyrefly-org/pyrefly), with no stable API.
 
 pub mod absolutize;
 pub mod arc_id;
