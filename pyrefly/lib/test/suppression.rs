@@ -492,3 +492,51 @@ Module docstring.
 3 + "3"
 "#,
 );
+
+// The closing line of a multi-line call or expression is part of the diagnostic's own
+// range, and is where a suppression comment naturally goes. mypy, pyright and ty all
+// honor it there.
+testcase!(
+    bug = "A suppression is honored only on a diagnostic's first line",
+    test_pyrefly_suppression_on_last_line_of_diagnostic,
+    r#"
+def f(a: str, b: str) -> None: ...
+f(  # E: Missing argument `b` in function `f`
+    "x",
+)  # pyrefly: ignore
+
+class C: ...
+
+w = (  # E: Object of class `C` has no attribute `nope`
+    C()
+).nope  # type: ignore
+"#,
+);
+
+// A comment past the end of the diagnostic's range is not a suppression for it, which
+// is what mypy and ty do as well.
+testcase!(
+    test_pyrefly_suppression_below_diagnostic_range,
+    r#"
+z = (
+    1  # E: `+` is not supported between `Literal[1]` and `Literal['a']`
+    + "a"
+)  # pyrefly: ignore
+"#,
+);
+
+// Pyrefly and mypy report a dict display's mismatches per entry, so a diagnostic's
+// range covers only the entry's own line and a comment below the display is outside
+// it; neither suppresses here. pyright and ty report one diagnostic for the whole
+// display, whose range reaches the closing brace, which is why a comment there works
+// for them. Moving such a comment onto the entry it is meant for is a migration step
+// when porting suppressions from those checkers, not a difference in where a comment
+// attaches.
+testcase!(
+    test_pyrefly_suppression_below_multiline_dict_display,
+    r#"
+x: dict[str, str] = {
+    1: 2,  # E: `Literal[1]` is not assignable to dict key type `str`  # E: `Literal[2]` is not assignable to dict value type `str`
+}  # type: ignore
+"#,
+);
