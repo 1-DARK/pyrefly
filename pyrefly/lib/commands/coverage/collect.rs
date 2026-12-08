@@ -63,7 +63,7 @@ use crate::binding::binding::KeyExport;
 use crate::binding::binding::KeyUndecoratedFunction;
 use crate::binding::binding::ReturnTypeKind;
 use crate::binding::bindings::Bindings;
-use crate::commands::check::Handles;
+use crate::commands::check::state_and_handles;
 use crate::commands::coverage::types::*;
 use crate::error::error::Error;
 use crate::export::exports::ExportLocation;
@@ -73,7 +73,6 @@ use crate::module::finder::FindImportOptions;
 use crate::module::finder::ImportLookupMode;
 use crate::module::finder::find_import_with_mode;
 use crate::state::require::Require;
-use crate::state::state::State;
 use crate::state::state::Transaction;
 use crate::state::state::TransactionHandle;
 use crate::types::env::TypeEnv;
@@ -1978,18 +1977,8 @@ pub fn collect_module_reports(
     untyped_strict: Option<bool>,
     thread_count: ThreadCount,
 ) -> anyhow::Result<(Vec<ModuleReport>, Vec<Error>)> {
-    let expanded_file_list = config_finder.checkpoint(files_to_check.files_iter())?;
-    let state = State::new(config_finder, thread_count);
-    let holder = Forgetter::new(state, false);
-    let handles = Handles::new(expanded_file_list);
-    let (handles, _, sourcedb_errors) = handles.all(holder.as_ref().config_finder());
-
-    if !sourcedb_errors.is_empty() {
-        for error in sourcedb_errors {
-            error.print();
-        }
-        return Err(anyhow::anyhow!("Failed to query sourcedb."));
-    }
+    let (holder, handles) =
+        state_and_handles(files_to_check.as_ref(), config_finder, thread_count)?;
 
     let shadowed = if prefer_stubs {
         py_paths_shadowed_by_pyi(&handles)

@@ -30,7 +30,7 @@ use starlark_map::Hashed;
 
 use crate::annotation::format_annotation;
 use crate::binding::binding::Key;
-use crate::commands::check::Handles;
+use crate::commands::check::state_and_handles;
 use crate::commands::config_finder::ConfigConfigurerWrapper;
 use crate::commands::files::FilesArgs;
 use crate::commands::util::CommandExitStatus;
@@ -41,7 +41,6 @@ use crate::state::ide::ImportEdit;
 use crate::state::ide::insert_from_import_edit;
 use crate::state::lsp::AnnotationKind;
 use crate::state::require::Require;
-use crate::state::state::State;
 use crate::types::class::Class;
 use crate::types::env::TypeEnv;
 use crate::types::heap::TypeHeap;
@@ -342,10 +341,8 @@ impl InferArgs {
         flags: InferFlags,
         thread_count: ThreadCount,
     ) -> anyhow::Result<CommandExitStatus> {
-        let expanded_file_list = config_finder.checkpoint(files_to_check.files_iter())?;
-        let state = State::new(config_finder, thread_count);
-        let holder = Forgetter::new(state, false);
-        let handles = Handles::new(expanded_file_list);
+        let (holder, handles) =
+            state_and_handles(files_to_check.as_ref(), config_finder, thread_count)?;
         // Use Exports as the default require level for dependency modules —
         // only the files being inferred need Everything.
         let mut forgetter = Forgetter::new(
@@ -356,13 +353,6 @@ impl InferArgs {
         let mut cancellable_transaction = holder.as_ref().cancellable_transaction();
         let transaction = forgetter.as_mut();
 
-        let (handles, _, sourcedb_errors) = handles.all(holder.as_ref().config_finder());
-        if !sourcedb_errors.is_empty() {
-            for error in sourcedb_errors {
-                error.print();
-            }
-            return Err(anyhow::anyhow!("Failed to query sourcedb."));
-        }
         // Type-check all handles at once so the work can be parallelised across
         // the thread pool, instead of checking one file at a time sequentially.
         transaction.run(&handles, Require::Everything, None);

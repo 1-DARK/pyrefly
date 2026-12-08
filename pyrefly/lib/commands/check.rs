@@ -1306,6 +1306,26 @@ fn write_error_codeclimate_to_console(
     buffered_write_error_codeclimate(io::stdout().lock(), relative_to, errors)
 }
 
+/// Creates the state for a command that runs over `files_to_check`, with the handles of the files.
+/// Fails if the source database cannot resolve the files.
+pub fn state_and_handles(
+    files_to_check: &dyn Includes,
+    config_finder: ConfigFinder,
+    thread_count: ThreadCount,
+) -> anyhow::Result<(Forgetter<State>, Vec<Handle>)> {
+    let expanded_file_list = config_finder.checkpoint(files_to_check.files_iter())?;
+    let holder = Forgetter::new(State::new(config_finder, thread_count), false);
+    let (handles, _, sourcedb_errors) =
+        Handles::new(expanded_file_list).all(holder.as_ref().config_finder());
+    if !sourcedb_errors.is_empty() {
+        for error in sourcedb_errors {
+            error.print();
+        }
+        return Err(anyhow::anyhow!("Failed to query sourcedb."));
+    }
+    Ok((holder, handles))
+}
+
 /// A data structure to facilitate the creation of handles for all the files we want to check.
 pub struct Handles {
     /// A mapping from a file to all other information needed to create a `Handle`.

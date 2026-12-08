@@ -14,12 +14,11 @@ use pyrefly_util::forgetter::Forgetter;
 use pyrefly_util::fs_anyhow;
 use pyrefly_util::thread_pool::ThreadCount;
 
-use crate::commands::check::Handles;
+use crate::commands::check::state_and_handles;
 use crate::commands::config_finder::ConfigConfigurerWrapper;
 use crate::commands::files::FilesArgs;
 use crate::commands::util::CommandExitStatus;
 use crate::state::require::Require;
-use crate::state::state::State;
 use crate::stubgen::emit::emit_stub;
 use crate::stubgen::extract::ExtractConfig;
 use crate::stubgen::extract::extract_module_stub;
@@ -59,10 +58,8 @@ impl StubgenArgs {
         let (files_to_check, config_finder, _) =
             self.files.resolve(self.config_override, wrapper)?;
 
-        let expanded_file_list = config_finder.checkpoint(files_to_check.files_iter())?;
-        let state = State::new(config_finder, thread_count);
-        let holder = Forgetter::new(state, false);
-        let handles = Handles::new(expanded_file_list);
+        let (holder, handles) =
+            state_and_handles(files_to_check.as_ref(), config_finder, thread_count)?;
         // `Require::Exports` is the retention level for every module reached through an import.
         // Stubgen reads the AST, bindings and answers only of the module it is stubbing, so
         // imported modules need to retain no more than `check` retains for them. Passing
@@ -73,14 +70,6 @@ impl StubgenArgs {
             true,
         );
         let transaction = forgetter.as_mut();
-
-        let (handles, _, sourcedb_errors) = handles.all(holder.as_ref().config_finder());
-        if !sourcedb_errors.is_empty() {
-            for error in sourcedb_errors {
-                error.print();
-            }
-            return Err(anyhow::anyhow!("Failed to query sourcedb."));
-        }
 
         let config = ExtractConfig {
             include_private: self.include_private,
