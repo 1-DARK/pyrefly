@@ -497,17 +497,16 @@ Module docstring.
 // range, and is where a suppression comment naturally goes. mypy, pyright and ty all
 // honor it there.
 testcase!(
-    bug = "A suppression is honored only on a diagnostic's first line",
     test_pyrefly_suppression_on_last_line_of_diagnostic,
     r#"
 def f(a: str, b: str) -> None: ...
-f(  # E: Missing argument `b` in function `f`
+f(
     "x",
 )  # pyrefly: ignore
 
 class C: ...
 
-w = (  # E: Object of class `C` has no attribute `nope`
+w = (
     C()
 ).nope  # type: ignore
 "#,
