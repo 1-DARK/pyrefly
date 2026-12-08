@@ -49,16 +49,18 @@ pub(crate) fn path_is_from_stubs_package(path: &Path) -> bool {
     })
 }
 
-fn same_module_path_compare(left: InternedPath, right: InternedPath) -> Ordering {
+/// Orders the paths of one module by precedence: a `.pyi` stub comes before a file of any other
+/// kind, and then a path in a `-stubs` package comes before one outside it.
+pub(crate) fn same_module_path_compare(left: &Path, right: &Path) -> Ordering {
     match (
-        left.as_path().extension().and_then(OsStr::to_str),
-        right.as_path().extension().and_then(OsStr::to_str),
+        left.extension().and_then(OsStr::to_str),
+        right.extension().and_then(OsStr::to_str),
     ) {
-        (Some("pyi"), Some("py")) => Ordering::Less,
-        (Some("py"), Some("pyi")) => Ordering::Greater,
+        (Some("pyi"), Some(extension)) if extension != "pyi" => Ordering::Less,
+        (Some(extension), Some("pyi")) if extension != "pyi" => Ordering::Greater,
         _ => match (
-            path_is_from_stubs_package(left.as_path()),
-            path_is_from_stubs_package(right.as_path()),
+            path_is_from_stubs_package(left),
+            path_is_from_stubs_package(right),
         ) {
             (true, false) => Ordering::Less,
             (false, true) => Ordering::Greater,
@@ -362,9 +364,9 @@ impl PythonLibraryManifest {
                 self.srcs.insert(normalized_module, paths);
             }
         }
-        self.srcs
-            .values_mut()
-            .for_each(|paths| paths.sort_by(|left, right| same_module_path_compare(*left, *right)));
+        self.srcs.values_mut().for_each(|paths| {
+            paths.sort_by(|left, right| same_module_path_compare(left.as_path(), right.as_path()))
+        });
     }
 
     fn replace_alias_deps(&mut self, aliases: &SmallMap<Target, Target>) {

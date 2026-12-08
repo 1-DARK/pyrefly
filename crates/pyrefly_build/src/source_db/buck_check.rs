@@ -5,8 +5,6 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-use std::cmp::Ordering;
-use std::ffi::OsStr;
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -23,6 +21,7 @@ use tracing::debug;
 use vec1::Vec1;
 
 use crate::handle::Handle;
+use crate::query::same_module_path_compare;
 use crate::source_db::LiveSourceDatabase;
 use crate::source_db::ModuleEnumerator;
 use crate::source_db::SourceDatabase;
@@ -45,15 +44,6 @@ fn strip_stubs_suffix(path: &Path) -> PathBuf {
             }
         })
         .collect()
-}
-
-fn path_is_from_stubs_package(path: &Path) -> bool {
-    path.components().any(|component| {
-        component
-            .as_os_str()
-            .to_str()
-            .is_some_and(|component| component.ends_with("-stubs"))
-    })
 }
 
 fn read_manifest_file_data(
@@ -118,24 +108,6 @@ fn read_manifest_files(
     Ok(result)
 }
 
-fn same_module_path_compare(left: &ModulePath, right: &ModulePath) -> Ordering {
-    match (
-        left.as_path().extension().and_then(OsStr::to_str),
-        right.as_path().extension().and_then(OsStr::to_str),
-    ) {
-        (Some("pyi"), Some(extension)) if extension != "pyi" => Ordering::Less,
-        (Some(extension), Some("pyi")) if extension != "pyi" => Ordering::Greater,
-        _ => match (
-            path_is_from_stubs_package(left.as_path()),
-            path_is_from_stubs_package(right.as_path()),
-        ) {
-            (true, false) => Ordering::Less,
-            (false, true) => Ordering::Greater,
-            _ => Ordering::Equal,
-        },
-    }
-}
-
 fn create_manifest_item_index(
     items: impl Iterator<Item = ManifestItem>,
 ) -> SmallMap<ModuleName, Vec1<ModulePath>> {
@@ -150,7 +122,7 @@ fn create_manifest_item_index(
     accumulated
         .into_iter()
         .map(|(name, mut paths)| {
-            paths.sort_by(same_module_path_compare);
+            paths.sort_by(|left, right| same_module_path_compare(left.as_path(), right.as_path()));
             (name, Vec1::try_from_vec(paths).unwrap())
         })
         .collect()
