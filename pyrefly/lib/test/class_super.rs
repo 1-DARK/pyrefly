@@ -479,7 +479,6 @@ class UnannotatedChild(UnannotatedParent):
 // argument to `super(A, ...)` as `A` itself; mypy, pyright and ty all accept these.
 // A bound unrelated to the first argument stays an error in every checker.
 testcase!(
-    bug = "A bounded type variable is rejected as the second argument to `super`",
     test_super_explicit_bounded_type_var,
     r#"
 from typing import TypeVar
@@ -504,16 +503,16 @@ T = TypeVar("T", bound=A)
 U = TypeVar("U", bound=Unrelated)
 
 def from_class(cls: type[T]) -> str:
-    return super(A, cls).make()  # E: Expected second argument to `super` to be a class object or instance, got `type[T]`
+    return super(A, cls).make()
 
 def from_instance(x: T) -> int:
-    return super(A, x).m()  # E: Expected second argument to `super` to be a class object or instance, got `T`
+    return super(A, x).m()
 
 def from_concrete(cls: type[A]) -> str:
     return super(A, cls).make()
 
 def unrelated_bound(cls: type[U]) -> None:
-    super(A, cls).make()  # E: Expected second argument to `super` to be a class object or instance, got `type[U]`
+    super(A, cls).make()  # E: `Unrelated` is not an instance or subclass of `type[A]`
 "#,
 );
 
@@ -535,6 +534,6 @@ def concrete(cls: type[A]) -> A:
     return super(A, cls).__new__(cls)  # E: Argument `type[A]` is not assignable to parameter `cls` with type `type[Self@A]`
 
 def bounded(cls: type[T]) -> T:
-    return super(A, cls).__new__(cls)  # E: Expected second argument to `super` to be a class object or instance, got `type[T]`
+    return super(A, cls).__new__(cls)  # E: Returned type `Self@A` is not assignable to declared return type `T`  # E: Argument `type[T]` is not assignable to parameter `cls` with type `type[Self@A]`
 "#,
 );

@@ -4421,6 +4421,16 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         lookup_cls.cloned()
     }
 
+    /// A type variable stands in for its upper bound when `super` resolves its
+    /// second argument: the bound fixes the MRO that attribute lookup walks, and
+    /// every value of the variable is an instance or subclass of it.
+    fn super_obj_upper_bound<'t>(&'t self, ty: &'t Type) -> &'t Type {
+        match ty {
+            Type::Quantified(q) if let Restriction::Bound(bound) = q.restriction(self) => bound,
+            _ => ty,
+        }
+    }
+
     fn solve_super_binding(
         &self,
         style: &SuperStyle,
@@ -4473,10 +4483,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                                 }
                             )
                 };
-                match self.get_idx(*obj_binding).ty() {
+                match self.super_obj_upper_bound(self.get_idx(*obj_binding).ty()) {
                             Type::Any(style) => style.propagate(),
                             Type::ClassType(obj_cls) => make_super_instance(obj_cls, &|| SuperObj::Instance(obj_cls.clone())),
-                            Type::Type(f) if let Type::ClassType(obj_cls) = &**f => {
+                            Type::Type(f) if let Type::ClassType(obj_cls) = self.super_obj_upper_bound(f) => {
                                 make_super_instance(obj_cls, &|| SuperObj::Class(obj_cls.clone()))
                             }
                             Type::ClassDef(obj_cls) => {
