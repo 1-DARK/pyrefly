@@ -44,6 +44,7 @@ use lsp_types::DidSaveTextDocumentNotification;
 use lsp_types::DocumentDiagnosticRequest;
 use lsp_types::DocumentHighlightRequest;
 use lsp_types::ExitNotification;
+use lsp_types::FileChangeType;
 use lsp_types::FoldingRangeRequest;
 use lsp_types::HoverRequest;
 use lsp_types::ImplementationRequest;
@@ -201,22 +202,12 @@ impl<'a> ClientRequestHandle<'a, HoverRequest> {
     }
 }
 
-impl<'a> ClientRequestHandle<'a, DefinitionRequest> {
-    pub fn expect_definition_response_from_root(
-        self,
-        file: &'static str,
-        line_start: u32,
-        char_start: u32,
-        line_end: u32,
-        char_end: u32,
-    ) -> Result<(), LspMessageError> {
-        self.client.expect_definition_response_from_root(
-            self.id, file, line_start, char_start, line_end, char_end,
-        )
-    }
-}
+/// Requests whose response is the location of a definition.
+pub trait DefinitionLikeRequest: lsp_types::Request {}
+impl DefinitionLikeRequest for DefinitionRequest {}
+impl DefinitionLikeRequest for TypeDefinitionRequest {}
 
-impl<'a> ClientRequestHandle<'a, TypeDefinitionRequest> {
+impl<'a, R: DefinitionLikeRequest> ClientRequestHandle<'a, R> {
     pub fn expect_definition_response_from_root(
         self,
         file: &'static str,
@@ -269,6 +260,22 @@ impl<'a> ServerRequestHandle<'a, ConfigurationRequest> {
     }
 }
 
+/// The parameters of a request at a position in a document.
+fn position_params(uri: &Uri, line: u32, character: u32) -> Value {
+    json!({
+        "textDocument": { "uri": uri },
+        "position": { "line": line, "character": character },
+    })
+}
+
+/// An LSP range from its start and end positions.
+fn range(start_line: u32, start_char: u32, end_line: u32, end_char: u32) -> Value {
+    json!({
+        "start": { "line": start_line, "character": start_char },
+        "end": { "line": end_line, "character": end_char },
+    })
+}
+
 pub struct TestClient {
     conn: Option<Connection>,
     root: Option<PathBuf>,
@@ -315,6 +322,11 @@ impl TestClient {
         self.root
             .clone()
             .expect("Root not set, please call set_root")
+    }
+
+    /// The URI of `file`, relative to the root.
+    fn file_uri(&self, file: &str) -> Uri {
+        Uri::from_file_path(self.get_root_or_panic().join(file)).unwrap()
     }
 
     fn next_request_id(&self) -> RequestId {
@@ -434,16 +446,7 @@ impl TestClient {
         line: u32,
         col: u32,
     ) -> ClientRequestHandle<'_, TypeDefinitionRequest> {
-        let path = self.get_root_or_panic().join(file);
-        self.send_request(json!({
-            "textDocument": {
-                "uri": Uri::from_file_path(&path).unwrap().to_string(),
-            },
-            "position": {
-                "line": line,
-                "character": col,
-            },
-        }))
+        self.send_request(position_params(&self.file_uri(file), line, col))
     }
 
     pub fn definition(
@@ -452,16 +455,7 @@ impl TestClient {
         line: u32,
         col: u32,
     ) -> ClientRequestHandle<'_, DefinitionRequest> {
-        let path = self.get_root_or_panic().join(file);
-        self.send_request(json!({
-            "textDocument": {
-                "uri": Uri::from_file_path(&path).unwrap().to_string(),
-            },
-            "position": {
-                "line": line,
-                "character": col,
-            },
-        }))
+        self.send_request(position_params(&self.file_uri(file), line, col))
     }
 
     pub fn implementation(
@@ -470,16 +464,7 @@ impl TestClient {
         line: u32,
         col: u32,
     ) -> ClientRequestHandle<'_, ImplementationRequest> {
-        let path = self.get_root_or_panic().join(file);
-        self.send_request(json!({
-            "textDocument": {
-                "uri": Uri::from_file_path(&path).unwrap().to_string(),
-            },
-            "position": {
-                "line": line,
-                "character": col,
-            },
-        }))
+        self.send_request(position_params(&self.file_uri(file), line, col))
     }
 
     pub fn did_open(&self, file: &'static str) {
@@ -495,10 +480,9 @@ impl TestClient {
     }
 
     pub fn did_close(&self, file: &'static str) {
-        let path = self.get_root_or_panic().join(file);
         self.send_notification::<DidCloseTextDocumentNotification>(json!({
             "textDocument": {
-                "uri": Uri::from_file_path(&path).unwrap().to_string(),
+                "uri": self.file_uri(file),
             },
         }));
     }
@@ -523,10 +507,9 @@ impl TestClient {
     }
 
     pub fn did_change(&self, file: &str, contents: &str) {
-        let path = self.get_root_or_panic().join(file);
         self.send_notification::<DidChangeTextDocumentNotification>(json!({
             "textDocument": {
-                "uri": Uri::from_file_path(&path).unwrap().to_string(),
+                "uri": self.file_uri(file),
                 "languageId": "python",
                 "version": 2
             },
@@ -537,10 +520,9 @@ impl TestClient {
     }
 
     pub fn did_save(&self, file: &str) {
-        let path = self.get_root_or_panic().join(file);
         self.send_notification::<DidSaveTextDocumentNotification>(json!({
             "textDocument": {
-                "uri": Uri::from_file_path(&path).unwrap().to_string(),
+                "uri": self.file_uri(file),
             },
         }));
     }
@@ -560,26 +542,16 @@ impl TestClient {
         line: u32,
         col: u32,
     ) -> ClientRequestHandle<'_, CompletionRequest> {
-        let path = self.get_root_or_panic().join(file);
-        self.send_request(json!({
-            "textDocument": {
-                "uri": Uri::from_file_path(&path).unwrap().to_string()
-            },
-            "position": {
-                "line": line,
-                "character": col
-            }
-        }))
+        self.send_request(position_params(&self.file_uri(file), line, col))
     }
 
     pub fn diagnostic(
         &self,
         file: &'static str,
     ) -> ClientRequestHandle<'_, DocumentDiagnosticRequest> {
-        let path = self.get_root_or_panic().join(file);
         self.send_request(json!({
         "textDocument": {
-            "uri": Uri::from_file_path(&path).unwrap().to_string()
+            "uri": self.file_uri(file)
         }}))
     }
 
@@ -587,10 +559,9 @@ impl TestClient {
         &self,
         file: &'static str,
     ) -> ClientRequestHandle<'_, FoldingRangeRequest> {
-        let path = self.get_root_or_panic().join(file);
         self.send_request(json!({
             "textDocument": {
-                "uri": Uri::from_file_path(&path).unwrap().to_string()
+                "uri": self.file_uri(file)
             }
         }))
     }
@@ -601,16 +572,7 @@ impl TestClient {
         line: u32,
         col: u32,
     ) -> ClientRequestHandle<'_, HoverRequest> {
-        let path = self.get_root_or_panic().join(file);
-        self.send_request(json!({
-            "textDocument": {
-                "uri": Uri::from_file_path(&path).unwrap().to_string()
-            },
-            "position": {
-                "line": line,
-                "character": col
-            }
-        }))
+        self.send_request(position_params(&self.file_uri(file), line, col))
     }
 
     pub fn provide_type(
@@ -619,10 +581,9 @@ impl TestClient {
         line: u32,
         col: u32,
     ) -> ClientRequestHandle<'_, ProvideType> {
-        let path = self.get_root_or_panic().join(file);
         self.send_request(json!({
             "textDocument": {
-                "uri": Uri::from_file_path(&path).unwrap().to_string()
+                "uri": self.file_uri(file)
             },
             "positions": [{
                 "line": line,
@@ -638,19 +599,9 @@ impl TestClient {
         col: u32,
         include_declaration: bool,
     ) -> ClientRequestHandle<'_, ReferencesRequest> {
-        let path = self.get_root_or_panic().join(file);
-        self.send_request(json!({
-            "textDocument": {
-                "uri": Uri::from_file_path(&path).unwrap().to_string()
-            },
-            "position": {
-                "line": line,
-                "character": col
-            },
-            "context": {
-                "includeDeclaration": include_declaration
-            },
-        }))
+        let mut params = position_params(&self.file_uri(file), line, col);
+        params["context"] = json!({ "includeDeclaration": include_declaration });
+        self.send_request(params)
     }
 
     pub fn send_workspace_symbol(
@@ -668,21 +619,11 @@ impl TestClient {
         end_line: u32,
         end_char: u32,
     ) -> ClientRequestHandle<'_, InlayHintRequest> {
-        let path = self.get_root_or_panic().join(file);
         self.send_request(json!({
             "textDocument": {
-                "uri": Uri::from_file_path(&path).unwrap().to_string()
+                "uri": self.file_uri(file)
             },
-            "range": {
-                "start": {
-                    "line": start_line,
-                    "character": start_char
-                },
-                "end": {
-                    "line": end_line,
-                    "character": end_char
-                }
-            }
+            "range": range(start_line, start_char, end_line, end_char)
         }))
     }
 
@@ -706,38 +647,26 @@ impl TestClient {
         }))
     }
 
+    fn file_changed(&self, file: &str, change: FileChangeType) {
+        self.send_notification::<DidChangeWatchedFilesNotification>(json!({
+            "changes": [{ "uri": self.file_uri(file), "type": change }],
+        }));
+    }
+
     /// Send a file creation event notification
     #[allow(dead_code)]
     pub fn file_created(&self, file: &str) {
-        let path = self.get_root_or_panic().join(file);
-        self.send_notification::<DidChangeWatchedFilesNotification>(json!({
-            "changes": [{
-                "uri": Uri::from_file_path(&path).unwrap().to_string(),
-                "type": 1,  // CREATED
-            }],
-        }));
+        self.file_changed(file, FileChangeType::Created);
     }
 
     /// Send a file modification event notification
     pub fn file_modified(&self, file: &str) {
-        let path = self.get_root_or_panic().join(file);
-        self.send_notification::<DidChangeWatchedFilesNotification>(json!({
-            "changes": [{
-                "uri": Uri::from_file_path(&path).unwrap().to_string(),
-                "type": 2,  // CHANGED
-            }],
-        }));
+        self.file_changed(file, FileChangeType::Changed);
     }
 
     /// Send a file deletion event notification
     pub fn file_deleted(&self, file: &str) {
-        let path = self.get_root_or_panic().join(file);
-        self.send_notification::<DidChangeWatchedFilesNotification>(json!({
-            "changes": [{
-                "uri": Uri::from_file_path(&path).unwrap().to_string(),
-                "type": 3,  // DELETED
-            }],
-        }));
+        self.file_changed(file, FileChangeType::Deleted);
     }
 
     pub fn get_initialize_params(&self, settings: &InitializeSettings) -> Value {
@@ -884,7 +813,14 @@ impl TestClient {
         expected: Value,
     ) -> Result<(), LspMessageError> {
         let expected: ResponseError = serde_json::from_value(expected).unwrap();
-        let actual = self.expect_message(&format!("Response error id={}", id), |msg| {
+        let actual = self.expect_response_error_for(id)?;
+        assert_eq!(json!(expected), json!(actual));
+        Ok(())
+    }
+
+    /// Waits for the response to the request `id`, which must be an error.
+    fn expect_response_error_for(&self, id: RequestId) -> Result<ResponseError, LspMessageError> {
+        self.expect_message(&format!("Response error id={}", id), |msg| {
             if let Message::Response(x) = msg
                 && x.id == id
             {
@@ -892,9 +828,7 @@ impl TestClient {
             } else {
                 None
             }
-        })?;
-        assert_eq!(json!(expected), json!(actual));
-        Ok(())
+        })
     }
 
     pub fn expect_response_error_code(
@@ -902,15 +836,7 @@ impl TestClient {
         id: RequestId,
         expected: i32,
     ) -> Result<(), LspMessageError> {
-        let actual = self.expect_message(&format!("Response error id={}", id), |msg| {
-            if let Message::Response(x) = msg
-                && x.id == id
-            {
-                Some(Ok(x.error.unwrap()))
-            } else {
-                None
-            }
-        })?;
+        let actual = self.expect_response_error_for(id)?;
         assert_eq!(actual.code, expected);
         Ok(())
     }
@@ -966,33 +892,43 @@ impl TestClient {
         })
     }
 
+    /// Waits for a `publishDiagnostics` notification that `matcher` matches, where the matcher
+    /// returns as for `expect_message`.
+    fn expect_publish_diagnostics(
+        &self,
+        description: &str,
+        matcher: impl Fn(PublishDiagnosticsParams) -> Option<Result<(), LspMessageError>>,
+    ) -> Result<(), LspMessageError> {
+        self.expect_message(description, |msg| {
+            if let Message::Notification(x) = msg
+                && x.method == PublishDiagnosticsNotification::METHOD.as_str()
+            {
+                matcher(serde_json::from_value(x.params).unwrap())
+            } else {
+                None
+            }
+        })
+    }
+
     /// Wait for a publishDiagnostics notification, then check if it contains the message
     pub fn expect_publish_diagnostics_eventual_message_contains(
         &self,
         path: PathBuf,
         message: &str,
     ) -> Result<(), LspMessageError> {
-        self.expect_message(
+        self.expect_publish_diagnostics(
             &format!(
                 "publishDiagnostics notification containing message '{message}' for file: {}",
                 path.display()
             ),
-            |msg| {
-                if let Message::Notification(x) = msg
-                    && x.method == PublishDiagnosticsNotification::METHOD.as_str()
+            |params| {
+                if params.uri.to_file_path().ok().as_ref() == Some(&path)
+                    && params
+                        .diagnostics
+                        .iter()
+                        .any(|d| matches!(&d.message, lsp_types::Message::String(s) if s.contains(message)))
                 {
-                    let params: PublishDiagnosticsParams =
-                        serde_json::from_value(x.params).unwrap();
-                    if params.uri.to_file_path().ok().as_ref() == Some(&path)
-                        && params
-                            .diagnostics
-                            .iter()
-                            .any(|d| matches!(&d.message, lsp_types::Message::String(s) if s.contains(message)))
-                    {
-                        Some(Ok(()))
-                    } else {
-                        None
-                    }
+                    Some(Ok(()))
                 } else {
                     None
                 }
@@ -1007,22 +943,14 @@ impl TestClient {
         &self,
         path: PathBuf,
     ) -> Result<(), LspMessageError> {
-        self.expect_message(
+        self.expect_publish_diagnostics(
             &format!(
                 "publishDiagnostics notification for file: {}",
                 path.display()
             ),
-            |msg| {
-                if let Message::Notification(x) = msg
-                    && x.method == PublishDiagnosticsNotification::METHOD.as_str()
-                {
-                    let params =
-                        serde_json::from_value::<PublishDiagnosticsParams>(x.params).unwrap();
-                    if params.uri.to_file_path().unwrap() == path {
-                        Some(Ok(()))
-                    } else {
-                        None
-                    }
+            |params| {
+                if params.uri.to_file_path().unwrap() == path {
+                    Some(Ok(()))
                 } else {
                     None
                 }
@@ -1037,24 +965,14 @@ impl TestClient {
         path: PathBuf,
         count: usize,
     ) -> Result<(), LspMessageError> {
-        self.expect_message(
+        self.expect_publish_diagnostics(
             &format!(
                 "publishDiagnostics notification with {count} errors for file: {}",
                 path.display()
             ),
-            |msg| {
-                if let Message::Notification(x) = msg
-                    && x.method == PublishDiagnosticsNotification::METHOD.as_str()
-                {
-                    let params =
-                        serde_json::from_value::<PublishDiagnosticsParams>(x.params).unwrap();
-                    if params.uri.to_file_path().unwrap() == path
-                        && params.diagnostics.len() == count
-                    {
-                        Some(Ok(()))
-                    } else {
-                        None
-                    }
+            |params| {
+                if params.uri.to_file_path().unwrap() == path && params.diagnostics.len() == count {
+                    Some(Ok(()))
                 } else {
                     None
                 }
@@ -1069,31 +987,23 @@ impl TestClient {
         path: PathBuf,
         count: usize,
     ) -> Result<(), LspMessageError> {
-        self.expect_message(
+        self.expect_publish_diagnostics(
             &format!(
                 "Next publishDiagnostics notification for file {} should have {count} errors",
                 path.display()
             ),
-            |msg| {
-                if let Message::Notification(x) = msg
-                    && x.method == PublishDiagnosticsNotification::METHOD.as_str()
-                {
-                    let params =
-                        serde_json::from_value::<PublishDiagnosticsParams>(x.params).unwrap();
-                    if params.uri.to_file_path().unwrap() == path {
-                        if params.diagnostics.len() == count {
-                            Some(Ok(()))
-                        } else {
-                            Some(Err(LspMessageError::Custom {
-                                description: format!(
-                                    "Expected next publish diagnostics for file {} to have {count} errors, but got {}",
-                                    path.display(),
-                                    params.diagnostics.len()
-                                ),
-                            }))
-                        }
+            |params| {
+                if params.uri.to_file_path().unwrap() == path {
+                    if params.diagnostics.len() == count {
+                        Some(Ok(()))
                     } else {
-                        None
+                        Some(Err(LspMessageError::Custom {
+                            description: format!(
+                                "Expected next publish diagnostics for file {} to have {count} errors, but got {}",
+                                path.display(),
+                                params.diagnostics.len()
+                            ),
+                        }))
                     }
                 } else {
                     None
@@ -1110,31 +1020,23 @@ impl TestClient {
         min: usize,
         max: usize,
     ) -> Result<(), LspMessageError> {
-        self.expect_message(
+        self.expect_publish_diagnostics(
             &format!(
                 "Next publishDiagnostics notification for file {} should have {min}-{max} errors",
                 path.display()
             ),
-            |msg| {
-                if let Message::Notification(x) = msg
-                    && x.method == PublishDiagnosticsNotification::METHOD.as_str()
-                {
-                    let params =
-                        serde_json::from_value::<PublishDiagnosticsParams>(x.params).unwrap();
-                    if params.uri.to_file_path().unwrap() == path {
-                        if params.diagnostics.len() >= min && params.diagnostics.len() <= max {
-                            Some(Ok(()))
-                        } else {
-                            Some(Err(LspMessageError::Custom {
-                                description: format!(
-                                    "Expected next publish diagnostics for file {} to have {min}-{max} errors, but got {}",
-                                    path.display(),
-                                    params.diagnostics.len()
-                                ),
-                            }))
-                        }
+            |params| {
+                if params.uri.to_file_path().unwrap() == path {
+                    if params.diagnostics.len() >= min && params.diagnostics.len() <= max {
+                        Some(Ok(()))
                     } else {
-                        None
+                        Some(Err(LspMessageError::Custom {
+                            description: format!(
+                                "Expected next publish diagnostics for file {} to have {min}-{max} errors, but got {}",
+                                path.display(),
+                                params.diagnostics.len()
+                            ),
+                        }))
                     }
                 } else {
                     None
@@ -1149,19 +1051,11 @@ impl TestClient {
         uri: &Uri,
         count: usize,
     ) -> Result<(), LspMessageError> {
-        self.expect_message(
+        self.expect_publish_diagnostics(
             &format!("publishDiagnostics notification {count} errors for uri: {uri}"),
-            |msg| {
-                if let Message::Notification(x) = msg
-                    && x.method == PublishDiagnosticsNotification::METHOD.as_str()
-                {
-                    let params: PublishDiagnosticsParams =
-                        serde_json::from_value(x.params).unwrap();
-                    if params.uri == *uri && params.diagnostics.len() == count {
-                        Some(Ok(()))
-                    } else {
-                        None
-                    }
+            |params| {
+                if params.uri == *uri && params.diagnostics.len() == count {
+                    Some(Ok(()))
                 } else {
                     None
                 }
@@ -1183,11 +1077,8 @@ impl TestClient {
             id,
             json!(
             {
-                "uri": Uri::from_file_path(self.get_root_or_panic().join(file)).unwrap().to_string(),
-                "range": {
-                    "start": {"line": line_start, "character": char_start},
-                    "end": {"line": line_end, "character": char_end}
-                },
+                "uri": self.file_uri(file),
+                "range": range(line_start, char_start, line_end, char_end),
                 }),
         )
     }
@@ -1201,11 +1092,8 @@ impl TestClient {
             .into_iter()
             .map(|(file, line_start, char_start, line_end, char_end)| {
                 json!({
-                    "uri": Uri::from_file_path(self.get_root_or_panic().join(file)).unwrap().to_string(),
-                    "range": {
-                        "start": {"line": line_start, "character": char_start},
-                        "end": {"line": line_end, "character": char_end}
-                    },
+                    "uri": self.file_uri(file),
+                    "range": range(line_start, char_start, line_end, char_end),
                 })
             })
             .collect();
@@ -1297,10 +1185,7 @@ impl TestClient {
                         "href": "https://pyrefly.org/en/docs/error-kinds/#untyped-import"
                     },
                     "message": format!("Cannot find type stubs for module `{}`\n  Hint: install the `{}-stubs` package", package_name, package_name),
-                    "range": {
-                        "start": {"line": line, "character": start_character},
-                        "end": {"line": line, "character": end_character}
-                    },
+                    "range": range(line, start_character, line, end_character),
                     "severity": severity,
                     "source": "Pyrefly"
                 }
@@ -1593,10 +1478,13 @@ impl LspInteraction {
     /// Opens a notebook document with mixed cell kinds. Each entry is
     /// `(kind, text)`. Cells are addressed by fragment `cell{i+1}`.
     pub fn open_notebook_with_kinds(&self, file_name: &str, cells_spec: Vec<(CellKind, &str)>) {
-        let root = self.client.get_root_or_panic();
-        let notebook_path = root.join(file_name);
-        let notebook_uri = Uri::from_file_path(&notebook_path).unwrap().to_string();
-        self.open_notebook_with_uri(&notebook_uri, "jupyter-notebook", file_name, cells_spec);
+        let notebook_uri = self.client.file_uri(file_name);
+        self.open_notebook_with_uri(
+            notebook_uri.as_str(),
+            "jupyter-notebook",
+            file_name,
+            cells_spec,
+        );
     }
 
     /// Opens a notebook document under an explicit notebook URI and notebook type.
@@ -1633,9 +1521,7 @@ impl LspInteraction {
     }
 
     pub fn close_notebook(&self, file_name: &str) {
-        let root = self.client.get_root_or_panic();
-        let notebook_path = root.join(file_name);
-        let notebook_uri = Uri::from_file_path(&notebook_path).unwrap().to_string();
+        let notebook_uri = self.client.file_uri(file_name);
         self.client
             .send_notification::<DidCloseNotebookDocumentNotification>(json!({
                 "notebookDocument": { "uri": notebook_uri },
@@ -1646,9 +1532,7 @@ impl LspInteraction {
     /// Updates a notebook document with the specified changes.
     /// This sends a notebookDocument/didChange notification with the change event.
     pub fn change_notebook(&self, file_name: &str, version: i32, change_event: serde_json::Value) {
-        let root = self.client.get_root_or_panic();
-        let notebook_path = root.join(file_name);
-        let notebook_uri = Uri::from_file_path(&notebook_path).unwrap().to_string();
+        let notebook_uri = self.client.file_uri(file_name);
 
         self.client
             .send_notification::<DidChangeNotebookDocumentNotification>(json!({
@@ -1695,15 +1579,8 @@ impl LspInteraction {
         col: u32,
     ) -> ClientRequestHandle<'_, HoverRequest> {
         let cell_uri = self.cell_uri(file_name, cell_name);
-        self.client.send_request(json!({
-            "textDocument": {
-                "uri": cell_uri
-            },
-            "position": {
-                "line": line,
-                "character": col
-            }
-        }))
+        self.client
+            .send_request(position_params(&cell_uri, line, col))
     }
 
     /// Sends a signature help request for a notebook cell at the specified position
@@ -1715,15 +1592,8 @@ impl LspInteraction {
         col: u32,
     ) -> ClientRequestHandle<'_, SignatureHelpRequest> {
         let cell_uri = self.cell_uri(file_name, cell_name);
-        self.client.send_request(json!({
-            "textDocument": {
-                "uri": cell_uri
-            },
-            "position": {
-                "line": line,
-                "character": col
-            }
-        }))
+        self.client
+            .send_request(position_params(&cell_uri, line, col))
     }
 
     /// Sends a definition request for a notebook cell at the specified position
@@ -1735,15 +1605,8 @@ impl LspInteraction {
         col: u32,
     ) -> ClientRequestHandle<'_, DefinitionRequest> {
         let cell_uri = self.cell_uri(file_name, cell_name);
-        self.client.send_request(json!({
-            "textDocument": {
-                "uri": cell_uri
-            },
-            "position": {
-                "line": line,
-                "character": col
-            }
-        }))
+        self.client
+            .send_request(position_params(&cell_uri, line, col))
     }
 
     /// Sends a type definition request for a notebook cell at the specified position
@@ -1755,15 +1618,8 @@ impl LspInteraction {
         col: u32,
     ) -> ClientRequestHandle<'_, TypeDefinitionRequest> {
         let cell_uri = self.cell_uri(file_name, cell_name);
-        self.client.send_request(json!({
-            "textDocument": {
-                "uri": cell_uri
-            },
-            "position": {
-                "line": line,
-                "character": col
-            }
-        }))
+        self.client
+            .send_request(position_params(&cell_uri, line, col))
     }
 
     /// Sends a document highlight request for a notebook cell at the specified position
@@ -1775,15 +1631,8 @@ impl LspInteraction {
         col: u32,
     ) -> ClientRequestHandle<'_, DocumentHighlightRequest> {
         let cell_uri = self.cell_uri(file_name, cell_name);
-        self.client.send_request(json!({
-            "textDocument": {
-                "uri": cell_uri
-            },
-            "position": {
-                "line": line,
-                "character": col
-            }
-        }))
+        self.client
+            .send_request(position_params(&cell_uri, line, col))
     }
 
     /// Sends a go-to-implementation request for a notebook cell at the specified position
@@ -1795,15 +1644,8 @@ impl LspInteraction {
         col: u32,
     ) -> ClientRequestHandle<'_, ImplementationRequest> {
         let cell_uri = self.cell_uri(file_name, cell_name);
-        self.client.send_request(json!({
-            "textDocument": {
-                "uri": cell_uri
-            },
-            "position": {
-                "line": line,
-                "character": col
-            }
-        }))
+        self.client
+            .send_request(position_params(&cell_uri, line, col))
     }
 
     /// Sends a references request for a notebook cell at the specified position
@@ -1816,18 +1658,9 @@ impl LspInteraction {
         include_declaration: bool,
     ) -> ClientRequestHandle<'_, ReferencesRequest> {
         let cell_uri = self.cell_uri(file_name, cell_name);
-        self.client.send_request(json!({
-            "textDocument": {
-                "uri": cell_uri,
-            },
-            "position": {
-                "line": line,
-                "character": col
-            },
-            "context": {
-                "includeDeclaration": include_declaration,
-            },
-        }))
+        let mut params = position_params(&cell_uri, line, col);
+        params["context"] = json!({ "includeDeclaration": include_declaration });
+        self.client.send_request(params)
     }
 
     pub fn completion_cell(
@@ -1838,15 +1671,8 @@ impl LspInteraction {
         col: u32,
     ) -> ClientRequestHandle<'_, CompletionRequest> {
         let cell_uri = self.cell_uri(file_name, cell_name);
-        self.client.send_request(json!({
-            "textDocument": {
-                "uri": cell_uri,
-            },
-            "position": {
-                "line": line,
-                "character": col
-            }
-        }))
+        self.client
+            .send_request(position_params(&cell_uri, line, col))
     }
 
     /// Sends an inlay hint request for a notebook cell in the specified range
@@ -1864,16 +1690,7 @@ impl LspInteraction {
             "textDocument": {
                 "uri": cell_uri
             },
-            "range": {
-                "start": {
-                    "line": start_line,
-                    "character": start_char
-                },
-                "end": {
-                    "line": end_line,
-                    "character": end_char
-                }
-            }
+            "range": range(start_line, start_char, end_line, end_char)
         }))
     }
 
@@ -1906,16 +1723,7 @@ impl LspInteraction {
             "textDocument": {
                 "uri": cell_uri
             },
-            "range": {
-                "start": {
-                    "line": start_line,
-                    "character": start_char
-                },
-                "end": {
-                    "line": end_line,
-                    "character": end_char
-                }
-            }
+            "range": range(start_line, start_char, end_line, end_char)
         }))
     }
 
@@ -1934,16 +1742,7 @@ impl LspInteraction {
             "textDocument": {
                 "uri": cell_uri
             },
-            "range": {
-                "start": {
-                    "line": start_line,
-                    "character": start_char
-                },
-                "end": {
-                    "line": end_line,
-                    "character": end_char
-                }
-            },
+            "range": range(start_line, start_char, end_line, end_char),
             "context": {
                 "diagnostics": []
             }
@@ -1979,15 +1778,8 @@ impl LspInteraction {
         col: u32,
     ) -> ClientRequestHandle<'_, PrepareRenameRequest> {
         let cell_uri = self.cell_uri(file_name, cell_name);
-        self.client.send_request(json!({
-            "textDocument": {
-                "uri": cell_uri
-            },
-            "position": {
-                "line": line,
-                "character": col
-            }
-        }))
+        self.client
+            .send_request(position_params(&cell_uri, line, col))
     }
 
     /// Sends a rename request for a notebook cell at the specified position
