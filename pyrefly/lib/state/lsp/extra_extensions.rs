@@ -34,7 +34,7 @@ use crate::state::state::Transaction;
 /// Search file content for a symbol name and return the `TextRange` of its
 /// first occurrence as a whole word. Used by go-to-definition to locate
 /// symbols in non-Python source files (e.g. thrift struct/enum names).
-pub(super) fn find_symbol_range_in_text(content: &str, symbol: &str) -> Option<TextRange> {
+fn find_symbol_range_in_text(content: &str, symbol: &str) -> Option<TextRange> {
     fn is_word_char(b: u8) -> bool {
         b.is_ascii_alphanumeric() || b == b'_'
     }

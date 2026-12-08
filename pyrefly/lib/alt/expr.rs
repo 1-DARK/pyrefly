@@ -4904,7 +4904,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Parse a list of dimension expressions, simplifying and validating each one.
     /// Returns None if any dimension fails to parse or is negative.
-    pub(super) fn parse_dimension_list(
+    fn parse_dimension_list(
         &self,
         args: &[Expr],
         type_form_context: TypeFormContext<'_>,
@@ -5547,7 +5547,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Parse Int[3], Int[N], Int[N+1] into `Type::Int(...)`.
-    pub(super) fn parse_int_type(
+    fn parse_int_type(
         &self,
         args: &[Expr],
         range: TextRange,

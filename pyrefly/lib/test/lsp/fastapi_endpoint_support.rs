@@ -24,7 +24,7 @@ mod association;
 mod exports;
 mod review_regressions;
 
-pub(super) fn framework_env() -> TestEnv {
+fn framework_env() -> TestEnv {
     let mut env = TestEnv::new();
     for (module, path, code) in [
         ("starlette", "starlette/__init__.pyi", ""),

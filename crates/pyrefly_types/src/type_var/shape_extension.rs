@@ -42,15 +42,15 @@ enum ShapeExtensionRestrictionKind {
 }
 
 impl ShapeExtensionRestriction {
-    pub(super) fn flag(domain: FlagDomain) -> Self {
+    fn flag(domain: FlagDomain) -> Self {
         Self(ShapeExtensionRestrictionKind::Flag(domain))
     }
 
-    pub(super) fn index() -> Self {
+    fn index() -> Self {
         Self(ShapeExtensionRestrictionKind::Index)
     }
 
-    pub(super) fn named_ints() -> Self {
+    fn named_ints() -> Self {
         Self(ShapeExtensionRestrictionKind::NamedInts)
     }
 

@@ -204,7 +204,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             .cloned()
     }
 
-    pub(super) fn is_sqlalchemy_mapped_annotation(ty: &Type) -> bool {
+    fn is_sqlalchemy_mapped_annotation(ty: &Type) -> bool {
         match ty {
             Type::ClassType(cls) => {
                 cls.is(KnownClass::SqlAlchemyMapped) || cls.is(KnownClass::SqlAlchemyBaseMapped)
