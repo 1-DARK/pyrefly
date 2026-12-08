@@ -98,29 +98,21 @@ impl PytestAliases {
 
     /// Recognize parametrization through pytest module and mark aliases.
     fn is_parametrize(&self, expr: &Expr) -> bool {
-        let Expr::Attribute(attr) = expr else {
-            return false;
-        };
-        attr.attr.id == "parametrize"
-            && match attr.value.as_ref() {
-                Expr::Name(name) => self
-                    .mark_aliases
-                    .iter()
-                    .any(|alias| alias == name.id.as_str()),
-                Expr::Attribute(mark) if mark.attr.id == "mark" => {
-                    matches!(mark.value.as_ref(), Expr::Name(name) if self.is_pytest_module_alias(name.id()))
-                }
-                _ => false,
-            }
+        matches!(expr, Expr::Attribute(attr)
+            if attr.attr.id == "parametrize"
+                && self.is_pytest_member(&attr.value, "mark", &self.mark_aliases))
     }
 
     fn is_param(&self, expr: &Expr) -> bool {
+        self.is_pytest_member(expr, "param", &self.param_aliases)
+    }
+
+    /// Whether `expr` refers to `pytest.<member>`, either as an attribute of a pytest module alias
+    /// or as one of `aliases`, the names that `member` is imported as.
+    fn is_pytest_member(&self, expr: &Expr, member: &str, aliases: &[String]) -> bool {
         match expr {
-            Expr::Name(name) => self
-                .param_aliases
-                .iter()
-                .any(|alias| alias == name.id.as_str()),
-            Expr::Attribute(attr) if attr.attr.id == "param" => {
+            Expr::Name(name) => aliases.iter().any(|alias| alias == name.id.as_str()),
+            Expr::Attribute(attr) if attr.attr.id == member => {
                 matches!(attr.value.as_ref(), Expr::Name(name) if self.is_pytest_module_alias(name.id()))
             }
             _ => false,
