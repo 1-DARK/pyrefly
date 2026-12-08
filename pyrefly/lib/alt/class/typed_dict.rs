@@ -55,6 +55,7 @@ use crate::types::quantified::QuantifiedAnchor;
 use crate::types::quantified::QuantifiedIdentity;
 use crate::types::quantified::QuantifiedOrigin;
 use crate::types::read_only::ReadOnlyReason;
+use crate::types::stdlib::Stdlib;
 use crate::types::type_var::PreInferenceVariance;
 use crate::types::typed_dict::TypedDictField;
 use crate::types::types::Forall;
@@ -939,41 +940,25 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    /// Synthesize an `items()` method.
-    fn get_typed_dict_items(
+    /// Synthesize an `items()` or `values()` method, which returns the view of the dict that
+    /// `view` makes from the key and value types.
+    fn get_typed_dict_view(
         &self,
         cls: &Class,
         fields: &SmallMap<Name, bool>,
+        method: Name,
+        view: fn(&Stdlib, Type, Type) -> ClassType,
     ) -> ClassSynthesizedField {
-        let dict_items = self.stdlib.dict_items(
+        let view_type = view(
+            self.stdlib,
             self.heap.mk_class_type(self.stdlib.str().clone()),
             self.get_typed_dict_value_type_from_fields(cls, fields),
         );
-        let metadata = FuncMetadata::method(self, cls, ITEMS_METHOD);
+        let metadata = FuncMetadata::method(self, cls, method);
         ClassSynthesizedField::new(self.heap.mk_function(Function {
             signature: Callable::list(
                 ParamList::new(vec![self.class_self_param(cls, false)]),
-                self.heap.mk_class_type(dict_items),
-            ),
-            metadata,
-        }))
-    }
-
-    /// Synthesize a `values()` method.
-    fn get_typed_dict_values(
-        &self,
-        cls: &Class,
-        fields: &SmallMap<Name, bool>,
-    ) -> ClassSynthesizedField {
-        let dict_values = self.stdlib.dict_values(
-            self.heap.mk_class_type(self.stdlib.str().clone()),
-            self.get_typed_dict_value_type_from_fields(cls, fields),
-        );
-        let metadata = FuncMetadata::method(self, cls, VALUES_METHOD);
-        ClassSynthesizedField::new(self.heap.mk_function(Function {
-            signature: Callable::list(
-                ParamList::new(vec![self.class_self_param(cls, false)]),
-                self.heap.mk_class_type(dict_values),
+                self.heap.mk_class_type(view_type),
             ),
             metadata,
         }))
@@ -1039,10 +1024,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         );
         let mut fields = smallmap! {
             dunder::INIT => self.get_typed_dict_init(cls, &td.fields),
-            ITEMS_METHOD => self.get_typed_dict_items(cls, &td.fields),
+            ITEMS_METHOD => self.get_typed_dict_view(cls, &td.fields, ITEMS_METHOD, Stdlib::dict_items),
             GET_METHOD => self.get_typed_dict_get(cls, &td.fields),
             UPDATE_METHOD => self.get_typed_dict_update(cls, &td.fields),
-            VALUES_METHOD => self.get_typed_dict_values(cls, &td.fields),
+            VALUES_METHOD => self.get_typed_dict_view(cls, &td.fields, VALUES_METHOD, Stdlib::dict_values),
             REQUIRED_KEYS => ClassSynthesizedField::new_classvar(keys_type.clone()),
             OPTIONAL_KEYS => ClassSynthesizedField::new_classvar(keys_type),
         };
