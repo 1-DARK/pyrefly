@@ -578,6 +578,14 @@ fn literal_sequence(expr: &Expr) -> Option<&[Expr]> {
     }
 }
 
+/// The key and value of each item of a dict display, or `None` if it unpacks another mapping.
+fn dict_items(dict: &ExprDict) -> Option<Vec<(&Expr, &Expr)>> {
+    dict.items
+        .iter()
+        .map(|item| Some((item.key.as_ref()?, &item.value)))
+        .collect()
+}
+
 fn positional_elements(arg: &Expr) -> &[Expr] {
     literal_sequence(arg).unwrap_or_else(|| std::slice::from_ref(arg))
 }
@@ -857,6 +865,22 @@ fn literal_value(expr: &Expr) -> Option<ExprValue> {
         Expr::StringLiteral(_) => Some(ExprValue::Dtype(PolarsDType::String)),
         Expr::BytesLiteral(_) => Some(ExprValue::Dtype(PolarsDType::Binary)),
         Expr::NoneLiteral(_) => Some(ExprValue::Dtype(PolarsDType::Null)),
+        _ => None,
+    }
+}
+
+/// The schema of `base`, if it is a frame of the Polars API, from Polars or Narwhals.
+fn polars_api_schema(base: &Type) -> Option<&DataFrameSchema> {
+    match base {
+        Type::DataFrame(schema) if schema.kind.is_polars_api() => Some(schema),
+        _ => None,
+    }
+}
+
+/// The schema of `base`, if it is a Polars frame.
+fn eager_polars_schema(base: &Type) -> Option<&DataFrameSchema> {
+    match base {
+        Type::DataFrame(schema) if schema.kind == DataFrameKind::Polars => Some(schema),
         _ => None,
     }
 }
@@ -1482,10 +1506,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             }
             Some(Expr::Dict(dict)) => {
                 let mut overrides = SmallMap::with_capacity(dict.items.len());
-                for item in &dict.items {
-                    let (Some(key), value) = (&item.key, &item.value) else {
-                        return None;
-                    };
+                for (key, value) in dict_items(dict)? {
                     overrides.insert(
                         self.polars_column_name(key)?,
                         self.polars_dtype_from_expr(value)
@@ -2207,10 +2228,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     let Expr::Dict(dict) = &kw.value else {
                         return None;
                     };
-                    for item in &dict.items {
-                        let (Some(key), value) = (&item.key, &item.value) else {
-                            return None;
-                        };
+                    for (key, value) in dict_items(dict)? {
                         overrides.insert(
                             self.polars_column_name(key)?,
                             self.polars_dtype_from_expr(value)?,
@@ -2611,12 +2629,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         args: &Arguments,
         errors: &ErrorCollector,
     ) -> Option<Type> {
-        let Type::DataFrame(schema) = base else {
-            return None;
-        };
-        if !schema.kind.is_polars_api() {
-            return None;
-        }
+        let schema = polars_api_schema(base)?;
         if let [arg] = &positional_expressions(args)[..]
             && args.keywords.is_empty()
             && let Type::Literal(lit) = &self.expr_infer(arg, &self.error_swallower())
@@ -2685,10 +2698,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let mut renames: SmallMap<Name, (Name, TextRange)> =
             SmallMap::with_capacity(mapping.items.len());
         let mut name_exprs = Vec::with_capacity(mapping.items.len());
-        for item in &mapping.items {
-            let (Some(key), value) = (&item.key, &item.value) else {
-                return None;
-            };
+        for (key, value) in dict_items(mapping)? {
             let (Some(source), Some(dest)) =
                 (self.polars_column_name(key), self.polars_column_name(value))
             else {
@@ -2780,12 +2790,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         Some(ExprValue::Dtype(PolarsDType::UInt32))
                     }),
                     PolarsFunction::Col => {
-                        let [arg] = &call.arguments.args[..] else {
-                            return None;
-                        };
-                        let ColumnArg::Named(name) = self.polars_column_arg(arg) else {
-                            return None;
-                        };
+                        let (arg, name) = self.polars_col_name(call)?;
                         resolve_column(schema, &name, arg.range(), errors).map(ExprValue::Dtype)
                     }
                     PolarsFunction::Lit => {
@@ -2996,12 +3001,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 match self.polars_function(&call.func)? {
                     PolarsFunction::Len => Some(Name::new_static(POLARS_LEN_OUTPUT_NAME)),
                     PolarsFunction::Col => {
-                        let [arg] = &call.arguments.args[..] else {
-                            return None;
-                        };
-                        let ColumnArg::Named(name) = self.polars_column_arg(arg) else {
-                            return None;
-                        };
+                        let (_, name) = self.polars_col_name(call)?;
                         Some(name)
                     }
                     PolarsFunction::Lit => {
@@ -3069,12 +3069,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         args: &Arguments,
         errors: &ErrorCollector,
     ) -> Option<Type> {
-        let Type::DataFrame(schema) = base else {
-            return None;
-        };
-        if !schema.kind.is_polars_api() {
-            return None;
-        }
+        let schema = polars_api_schema(base)?;
         match self.polars_projection(schema, args, errors)? {
             Projection::Collision(underlying) => Some(underlying),
             Projection::Columns(columns) => {
@@ -3252,12 +3247,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         args: &Arguments,
         errors: &ErrorCollector,
     ) -> Option<Type> {
-        let Type::DataFrame(schema) = base else {
-            return None;
-        };
-        if schema.kind != DataFrameKind::Polars {
-            return None;
-        }
+        let schema = eager_polars_schema(base)?;
         let mut arguments_are_static = args.args.len() <= 1;
         let mut value_type = None;
         for arg in &args.args {
@@ -3326,18 +3316,26 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         Some(dataframe_type_with_columns(schema, columns))
     }
 
-    fn polars_filter(
+    /// Reports each of `exprs` that names a column missing from `schema`, skipping unpacked
+    /// arguments.
+    fn resolve_named_columns<'e>(
         &self,
-        base: &Type,
-        args: &Arguments,
+        schema: &DataFrameSchema,
+        exprs: impl Iterator<Item = &'e Expr>,
         errors: &ErrorCollector,
-    ) -> Option<Type> {
-        let Type::DataFrame(schema) = base else {
-            return None;
-        };
-        if !schema.kind.is_polars_api() {
-            return None;
+    ) {
+        for expr in exprs {
+            if !matches!(expr, Expr::Starred(_))
+                && let ColumnArg::Named(name) = self.polars_column_arg(expr)
+            {
+                resolve_column(schema, &name, expr.range(), errors);
+            }
         }
+    }
+
+    /// Infers each positional argument. A bare `Expr::Starred` is treated as a type form, so an
+    /// unpacked argument infers its value instead.
+    fn infer_positional_args(&self, args: &Arguments, errors: &ErrorCollector) {
         for arg in args.args.iter() {
             let value = match arg {
                 Expr::Starred(starred) => &starred.value,
@@ -3345,6 +3343,49 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             };
             self.expr_infer(value, errors);
         }
+    }
+
+    /// The argument of a `pl.col(name)` call and the column that it names.
+    fn polars_col_name<'c>(&self, call: &'c ExprCall) -> Option<(&'c Expr, Name)> {
+        let [arg] = &call.arguments.args[..] else {
+            return None;
+        };
+        let ColumnArg::Named(name) = self.polars_column_arg(arg) else {
+            return None;
+        };
+        Some((arg, name))
+    }
+
+    /// Calls the stub method `func` on the class underlying `schema`, which validates the
+    /// arguments and gives the result class.
+    fn call_stub_method(
+        &self,
+        schema: &DataFrameSchema,
+        func: &ExprAttribute,
+        args: &Arguments,
+        errors: &ErrorCollector,
+    ) -> Type {
+        let call_args: Vec<CallArg> = args.args.iter().map(CallArg::expr_maybe_starred).collect();
+        let call_kws: Vec<CallKeyword> = args.keywords.iter().map(CallKeyword::new).collect();
+        self.call_method_or_error(
+            &schema.underlying_type(),
+            &func.attr.id,
+            func.range(),
+            &call_args,
+            &call_kws,
+            errors,
+            None,
+        )
+    }
+
+    fn polars_filter(
+        &self,
+        base: &Type,
+        args: &Arguments,
+        errors: &ErrorCollector,
+    ) -> Option<Type> {
+        let schema = polars_api_schema(base)?;
+        self.infer_positional_args(args, errors);
         for kw in args.keywords.iter() {
             if let Some(arg) = &kw.arg {
                 resolve_column(schema, &arg.id, arg.range, errors);
@@ -3355,26 +3396,15 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     fn polars_sort(&self, base: &Type, args: &Arguments, errors: &ErrorCollector) -> Option<Type> {
-        let Type::DataFrame(schema) = base else {
-            return None;
-        };
-        if !schema.kind.is_polars_api() {
-            return None;
-        }
+        let schema = polars_api_schema(base)?;
         if let Some(ArgumentValue::Present(by)) = extract_argument(args, 0, "by") {
-            let columns = positional_elements(by)
-                .iter()
-                .chain(args.args.get(1..).unwrap_or(&[]))
-                .filter(|expr| !matches!(expr, Expr::Starred(_)))
-                .map(|expr| (self.polars_column_arg(expr), expr.range()));
-            for (arg, range) in columns {
-                match arg {
-                    ColumnArg::Named(name) => {
-                        resolve_column(schema, &name, range, errors);
-                    }
-                    _ => {}
-                }
-            }
+            self.resolve_named_columns(
+                schema,
+                positional_elements(by)
+                    .iter()
+                    .chain(args.args.get(1..).unwrap_or(&[])),
+                errors,
+            );
         }
         for kw in args.keywords.iter() {
             self.expr_infer(&kw.value, errors);
@@ -3388,25 +3418,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         args: &Arguments,
         errors: &ErrorCollector,
     ) -> Option<Type> {
-        let Type::DataFrame(schema) = base else {
-            return None;
-        };
-        if !schema.kind.is_polars_api() {
-            return None;
-        }
+        let schema = polars_api_schema(base)?;
         if let Some(ArgumentValue::Present(subset)) = extract_argument(args, 0, "subset") {
-            let columns = positional_elements(subset)
-                .iter()
-                .filter(|expr| !matches!(expr, Expr::Starred(_)))
-                .map(|expr| (self.polars_column_arg(expr), expr.range()));
-            for (arg, range) in columns {
-                match arg {
-                    ColumnArg::Named(name) => {
-                        resolve_column(schema, &name, range, errors);
-                    }
-                    _ => {}
-                }
-            }
+            self.resolve_named_columns(schema, positional_elements(subset).iter(), errors);
         }
         for kw in args.keywords.iter() {
             self.expr_infer(&kw.value, errors);
@@ -3420,25 +3434,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         args: &Arguments,
         errors: &ErrorCollector,
     ) -> Option<Type> {
-        let Type::DataFrame(schema) = base else {
-            return None;
-        };
-        if !schema.kind.is_polars_api() {
-            return None;
-        }
+        let schema = polars_api_schema(base)?;
         if let Some(ArgumentValue::Present(subset)) = extract_argument(args, 0, "subset") {
-            let columns = positional_elements(subset)
-                .iter()
-                .filter(|expr| !matches!(expr, Expr::Starred(_)))
-                .map(|expr| (self.polars_column_arg(expr), expr.range()));
-            for (arg, range) in columns {
-                match arg {
-                    ColumnArg::Named(name) => {
-                        resolve_column(schema, &name, range, errors);
-                    }
-                    _ => {}
-                }
-            }
+            self.resolve_named_columns(schema, positional_elements(subset).iter(), errors);
         }
         Some(base.clone())
     }
@@ -3450,20 +3448,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         args: &Arguments,
         errors: &ErrorCollector,
     ) -> Option<Type> {
-        let Type::DataFrame(schema) = base else {
-            return None;
-        };
-        if !schema.kind.is_polars_api() {
-            return None;
-        }
-        // A bare `Expr::Starred` is treated as a type form, so infer its value instead.
-        for arg in args.args.iter() {
-            let value = match arg {
-                Expr::Starred(starred) => &starred.value,
-                _ => arg,
-            };
-            self.expr_infer(value, errors);
-        }
+        polars_api_schema(base)?;
+        self.infer_positional_args(args, errors);
         for kw in args.keywords.iter() {
             self.expr_infer(&kw.value, errors);
         }
@@ -3477,10 +3463,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         args: &Arguments,
         errors: &ErrorCollector,
     ) -> Option<Type> {
-        let Type::DataFrame(schema) = base else {
-            return None;
-        };
-        if schema.kind != DataFrameKind::Polars || !args.keywords.is_empty() {
+        eager_polars_schema(base)?;
+        if !args.keywords.is_empty() {
             return None;
         }
         let [other_expr] = &args.args[..] else {
@@ -3502,23 +3486,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         errors: &ErrorCollector,
         conversion: PolarsFrameConversion,
     ) -> Option<Type> {
-        let Type::DataFrame(schema) = base else {
-            return None;
-        };
-        if !schema.kind.is_polars_api() || !args.args.is_empty() {
+        let schema = polars_api_schema(base)?;
+        if !args.args.is_empty() {
             return None;
         }
         // Delegate keyword validation and the result class to the stub.
-        let call_kws: Vec<CallKeyword> = args.keywords.iter().map(CallKeyword::new).collect();
-        let result = self.call_method_or_error(
-            &schema.underlying_type(),
-            &func.attr.id,
-            func.range(),
-            &[],
-            &call_kws,
-            errors,
-            None,
-        );
+        let result = self.call_stub_method(schema, func, args, errors);
         match (conversion, result) {
             (PolarsFrameConversion::Lazy, Type::ClassType(cls))
                 if is_lazy_frame(cls.class_object()) =>
@@ -3527,7 +3500,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     DataFrameSchema {
                         underlying: cls,
                         role: SchemaRole::Inferred,
-                        ..(**schema).clone()
+                        ..schema.clone()
                     }
                     .to_type(),
                 )
@@ -3539,7 +3512,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     DataFrameSchema {
                         underlying: cls,
                         role: SchemaRole::Inferred,
-                        ..(**schema).clone()
+                        ..schema.clone()
                     }
                     .to_type(),
                 )
@@ -3561,10 +3534,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Expr::Dict(mapping) => {
                 let mut casts: SmallMap<Name, (TextRange, PolarsDType)> =
                     SmallMap::with_capacity(mapping.items.len());
-                for item in &mapping.items {
-                    let (Some(key), value) = (&item.key, &item.value) else {
-                        return None;
-                    };
+                for (key, value) in dict_items(mapping)? {
                     let name = self.polars_column_name(key)?;
                     casts.insert(name, (key.range(), self.polars_dtype_from_expr(value)?));
                 }
@@ -3598,12 +3568,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Merge schemas for joins with same-name keys, honoring the `how` and `coalesce` arguments.
     fn polars_join(&self, base: &Type, args: &Arguments, errors: &ErrorCollector) -> Option<Type> {
-        let Type::DataFrame(schema) = base else {
-            return None;
-        };
-        if !schema.kind.is_polars_api() {
-            return None;
-        }
+        let schema = polars_api_schema(base)?;
         let [other_expr] = &args.args[..] else {
             return None;
         };
@@ -3856,17 +3821,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         dtype: Option<PolarsDType>,
         errors: &ErrorCollector,
     ) -> Type {
-        let call_args: Vec<CallArg> = args.args.iter().map(CallArg::expr_maybe_starred).collect();
-        let call_kws: Vec<CallKeyword> = args.keywords.iter().map(CallKeyword::new).collect();
-        let result = self.call_method_or_error(
-            &schema.underlying_type(),
-            &func.attr.id,
-            func.range(),
-            &call_args,
-            &call_kws,
-            errors,
-            None,
-        );
+        let result = self.call_stub_method(schema, func, args, errors);
         match (dtype, result) {
             (Some(dtype), Type::ClassType(cls)) if is_polars_api_series(cls.class_object()) => {
                 SeriesSchema {
