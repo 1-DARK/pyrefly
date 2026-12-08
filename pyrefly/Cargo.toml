@@ -121,7 +121,7 @@ pretty_assertions = { version = "1.4.1", features = ["alloc"], default-features 
 pyrefly_bench_harness = { path = "../crates/pyrefly_bench_harness" }
 pyrefly_lsp_test = { path = "../crates/pyrefly_lsp_test" }
 
-[target.'cfg(all(any(target_os = "linux", target_os = "macos"), not(target_arch = "arm")))'.dependencies]
+[target.'cfg(all(any(target_os = "linux", target_os = "macos"), not(any(target_arch = "arm", target_arch = "powerpc64"))))'.dependencies]
 tikv-jemallocator = "0.8.0"
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]

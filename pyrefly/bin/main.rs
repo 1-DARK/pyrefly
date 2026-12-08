@@ -34,7 +34,7 @@ use pyrefly_util::version::VERSION;
 #[global_allocator]
 #[cfg(all(
     any(target_os = "linux", target_os = "macos"),
-    not(target_arch = "arm"),
+    not(any(target_arch = "arm", target_arch = "powerpc64")),
     not(fbcode_build)
 ))]
 static ALLOC: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
