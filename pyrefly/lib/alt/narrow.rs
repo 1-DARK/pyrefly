@@ -735,6 +735,31 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
+    /// The types of the elements of a literal container on the right of `in` or `not in`, where a
+    /// bare class name such as `int` is `type[int]`, so that `x in (int, float)` can narrow `x` to
+    /// `type[int] | type[float]`. Returns `None` if an element is unpacked, as in `x in [*y, 1]`,
+    /// or is not a literal, `None`, or a class object, since then the values that the container
+    /// holds are not known statically.
+    fn literal_membership_types(
+        &self,
+        exprs: &[Expr],
+        errors: &ErrorCollector,
+    ) -> Option<Vec<Type>> {
+        if exprs.iter().any(|e| matches!(e, Expr::Starred(_))) {
+            return None;
+        }
+        exprs
+            .iter()
+            .map(|expr| match self.expr_infer(expr, errors) {
+                expr_ty @ (Type::Literal(_) | Type::None) => Some(expr_ty),
+                Type::ClassDef(cls) => Some(Type::type_of(self.promote_silently(&cls))),
+                Type::SpecializedClassDef(cls) => Some(Type::type_of(Type::ClassType(cls))),
+                Type::Type(f) if matches!(&*f, Type::ClassType(_)) => Some(Type::Type(f)),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Extract element expressions from a literal container (list, tuple, set)
     /// or a builtin container constructor call wrapping one (list/tuple/set/frozenset).
     /// Returns `None` if the expression is not a container whose elements can
@@ -1816,36 +1841,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 // container constructor calls (list/tuple/set/frozenset) when
                 // their argument is itself a literal container.
                 if let Some(exprs) = self.literal_membership_exprs(v, errors) {
-                    // Bail out if any element is a starred expression (e.g., `x in [*y, 1]`).
-                    // We can't know all values at compile time when unpacking occurs.
-                    if exprs.iter().any(|e| matches!(e, Expr::Starred(_))) {
+                    let Some(literal_types) = self.literal_membership_types(&exprs, errors) else {
                         return ty.clone();
-                    }
-                    let mut literal_types = Vec::new();
-                    for expr in exprs {
-                        let expr_ty = self.expr_infer(&expr, errors);
-                        match expr_ty {
-                            Type::Literal(_) | Type::None => {
-                                literal_types.push(expr_ty);
-                            }
-                            // Bare class names (e.g., `int`) infer to ClassDef.
-                            // Convert to type[...] so `x in (int, float)` can
-                            // narrow x to type[int] | type[float].
-                            Type::ClassDef(cls) => {
-                                literal_types.push(Type::type_of(self.promote_silently(&cls)));
-                            }
-                            Type::SpecializedClassDef(cls) => {
-                                literal_types.push(Type::type_of(Type::ClassType(cls)));
-                            }
-                            // Already-wrapped type[X] expressions pass through.
-                            Type::Type(ref f) if matches!(&**f, Type::ClassType(_)) => {
-                                literal_types.push(expr_ty);
-                            }
-                            _ => {
-                                return ty.clone();
-                            }
-                        }
-                    }
+                    };
                     return self.intersect(ty, &self.unions(literal_types));
                 }
 
@@ -1896,38 +1894,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 // container constructor calls (list/tuple/set/frozenset) when
                 // their argument is itself a literal container.
                 if let Some(exprs) = self.literal_membership_exprs(v, errors) {
-                    // Bail out if any element is a starred expression (e.g., `x not in [*y, 1]`).
-                    // We can't know all values at compile time when unpacking occurs.
-                    if exprs.iter().any(|e| matches!(e, Expr::Starred(_))) {
+                    // Class objects are accepted so that a mixed container like `(int, None)`
+                    // still narrows its other elements, but they are not subtracted below.
+                    let Some(literal_types) = self.literal_membership_types(&exprs, errors) else {
                         return ty.clone();
-                    }
-                    let mut literal_types = Vec::new();
-                    for expr in exprs {
-                        let expr_ty = self.expr_infer(&expr, errors);
-                        match expr_ty {
-                            Type::Literal(_) | Type::None => {
-                                literal_types.push(expr_ty);
-                            }
-                            // Accept class objects so they don't trigger the
-                            // bail-out below — this allows mixed containers
-                            // like `(int, None)` to still narrow the non-class
-                            // elements. Class objects themselves are not
-                            // subtracted in the `not in` case (see comment in
-                            // distribute_over_union below).
-                            Type::ClassDef(cls) => {
-                                literal_types.push(Type::type_of(self.promote_silently(&cls)));
-                            }
-                            Type::SpecializedClassDef(cls) => {
-                                literal_types.push(Type::type_of(Type::ClassType(cls)));
-                            }
-                            Type::Type(ref f) if matches!(&**f, Type::ClassType(_)) => {
-                                literal_types.push(expr_ty);
-                            }
-                            _ => {
-                                return ty.clone();
-                            }
-                        }
-                    }
+                    };
                     return self.distribute_over_union(ty, |t| {
                         let mut result = t.clone();
                         for right in &literal_types {
