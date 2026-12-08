@@ -4422,13 +4422,19 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         lookup_cls.cloned()
     }
 
-    /// A type variable stands in for its upper bound when `super` resolves its
-    /// second argument: the bound fixes the MRO that attribute lookup walks, and
-    /// every value of the variable is an instance or subclass of it.
-    fn super_obj_upper_bound<'t>(&'t self, ty: &'t Type) -> &'t Type {
+    /// The class whose MRO a `super` call searches for a second argument of this type,
+    /// together with how the argument relates to that class. A type variable searches
+    /// its bound's MRO, while attributes found there bind to the variable itself.
+    fn super_obj_class<'t>(&'t self, ty: &'t Type) -> Option<(&'t ClassType, SuperReceiver)> {
         match ty {
-            Type::Quantified(q) if let Restriction::Bound(bound) = q.restriction(self) => bound,
-            _ => ty,
+            Type::ClassType(cls) => Some((cls, SuperReceiver::Exact)),
+            Type::SelfType(cls) => Some((cls, SuperReceiver::SelfType)),
+            Type::Quantified(q)
+                if let Restriction::Bound(Type::ClassType(cls)) = q.restriction(self) =>
+            {
+                Some((cls, SuperReceiver::TypeVar((**q).clone())))
+            }
+            _ => None,
         }
     }
 
@@ -4484,12 +4490,19 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                                 }
                             )
                 };
-                match self.super_obj_upper_bound(self.get_idx(*obj_binding).ty()) {
+                let obj_ty = self.get_idx(*obj_binding).ty();
+                match obj_ty {
                     Type::Any(style) => style.propagate(),
-                    Type::ClassType(obj_cls) => make_super_instance(obj_cls, &|| {
-                        SuperObj::Instance(obj_cls.clone(), SuperReceiver::Exact)
-                    }),
-                    Type::Type(f) if let Type::ClassType(obj_cls) = self.super_obj_upper_bound(f) => {
+                    Type::Quantified(q)
+                        if let Restriction::Bound(Type::Any(style)) = q.restriction(self) =>
+                    {
+                        style.propagate()
+                    }
+                    Type::Quantified(q)
+                        if let Restriction::Bound(Type::Type(bound)) = q.restriction(self)
+                            && let Type::ClassType(obj_cls) = &**bound =>
+                    {
+                        // The variable denotes a class object, but `Self` denotes its instances.
                         make_super_instance(obj_cls, &|| {
                             SuperObj::Class(obj_cls.clone(), SuperReceiver::Exact)
                         })
@@ -4500,12 +4513,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             SuperObj::Class(obj_type.clone(), SuperReceiver::Exact)
                         })
                     }
-                    Type::SelfType(obj_cls) => make_super_instance(obj_cls, &|| {
-                        SuperObj::Instance(obj_cls.clone(), SuperReceiver::SelfType)
-                    }),
-                    Type::Type(f) if let Type::SelfType(obj_cls) = &**f => {
+                    Type::Type(f) if let Some((obj_cls, receiver)) = self.super_obj_class(f) => {
                         make_super_instance(obj_cls, &|| {
-                            SuperObj::Class(obj_cls.clone(), SuperReceiver::SelfType)
+                            SuperObj::Class(obj_cls.clone(), receiver.clone())
+                        })
+                    }
+                    _ if let Some((obj_cls, receiver)) = self.super_obj_class(obj_ty) => {
+                        make_super_instance(obj_cls, &|| {
+                            SuperObj::Instance(obj_cls.clone(), receiver.clone())
                         })
                     }
                     t => self.error(

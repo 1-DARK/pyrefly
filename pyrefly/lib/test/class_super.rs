@@ -607,10 +607,10 @@ def f(c: C) -> None:
 "#,
 );
 
-// The MRO class and an instance-bounded TypeVar's identity are distinct: a
-// `Self` result for that receiver must retain the variable.
+// An explicit two-argument `super` binds attributes to the second argument's own type,
+// so a `Self`-returning method called through it returns that type. mypy, pyright and
+// ty agree on both of these.
 testcase!(
-    bug = "Explicit super erases the bounded receiver's TypeVar identity",
     test_super_explicit_self_binding,
     r#"
 from typing import TypeVar
@@ -623,6 +623,6 @@ def concrete(cls: type[A]) -> A:
     return super(A, cls).__new__(cls)
 
 def bounded(cls: type[T]) -> T:
-    return super(A, cls).__new__(cls)  # E: Returned type `A` is not assignable to declared return type `T`
+    return super(A, cls).__new__(cls)
 "#,
 );

@@ -6286,6 +6286,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     &match receiver {
                         SuperReceiver::Exact => Instance::of_class(obj),
                         SuperReceiver::SelfType => Instance::of_self_type(obj),
+                        SuperReceiver::TypeVar(q) => Instance::of_type_var(q.clone(), obj),
                     },
                 ),
                 SuperObj::Class(obj, receiver) => self.as_class_attribute(
@@ -6294,6 +6295,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     &match receiver {
                         SuperReceiver::Exact => ClassBase::ClassType(obj.clone()),
                         SuperReceiver::SelfType => ClassBase::SelfType(obj.clone()),
+                        SuperReceiver::TypeVar(q) => ClassBase::Quantified(q.clone(), obj.clone()),
                     },
                 ),
             }

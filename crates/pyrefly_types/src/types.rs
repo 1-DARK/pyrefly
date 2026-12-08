@@ -1139,6 +1139,9 @@ pub enum SuperReceiver {
     /// The argument is the enclosing method's `Self`, as in a zero-argument
     /// `super()` or an explicit `super(B, self)`.
     SelfType,
+    /// The argument is a type variable bounded by that class, so attributes bind
+    /// to the variable rather than to its bound.
+    TypeVar(Quantified),
 }
 
 /// The second argument (implicit or explicit) to a super() call.
