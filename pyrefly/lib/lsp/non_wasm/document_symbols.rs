@@ -70,78 +70,14 @@ fn build_symbols_with_sections(
 ) {
     use ruff_text_size::Ranged;
 
-    // Build a hierarchical structure tracking current section context
-    // Stack contains (level, path to section in result tree)
-    let mut section_stack: Vec<(usize, Vec<usize>)> = Vec::new();
-    let mut section_idx = 0;
-
-    for stmt in stmts {
-        // Skip statements that belong to a different notebook cell
-        if limit_cell_idx.is_some()
-            && module_info.to_cell_for_lsp(stmt.range().start()) != limit_cell_idx
-        {
-            continue;
-        }
-        let stmt_line = module_info.to_lsp_range(stmt.range()).start.line;
-
-        // Process any comment sections that come before this statement
-        while section_idx < sections.len() && sections[section_idx].line_number <= stmt_line {
-            let section = &sections[section_idx];
-
-            // Pop sections from stack that are at the same or higher level
-            while let Some((level, _)) = section_stack.last() {
-                if *level >= section.level {
-                    section_stack.pop();
-                } else {
-                    break;
-                }
-            }
-
-            let symbol = DocumentSymbol {
-                name: section.title.clone(),
-                detail: None,
-                kind: lsp_types::SymbolKind::String,
-                tags: None,
-                deprecated: None,
-                range: module_info.to_lsp_range(section.range),
-                selection_range: module_info.to_lsp_range(section.range),
-                children: Some(Vec::new()),
-            };
-
-            if let Some((_, path)) = section_stack.last() {
-                // Add as child of parent section
-                let current = navigate_to_path_mut(result, path);
-                let new_idx = current.len();
-                current.push(symbol);
-
-                let mut new_path = path.clone();
-                new_path.push(new_idx);
-                section_stack.push((section.level, new_path));
-            } else {
-                // Top-level section
-                let new_idx = result.len();
-                result.push(symbol);
-                section_stack.push((section.level, vec![new_idx]));
-            }
-
-            section_idx += 1;
-        }
-
-        // Add the AST symbol as a child of the current section (if any)
-        if let Some((_, path)) = section_stack.last() {
-            // Navigate to the current section and add symbol as its child
-            let current = navigate_to_path_mut(result, path);
-            recurse_stmt_adding_symbols(stmt, current, module_info, ScopeKind::Module);
-        } else {
-            // No section context, add at top level
-            recurse_stmt_adding_symbols(stmt, result, module_info, ScopeKind::Module);
-        }
-    }
-
-    // Process any remaining comment sections at the end of the file
-    while section_idx < sections.len() {
-        let section = &sections[section_idx];
-
+    /// Adds `section` to `result`, as a child of the innermost open section with a lower level.
+    fn add_section(
+        section: &CommentSection,
+        section_stack: &mut Vec<(usize, Vec<usize>)>,
+        result: &mut Vec<DocumentSymbol>,
+        module_info: &Module,
+    ) {
+        // Pop sections from stack that are at the same or higher level
         while let Some((level, _)) = section_stack.last() {
             if *level >= section.level {
                 section_stack.pop();
@@ -162,6 +98,7 @@ fn build_symbols_with_sections(
         };
 
         if let Some((_, path)) = section_stack.last() {
+            // Add as child of parent section
             let current = navigate_to_path_mut(result, path);
             let new_idx = current.len();
             current.push(symbol);
@@ -170,12 +107,46 @@ fn build_symbols_with_sections(
             new_path.push(new_idx);
             section_stack.push((section.level, new_path));
         } else {
+            // Top-level section
             let new_idx = result.len();
             result.push(symbol);
             section_stack.push((section.level, vec![new_idx]));
         }
+    }
 
-        section_idx += 1;
+    // Build a hierarchical structure tracking current section context
+    // Stack contains (level, path to section in result tree)
+    let mut section_stack: Vec<(usize, Vec<usize>)> = Vec::new();
+    let mut sections = sections.iter().peekable();
+
+    for stmt in stmts {
+        // Skip statements that belong to a different notebook cell
+        if limit_cell_idx.is_some()
+            && module_info.to_cell_for_lsp(stmt.range().start()) != limit_cell_idx
+        {
+            continue;
+        }
+        let stmt_line = module_info.to_lsp_range(stmt.range()).start.line;
+
+        // Process any comment sections that come before this statement
+        while let Some(section) = sections.next_if(|section| section.line_number <= stmt_line) {
+            add_section(section, &mut section_stack, result, module_info);
+        }
+
+        // Add the AST symbol as a child of the current section (if any)
+        if let Some((_, path)) = section_stack.last() {
+            // Navigate to the current section and add symbol as its child
+            let current = navigate_to_path_mut(result, path);
+            recurse_stmt_adding_symbols(stmt, current, module_info, ScopeKind::Module);
+        } else {
+            // No section context, add at top level
+            recurse_stmt_adding_symbols(stmt, result, module_info, ScopeKind::Module);
+        }
+    }
+
+    // Process any remaining comment sections at the end of the file
+    for section in sections {
+        add_section(section, &mut section_stack, result, module_info);
     }
 }
 
