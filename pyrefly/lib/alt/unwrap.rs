@@ -20,6 +20,7 @@ use crate::error::collector::ErrorCollector;
 use crate::types::callable::Param;
 use crate::types::class::ClassType;
 use crate::types::literal::Lit;
+use crate::types::stdlib::Stdlib;
 use crate::types::tuple::Tuple;
 use crate::types::types::Type;
 use crate::types::types::Var;
@@ -271,42 +272,38 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Warning: this returns `Some` if the type is `Any` or a class that extends `Any`
     pub fn unwrap_coroutine(&self, ty: &Type) -> Option<(Type, Type, Type)> {
-        let yield_ty = self.fresh_var();
-        let send_ty = self.fresh_var();
-        let return_ty = self.fresh_var();
-        let coroutine_ty = self.heap.mk_class_type(self.stdlib.coroutine(
-            yield_ty.to_type(self.heap),
-            send_ty.to_type(self.heap),
-            return_ty.to_type(self.heap),
-        ));
-        if self.is_subset_eq(ty, &coroutine_ty) {
-            let yield_ty: Type = self.resolve_var(ty, yield_ty);
-            let send_ty = self.resolve_var(ty, send_ty);
-            let return_ty = self.resolve_var(ty, return_ty);
-            Some((yield_ty, send_ty, return_ty))
-        } else {
-            None
-        }
+        self.unwrap_yield_send_return(ty, Stdlib::coroutine)
     }
 
     /// Warning: this returns `Some` if the type is `Any` or a class that extends `Any`
     pub fn unwrap_generator(&self, ty: &Type) -> Option<(Type, Type, Type)> {
+        self.unwrap_yield_send_return(ty, Stdlib::generator)
+    }
+
+    /// The yield, send and return types of `ty` as an instance of the class that `class_type`
+    /// applies to them, such as `Coroutine` or `Generator`.
+    fn unwrap_yield_send_return(
+        &self,
+        ty: &Type,
+        class_type: fn(&Stdlib, Type, Type, Type) -> ClassType,
+    ) -> Option<(Type, Type, Type)> {
         let yield_ty = self.fresh_var();
         let send_ty = self.fresh_var();
         let return_ty = self.fresh_var();
-        let generator_ty = self.heap.mk_class_type(self.stdlib.generator(
+        let expected = self.heap.mk_class_type(class_type(
+            self.stdlib,
             yield_ty.to_type(self.heap),
             send_ty.to_type(self.heap),
             return_ty.to_type(self.heap),
         ));
-        if self.is_subset_eq(ty, &generator_ty) {
-            let yield_ty: Type = self.resolve_var(ty, yield_ty);
-            let send_ty = self.resolve_var(ty, send_ty);
-            let return_ty = self.resolve_var(ty, return_ty);
-            Some((yield_ty, send_ty, return_ty))
-        } else {
-            None
+        if !self.is_subset_eq(ty, &expected) {
+            return None;
         }
+        Some((
+            self.resolve_var(ty, yield_ty),
+            self.resolve_var(ty, send_ty),
+            self.resolve_var(ty, return_ty),
+        ))
     }
 
     /// Warning: this returns `Some` if the type is `Any` or a class that extends `Any`
