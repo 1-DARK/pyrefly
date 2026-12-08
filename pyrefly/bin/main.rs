@@ -32,7 +32,11 @@ use pyrefly_util::version::VERSION;
 // So when we set our own allocator, buck build buck2 or buck2 build buck2 often breaks.
 // Making jemalloc the default only when we do a cargo build.
 #[global_allocator]
-#[cfg(all(any(target_os = "linux", target_os = "macos"), not(fbcode_build)))]
+#[cfg(all(
+    any(target_os = "linux", target_os = "macos"),
+    not(target_arch = "arm"),
+    not(fbcode_build)
+))]
 static ALLOC: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
 #[global_allocator]
