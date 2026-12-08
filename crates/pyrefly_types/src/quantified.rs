@@ -30,7 +30,7 @@ use crate::class::Class;
 use crate::class::ClassDefId;
 use crate::class::ClassType;
 use crate::declaration::DeclarationId;
-use crate::def_path::cmp_def_paths;
+use crate::def_path::cmp_defs;
 use crate::dimension::gradual_size;
 use crate::env::TypeEnv;
 use crate::equality::TypeEq;
@@ -434,7 +434,7 @@ impl Display for QuantifiedIdentity {
 
 /// A legacy type variable, declared with `TypeVar(...)`, `ParamSpec(...)`, or `TypeVarTuple(...)`.
 /// Type variables order as classes do: by name, then by module, then by the path of their
-/// declarations (see `cmp_def_paths`), and two copies of one declaration by kind. Ids are not
+/// declarations (see `cmp_defs`), and two copies of one declaration by kind. Ids are not
 /// compared.
 pub fn cmp_type_var_likes(x: &dyn TypeVarLike, y: &dyn TypeVarLike, env: &dyn TypeEnv) -> Ordering {
     let (x_decl, y_decl) = (x.decl(), y.decl());
@@ -443,19 +443,10 @@ pub fn cmp_type_var_likes(x: &dyn TypeVarLike, y: &dyn TypeVarLike, env: &dyn Ty
     }
     let x_row = env.declaration(x_decl.module, x_decl.id);
     let y_row = env.declaration(y_decl.module, y_decl.id);
-    x_row
-        .qname
-        .id()
-        .cmp(y_row.qname.id())
-        .then_with(|| x_decl.module.cmp(&y_decl.module))
-        .then_with(|| {
-            cmp_def_paths(
-                &x_row.qname,
-                x_row.path_index,
-                &y_row.qname,
-                y_row.path_index,
-            )
-        })
+    cmp_defs(
+        (x_decl.module, &x_row.qname, x_row.path_index),
+        (y_decl.module, &y_row.qname, y_row.path_index),
+    )
 }
 
 pub trait TypeVarLike {

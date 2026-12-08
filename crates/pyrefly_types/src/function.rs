@@ -36,7 +36,7 @@ use crate::class::Class;
 use crate::class::ClassType;
 use crate::def_path::DefId;
 use crate::def_path::DefPath;
-use crate::def_path::cmp_def_paths;
+use crate::def_path::cmp_defs;
 use crate::env::TypeEnv;
 use crate::equality::TypeEq;
 use crate::keywords::DataclassTransformMetadata;
@@ -345,7 +345,7 @@ pub struct FuncDefId {
 impl TypeEq for FuncDefId {}
 
 /// Functions are ordered as classes are, by what identifies them: their name, then their module,
-/// then their path in the module (see `cmp_def_paths`), so a recheck orders a union as a fresh check
+/// then their path in the module (see `cmp_defs`), so a recheck orders a union as a fresh check
 /// does. Neither positions nor hashes are compared.
 impl TypeOrd for FuncDefId {
     fn type_cmp(&self, other: &Self, ctx: &TypeOrdCtx) -> Ordering {
@@ -353,11 +353,10 @@ impl TypeOrd for FuncDefId {
             return Ordering::Equal;
         }
         let (x, y) = (self.def(ctx.env()), other.def(ctx.env()));
-        x.qname
-            .id()
-            .cmp(y.qname.id())
-            .then_with(|| self.module.cmp(&other.module))
-            .then_with(|| cmp_def_paths(&x.qname, x.path_index, &y.qname, y.path_index))
+        cmp_defs(
+            (self.module, &x.qname, x.path_index),
+            (other.module, &y.qname, y.path_index),
+        )
     }
 }
 

@@ -18,7 +18,7 @@ use ruff_python_ast::Identifier;
 use ruff_python_ast::name::Name;
 
 use crate::declaration::DeclarationId;
-use crate::def_path::cmp_def_paths;
+use crate::def_path::cmp_defs;
 use crate::env::TypeEnv;
 use crate::equality::TypeEq;
 use crate::heap::TypeHeap;
@@ -48,7 +48,7 @@ impl VisitMut<Type> for Sentinel {
 impl TypeEq for Sentinel {}
 
 /// Sentinels order as classes and functions do: by name, then by module, then by the path of
-/// their declarations (see `cmp_def_paths`). Ids are not compared. The name is the one in the
+/// their declarations (see `cmp_defs`). Ids are not compared. The name is the one in the
 /// declaration's row, the variable that the sentinel is assigned to, so that ordering never solves
 /// a sentinel's name: the solver sorts unions while it holds its variables lock.
 impl TypeOrd for Sentinel {
@@ -61,11 +61,10 @@ impl TypeOrd for Sentinel {
             env.declaration(self.module, self.declaration),
             env.declaration(other.module, other.declaration),
         );
-        x.qname
-            .id()
-            .cmp(y.qname.id())
-            .then_with(|| self.module.cmp(&other.module))
-            .then_with(|| cmp_def_paths(&x.qname, x.path_index, &y.qname, y.path_index))
+        cmp_defs(
+            (self.module, &x.qname, x.path_index),
+            (other.module, &y.qname, y.path_index),
+        )
     }
 }
 

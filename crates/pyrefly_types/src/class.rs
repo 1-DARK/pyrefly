@@ -34,7 +34,7 @@ use starlark_map::small_map::SmallMap;
 use crate::def_path::DefId;
 use crate::def_path::DefPath;
 use crate::def_path::TaggedDefId;
-use crate::def_path::cmp_def_paths;
+use crate::def_path::cmp_defs;
 use crate::env::TypeEnv;
 use crate::equality::TypeEq;
 use crate::function::Deprecation;
@@ -83,7 +83,7 @@ impl Debug for Class {
 impl TypeEq for Class {}
 
 /// Classes are ordered by what identifies them: their name, then their module, then their path in
-/// the module (see `cmp_def_paths`). Classes with the same name print with their module and path, so
+/// the module (see `cmp_defs`). Classes with the same name print with their module and path, so
 /// they come in the order of their printed names, and redefinitions come in source order. The id is
 /// a hash of the name and the path, so a change to anything compared here is a change to the class's
 /// identity, and a recheck orders a union as a fresh check does. Neither positions nor hashes are
@@ -94,11 +94,10 @@ impl TypeOrd for Class {
             return Ordering::Equal;
         }
         let (x, y) = (self.def(ctx.env()), other.def(ctx.env()));
-        x.qname
-            .id()
-            .cmp(y.qname.id())
-            .then_with(|| self.module.cmp(&other.module))
-            .then_with(|| cmp_def_paths(&x.qname, x.path_index, &y.qname, y.path_index))
+        cmp_defs(
+            (self.module, &x.qname, x.path_index),
+            (other.module, &y.qname, y.path_index),
+        )
     }
 }
 

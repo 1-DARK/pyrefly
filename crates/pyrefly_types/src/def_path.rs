@@ -18,6 +18,7 @@ use pyrefly_derive::TypeEq;
 use pyrefly_derive::TypeOrd;
 use pyrefly_derive::Visit;
 use pyrefly_derive::VisitMut;
+use pyrefly_python::module_key::ModuleKey;
 use pyrefly_python::qname::QName;
 use xxhash_rust::xxh64::Xxh64;
 
@@ -48,17 +49,23 @@ impl DefPath {
     }
 }
 
-/// Compares two definitions by their paths: the name and index of each class or function that
-/// encloses them, outermost first, and then their own names and indices (see `DefPath`), where
-/// `x_index` and `y_index` are the definitions' own indices. The names are read from the modules of
-/// the definitions, and hashes are never compared, so the order follows the names and the source.
-pub fn cmp_def_paths(x: &QName, x_index: u32, y: &QName, y_index: u32) -> Ordering {
+/// Compares two definitions, each given by its module, qualified name and own index, by what
+/// identifies them: their names, then their modules, then their paths, which are the name and index
+/// of each class or function that encloses them, outermost first, and then their own names and
+/// indices (see `DefPath`). The names are read from the modules of the definitions, and hashes are
+/// never compared, so a recheck orders definitions as a fresh check does.
+pub fn cmp_defs(x: (ModuleKey, &QName, u32), y: (ModuleKey, &QName, u32)) -> Ordering {
     fn path(qname: &QName, index: u32) -> Vec<(&str, u32)> {
         let mut path = qname.parent().path(qname.module());
         path.push((qname.id().as_str(), index));
         path
     }
-    path(x, x_index).cmp(&path(y, y_index))
+    let ((x_module, x_qname, x_index), (y_module, y_qname, y_index)) = (x, y);
+    x_qname
+        .id()
+        .cmp(y_qname.id())
+        .then_with(|| x_module.cmp(&y_module))
+        .then_with(|| path(x_qname, x_index).cmp(&path(y_qname, y_index)))
 }
 
 /// The number of bits of an id that hold the hash of a definition, at the bottom of a `u64`. Two of

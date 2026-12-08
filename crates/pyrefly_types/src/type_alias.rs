@@ -28,7 +28,7 @@ use ruff_text_size::TextRange;
 
 use crate::def_path::DefId;
 use crate::def_path::DefPath;
-use crate::def_path::cmp_def_paths;
+use crate::def_path::cmp_defs;
 use crate::display::TypeDisplayContext;
 use crate::env::TypeEnv;
 use crate::stdlib::Stdlib;
@@ -217,7 +217,7 @@ impl TypeAliasDef {
 }
 
 /// Type aliases order as classes and functions do: by name, then by module, then by path in the
-/// module (see `cmp_def_paths`). Neither positions nor hashes are compared.
+/// module (see `cmp_defs`). Neither positions nor hashes are compared.
 pub fn cmp_type_aliases(
     env: &dyn TypeEnv,
     x: (ModuleKey, TypeAliasIndex),
@@ -227,19 +227,10 @@ pub fn cmp_type_aliases(
         return Ordering::Equal;
     }
     let (x_def, y_def) = (env.type_alias_def(x.0, x.1), env.type_alias_def(y.0, y.1));
-    x_def
-        .qname
-        .id()
-        .cmp(y_def.qname.id())
-        .then_with(|| x.0.cmp(&y.0))
-        .then_with(|| {
-            cmp_def_paths(
-                &x_def.qname,
-                x_def.path_index,
-                &y_def.qname,
-                y_def.path_index,
-            )
-        })
+    cmp_defs(
+        (x.0, &x_def.qname, x_def.path_index),
+        (y.0, &y_def.qname, y_def.path_index),
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
