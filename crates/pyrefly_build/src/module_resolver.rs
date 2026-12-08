@@ -824,21 +824,27 @@ where
 /// without checker-specific policy such as bundled third-party stubs, `py.typed`
 /// diagnostics, import-ignore handling, or namespace fallback across separate
 /// search phases.
+#[cfg(test)]
 #[derive(Debug)]
-pub struct ModuleResolver {
+pub(crate) struct ModuleResolver {
     roots: Vec<PathBuf>,
     dir_cache: DirEntryCache,
 }
 
+#[cfg(test)]
 impl ModuleResolver {
-    pub fn new(roots: impl IntoIterator<Item = PathBuf>) -> Self {
+    pub(crate) fn new(roots: impl IntoIterator<Item = PathBuf>) -> Self {
         Self {
             roots: roots.into_iter().collect(),
             dir_cache: DirEntryCache::new(),
         }
     }
 
-    pub fn resolve(&self, module: ModuleName, style: Option<ModuleStyle>) -> Option<ModulePath> {
+    pub(crate) fn resolve(
+        &self,
+        module: ModuleName,
+        style: Option<ModuleStyle>,
+    ) -> Option<ModulePath> {
         // Shape-stub discovery is a type-checker setting, so build-system resolution
         // leaves them out rather than overriding that choice.
         let result = find_module_results(

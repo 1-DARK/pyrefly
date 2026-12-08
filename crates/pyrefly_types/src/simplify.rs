@@ -743,6 +743,7 @@ mod tests {
     use crate::class::ClassType;
     use crate::env::TypeEnv;
     use crate::heap::TypeHeap;
+    use crate::identity::IdentityIgnored;
     use crate::lit_int::LitInt;
     use crate::literal::Lit;
     use crate::quantified::AnchorIndex;
@@ -763,6 +764,7 @@ mod tests {
     use crate::types::NeverStyle;
     use crate::types::TArgs;
     use crate::types::Type;
+    use crate::types::Union;
     use crate::types::UnpackKind;
 
     #[test]
@@ -784,7 +786,13 @@ mod tests {
         for named in [false, true] {
             let members = (0..3).map(|i| LitInt::new(i).to_implicit_type()).collect();
             let alias = if named {
-                heap.mk_union_with_name(members, (ModuleName::unknown(), Name::new_static("Alias")))
+                Type::Union(Box::new(Union {
+                    members,
+                    display_name: IdentityIgnored(Some((
+                        ModuleName::unknown(),
+                        Name::new_static("Alias"),
+                    ))),
+                }))
             } else {
                 heap.mk_union(members)
             };

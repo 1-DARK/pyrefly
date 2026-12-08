@@ -881,7 +881,8 @@ impl ErrorKind {
     }
 
     /// Coverage kinds are emitted only by `pyrefly coverage check`.
-    pub fn is_coverage(self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_coverage(self) -> bool {
         matches!(
             self,
             ErrorKind::CoverageMissing | ErrorKind::CoveragePartial

@@ -16,10 +16,8 @@
 
 use std::sync::LazyLock;
 
-use pyrefly_python::module_name::ModuleName;
 use pyrefly_util::uniques::Unique;
 use pyrefly_util::uniques::UniqueFactory;
-use ruff_python_ast::name::Name;
 
 use crate::callable::Callable;
 use crate::callable::Param;
@@ -104,14 +102,6 @@ impl TypeHeap {
         Type::Union(Box::new(Union {
             members,
             display_name: IdentityIgnored(None),
-        }))
-    }
-
-    /// Create a `Type::Union` with a display name.
-    pub fn mk_union_with_name(&self, members: Vec<Type>, display_name: (ModuleName, Name)) -> Type {
-        Type::Union(Box::new(Union {
-            members,
-            display_name: IdentityIgnored(Some(display_name)),
         }))
     }
 

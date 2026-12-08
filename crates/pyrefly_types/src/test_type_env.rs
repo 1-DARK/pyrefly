@@ -520,7 +520,8 @@ impl TestTypeEnv {
         &self.declarations[index]
     }
 
-    pub fn define_function(&self, qname: QName, cls: Option<Class>) -> FuncDefId {
+    #[cfg(test)]
+    pub(crate) fn define_function(&self, qname: QName, cls: Option<Class>) -> FuncDefId {
         let module = qname.module().key();
         let mut function_indices = self.function_indices.borrow_mut();
         let path_index = function_indices.len() as u32;
