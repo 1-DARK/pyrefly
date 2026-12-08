@@ -45,6 +45,7 @@ use crate::state::errors::Errors;
 use crate::state::load::FileContents;
 use crate::state::require::Require;
 use crate::state::state::State;
+use crate::state::state::Transaction;
 use crate::state::subscriber::TestSubscriber;
 use crate::test::util::TestEnv;
 use crate::test::util::init_test;
@@ -216,6 +217,56 @@ impl Incremental {
         res.check_errors();
         res.check_recompute(recompute);
         res
+    }
+
+    /// Check `want` in one transaction of two runs, then commit, and expect the errors of a check
+    /// from scratch: the first run sets `first` and is cancelled when `cancel_at` reaches
+    /// `Solutions`, and the second sets `second`.
+    fn check_after_cancelled_run(
+        &mut self,
+        want: &[&str],
+        first: &[(&str, &str)],
+        cancel_at: &str,
+        second: &[(&str, &str)],
+    ) {
+        let handles = want.map(|x| self.handle(x));
+        let cancel_at = self.handle(cancel_at);
+        let mut transaction = self
+            .state
+            .new_committable_transaction(Require::Exports, None);
+        let set = |transaction: &mut Transaction, files: &[(&str, &str)]| {
+            for (file, contents) in files {
+                let contents = Arc::new((*contents).to_owned());
+                self.data
+                    .0
+                    .lock()
+                    .insert(ModuleName::from_str(file), contents.dupe());
+                transaction.set_memory(vec![(
+                    PathBuf::from(file),
+                    Some(Arc::new(FileContents::Source(contents))),
+                )]);
+            }
+        };
+        set(transaction.as_mut(), first);
+        let cancellation = transaction.as_mut().get_cancellation_handle();
+        transaction
+            .as_mut()
+            .set_solutions_hook(Some(Box::new(move |handle, _| {
+                if *handle == cancel_at {
+                    cancellation.cancel();
+                }
+            })));
+        transaction
+            .as_mut()
+            .run(&handles, Require::Everything, None);
+        transaction.as_mut().set_solutions_hook(None);
+        transaction.as_mut().reset_cancellation();
+        set(transaction.as_mut(), second);
+        transaction
+            .as_mut()
+            .run(&handles, Require::Everything, None);
+        self.state.commit_transaction(transaction, None);
+        self.check_matches_clean(want);
     }
 
     /// Run a check, and check that the modules in `want` have the errors, at the same locations,
@@ -6303,4 +6354,28 @@ class Mixed(Generic[{parameter}, U]):
         );
         i.check_matches_clean(&["main"]);
     }
+}
+
+/// A cancelled run drops the modules it queued. The first run changes `foo.x` and is cancelled once
+/// `foo` reaches `Solutions`: its export diff has marked `bar` dirty, which the run queues and then
+/// drops. The second run changes nothing, so only the first run's queue rebuilds `bar`, and then
+/// `baz` and `main`.
+#[test]
+fn test_cancelled_run_keeps_the_modules_it_queued() {
+    let files = ["foo", "bar", "baz", "main"];
+    let mut i = Incremental::with_files_and_threads(
+        files.map(|x| x.to_owned()).to_vec(),
+        ThreadCount::NumThreads(NonZeroUsize::new(1).unwrap()),
+    );
+    i.set("foo", "x: int = 1");
+    i.set("bar", "import foo\ny = foo.x");
+    i.set("baz", "import bar\nz = bar.y");
+    i.set("main", "import baz\nw: int = baz.z");
+    i.unchecked(&["main"]);
+    i.check_after_cancelled_run(
+        &["main"],
+        &[("foo", "x: str = ''")],
+        "foo",
+        &[("foo", "x: str = ''")],
+    );
 }

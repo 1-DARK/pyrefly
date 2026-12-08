@@ -2749,23 +2749,20 @@ impl<'a> Transaction<'a> {
 
         self.data.now.next();
 
-        let mut todo_count = 0;
-        let dirty_count;
-        {
-            let dirty = mem::take(&mut *self.data.dirty.lock());
-            dirty_count = dirty.len();
-            for h in handles {
-                let (m, created) = self.get_module_ex(h, require);
-                let dirty_require = m.state.increase_require(require);
-                if (created || dirty_require) && !dirty.contains(m) {
-                    self.data.todo.push_fifo(Step::first(), m.dupe());
-                    todo_count += 1;
-                }
+        let dirty = mem::take(&mut *self.data.dirty.lock());
+        let dirty_count = dirty.len();
+        let mut queued = Vec::new();
+        for h in handles {
+            let (m, created) = self.get_module_ex(h, require);
+            let dirty_require = m.state.increase_require(require);
+            if (created || dirty_require) && !dirty.contains(m) {
+                queued.push(m.dupe());
             }
-            for m in dirty {
-                self.data.todo.push_fifo(Step::first(), m);
-                todo_count += 1;
-            }
+        }
+        queued.extend(dirty);
+        let todo_count = queued.len();
+        for m in &queued {
+            self.data.todo.push_fifo(Step::first(), m.dupe());
         }
 
         let work_start = Timer::start();
@@ -2793,6 +2790,11 @@ impl<'a> Transaction<'a> {
         stats.run_work_time += run_work_time;
 
         if cancelled.into_inner() {
+            // A cancelled step drops the rest of its queue, and nothing else queues these modules
+            // again: their require level has already risen, and `dirty` no longer holds them. So
+            // they go back to `dirty` for the next run of the transaction. A module that this step
+            // already computed is cleaned again and finds nothing to do.
+            self.data.dirty.lock().extend(queued);
             Err(Cancelled)
         } else {
             Ok(())
