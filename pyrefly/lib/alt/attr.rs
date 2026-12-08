@@ -1105,9 +1105,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             let result = self
                 .resolve_get_access(attr_name, delattr_attr, range, errors, context)
                 .map(|delattr_ty| {
-                    self.call_getattr_or_delattr(
+                    self.call_attribute_dunder(
                         delattr_ty,
                         attr_name.clone(),
+                        None,
                         range,
                         errors,
                         context,
@@ -1262,10 +1263,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 Some((Some(narrowed.clone()), Some(narrowed)))
             }
             AttrSetter::SetAttr(setattr_ty) => {
-                self.call_setattr(
+                self.call_attribute_dunder(
                     setattr_ty,
-                    CallArg::arg(got),
                     attr_name.clone(),
+                    Some(CallArg::arg(got)),
                     range,
                     errors,
                     context,
@@ -1800,9 +1801,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 let got_ty = self
                     .resolve_get_access(name, (**got_attr).clone(), fake_range, &errors, None)
                     .map(|getattr_ty| {
-                        self.call_getattr_or_delattr(
+                        self.call_attribute_dunder(
                             getattr_ty,
                             name.clone(),
+                            None,
                             fake_range,
                             &errors,
                             None,
@@ -1847,7 +1849,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Attribute::GetAttr(_, getattr_attr, name) => self
                 .resolve_get_access(attr_name, *getattr_attr, range, errors, context)
                 .map(|getattr_ty| {
-                    self.call_getattr_or_delattr(getattr_ty, name, range, errors, context)
+                    self.call_attribute_dunder(getattr_ty, name, None, range, errors, context)
                 }),
         }
     }

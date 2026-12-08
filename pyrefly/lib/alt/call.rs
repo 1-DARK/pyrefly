@@ -3395,53 +3395,25 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             .ty
     }
 
-    pub fn call_getattr_or_delattr(
+    /// Calls `__getattr__`, `__delattr__` or `__setattr__` for the attribute `attr_name`, where
+    /// `value` is the value that `__setattr__` assigns.
+    pub fn call_attribute_dunder(
         &self,
-        getattr_ty: Type,
+        dunder_ty: Type,
         attr_name: Name,
+        value: Option<CallArg>,
         range: TextRange,
         errors: &ErrorCollector,
         context: Option<&dyn Fn() -> ErrorContext>,
     ) -> Type {
         let call_target =
-            self.as_call_target_or_error(getattr_ty, CallStyle::FreeForm, range, errors, context);
+            self.as_call_target_or_error(dunder_ty, CallStyle::FreeForm, range, errors, context);
         let attr_name_ty = Lit::Str(attr_name.as_str().into()).to_implicit_type();
-        self.call_infer(
-            call_target,
-            &[CallArg::ty(&attr_name_ty, range)],
-            &[],
-            range,
-            errors,
-            context,
-            None,
-            None,
-        )
-        .ty
-    }
-
-    pub fn call_setattr(
-        &self,
-        setattr_ty: Type,
-        arg: CallArg,
-        attr_name: Name,
-        range: TextRange,
-        errors: &ErrorCollector,
-        context: Option<&dyn Fn() -> ErrorContext>,
-    ) -> Type {
-        let call_target =
-            self.as_call_target_or_error(setattr_ty, CallStyle::FreeForm, range, errors, context);
-        let attr_name_ty = Lit::Str(attr_name.as_str().into()).to_implicit_type();
-        self.call_infer(
-            call_target,
-            &[CallArg::ty(&attr_name_ty, range), arg],
-            &[],
-            range,
-            errors,
-            context,
-            None,
-            None,
-        )
-        .ty
+        let args: Vec<CallArg> = iter::once(CallArg::ty(&attr_name_ty, range))
+            .chain(value)
+            .collect();
+        self.call_infer(call_target, &args, &[], range, errors, context, None, None)
+            .ty
     }
 
     /// Diagnose constructor methods with provably incompatible argument shapes.
