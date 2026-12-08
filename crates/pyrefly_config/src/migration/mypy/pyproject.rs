@@ -12,18 +12,7 @@ use serde_with::OneOrMany;
 use serde_with::serde_as;
 
 use crate::config::ConfigFile;
-use crate::migration::config_option_migrater::ConfigOptionMigrater;
-use crate::migration::error_codes::ErrorCodes;
-use crate::migration::ignore_missing_imports::IgnoreMissingImports;
-use crate::migration::project_excludes::ProjectExcludes;
-use crate::migration::project_includes::ProjectIncludes;
-use crate::migration::python_interpreter::PythonInterpreter;
-use crate::migration::python_platform::PythonPlatformConfig;
-use crate::migration::python_version::PythonVersionConfig;
-use crate::migration::search_path::SearchPath;
-use crate::migration::sub_configs::SubConfigs;
-use crate::migration::type_checking_mode::TypeCheckingMode;
-use crate::migration::untyped_def_behavior::UntypedDefBehaviorConfig;
+use crate::migration::mypy::ini::migrate_mypy_ini;
 
 // A pyproject.toml Mypy config differs a bit from the INI format:
 // - The [mypy] section is written as [tool.mypy]
@@ -308,31 +297,7 @@ fn join_strings(strings: &[String]) -> String {
 }
 
 pub fn parse_pyproject_config(raw_file: &str) -> anyhow::Result<ConfigFile> {
-    let ini = pyproject_to_ini(raw_file)?;
-    let mut cfg = ConfigFile::default();
-    cfg.root.legacy_generator_send_type = Some(true);
-
-    let config_options: Vec<Box<dyn ConfigOptionMigrater>> = vec![
-        Box::new(ProjectIncludes),
-        Box::new(ProjectExcludes),
-        Box::new(PythonInterpreter),
-        Box::new(PythonPlatformConfig),
-        Box::new(PythonVersionConfig),
-        Box::new(IgnoreMissingImports),
-        Box::new(SearchPath),
-        Box::new(TypeCheckingMode),
-        Box::new(ErrorCodes),
-        Box::new(SubConfigs),
-        Box::new(UntypedDefBehaviorConfig),
-    ];
-
-    // Iterate through all config options and apply them to the config
-    for option in config_options {
-        // Ignore errors for now, we can use this in the future if we want to print out error messages or use for logging purpose
-        let _ = option.migrate_from_mypy(&ini, &mut cfg);
-    }
-
-    Ok(cfg)
+    Ok(migrate_mypy_ini(&pyproject_to_ini(raw_file)?))
 }
 
 #[cfg(test)]

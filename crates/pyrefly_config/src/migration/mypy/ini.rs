@@ -36,6 +36,11 @@ pub fn parse_mypy_config(ini_path: &Path) -> anyhow::Result<ConfigFile> {
         .map_err(|e| anyhow::anyhow!(e))
         .with_context(|| format!("While trying to read mypy config at {}", ini_path.display()))?;
 
+    Ok(migrate_mypy_ini(&config))
+}
+
+/// Builds a Pyrefly config from a mypy config in INI form.
+pub(crate) fn migrate_mypy_ini(config: &Ini) -> ConfigFile {
     let mut cfg = ConfigFile::default();
     cfg.root.legacy_generator_send_type = Some(true);
 
@@ -52,16 +57,11 @@ pub fn parse_mypy_config(ini_path: &Path) -> anyhow::Result<ConfigFile> {
         Box::new(SubConfigs),
         Box::new(UntypedDefBehaviorConfig),
     ];
-
-    // Iterate through all config options and apply them to the config
     for option in config_options {
         // Ignore errors for now, we can use this in the future if we want to print out error messages or use for logging purpose
-        let _ = option.migrate_from_mypy(&config, &mut cfg);
+        let _ = option.migrate_from_mypy(config, &mut cfg);
     }
-
-    // All configuration options are now processed by the individual config option migraters
-
-    Ok(cfg)
+    cfg
 }
 
 #[cfg(test)]
