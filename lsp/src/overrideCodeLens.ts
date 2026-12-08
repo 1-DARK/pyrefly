@@ -141,6 +141,12 @@ export class OverrideCodeLensProvider implements vscode.CodeLensProvider {
     this.onDidChangeEmitter.dispose();
   }
 
+  private getCachedLenses(document: vscode.TextDocument): vscode.CodeLens[] {
+    // Cached ranges are valid only for the document version that produced them.
+    const cached = this.cachedLenses.get(document);
+    return cached?.version === document.version ? cached.lenses : [];
+  }
+
   public async provideCodeLenses(
     document: vscode.TextDocument,
     token: vscode.CancellationToken,
@@ -167,21 +173,18 @@ export class OverrideCodeLensProvider implements vscode.CodeLensProvider {
           'vscode.executeDocumentSymbolProvider',
           document.uri,
         )) ?? [];
+      if (token.isCancellationRequested || document.version !== version) {
+        return this.getCachedLenses(document);
+      }
       if (!hasHierarchicalSymbols(rootSymbolsResult) || rootSymbolsResult.length === 0) {
+        this.cachedLenses.delete(document);
         return [];
       }
       const rootSymbols = rootSymbolsResult;
 
       const methodRanges = collectMethodRanges(rootSymbols);
-      if (methodRanges.length > MAX_METHOD_SYMBOLS) {
-        return [];
-      }
-
-      if (
-        token.isCancellationRequested ||
-        document.version !== version ||
-        methodRanges.length === 0
-      ) {
+      if (methodRanges.length === 0 || methodRanges.length > MAX_METHOD_SYMBOLS) {
+        this.cachedLenses.delete(document);
         return [];
       }
       const client = this.getClient();
@@ -200,7 +203,7 @@ export class OverrideCodeLensProvider implements vscode.CodeLensProvider {
         token,
       );
       if (token.isCancellationRequested || document.version !== version) {
-        return [];
+        return this.getCachedLenses(document);
       }
       const toTarget = (location: NamedLocation): NavigationTarget => {
         const target = client.protocol2CodeConverter.asLocation(location);
@@ -235,7 +238,7 @@ export class OverrideCodeLensProvider implements vscode.CodeLensProvider {
       return lenses;
     } catch (error) {
       if (token.isCancellationRequested || document.version !== version) {
-        return [];
+        return this.getCachedLenses(document);
       }
       if (
         error instanceof ResponseError &&
@@ -250,8 +253,7 @@ export class OverrideCodeLensProvider implements vscode.CodeLensProvider {
           this.retries.set(key, attempts + 1);
           this.scheduleRefresh();
         }
-        const cached = this.cachedLenses.get(document);
-        return cached?.version === version ? cached.lenses : [];
+        return this.getCachedLenses(document);
       }
       throw error;
     } finally {

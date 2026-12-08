@@ -24,6 +24,8 @@ suite('OverrideCodeLensProvider', () => {
   let notifications: Map<string, () => void>;
   let client: LanguageClient;
   let respond: (batch: Batch, token: vscode.CancellationToken) => Promise<Targets[]>;
+  let content: string;
+  let contentChanged: vscode.EventEmitter<vscode.Uri>;
 
   function symbol(name: string, kind: vscode.SymbolKind, line: number) {
     const range = new vscode.Range(line, 0, line, name.length);
@@ -40,10 +42,14 @@ suite('OverrideCodeLensProvider', () => {
     symbolQueries = 0;
     notifications = new Map();
     respond = async batch => batch.ranges.map(() => ({parents: [], implementations: []}));
+    content = ' '.repeat(80).concat('\n').repeat(210);
+    contentChanged = new vscode.EventEmitter<vscode.Uri>();
     const scheme = 'override-code-lens-test';
     registrations = [
+      contentChanged,
       vscode.workspace.registerTextDocumentContentProvider(scheme, {
-        provideTextDocumentContent: () => ' '.repeat(80).concat('\n').repeat(210),
+        onDidChange: contentChanged.event,
+        provideTextDocumentContent: () => content,
       }),
       vscode.languages.registerDocumentSymbolProvider({scheme}, {
         provideDocumentSymbols: () => { symbolQueries += 1; return symbols; },
@@ -198,6 +204,97 @@ suite('OverrideCodeLensProvider', () => {
       assert.strictEqual(refreshCount, 3);
     } finally {
       subscription.dispose();
+      token.dispose();
+    }
+  });
+
+  test('retains lenses when a refresh cancels a pending batch', async () => {
+    const cls = symbol('Child', vscode.SymbolKind.Class, 0);
+    cls.children = [symbol('f', vscode.SymbolKind.Method, 1)];
+    symbols = [cls];
+    const target = Object.assign(
+      new vscode.Location(document.uri, new vscode.Range(5, 0, 5, 1)), {name: 'Base.f'},
+    );
+    const success = async () => [{parents: [target], implementations: [target]}];
+    const token = new vscode.CancellationTokenSource();
+    try {
+      respond = success;
+      const lenses = await provider.provideCodeLenses(document, token.token);
+      assert.strictEqual(lenses.length, 2);
+      for (const reject of [false, true]) {
+        let started!: () => void;
+        const entered = new Promise<void>(resolve => { started = resolve; });
+        respond = async (_, requestToken) => {
+          started();
+          return new Promise((resolve, fail) => requestToken.onCancellationRequested(() => {
+            if (reject) {
+              fail(new ResponseError(LSPErrorCodes.RequestCancelled, 'Rechecking'));
+            } else {
+              resolve([]);
+            }
+          }));
+        };
+        const pending = provider.provideCodeLenses(document, token.token);
+        await entered;
+        provider.refresh();
+        assert.deepStrictEqual(await pending, lenses);
+        respond = success;
+        assert.deepStrictEqual(await provider.provideCodeLenses(document, token.token), lenses);
+      }
+      token.cancel();
+      assert.deepStrictEqual(await provider.provideCodeLenses(document, token.token), lenses);
+    } finally {
+      token.dispose();
+    }
+  });
+
+  test('discards cached lenses after the document changes', async () => {
+    const cls = symbol('Child', vscode.SymbolKind.Class, 0);
+    cls.children = [symbol('f', vscode.SymbolKind.Method, 1)];
+    symbols = [cls];
+    respond = async () => [{
+      parents: [new vscode.Location(document.uri, new vscode.Range(5, 0, 5, 1))],
+      implementations: [],
+    }];
+    const token = new vscode.CancellationTokenSource();
+    try {
+      const lenses = await provider.provideCodeLenses(document, token.token);
+      assert.strictEqual(lenses.length, 1);
+      const version = document.version;
+      const changed = new Promise<void>(resolve => {
+        const subscription = vscode.workspace.onDidChangeTextDocument(event => {
+          if (event.document === document) {
+            subscription.dispose(); resolve();
+          }
+        });
+      });
+      content += '\n';
+      contentChanged.fire(document.uri);
+      await changed;
+      assert.notStrictEqual(document.version, version);
+      respond = async () => { throw new ResponseError(LSPErrorCodes.ServerCancelled, 'Rechecking'); };
+      assert.deepStrictEqual(await provider.provideCodeLenses(document, token.token), []);
+    } finally {
+      token.dispose();
+    }
+  });
+
+  test('clears cached lenses when analysis finds no lenses', async () => {
+    const cls = symbol('Child', vscode.SymbolKind.Class, 0);
+    cls.children = [symbol('f', vscode.SymbolKind.Method, 1)];
+    symbols = [cls];
+    respond = async () => [{
+      parents: [new vscode.Location(document.uri, new vscode.Range(5, 0, 5, 1))],
+      implementations: [],
+    }];
+    const token = new vscode.CancellationTokenSource();
+    try {
+      assert.strictEqual((await provider.provideCodeLenses(document, token.token)).length, 1);
+      respond = async () => [{parents: [], implementations: []}];
+      assert.deepStrictEqual(await provider.provideCodeLenses(document, token.token), []);
+      respond = async () => { throw new ResponseError(LSPErrorCodes.ServerCancelled, 'Rechecking'); };
+      assert.deepStrictEqual(await provider.provideCodeLenses(document, token.token), []);
+    } finally {
       token.dispose();
     }
   });
