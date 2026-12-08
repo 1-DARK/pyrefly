@@ -5904,10 +5904,12 @@ connect(timeout=1)
             _ => "None".to_owned(),
         },
     );
-    // The first-line section is rendered but its argument is not recognized.
     assert!(
-        report.contains("**Args:**  \ntimeout: Maximum wait."),
+        report.contains("**Args:**  \n- **`timeout`**: Maximum wait."),
         "{report}"
     );
-    assert!(!report.contains("**Parameter `timeout`**"), "{report}");
+    assert!(
+        report.contains("**Parameter `timeout`**\nMaximum wait."),
+        "{report}"
+    );
 }

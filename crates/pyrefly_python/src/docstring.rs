@@ -62,7 +62,7 @@ impl Docstring {
         }
 
         // Remove the shortest amount of whitespace from the beginning of each line
-        let min_indent = minimal_indentation(lines.iter().skip(1).copied());
+        let min_indent = docstring_indentation(&result, &lines);
 
         format_docstring_lines(&lines, min_indent)
     }
@@ -937,9 +937,40 @@ fn normalize_literal(docstring: &str) -> String {
     stripped.replace("\r", "").replace("\t", "    ")
 }
 
+fn docstring_indentation(docstring: &str, lines: &[&str]) -> usize {
+    let Some((first, rest)) = lines.split_first() else {
+        return 0;
+    };
+    let indent = minimal_indentation(rest.iter().copied());
+    let heading = first.trim();
+    let is_google_args = is_google_section(heading.strip_suffix(':').unwrap_or_default());
+    if indent == 0 || (!is_google_args && !heading.starts_with(":param")) {
+        return indent;
+    }
+    // If the opening-quote line introduces a field body, the closing-quote line
+    // can mark the margin even when all other lines are indented continuations.
+    if let Some((_, closing)) = docstring.rsplit_once('\n')
+        && closing.trim().is_empty()
+    {
+        return indent.min(leading_space_count(closing));
+    }
+    let first_body = rest.iter().find(|line| !line.trim().is_empty());
+    if first_body.is_some_and(|line| leading_space_count(line) == indent)
+        && (!is_google_args
+            || !rest.iter().any(|line| {
+                leading_space_count(line) == indent
+                    && parse_google_section_header(line.trim_start()).is_some()
+            }))
+    {
+        0
+    } else {
+        indent
+    }
+}
+
 fn dedented_lines_for_parsing(docstring: &str) -> Vec<String> {
-    let stripped = normalize_literal(docstring);
-    let stripped = stripped.trim_end_matches('\n');
+    let normalized = normalize_literal(docstring);
+    let stripped = normalized.trim_end_matches('\n');
     if stripped.trim().is_empty() {
         return Vec::new();
     }
@@ -949,7 +980,7 @@ fn dedented_lines_for_parsing(docstring: &str) -> Vec<String> {
         return Vec::new();
     }
 
-    let min_indent = minimal_indentation(lines.iter().skip(1).copied());
+    let min_indent = docstring_indentation(&normalized, &lines);
 
     lines
         .into_iter()
@@ -2464,23 +2495,26 @@ First line
     #[test]
     fn test_docstring_first_line_google_args_only() {
         let doc = "\"\"\"Args:\n        timeout: Maximum wait.\n    \"\"\"";
-        // The section body should survive dedenting even without another section.
         assert_eq!(
             Docstring::clean(doc).replace("  \n", "\n"),
-            "**Args:**\ntimeout: Maximum wait.\n"
+            "**Args:**\n- **`timeout`**: Maximum wait.\n"
         );
-        assert_eq!(parse_parameter_documentation(doc).get("timeout"), None);
-    }
-
-    #[test]
-    fn test_docstring_first_line_sphinx_param_continuation() {
-        let doc = "\"\"\":param timeout: Maximum wait.\n        Zero means no wait.\n    \"\"\"";
-        // The continuation should be included in the parameter description.
         assert_eq!(
             parse_parameter_documentation(doc)
                 .get("timeout")
                 .map(String::as_str),
             Some("Maximum wait.")
+        );
+    }
+
+    #[test]
+    fn test_docstring_first_line_sphinx_param_continuation() {
+        let doc = "\"\"\":param timeout: Maximum wait.\n        Zero means no wait.\n    \"\"\"";
+        assert_eq!(
+            parse_parameter_documentation(doc)
+                .get("timeout")
+                .map(String::as_str),
+            Some("Maximum wait.\nZero means no wait.")
         );
     }
 
