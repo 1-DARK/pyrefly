@@ -1157,16 +1157,6 @@ impl NarrowOps {
         narrow_ops
     }
 
-    pub fn from_single_narrow_op_for_subject(
-        subject: NarrowingSubject,
-        op: AtomicNarrowOp,
-        range: TextRange,
-    ) -> Self {
-        let mut narrow_ops = Self::new();
-        narrow_ops.and_atomic_for_subject(subject, op, range);
-        narrow_ops
-    }
-
     pub fn from_expr(builder: &BindingsBuilder, test: Option<&Expr>) -> Self {
         Self::from_expr_helper(builder, test, SmallSet::new())
     }

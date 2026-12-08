@@ -876,7 +876,6 @@ impl<'a> BindingsBuilder<'a> {
         parent: &NestingContext,
         undecorated_idx: Idx<KeyUndecoratedFunction>,
         class_key: Option<Idx<KeyClass>>,
-        is_async: bool,
         method_self_kind: MethodSelfKind,
         has_receiver: bool,
         override_func: Option<Idx<KeyUndecoratedFunction>>,
@@ -887,7 +886,7 @@ impl<'a> BindingsBuilder<'a> {
         Vec<UnusedVariable>,
     ) {
         self.scopes
-            .push_function_scope(range, func_name, class_key.is_some(), is_async);
+            .push_function_scope(range, func_name, class_key.is_some());
         self.parameters(
             parameters,
             undecorated_idx,
@@ -933,7 +932,6 @@ impl<'a> BindingsBuilder<'a> {
         func_name: &Identifier,
         undecorated_idx: Idx<KeyUndecoratedFunction>,
         class_key: Option<Idx<KeyClass>>,
-        is_async: bool,
         method_self_kind: MethodSelfKind,
         has_receiver: bool,
         override_func: Option<Idx<KeyUndecoratedFunction>>,
@@ -941,7 +939,7 @@ impl<'a> BindingsBuilder<'a> {
     ) -> Option<SelfAssignments> {
         // Push a scope to create the parameter keys (but do nothing else with it).
         self.scopes
-            .push_function_scope(range, func_name, class_key.is_some(), is_async);
+            .push_function_scope(range, func_name, class_key.is_some());
         self.parameters(
             parameters,
             undecorated_idx,
@@ -1304,7 +1302,6 @@ impl<'a> BindingsBuilder<'a> {
                 func_name,
                 undecorated_idx,
                 class_key,
-                is_async,
                 method_self_kind,
                 has_receiver,
                 override_func,
@@ -1321,7 +1318,6 @@ impl<'a> BindingsBuilder<'a> {
                 parent,
                 undecorated_idx,
                 class_key,
-                is_async,
                 method_self_kind,
                 has_receiver,
                 override_func,
@@ -1351,7 +1347,6 @@ impl<'a> BindingsBuilder<'a> {
                     parent,
                     undecorated_idx,
                     class_key,
-                    is_async,
                     method_self_kind,
                     has_receiver,
                     override_func,

@@ -37,6 +37,7 @@ impl OpenFiles {
         self.0.write().insert(path, OpenFile { contents, version });
     }
 
+    #[cfg(test)]
     pub fn close(&self, path: &Path) -> Option<OpenFile> {
         self.close_if(path, |_| true)
     }

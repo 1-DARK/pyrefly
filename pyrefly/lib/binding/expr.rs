@@ -592,7 +592,6 @@ impl<'a> BindingsBuilder<'a> {
         range: TextRange,
         comprehensions: &mut [Comprehension],
         usage: &mut Usage,
-        is_generator: bool,
     ) {
         for (i, comp) in comprehensions.iter_mut().enumerate() {
             // Resolve the type of the iteration value *before* binding the target of the iteration.
@@ -600,7 +599,7 @@ impl<'a> BindingsBuilder<'a> {
             // the `in x` lookup.
             self.ensure_expr(&mut comp.iter, usage);
             if i == 0 {
-                self.scopes.push(Scope::comprehension(range, is_generator));
+                self.scopes.push(Scope::comprehension(range));
             }
             // Incomplete nested comprehensions can have identical iterators
             // for inner and outer loops. It is safe to overwrite it because it literally the same.
@@ -650,7 +649,7 @@ impl<'a> BindingsBuilder<'a> {
         };
         let name = Identifier::new("<lambda>", lambda.range);
         self.def_path(&name);
-        self.scopes.push(Scope::lambda(lambda.range, name, false));
+        self.scopes.push(Scope::lambda(lambda.range, name));
         if let Some(parameters) = &lambda.parameters {
             for x in parameters {
                 self.bind_lambda_param(x.name(), kind, usage);
@@ -1236,17 +1235,17 @@ impl<'a> BindingsBuilder<'a> {
                 self.bind_lambda(x, usage, LambdaKind::Ordinary);
             }
             Expr::ListComp(x) => {
-                self.bind_comprehensions(x.range, &mut x.generators, usage, false);
+                self.bind_comprehensions(x.range, &mut x.generators, usage);
                 self.ensure_expr(&mut x.elt, usage);
                 self.scopes.pop();
             }
             Expr::SetComp(x) => {
-                self.bind_comprehensions(x.range, &mut x.generators, usage, false);
+                self.bind_comprehensions(x.range, &mut x.generators, usage);
                 self.ensure_expr(&mut x.elt, usage);
                 self.scopes.pop();
             }
             Expr::DictComp(x) => {
-                self.bind_comprehensions(x.range, &mut x.generators, usage, false);
+                self.bind_comprehensions(x.range, &mut x.generators, usage);
                 if let Some(key) = &mut x.key {
                     self.ensure_expr(key, usage);
                 }
@@ -1254,7 +1253,7 @@ impl<'a> BindingsBuilder<'a> {
                 self.scopes.pop();
             }
             Expr::Generator(x) => {
-                self.bind_comprehensions(x.range, &mut x.generators, usage, true);
+                self.bind_comprehensions(x.range, &mut x.generators, usage);
                 self.ensure_expr(&mut x.elt, usage);
                 self.scopes.pop();
             }

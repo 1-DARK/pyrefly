@@ -1422,7 +1422,6 @@ struct ScopeMethod {
     return_attribute_initialization: ReturnAttributeInitialization,
     parameters: SmallMap<Name, ParameterUsage>,
     yields_and_returns: YieldsAndReturns,
-    is_async: bool,
     receiver_kind: MethodSelfKind,
 }
 
@@ -1431,7 +1430,6 @@ struct ScopeFunction {
     name: Identifier,
     parameters: SmallMap<Name, ParameterUsage>,
     yields_and_returns: YieldsAndReturns,
-    is_async: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -1475,18 +1473,17 @@ pub struct UnusedVariable {
 }
 
 impl ScopeFunction {
-    fn new(name: Identifier, is_async: bool) -> Self {
+    fn new(name: Identifier) -> Self {
         Self {
             name,
             parameters: SmallMap::new(),
             yields_and_returns: Default::default(),
-            is_async,
         }
     }
 }
 
 impl ScopeMethod {
-    fn new(name: Identifier, is_async: bool) -> Self {
+    fn new(name: Identifier) -> Self {
         Self {
             name,
             self_name: None,
@@ -1496,7 +1493,6 @@ impl ScopeMethod {
             return_attribute_initialization: Default::default(),
             parameters: SmallMap::new(),
             yields_and_returns: Default::default(),
-            is_async,
             receiver_kind: MethodSelfKind::Instance,
         }
     }
@@ -1511,9 +1507,7 @@ enum ScopeKind {
         class_scope: bool,
     },
     Class(ScopeClass),
-    Comprehension {
-        is_generator: bool,
-    },
+    Comprehension,
     Function(ScopeFunction),
     Method(ScopeMethod),
     Module,
@@ -1854,34 +1848,34 @@ impl Scope {
         )
     }
 
-    pub fn comprehension(range: TextRange, is_generator: bool) -> Self {
+    pub fn comprehension(range: TextRange) -> Self {
         Self::new(
             range,
             FlowBarrier::AllowFlowChecked,
-            ScopeKind::Comprehension { is_generator },
+            ScopeKind::Comprehension,
         )
     }
 
-    pub fn function(range: TextRange, name: Identifier, is_async: bool) -> Self {
+    pub fn function(range: TextRange, name: Identifier) -> Self {
         Self::new(
             range,
             FlowBarrier::BlockFlow,
-            ScopeKind::Function(ScopeFunction::new(name, is_async)),
+            ScopeKind::Function(ScopeFunction::new(name)),
         )
     }
-    pub fn lambda(range: TextRange, name: Identifier, is_async: bool) -> Self {
+    pub fn lambda(range: TextRange, name: Identifier) -> Self {
         Self::new(
             range,
             FlowBarrier::AllowFlowUnchecked,
-            ScopeKind::Function(ScopeFunction::new(name, is_async)),
+            ScopeKind::Function(ScopeFunction::new(name)),
         )
     }
 
-    pub fn method(range: TextRange, name: Identifier, is_async: bool) -> Self {
+    pub fn method(range: TextRange, name: Identifier) -> Self {
         Self::new(
             range,
             FlowBarrier::BlockFlow,
-            ScopeKind::Method(ScopeMethod::new(name, is_async)),
+            ScopeKind::Method(ScopeMethod::new(name)),
         )
     }
 
@@ -2360,11 +2354,6 @@ impl Scopes {
         scope.flow = flow;
     }
 
-    /// Check if we're in a `try` statement at the current scope level.
-    pub fn in_try(&self) -> bool {
-        self.current().try_depth > 0
-    }
-
     /// Enter the body of a `try` statement whose `except` clauses bind `fallbacks`.
     pub fn enter_try_body(&mut self, fallbacks: SmallSet<Name>) {
         self.current_mut().try_fallbacks.push(fallbacks);
@@ -2455,22 +2444,6 @@ impl Scopes {
         false
     }
 
-    /// Are we inside an async function or method?
-    pub fn is_in_async_def(&self) -> bool {
-        for scope in self.iter_rev() {
-            match &scope.kind {
-                ScopeKind::Function(function_scope) => {
-                    return function_scope.is_async;
-                }
-                ScopeKind::Method(method_scope) => {
-                    return method_scope.is_async;
-                }
-                _ => {}
-            }
-        }
-        false
-    }
-
     /// Check if a name is defined as a type parameter in any enclosing Annotation scope.
     pub fn name_shadows_enclosing_annotation_scope(&self, name: &Name) -> bool {
         // Skip the current scope, which we know isn't relevant to the check.
@@ -2509,14 +2482,6 @@ impl Scopes {
             }
             _ => false,
         }
-    }
-
-    pub fn function_predecessor_indices(
-        &self,
-        name: &Name,
-    ) -> Option<(FlowIdx, Idx<KeyDecoratedFunction>)> {
-        self.function_predecessor_info(name)
-            .map(|(key, func, _)| (key, func))
     }
 
     pub fn function_predecessor_info(
@@ -2670,17 +2635,11 @@ impl Scopes {
         scope
     }
 
-    pub fn push_function_scope(
-        &mut self,
-        range: TextRange,
-        name: &Identifier,
-        in_class: bool,
-        is_async: bool,
-    ) {
+    pub fn push_function_scope(&mut self, range: TextRange, name: &Identifier, in_class: bool) {
         if in_class {
-            self.push(Scope::method(range, name.clone(), is_async));
+            self.push(Scope::method(range, name.clone()));
         } else {
-            self.push(Scope::function(range, name.clone(), is_async));
+            self.push(Scope::function(range, name.clone()));
         }
     }
 
@@ -2822,7 +2781,7 @@ impl Scopes {
             // refers to the enclosing binding instead of shadowing it.
             let binds_receiver = matches!(
                 &scope.kind,
-                ScopeKind::Method(_) | ScopeKind::Function(_) | ScopeKind::Comprehension { .. }
+                ScopeKind::Method(_) | ScopeKind::Function(_) | ScopeKind::Comprehension
             ) && scope.stat.0.get(receiver).is_some_and(|info| {
                 !matches!(
                     info.style,
@@ -2858,10 +2817,10 @@ impl Scopes {
                         .is_some_and(|name| &name.id == receiver)
                         .then_some((i, crossed_method));
                 }
-                ScopeKind::Function(_) | ScopeKind::Comprehension { .. } if binds_receiver => {
+                ScopeKind::Function(_) | ScopeKind::Comprehension if binds_receiver => {
                     return None;
                 }
-                ScopeKind::Function(_) | ScopeKind::Comprehension { .. } => {
+                ScopeKind::Function(_) | ScopeKind::Comprehension => {
                     // A plain closure is not a method boundary: it keeps the enclosing
                     // method's permissions (e.g. assigning `Final` fields from a helper
                     // defined inside `__init__`, which mypy also allows).
@@ -3103,20 +3062,6 @@ impl Scopes {
         self.current().loops.len()
     }
 
-    /// Check if a name is declared as global in the current scope.
-    /// Returns the range of the global statement if found.
-    pub fn get_global_declaration(&self, name: &str) -> Option<TextRange> {
-        if let Some(static_info) = self.current().stat.0.get(&Name::new(name))
-            && let StaticStyle::MutableCapture(MutableCapture {
-                kind: MutableCaptureKind::Global,
-                ..
-            }) = &static_info.style
-        {
-            return Some(static_info.range);
-        }
-        None
-    }
-
     /// Does a `global` declaration of `name` in the current function/method scope
     /// come with a value definition in that same scope (e.g. `global x; x = 1`)?
     /// Such a declaration legally creates the module-level name at runtime, so it
@@ -3137,74 +3082,9 @@ impl Scopes {
             )
     }
 
-    /// Check if a name has a nonlocal binding in an enclosing scope.
-    pub fn has_nonlocal_binding(&self, name: &str) -> bool {
-        let name_obj = Name::new(name);
-        // Skip the current scope and check enclosing scopes
-        for scope in self.iter_rev().skip(1) {
-            // Check if this name is defined in this scope (not as a mutable capture)
-            if let Some(static_info) = scope.stat.0.get(&name_obj) {
-                match &static_info.style {
-                    // Don't count mutable captures as nonlocal bindings
-                    StaticStyle::MutableCapture(..) => continue,
-                    // Any other definition counts as a binding
-                    _ => return true,
-                }
-            }
-        }
-        false
-    }
-
     /// Check if we're currently in a comprehension scope (not a generator expression).
     pub fn in_comprehension(&self) -> bool {
-        matches!(self.current().kind, ScopeKind::Comprehension { .. })
-    }
-
-    /// Check if we're in a synchronous comprehension.
-    /// A comprehension is synchronous unless we're in an async function.
-    pub fn in_sync_comprehension(&self) -> bool {
-        if !self.in_comprehension() {
-            return false;
-        }
-        // Check if any enclosing scope is an async function
-        for scope in self.iter_rev().skip(1) {
-            if let ScopeKind::Function(func_scope) = &scope.kind {
-                return !func_scope.is_async;
-            } else if let ScopeKind::Method(method_scope) = &scope.kind {
-                return !method_scope.is_async;
-            }
-        }
-        // If we didn't find a function, it's synchronous
-        true
-    }
-
-    /// Check if we're in a generator expression scope.
-    /// Generator expressions are created for `Expr::Generator` comprehensions.
-    pub fn in_generator_expression(&self) -> bool {
-        matches!(
-            self.current().kind,
-            ScopeKind::Comprehension { is_generator: true }
-        )
-    }
-
-    /// Check if a name is a bound parameter in the current function scope.
-    pub fn is_bound_parameter(&self, name: &str) -> bool {
-        let name_obj = Name::new(name);
-        // Check the current scope and enclosing scopes for a function with this parameter
-        for scope in self.iter_rev() {
-            match &scope.kind {
-                ScopeKind::Function(func_scope) => {
-                    return func_scope.parameters.contains_key(&name_obj);
-                }
-                ScopeKind::Method(method_scope) => {
-                    return method_scope.parameters.contains_key(&name_obj);
-                }
-                // Don't look past module or class boundaries
-                ScopeKind::Module | ScopeKind::Class(_) => return false,
-                _ => {}
-            }
-        }
-        false
+        matches!(self.current().kind, ScopeKind::Comprehension)
     }
 
     /// Track a narrow for a name in the current flow. This should result from options
@@ -3328,7 +3208,7 @@ impl Scopes {
     ) -> Option<NameWriteInfo> {
         let len = self.scopes.len();
         for i in (0..len - 1).rev() {
-            if !matches!(self.scopes[i].scope.kind, ScopeKind::Comprehension { .. }) {
+            if !matches!(self.scopes[i].scope.kind, ScopeKind::Comprehension) {
                 let in_loop = !self.scopes[i].scope.loops.is_empty();
                 self.scopes[i]
                     .scope
@@ -4748,8 +4628,7 @@ impl Scopes {
                     // that write, skip this scope so visit_scopes continues to the
                     // enclosing scope — which correctly handles class-scope-skipping
                     // and flow barriers.
-                    if matches!(scope.kind, ScopeKind::Comprehension { .. }) && flow_info.is_none()
-                    {
+                    if matches!(scope.kind, ScopeKind::Comprehension) && flow_info.is_none() {
                         return None;
                     }
 

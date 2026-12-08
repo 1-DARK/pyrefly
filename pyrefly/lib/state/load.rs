@@ -57,6 +57,7 @@ pub enum LspFile {
 }
 
 impl LspFile {
+    #[cfg(test)]
     pub fn get_string(&self) -> &str {
         match self {
             Self::Source { contents, .. } => contents.as_str(),

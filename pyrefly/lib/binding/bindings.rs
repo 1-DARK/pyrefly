@@ -2341,20 +2341,7 @@ impl<'a> BindingsBuilder<'a> {
         self.errors.error_builder(range, kind, msg).emit();
     }
 
-    pub fn error_with_detail(
-        &self,
-        range: TextRange,
-        kind: ErrorKind,
-        header: String,
-        detail: String,
-    ) {
-        self.errors
-            .error_builder(range, kind, header)
-            .with_detail(detail)
-            .emit();
-    }
-
-    /// Like [`Self::error_with_detail`], but for a detail that costs something
+    /// Report an error with a detail that costs something
     /// to work out. Modules loaded below `Require::Errors` discard everything
     /// they collect, so for them the detail is never computed at all.
     pub fn error_with_detail_from(

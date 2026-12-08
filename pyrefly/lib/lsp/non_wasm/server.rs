@@ -463,9 +463,6 @@ pub enum DidCloseKind {
 
 /// Interface exposed for TSP to interact with the LSP server
 pub trait TspInterface: Send + Sync + 'static {
-    /// Send a response back to the LSP client
-    fn send_response(&self, response: Response);
-
     fn sender(&self) -> &Sender<Message>;
 
     fn lsp_queue(&self) -> &LspQueue;
@@ -621,10 +618,6 @@ pub trait TspInterface: Send + Sync + 'static {
     /// cell URIs (via the `open_notebook_cells` map). Returns `None` when
     /// the URI cannot be mapped to a path.
     fn resolve_uri_to_path(&self, uri: &Uri) -> Option<PathBuf>;
-
-    /// Return the cell index if `uri` is an open notebook cell, or `None`
-    /// for regular file URIs.
-    fn maybe_get_code_cell_index(&self, uri: &Uri) -> Option<usize>;
 }
 
 pub use super::connection::Connection;
@@ -7764,10 +7757,6 @@ impl Server {
 }
 
 impl TspInterface for Server {
-    fn send_response(&self, response: Response) {
-        self.send_response(response)
-    }
-
     fn sender(&self) -> &Sender<Message> {
         &self.connection.0.sender
     }
@@ -8045,9 +8034,5 @@ impl TspInterface for Server {
 
     fn resolve_uri_to_path(&self, uri: &Uri) -> Option<PathBuf> {
         self.path_for_uri_or_notebook_cell(uri)
-    }
-
-    fn maybe_get_code_cell_index(&self, uri: &Uri) -> Option<usize> {
-        Self::maybe_get_code_cell_index(self, uri)
     }
 }
