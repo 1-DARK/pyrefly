@@ -169,49 +169,39 @@ pub fn clean_annotated_doc(literal: &str) -> Option<String> {
 /// Render cleaned docstring lines into markdown, adding fences for code blocks.
 fn format_docstring_lines(lines: &[&str], min_indent: usize) -> String {
     let mut state = DocstringRenderState::new(false);
-    let dedented: Vec<&str> = lines
+    if !lines
         .iter()
-        .enumerate()
-        .map(|(idx, line)| dedent_docstring_line(line, min_indent, idx == 0))
-        .collect();
-    let mut idx = 0usize;
-    while idx < lines.len() {
-        let is_first = idx == 0;
-        let base_line = dedented[idx];
-        let trimmed = base_line.trim_start();
-        if state.code_block.is_none()
-            && !trimmed.is_empty()
-            && strip_literal_block_marker(base_line).is_none()
-            && let Some((header, kind)) = parse_google_section_header(trimmed)
-        {
-            let section_indent = if is_first {
-                0
-            } else {
-                leading_space_count(base_line)
-            };
-            let end = google_section_end(&dedented, idx, section_indent);
-            state.output.push(format!("**{header}:**"));
-            render_google_section(&dedented[idx + 1..end], kind, &mut state);
-            idx = end;
-            continue;
+        .any(|line| parse_google_section_header(line.trim_start()).is_some())
+    {
+        for (idx, line) in lines.iter().enumerate() {
+            state.handle_line(line, idx == 0, min_indent);
         }
-        state.handle_line(lines[idx], is_first, min_indent);
-        idx += 1;
+        return state.finish();
+    }
+    let classified = classify_docstring_lines(lines, min_indent);
+    let mut idx = 0;
+    while idx < lines.len() {
+        if let Some((header, kind, end)) = google_section_at(&classified, idx) {
+            state.close_block();
+            state.output.push(format!("**{header}:**"));
+            render_google_section(&classified[idx + 1..end], kind, &mut state);
+            state.close_block();
+            idx = end;
+        } else {
+            state.handle_line(lines[idx], idx == 0, min_indent);
+            idx += 1;
+        }
     }
     state.finish()
 }
 
 fn render_google_section(
-    section_lines: &[&str],
+    section_lines: &[DocstringLine<'_>],
     kind: GoogleSectionKind,
     state: &mut DocstringRenderState,
 ) {
-    let body_indent = section_lines
-        .iter()
-        .find(|l| !l.trim().is_empty())
-        .map(|l| leading_space_count(l))
-        .unwrap_or(0);
-    for item in parse_google_section_items(section_lines, kind) {
+    let body_indent = google_body_indent(section_lines);
+    for item in parse_google_section_items(section_lines, kind, body_indent) {
         match item {
             GoogleSectionItem::Line(line) => {
                 // `is_first = false` so `strip_leading_spaces(line, body_indent)` dedents the section body.
@@ -222,6 +212,7 @@ fn render_google_section(
                 body,
                 trailing_blanks,
             } => {
+                state.close_block();
                 let (desc, starts_literal_block) = match strip_literal_block_marker(entry.desc) {
                     Some(updated) => (updated, true),
                     None => (entry.desc.to_owned(), false),
@@ -263,8 +254,7 @@ fn render_google_section(
                     } else {
                         let mut inner = DocstringRenderState::new(true);
                         if starts_literal_block {
-                            inner.pending_literal_block = true;
-                            inner.pending_literal_block_indent = body_min_indent;
+                            inner.code.pending_literal_indent = Some(body_min_indent);
                         }
                         for line in &body {
                             inner.handle_line(line, false, body_min_indent);
@@ -287,208 +277,197 @@ fn render_google_section(
     }
 }
 
+#[derive(Default)]
+struct DocstringCodeState {
+    pending_literal_indent: Option<usize>,
+    literal_marker_indent: usize,
+    fence_backticks: usize,
+    block: Option<CodeBlockKind>,
+}
+
+#[derive(Clone, Copy)]
+enum CodeLine {
+    Text,
+    Opens(CodeBlockKind),
+    Body,
+    ClosesFence,
+}
+
+impl CodeLine {
+    fn continues_block(self) -> bool {
+        matches!(self, Self::Body | Self::ClosesFence)
+    }
+}
+
+struct CodeTransition {
+    close_before: bool,
+    strip_literal_marker: bool,
+    line: CodeLine,
+}
+
+impl DocstringCodeState {
+    fn advance(&mut self, text: &str, raw_indent: usize) -> CodeTransition {
+        let trimmed = text.trim_start();
+        let is_doctest = is_doctest_prompt(trimmed);
+        let strip_literal_marker =
+            self.block != Some(CodeBlockKind::Fenced) && text.trim_end().ends_with("::");
+        let is_blank = trimmed.is_empty() || (strip_literal_marker && trimmed.trim_end() == "::");
+        if strip_literal_marker {
+            self.pending_literal_indent = Some(raw_indent);
+        }
+
+        let close_before = !is_blank
+            && match self.block {
+                Some(CodeBlockKind::Doctest) => !is_doctest,
+                Some(CodeBlockKind::Literal) => raw_indent <= self.literal_marker_indent,
+                _ => false,
+            };
+        if close_before {
+            self.block = None;
+        }
+
+        let line = if let Some(kind) = self.block {
+            if kind == CodeBlockKind::Fenced && is_closing_code_fence(text, self.fence_backticks) {
+                self.block = None;
+                CodeLine::ClosesFence
+            } else {
+                CodeLine::Body
+            }
+        } else {
+            let opens = if is_doctest {
+                Some(CodeBlockKind::Doctest)
+            } else if !is_blank
+                && let Some(indent) = self.pending_literal_indent
+                && raw_indent > indent
+            {
+                self.literal_marker_indent = indent;
+                Some(CodeBlockKind::Literal)
+            } else if let Some(backticks) = code_fence_opening(text) {
+                self.fence_backticks = backticks;
+                Some(CodeBlockKind::Fenced)
+            } else {
+                None
+            };
+            if let Some(kind) = opens {
+                self.block = Some(kind);
+                self.pending_literal_indent = None;
+                CodeLine::Opens(kind)
+            } else {
+                if !is_blank && !strip_literal_marker {
+                    self.pending_literal_indent = None;
+                }
+                CodeLine::Text
+            }
+        };
+        CodeTransition {
+            close_before,
+            strip_literal_marker,
+            line,
+        }
+    }
+}
+
 struct DocstringRenderState {
     output: Vec<String>,
-    pending_literal_block: bool,
-    pending_literal_block_indent: usize,
-    code_block: Option<CodeBlockKind>,
-    code_block_indent: usize,
-    literal_block_marker_indent: usize,
-    fence_backticks: usize,
+    code: DocstringCodeState,
+    code_indent: usize,
     preserve_leading_spaces: bool,
 }
 
 impl DocstringRenderState {
-    /// Start a new rendering state for cleaned docstrings.
     fn new(preserve_leading_spaces: bool) -> Self {
         Self {
             output: Vec::new(),
-            pending_literal_block: false,
-            pending_literal_block_indent: 0,
-            code_block: None,
-            code_block_indent: 0,
-            literal_block_marker_indent: 0,
-            fence_backticks: 0,
+            code: DocstringCodeState::default(),
+            code_indent: 0,
             preserve_leading_spaces,
         }
     }
 
-    /// Process one normalized docstring line, updating fence state and output.
     fn handle_line(&mut self, line: &str, is_first: bool, min_indent: usize) {
-        let raw_leading_spaces = leading_space_count(line);
-        let mut current = dedent_docstring_line(line, min_indent, is_first).to_owned();
-
-        // Inside a fenced code block, a line ending in `::` is code, not a literal-block marker.
-        let saw_literal_marker = self.code_block != Some(CodeBlockKind::Fenced)
-            && self.apply_literal_block_marker(&mut current, raw_leading_spaces);
-
-        let trimmed_start = current.trim_start();
-        let is_blank = trimmed_start.is_empty();
-        let is_doctest_prompt = is_doctest_prompt(trimmed_start);
-        let leading_spaces = leading_space_count(&current);
-
-        if self.write_code_block_line(is_blank, is_doctest_prompt, raw_leading_spaces, &current) {
-            return;
-        }
-
-        if self.maybe_start_code_block(
-            is_blank,
-            is_doctest_prompt,
-            raw_leading_spaces,
-            leading_spaces,
-            &current,
-            saw_literal_marker,
-        ) {
-            return;
-        }
-
-        let formatted = if self.preserve_leading_spaces {
-            strip_blockquote_prefix(&current, is_doctest_prompt).to_owned()
+        let current = dedent_docstring_line(line, min_indent, is_first);
+        let transition = self.code.advance(current, leading_space_count(line));
+        let stripped = if transition.strip_literal_marker {
+            strip_literal_block_marker(current)
         } else {
-            format_non_code_line(&current, is_doctest_prompt)
+            None
         };
-        self.output.push(formatted);
-    }
-
-    /// Record a literal-block marker and normalize the line if needed.
-    fn apply_literal_block_marker(
-        &mut self,
-        current: &mut String,
-        raw_leading_spaces: usize,
-    ) -> bool {
-        if let Some(updated) = strip_literal_block_marker(current) {
-            *current = updated;
-            self.pending_literal_block = true;
-            self.pending_literal_block_indent = raw_leading_spaces;
-            return true;
-        }
-        false
-    }
-
-    /// Write this line as part of the open code block, if there is one.
-    ///
-    /// Returns true if the line has been written. Returns false if no code block is open, or if
-    /// this line ends a doctest or literal block. Those blocks end at the first line that is not
-    /// part of them, so the caller still has to render that line. A fenced block ends at its own
-    /// closing fence, which is written here.
-    fn write_code_block_line(
-        &mut self,
-        is_blank: bool,
-        is_doctest_prompt: bool,
-        raw_leading_spaces: usize,
-        current: &str,
-    ) -> bool {
-        let Some(kind) = self.code_block else {
-            return false;
-        };
-
-        match kind {
-            CodeBlockKind::Doctest => {
-                if !is_blank && !is_doctest_prompt {
-                    self.output.push("```".to_owned());
-                    self.code_block = None;
-                    false
-                } else {
-                    self.output
-                        .push(strip_code_indent(current, self.code_block_indent));
-                    true
-                }
-            }
-            CodeBlockKind::Literal => {
-                if !is_blank && raw_leading_spaces <= self.literal_block_marker_indent {
-                    self.output.push("```".to_owned());
-                    self.code_block = None;
-                    false
-                } else {
-                    self.output
-                        .push(strip_code_indent(current, self.code_block_indent));
-                    true
-                }
-            }
-            CodeBlockKind::Fenced => {
-                if is_closing_code_fence(current, self.fence_backticks) {
-                    self.code_block = None;
-                    self.output.push(current.trim_start().to_owned());
-                } else {
-                    self.output
-                        .push(strip_code_indent(current, self.code_block_indent));
-                }
-                true
-            }
-        }
-    }
-
-    /// Open a doctest or literal-block fence when the line starts one.
-    fn maybe_start_code_block(
-        &mut self,
-        is_blank: bool,
-        is_doctest_prompt: bool,
-        raw_leading_spaces: usize,
-        leading_spaces: usize,
-        current: &str,
-        saw_literal_marker: bool,
-    ) -> bool {
-        if is_doctest_prompt {
-            self.code_block = Some(CodeBlockKind::Doctest);
-            self.code_block_indent = leading_spaces;
-            self.output.push("```python".to_owned());
-            self.output
-                .push(strip_code_indent(current, self.code_block_indent));
-            self.pending_literal_block = false;
-            return true;
-        }
-
-        if self.pending_literal_block
-            && !is_blank
-            && raw_leading_spaces > self.pending_literal_block_indent
-        {
-            self.code_block = Some(CodeBlockKind::Literal);
-            self.code_block_indent = leading_spaces;
-            self.literal_block_marker_indent = self.pending_literal_block_indent;
+        let current = stripped.as_deref().unwrap_or(current);
+        if transition.close_before {
             self.output.push("```".to_owned());
-            self.output
-                .push(strip_code_indent(current, self.code_block_indent));
-            self.pending_literal_block = false;
-            return true;
         }
-
-        if let Some(backticks) = code_fence_opening(current) {
-            self.code_block = Some(CodeBlockKind::Fenced);
-            self.code_block_indent = leading_spaces;
-            self.fence_backticks = backticks;
-            self.output.push(current.trim_start().to_owned());
-            self.pending_literal_block = false;
-            return true;
+        match transition.line {
+            CodeLine::Opens(kind) => {
+                self.code_indent = leading_space_count(current);
+                match kind {
+                    CodeBlockKind::Fenced => self.output.push(current.trim_start().to_owned()),
+                    CodeBlockKind::Doctest | CodeBlockKind::Literal => {
+                        self.output.push(if kind == CodeBlockKind::Doctest {
+                            "```python".to_owned()
+                        } else {
+                            "```".to_owned()
+                        });
+                        self.output
+                            .push(strip_code_indent(current, self.code_indent));
+                    }
+                }
+            }
+            CodeLine::Body => self
+                .output
+                .push(strip_code_indent(current, self.code_indent)),
+            CodeLine::ClosesFence => self.output.push(current.trim_start().to_owned()),
+            CodeLine::Text => {
+                let formatted = if self.preserve_leading_spaces {
+                    strip_blockquote_prefix(current, false).to_owned()
+                } else {
+                    format_non_code_line(current, false)
+                };
+                self.output.push(formatted);
+            }
         }
-
-        if self.pending_literal_block
-            && !is_blank
-            && raw_leading_spaces <= self.pending_literal_block_indent
-            && !saw_literal_marker
-        {
-            self.pending_literal_block = false;
-        }
-
-        false
     }
 
-    /// Close any open fences and return the rendered lines.
-    fn finish_lines(mut self) -> Vec<String> {
-        match self.code_block {
-            Some(CodeBlockKind::Fenced) => self.output.push("`".repeat(self.fence_backticks)),
+    fn close_block(&mut self) {
+        match self.code.block.take() {
+            Some(CodeBlockKind::Fenced) => self.output.push("`".repeat(self.code.fence_backticks)),
             Some(CodeBlockKind::Doctest | CodeBlockKind::Literal) => {
                 self.output.push("```".to_owned())
             }
             None => {}
         }
+        self.code.pending_literal_indent = None;
+    }
+
+    fn finish_lines(mut self) -> Vec<String> {
+        self.close_block();
         self.output
     }
 
-    /// Close any open fences and join output lines with markdown line breaks.
     fn finish(self) -> String {
         // Note: markdown doesn't break on just `\n`
         self.finish_lines().join("  \n")
     }
+}
+
+struct DocstringLine<'a> {
+    text: &'a str,
+    code: CodeLine,
+}
+
+fn classify_docstring_lines<'a>(lines: &[&'a str], min_indent: usize) -> Vec<DocstringLine<'a>> {
+    let mut code = DocstringCodeState::default();
+    lines
+        .iter()
+        .enumerate()
+        .map(|(idx, line)| {
+            let text = dedent_docstring_line(line, min_indent, idx == 0);
+            let transition = code.advance(text, leading_space_count(line));
+            DocstringLine {
+                text,
+                code: transition.line,
+            }
+        })
+        .collect()
 }
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -515,32 +494,27 @@ enum GoogleSectionItem<'a> {
     Line(&'a str),
 }
 
-/// Split the lines of a single Google-style section into field entries (with their indented body
-/// lines) and standalone lines. Code fences are tracked wherever they open, so lines inside a
-/// fenced block are never mistaken for field entries.
-fn parse_google_section_items<'a>(
-    lines: &[&'a str],
-    kind: GoogleSectionKind,
-) -> Vec<GoogleSectionItem<'a>> {
-    let mut items: Vec<GoogleSectionItem<'a>> = Vec::new();
-    let Some(body_indent) = lines
+fn google_body_indent(lines: &[DocstringLine<'_>]) -> usize {
+    lines
         .iter()
-        .find(|l| !l.trim().is_empty())
-        .map(|l| leading_space_count(l))
-    else {
-        return lines.iter().map(|l| GoogleSectionItem::Line(l)).collect();
-    };
-    let mut fence_backticks: Option<usize> = None;
+        .find(|line| !line.text.trim().is_empty())
+        .map_or(0, |line| leading_space_count(line.text))
+}
 
-    for &line in lines {
-        if let Some(backticks) = fence_backticks {
+/// Split a Google-style section into fields and standalone lines. A code block
+/// keeps the owner of its opening line even when its later lines are outdented.
+fn parse_google_section_items<'a>(
+    lines: &[DocstringLine<'a>],
+    kind: GoogleSectionKind,
+    body_indent: usize,
+) -> Vec<GoogleSectionItem<'a>> {
+    let mut items = Vec::new();
+    for &DocstringLine { text: line, code } in lines {
+        if code.continues_block() {
             if let Some(GoogleSectionItem::Field { body, .. }) = items.last_mut() {
                 body.push(line);
             } else {
                 items.push(GoogleSectionItem::Line(line));
-            }
-            if is_closing_code_fence(line, backticks) {
-                fence_backticks = None;
             }
             continue;
         }
@@ -560,7 +534,8 @@ fn parse_google_section_items<'a>(
 
         let indent = leading_space_count(line);
         if indent <= body_indent {
-            if kind != GoogleSectionKind::Prose
+            if matches!(code, CodeLine::Text)
+                && kind != GoogleSectionKind::Prose
                 && parse_google_section_header(trimmed).is_none()
                 && let Some(entry) = parse_google_field_entry(trimmed, kind)
             {
@@ -578,9 +553,6 @@ fn parse_google_section_items<'a>(
                 let count = std::mem::take(trailing_blanks);
                 items.extend(std::iter::repeat_n(GoogleSectionItem::Line(""), count));
             }
-            if let Some(backticks) = code_fence_opening(line) {
-                fence_backticks = Some(backticks);
-            }
             items.push(GoogleSectionItem::Line(line));
         } else if let Some(GoogleSectionItem::Field {
             body,
@@ -589,9 +561,6 @@ fn parse_google_section_items<'a>(
         }) = items.last_mut()
         {
             body.extend(std::iter::repeat_n("", std::mem::take(trailing_blanks)));
-            if let Some(backticks) = code_fence_opening(line) {
-                fence_backticks = Some(backticks);
-            }
             body.push(line);
         } else {
             items.push(GoogleSectionItem::Line(line));
@@ -601,20 +570,32 @@ fn parse_google_section_items<'a>(
     items
 }
 
-/// Return the exclusive end of the Google-style section whose header is at `header_index`. A
-/// section ends at the first non-blank line indented no deeper than its header; blank lines
-/// never end a section. `lines` must be dedented so that `leading_space_count` reflects
-/// indentation relative to the docstring body.
-fn google_section_end(lines: &[&str], header_index: usize, section_indent: usize) -> usize {
-    let mut end = header_index + 1;
-    while end < lines.len() {
-        let line = lines[end];
-        if !line.trim().is_empty() && leading_space_count(line) <= section_indent {
-            break;
-        }
-        end += 1;
-    }
-    end
+fn google_section_at<'a>(
+    lines: &[DocstringLine<'a>],
+    index: usize,
+) -> Option<(&'a str, GoogleSectionKind, usize)> {
+    let DocstringLine {
+        text,
+        code: CodeLine::Text,
+    } = lines[index]
+    else {
+        return None;
+    };
+    let (header, kind) = parse_google_section_header(text.trim_start())?;
+    let indent = if index == 0 {
+        0
+    } else {
+        leading_space_count(text)
+    };
+    let end = lines[index + 1..]
+        .iter()
+        .position(|line| {
+            !line.code.continues_block()
+                && !line.text.trim().is_empty()
+                && leading_space_count(line.text) <= indent
+        })
+        .map_or(lines.len(), |offset| index + 1 + offset);
+    Some((header, kind, end))
 }
 
 fn classify_google_section(header: &str) -> Option<GoogleSectionKind> {
@@ -968,37 +949,6 @@ fn docstring_indentation(docstring: &str, lines: &[&str]) -> usize {
     }
 }
 
-fn dedented_lines_for_parsing(docstring: &str) -> Vec<String> {
-    let normalized = normalize_literal(docstring);
-    let stripped = normalized.trim_end_matches('\n');
-    if stripped.trim().is_empty() {
-        return Vec::new();
-    }
-
-    let lines: Vec<&str> = stripped.lines().collect();
-    if lines.is_empty() {
-        return Vec::new();
-    }
-
-    let min_indent = docstring_indentation(&normalized, &lines);
-
-    lines
-        .into_iter()
-        .enumerate()
-        .filter(|(idx, line)| !(*idx == 0 && line.trim().is_empty()))
-        .map(|(idx, line)| {
-            if line.trim_end().is_empty() {
-                String::new()
-            } else if idx == 0 {
-                line.trim_start().to_owned()
-            } else {
-                let start = min_indent.min(line.len());
-                line[start..].to_owned()
-            }
-        })
-        .collect()
-}
-
 /// Dedent a block of text while preserving blank lines, similar to how we handle docstrings.
 pub fn dedent_block_preserving_layout(text: &str) -> Option<String> {
     if text.trim().is_empty() {
@@ -1067,7 +1017,7 @@ fn commit_parameter_doc(
 
 /// Parse [`Sphinx`](https://www.sphinx-doc.org/en/master/usage/extensions/napoleon.html)
 /// style `:param foo: description` blocks into a map of parameter docs.
-fn parse_sphinx_params(lines: &[String], docs: &mut HashMap<String, String>) {
+fn parse_sphinx_params(lines: &[&str], docs: &mut HashMap<String, String>) {
     let mut current_params = Vec::new();
     let mut current_lines = Vec::new();
     let mut base_indent = 0usize;
@@ -1143,38 +1093,19 @@ fn is_google_section(header: &str) -> bool {
 /// Sections inside fenced code blocks are ignored, matching the rendered docstring.
 ///
 /// See <https://google.github.io/styleguide/pyguide.html#383-functions-and-methods>.
-fn parse_google_params(lines: &[String], docs: &mut HashMap<String, String>) {
-    let line_refs: Vec<&str> = lines.iter().map(String::as_str).collect();
-    let mut idx = 0usize;
-    let mut fence_backticks: Option<usize> = None;
+fn parse_google_params(lines: &[DocstringLine<'_>], docs: &mut HashMap<String, String>) {
+    let mut idx = 0;
     while idx < lines.len() {
-        if let Some(backticks) = fence_backticks {
-            if is_closing_code_fence(&lines[idx], backticks) {
-                fence_backticks = None;
-            }
-            idx += 1;
-            continue;
-        }
-        if let Some(backticks) = code_fence_opening(&lines[idx]) {
-            fence_backticks = Some(backticks);
-            idx += 1;
-            continue;
-        }
-        let trimmed = lines[idx].trim();
-        let Some((header, GoogleSectionKind::Fields)) = parse_google_section_header(trimmed) else {
+        let Some((header, kind, end)) = google_section_at(lines, idx) else {
             idx += 1;
             continue;
         };
+        let section = &lines[idx + 1..end];
+        idx = end;
         if !is_google_section(header) {
-            idx += 1;
             continue;
         }
-
-        let section_indent = leading_space_count(&lines[idx]);
-        let end = google_section_end(&line_refs, idx, section_indent);
-
-        let section_lines: Vec<&str> = lines[idx + 1..end].iter().map(String::as_str).collect();
-        for item in parse_google_section_items(&section_lines, GoogleSectionKind::Fields) {
+        for item in parse_google_section_items(section, kind, google_body_indent(section)) {
             let GoogleSectionItem::Field { entry, body, .. } = item else {
                 continue;
             };
@@ -1213,7 +1144,6 @@ fn parse_google_params(lines: &[String], docs: &mut HashMap<String, String>) {
             let mut params = vec![entry.name.trim_start_matches('*').to_owned()];
             commit_parameter_doc(&mut params, &mut combined, docs);
         }
-        idx = end;
     }
 }
 
@@ -1256,7 +1186,7 @@ fn extract_numpydoc_param_names(line: &str) -> Option<Vec<String>> {
 /// ```
 ///
 /// See <https://numpydoc.readthedocs.io/en/latest/format.html#parameters>.
-fn parse_numpydoc_params(lines: &[String], docs: &mut HashMap<String, String>) {
+fn parse_numpydoc_params(lines: &[&str], docs: &mut HashMap<String, String>) {
     let mut in_section = false;
     let mut section_indent = 0usize;
     let mut current_params = Vec::new();
@@ -1324,13 +1254,24 @@ fn parse_numpydoc_params(lines: &[String], docs: &mut HashMap<String, String>) {
 /// supplied docstring, supporting Sphinx (`:param foo:`), Google-style
 /// (`Args:`), and numpydoc (`Parameters`) formats.
 pub fn parse_parameter_documentation(docstring: &str) -> HashMap<String, String> {
-    let lines = dedented_lines_for_parsing(docstring);
+    let normalized = normalize_literal(docstring);
+    let raw_lines: Vec<_> = normalized.lines().collect();
+    let classified =
+        classify_docstring_lines(&raw_lines, docstring_indentation(&normalized, &raw_lines));
+    let lines: Vec<_> = classified
+        .iter()
+        .enumerate()
+        .map(|(idx, line)| {
+            if idx == 0 {
+                line.text.trim_start()
+            } else {
+                line.text
+            }
+        })
+        .collect();
     let mut docs = HashMap::new();
-    if lines.is_empty() {
-        return docs;
-    }
     parse_sphinx_params(&lines, &mut docs);
-    parse_google_params(&lines, &mut docs);
+    parse_google_params(&classified, &mut docs);
     parse_numpydoc_params(&lines, &mut docs);
     docs
 }
@@ -1388,10 +1329,12 @@ mod tests {
     use std::ops::Range;
 
     use crate::docstring::CodeBlockKind;
+    use crate::docstring::CodeLine;
     use crate::docstring::DocRanges;
     use crate::docstring::Docstring;
-    use crate::docstring::DocstringRenderState;
+    use crate::docstring::DocstringCodeState;
     use crate::docstring::clean_annotated_doc;
+    use crate::docstring::leading_space_count;
     use crate::docstring::parse_parameter_documentation;
     use crate::docstring::parse_sphinx_param_types;
 
@@ -1533,20 +1476,15 @@ test = Test(
 
     /// Return the line ranges that `DocstringRenderState` identifies as each kind of code block.
     fn code_block_ranges(lines: &[&str]) -> Vec<(CodeBlockKind, Range<usize>)> {
-        let mut state = DocstringRenderState::new(false);
+        let mut state = DocstringCodeState::default();
         let mut ranges: Vec<(CodeBlockKind, Range<usize>)> = Vec::new();
         for (i, line) in lines.iter().enumerate() {
-            let before = state.code_block;
-            state.handle_line(line, i == 0, 0);
-            // A closing fence belongs to the block it closes.
-            let fenced = before.filter(|kind| *kind == CodeBlockKind::Fenced);
-            let Some(kind) = state.code_block.or(fenced) else {
-                continue;
-            };
-            if before == Some(kind) {
-                ranges.last_mut().expect("an open block has a range").1.end = i + 1;
-            } else {
-                ranges.push((kind, i..i + 1));
+            match state.advance(line, leading_space_count(line)).line {
+                CodeLine::Opens(kind) => ranges.push((kind, i..i + 1)),
+                CodeLine::Body | CodeLine::ClosesFence => {
+                    ranges.last_mut().expect("an open block has a range").1.end = i + 1;
+                }
+                CodeLine::Text => {}
             }
         }
         ranges
@@ -2530,16 +2468,15 @@ First line
     Args:
         timeout: Actual timeout.
     """"#;
-        // The first `Args:` should be treated as code, not documentation.
         assert_eq!(
             Docstring::clean(doc).replace("  \n", "\n"),
-            "Configure a client.\n\nSample input:\n\n**Args:**\n- **`timeout`**: Example value.\n\n**Args:**\n- **`timeout`**: Actual timeout.\n"
+            "Configure a client.\n\nSample input:\n\n```\nArgs:\n    timeout: Example value.\n\n```\n**Args:**\n- **`timeout`**: Actual timeout.\n"
         );
         assert_eq!(
             parse_parameter_documentation(doc)
                 .get("timeout")
                 .map(String::as_str),
-            Some("Example value.")
+            Some("Actual timeout.")
         );
     }
 
@@ -2551,10 +2488,9 @@ First line
         >>> example()
         timeout: Maximum wait.
     """"#;
-        // The field should be rendered after the closing fence.
         assert_eq!(
             Docstring::clean(doc).replace("  \n", "\n"),
-            "Configure a client.\n\n**Args:**\n```python\n>>> example()\n- **`timeout`**: Maximum wait.\n\n```"
+            "Configure a client.\n\n**Args:**\n```python\n>>> example()\n```\n- **`timeout`**: Maximum wait.\n"
         );
     }
 
