@@ -6271,7 +6271,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         name: &Name,
     ) -> Option<FoundClassAttribute> {
         let obj = match super_obj {
-            SuperObj::Instance(obj) | SuperObj::Class(obj) => obj,
+            SuperObj::Instance(obj, _) | SuperObj::Class(obj, _) => obj,
         };
         let member =
             self.get_super_class_member(obj.class_object(), Some(start_lookup_cls), name)?;
@@ -6279,12 +6279,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             ClassAttribute::no_access(reason)
         } else {
             match super_obj {
-                SuperObj::Instance(obj) => self.as_instance_attribute(
+                SuperObj::Instance(obj, _) => self.as_instance_attribute(
                     name,
                     member.value.as_ref(),
                     &Instance::of_self_type(obj),
                 ),
-                SuperObj::Class(obj) => self.as_class_attribute(
+                SuperObj::Class(obj, _) => self.as_class_attribute(
                     name,
                     member.value.as_ref(),
                     &ClassBase::SelfType(obj.clone()),

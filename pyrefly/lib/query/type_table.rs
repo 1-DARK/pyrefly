@@ -452,7 +452,7 @@ pub(super) fn type_to_indexed_shape(
         Type::SuperInstance(super_instance) => {
             let (start_class, obj) = &**super_instance;
             let object = match obj {
-                SuperObj::Instance(class_type) | SuperObj::Class(class_type) => {
+                SuperObj::Instance(class_type, _) | SuperObj::Class(class_type, _) => {
                     Type::ClassType(class_type.clone())
                 }
             };

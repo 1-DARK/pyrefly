@@ -1128,14 +1128,26 @@ impl Forallable {
     }
 }
 
+/// How the second argument to a `super` call relates to the class whose MRO is
+/// searched, which decides what an attribute found there binds to.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Visit, VisitMut, TypeEq, TypeOrd)]
+pub enum SuperReceiver {
+    /// The argument is the enclosing method's `Self`, as in a zero-argument
+    /// `super()` or an explicit `super(B, self)`.
+    SelfType,
+}
+
 /// The second argument (implicit or explicit) to a super() call.
 /// Either an instance of a class (inside an instance method) or a
-/// class object (inside a classmethod or staticmethod)
+/// class object (inside a classmethod or staticmethod). The `ClassType` is the
+/// class whose MRO is searched; the `SuperReceiver` says how the argument itself
+/// relates to it. An explicit call need not bind attributes to the enclosing method's `Self`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[derive(Visit, VisitMut, TypeEq, TypeOrd)]
 pub enum SuperObj {
-    Instance(ClassType),
-    Class(ClassType),
+    Instance(ClassType, SuperReceiver),
+    Class(ClassType, SuperReceiver),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]

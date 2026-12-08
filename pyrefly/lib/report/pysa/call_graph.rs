@@ -1593,8 +1593,8 @@ impl<'a> CallGraphVisitor<'a> {
                 )),
                 is_class_def: false,
             },
-            Type::SuperInstance(si) if matches!(si.1, SuperObj::Instance(_)) => {
-                let SuperObj::Instance(class_type) = si.1 else {
+            Type::SuperInstance(si) if matches!(si.1, SuperObj::Instance(..)) => {
+                let SuperObj::Instance(class_type, _) = si.1 else {
                     unreachable!("guarded by matches! above")
                 };
                 ReceiverClassResult {

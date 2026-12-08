@@ -210,6 +210,7 @@ use crate::types::types::BoundMethodType;
 use crate::types::types::Forallable;
 use crate::types::types::OverloadType;
 use crate::types::types::SuperObj;
+use crate::types::types::SuperReceiver;
 use crate::types::types::TParams;
 use crate::types::types::TParamsSource;
 use crate::types::types::Type;
@@ -4484,29 +4485,38 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             )
                 };
                 match self.super_obj_upper_bound(self.get_idx(*obj_binding).ty()) {
-                            Type::Any(style) => style.propagate(),
-                            Type::ClassType(obj_cls) => make_super_instance(obj_cls, &|| SuperObj::Instance(obj_cls.clone())),
-                            Type::Type(f) if let Type::ClassType(obj_cls) = self.super_obj_upper_bound(f) => {
-                                make_super_instance(obj_cls, &|| SuperObj::Class(obj_cls.clone()))
-                            }
-                            Type::ClassDef(obj_cls) => {
-                                let obj_type = self.type_order().as_class_type_unchecked(obj_cls);
-                                make_super_instance(&obj_type, &|| SuperObj::Class(obj_type.clone()))
-                            }
-                            Type::SelfType(obj_cls) => {
-                                make_super_instance(obj_cls, &|| SuperObj::Instance(obj_cls.clone()))
-                            }
-                            Type::Type(f) if let Type::SelfType(obj_cls) = &**f => {
-                                make_super_instance(obj_cls, &|| SuperObj::Class(obj_cls.clone()))
-                            }
-                            t => {
-                                self.error(
-                                    errors,
-                                    range,
-                                    ErrorKind::InvalidArgument,
-                                    format!("Expected second argument to `super` to be a class object or instance, got `{}`", self.display(t.clone())),
-                                )
-                            }
+                    Type::Any(style) => style.propagate(),
+                    Type::ClassType(obj_cls) => make_super_instance(obj_cls, &|| {
+                        SuperObj::Instance(obj_cls.clone(), SuperReceiver::SelfType)
+                    }),
+                    Type::Type(f) if let Type::ClassType(obj_cls) = self.super_obj_upper_bound(f) => {
+                        make_super_instance(obj_cls, &|| {
+                            SuperObj::Class(obj_cls.clone(), SuperReceiver::SelfType)
+                        })
+                    }
+                    Type::ClassDef(obj_cls) => {
+                        let obj_type = self.type_order().as_class_type_unchecked(obj_cls);
+                        make_super_instance(&obj_type, &|| {
+                            SuperObj::Class(obj_type.clone(), SuperReceiver::SelfType)
+                        })
+                    }
+                    Type::SelfType(obj_cls) => make_super_instance(obj_cls, &|| {
+                        SuperObj::Instance(obj_cls.clone(), SuperReceiver::SelfType)
+                    }),
+                    Type::Type(f) if let Type::SelfType(obj_cls) = &**f => {
+                        make_super_instance(obj_cls, &|| {
+                            SuperObj::Class(obj_cls.clone(), SuperReceiver::SelfType)
+                        })
+                    }
+                    t => self.error(
+                        errors,
+                        range,
+                        ErrorKind::InvalidArgument,
+                        format!(
+                            "Expected second argument to `super` to be a class object or instance, got `{}`",
+                            self.display(t.clone())
+                        ),
+                    ),
                 }
             }
             SuperStyle::ImplicitArgs(self_binding, method) => {
@@ -4517,7 +4527,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         let obj = if method.id == dunder::NEW {
                             // __new__ is special: it's the only static method in which the
                             // no-argument form of super is allowed.
-                            SuperObj::Class(obj_type.clone())
+                            SuperObj::Class(obj_type.clone(), SuperReceiver::SelfType)
                         } else {
                             let method_ty =
                                 self.get(&KeyUndecoratedFunction(ShortIdentifier::new(method)));
@@ -4529,9 +4539,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                                     "`super` call with no arguments is not valid inside a staticmethod".to_owned(),
                                 );
                             } else if method_ty.metadata.flags.is_classmethod {
-                                SuperObj::Class(obj_type.clone())
+                                SuperObj::Class(obj_type.clone(), SuperReceiver::SelfType)
                             } else {
-                                SuperObj::Instance(obj_type)
+                                SuperObj::Instance(obj_type, SuperReceiver::SelfType)
                             }
                         };
                         // A zero-arg `super()` in a method of a class that directly subclasses

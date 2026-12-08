@@ -2094,7 +2094,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         found.map(|attr| attr.read_only_equivalent(ReadOnlyReason::Super)),
                         base,
                     ),
-                    None if let SuperObj::Instance(cls) = obj
+                    None if let SuperObj::Instance(cls, _) = obj
                         && self.extends_any(cls.class_object()) =>
                     {
                         acc.found_class_attribute(
@@ -2105,7 +2105,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             base,
                         )
                     }
-                    None if let SuperObj::Class(cls) = obj
+                    None if let SuperObj::Class(cls, _) = obj
                         && self.extends_any(cls.class_object()) =>
                     {
                         acc.found_class_attribute(
@@ -3931,7 +3931,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             ),
             AttributeBase1::SuperInstance(start_lookup_cls, obj) => {
                 let cls = match obj {
-                    SuperObj::Instance(c) | SuperObj::Class(c) => c.class_object(),
+                    SuperObj::Instance(c, _) | SuperObj::Class(c, _) => c.class_object(),
                 };
                 self.completions_super(cls, start_lookup_cls, expected_attribute_name, res)
             }

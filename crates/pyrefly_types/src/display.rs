@@ -323,7 +323,7 @@ impl<'a> TypeDisplayContext<'a> {
                 let (cls, obj) = &**s;
                 self.add_qname(cls.qname(env));
                 let obj_qname = match obj {
-                    SuperObj::Instance(obj) | SuperObj::Class(obj) => obj.qname(env),
+                    SuperObj::Instance(obj, _) | SuperObj::Class(obj, _) => obj.qname(env),
                 };
                 self.add_qname(obj_qname);
             }
@@ -1865,10 +1865,10 @@ impl<'a> TypeDisplayContext<'a> {
                 self.fmt_helper_generic(&Type::ClassType(cls.clone()), false, output)?;
                 output.write_str(", ")?;
                 match obj {
-                    SuperObj::Instance(obj) => {
+                    SuperObj::Instance(obj, _) => {
                         self.fmt_helper_generic(&Type::ClassType(obj.clone()), false, output)?;
                     }
-                    SuperObj::Class(cls) => {
+                    SuperObj::Class(cls, _) => {
                         self.fmt_helper_generic(&Type::ClassType(cls.clone()), false, output)?;
                     }
                 }
@@ -4150,7 +4150,7 @@ def overloaded_func[T](
 
         let t = Type::SuperInstance(Box::new((
             base_type,
-            crate::types::SuperObj::Instance(derived_type),
+            crate::types::SuperObj::Instance(derived_type, crate::types::SuperReceiver::SelfType),
         )));
         let parts = get_parts(&env, &t);
 
