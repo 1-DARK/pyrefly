@@ -1820,28 +1820,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         self.check_sqlalchemy_keyword_call(callee.expr, errors);
         if let Some(d) = self.call_to_dict(&callee.ty, &callee.expr.arguments) {
             self.dict_infer(&d, hint, callee.expr.range(), errors, None)
-        } else if let Some(ty) = self
-            .anonymous_typed_dict_get_or_setdefault_with_literal(
+        } else if let Some(ty) = ["get", "setdefault", "pop"].into_iter().find_map(|method| {
+            self.anonymous_typed_dict_method_with_literal(
                 &callee.expr.func,
                 &callee.expr.arguments,
-                "get",
+                method,
                 errors,
             )
-            .or_else(|| {
-                self.anonymous_typed_dict_get_or_setdefault_with_literal(
-                    &callee.expr.func,
-                    &callee.expr.arguments,
-                    "setdefault",
-                    errors,
-                )
-            })
-        {
-            ty
-        } else if let Some(ty) = self.anonymous_typed_dict_pop_with_literal(
-            &callee.expr.func,
-            &callee.expr.arguments,
-            errors,
-        ) {
+        }) {
             ty
         } else if let Some((obj_ty, key_expr, key)) =
             self.is_dict_get_with_literal(&callee.expr.func, &callee.expr.arguments, errors)
@@ -2975,10 +2961,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             .then(|| (obj_ty, key_expr, key.clone()))
     }
 
-    /// `.get`/`.setdefault` on an anonymous TypedDict with a literal key. Both yield the
-    /// value if present, else `None`/the default, so the result is `field.ty | None`, or
-    /// `field.ty | default`. (`.setdefault` also inserts the key; the result type is the same.)
-    fn anonymous_typed_dict_get_or_setdefault_with_literal(
+    /// `.get`, `.setdefault` or `.pop` on an anonymous TypedDict with a literal key. Each yields
+    /// the value if the key is present, or the default if one is given, so the result is
+    /// `field.ty | default`. Without a default, a missing key gives `None` for `.get` and
+    /// `.setdefault`, so the result is `field.ty | None`, but raises `KeyError` for `.pop`, so the
+    /// result is `field.ty`. (`.setdefault` also inserts the key; the result type is the same.)
+    fn anonymous_typed_dict_method_with_literal(
         &self,
         func: &Expr,
         args: &Arguments,
@@ -3003,44 +2991,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 field.ty,
                 self.expr_infer(default, errors).promote(self.stdlib),
             )
+        } else if method == "pop" {
+            field.ty
         } else {
             self.heap.mk_optional(field.ty)
-        };
-        Some(
-            obj_ty
-                .at_facet(&FacetKind::Key(key.to_string()), || result.clone())
-                .into_ty(),
-        )
-    }
-
-    /// `.pop` on an anonymous TypedDict with a literal key. Unlike `.get`, a missing key
-    /// raises `KeyError` instead of returning `None`, so the result is `field.ty`, or
-    /// `field.ty | default` when a default is given.
-    fn anonymous_typed_dict_pop_with_literal(
-        &self,
-        func: &Expr,
-        args: &Arguments,
-        errors: &ErrorCollector,
-    ) -> Option<Type> {
-        if !args.keywords.is_empty() || args.args.len() > 2 {
-            return None;
-        }
-        let (obj_ty, _key_expr, key) = self.dict_method_literal_key(func, args, "pop", errors)?;
-        let Type::AnonymousTypedDict(td) = obj_ty.ty() else {
-            return None;
-        };
-        let field = td.field(&Name::new(key.to_str()))?.clone();
-        // A presence-narrowed key is known to be present, so any default is unreachable.
-        if obj_ty.has_value_less_presence(&FacetKind::Key(key.to_string())) {
-            return Some(field.ty);
-        }
-        let result = if let Some(default) = args.args.get(1) {
-            self.union(
-                field.ty,
-                self.expr_infer(default, errors).promote(self.stdlib),
-            )
-        } else {
-            field.ty
         };
         Some(
             obj_ty
