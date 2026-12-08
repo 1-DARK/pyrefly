@@ -87,6 +87,43 @@ enum OperatorCallOutcome {
     Returned(OperatorReturn),
 }
 
+// A successful result records whether the two tuples are equal, which is needed
+// to know whether a containing tuple continues to the next position.
+#[cfg(test)]
+fn known_tuple_ordering(left: &[Type], right: &[Type], budget: &mut usize) -> Option<bool> {
+    for (left, right) in left.iter().zip(right) {
+        *budget = budget.checked_sub(1)?;
+        match (left, right) {
+            (Type::None, Type::None) => {}
+            (Type::Tuple(Tuple::Concrete(left)), Type::Tuple(Tuple::Concrete(right))) => {
+                if !known_tuple_ordering(left, right, budget)? {
+                    return Some(false);
+                }
+            }
+            (Type::Literal(left), Type::Literal(right)) => {
+                match (&left.value, &right.value) {
+                    // A tuple treats identical objects as equal before calling __eq__.
+                    (Lit::Enum(a), Lit::Enum(b))
+                        if a.member == b.member
+                            && a.class.class_object() == b.class.class_object() => {}
+                    (Lit::Int(a), Lit::Int(b)) if a == b => {}
+                    (Lit::Bool(a), Lit::Bool(b)) if a == b => {}
+                    (Lit::Int(a), Lit::Bool(b)) | (Lit::Bool(b), Lit::Int(a))
+                        if a.as_i64() == Some(i64::from(*b)) => {}
+                    (Lit::Str(a), Lit::Str(b)) if a == b => {}
+                    (Lit::Bytes(a), Lit::Bytes(b)) if a == b => {}
+                    (Lit::Int(_) | Lit::Bool(_), Lit::Int(_) | Lit::Bool(_))
+                    | (Lit::Str(_), Lit::Str(_))
+                    | (Lit::Bytes(_), Lit::Bytes(_)) => return Some(false),
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some(left.len() == right.len())
+}
+
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     fn callable_dunder_helper(
         &self,
@@ -1599,5 +1636,34 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         left_class != right_class
             && left_group.is_some()
             && left_group == compatibility_group(right)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_literal_tuple_ordering_proof() {
+        let one = || LitInt::new(1).to_implicit_type();
+        let two = || LitInt::new(2).to_implicit_type();
+        let text = || Lit::Str("value".into()).to_implicit_type();
+
+        assert_eq!(known_tuple_ordering(&[one()], &[one()], &mut 1), Some(true));
+        assert_eq!(
+            known_tuple_ordering(&[one()], &[one(), Type::None], &mut 1),
+            Some(false)
+        );
+        assert_eq!(known_tuple_ordering(&[one()], &[text()], &mut 1), None);
+        assert_eq!(known_tuple_ordering(&[Type::None], &[one()], &mut 1), None);
+        assert_eq!(
+            known_tuple_ordering(&[one(), Type::None], &[two(), text()], &mut 1),
+            Some(false)
+        );
+
+        let left = [Type::Tuple(Tuple::Concrete(vec![one()])), Type::None];
+        let right = [Type::Tuple(Tuple::Concrete(vec![two()])), text()];
+        assert_eq!(known_tuple_ordering(&left, &right, &mut 1), None);
+        assert_eq!(known_tuple_ordering(&left, &right, &mut 2), Some(false));
     }
 }
