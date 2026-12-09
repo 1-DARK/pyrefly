@@ -577,7 +577,7 @@ pub(crate) struct BindingsBuilder<'a> {
     pub has_docstring: bool,
     pub scopes: Scopes,
     /// Active only in candidate class bodies, including their parameter-default scopes.
-    pub(super) track_classmethod_uses: bool,
+    pub(crate) track_classmethod_uses: bool,
     table: BindingTable,
     pub check_unannotated_defs: bool,
     /// When true, unannotated function bodies are still analyzed (creating
@@ -606,7 +606,7 @@ pub(crate) struct BindingsBuilder<'a> {
     owned_lambda_params: SmallMap<Idx<Key>, Vec<LambdaParamId>>,
     next_lambda_param_id: u32,
     /// See `Bindings::setattr_name_literals`; batch checking does not retain these references.
-    pub(super) setattr_name_literals: Option<Vec<(Identifier, TextRange)>>,
+    pub(crate) setattr_name_literals: Option<Vec<(Identifier, TextRange)>>,
     /// Class body ranges paired with class indices, populated as
     /// `class_def_inner` enters each class body. The solver uses this to
     /// recover the enclosing class for a given expression range without
@@ -618,30 +618,30 @@ pub(crate) struct BindingsBuilder<'a> {
     parameter_definitions: SmallSet<Idx<Key>>,
     pub(crate) attribute_declarations: SmallSet<TextRange>,
     pub shape_declarations: ShapeDeclarations,
-    pub(super) shape_comments: ShapeComments,
+    pub(crate) shape_comments: ShapeComments,
     /// The annotation whose `Shaped` string or comment payload is being bound.
-    pub(super) shape_string_annotation: Option<TextRange>,
+    pub(crate) shape_string_annotation: Option<TextRange>,
     /// See `Bindings::subsequently_initialized`.
     subsequently_initialized: SmallSet<Idx<KeyAnnotation>>,
     /// See `Bindings::class_scope_fallback`.
-    pub(super) class_scope_fallbacks: SmallMap<TextRange, Idx<Key>>,
+    pub(crate) class_scope_fallbacks: SmallMap<TextRange, Idx<Key>>,
     /// Defaults extracted from an adjacent `__new__.__defaults__` assignment,
     /// set by `stmts()` and consumed by namedtuple synthesis in `stmt()`.
     pub adjacent_namedtuple_defaults: Option<Vec<Expr>>,
     pub promote_ranges: SmallSet<TextRange>,
     pub forward_ref_ranges: SmallSet<TextRange>,
     /// Lexical may-mutation summary: branches, loops, and nested bodies cannot clear it.
-    pub(super) has_functools_wrapper_mutation: bool,
+    pub(crate) has_functools_wrapper_mutation: bool,
     pub type_checking_depth: usize,
     /// The range of the innermost clause being bound that is at or after the first test of the
     /// environment in its `if`. See `Bindings::environment_definitions`.
-    pub(super) environment_suite: Option<TextRange>,
+    pub(crate) environment_suite: Option<TextRange>,
     /// True while binding the outermost known-unreachable suite. The call that sets this flag
     /// owns resetting it after nested `stmts()` calls, suppressing duplicate diagnostics.
-    pub(super) in_unreachable_suite: bool,
+    pub(crate) in_unreachable_suite: bool,
     /// Set while binding a statement that control passes only conditionally, and consumed by
     /// `stmts()` on the next statement, which is the first the condition can strand.
-    pub(super) pending_gate: Option<GateCondition>,
+    pub(crate) pending_gate: Option<GateCondition>,
 }
 
 /// Sort `ranges` and merge the overlapping ones, so that containment can be checked by binary search.
@@ -1559,7 +1559,7 @@ impl<'a> BindingsBuilder<'a> {
         self.table.get::<K>().0.idx_to_key(idx)
     }
 
-    pub(super) fn idx_to_binding<K>(&self, idx: Idx<K>) -> Option<&K::Value>
+    pub(crate) fn idx_to_binding<K>(&self, idx: Idx<K>) -> Option<&K::Value>
     where
         K: Keyed,
         BindingTable: TableKeyed<K, Value = BindingEntry<K>>,
@@ -1567,11 +1567,11 @@ impl<'a> BindingsBuilder<'a> {
         self.table.get::<K>().1.get(idx)
     }
 
-    pub(super) fn binding_is_class_def(&self, idx: Idx<Key>) -> bool {
+    pub(crate) fn binding_is_class_def(&self, idx: Idx<Key>) -> bool {
         matches!(self.idx_to_binding(idx), Some(Binding::ClassDef(..)))
     }
 
-    pub(super) fn idx_to_binding_mut<K>(&mut self, idx: Idx<K>) -> Option<&mut K::Value>
+    pub(crate) fn idx_to_binding_mut<K>(&mut self, idx: Idx<K>) -> Option<&mut K::Value>
     where
         K: Keyed,
         BindingTable: TableKeyed<K, Value = BindingEntry<K>>,
@@ -2337,7 +2337,7 @@ impl<'a> BindingsBuilder<'a> {
         None
     }
 
-    pub(super) fn check_decoded_annotation(&self, expr: &Expr) {
+    pub(crate) fn check_decoded_annotation(&self, expr: &Expr) {
         ruff_syntax::check_decoded_annotation(expr, self.sys_info.version(), &self.errors);
     }
 

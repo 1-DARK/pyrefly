@@ -255,13 +255,13 @@ impl ShapeDeclarations {
     }
 }
 
-pub(super) struct ShapeFunctionMetadata {
+pub(crate) struct ShapeFunctionMetadata {
     pub type_shape_dsl_def: Option<Arc<ParsedTypeShapeDslFunction>>,
 }
 
 impl BindingsBuilder<'_> {
     /// Bind each comment in an annotation after its forward references have been parsed.
-    pub(super) fn bind_shape_comment(
+    pub(crate) fn bind_shape_comment(
         &mut self,
         annotation: &Expr,
         written_range: TextRange,
@@ -429,7 +429,7 @@ impl BindingsBuilder<'_> {
     /// The first argument's lambda parameter denotes a type rather than a runtime value. Record
     /// that shape-specific meaning while import provenance is still available; all other
     /// arguments follow ordinary type-expression binding.
-    pub(super) fn bind_map_int_tuples_arguments(
+    pub(crate) fn bind_map_int_tuples_arguments(
         &mut self,
         slice: &mut Expr,
         mut tparams_builder: Option<&mut LegacyTParamCollector>,
@@ -465,7 +465,7 @@ impl BindingsBuilder<'_> {
     /// resolving against the `@shape_vars` declarations before ordinary scopes.
     /// Returns `false` outside a `@shape_vars` scope, or after reporting a
     /// malformed annotation; the caller then binds `Shaped` as `Annotated`.
-    pub(super) fn bind_shape_string(
+    pub(crate) fn bind_shape_string(
         &mut self,
         annotation: TextRange,
         arguments: &mut ExprTuple,
@@ -528,7 +528,7 @@ impl BindingsBuilder<'_> {
 
     /// The `@shape_vars` declaration of `name`, if it is a bare name inside a
     /// `Shaped` shape string.
-    pub(super) fn shape_var(&self, name: &Name) -> Option<Quantified> {
+    pub(crate) fn shape_var(&self, name: &Name) -> Option<Quantified> {
         self.shape_declarations
             .resolve(
                 self.shape_string_annotation?,
@@ -563,11 +563,11 @@ impl BindingsBuilder<'_> {
         provenance == Some(special)
     }
 
-    pub(super) fn is_map_int_tuples(&self, expr: &Expr) -> bool {
+    pub(crate) fn is_map_int_tuples(&self, expr: &Expr) -> bool {
         self.is_map_int_tuples_with_provenance(expr, self.as_special_export(expr))
     }
 
-    pub(super) fn is_map_int_tuples_with_provenance(
+    pub(crate) fn is_map_int_tuples_with_provenance(
         &self,
         expr: &Expr,
         provenance: Option<SpecialExport>,
@@ -580,7 +580,7 @@ impl BindingsBuilder<'_> {
     }
 
     /// Bind shape-specific function decorators before ordinary decorator processing consumes them.
-    pub(super) fn record_shape_function_metadata(
+    pub(crate) fn record_shape_function_metadata(
         &mut self,
         function: &StmtFunctionDef,
         is_top_level: bool,
@@ -625,7 +625,7 @@ impl BindingsBuilder<'_> {
     /// Starting at the name leaves the decorators outside, so a declaration
     /// cannot resolve against itself. A class declaration applies to its body
     /// and methods, but scope lookup excludes it from nested classes.
-    pub(super) fn record_shape_declaration(
+    pub(crate) fn record_shape_declaration(
         &mut self,
         decorators: &[Decorator],
         name: &Identifier,
@@ -749,7 +749,7 @@ impl BindingsBuilder<'_> {
     }
 
     /// Whether a decorator declares shape variables, such as `@shape_vars(...)`.
-    pub(super) fn is_shape_declaration_decorator(&self, decorator: &Decorator) -> bool {
+    pub(crate) fn is_shape_declaration_decorator(&self, decorator: &Decorator) -> bool {
         let expression = decorator
             .expression
             .as_call_expr()
@@ -947,7 +947,7 @@ impl BindingsBuilder<'_> {
     /// Record binding dependencies for a type parameter bound, including the
     /// shape-specific handling required by `shape_extensions.Flag` and
     /// `shape_extensions.Index`.
-    pub(super) fn record_type_parameter_bound(
+    pub(crate) fn record_type_parameter_bound(
         &mut self,
         bound_expr: &mut Expr,
         usage: &mut Usage,

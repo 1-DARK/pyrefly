@@ -122,7 +122,7 @@ fn absolutize(globs: Globs) -> Globs {
     globs.from_root(&PathBuf::new().absolutize())
 }
 
-pub(super) fn get_explicit_config(
+pub(crate) fn get_explicit_config(
     path: &Path,
     args: ConfigOverrideArgs,
 ) -> (ArcId<ConfigFile>, Vec<ConfigError>) {
@@ -134,7 +134,7 @@ pub(super) fn get_explicit_config(
     )
 }
 
-pub(super) fn add_config_errors(
+pub(crate) fn add_config_errors(
     config_finder: &ConfigFinder,
     errors: Vec<ConfigError>,
 ) -> anyhow::Result<()> {

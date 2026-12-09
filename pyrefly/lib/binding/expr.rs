@@ -1330,7 +1330,7 @@ impl<'a> BindingsBuilder<'a> {
         self.bind_shape_comment(x, written_range, tparams_builder, usage);
     }
 
-    pub(super) fn ensure_type_impl(
+    pub(crate) fn ensure_type_impl(
         &mut self,
         x: &mut Expr,
         mut tparams_builder: Option<&mut LegacyTParamCollector>,

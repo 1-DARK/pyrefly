@@ -17,7 +17,7 @@ use crate::state::state::Transaction;
 
 /// Whether the expression at `receiver` is a canonical TestClient instance or subclass.
 /// Missing or ambiguous types are not evidence of provenance.
-pub(super) fn is_test_client(
+pub(crate) fn is_test_client(
     transaction: &Transaction<'_>,
     handle: &Handle,
     receiver: TextRange,
@@ -35,7 +35,7 @@ pub(super) fn is_test_client(
 
 /// Whether the expression at `receiver` is a known FastAPI or Starlette instance.
 /// This classifies its type, not the identity of a particular application object.
-pub(super) fn is_application(
+pub(crate) fn is_application(
     transaction: &Transaction<'_>,
     handle: &Handle,
     receiver: TextRange,

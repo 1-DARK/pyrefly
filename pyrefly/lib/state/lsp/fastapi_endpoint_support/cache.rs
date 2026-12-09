@@ -38,12 +38,12 @@ struct CacheEntry {
     summary: Arc<ModuleSummary>,
 }
 
-pub(super) struct ModuleSummary {
+pub(crate) struct ModuleSummary {
     pub bindings: SourceBindings,
     pub routes: Vec<RouteSummary>,
 }
 
-pub(super) struct RouteSummary {
+pub(crate) struct RouteSummary {
     pub application: TextRange,
     pub spec: EndpointDecoratorSpec,
     pub definition_range: TextRange,

@@ -3156,7 +3156,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         Some(primary)
     }
 
-    pub(super) fn is_proxy_method_type(ty: &Type) -> bool {
+    pub(crate) fn is_proxy_method_type(ty: &Type) -> bool {
         let Type::ClassType(cls) = ty else {
             return false;
         };

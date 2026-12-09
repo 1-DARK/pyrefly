@@ -38,7 +38,7 @@ use crate::state::lsp::ReferenceOptions;
 use crate::state::state::Transaction;
 
 /// Failures that prevent a reference lens from resolving.
-pub(super) enum CodeLensError {
+pub(crate) enum CodeLensError {
     MissingData,
     InvalidData(serde_json::Error),
     ContentModified,
@@ -53,7 +53,7 @@ impl From<EmptyResponseReason> for CodeLensError {
 
 impl CodeLensError {
     /// Convert the failure to one LSP error response.
-    pub(super) fn into_response(self, id: RequestId, lens: CodeLens) -> Response {
+    pub(crate) fn into_response(self, id: RequestId, lens: CodeLens) -> Response {
         let (code, message) = match self {
             Self::MissingData => (
                 ErrorCode::InvalidParams,

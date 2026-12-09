@@ -33,7 +33,7 @@ use crate::types::literal::Lit;
 use crate::types::types::Type;
 
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
-    pub(super) fn call_sqlalchemy_mapped_column(
+    pub(crate) fn call_sqlalchemy_mapped_column(
         &self,
         callee_ty: Type,
         args: &[CallArg],
@@ -216,7 +216,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Validate SQLAlchemy keyword filters and updates against the `Mapped[...]` fields on the
     /// model that the statement targets.
-    pub(super) fn check_sqlalchemy_keyword_call(&self, x: &ExprCall, errors: &ErrorCollector) {
+    pub(crate) fn check_sqlalchemy_keyword_call(&self, x: &ExprCall, errors: &ErrorCollector) {
         let Expr::Attribute(attr_expr) = &*x.func else {
             return;
         };

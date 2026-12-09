@@ -34,7 +34,7 @@ use crate::export::exports::ExportLocation;
 use crate::state::state::Transaction;
 
 #[derive(Serialize)]
-pub(super) struct ApiResult {
+pub(crate) struct ApiResult {
     schema_version: u32,
     imports: BTreeMap<String, Option<PathBuf>>,
     symbols: BTreeMap<String, Symbol>,
@@ -327,7 +327,7 @@ fn symbol(transaction: &Transaction, handle: &Handle, ty: Option<Type>) -> Symbo
 
 /// Read regular imports and single-name top-level assignments from the checker's AST.
 /// Expressions are solved by the normal checker; no source is executed or reparsed.
-pub(super) fn collect(
+pub(crate) fn collect(
     transaction: &Transaction,
     handle: &Handle,
     include_exports: bool,

@@ -82,7 +82,7 @@ fn state_for(code: &str) -> (State, Handle) {
     (state, handles("main"))
 }
 
-pub(super) fn report_with_framework(
+pub(crate) fn report_with_framework(
     code: &str,
     report: impl Fn(&State, &Handle, TextSize) -> String,
 ) -> String {

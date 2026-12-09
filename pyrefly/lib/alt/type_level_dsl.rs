@@ -280,7 +280,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Validates resolved DSL annotations, emitting diagnostics and metadata only on success.
-    pub(super) fn validate_type_shape_dsl_declaration(
+    pub(crate) fn validate_type_shape_dsl_declaration(
         &self,
         dsl: &Arc<ParsedTypeShapeDslFunction>,
         params: &[Param],

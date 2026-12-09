@@ -168,7 +168,7 @@ pub enum NarrowOp {
 
 impl NarrowOp {
     /// Narrows of the name itself, without facet subjects or mutation operations.
-    pub(super) fn is_plain_root(&self) -> bool {
+    pub(crate) fn is_plain_root(&self) -> bool {
         match self {
             Self::Atomic(None, op) => matches!(
                 op,

@@ -38,7 +38,7 @@ pub(crate) enum MethodReceiverKind {
 
 /// Captured once where a function's decorators are evaluated.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum FunctionDecorators {
+pub(crate) enum FunctionDecorators {
     #[default]
     Undecorated,
     Overload,
@@ -49,7 +49,7 @@ pub(super) enum FunctionDecorators {
 }
 
 impl FunctionDecorators {
-    pub(super) fn single(special: Option<SpecialExport>) -> Self {
+    pub(crate) fn single(special: Option<SpecialExport>) -> Self {
         match special {
             Some(SpecialExport::Overload) => Self::Overload,
             Some(SpecialExport::ClassMethod) => Self::ClassMethod,
@@ -69,7 +69,7 @@ impl FunctionDecorators {
 
 /// Allocated only for classes with syntactic reassignment candidates.
 #[derive(Clone, Debug, Default)]
-pub(super) struct ClassmethodReceiverState {
+pub(crate) struct ClassmethodReceiverState {
     candidates: SmallSet<Name>,
     /// An entry exists only for an unconditional candidate definition. `None`
     /// means its operations require separate instance/class body inference.
@@ -84,7 +84,7 @@ pub(super) struct ClassmethodReceiverState {
 impl BindingsBuilder<'_> {
     /// Receiver rewrites need direct import or implicit-builtin provenance. Assigned
     /// aliases and non-import merge styles are unsupported, not spelling-based proofs.
-    pub(super) fn as_receiver_special_export(&self, expr: &Expr) -> Option<SpecialExport> {
+    pub(crate) fn as_receiver_special_export(&self, expr: &Expr) -> Option<SpecialExport> {
         let (name, base) = match expr {
             Expr::Name(name) => (&name.id, None),
             Expr::Attribute(attr) if let Expr::Name(base) = attr.value.as_ref() => {
@@ -105,7 +105,7 @@ impl BindingsBuilder<'_> {
     }
 
     /// Enter an eager class body and retain the enclosing class's tracking mode.
-    pub(super) fn begin_classmethod_receivers(&mut self, body: &[Stmt]) -> bool {
+    pub(crate) fn begin_classmethod_receivers(&mut self, body: &[Stmt]) -> bool {
         let previous = self.track_classmethod_uses;
         let candidates: SmallSet<Name> = body
             .iter()
@@ -138,7 +138,7 @@ impl BindingsBuilder<'_> {
     }
 
     /// `None` is not a candidate; `Some(None)` is a candidate with unsupported uses.
-    pub(super) fn classmethod_receiver_uses(
+    pub(crate) fn classmethod_receiver_uses(
         &self,
         def: &StmtFunctionDef,
     ) -> Option<Option<Box<[Name]>>> {
@@ -159,7 +159,7 @@ impl BindingsBuilder<'_> {
         )
     }
 
-    pub(super) fn record_classmethod_function(
+    pub(crate) fn record_classmethod_function(
         &mut self,
         function: Idx<KeyUndecoratedFunction>,
         decorators: FunctionDecorators,
@@ -194,7 +194,7 @@ impl BindingsBuilder<'_> {
         Some(self.idx_to_binding(*decorated_idx)?.undecorated_idx)
     }
 
-    pub(super) fn record_classmethod_use(&mut self, idx: Idx<Key>) {
+    pub(crate) fn record_classmethod_use(&mut self, idx: Idx<Key>) {
         let Some(function) = self.class_function_at(idx) else {
             return;
         };
@@ -210,7 +210,7 @@ impl BindingsBuilder<'_> {
         }
     }
 
-    pub(super) fn infer_classmethod_receiver(&mut self, name: &Name) {
+    pub(crate) fn infer_classmethod_receiver(&mut self, name: &Name) {
         let Some(state) = self.scopes.classmethod_receivers() else {
             return;
         };
@@ -269,7 +269,7 @@ impl BindingsBuilder<'_> {
             .is_some_and(|decorators| decorators.is_invariant())
     }
 
-    pub(super) fn finish_classmethod_receivers(&mut self) {
+    pub(crate) fn finish_classmethod_receivers(&mut self) {
         let Some(state) = self
             .scopes
             .classmethod_receivers_mut()

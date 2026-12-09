@@ -520,7 +520,7 @@ fn called_local_initializer_attributes(body: &[Stmt], receiver: &Name) -> SmallS
 
 /// Value writes in ordinary helpers reached by direct calls from the constructor.
 /// Coverage is syntactic; the existing constructor flow analysis remains independent.
-pub(super) fn constructor_helper_attributes(body: &[Stmt]) -> SmallSet<Name> {
+pub(crate) fn constructor_helper_attributes(body: &[Stmt]) -> SmallSet<Name> {
     let Some(init) = body.iter().rev().find_map(|stmt| match stmt {
         Stmt::FunctionDef(function) if function.name.id == dunder::INIT => Some(function),
         _ => None,
@@ -848,7 +848,7 @@ impl<'a> BindingsBuilder<'a> {
     }
 
     /// Seed the class cell, or an uninitialized lambda local that shadows it.
-    pub(super) fn bind_dunder_class(
+    pub(crate) fn bind_dunder_class(
         &mut self,
         range: TextRange,
         class_object_idx: Option<Idx<Key>>,

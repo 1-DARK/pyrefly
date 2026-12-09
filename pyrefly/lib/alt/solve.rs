@@ -3893,7 +3893,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Without an `__all__` export, binding `_sub` in a package's `__init__.py` makes
     /// `pkg._sub` private, even though a from-import can resolve the same submodule
     /// directly. `solve_import` therefore has different exclusions.
-    pub(super) fn check_private_module_attribute_access(
+    pub(crate) fn check_private_module_attribute_access(
         &self,
         base: &Type,
         attr: &Identifier,

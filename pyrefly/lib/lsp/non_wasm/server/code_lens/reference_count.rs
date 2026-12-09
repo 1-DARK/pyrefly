@@ -27,13 +27,13 @@ use crate::binding::binding::KeyUndecoratedFunction;
 use crate::state::state::Transaction;
 
 #[derive(Debug, Deserialize, Serialize)]
-pub(super) struct ReferenceCodeLensData {
-    pub(super) uri: Uri,
-    pub(super) version: Option<i32>,
+pub(crate) struct ReferenceCodeLensData {
+    pub(crate) uri: Uri,
+    pub(crate) version: Option<i32>,
 }
 
 /// Collect unresolved lenses without performing definition lookup or global reference searches.
-pub(super) fn unresolved_code_lenses(
+pub(crate) fn unresolved_code_lenses(
     transaction: &Transaction<'_>,
     handle: &Handle,
     uri: &Uri,
@@ -70,13 +70,13 @@ pub(super) fn unresolved_code_lenses(
 }
 
 /// Decode the opaque data attached to an unresolved reference-count lens.
-pub(super) fn resolve_data(lens: &CodeLens) -> Result<ReferenceCodeLensData, CodeLensError> {
+pub(crate) fn resolve_data(lens: &CodeLens) -> Result<ReferenceCodeLensData, CodeLensError> {
     let data = lens.data.clone().ok_or(CodeLensError::MissingData)?;
     serde_json::from_value(data).map_err(CodeLensError::InvalidData)
 }
 
 /// Attach the reference command, excluding every location backed by a notebook cell.
-pub(super) fn resolve_code_lens(
+pub(crate) fn resolve_code_lens(
     mut lens: CodeLens,
     source_uri: &Uri,
     results: Vec<(Uri, Vec<Range>)>,

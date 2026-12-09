@@ -101,7 +101,7 @@ use crate::migration::sub_configs::SubConfigs;
 use crate::migration::type_checking_mode;
 
 impl PyrightConfig {
-    pub(super) fn parse_json(text: &str, basedpyright: Option<bool>) -> anyhow::Result<Self> {
+    pub(crate) fn parse_json(text: &str, basedpyright: Option<bool>) -> anyhow::Result<Self> {
         let mut config: Self = serde_jsonrc::from_str(text)?;
         if let Some(basedpyright) = basedpyright {
             config.is_basedpyright = basedpyright;
@@ -823,7 +823,7 @@ pub(crate) fn parse_pyproject_toml(raw_file: &str) -> anyhow::Result<PyrightConf
 }
 
 /// Parse the explicitly selected section without interpreting other checkers' settings.
-pub(super) fn parse_pyproject_section(
+pub(crate) fn parse_pyproject_section(
     raw_file: &str,
     section: &str,
 ) -> anyhow::Result<PyrightConfig> {

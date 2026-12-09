@@ -37,7 +37,7 @@ use ruff_text_size::TextRange;
 /// The value bound by a simple assignment or `with ... as` target. Every retained expression is a
 /// reference: a name or a chain of attribute accesses on a name.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) enum Declaration {
+pub(crate) enum Declaration {
     /// A call of a reference. `application` is the single positional or `app=` argument when it is
     /// a reference and no other argument can change the client's effective URL scope.
     Call {
@@ -48,7 +48,7 @@ pub(super) enum Declaration {
 }
 
 impl Declaration {
-    pub(super) fn from_value(value: &Expr) -> Option<Self> {
+    pub(crate) fn from_value(value: &Expr) -> Option<Self> {
         match value {
             Expr::Call(call) if is_reference(&call.func) => Some(Self::Call {
                 callee: (*call.func).clone(),
@@ -61,7 +61,7 @@ impl Declaration {
 }
 
 #[derive(Debug, Default)]
-pub(super) struct SourceBindings {
+pub(crate) struct SourceBindings {
     /// Declarations in every lexical scope, keyed by the range of the target identifier.
     pub declarations: HashMap<TextRange, Declaration>,
     /// Module-scope call and alias targets, mapped to the target of the module-scope call that
@@ -75,7 +75,7 @@ pub(super) struct SourceBindings {
 }
 
 impl SourceBindings {
-    pub(super) fn from_ast(ast: &ModModule) -> Self {
+    pub(crate) fn from_ast(ast: &ModModule) -> Self {
         let mut collector = Collector::default();
         collector.visit_body(&ast.body);
         let mut summary = Self {

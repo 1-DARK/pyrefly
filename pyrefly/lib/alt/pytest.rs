@@ -20,7 +20,7 @@ use crate::types::types::Type;
 
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Infer parameter types only from rows that supply values directly.
-    pub(super) fn pytest_parametrize_parameter_types(
+    pub(crate) fn pytest_parametrize_parameter_types(
         &self,
         decorators: &[Idx<KeyDecorator>],
         errors: &ErrorCollector,

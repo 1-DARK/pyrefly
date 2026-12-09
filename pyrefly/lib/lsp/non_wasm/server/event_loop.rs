@@ -21,7 +21,7 @@ use super::Server;
 use crate::lsp::non_wasm::initial_configuration::InitialConfigurationEvents;
 use crate::state::transaction_manager::TransactionManager;
 
-pub(super) fn run(
+pub(crate) fn run(
     server: &Server,
     telemetry: &dyn Telemetry,
     lsp_start_time: Instant,

@@ -26,7 +26,7 @@ use crate::config::error_kind::ErrorKind;
 use crate::error::collector::ErrorCollector;
 
 /// These compile-time checks must see the AST before binding prunes inactive code.
-pub(super) fn check(
+pub(crate) fn check(
     module: &ModModule,
     version: PythonVersion,
     source_type: PySourceType,

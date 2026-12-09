@@ -221,7 +221,7 @@ impl DimensionExprContext {
 }
 
 #[derive(Debug, Clone)]
-pub(super) enum DimensionExprError {
+pub(crate) enum DimensionExprError {
     Invalid,
     InvalidExplicitIntWrapper,
     RawIntVar { range: TextRange, ty: Type },
@@ -779,7 +779,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Infer the normal type and observe elements of non-empty, unprojected list/set/dict displays.
     /// The observation keeps string and bytes literals; other expressions leave it unset.
     /// This entry point has no type-form context, expected-type check, or argument cache.
-    pub(super) fn expr_infer_for_iteration(
+    pub(crate) fn expr_infer_for_iteration(
         &self,
         x: &Expr,
         errors: &ErrorCollector,
@@ -4881,7 +4881,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Parse a generic `IntVar` argument or default without tensor-size restrictions.
-    pub(super) fn parse_int_var_argument(
+    pub(crate) fn parse_int_var_argument(
         &self,
         arg: &Expr,
         type_form_context: TypeFormContext<'_>,
@@ -4937,7 +4937,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Parse an `Int` or `Int | None` shape-DSL argument, where explicit `Int[...]`
     /// wrappers are valid arithmetic operands.
-    pub(super) fn parse_dimension_list_for_type_shape_dsl_int_argument(
+    pub(crate) fn parse_dimension_list_for_type_shape_dsl_int_argument(
         &self,
         args: &[Expr],
         type_form_context: TypeFormContext<'_>,
@@ -5156,7 +5156,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub(super) fn parse_class_type_args<'a>(
+    pub(crate) fn parse_class_type_args<'a>(
         &self,
         cls: &Class,
         args: impl Iterator<Item = &'a Expr> + Clone,
@@ -5187,7 +5187,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Parse type arguments that depend on their corresponding type parameters, falling back to
     /// the caller's parser for ordinary type arguments.
-    pub(super) fn parse_type_args_for_tparams_with_fallback<'a>(
+    pub(crate) fn parse_type_args_for_tparams_with_fallback<'a>(
         &self,
         args: impl Iterator<Item = &'a Expr> + Clone,
         tparams: &[Quantified],
@@ -5531,7 +5531,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         Ok(self.heap.mk_type_of(size))
     }
 
-    pub(super) fn try_parse_int_type(
+    pub(crate) fn try_parse_int_type(
         &self,
         args: &[Expr],
         range: TextRange,

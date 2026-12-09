@@ -13,7 +13,7 @@ use arc_swap::ArcSwapOption;
 /// An ArcSwap slot whose debt-bearing guards never outlive a
 /// [`StepSlot::with`] callback.
 #[derive(Debug)]
-pub(super) struct StepSlot<T> {
+pub(crate) struct StepSlot<T> {
     inner: ArcSwapOption<T>,
 }
 

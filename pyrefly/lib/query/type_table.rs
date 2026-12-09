@@ -96,7 +96,7 @@ pub(super) struct TypeTableBuilder {
 }
 
 impl TypeTableBuilder {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             entries: Vec::new(),
             seen: HashMap::new(),
@@ -122,7 +122,7 @@ impl TypeTableBuilder {
         self.entries[index].hash
     }
 
-    pub(super) fn into_type_table(self) -> Vec<SerializedTypeTableEntry> {
+    pub(crate) fn into_type_table(self) -> Vec<SerializedTypeTableEntry> {
         self.entries
             .into_iter()
             .map(|entry| SerializedTypeTableEntry {

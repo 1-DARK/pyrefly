@@ -90,7 +90,7 @@ impl<'a> Transaction<'a> {
     ///
     /// This runs during definition lookup. The common non-pytest path is cheap because we first
     /// require either a pytest fixture function or a test-named function.
-    pub(super) fn pytest_fixture_definitions_for_parameter(
+    pub(crate) fn pytest_fixture_definitions_for_parameter(
         &self,
         handle: &Handle,
         identifier: &Identifier,
@@ -210,7 +210,7 @@ impl<'a> Transaction<'a> {
     ///
     /// This is only used after the regular reference path has found a definition. Modules without
     /// pytest metadata return before walking the AST.
-    pub(super) fn local_pytest_fixture_parameter_references(
+    pub(crate) fn local_pytest_fixture_parameter_references(
         &self,
         handle: &Handle,
         definition_range: TextRange,

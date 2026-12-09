@@ -2162,7 +2162,7 @@ impl Scopes {
 
     /// Annotation-like scopes preserve eager class receiver bookkeeping. Function
     /// and comprehension bodies are barriers, just as they are for class-name lookup.
-    pub(super) fn classmethod_receivers(&self) -> Option<&ClassmethodReceiverState> {
+    pub(crate) fn classmethod_receivers(&self) -> Option<&ClassmethodReceiverState> {
         for scope in self.iter_rev() {
             match &scope.kind {
                 ScopeKind::Class(class) => return class.classmethod_receivers.as_deref(),
@@ -2173,7 +2173,7 @@ impl Scopes {
         None
     }
 
-    pub(super) fn classmethod_receivers_mut(
+    pub(crate) fn classmethod_receivers_mut(
         &mut self,
     ) -> Option<&mut Option<Box<ClassmethodReceiverState>>> {
         for scope in self.iter_rev_mut() {

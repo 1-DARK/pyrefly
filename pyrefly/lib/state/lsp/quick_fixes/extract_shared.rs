@@ -498,7 +498,7 @@ pub(crate) fn code_at_range<'a>(source: &'a str, range: TextRange) -> Option<&'a
     }
 }
 
-pub(super) fn type_to_annotation(env: &dyn TypeEnv, ty: Type) -> Option<String> {
+pub(crate) fn type_to_annotation(env: &dyn TypeEnv, ty: Type) -> Option<String> {
     let ty = ty.promote(env.stdlib());
     if ty.is_any() {
         return None;
@@ -514,7 +514,7 @@ pub(super) fn type_to_annotation(env: &dyn TypeEnv, ty: Type) -> Option<String> 
     )
 }
 
-pub(super) fn has_existing_from_import(ast: &ModModule, module_name: &str, name: &str) -> bool {
+pub(crate) fn has_existing_from_import(ast: &ModModule, module_name: &str, name: &str) -> bool {
     ast.body.iter().any(|stmt| match stmt {
         Stmt::ImportFrom(import_from) => {
             if let Some(module) = &import_from.module
@@ -537,7 +537,7 @@ pub(super) fn has_existing_from_import(ast: &ModModule, module_name: &str, name:
     })
 }
 
-pub(super) fn build_from_import_line(
+pub(crate) fn build_from_import_line(
     ast: &ModModule,
     module_name: &str,
     names: &[&str],
@@ -557,7 +557,7 @@ pub(super) fn build_from_import_line(
     ))
 }
 
-pub(super) fn build_from_import_edit(
+pub(crate) fn build_from_import_edit(
     module_info: &Module,
     ast: &ModModule,
     module_name: &str,

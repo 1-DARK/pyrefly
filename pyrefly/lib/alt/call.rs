@@ -466,7 +466,7 @@ impl<T> Speculation<T> {
 
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Check candidate parameters without publishing the candidate's inference effects.
-    pub(super) fn probe_call_arguments(
+    pub(crate) fn probe_call_arguments(
         &self,
         args: &[CallArg],
         keywords: &[CallKeyword],

@@ -14,7 +14,7 @@ use starlark_map::small_set::SmallSet;
 use crate::config::error_kind::ErrorKind;
 use crate::error::collector::ErrorCollector;
 
-pub(super) mod source;
+pub(crate) mod source;
 pub(crate) use source::check_decoded_annotation;
 
 fn emit(collected: Vec<SemanticSyntaxError>, errors: &ErrorCollector) {

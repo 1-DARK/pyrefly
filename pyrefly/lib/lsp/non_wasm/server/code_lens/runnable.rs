@@ -27,7 +27,7 @@ use crate::lsp::non_wasm::server::Server;
 use crate::state::state::Transaction;
 
 /// Collect and render all enabled runnable lenses for one Python file.
-pub(super) fn code_lenses(
+pub(crate) fn code_lenses(
     server: &Server,
     transaction: &Transaction<'_>,
     handle: &Handle,
