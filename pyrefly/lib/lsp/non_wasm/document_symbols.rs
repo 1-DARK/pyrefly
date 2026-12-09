@@ -25,7 +25,7 @@ impl<'a> Transaction<'a> {
     /// When `limit_cell_idx` is `Some`, only symbols whose range falls within that
     /// notebook cell are returned (mirroring semantic-token cell filtering).
     #[allow(deprecated)] // The `deprecated` field
-    pub fn symbols(
+    pub(crate) fn symbols(
         &self,
         handle: &Handle,
         limit_cell_idx: Option<usize>,

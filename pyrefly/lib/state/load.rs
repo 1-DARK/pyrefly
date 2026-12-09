@@ -85,14 +85,14 @@ impl LspFile {
 /// The result of loading a module, including its module data and immutable load diagnostics.
 #[derive(Debug)]
 pub struct Load {
-    pub load_errors: ModuleDiagnostics,
-    pub error_style: ErrorStyle,
-    pub module_info: Module,
+    pub(crate) load_errors: ModuleDiagnostics,
+    pub(crate) error_style: ErrorStyle,
+    pub(crate) module_info: Module,
 }
 
 impl Load {
     /// Return the code for this module, optional notebook cell mapping, and whether there was an error while loading (a self-error).
-    pub fn load_from_path(
+    pub(crate) fn load_from_path(
         path: &ModulePath,
         memory_lookup: &MemoryFilesLookup,
         timing: Option<&TransactionTimingCounters>,
@@ -161,7 +161,7 @@ impl Load {
         }
     }
 
-    pub fn load_from_data(
+    pub(crate) fn load_from_data(
         name: ModuleName,
         path: ModulePath,
         error_style: ErrorStyle,

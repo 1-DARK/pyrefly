@@ -62,10 +62,10 @@ pub(crate) enum IntermediateDefinition {
 /// - `module_name` is the resolved module the name is imported from (the `m` in
 ///   `from m import x`), used for UI labels like `(import m)`.
 pub(crate) struct ImportEdit {
-    pub range: TextRange,
-    pub insert_text: String,
-    pub display_text: String,
-    pub module_name: String,
+    pub(crate) range: TextRange,
+    pub(crate) insert_text: String,
+    pub(crate) display_text: String,
+    pub(crate) module_name: String,
 }
 
 pub(crate) fn key_to_intermediate_definition(

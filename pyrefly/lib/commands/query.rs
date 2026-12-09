@@ -158,7 +158,7 @@ fn location_key<'a>(uri: &'a Uri, range: &Range) -> (&'a Uri, u32, u32, u32, u32
 
 impl QueryArgs {
     /// Run the query and write one JSON value to stdout.
-    pub fn run(
+    pub(crate) fn run(
         self,
         wrapper: Option<ConfigConfigurerWrapper>,
         thread_count: ThreadCount,

@@ -55,7 +55,7 @@ pub struct CheckArgs {
 }
 
 impl CheckArgs {
-    pub fn run(
+    pub(crate) fn run(
         self,
         version: &str,
         wrapper: Option<ConfigConfigurerWrapper>,

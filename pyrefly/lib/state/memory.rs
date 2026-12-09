@@ -14,13 +14,13 @@ use std::sync::Arc;
 use crate::state::load::FileContents;
 
 #[derive(Debug, Clone, Default)]
-pub struct MemoryFiles(HashMap<PathBuf, Arc<FileContents>>);
+pub(crate) struct MemoryFiles(HashMap<PathBuf, Arc<FileContents>>);
 
 #[derive(Debug, Default, Clone)]
-pub struct MemoryFilesOverlay(HashMap<PathBuf, Option<Arc<FileContents>>>);
+pub(crate) struct MemoryFilesOverlay(HashMap<PathBuf, Option<Arc<FileContents>>>);
 
 impl MemoryFiles {
-    pub fn apply_overlay(&mut self, overlay: MemoryFilesOverlay) {
+    pub(crate) fn apply_overlay(&mut self, overlay: MemoryFilesOverlay) {
         for (path, contents) in overlay.0.into_iter() {
             match contents {
                 None => self.0.remove(&path),
@@ -31,22 +31,22 @@ impl MemoryFiles {
 }
 
 impl MemoryFilesOverlay {
-    pub fn set(&mut self, path: PathBuf, contents: Option<Arc<FileContents>>) {
+    pub(crate) fn set(&mut self, path: PathBuf, contents: Option<Arc<FileContents>>) {
         self.0.insert(path, contents);
     }
 }
 
-pub struct MemoryFilesLookup<'a> {
+pub(crate) struct MemoryFilesLookup<'a> {
     base: &'a MemoryFiles,
     overlay: &'a MemoryFilesOverlay,
 }
 
 impl<'a> MemoryFilesLookup<'a> {
-    pub fn new(base: &'a MemoryFiles, overlay: &'a MemoryFilesOverlay) -> Self {
+    pub(crate) fn new(base: &'a MemoryFiles, overlay: &'a MemoryFilesOverlay) -> Self {
         Self { base, overlay }
     }
 
-    pub fn get(&self, path: &Path) -> Option<&'a Arc<FileContents>> {
+    pub(crate) fn get(&self, path: &Path) -> Option<&'a Arc<FileContents>> {
         match self.overlay.0.get(path) {
             Some(contents) => contents.as_ref(), // Might be a None if deleted
             None => self.base.0.get(path),

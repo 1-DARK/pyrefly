@@ -16,8 +16,8 @@ const DEFAULT_MAX_ENTRIES: usize = 128;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct CompletionMruEntry {
-    pub label: String,
-    pub auto_import_text: String,
+    pub(crate) label: String,
+    pub(crate) auto_import_text: String,
 }
 
 #[derive(Clone, Debug)]

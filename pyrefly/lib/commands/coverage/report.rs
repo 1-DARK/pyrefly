@@ -53,7 +53,7 @@ pub struct ReportArgs {
 }
 
 impl ReportArgs {
-    pub fn run(
+    pub(crate) fn run(
         self,
         wrapper: Option<ConfigConfigurerWrapper>,
         thread_count: ThreadCount,

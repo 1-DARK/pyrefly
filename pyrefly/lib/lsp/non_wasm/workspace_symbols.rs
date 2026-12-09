@@ -13,16 +13,16 @@ use crate::state::lsp::MIN_CHARACTERS_TYPED_AUTOIMPORT;
 use crate::state::state::Transaction;
 
 /// One `workspace/symbol` result, before it is converted to an LSP location.
-pub struct WorkspaceSymbol {
-    pub name: String,
-    pub kind: SymbolKind,
-    pub location: TextRangeWithModule,
+pub(crate) struct WorkspaceSymbol {
+    pub(crate) name: String,
+    pub(crate) kind: SymbolKind,
+    pub(crate) location: TextRangeWithModule,
     /// The immediate parent for a nested definition.
-    pub container_name: Option<String>,
+    pub(crate) container_name: Option<String>,
 }
 
 impl Transaction<'_> {
-    pub fn workspace_symbols(
+    pub(crate) fn workspace_symbols(
         &self,
         query: &str,
         custom_thread_pool: Option<&ThreadPool>,

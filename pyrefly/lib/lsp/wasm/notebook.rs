@@ -39,21 +39,21 @@ use serde_repr::Serialize_repr;
 #[serde(rename_all = "camelCase")]
 pub(crate) struct NotebookDocument {
     /// The notebook document's URI.
-    pub uri: Uri,
+    pub(crate) uri: Uri,
 
     /// The type of the notebook.
-    pub notebook_type: String,
+    pub(crate) notebook_type: String,
 
     /// The version number of this document (it will increase after each
     /// change, including undo/redo).
-    pub version: i32,
+    pub(crate) version: i32,
 
     /// Additional metadata stored with the notebook document.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub metadata: Option<Value>,
+    pub(crate) metadata: Option<Value>,
 
     /// The cells of a notebook.
-    pub cells: Vec<NotebookCell>,
+    pub(crate) cells: Vec<NotebookCell>,
 }
 
 impl NotebookDocument {
@@ -129,18 +129,18 @@ impl NotebookDocument {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct NotebookCell {
     /// The cell's kind
-    pub kind: NotebookCellKind,
+    pub(crate) kind: NotebookCellKind,
 
     /// The URI of the cell's text document content.
-    pub document: Uri,
+    pub(crate) document: Uri,
 
     /// Additional metadata stored with the cell.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub metadata: Option<Value>,
+    pub(crate) metadata: Option<Value>,
 
     /// Additional execution summary information if supported by the client.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub execution_summary: Option<ExecutionSummary>,
+    pub(crate) execution_summary: Option<ExecutionSummary>,
 }
 
 /// A notebook cell kind.
@@ -165,12 +165,12 @@ pub(crate) struct ExecutionSummary {
     /// A strict monotonically increasing value
     /// indicating the execution order of a cell
     /// inside a notebook.
-    pub execution_order: u32,
+    pub(crate) execution_order: u32,
 
     /// Whether the execution was successful or
     /// not if known by the client.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub success: Option<bool>,
+    pub(crate) success: Option<bool>,
 }
 
 // ===== Notebook Filters =====
@@ -186,14 +186,14 @@ struct NotebookCellTextDocumentFilter {
     /// containing the notebook cell. If a string
     /// value is provided it matches against the
     /// notebook type. '*' matches every notebook.
-    pub notebook: NotebookDocumentFilterOrString,
+    pub(crate) notebook: NotebookDocumentFilterOrString,
 
     /// A language id like `python`.
     ///
     /// Will be matched against the language id of the
     /// notebook cell document. '*' matches every language.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub language: Option<String>,
+    pub(crate) language: Option<String>,
 }
 
 #[derive(Debug, Eq, PartialEq, Clone, Deserialize, Serialize)]
@@ -212,15 +212,15 @@ enum NotebookDocumentFilterOrString {
 struct NotebookDocumentFilter {
     /// The type of the enclosing notebook.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub notebook_type: Option<String>,
+    pub(crate) notebook_type: Option<String>,
 
     /// A Uri scheme, like `file` or `untitled`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub scheme: Option<String>,
+    pub(crate) scheme: Option<String>,
 
     /// A glob pattern.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub pattern: Option<String>,
+    pub(crate) pattern: Option<String>,
 }
 
 // ===== Notebook Identifiers =====
@@ -232,7 +232,7 @@ struct NotebookDocumentFilter {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct NotebookDocumentIdentifier {
     /// The notebook document's URI.
-    pub uri: Uri,
+    pub(crate) uri: Uri,
 }
 
 /// A versioned notebook document identifier.
@@ -242,10 +242,10 @@ pub(crate) struct NotebookDocumentIdentifier {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct VersionedNotebookDocumentIdentifier {
     /// The version number of this notebook document.
-    pub version: i32,
+    pub(crate) version: i32,
 
     /// The notebook document's URI.
-    pub uri: Uri,
+    pub(crate) uri: Uri,
 }
 
 // ===== Notebook Change Events =====
@@ -258,14 +258,14 @@ pub(crate) struct VersionedNotebookDocumentIdentifier {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct NotebookCellArrayChange {
     /// The start offset of the cell that changed.
-    pub start: u32,
+    pub(crate) start: u32,
 
     /// The deleted cells
-    pub delete_count: u32,
+    pub(crate) delete_count: u32,
 
     /// The new cells, if any
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub cells: Option<Vec<NotebookCell>>,
+    pub(crate) cells: Option<Vec<NotebookCell>>,
 }
 
 /// Changes to notebook cells structure.
@@ -275,15 +275,15 @@ pub(crate) struct NotebookCellArrayChange {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct NotebookCellStructureChange {
     /// The change to the cell array.
-    pub array: NotebookCellArrayChange,
+    pub(crate) array: NotebookCellArrayChange,
 
     /// Additional opened cell text documents.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub did_open: Option<Vec<TextDocumentItem>>,
+    pub(crate) did_open: Option<Vec<TextDocumentItem>>,
 
     /// Additional closed cell text documents.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub did_close: Option<Vec<TextDocumentIdentifier>>,
+    pub(crate) did_close: Option<Vec<TextDocumentIdentifier>>,
 }
 
 /// Changes to the text content of notebook cells.
@@ -292,8 +292,8 @@ pub(crate) struct NotebookCellStructureChange {
 #[derive(Debug, Eq, PartialEq, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct NotebookCellTextContentChange {
-    pub document: VersionedTextDocumentIdentifier,
-    pub changes: Vec<Value>,
+    pub(crate) document: VersionedTextDocumentIdentifier,
+    pub(crate) changes: Vec<Value>,
 }
 
 /// Changes to notebook cells.
@@ -304,16 +304,16 @@ pub(crate) struct NotebookCellTextContentChange {
 pub(crate) struct NotebookCellChanges {
     /// Changes to the cell structure to add or remove cells.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub structure: Option<NotebookCellStructureChange>,
+    pub(crate) structure: Option<NotebookCellStructureChange>,
 
     /// Changes to notebook cells properties like its
     /// kind, execution summary or metadata.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub data: Option<Vec<NotebookCell>>,
+    pub(crate) data: Option<Vec<NotebookCell>>,
 
     /// Changes to the text content of notebook cells.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub text_content: Option<Vec<NotebookCellTextContentChange>>,
+    pub(crate) text_content: Option<Vec<NotebookCellTextContentChange>>,
 }
 
 /// A change event for a notebook document.
@@ -324,11 +324,11 @@ pub(crate) struct NotebookCellChanges {
 pub(crate) struct NotebookDocumentChangeEvent {
     /// The changed meta data if any.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub metadata: Option<Value>,
+    pub(crate) metadata: Option<Value>,
 
     /// Changes to cells
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub cells: Option<NotebookCellChanges>,
+    pub(crate) cells: Option<NotebookCellChanges>,
 }
 
 // ===== Notification Params =====
@@ -340,11 +340,11 @@ pub(crate) struct NotebookDocumentChangeEvent {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DidOpenNotebookDocumentParams {
     /// The notebook document that got opened.
-    pub notebook_document: NotebookDocument,
+    pub(crate) notebook_document: NotebookDocument,
 
     /// The text documents that represent the content
     /// of a notebook cell.
-    pub cell_text_documents: Vec<TextDocumentItem>,
+    pub(crate) cell_text_documents: Vec<TextDocumentItem>,
 }
 
 /// The params sent in a change notebook document notification.
@@ -355,7 +355,7 @@ pub(crate) struct DidOpenNotebookDocumentParams {
 pub(crate) struct DidChangeNotebookDocumentParams {
     /// The notebook document that did change. The version number points
     /// to the version after all provided changes have been applied.
-    pub notebook_document: VersionedNotebookDocumentIdentifier,
+    pub(crate) notebook_document: VersionedNotebookDocumentIdentifier,
 
     /// The actual changes to the notebook document.
     ///
@@ -368,7 +368,7 @@ pub(crate) struct DidChangeNotebookDocumentParams {
     /// - start with the same initial content
     /// - apply the 'notebookDocument/didChange' notifications in the order
     ///   you receive them.
-    pub change: NotebookDocumentChangeEvent,
+    pub(crate) change: NotebookDocumentChangeEvent,
 }
 
 /// The params sent in a save notebook document notification.
@@ -378,7 +378,7 @@ pub(crate) struct DidChangeNotebookDocumentParams {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DidSaveNotebookDocumentParams {
     /// The notebook document that got saved.
-    pub notebook_document: NotebookDocumentIdentifier,
+    pub(crate) notebook_document: NotebookDocumentIdentifier,
 }
 
 /// The params sent in a close notebook document notification.
@@ -388,11 +388,11 @@ pub(crate) struct DidSaveNotebookDocumentParams {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DidCloseNotebookDocumentParams {
     /// The notebook document that got closed.
-    pub notebook_document: NotebookDocumentIdentifier,
+    pub(crate) notebook_document: NotebookDocumentIdentifier,
 
     /// The text documents that represent the content
     /// of a notebook cell that got closed.
-    pub cell_text_documents: Vec<TextDocumentIdentifier>,
+    pub(crate) cell_text_documents: Vec<TextDocumentIdentifier>,
 }
 
 // ===== Notification Definitions =====

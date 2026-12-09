@@ -47,7 +47,7 @@ use crate::state::state::TransactionTypeEnv;
 
 /// Wraps `&Transaction` to provide only the cross-module operations that pysa needs.
 /// Owns a local cache of resolved PysaSolutions to avoid redundant lookups.
-pub struct PysaResolver<'a> {
+pub(crate) struct PysaResolver<'a> {
     /* private */ transaction: &'a Transaction<'a>,
     /// Reads the definition data of types in this module's answers.
     type_env: TransactionTypeEnv<'a>,
@@ -61,7 +61,7 @@ pub struct PysaResolver<'a> {
 }
 
 impl<'a> PysaResolver<'a> {
-    pub fn new(
+    pub(crate) fn new(
         transaction: &'a Transaction<'a>,
         module_ids: &'a ModuleIds,
         current_handle: Handle,
@@ -83,7 +83,7 @@ impl<'a> PysaResolver<'a> {
     /// Construct a resolver for tests, pre-building and caching PysaSolutions
     /// for all handles.
     #[cfg(test)]
-    pub fn new_for_test(
+    pub(crate) fn new_for_test(
         transaction: &'a Transaction<'a>,
         module_ids: &'a ModuleIds,
         current_handle: Handle,
@@ -116,14 +116,14 @@ impl<'a> PysaResolver<'a> {
 
     /// The handle of `module` as the current module imports it, which can be a copy of `module`
     /// checked in the current module's Python environment.
-    pub fn imported_handle(&self, module: &Module) -> Handle {
+    pub(crate) fn imported_handle(&self, module: &Module) -> Handle {
         self.transaction
             .imported_handle(&self.current_handle, module.name(), module.path().dupe())
     }
 
     /// Resolve pysa solutions for a given module, demanding it to Solutions
     /// if needed. Caches the result for subsequent lookups by ModuleId.
-    pub fn resolve_pysa_solutions(&self, module: &Module) -> Arc<PysaSolutions> {
+    pub(crate) fn resolve_pysa_solutions(&self, module: &Module) -> Arc<PysaSolutions> {
         let handle = self.imported_handle(module);
         let module_id = self.module_ids.get_from_handle(&handle);
         if let Some(cached) = self.cache.borrow().get(&module_id) {
@@ -137,7 +137,7 @@ impl<'a> PysaResolver<'a> {
     /// The id of `class`, which may be defined in another module. The class's module is looked up
     /// as the current module imports it, which can be a copy checked in the current module's
     /// Python environment.
-    pub fn class_id(&self, class: &Class) -> ClassId {
+    pub(crate) fn class_id(&self, class: &Class) -> ClassId {
         let handle = self.transaction.imported_handle(
             &self.current_handle,
             class.module_name(),
@@ -152,7 +152,7 @@ impl<'a> PysaResolver<'a> {
 
     /// Look up cached pysa solutions by ModuleId. The module must have been
     /// previously resolved via `resolve_pysa_solutions`.
-    pub fn get_cached_solutions(&self, module_id: ModuleId) -> Arc<PysaSolutions> {
+    pub(crate) fn get_cached_solutions(&self, module_id: ModuleId) -> Arc<PysaSolutions> {
         self.cache
             .borrow()
             .get(&module_id)
@@ -169,7 +169,7 @@ impl<'a> PysaResolver<'a> {
             .ad_hoc_solve(&self.current_handle, label, f)
     }
 
-    pub fn find_definition(
+    pub(crate) fn find_definition(
         &self,
         position: TextSize,
         preference: FindPreference,
@@ -180,7 +180,7 @@ impl<'a> PysaResolver<'a> {
             .unwrap_or_default()
     }
 
-    pub fn find_definition_for_name_use(
+    pub(crate) fn find_definition_for_name_use(
         &self,
         name: &Identifier,
         preference: FindPreference,
@@ -190,7 +190,7 @@ impl<'a> PysaResolver<'a> {
             .unwrap_or(None)
     }
 
-    pub fn find_definition_for_attribute(
+    pub(crate) fn find_definition_for_attribute(
         &self,
         base_range: TextRange,
         name: &Name,
@@ -202,20 +202,20 @@ impl<'a> PysaResolver<'a> {
             .unwrap_or_default()
     }
 
-    pub fn current_module_solutions(&self) -> &PysaSolutions {
+    pub(crate) fn current_module_solutions(&self) -> &PysaSolutions {
         &self.current_module_solutions
     }
 
-    pub fn module_ids(&self) -> &ModuleIds {
+    pub(crate) fn module_ids(&self) -> &ModuleIds {
         self.module_ids
     }
 
-    pub fn type_env(&self) -> &TransactionTypeEnv<'a> {
+    pub(crate) fn type_env(&self) -> &TransactionTypeEnv<'a> {
         &self.type_env
     }
 
     #[cfg(test)]
-    pub fn transaction_for_tests(&self) -> &Transaction<'_> {
+    pub(crate) fn transaction_for_tests(&self) -> &Transaction<'_> {
         self.transaction
     }
 }
@@ -226,25 +226,25 @@ impl<'a> PysaResolver<'a> {
 /// information we will need about a module.
 #[derive(Clone, Dupe)]
 pub struct ModuleAnswersContext {
-    pub module_id: ModuleId,
-    pub module_info: Module,
-    pub stdlib: Arc<Stdlib>,
-    pub ast: Arc<ModModule>,
-    pub answers: Arc<Answers>,
+    pub(crate) module_id: ModuleId,
+    pub(crate) module_info: Module,
+    pub(crate) stdlib: Arc<Stdlib>,
+    pub(crate) ast: Arc<ModModule>,
+    pub(crate) answers: Arc<Answers>,
 }
 
 impl ModuleAnswersContext {
-    pub fn bindings(&self) -> &Bindings {
+    pub(crate) fn bindings(&self) -> &Bindings {
         self.answers.bindings()
     }
 
     /// The id of `class`, which this module defines.
-    pub fn class_id(&self, class: &Class) -> ClassId {
+    pub(crate) fn class_id(&self, class: &Class) -> ClassId {
         ClassId::from_class(class, self.bindings().metadata())
     }
 
     /// The position of the function with `def_index`, which this module defines.
-    pub fn func_def_position(&self, def_index: FuncDefIndex) -> FuncDefPosition {
+    pub(crate) fn func_def_position(&self, def_index: FuncDefIndex) -> FuncDefPosition {
         let position = self
             .bindings()
             .metadata()
@@ -253,7 +253,10 @@ impl ModuleAnswersContext {
         FuncDefPosition(position as u32)
     }
 
-    pub fn undecorated_function(&self, idx: Idx<KeyDecoratedFunction>) -> &UndecoratedFunction {
+    pub(crate) fn undecorated_function(
+        &self,
+        idx: Idx<KeyDecoratedFunction>,
+    ) -> &UndecoratedFunction {
         let binding = self.bindings().get(idx);
         self.answers
             .get_idx(binding.undecorated_idx)
@@ -264,13 +267,13 @@ impl ModuleAnswersContext {
 /// Pyrefly information about a module.
 ///
 /// This includes the `resolver` which allows access to cross-module information.
-pub struct ModuleContext<'a> {
-    pub answers_context: ModuleAnswersContext,
-    pub resolver: &'a PysaResolver<'a>,
+pub(crate) struct ModuleContext<'a> {
+    pub(crate) answers_context: ModuleAnswersContext,
+    pub(crate) resolver: &'a PysaResolver<'a>,
 }
 
 impl ModuleAnswersContext {
-    pub fn create(
+    pub(crate) fn create(
         handle: Handle,
         transaction: &Transaction,
         module_ids: &ModuleIds,
@@ -298,12 +301,12 @@ impl ModuleAnswersContext {
 
 impl ModuleContext<'_> {
     /// Convenience accessor for module_ids.
-    pub fn module_ids(&self) -> &ModuleIds {
+    pub(crate) fn module_ids(&self) -> &ModuleIds {
         self.resolver.module_ids()
     }
 
     /// The id of `class`, which may be defined in another module.
-    pub fn class_id(&self, class: &Class) -> ClassId {
+    pub(crate) fn class_id(&self, class: &Class) -> ClassId {
         self.resolver.class_id(class)
     }
 }

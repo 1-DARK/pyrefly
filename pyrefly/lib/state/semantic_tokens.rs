@@ -576,9 +576,9 @@ fn collect_interpolated_string_ranges(
 }
 
 pub(crate) struct SemanticTokenWithFullRange {
-    pub range: TextRange,
-    pub token_type: SemanticTokenTypes,
-    pub token_modifiers: Vec<SemanticTokenModifiers>,
+    pub(crate) range: TextRange,
+    pub(crate) token_type: SemanticTokenTypes,
+    pub(crate) token_modifiers: Vec<SemanticTokenModifiers>,
 }
 
 pub(crate) struct SemanticTokenBuilder<'a> {

@@ -20,13 +20,13 @@ use serde::Serialize;
 #[derive(Debug, Serialize, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SlotCounts {
     /// Total number of annotation sites.
-    pub n_typable: usize,
+    pub(crate) n_typable: usize,
     /// Sites with a concrete annotation containing no `Any`.
-    pub n_typed: usize,
+    pub(crate) n_typed: usize,
     /// Sites annotated but whose resolved type contains `Any`.
-    pub n_any: usize,
+    pub(crate) n_any: usize,
     /// Sites with no annotation at all.
-    pub n_untyped: usize,
+    pub(crate) n_untyped: usize,
 }
 
 impl SlotCounts {
@@ -126,55 +126,55 @@ pub(crate) enum ParamKey {
 
 #[derive(Debug, Copy, Clone, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Location {
-    pub line: usize,
-    pub column: usize,
+    pub(crate) line: usize,
+    pub(crate) column: usize,
 }
 
 /// Slot info for a single function parameter, as consumed by overload merging.
 #[derive(Debug, Clone)]
 pub(crate) struct Parameter {
     /// Overload merge key (`None` for self/cls and implicit params).
-    pub merge_key: Option<ParamKey>,
-    pub rank: SlotRank,
+    pub(crate) merge_key: Option<ParamKey>,
+    pub(crate) rank: SlotRank,
 }
 
 /// Renamed from `Suppression` to avoid collision with `pyrefly_python::ignore::Suppression`.
 #[derive(Debug, Serialize)]
 pub(crate) struct ReportSuppression {
     /// The suppression tool (e.g. pyrefly, mypy, pyre).
-    pub kind: Tool,
-    pub codes: Vec<String>,
-    pub location: Location,
+    pub(crate) kind: Tool,
+    pub(crate) codes: Vec<String>,
+    pub(crate) location: Location,
 }
 
 #[derive(Debug)]
 pub(crate) struct Function {
-    pub name: String,
-    pub return_rank: SlotRank,
-    pub parameters: Vec<Parameter>,
+    pub(crate) name: String,
+    pub(crate) return_rank: SlotRank,
+    pub(crate) parameters: Vec<Parameter>,
     /// Property role if this function is a property accessor, `None` otherwise.
-    pub property_role: Option<PropertyRole>,
+    pub(crate) property_role: Option<PropertyRole>,
     /// Number of non-self/cls, non-implicit params (for symbol counting).
-    pub n_params: usize,
-    pub slots: SlotCounts,
-    pub location: Location,
+    pub(crate) n_params: usize,
+    pub(crate) slots: SlotCounts,
+    pub(crate) location: Location,
     /// Byte span of the symbol, for rendering diagnostics.
-    pub range: TextRange,
+    pub(crate) range: TextRange,
 }
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ReportClass {
-    pub name: String,
-    pub location: Location,
+    pub(crate) name: String,
+    pub(crate) location: Location,
 }
 
 #[derive(Debug)]
 pub(crate) struct Variable {
-    pub name: String,
-    pub slots: SlotCounts,
-    pub location: Location,
+    pub(crate) name: String,
+    pub(crate) slots: SlotCounts,
+    pub(crate) location: Location,
     /// Byte span of the symbol, for rendering diagnostics.
-    pub range: TextRange,
+    pub(crate) range: TextRange,
 }
 
 /// Per-symbol report with kind discriminator matching typestats' model.
@@ -245,14 +245,14 @@ impl SymbolReport {
 /// Per-kind counts of the symbols in a report.
 #[derive(Debug, Serialize, Default, Clone, Copy)]
 pub(crate) struct SymbolCounts {
-    pub n_functions: usize,
-    pub n_methods: usize,
-    pub n_function_params: usize,
-    pub n_method_params: usize,
-    pub n_classes: usize,
-    pub n_attrs: usize,
-    pub n_properties: usize,
-    pub n_type_ignores: usize,
+    pub(crate) n_functions: usize,
+    pub(crate) n_methods: usize,
+    pub(crate) n_function_params: usize,
+    pub(crate) n_method_params: usize,
+    pub(crate) n_classes: usize,
+    pub(crate) n_attrs: usize,
+    pub(crate) n_properties: usize,
+    pub(crate) n_type_ignores: usize,
 }
 
 impl SymbolCounts {
@@ -273,37 +273,37 @@ impl SymbolCounts {
 #[derive(Debug, Serialize)]
 pub(crate) struct ModuleReport {
     /// Fully-qualified module name (e.g. "mypackage.submodule").
-    pub name: String,
+    pub(crate) name: String,
     /// Filesystem path to the module source file.
-    pub path: String,
+    pub(crate) path: String,
     /// Names of symbols defined in this module.
-    pub names: Vec<String>,
-    pub line_count: usize,
-    pub symbol_reports: Vec<SymbolReport>,
-    pub type_ignores: Vec<ReportSuppression>,
+    pub(crate) names: Vec<String>,
+    pub(crate) line_count: usize,
+    pub(crate) symbol_reports: Vec<SymbolReport>,
+    pub(crate) type_ignores: Vec<ReportSuppression>,
     #[serde(flatten)]
-    pub slots: SlotCounts,
-    pub coverage: f64,
-    pub strict_coverage: f64,
+    pub(crate) slots: SlotCounts,
+    pub(crate) coverage: f64,
+    pub(crate) strict_coverage: f64,
     #[serde(flatten)]
-    pub symbols: SymbolCounts,
+    pub(crate) symbols: SymbolCounts,
 }
 
 #[derive(Debug, Serialize)]
 pub(crate) struct ReportSummary {
-    pub n_modules: usize,
+    pub(crate) n_modules: usize,
     #[serde(flatten)]
-    pub slots: SlotCounts,
-    pub coverage: f64,
-    pub strict_coverage: f64,
+    pub(crate) slots: SlotCounts,
+    pub(crate) coverage: f64,
+    pub(crate) strict_coverage: f64,
     #[serde(flatten)]
-    pub symbols: SymbolCounts,
+    pub(crate) symbols: SymbolCounts,
 }
 
 #[derive(Debug, Serialize)]
 pub(crate) struct FullReport {
     /// `"{major}.{minor}"` version for this report format.
-    pub schema_version: String,
-    pub module_reports: Vec<ModuleReport>,
-    pub summary: ReportSummary,
+    pub(crate) schema_version: String,
+    pub(crate) module_reports: Vec<ModuleReport>,
+    pub(crate) summary: ReportSummary,
 }

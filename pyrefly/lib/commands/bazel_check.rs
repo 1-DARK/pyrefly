@@ -894,7 +894,7 @@ fn write_output(path: &Path, diagnostics: &BazelDiagnostics<'_>) -> anyhow::Resu
 }
 
 impl BazelCheckArgs {
-    pub fn run(self, thread_count: ThreadCount) -> anyhow::Result<CommandExitStatus> {
+    pub(crate) fn run(self, thread_count: ThreadCount) -> anyhow::Result<CommandExitStatus> {
         match self.run_inner(thread_count) {
             Ok(status) => Ok(status),
             Err(error) => {

@@ -50,7 +50,7 @@ use crate::state::require::Require;
 #[deny(clippy::missing_docs_in_private_items)]
 /// Flags for controlling the behavior of the autotype command
 #[derive(Debug, Clone, Parser)]
-pub struct InferFlags {
+pub(crate) struct InferFlags {
     // Default should be false for all of them and then we can override to easily customize
     /// Whether to add type annotations to container types like lists and dictionaries
     #[arg(
@@ -59,7 +59,7 @@ pub struct InferFlags {
         require_equals = true,
         num_args = 0..=1
     )]
-    pub containers: Option<bool>,
+    pub(crate) containers: Option<bool>,
     /// Whether to add return type annotations to functions
     #[arg(
         long,
@@ -67,7 +67,7 @@ pub struct InferFlags {
         require_equals = true,
         num_args = 0..=1
     )]
-    pub return_types: Option<bool>,
+    pub(crate) return_types: Option<bool>,
     /// Whether to add type annotations to function parameters
     #[arg(
         long,
@@ -75,7 +75,7 @@ pub struct InferFlags {
         require_equals = true,
         num_args = 0..=1
     )]
-    pub parameter_types: Option<bool>,
+    pub(crate) parameter_types: Option<bool>,
     /// Whether to automatically add imports for types used in annotations
     #[arg(
         long,
@@ -83,15 +83,15 @@ pub struct InferFlags {
         require_equals = true,
         num_args = 0..=1
     )]
-    pub imports: Option<bool>,
+    pub(crate) imports: Option<bool>,
     /// Print what would change and exit (1 if any changes, else 0), without writing any files.
     #[arg(long)]
-    pub dry_run: bool,
+    pub(crate) dry_run: bool,
 }
 
 impl InferFlags {
     #[cfg(test)]
-    pub fn default() -> Self {
+    pub(crate) fn default() -> Self {
         Self {
             containers: Some(false),
             return_types: Some(true),
@@ -101,23 +101,23 @@ impl InferFlags {
         }
     }
 
-    pub fn containers(&self) -> bool {
+    pub(crate) fn containers(&self) -> bool {
         self.containers.unwrap_or(false)
     }
 
-    pub fn return_types(&self) -> bool {
+    pub(crate) fn return_types(&self) -> bool {
         self.return_types.unwrap_or(true)
     }
 
-    pub fn parameter_types(&self) -> bool {
+    pub(crate) fn parameter_types(&self) -> bool {
         self.parameter_types.unwrap_or(true)
     }
 
-    pub fn imports(&self) -> bool {
+    pub(crate) fn imports(&self) -> bool {
         self.imports.unwrap_or(true)
     }
 
-    pub fn dry_run(&self) -> bool {
+    pub(crate) fn dry_run(&self) -> bool {
         self.dry_run
     }
 }
@@ -318,7 +318,7 @@ fn hint_to_string(
 }
 
 impl InferArgs {
-    pub fn run(
+    pub(crate) fn run(
         mut self,
         wrapper: Option<ConfigConfigurerWrapper>,
         thread_count: ThreadCount,
@@ -336,7 +336,7 @@ impl InferArgs {
         Self::run_inner(files_to_check, config_finder, self.flags, thread_count)
     }
 
-    pub fn run_inner(
+    pub(crate) fn run_inner(
         files_to_check: Box<dyn Includes>,
         config_finder: ConfigFinder,
         flags: InferFlags,

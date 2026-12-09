@@ -220,12 +220,12 @@ fn autoimport_source(module_name: &str) -> CompletionSource {
 
 /// Options that influence completion item formatting and behavior.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct CompletionOptions {
-    pub supports_completion_item_details: bool,
-    pub complete_function_parens: bool,
-    pub supports_snippet_completions: bool,
+pub(crate) struct CompletionOptions {
+    pub(crate) supports_completion_item_details: bool,
+    pub(crate) complete_function_parens: bool,
+    pub(crate) supports_snippet_completions: bool,
     /// When false, suppress completions that would insert a new import.
-    pub auto_import: bool,
+    pub(crate) auto_import: bool,
 }
 
 /// Returns true if the client supports snippet completions in completion items.

@@ -14,31 +14,31 @@ use ruff_text_size::TextRange;
 use serde::Serialize;
 
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct PysaLocation(DisplayRange);
+pub(crate) struct PysaLocation(DisplayRange);
 
 impl PysaLocation {
     #[cfg(test)]
-    pub fn new(range: DisplayRange) -> Self {
+    pub(crate) fn new(range: DisplayRange) -> Self {
         Self(range)
     }
 
-    pub fn line(&self) -> u32 {
+    pub(crate) fn line(&self) -> u32 {
         self.0.start.line_within_file().get()
     }
 
-    pub fn col(&self) -> u32 {
+    pub(crate) fn col(&self) -> u32 {
         self.0.start.column().get()
     }
 
-    pub fn end_line(&self) -> u32 {
+    pub(crate) fn end_line(&self) -> u32 {
         self.0.end.line_within_file().get()
     }
 
-    pub fn end_col(&self) -> u32 {
+    pub(crate) fn end_col(&self) -> u32 {
         self.0.end.column().get()
     }
 
-    pub fn as_key(&self) -> String {
+    pub(crate) fn as_key(&self) -> String {
         format!(
             "{}:{}-{}:{}",
             self.0.start.line_within_file(),
@@ -48,7 +48,10 @@ impl PysaLocation {
         )
     }
 
-    pub fn from_text_range(location: TextRange, module: &pyrefly_python::module::Module) -> Self {
+    pub(crate) fn from_text_range(
+        location: TextRange,
+        module: &pyrefly_python::module::Module,
+    ) -> Self {
         let encoding = ruff_source_file::PositionEncoding::Utf8;
         let lined_buffer = module.lined_buffer();
         let text = lined_buffer.contents();

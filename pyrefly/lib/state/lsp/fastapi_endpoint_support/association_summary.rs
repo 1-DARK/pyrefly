@@ -63,15 +63,15 @@ impl Declaration {
 #[derive(Debug, Default)]
 pub(crate) struct SourceBindings {
     /// Declarations in every lexical scope, keyed by the range of the target identifier.
-    pub declarations: HashMap<TextRange, Declaration>,
+    pub(crate) declarations: HashMap<TextRange, Declaration>,
     /// Module-scope call and alias targets, mapped to the target of the module-scope call that
     /// created the object. A call target maps to itself.
-    pub application_origins: HashMap<TextRange, TextRange>,
+    pub(crate) application_origins: HashMap<TextRange, TextRange>,
     /// Module names whose final value has an unambiguous object origin.
-    pub exported_origins: HashMap<Name, TextRange>,
+    pub(crate) exported_origins: HashMap<Name, TextRange>,
     /// Decorator expressions of module-scope functions whose receiver is a name with a known origin,
     /// mapped to that origin.
-    pub route_owners: HashMap<TextRange, TextRange>,
+    pub(crate) route_owners: HashMap<TextRange, TextRange>,
 }
 
 impl SourceBindings {

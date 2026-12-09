@@ -59,11 +59,11 @@ pub enum FindError {
 }
 
 impl FindError {
-    pub fn missing_import(err: anyhow::Error, module: ModuleName) -> Self {
+    pub(crate) fn missing_import(err: anyhow::Error, module: ModuleName) -> Self {
         Self::MissingImport(module, Arc::new(vec1![format!("{err:#}")]))
     }
 
-    pub fn import_lookup_path(
+    pub(crate) fn import_lookup_path(
         path: Vec<ImportLookupPathPart>,
         module: ModuleName,
         config_source: &ConfigSource,
@@ -103,7 +103,7 @@ impl FindError {
         FindError::MissingImport(module, Arc::new(explanation))
     }
 
-    pub fn display(&self) -> (Option<Box<dyn Fn() -> ErrorContext + '_>>, Vec1<String>) {
+    pub(crate) fn display(&self) -> (Option<Box<dyn Fn() -> ErrorContext + '_>>, Vec1<String>) {
         match self {
             Self::FallbackSearchPathRelativeImport(module) => (
                 None,
@@ -153,7 +153,7 @@ impl FindError {
         }
     }
 
-    pub fn kind(&self) -> Option<ErrorKind> {
+    pub(crate) fn kind(&self) -> Option<ErrorKind> {
         match self {
             Self::FallbackSearchPathRelativeImport(..) => {
                 Some(ErrorKind::FallbackSearchPathRelativeImport)
@@ -170,8 +170,8 @@ impl FindError {
 
 #[derive(Debug, Clone, Dupe, PartialEq, Eq)]
 pub struct Finding<T> {
-    pub finding: T,
-    pub error: Option<FindError>,
+    pub(crate) finding: T,
+    pub(crate) error: Option<FindError>,
 }
 
 /// Result of an attempt to find a module
@@ -184,28 +184,28 @@ pub enum FindingOrError<T> {
 }
 
 impl<T> FindingOrError<T> {
-    pub fn new_finding(finding: T) -> Self {
+    pub(crate) fn new_finding(finding: T) -> Self {
         Self::Finding(Finding {
             finding,
             error: None,
         })
     }
 
-    pub fn finding(self) -> Option<T> {
+    pub(crate) fn finding(self) -> Option<T> {
         match self {
             Self::Finding(finding) => Some(finding.finding),
             Self::Error(_) => None,
         }
     }
 
-    pub fn error(self) -> Option<FindError> {
+    pub(crate) fn error(self) -> Option<FindError> {
         match self {
             Self::Finding(Finding { error, finding: _ }) => error,
             Self::Error(error) => Some(error),
         }
     }
 
-    pub fn map<T2>(self, f: impl FnOnce(T) -> T2) -> FindingOrError<T2> {
+    pub(crate) fn map<T2>(self, f: impl FnOnce(T) -> T2) -> FindingOrError<T2> {
         match self {
             Self::Finding(Finding { finding, error }) => FindingOrError::Finding(Finding {
                 finding: f(finding),
@@ -215,7 +215,7 @@ impl<T> FindingOrError<T> {
         }
     }
 
-    pub fn with_error(self, error: FindError) -> Self {
+    pub(crate) fn with_error(self, error: FindError) -> Self {
         match self {
             Self::Finding(x) if x.error.is_none() => Self::Finding(Finding {
                 finding: x.finding,
@@ -225,7 +225,7 @@ impl<T> FindingOrError<T> {
         }
     }
 
-    pub fn with_error_opt(self, error: Option<FindError>) -> Self {
+    pub(crate) fn with_error_opt(self, error: Option<FindError>) -> Self {
         if let Some(error) = error {
             self.with_error(error)
         } else {
@@ -233,7 +233,7 @@ impl<T> FindingOrError<T> {
         }
     }
 
-    pub fn from_error_opt(error: Option<FindError>) -> Self {
+    pub(crate) fn from_error_opt(error: Option<FindError>) -> Self {
         Self::Error(error.unwrap_or(FindError::Ignored))
     }
 }

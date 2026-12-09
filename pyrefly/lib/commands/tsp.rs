@@ -190,7 +190,7 @@ fn initialize_tsp_connection(
 }
 
 impl TspArgs {
-    pub fn run(
+    pub(crate) fn run(
         self,
         telemetry: &impl Telemetry,
         wrapper: Option<ConfigConfigurerWrapper>,

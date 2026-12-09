@@ -98,8 +98,8 @@ pub(crate) enum StructuredType {
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct TypeTableEntry {
     #[serde(flatten)]
-    pub ty: StructuredType,
-    pub hash: u64,
+    pub(crate) ty: StructuredType,
+    pub(crate) hash: u64,
 }
 
 // ---------------------------------------------------------------------------
@@ -115,21 +115,21 @@ pub(crate) struct TypeTableEntry {
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct LocatedType {
     #[serde(rename = "loc")]
-    pub location: PythonASTRange,
+    pub(crate) location: PythonASTRange,
     #[serde(rename = "type")]
-    pub type_index: usize,
+    pub(crate) type_index: usize,
     /// Index into the type table for the unnarrowed type, if a facet narrow
     /// was detected on this expression.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub unnarrowed_type: Option<usize>,
+    pub(crate) unnarrowed_type: Option<usize>,
     /// True when the narrowed and unnarrowed types have different structural hashes.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub is_narrowed_mismatch: bool,
+    pub(crate) is_narrowed_mismatch: bool,
     /// Index into the type table for the contextual type, when the expression
     /// flows into a slot with a different type than the inferred type (e.g. a
     /// literal assigned to a `__static__` primitive variable).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub contextual_type: Option<usize>,
+    pub(crate) contextual_type: Option<usize>,
 }
 
 // ---------------------------------------------------------------------------

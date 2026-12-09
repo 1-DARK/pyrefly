@@ -93,8 +93,8 @@ const MANAGER: &str = "python";
 
 #[derive(Debug, Clone)]
 pub(crate) struct Package {
-    pub name: String,
-    pub version: String,
+    pub(crate) name: String,
+    pub(crate) version: String,
 }
 
 impl Package {

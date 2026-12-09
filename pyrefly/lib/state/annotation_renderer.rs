@@ -36,9 +36,9 @@ struct DirectImport {
 
 /// Source text for annotations, with the imports the text needs.
 pub(crate) struct RenderedAnnotation {
-    pub text: String,
+    pub(crate) text: String,
     /// Leading names used by references, for callers that also have a class scope.
-    pub reference_roots: SmallSet<String>,
+    pub(crate) reference_roots: SmallSet<String>,
     /// Names the text uses unqualified, which need `from <module> import <name>`.
     names: Vec<DirectImport>,
     /// Modules the text references by qualified name, which need `import <module>`.

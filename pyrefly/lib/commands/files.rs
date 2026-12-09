@@ -711,7 +711,7 @@ impl FilesArgs {
         &self.files
     }
 
-    pub fn resolve(
+    pub(crate) fn resolve(
         self,
         config_override: ConfigOverrideArgs,
         wrapper: Option<ConfigConfigurerWrapper>,
@@ -720,7 +720,7 @@ impl FilesArgs {
     }
 
     /// [`FilesArgs::resolve`], reading the project-mode globs from `scope`.
-    pub fn resolve_scoped(
+    pub(crate) fn resolve_scoped(
         self,
         config_override: ConfigOverrideArgs,
         wrapper: Option<ConfigConfigurerWrapper>,

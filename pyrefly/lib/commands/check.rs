@@ -170,7 +170,7 @@ pub struct FullCheckArgs {
 
     /// Configuration override options
     #[command(flatten, next_help_heading = "Config Overrides")]
-    pub config_override: ConfigOverrideArgs,
+    pub(crate) config_override: ConfigOverrideArgs,
 }
 
 /// Read the bundled stdlib stubs, which every check loads, and the index of the bundled
@@ -186,7 +186,7 @@ fn preload_bundled_stubs() {
 }
 
 impl FullCheckArgs {
-    pub async fn run(
+    pub(crate) async fn run(
         self,
         version: &str,
         wrapper: Option<ConfigConfigurerWrapper>,
@@ -250,11 +250,11 @@ pub struct SnippetCheckArgs {
     output: OutputArgs,
     /// Configuration override options
     #[command(flatten, next_help_heading = "Config Overrides")]
-    pub config_override: ConfigOverrideArgs,
+    pub(crate) config_override: ConfigOverrideArgs,
 }
 
 impl SnippetCheckArgs {
-    pub async fn run(
+    pub(crate) async fn run(
         self,
         version: &str,
         thread_count: ThreadCount,
@@ -1344,11 +1344,11 @@ impl Handles {
         handles
     }
 
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.path_data.is_empty()
     }
 
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.path_data.len()
     }
 
@@ -2072,7 +2072,7 @@ impl CheckArgs {
         Ok((status, checked_file_count, inspected))
     }
 
-    pub fn run_once_with_snippet(
+    pub(crate) fn run_once_with_snippet(
         self,
         code: String,
         version: &str,

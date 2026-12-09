@@ -49,7 +49,7 @@ pub struct StubgenArgs {
 }
 
 impl StubgenArgs {
-    pub fn run(
+    pub(crate) fn run(
         self,
         wrapper: Option<ConfigConfigurerWrapper>,
         thread_count: ThreadCount,

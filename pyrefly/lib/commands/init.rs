@@ -69,7 +69,7 @@ pub struct InitArgs {
 
 impl InitArgs {
     #[cfg(test)]
-    pub fn new(path: PathBuf) -> Self {
+    pub(crate) fn new(path: PathBuf) -> Self {
         Self {
             path,
             non_interactive: false,
@@ -98,7 +98,7 @@ impl InitArgs {
         input == "y" || input == "Y"
     }
 
-    pub fn run(
+    pub(crate) fn run(
         &self,
         version: &str,
         wrapper: Option<ConfigConfigurerWrapper>,

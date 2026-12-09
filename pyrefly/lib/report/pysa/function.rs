@@ -59,11 +59,11 @@ use crate::report::pysa::types::is_callable_like;
 /// The position of a function defined with `def` among the functions of its module, in source
 /// order. Pysa packs it into a few bits, so it is not the function's `FuncDefIndex`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct FuncDefPosition(pub u32);
+pub(crate) struct FuncDefPosition(pub(crate) u32);
 
 /// Represents a unique identifier for a function **within a module**.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum FunctionId {
+pub(crate) enum FunctionId {
     /// Function declared with a `def` statement.
     Function { func_def_index: FuncDefPosition },
     /// Implicit function containing all top-level statements.
@@ -82,7 +82,7 @@ pub enum FunctionId {
 }
 
 impl FunctionId {
-    pub fn serialize_to_string(&self) -> String {
+    pub(crate) fn serialize_to_string(&self) -> String {
         match self {
             FunctionId::Function { func_def_index } => format!("F:{}", func_def_index.0),
             FunctionId::ModuleTopLevel => "MTL".to_owned(),
@@ -107,15 +107,15 @@ impl Serialize for FunctionId {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct FunctionRef {
-    pub module_id: ModuleId,
-    pub module_name: ModuleName, // For debugging purposes only. Reader should use the module id.
-    pub function_id: FunctionId,
-    pub function_name: Name, // For debugging purposes only. Reader should use the function id.
+pub(crate) struct FunctionRef {
+    pub(crate) module_id: ModuleId,
+    pub(crate) module_name: ModuleName, // For debugging purposes only. Reader should use the module id.
+    pub(crate) function_id: FunctionId,
+    pub(crate) function_name: Name, // For debugging purposes only. Reader should use the function id.
 }
 
 impl FunctionRef {
-    pub fn from_decorated_function(
+    pub(crate) fn from_decorated_function(
         function: &DecoratedFunction,
         context: &ModuleAnswersContext,
     ) -> Self {
@@ -132,7 +132,7 @@ impl FunctionRef {
         }
     }
 
-    pub fn get_decorated_target(self) -> Option<Self> {
+    pub(crate) fn get_decorated_target(self) -> Option<Self> {
         match self {
             FunctionRef {
                 module_id,
@@ -192,43 +192,43 @@ pub(crate) enum FunctionParameters {
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub(crate) struct FunctionSignature {
-    pub parameters: FunctionParameters,
-    pub return_annotation: PysaType,
+    pub(crate) parameters: FunctionParameters,
+    pub(crate) return_annotation: PysaType,
 }
 
 /// Represents information about a function definition, collected in a pre-analysis step.
 /// See `FunctionDefinition` for the type exported to Pysa. This only store memory-efficient information.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub struct FunctionBaseDefinition {
-    pub name: Name,
+pub(crate) struct FunctionBaseDefinition {
+    pub(crate) name: Name,
     #[serde(skip_serializing_if = "Option::is_none")]
     /// Location of the function name in the source code (e.g., `foo` in `def foo()`).
     /// None for synthesized functions (e.g., dataclass `__init__`).
-    pub name_location: Option<PysaLocation>,
-    pub parent: ScopeParent,
+    pub(crate) name_location: Option<PysaLocation>,
+    pub(crate) parent: ScopeParent,
     #[serde(skip_serializing_if = "<&bool>::not")]
-    pub is_overload: bool,
+    pub(crate) is_overload: bool,
     #[serde(skip_serializing_if = "<&bool>::not")]
-    pub is_staticmethod: bool,
+    pub(crate) is_staticmethod: bool,
     #[serde(skip_serializing_if = "<&bool>::not")]
-    pub is_classmethod: bool,
+    pub(crate) is_classmethod: bool,
     #[serde(skip_serializing_if = "<&bool>::not")]
-    pub is_property_getter: bool,
+    pub(crate) is_property_getter: bool,
     #[serde(skip_serializing_if = "<&bool>::not")]
-    pub is_property_setter: bool,
+    pub(crate) is_property_setter: bool,
     #[serde(skip_serializing_if = "<&bool>::not")]
-    pub is_stub: bool,
+    pub(crate) is_stub: bool,
     /// Is this defined with a `def` statement.
     /// False for synthesized methods (e.g, dataclass `__init__`) or `foo: Callable[..]` attributes.
     #[serde(skip_serializing_if = "Clone::clone")]
-    pub is_def_statement: bool,
+    pub(crate) is_def_statement: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     /// If this is a method, record the class it is defined in.
-    pub defining_class: Option<ClassRef>,
+    pub(crate) defining_class: Option<ClassRef>,
 }
 
 impl FunctionBaseDefinition {
-    pub fn is_method(&self) -> bool {
+    pub(crate) fn is_method(&self) -> bool {
         self.defining_class.is_some()
     }
 }
@@ -236,16 +236,16 @@ impl FunctionBaseDefinition {
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub(crate) struct FunctionDefinition {
     #[serde(flatten)]
-    pub base: FunctionBaseDefinition,
-    pub undecorated_signatures: Vec<FunctionSignature>,
+    pub(crate) base: FunctionBaseDefinition,
+    pub(crate) undecorated_signatures: Vec<FunctionSignature>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub captured_variables: Vec<CapturedVariableRef<FunctionRef>>,
+    pub(crate) captured_variables: Vec<CapturedVariableRef<FunctionRef>>,
     #[serde(skip_serializing_if = "HashMap::is_empty")]
-    pub decorator_callees: HashMap<PysaLocation, Vec<Target<FunctionRef>>>,
+    pub(crate) decorator_callees: HashMap<PysaLocation, Vec<Target<FunctionRef>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     /// If the method directly overrides a method in a parent class, we record that class.
     /// This is used for building overriding graphs.
-    pub overridden_base_method: Option<FunctionRef>,
+    pub(crate) overridden_base_method: Option<FunctionRef>,
 }
 
 impl FunctionDefinition {
@@ -317,25 +317,25 @@ impl FunctionDefinition {
 }
 
 #[derive(Debug, Clone, Serialize)]
-pub struct ModuleFunctionDefinitions<GenericFunctionDefinition>(
+pub(crate) struct ModuleFunctionDefinitions<GenericFunctionDefinition>(
     HashMap<FunctionId, GenericFunctionDefinition>,
 );
 
 impl<GenericFunctionDefinition> ModuleFunctionDefinitions<GenericFunctionDefinition> {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         ModuleFunctionDefinitions(HashMap::new())
     }
 
-    pub fn get(&self, function_id: &FunctionId) -> Option<&GenericFunctionDefinition> {
+    pub(crate) fn get(&self, function_id: &FunctionId) -> Option<&GenericFunctionDefinition> {
         self.0.get(function_id)
     }
 
-    pub fn as_map(&self) -> &HashMap<FunctionId, GenericFunctionDefinition> {
+    pub(crate) fn as_map(&self) -> &HashMap<FunctionId, GenericFunctionDefinition> {
         &self.0
     }
 
     #[cfg(test)]
-    pub fn iter(&self) -> impl Iterator<Item = (&FunctionId, &GenericFunctionDefinition)> {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&FunctionId, &GenericFunctionDefinition)> {
         self.0.iter()
     }
 }
@@ -496,9 +496,9 @@ fn export_signatures_from_type(ty: &Type, context: &ModuleContext) -> Vec<Functi
 }
 
 #[derive(Debug, Clone, Copy)]
-pub struct DecoratedFunction<'a> {
-    pub idx: Idx<KeyDecoratedFunction>,
-    pub undecorated: &'a UndecoratedFunction,
+pub(crate) struct DecoratedFunction<'a> {
+    pub(crate) idx: Idx<KeyDecoratedFunction>,
+    pub(crate) undecorated: &'a UndecoratedFunction,
 }
 
 impl DecoratedFunction<'_> {

@@ -29,7 +29,7 @@ pub enum CoverageCommand {
 }
 
 impl CoverageCommand {
-    pub fn run(
+    pub(crate) fn run(
         self,
         version: &str,
         config_configurer_wrapper: Option<ConfigConfigurerWrapper>,

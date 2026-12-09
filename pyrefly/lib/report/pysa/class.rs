@@ -57,11 +57,11 @@ use crate::report::pysa::types::is_callable_like;
 /// of the module, in source order. Pysa packs it into a few bits, so it is not the class's
 /// `ClassDefId`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
-pub struct ClassId(u32);
+pub(crate) struct ClassId(u32);
 
 impl ClassId {
     /// The id of `class`, whose module's binding metadata is `metadata`.
-    pub fn from_class(class: &Class, metadata: &BindingsMetadata) -> ClassId {
+    pub(crate) fn from_class(class: &Class, metadata: &BindingsMetadata) -> ClassId {
         let position = metadata
             .class_position(class.index())
             .expect("Pysa exports the classes that their modules define");
@@ -69,21 +69,21 @@ impl ClassId {
     }
 
     #[cfg(test)]
-    pub fn from_int(id: u32) -> ClassId {
+    pub(crate) fn from_int(id: u32) -> ClassId {
         ClassId(id)
     }
 
-    pub fn to_int(self) -> u32 {
+    pub(crate) fn to_int(self) -> u32 {
         self.0
     }
 }
 
 /// Represents a unique identifier for a field **within a class**.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
-pub struct ClassFieldId(u32);
+pub(crate) struct ClassFieldId(u32);
 
 impl ClassFieldId {
-    pub fn from_class_and_name(
+    pub(crate) fn from_class_and_name(
         class: &Class,
         name: &Name,
         context: &ModuleAnswersContext,
@@ -106,22 +106,22 @@ impl ClassFieldId {
         ClassFieldId((base + index) as u32)
     }
 
-    pub fn to_int(self) -> u32 {
+    pub(crate) fn to_int(self) -> u32 {
         self.0
     }
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ClassRef {
-    pub module_id: ModuleId,
-    pub class_id: ClassId,
-    pub class: Class,
+pub(crate) struct ClassRef {
+    pub(crate) module_id: ModuleId,
+    pub(crate) class_id: ClassId,
+    pub(crate) class: Class,
     /// The class's name, which is exported for debugging purposes only.
     class_name: Name,
 }
 
 impl ClassRef {
-    pub fn new(
+    pub(crate) fn new(
         module_id: ModuleId,
         class_id: ClassId,
         class: &Class,
@@ -135,7 +135,7 @@ impl ClassRef {
         }
     }
 
-    pub fn from_class(class: &Class, context: &ModuleContext) -> ClassRef {
+    pub(crate) fn from_class(class: &Class, context: &ModuleContext) -> ClassRef {
         let env = context.resolver.type_env();
         let module_id = context
             .module_ids()
@@ -191,36 +191,36 @@ pub(crate) enum PysaClassFieldDeclaration {
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub(crate) struct PysaClassField {
     #[serde(rename = "type")]
-    pub type_: PysaType,
+    pub(crate) type_: PysaType,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub explicit_annotation: Option<String>,
+    pub(crate) explicit_annotation: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub location: Option<PysaLocation>,
+    pub(crate) location: Option<PysaLocation>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub declaration_kind: Option<PysaClassFieldDeclaration>,
+    pub(crate) declaration_kind: Option<PysaClassFieldDeclaration>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub(crate) struct ClassDefinition {
-    pub class_id: ClassId,
-    pub name: String,
-    pub name_location: PysaLocation,
+    pub(crate) class_id: ClassId,
+    pub(crate) name: String,
+    pub(crate) name_location: PysaLocation,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub bases: Vec<ClassRef>,
-    pub mro: PysaClassMro,
-    pub parent: ScopeParent,
+    pub(crate) bases: Vec<ClassRef>,
+    pub(crate) mro: PysaClassMro,
+    pub(crate) parent: ScopeParent,
     #[serde(skip_serializing_if = "<&bool>::not")]
-    pub is_synthesized: bool, // True if this class was synthesized (e.g., from namedtuple), false if from actual `class X:` statement
+    pub(crate) is_synthesized: bool, // True if this class was synthesized (e.g., from namedtuple), false if from actual `class X:` statement
     #[serde(skip_serializing_if = "<&bool>::not")]
-    pub is_dataclass: bool,
+    pub(crate) is_dataclass: bool,
     #[serde(skip_serializing_if = "<&bool>::not")]
-    pub is_named_tuple: bool,
+    pub(crate) is_named_tuple: bool,
     #[serde(skip_serializing_if = "<&bool>::not")]
-    pub is_typed_dict: bool,
+    pub(crate) is_typed_dict: bool,
     #[serde(skip_serializing_if = "HashMap::is_empty")]
-    pub fields: HashMap<Name, PysaClassField>,
+    pub(crate) fields: HashMap<Name, PysaClassField>,
     #[serde(skip_serializing_if = "HashMap::is_empty")]
-    pub decorator_callees: HashMap<PysaLocation, Vec<Target<FunctionRef>>>,
+    pub(crate) decorator_callees: HashMap<PysaLocation, Vec<Target<FunctionRef>>>,
 }
 
 impl PysaClassFieldDeclaration {

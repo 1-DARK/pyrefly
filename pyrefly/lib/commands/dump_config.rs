@@ -86,7 +86,7 @@ pub struct DumpConfigArgs {
 }
 
 impl DumpConfigArgs {
-    pub fn run(
+    pub(crate) fn run(
         self,
         wrapper: Option<ConfigConfigurerWrapper>,
     ) -> anyhow::Result<CommandExitStatus> {

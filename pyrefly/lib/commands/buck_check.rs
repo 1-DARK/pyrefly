@@ -323,7 +323,7 @@ impl BuckCheckArgs {
         }
     }
 
-    pub fn run(self, thread_count: ThreadCount) -> anyhow::Result<CommandExitStatus> {
+    pub(crate) fn run(self, thread_count: ThreadCount) -> anyhow::Result<CommandExitStatus> {
         let input_file = read_input_file(self.input_path.as_path())?;
         let python_version = PythonVersion::from_str(&input_file.py_version)?;
         let python_platform = PythonPlatform::new(&input_file.system_platform);

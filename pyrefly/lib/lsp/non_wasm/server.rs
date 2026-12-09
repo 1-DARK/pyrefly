@@ -441,8 +441,8 @@ enum ReferenceTaskKind {
 }
 
 pub(crate) struct InitializeInfo {
-    pub params: InitializeParams,
-    pub supports_diagnostic_markdown: bool,
+    pub(crate) params: InitializeParams,
+    pub(crate) supports_diagnostic_markdown: bool,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]

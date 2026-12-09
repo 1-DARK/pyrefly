@@ -39,15 +39,15 @@ struct CacheEntry {
 }
 
 pub(crate) struct ModuleSummary {
-    pub bindings: SourceBindings,
-    pub routes: Vec<RouteSummary>,
+    pub(crate) bindings: SourceBindings,
+    pub(crate) routes: Vec<RouteSummary>,
 }
 
 pub(crate) struct RouteSummary {
-    pub application: TextRange,
-    pub spec: EndpointDecoratorSpec,
-    pub definition_range: TextRange,
-    pub docstring_range: Option<TextRange>,
+    pub(crate) application: TextRange,
+    pub(crate) spec: EndpointDecoratorSpec,
+    pub(crate) definition_range: TextRange,
+    pub(crate) docstring_range: Option<TextRange>,
 }
 
 impl EndpointModuleCache {

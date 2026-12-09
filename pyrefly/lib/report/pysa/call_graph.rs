@@ -316,28 +316,28 @@ impl<Function: FunctionTrait> Target<Function> {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Hash, PartialOrd, Ord)]
 pub(crate) struct PysaCallTarget<Function: FunctionTrait> {
-    pub target: Target<Function>,
+    pub(crate) target: Target<Function>,
     // `TrueWithClassReceiver` or `TrueWithObjectReceiver` if the call has an implicit receiver,
     // such as calling an instance or a class method.
     // For instance, `x.foo(0)` should be treated as `C.foo(x, 0)`. As another example, `C.foo(0)`
     // should be treated as `C.foo(C, 0)`.
     #[serde(skip_serializing_if = "ImplicitReceiver::is_false")]
-    pub implicit_receiver: ImplicitReceiver,
+    pub(crate) implicit_receiver: ImplicitReceiver,
     // True if this is an implicit call to the `__call__` method.
     #[serde(skip_serializing_if = "<&bool>::not")]
-    pub implicit_dunder_call: bool,
+    pub(crate) implicit_dunder_call: bool,
     // The class of the receiver object at this call site, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub receiver_class: Option<ClassRef>,
+    pub(crate) receiver_class: Option<ClassRef>,
     // True if calling a class method.
     #[serde(skip_serializing_if = "<&bool>::not")]
-    pub is_class_method: bool,
+    pub(crate) is_class_method: bool,
     // True if calling a static method.
     #[serde(skip_serializing_if = "<&bool>::not")]
-    pub is_static_method: bool,
+    pub(crate) is_static_method: bool,
     // The return type of the call expression.
     #[serde(skip_serializing_if = "ScalarTypeProperties::is_none")]
-    pub return_type: ScalarTypeProperties,
+    pub(crate) return_type: ScalarTypeProperties,
 }
 
 impl<Function: FunctionTrait> PysaCallTarget<Function> {
@@ -573,10 +573,10 @@ where
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct HigherOrderParameter<Function: FunctionTrait> {
-    pub index: u32,
-    pub call_targets: Vec<PysaCallTarget<Function>>,
+    pub(crate) index: u32,
+    pub(crate) call_targets: Vec<PysaCallTarget<Function>>,
     #[serde(skip_serializing_if = "Unresolved::is_resolved")]
-    pub unresolved: Unresolved,
+    pub(crate) unresolved: Unresolved,
 }
 
 impl<Function: FunctionTrait> HigherOrderParameter<Function> {
@@ -610,15 +610,15 @@ impl<Function: FunctionTrait> HigherOrderParameter<Function> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct CallCallees<Function: FunctionTrait> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub call_targets: Vec<PysaCallTarget<Function>>,
+    pub(crate) call_targets: Vec<PysaCallTarget<Function>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub init_targets: Vec<PysaCallTarget<Function>>,
+    pub(crate) init_targets: Vec<PysaCallTarget<Function>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub new_targets: Vec<PysaCallTarget<Function>>,
+    pub(crate) new_targets: Vec<PysaCallTarget<Function>>,
     #[serde(skip_serializing_if = "HashMap::is_empty")]
-    pub higher_order_parameters: HashMap<u32, HigherOrderParameter<Function>>,
+    pub(crate) higher_order_parameters: HashMap<u32, HigherOrderParameter<Function>>,
     #[serde(skip_serializing_if = "Unresolved::is_resolved")]
-    pub unresolved: Unresolved,
+    pub(crate) unresolved: Unresolved,
 }
 
 impl<Function: FunctionTrait> CallCallees<Function> {
@@ -749,17 +749,17 @@ impl<Function: FunctionTrait> CallCallees<Function> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct AttributeAccessCallees<Function: FunctionTrait> {
     /// When the attribute access is called, the callees it may resolve to
-    pub if_called: CallCallees<Function>,
+    pub(crate) if_called: CallCallees<Function>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub property_setters: Vec<PysaCallTarget<Function>>,
+    pub(crate) property_setters: Vec<PysaCallTarget<Function>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub property_getters: Vec<PysaCallTarget<Function>>,
+    pub(crate) property_getters: Vec<PysaCallTarget<Function>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub global_targets: Vec<GlobalVariableRef>,
+    pub(crate) global_targets: Vec<GlobalVariableRef>,
     /// True if that there is at least one case (i.e., execution flow) where this is a regular
     /// attribute access. For instance, if the object has type `Union[A, B]` where only `A` defines a property.
     #[serde(skip_serializing_if = "<&bool>::not")]
-    pub is_attribute: bool,
+    pub(crate) is_attribute: bool,
 }
 
 impl<Function: FunctionTrait> AttributeAccessCallees<Function> {
@@ -818,10 +818,10 @@ impl<Function: FunctionTrait> AttributeAccessCallees<Function> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct IdentifierCallees<Function: FunctionTrait> {
     /// When the attribute access is called, the callees it may resolve to
-    pub if_called: CallCallees<Function>,
+    pub(crate) if_called: CallCallees<Function>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub global_targets: Vec<GlobalVariableRef>,
-    pub captured_variables: Vec<CapturedVariableRef<Function>>,
+    pub(crate) global_targets: Vec<GlobalVariableRef>,
+    pub(crate) captured_variables: Vec<CapturedVariableRef<Function>>,
 }
 
 impl<Function: FunctionTrait> IdentifierCallees<Function> {
@@ -873,7 +873,7 @@ impl<Function: FunctionTrait> IdentifierCallees<Function> {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct DefineCallees<Function: FunctionTrait> {
-    pub define_targets: Vec<PysaCallTarget<Function>>,
+    pub(crate) define_targets: Vec<PysaCallTarget<Function>>,
 }
 
 impl<Function: FunctionTrait> DefineCallees<Function> {
@@ -907,7 +907,7 @@ impl<Function: FunctionTrait> DefineCallees<Function> {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct FormatStringArtificialCallees<Function: FunctionTrait> {
-    pub targets: Vec<PysaCallTarget<Function>>,
+    pub(crate) targets: Vec<PysaCallTarget<Function>>,
 }
 
 impl<Function: FunctionTrait> FormatStringArtificialCallees<Function> {
@@ -942,9 +942,9 @@ impl<Function: FunctionTrait> FormatStringArtificialCallees<Function> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct FormatStringStringifyCallees<Function: FunctionTrait> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub targets: Vec<PysaCallTarget<Function>>,
+    pub(crate) targets: Vec<PysaCallTarget<Function>>,
     #[serde(skip_serializing_if = "Unresolved::is_resolved")]
-    pub unresolved: Unresolved,
+    pub(crate) unresolved: Unresolved,
 }
 
 impl<Function: FunctionTrait> FormatStringStringifyCallees<Function> {
@@ -986,9 +986,9 @@ pub(crate) enum ReturnShimArgumentMapping {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct ReturnShimCallees<Function: FunctionTrait> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub targets: Vec<PysaCallTarget<Function>>,
+    pub(crate) targets: Vec<PysaCallTarget<Function>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub arguments: Vec<ReturnShimArgumentMapping>,
+    pub(crate) arguments: Vec<ReturnShimArgumentMapping>,
 }
 
 impl<Function: FunctionTrait> ReturnShimCallees<Function> {

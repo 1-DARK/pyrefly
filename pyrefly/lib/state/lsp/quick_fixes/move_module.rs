@@ -50,11 +50,11 @@ fn move_kind() -> CodeActionKind {
 
 #[derive(Clone)]
 pub(crate) struct MoveModuleMemberContext {
-    pub module_info: Module,
-    pub ast: Arc<ModModule>,
-    pub member_name: String,
-    pub member_text: String,
-    pub removal_range: TextRange,
+    pub(crate) module_info: Module,
+    pub(crate) ast: Arc<ModModule>,
+    pub(crate) member_name: String,
+    pub(crate) member_text: String,
+    pub(crate) removal_range: TextRange,
 }
 
 #[derive(Clone, Copy, Debug)]

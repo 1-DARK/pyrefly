@@ -38,13 +38,13 @@ impl Request for ProvideType {
 #[derive(Debug, Eq, PartialEq, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProvideTypeParams {
-    pub text_document: TextDocumentIdentifier,
-    pub positions: Vec<Position>,
+    pub(crate) text_document: TextDocumentIdentifier,
+    pub(crate) positions: Vec<Position>,
 }
 
 #[derive(Debug, Eq, PartialEq, Clone, Deserialize, Serialize)]
 pub struct ProvideTypeResponse {
-    pub contents: Vec<MarkupContent>,
+    pub(crate) contents: Vec<MarkupContent>,
 }
 
 pub(crate) fn provide_type(

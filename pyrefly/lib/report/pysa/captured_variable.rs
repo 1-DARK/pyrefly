@@ -35,8 +35,8 @@ use crate::report::pysa::function::FunctionRef;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct CapturedVariableRef<Function: FunctionTrait> {
-    pub outer_function: Function,
-    pub name: Name,
+    pub(crate) outer_function: Function,
+    pub(crate) name: Name,
 }
 
 impl<Function: FunctionTrait> CapturedVariableRef<Function> {

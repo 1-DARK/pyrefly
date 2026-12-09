@@ -77,8 +77,8 @@ const TYPE_SEPARATORS: [char; 12] = [',', '|', '[', ']', '{', '}', '(', ')', '='
 
 #[derive(Clone, Debug)]
 struct DefinitionLocation {
-    pub name: String,
-    pub file: Option<src::File>,
+    pub(crate) name: String,
+    pub(crate) file: Option<src::File>,
 }
 
 fn hash(x: &[u8]) -> String {

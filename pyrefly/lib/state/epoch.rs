@@ -41,9 +41,9 @@ impl Epoch {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Epochs {
     /// The point at which we have validated that everything is correct.
-    pub checked: Epoch,
+    pub(crate) checked: Epoch,
     /// The point at which we last computed everything.
-    pub computed: Epoch,
+    pub(crate) computed: Epoch,
 }
 
 #[derive(Debug)]

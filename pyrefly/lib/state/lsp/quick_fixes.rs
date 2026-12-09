@@ -32,6 +32,13 @@ pub(crate) mod pyrefly_ignore;
 pub(crate) mod pytest_fixture;
 pub(crate) mod redundant_cast;
 pub(crate) mod remove_unused_variable;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "Not wired into the server yet: https://github.com/pyrefly-org/pyrefly/issues/5938"
+    )
+)]
 pub(crate) mod safe_delete;
 pub(crate) mod types;
 pub(crate) mod unnecessary_type_conversion;

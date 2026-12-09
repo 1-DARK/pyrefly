@@ -97,11 +97,11 @@ pub(crate) enum ExportDefaultArguments {
 }
 
 pub(crate) struct ScopeExportedFunctionFlags {
-    pub include_top_level: bool,
-    pub include_class_top_level: bool,
-    pub include_function_decorators: ExportFunctionDecorators,
-    pub include_class_decorators: ExportClassDecorators,
-    pub include_default_arguments: ExportDefaultArguments,
+    pub(crate) include_top_level: bool,
+    pub(crate) include_class_top_level: bool,
+    pub(crate) include_function_decorators: ExportFunctionDecorators,
+    pub(crate) include_class_decorators: ExportClassDecorators,
+    pub(crate) include_default_arguments: ExportDefaultArguments,
 }
 
 impl Scopes {

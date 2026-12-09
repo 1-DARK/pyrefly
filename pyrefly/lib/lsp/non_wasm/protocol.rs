@@ -65,14 +65,14 @@ impl From<Notification> for Message {
 }
 
 impl Response {
-    pub fn new_ok<R: Serialize>(id: RequestId, result: R) -> Response {
+    pub(crate) fn new_ok<R: Serialize>(id: RequestId, result: R) -> Response {
         Response {
             id,
             result: Some(serde_json::to_value(result).unwrap()),
             error: None,
         }
     }
-    pub fn new_err(id: RequestId, code: i32, message: String) -> Response {
+    pub(crate) fn new_err(id: RequestId, code: i32, message: String) -> Response {
         let error = ResponseError {
             code,
             message,

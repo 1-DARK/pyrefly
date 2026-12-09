@@ -44,31 +44,31 @@ const NESTING: usize = 2;
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct TypeFactsParams {
-    pub uri: String,
-    pub snapshot: i32,
-    pub queries: Vec<TypeFactsQuery>,
+    pub(crate) uri: String,
+    pub(crate) snapshot: i32,
+    pub(crate) queries: Vec<TypeFactsQuery>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct TypeFactsQuery {
-    pub range: Range,
+    pub(crate) range: Range,
     /// Ask for the type the surrounding code expects at `range.start` (a call
     /// argument's parameter type, an annotated target's type) instead of the
     /// type computed for `range`. Unlike `typeServer/getExpectedType` there is no
     /// fallback to the computed type, so `null` means "no expectation here".
     #[serde(default)]
-    pub expected: bool,
+    pub(crate) expected: bool,
     /// For a class or an instance, also list what the class defines in its own body.
     #[serde(default)]
-    pub members: bool,
+    pub(crate) members: bool,
 }
 
 /// Where a class or function is defined: the file of its module and the range of its name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct Definition {
-    pub uri: String,
-    pub range: Range,
+    pub(crate) uri: String,
+    pub(crate) range: Range,
 }
 
 /// What a function's own definition says about it: `async def`, and decorators that
@@ -92,23 +92,23 @@ pub(crate) enum FunctionFlag {
 /// What `class` and `instance` facts say about the class.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct ClassFacts {
-    pub qname: String,
-    pub definition: Definition,
-    pub mro: Vec<String>,
+    pub(crate) qname: String,
+    pub(crate) definition: Definition,
+    pub(crate) mro: Vec<String>,
     /// Present for a dataclass, an attrs class, or another `dataclass_transform` class.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub dataclass: Option<DataclassFacts>,
+    pub(crate) dataclass: Option<DataclassFacts>,
     /// What the class's own body defines, in source order. Present only when the
     /// query asks for members.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub members: Option<Vec<Member>>,
+    pub(crate) members: Option<Vec<Member>>,
     #[serde(rename = "typeArgs", skip_serializing_if = "Vec::is_empty")]
-    pub type_args: Vec<TypeFact>,
+    pub(crate) type_args: Vec<TypeFact>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct DataclassFacts {
-    pub frozen: bool,
+    pub(crate) frozen: bool,
 }
 
 /// A name a class body binds (a method, a nested class, or an assigned or annotated
@@ -116,9 +116,9 @@ pub(crate) struct DataclassFacts {
 /// decorator returns another object, such as `functools.lru_cache`, has that object's type.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct Member {
-    pub name: String,
+    pub(crate) name: String,
     #[serde(rename = "type")]
-    pub ty: TypeFact,
+    pub(crate) ty: TypeFact,
 }
 
 /// What a type is, reduced to what an analysis compares on. Qualified names are

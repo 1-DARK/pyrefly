@@ -66,9 +66,9 @@ use crate::state::state::StateReader;
 use crate::state::subscriber::TestSubscriber;
 
 pub(crate) struct UnusedSuppressionTestCase {
-    pub name: &'static str,
-    pub code: &'static str,
-    pub expected: &'static str,
+    pub(crate) name: &'static str,
+    pub(crate) code: &'static str,
+    pub(crate) expected: &'static str,
 }
 
 pub(crate) const UNUSED_SUPPRESSION_TEST_CASES: &[UnusedSuppressionTestCase] = &[

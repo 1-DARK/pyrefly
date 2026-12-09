@@ -49,40 +49,40 @@ use crate::state::step_slot::StepSlot;
 
 /// Context for pysa data extraction during the Solutions step.
 pub(crate) struct PysaContext<'a> {
-    pub handle: &'a Handle,
-    pub module_ids: &'a crate::report::pysa::module::ModuleIds,
-    pub stdlib: Arc<Stdlib>,
+    pub(crate) handle: &'a Handle,
+    pub(crate) module_ids: &'a crate::report::pysa::module::ModuleIds,
+    pub(crate) stdlib: Arc<Stdlib>,
 }
 
 pub(crate) struct Context<'a, Lookup> {
-    pub require: Require,
-    pub module: ModuleName,
-    pub path: &'a ModulePath,
-    pub sys_info: &'a SysInfo,
-    pub memory: &'a MemoryFilesLookup<'a>,
-    pub uniques: &'a UniqueFactory,
-    pub stdlib: &'a Stdlib,
-    pub lookup: &'a Lookup,
-    pub check_unannotated_defs: bool,
-    pub infer_return_types: InferReturnTypes,
-    pub class_decorator_behavior: ClassDecoratorBehavior,
-    pub infer_with_first_use: bool,
-    pub tensor_shapes: bool,
-    pub use_shape_comments_and_stubs: bool,
-    pub strict_callable_subtyping: bool,
-    pub strict_partial_subtyping: bool,
-    pub legacy_overload_expansion: bool,
-    pub legacy_generator_send_type: bool,
-    pub treat_all_caps_as_final: bool,
-    pub infer_param_types_from_docstring: bool,
-    pub reveal_type_qualified_names: bool,
-    pub recursion_limit_config: Option<RecursionLimitConfig>,
+    pub(crate) require: Require,
+    pub(crate) module: ModuleName,
+    pub(crate) path: &'a ModulePath,
+    pub(crate) sys_info: &'a SysInfo,
+    pub(crate) memory: &'a MemoryFilesLookup<'a>,
+    pub(crate) uniques: &'a UniqueFactory,
+    pub(crate) stdlib: &'a Stdlib,
+    pub(crate) lookup: &'a Lookup,
+    pub(crate) check_unannotated_defs: bool,
+    pub(crate) infer_return_types: InferReturnTypes,
+    pub(crate) class_decorator_behavior: ClassDecoratorBehavior,
+    pub(crate) infer_with_first_use: bool,
+    pub(crate) tensor_shapes: bool,
+    pub(crate) use_shape_comments_and_stubs: bool,
+    pub(crate) strict_callable_subtyping: bool,
+    pub(crate) strict_partial_subtyping: bool,
+    pub(crate) legacy_overload_expansion: bool,
+    pub(crate) legacy_generator_send_type: bool,
+    pub(crate) treat_all_caps_as_final: bool,
+    pub(crate) infer_param_types_from_docstring: bool,
+    pub(crate) reveal_type_qualified_names: bool,
+    pub(crate) recursion_limit_config: Option<RecursionLimitConfig>,
     /// Pysa context for building PysaSolutions during the Solutions step.
-    pub pysa_context: Option<PysaContext<'a>>,
+    pub(crate) pysa_context: Option<PysaContext<'a>>,
     /// Build compact CinderX solutions during the Solutions step.
-    pub cinderx_enabled: bool,
+    pub(crate) cinderx_enabled: bool,
     /// Timing counters for filesystem stat/read latency tracking.
-    pub timing: Option<&'a TransactionTimingCounters>,
+    pub(crate) timing: Option<&'a TransactionTimingCounters>,
 }
 
 /// AST and lexer tokens produced by the same parser invocation.
@@ -141,12 +141,12 @@ impl Deref for ParsedModule {
 pub(crate) struct Steps {
     /// The last step that was computed.
     /// None means no steps have been computed yet.
-    pub last_step: Option<Step>,
-    pub load: Option<Arc<Load>>,
-    pub ast: Option<Arc<ParsedModule>>,
-    pub exports: Option<Arc<Exports>>,
-    pub answers: Option<Arc<Answers>>,
-    pub solutions: Option<Arc<Solutions>>,
+    pub(crate) last_step: Option<Step>,
+    pub(crate) load: Option<Arc<Load>>,
+    pub(crate) ast: Option<Arc<ParsedModule>>,
+    pub(crate) exports: Option<Arc<Exports>>,
+    pub(crate) answers: Option<Arc<Answers>>,
+    pub(crate) solutions: Option<Arc<Solutions>>,
 }
 
 impl Steps {
@@ -496,11 +496,11 @@ impl StepsMut {
 // The steps within this module are all marked `inline(never)` and given
 // globally unique names, so they are much easier to find in the profile.
 impl Step {
-    pub fn first() -> Self {
+    pub(crate) fn first() -> Self {
         Sequence::first().unwrap()
     }
 
-    pub fn last() -> Self {
+    pub(crate) fn last() -> Self {
         Sequence::last().unwrap()
     }
 

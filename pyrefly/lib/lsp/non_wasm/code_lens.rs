@@ -16,24 +16,24 @@ use serde_json::Value;
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct OverrideCodeLensParams {
-    pub text_document: VersionedTextDocumentIdentifier,
-    pub ranges: Vec<Range>,
+    pub(crate) text_document: VersionedTextDocumentIdentifier,
+    pub(crate) ranges: Vec<Range>,
     /// The client handles `pyrefly/overrideCodeLens/refresh` notifications.
     #[serde(default)]
-    pub refresh_support: bool,
+    pub(crate) refresh_support: bool,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct OverrideCodeLensTarget {
     #[serde(flatten)]
-    pub location: Location,
-    pub name: String,
+    pub(crate) location: Location,
+    pub(crate) name: String,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct OverrideCodeLensTargets {
-    pub parents: Vec<OverrideCodeLensTarget>,
-    pub implementations: Vec<OverrideCodeLensTarget>,
+    pub(crate) parents: Vec<OverrideCodeLensTarget>,
+    pub(crate) implementations: Vec<OverrideCodeLensTarget>,
 }
 
 /// Invalidates override lenses after the server updates its analysis.

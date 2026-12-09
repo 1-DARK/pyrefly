@@ -125,13 +125,13 @@ type ExportLocationResolver<'a> =
 #[derive(Clone, Copy)]
 struct StdlibClasses<'a> {
     /// `NoneType`, encoding `None`.
-    pub none_type: &'a PyreflyClassType,
+    pub(crate) none_type: &'a PyreflyClassType,
     /// `bool`, encoding `TypeGuard`/`TypeIs` (their runtime type).
-    pub bool_type: &'a PyreflyClassType,
+    pub(crate) bool_type: &'a PyreflyClassType,
     /// `int`, encoding `Size`/`Dim` (integer tensor dimensions).
-    pub int_type: &'a PyreflyClassType,
+    pub(crate) int_type: &'a PyreflyClassType,
     /// `tuple`, encoding concrete, unbounded, and unpacked tuples.
-    pub tuple_class: &'a Class,
+    pub(crate) tuple_class: &'a Class,
 }
 
 /// Convert `ty` using the transaction and import context that produced it.

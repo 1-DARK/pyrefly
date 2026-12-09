@@ -75,8 +75,8 @@ pub trait Subscriber: Sync {
 /// Per-module tracking info for TestSubscriber.
 #[derive(Debug, Clone)]
 pub struct TestModuleInfo {
-    pub start_count: usize,
-    pub load: Option<Arc<Load>>,
+    pub(crate) start_count: usize,
+    pub(crate) load: Option<Arc<Load>>,
     /// The highest step computed for this module.
     pub last_step: Option<Step>,
 }
@@ -145,7 +145,7 @@ impl TestSubscriber {
     /// For each handle, return a pair of (the number of times each handle started, the final load state).
     /// Panics if any handle was started but not finished.
     #[cfg(test)]
-    pub fn finish(self) -> SmallMap<Handle, (usize, Option<Arc<Load>>)> {
+    pub(crate) fn finish(self) -> SmallMap<Handle, (usize, Option<Arc<Load>>)> {
         mem::take(&mut *self.0.lock())
             .into_iter()
             .map(|(h, info)| (h, (info.start_count, info.load)))
@@ -291,7 +291,7 @@ pub(crate) struct PublishDiagnosticsSubscriber<F>
 where
     F: Fn(&Transaction<'_>, &Handle, bool) + Send + Sync,
 {
-    pub publish_callback: F,
+    pub(crate) publish_callback: F,
 }
 
 impl<F> Subscriber for PublishDiagnosticsSubscriber<F>

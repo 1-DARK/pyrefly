@@ -257,9 +257,9 @@ pub(crate) fn reference_in_disallowed_scope(ast: &ModModule, reference: TextRang
 /// - A Store-context reference to the name is found
 /// - A Load-context reference appears inside a lambda or comprehension
 pub(crate) struct NameRefCollector {
-    pub name: String,
-    pub load_refs: Vec<TextRange>,
-    pub invalid: bool,
+    pub(crate) name: String,
+    pub(crate) load_refs: Vec<TextRange>,
+    pub(crate) invalid: bool,
 }
 
 impl NameRefCollector {
@@ -367,23 +367,23 @@ pub(crate) fn is_local_scope_stmt(stmt: &Stmt) -> bool {
 #[derive(Clone, Debug)]
 pub(crate) struct MethodInfo {
     /// Name of the class containing the method.
-    pub class_name: String,
+    pub(crate) class_name: String,
     /// Name of the receiver parameter (typically `self` or `cls`).
-    pub receiver_name: String,
+    pub(crate) receiver_name: String,
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct MethodContext {
-    pub info: MethodInfo,
-    pub is_staticmethod: bool,
-    pub is_classmethod: bool,
+    pub(crate) info: MethodInfo,
+    pub(crate) is_staticmethod: bool,
+    pub(crate) is_classmethod: bool,
 }
 
 /// A function definition, with its method context when it is defined directly in a class body.
 #[derive(Clone, Debug)]
 pub(crate) struct FunctionContext<'a> {
-    pub function_def: &'a StmtFunctionDef,
-    pub method: Option<MethodContext>,
+    pub(crate) function_def: &'a StmtFunctionDef,
+    pub(crate) method: Option<MethodContext>,
 }
 
 /// Finds the innermost function definition that contains `selection`.

@@ -54,23 +54,23 @@ impl Require {
         }
     }
 
-    pub fn compute_errors(self) -> bool {
+    pub(crate) fn compute_errors(self) -> bool {
         self >= Require::Errors
     }
 
-    pub fn keep_index(self) -> bool {
+    pub(crate) fn keep_index(self) -> bool {
         self >= Require::Indexing
     }
 
-    pub fn keep_answers_trace(self) -> bool {
+    pub(crate) fn keep_answers_trace(self) -> bool {
         self >= Require::Everything
     }
 
-    pub fn keep_ast(self) -> bool {
+    pub(crate) fn keep_ast(self) -> bool {
         self >= Require::Everything
     }
 
-    pub fn keep_answers(self) -> bool {
+    pub(crate) fn keep_answers(self) -> bool {
         self >= Require::Everything
     }
 }

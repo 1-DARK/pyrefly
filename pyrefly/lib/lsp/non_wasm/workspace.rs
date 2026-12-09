@@ -58,23 +58,23 @@ pub(crate) struct Workspace {
     /// project, not silently re-include files the project's own config
     /// excluded.
     project_excludes: Option<Globs>,
-    pub disable_language_services: bool,
-    pub disabled_language_services: Option<DisabledLanguageServices>,
-    pub runnable_code_lens: bool,
-    pub references_code_lens: bool,
-    pub display_type_errors: Option<DisplayTypeErrors>,
-    pub type_checking_mode: Option<TypeCheckingMode>,
+    pub(crate) disable_language_services: bool,
+    pub(crate) disabled_language_services: Option<DisabledLanguageServices>,
+    pub(crate) runnable_code_lens: bool,
+    pub(crate) references_code_lens: bool,
+    pub(crate) display_type_errors: Option<DisplayTypeErrors>,
+    pub(crate) type_checking_mode: Option<TypeCheckingMode>,
     /// Workspace-scoped IDE-only kill switch. When `true`, all type-error
     /// diagnostics are suppressed for files in this workspace, regardless
     /// of whether they're covered by a `pyrefly.toml`. Mirrors the
     /// in-config `disable_type_errors_in_ide` setting at the workspace
     /// level. The legacy `displayTypeErrors = "force-off"` value is
     /// mapped onto this in `apply_client_configuration`.
-    pub disable_type_errors: bool,
-    pub lsp_analysis_config: Option<LspAnalysisConfig>,
-    pub stream_diagnostics: Option<bool>,
-    pub diagnostic_mode: Option<DiagnosticMode>,
-    pub workspace_config: Option<PathBuf>,
+    pub(crate) disable_type_errors: bool,
+    pub(crate) lsp_analysis_config: Option<LspAnalysisConfig>,
+    pub(crate) stream_diagnostics: Option<bool>,
+    pub(crate) diagnostic_mode: Option<DiagnosticMode>,
+    pub(crate) workspace_config: Option<PathBuf>,
 }
 
 impl Workspace {
@@ -287,35 +287,35 @@ pub(crate) enum DiagnosticMode {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DisabledLanguageServices {
     #[serde(default)]
-    pub definition: bool,
+    pub(crate) definition: bool,
     #[serde(default)]
-    pub declaration: bool,
+    pub(crate) declaration: bool,
     #[serde(default)]
-    pub type_definition: bool,
+    pub(crate) type_definition: bool,
     #[serde(default)]
-    pub code_action: bool,
+    pub(crate) code_action: bool,
     #[serde(default)]
-    pub completion: bool,
+    pub(crate) completion: bool,
     #[serde(default)]
-    pub document_highlight: bool,
+    pub(crate) document_highlight: bool,
     #[serde(default)]
-    pub references: bool,
+    pub(crate) references: bool,
     #[serde(default)]
-    pub rename: bool,
+    pub(crate) rename: bool,
     #[serde(default)]
-    pub signature_help: bool,
+    pub(crate) signature_help: bool,
     #[serde(default)]
-    pub hover: bool,
+    pub(crate) hover: bool,
     #[serde(default)]
-    pub inlay_hint: bool,
+    pub(crate) inlay_hint: bool,
     #[serde(default)]
-    pub document_symbol: bool,
+    pub(crate) document_symbol: bool,
     #[serde(default)]
-    pub code_lens: bool,
+    pub(crate) code_lens: bool,
     #[serde(default)]
-    pub semantic_tokens: bool,
+    pub(crate) semantic_tokens: bool,
     #[serde(default)]
-    pub implementation: bool,
+    pub(crate) implementation: bool,
 }
 
 impl DisabledLanguageServices {
@@ -361,16 +361,16 @@ pub(crate) enum ServerMode {
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct LspAnalysisConfig {
-    pub diagnostic_mode: Option<DiagnosticMode>,
-    pub import_format: Option<ImportFormat>,
-    pub complete_function_parens: Option<bool>,
+    pub(crate) diagnostic_mode: Option<DiagnosticMode>,
+    pub(crate) import_format: Option<ImportFormat>,
+    pub(crate) complete_function_parens: Option<bool>,
     /// When false, completions no longer offer symbols that require adding a new
     /// import (and the corresponding import edit). Defaults to true, matching Pylance.
-    pub auto_import_completions: Option<bool>,
-    pub inlay_hints: Option<InlayHintConfig>,
+    pub(crate) auto_import_completions: Option<bool>,
+    pub(crate) inlay_hints: Option<InlayHintConfig>,
     // TODO: this is not a pylance setting. it should be in pyrefly settings
     #[serde(default)]
-    pub show_hover_go_to_links: Option<bool>,
+    pub(crate) show_hover_go_to_links: Option<bool>,
     /// Debounce window (milliseconds) for inlay hint requests. VS Code exposes
     /// no client-side inlay-hint debounce (microsoft/vscode#133730), so without
     /// this, hints recompute on every keystroke and their widths jitter
@@ -378,7 +378,7 @@ pub(crate) struct LspAnalysisConfig {
     /// request is deferred until editing pauses. `0` disables debouncing.
     // TODO: this is not a pylance setting. it should be in pyrefly settings
     #[serde(default)]
-    pub inlay_hint_debounce_ms: Option<u64>,
+    pub(crate) inlay_hint_debounce_ms: Option<u64>,
 }
 
 fn deserialize_analysis<'de, D>(deserializer: D) -> Result<Option<LspAnalysisConfig>, D::Error>
@@ -467,8 +467,8 @@ struct LspConfig {
 pub(crate) struct Workspaces {
     /// If a workspace is not found, this one is used. It contains every possible file on the system but is lowest priority.
     default: RwLock<Workspace>,
-    pub workspaces: RwLock<SmallMap<PathBuf, Workspace>>,
-    pub loaded_configs: Arc<WeakConfigCache>,
+    pub(crate) workspaces: RwLock<SmallMap<PathBuf, Workspace>>,
+    pub(crate) loaded_configs: Arc<WeakConfigCache>,
     source_db_config_map: Mutex<
         HashMap<WeakArcId<Box<dyn SourceDatabase + 'static>>, HashSet<WeakArcId<ConfigFile>>>,
     >,

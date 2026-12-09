@@ -253,7 +253,7 @@ mod impl_ {
 pub(crate) use impl_::type_sources_for_hover;
 
 #[cfg(target_arch = "wasm32")]
-pub fn type_sources_for_hover(
+pub(crate) fn type_sources_for_hover(
     _transaction: &Transaction<'_>,
     _handle: &Handle,
     _position: TextSize,

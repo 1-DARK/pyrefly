@@ -40,13 +40,13 @@ use crate::test::util::init_test;
 
 #[derive(Default)]
 pub(crate) struct InitializeSettings {
-    pub workspace_folders: Option<Vec<(String, Uri)>>,
+    pub(crate) workspace_folders: Option<Vec<(String, Uri)>>,
     // initial configuration to send after initialization
     // When Some, configuration will be sent after initialization
     // When None, no configuration will be sent
     // When Some(None), empty configuration will be sent
-    pub configuration: Option<Option<serde_json::Value>>,
-    pub file_watch: bool,
+    pub(crate) configuration: Option<Option<serde_json::Value>>,
+    pub(crate) file_watch: bool,
 }
 
 pub(crate) struct TestTspServer {
@@ -628,8 +628,8 @@ impl TestTspClient {
 }
 
 pub(crate) struct TspInteraction {
-    pub server: TestTspServer,
-    pub client: TestTspClient,
+    pub(crate) server: TestTspServer,
+    pub(crate) client: TestTspClient,
 }
 
 impl TspInteraction {

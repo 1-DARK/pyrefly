@@ -25,8 +25,8 @@ use crate::state::load::LspFile;
 
 #[derive(Clone)]
 pub(crate) struct OpenFile {
-    pub contents: Arc<LspFile>,
-    pub version: i32,
+    pub(crate) contents: Arc<LspFile>,
+    pub(crate) version: i32,
 }
 
 #[derive(Default)]

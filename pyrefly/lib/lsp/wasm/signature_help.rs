@@ -50,28 +50,28 @@ use crate::state::state::Transaction;
 
 /// A call signature with receiver information that its type alone cannot express.
 pub(crate) struct CallSignature {
-    pub callable: Type,
-    pub receiver: TraceReceiver,
+    pub(crate) callable: Type,
+    pub(crate) receiver: TraceReceiver,
     /// The definition of this overload, whose own docs take precedence over the callee docs.
     /// `None` if the call has a single signature.
-    pub overload: Option<Arc<FuncDefId>>,
+    pub(crate) overload: Option<Arc<FuncDefId>>,
 }
 
 /// Information about a call site at the cursor position, returned by
 /// [`Transaction::get_callables_from_call`].
 pub(crate) struct CallInfo {
     /// All callable signatures at this call site (one per overload, or just one).
-    pub callables: Vec<CallSignature>,
+    pub(crate) callables: Vec<CallSignature>,
     /// Which overload the type-checker resolved, if any.
     /// `None` when overloads were expanded from a type without call-site analysis.
-    pub chosen_overload_index: Option<usize>,
+    pub(crate) chosen_overload_index: Option<usize>,
     /// Which argument position the cursor is in.
-    pub active_argument: ActiveArgument,
+    pub(crate) active_argument: ActiveArgument,
     /// Source range of the callee expression (used to look up documentation).
-    pub callee_range: TextRange,
+    pub(crate) callee_range: TextRange,
     /// Ranges of positional arguments already fully provided before the cursor.
     /// Used to filter compatible overloads during completion.
-    pub provided_arg_ranges: Vec<TextRange>,
+    pub(crate) provided_arg_ranges: Vec<TextRange>,
 }
 
 pub(crate) fn is_constructor_call(callee_type: Type) -> bool {

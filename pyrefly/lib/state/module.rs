@@ -72,10 +72,10 @@ use crate::state::steps::StepsMut;
 /// via `take_and_freeze`, created into `ModuleStateMut` via `clone_for_mutation`.
 #[derive(Debug, Clone)]
 pub(crate) struct ModuleState {
-    pub require: Require,
-    pub epochs: Epochs,
-    pub dirty: Dirty,
-    pub steps: Steps,
+    pub(crate) require: Require,
+    pub(crate) epochs: Epochs,
+    pub(crate) dirty: Dirty,
+    pub(crate) steps: Steps,
 }
 
 impl ModuleState {

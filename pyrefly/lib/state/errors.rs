@@ -254,17 +254,17 @@ pub(crate) fn sorted_bracketed_continuation_ranges(
 #[derive(Debug, Clone)]
 pub struct ModuleRanges {
     /// Multi-line string and backslash-continuation ranges.
-    pub multi_line: Vec<(LineNumber, LineNumber)>,
+    pub(crate) multi_line: Vec<(LineNumber, LineNumber)>,
     /// Top-level ignore-all directives (e.g. `# pyrefly: ignore-errors`).
-    pub ignore_all: Vec<Suppression>,
+    pub(crate) ignore_all: Vec<Suppression>,
     /// Lines of pyrefly `ignore-errors` directives placed after the preamble,
     /// where they are inert. Surfaced as `misplaced-ignore` warnings.
-    pub misplaced_ignore_all: Vec<LineNumber>,
+    pub(crate) misplaced_ignore_all: Vec<LineNumber>,
 }
 
 impl ModuleRanges {
     /// Compute multi-line ranges and ignore-all directives from the AST and module source.
-    pub fn compute(ast: &ModModule, module_info: &Module) -> Self {
+    pub(crate) fn compute(ast: &ModModule, module_info: &Module) -> Self {
         let mut multi_line = sorted_multi_line_string_ranges(ast, module_info);
         let lines = physical_lines(module_info.contents());
         multi_line.extend(sorted_backslash_continuation_ranges(
@@ -285,7 +285,7 @@ impl ModuleRanges {
 
 /// A module's diagnostics, with what collating them needs.
 #[derive(Debug)]
-pub struct LoadErrors {
+pub(crate) struct LoadErrors {
     pub(crate) load: Arc<Load>,
     pub(crate) parse_errors: Option<ModuleDiagnostics>,
     pub(crate) binding_errors: Option<ModuleDiagnostics>,
@@ -394,7 +394,7 @@ impl BaselineApplyResult {
 }
 
 impl Errors {
-    pub fn new(mut loads: Vec<LoadErrors>) -> Self {
+    pub(crate) fn new(mut loads: Vec<LoadErrors>) -> Self {
         loads.sort_by_key(|x| x.load.module_info.path().dupe());
         Self { loads }
     }
@@ -595,7 +595,7 @@ impl Errors {
     /// Paths recorded in a baseline resolve relative to its config's source root, falling
     /// back to the baseline file's own directory.
     #[cfg(test)]
-    pub fn collect_lsp_errors_with_baselines(&self) -> (Vec<Error>, Vec<Error>) {
+    pub(crate) fn collect_lsp_errors_with_baselines(&self) -> (Vec<Error>, Vec<Error>) {
         let mut unused = Vec::new();
         let (normal, baselined) = self.collect_lsp_error_refs_with_baselines(&mut unused);
         let owned = |errors: Vec<CollectedDiagnostic<'_>>| {
@@ -750,12 +750,12 @@ impl Errors {
     }
 
     #[cfg(test)]
-    pub fn collect_display_errors(&self) -> Vec<Error> {
+    pub(crate) fn collect_display_errors(&self) -> Vec<Error> {
         let errors = self.collect_errors();
         Self::merge_display_errors(errors.ordinary, errors.directives)
     }
 
-    pub fn collect_display_errors_with_unused_ignores(&self) -> Vec<Error> {
+    pub(crate) fn collect_display_errors_with_unused_ignores(&self) -> Vec<Error> {
         let collected = self.collect_errors();
         let unused = self.collect_unused_ignore_errors_for_display(&collected);
         let mut ordinary = collected.ordinary;
@@ -767,7 +767,7 @@ impl Errors {
     /// Returns a vector of errors with ErrorKind::UnusedIgnore for each
     /// suppression comment that doesn't suppress any actual error.
     /// Accepts pre-collected errors to avoid redundant error collection.
-    pub fn collect_unused_ignore_errors(&self, collected: &CollectedErrors) -> Vec<Error> {
+    pub(crate) fn collect_unused_ignore_errors(&self, collected: &CollectedErrors) -> Vec<Error> {
         self.collect_unused_ignore_errors_from(
             collected
                 .suppressed
@@ -1038,7 +1038,7 @@ impl Errors {
 
     /// Collects unused ignore errors for display, respecting severity configuration.
     /// Accepts pre-collected errors to avoid redundant error collection.
-    pub fn collect_unused_ignore_errors_for_display(
+    pub(crate) fn collect_unused_ignore_errors_for_display(
         &self,
         collected: &CollectedErrors,
     ) -> CollectedErrors {
@@ -1073,7 +1073,7 @@ impl Errors {
         result
     }
 
-    pub fn check_against_expectations(&self) -> anyhow::Result<()> {
+    pub(crate) fn check_against_expectations(&self) -> anyhow::Result<()> {
         for module in &self.loads {
             let Some(errors) = Self::collect_module_error_refs(module) else {
                 continue;
@@ -1130,7 +1130,7 @@ mod tests {
     use crate::test::util::TestEnv;
 
     impl Errors {
-        pub fn check_var_leak(&self) -> anyhow::Result<()> {
+        pub(crate) fn check_var_leak(&self) -> anyhow::Result<()> {
             // Match variable ids such as `@12`, but not source locations such as
             // `@128:7-21` that qualified names in messages can carry.
             let regex = Regex::new(r"@\d+(?:$|[^0-9:])").unwrap();

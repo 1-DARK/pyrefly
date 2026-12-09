@@ -23,10 +23,10 @@ use crate::report::pysa::step_logger::StepLogger;
 #[derive(
     Debug, Clone, Copy, Dupe, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize
 )]
-pub struct ModuleId(u32);
+pub(crate) struct ModuleId(u32);
 
 impl ModuleId {
-    pub fn to_int(self) -> u32 {
+    pub(crate) fn to_int(self) -> u32 {
         self.0
     }
 }
@@ -36,7 +36,7 @@ impl ModuleId {
 /// Typeshed modules and project handles are pre-assigned deterministic IDs
 /// in sorted order. Dependency modules discovered during type checking get
 /// IDs assigned lazily on first access via `get_or_insert`.
-pub struct ModuleIds {
+pub(crate) struct ModuleIds {
     map: DashMap<Handle, ModuleId>,
     next_id: AtomicU32,
 }
@@ -46,7 +46,7 @@ impl ModuleIds {
     /// in sorted order. Typeshed modules are assigned first (for each unique
     /// SysInfo), then project handles. Dependency modules discovered later
     /// get IDs via `get_or_insert`.
-    pub fn new(handles: &[Handle]) -> ModuleIds {
+    pub(crate) fn new(handles: &[Handle]) -> ModuleIds {
         let step = StepLogger::start("Building unique module ids", "Built unique module ids");
 
         // Collect unique SysInfo values from project handles.
@@ -117,7 +117,7 @@ impl ModuleIds {
             .value()
     }
 
-    pub fn get_from_handle(&self, handle: &Handle) -> ModuleId {
+    pub(crate) fn get_from_handle(&self, handle: &Handle) -> ModuleId {
         self.get_or_insert(handle.dupe())
     }
 }

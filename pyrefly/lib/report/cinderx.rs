@@ -108,7 +108,7 @@ struct ClassMetadataTable {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct CinderxClassRef {
+pub(crate) struct CinderxClassRef {
     module_name: ModuleName,
     module_path: ModulePath,
     class_def_index: ClassDefId,
@@ -125,7 +125,7 @@ impl CinderxClassRef {
 }
 
 #[derive(Debug, Clone)]
-pub struct CinderxClassInfo {
+pub(crate) struct CinderxClassInfo {
     qname: String,
     ancestors: Vec<CinderxClassRef>,
     is_protocol: bool,
@@ -153,7 +153,7 @@ impl CinderxSolutions {
         }
     }
 
-    pub fn build<Ans: LookupAnswer>(answers: &AnswersSolver<Ans>) -> Arc<Self> {
+    pub(crate) fn build<Ans: LookupAnswer>(answers: &AnswersSolver<Ans>) -> Arc<Self> {
         let bindings = answers.bindings();
         let classes = bindings
             .keys::<KeyClass>()
@@ -181,7 +181,7 @@ impl CinderxSolutions {
         Arc::new(Self { classes })
     }
 
-    pub fn build_from_answers(answers: &Answers, env: &dyn TypeEnv) -> Arc<Self> {
+    pub(crate) fn build_from_answers(answers: &Answers, env: &dyn TypeEnv) -> Arc<Self> {
         let bindings = answers.bindings();
         let classes = bindings
             .keys::<KeyClass>()
@@ -213,13 +213,13 @@ impl CinderxSolutions {
         Arc::new(Self { classes })
     }
 
-    pub fn get_class_info(&self, class_ref: &CinderxClassRef) -> Option<&CinderxClassInfo> {
+    pub(crate) fn get_class_info(&self, class_ref: &CinderxClassRef) -> Option<&CinderxClassInfo> {
         self.classes.get(class_ref)
     }
 }
 
 /// Inline writer for CinderX report output during type checking.
-pub struct CinderxReporter {
+pub(crate) struct CinderxReporter {
     output_dir: PathBuf,
     types_dir: PathBuf,
     readable: bool,
@@ -229,7 +229,7 @@ pub struct CinderxReporter {
 }
 
 impl CinderxReporter {
-    pub fn new(
+    pub(crate) fn new(
         output_dir: &Path,
         handles: Option<&[Handle]>,
         readable: bool,
@@ -292,7 +292,11 @@ impl CinderxReporter {
     }
 
     /// Write the per-module type report for the given handle, if it is selected.
-    pub fn report_module(&self, handle: &Handle, transaction: &Transaction) -> anyhow::Result<()> {
+    pub(crate) fn report_module(
+        &self,
+        handle: &Handle,
+        transaction: &Transaction,
+    ) -> anyhow::Result<()> {
         if !self.should_report(handle) {
             return Ok(());
         }
@@ -303,7 +307,7 @@ impl CinderxReporter {
     }
 
     /// Write final project-level CinderX files after all module reports are done.
-    pub fn write_project_files(&self, transaction: &Transaction) -> anyhow::Result<()> {
+    pub(crate) fn write_project_files(&self, transaction: &Transaction) -> anyhow::Result<()> {
         let mut modules: Vec<_> = self.modules.lock().unwrap().values().cloned().collect();
         modules.sort_by(|a, b| a.module_name.cmp(&b.module_name).then(a.path.cmp(&b.path)));
         let index = CinderxIndex {

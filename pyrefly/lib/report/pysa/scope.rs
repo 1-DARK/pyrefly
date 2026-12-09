@@ -21,7 +21,7 @@ use crate::report::pysa::context::ModuleAnswersContext;
 use crate::report::pysa::function::FuncDefPosition;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ScopeParent {
+pub(crate) enum ScopeParent {
     Function { func_def_index: FuncDefPosition },
     Class { class_id: ClassId },
     TopLevel,

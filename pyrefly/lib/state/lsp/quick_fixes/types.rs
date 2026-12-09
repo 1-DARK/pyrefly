@@ -11,8 +11,8 @@ use ruff_text_size::TextRange;
 
 /// Description of a refactor edit that stays within the local workspace.
 #[derive(Clone, Debug)]
-pub struct LocalRefactorCodeAction {
-    pub title: String,
-    pub edits: Vec<(Module, TextRange, String)>,
-    pub kind: CodeActionKind,
+pub(crate) struct LocalRefactorCodeAction {
+    pub(crate) title: String,
+    pub(crate) edits: Vec<(Module, TextRange, String)>,
+    pub(crate) kind: CodeActionKind,
 }

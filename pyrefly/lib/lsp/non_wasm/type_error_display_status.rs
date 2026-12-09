@@ -132,22 +132,22 @@ impl BuildSystemStatus {
 pub struct TypeErrorDisplayStatusV2 {
     /// Always `"v2"`. Lets the client dispatch on `response.version`
     /// once it has decoded the response as an object.
-    pub version: String,
+    pub(crate) version: String,
     /// Preset name to render in parentheses, or `None` for plain
     /// `Pyrefly`. The parenthetical is only shown when the preset was
     /// chosen automatically — if the user explicitly set
     /// `typeCheckingMode` themselves, this is `None` because the user
     /// already knows what they picked.
-    pub label: Option<String>,
+    pub(crate) label: Option<String>,
     /// Markdown tooltip explaining the current state.
-    pub tooltip: String,
+    pub(crate) tooltip: String,
     /// URL referenced from the tooltip — the IDE typically renders this
     /// as the trailing "Docs" link in the hover.
-    pub docs_url: String,
+    pub(crate) docs_url: String,
     /// The version of Pyrefly that's currently running.
-    pub pyrefly_version: Option<String>,
+    pub(crate) pyrefly_version: Option<String>,
     /// The current status of the build system.
-    pub build_system: Option<String>,
+    pub(crate) build_system: Option<String>,
 }
 
 /// Internal sum type covering both wire shapes. `#[serde(untagged)]`
@@ -362,7 +362,7 @@ fn type_checking_mode_kebab(mode: TypeCheckingMode) -> &'static str {
 }
 
 impl TypeErrorDisplayStatus {
-    pub fn is_enabled(self) -> bool {
+    pub(crate) fn is_enabled(self) -> bool {
         match self {
             TypeErrorDisplayStatus::DisabledInIdeConfig
             | TypeErrorDisplayStatus::DisabledInConfigFile => false,

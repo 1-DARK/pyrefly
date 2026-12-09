@@ -13,13 +13,13 @@ use ruff_text_size::TextRange;
 use crate::state::state::Transaction;
 
 impl Transaction<'_> {
-    pub fn folding_ranges(&self, handle: &Handle) -> Option<Vec<(TextRange, FoldKind)>> {
+    pub(crate) fn folding_ranges(&self, handle: &Handle) -> Option<Vec<(TextRange, FoldKind)>> {
         let ast = self.get_ast(handle)?;
         let module_info = self.get_module_info(handle)?;
         Some(folding_ranges(&module_info, &ast.body))
     }
 
-    pub fn docstring_ranges(&self, handle: &Handle) -> Option<Vec<TextRange>> {
+    pub(crate) fn docstring_ranges(&self, handle: &Handle) -> Option<Vec<TextRange>> {
         let ranges = self.folding_ranges(handle)?;
         Some(
             ranges

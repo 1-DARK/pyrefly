@@ -196,31 +196,31 @@ use crate::state::subscriber::Subscriber;
 /// the name's existence changed (added/removed). Flags indicate type/metadata
 /// changed without existence changing.
 #[derive(Debug, Clone, Default)]
-pub struct NameDep {
+pub(crate) struct NameDep {
     /// Depend on metadata (deprecation, docstring)?
-    pub metadata: bool,
+    pub(crate) metadata: bool,
     /// Depend on the type of the export?
-    pub type_: bool,
+    pub(crate) type_: bool,
 }
 
 /// Per-module dependency tracking for fine-grained incremental invalidation.
 /// Represents what an rdep depends on.
 #[derive(Debug, Clone, Default)]
-pub struct ModuleDeps {
+pub(crate) struct ModuleDeps {
     /// Per-name dependencies. Presence implies existence dependency.
-    pub names: SmallMap<Name, NameDep>,
+    pub(crate) names: SmallMap<Name, NameDep>,
     /// Do we depend on the wildcard export set?
-    pub wildcard: bool,
+    pub(crate) wildcard: bool,
     /// Which exported keys of classes, and which classes' declared fields and definition facts
     /// (their rows in `BindingsMetadata`), do we depend on?
-    pub classes: ClassReads,
+    pub(crate) classes: ClassReads,
     /// Which type aliases do we depend on?
-    pub type_aliases: SmallSet<TypeAliasIndex>,
+    pub(crate) type_aliases: SmallSet<TypeAliasIndex>,
     /// Which declarations' answers do we depend on: the bounds, defaults or variances of type
     /// parameters, or the names of sentinels?
-    pub declarations: SmallSet<DeclarationId>,
+    pub(crate) declarations: SmallSet<DeclarationId>,
     /// Do we depend on module-level Django reverse relation metadata?
-    pub django_relations: bool,
+    pub(crate) django_relations: bool,
 }
 
 /// The exported keys of classes that a module read from another module, or that changed in a
@@ -244,7 +244,7 @@ pub struct ModuleDeps {
 /// Reads recorded one at a time go to a `ClassReadLog` first, which `ClassReads::extend` adds with
 /// one build.
 #[derive(Clone, Default, PartialEq, Eq)]
-pub struct ClassReads(Option<ThinTable<ClassDefId, u32, u32>>);
+pub(crate) struct ClassReads(Option<ThinTable<ClassDefId, u32, u32>>);
 
 assert_bytes!(ClassReads, 8);
 
@@ -554,7 +554,7 @@ impl Debug for ClassReads {
 /// for `NameDep`: default (both flags false) means existence changed (name
 /// added/removed); flags indicate type/metadata changed without existence changing.
 #[derive(Debug, Clone, Default)]
-pub struct ModuleChanges(pub ModuleDeps);
+pub struct ModuleChanges(pub(crate) ModuleDeps);
 
 // A single dependency, passed during lookup. Can be merged into ModuleDeps.
 //
@@ -563,7 +563,7 @@ pub struct ModuleChanges(pub ModuleDeps);
 // metadata of this name" and funnel into the same `ModuleDeps` slot.
 // They're kept distinct so the demand tree can label each lookup
 // precisely; the shared funneling lives in `ModuleDeps::add_dep`.
-pub enum ModuleDep {
+pub(crate) enum ModuleDep {
     /// Depend on the existence of a module.
     Exists,
     /// Depend on the TypeEq result of an exported key. Used by
@@ -601,14 +601,14 @@ pub enum ModuleDep {
 impl ModuleChanges {
     /// Record that a key's value changed (key still exists).
     /// For name keys, sets `type_ = true` to indicate a type-level change.
-    pub fn add_key(&mut self, key: AnyExportedKey) {
+    pub(crate) fn add_key(&mut self, key: AnyExportedKey) {
         self.0.add_key(key);
     }
 
     /// Record that a key was added or removed (existence change).
     /// For name keys, uses default NameDep (both flags false) to denote
     /// existence-level change. For classes/type aliases, equivalent to add_key.
-    pub fn add_key_existence(&mut self, key: AnyExportedKey) {
+    pub(crate) fn add_key_existence(&mut self, key: AnyExportedKey) {
         match key {
             AnyExportedKey::KeyExport(k) => {
                 self.0.names.entry(k.0).or_default();
@@ -621,7 +621,7 @@ impl ModuleChanges {
 
     /// Record what changed in a class's row: the fields it declares, its definition facts, or
     /// both, for a class that was added or removed.
-    pub fn add_class_row(&mut self, class: ClassDefId, change: ClassRowChange) {
+    pub(crate) fn add_class_row(&mut self, class: ClassDefId, change: ClassRowChange) {
         let mut kinds = 0;
         if change.fields {
             kinds |= ClassReads::ROW;
@@ -633,12 +633,12 @@ impl ModuleChanges {
     }
 
     /// Merge another `ModuleChanges` into this one, mutating in place.
-    pub fn merge(&mut self, other: ModuleChanges) {
+    pub(crate) fn merge(&mut self, other: ModuleChanges) {
         self.0.merge(other.0);
     }
 
     /// Returns true if no changes were recorded.
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 
@@ -648,7 +648,7 @@ impl ModuleChanges {
     /// they affect the same name/class/type_alias. An existence change (default
     /// NameDep) overlaps with any change on the same name, since it's strictly
     /// more impactful than a type/metadata-only change.
-    pub fn overlaps(&self, other: &ModuleChanges) -> bool {
+    pub(crate) fn overlaps(&self, other: &ModuleChanges) -> bool {
         if self.0.wildcard || other.0.wildcard {
             return true;
         }
@@ -731,7 +731,7 @@ impl ModuleDeps {
         }
     }
 
-    pub fn add_dep(&mut self, dep: ModuleDep) {
+    pub(crate) fn add_dep(&mut self, dep: ModuleDep) {
         match dep {
             ModuleDep::Exists | ModuleDep::EveryExportUntracked => {}
             ModuleDep::Key(key) => self.add_key(key),
@@ -758,7 +758,7 @@ impl ModuleDeps {
     }
 
     /// Merge another `ModuleDeps` into this one, mutating in place.
-    pub fn merge(&mut self, other: ModuleDeps) {
+    pub(crate) fn merge(&mut self, other: ModuleDeps) {
         for (name, dep) in other.names.into_iter_hashed() {
             match self.names.entry_hashed(name) {
                 starlark_map::small_map::Entry::Occupied(mut e) => {
@@ -777,7 +777,7 @@ impl ModuleDeps {
         self.django_relations |= other.django_relations;
     }
 
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.names.is_empty()
             && !self.wildcard
             && self.classes.is_empty()
@@ -799,7 +799,7 @@ impl ModuleDeps {
     ///
     /// An existence change (default in change) invalidates any dep on that name.
     /// A type/metadata-only change only invalidates deps with the matching flag.
-    pub fn invalidated_by(&self, changed: &ModuleChanges) -> bool {
+    pub(crate) fn invalidated_by(&self, changed: &ModuleChanges) -> bool {
         if self.wildcard || changed.0.wildcard {
             return true;
         }
@@ -863,9 +863,9 @@ impl ModuleDep {
 /// Populated during `clean()`, consumed during `demand()` at Solutions.
 #[derive(Debug, Default)]
 pub(crate) struct OldData {
-    pub exports: Option<Arc<Exports>>,
-    pub answers: Option<Arc<Answers>>,
-    pub solutions: Option<Arc<Solutions>>,
+    pub(crate) exports: Option<Arc<Exports>>,
+    pub(crate) answers: Option<Arc<Answers>>,
+    pub(crate) solutions: Option<Arc<Solutions>>,
 }
 
 /// `ModuleData` is a snapshot of `ArcId<ModuleDataMut>` in the main state.
@@ -1059,38 +1059,38 @@ fn copy_timing_counters(t: &TransactionTimingCounters, stats: &mut TelemetryTran
 /// Stored on `Transaction` (not `TransactionData`) so they reset on each save/restore cycle,
 /// ensuring per-request deltas rather than cumulative totals.
 #[derive(Default)]
-pub struct TransactionTimingCounters {
+pub(crate) struct TransactionTimingCounters {
     // Per-step compute time (inside guard.compute())
-    pub step_load_ns: AtomicU64,
-    pub step_load_count: AtomicU64,
-    pub step_ast_ns: AtomicU64,
-    pub step_ast_count: AtomicU64,
-    pub step_exports_ns: AtomicU64,
-    pub step_exports_count: AtomicU64,
-    pub step_answers_ns: AtomicU64,
-    pub step_answers_count: AtomicU64,
-    pub step_solutions_ns: AtomicU64,
-    pub step_solutions_count: AtomicU64,
+    pub(crate) step_load_ns: AtomicU64,
+    pub(crate) step_load_count: AtomicU64,
+    pub(crate) step_ast_ns: AtomicU64,
+    pub(crate) step_ast_count: AtomicU64,
+    pub(crate) step_exports_ns: AtomicU64,
+    pub(crate) step_exports_count: AtomicU64,
+    pub(crate) step_answers_ns: AtomicU64,
+    pub(crate) step_answers_count: AtomicU64,
+    pub(crate) step_solutions_ns: AtomicU64,
+    pub(crate) step_solutions_count: AtomicU64,
     // Clean phase
-    pub clean_ns: AtomicU64,
-    pub clean_count: AtomicU64,
+    pub(crate) clean_ns: AtomicU64,
+    pub(crate) clean_count: AtomicU64,
     // find_import time (imports cache miss in TransactionHandle::get_module)
-    pub find_import_ns: AtomicU64,
-    pub find_import_count: AtomicU64,
+    pub(crate) find_import_ns: AtomicU64,
+    pub(crate) find_import_count: AtomicU64,
     // Condvar wait time (waiting for another thread to finish computing a module)
-    pub demand_wait_ns: AtomicU64,
-    pub demand_wait_count: AtomicU64,
+    pub(crate) demand_wait_ns: AtomicU64,
+    pub(crate) demand_wait_count: AtomicU64,
     // Module temperature
-    pub cold_modules: AtomicU64,
-    pub warm_modules: AtomicU64,
+    pub(crate) cold_modules: AtomicU64,
+    pub(crate) warm_modules: AtomicU64,
     // Filesystem stat latency (is_file, exists, is_dir in finder)
-    pub total_stat_count: AtomicU64,
-    pub slow_stat_count: AtomicU64,
-    pub slow_stat_ns: AtomicU64,
+    pub(crate) total_stat_count: AtomicU64,
+    pub(crate) slow_stat_count: AtomicU64,
+    pub(crate) slow_stat_ns: AtomicU64,
     // Filesystem read latency (read_to_string in load, pkgutil detection in finder)
-    pub total_read_count: AtomicU64,
-    pub slow_read_count: AtomicU64,
-    pub slow_read_ns: AtomicU64,
+    pub(crate) total_read_count: AtomicU64,
+    pub(crate) slow_read_count: AtomicU64,
+    pub(crate) slow_read_ns: AtomicU64,
 }
 
 /// `TransactionData` contains most of the information in `Transaction`, but it doesn't lock
@@ -1208,7 +1208,7 @@ impl<'a> Transaction<'a> {
         &self.timing
     }
 
-    pub fn set_subscriber(&mut self, subscriber: Option<Box<dyn Subscriber>>) {
+    pub(crate) fn set_subscriber(&mut self, subscriber: Option<Box<dyn Subscriber>>) {
         self.data.subscriber = subscriber;
     }
 
@@ -1222,7 +1222,7 @@ impl<'a> Transaction<'a> {
 
     /// Take the demand-tree roots collected during this run. Returns an
     /// empty vec if no collector was installed.
-    pub fn take_demand_roots(&self) -> Vec<DemandEdge> {
+    pub(crate) fn take_demand_roots(&self) -> Vec<DemandEdge> {
         self.demand_collector
             .as_ref()
             .map(|c| c.take_roots())
@@ -1275,13 +1275,16 @@ impl<'a> Transaction<'a> {
     }
 
     /// Set the pysa reporter for inline extraction during type checking.
-    pub fn set_pysa_reporter(&mut self, reporter: Option<Box<crate::report::pysa::PysaReporter>>) {
+    pub(crate) fn set_pysa_reporter(
+        &mut self,
+        reporter: Option<Box<crate::report::pysa::PysaReporter>>,
+    ) {
         self.data.pysa_reporter = reporter;
     }
 
     /// Set a hook called per solved module while its answers are still live (before
     /// eviction), letting per-module analyses (e.g. `coverage`) read them without retaining them.
-    pub fn set_solutions_hook(
+    pub(crate) fn set_solutions_hook(
         &mut self,
         hook: Option<Box<dyn Fn(&Handle, &Transaction) + Send + Sync + 'a>>,
     ) {
@@ -1293,17 +1296,17 @@ impl<'a> Transaction<'a> {
     /// module's document and never again, doesn't keep them for the rest of the run. Answers
     /// evicted this way are gone for every other consumer of the transaction, so nothing else
     /// may rely on them, which is why `--report-scip` conflicts with the other reports.
-    pub fn set_evict_answers_after_scip_hook(&mut self, evict: bool) {
+    pub(crate) fn set_evict_answers_after_scip_hook(&mut self, evict: bool) {
         self.data.evict_answers_after_scip_hook = evict;
     }
 
     /// Take the pysa reporter out of the transaction, consuming ownership.
-    pub fn take_pysa_reporter(&mut self) -> Option<Box<crate::report::pysa::PysaReporter>> {
+    pub(crate) fn take_pysa_reporter(&mut self) -> Option<Box<crate::report::pysa::PysaReporter>> {
         self.data.pysa_reporter.take()
     }
 
     /// Set the cinderx reporter for inline extraction during type checking.
-    pub fn set_cinderx_reporter(
+    pub(crate) fn set_cinderx_reporter(
         &mut self,
         reporter: Option<Box<crate::report::cinderx::CinderxReporter>>,
     ) {
@@ -1311,49 +1314,49 @@ impl<'a> Transaction<'a> {
     }
 
     /// Take the cinderx reporter out of the transaction, consuming ownership.
-    pub fn take_cinderx_reporter(
+    pub(crate) fn take_cinderx_reporter(
         &mut self,
     ) -> Option<Box<crate::report::cinderx::CinderxReporter>> {
         self.data.cinderx_reporter.take()
     }
 
     /// Mark this transaction as freshly created (not restored from saved state).
-    pub fn set_fresh(&mut self) {
+    pub(crate) fn set_fresh(&mut self) {
         self.stats.lock().fresh = true;
     }
 
     /// Whether the stdlib computation was entirely cached (no work done).
     #[cfg(test)]
-    pub fn compute_stdlib_cached(&self) -> bool {
+    pub(crate) fn compute_stdlib_cached(&self) -> bool {
         self.stats.lock().compute_stdlib_cached
     }
 
     /// Time spent in the parallel pre-warming phase of `compute_stdlib`.
     /// Returns `Duration::ZERO` when the stdlib was cached (no pre-warming needed).
     #[cfg(test)]
-    pub fn compute_stdlib_prewarm_time(&self) -> Duration {
+    pub(crate) fn compute_stdlib_prewarm_time(&self) -> Duration {
         self.stats.lock().compute_stdlib_prewarm_time
     }
 
-    pub fn add_locked_blocking_duration(&self, duration: Duration) {
+    pub(crate) fn add_locked_blocking_duration(&self, duration: Duration) {
         self.stats.lock().state_lock_blocked += duration;
     }
 
     /// Returns a handle that can be used to cancel ongoing work in this transaction.
-    pub fn get_cancellation_handle(&self) -> CancellationHandle {
+    pub(crate) fn get_cancellation_handle(&self) -> CancellationHandle {
         self.data.todo.get_cancellation_handle()
     }
 
     /// Replace the internal cancellation handle so that a previously cancelled
     /// transaction can run work again.
-    pub fn reset_cancellation(&mut self) {
+    pub(crate) fn reset_cancellation(&mut self) {
         self.data.todo.reset_cancellation();
     }
 
     /// Sets an instance of a [`SubTaskTelemetry`], which will enable the creation and logging of
     /// different sub-tasks that occur as part of this instance of a transaction before it's saved
     /// or dropped.
-    pub fn set_sub_task_telemetry(&mut self, sub_task_telemetry: SubTaskTelemetry<'a>) {
+    pub(crate) fn set_sub_task_telemetry(&mut self, sub_task_telemetry: SubTaskTelemetry<'a>) {
         self.sub_task_telemetry = Some(sub_task_telemetry);
     }
 
@@ -1361,13 +1364,13 @@ impl<'a> Transaction<'a> {
         self.with_module_inner(handle, |x| x.get_solutions())
     }
 
-    pub fn get_answers(&self, handle: &Handle) -> Option<Arc<Answers>> {
+    pub(crate) fn get_answers(&self, handle: &Handle) -> Option<Arc<Answers>> {
         self.with_module_inner(handle, |x| x.get_answers())
     }
 
     /// Look up the `BindingsMetadata` of a module.
     /// Falls back to `Solutions` metadata when answers are evicted (e.g. during `coverage`).
-    pub fn get_bindings_metadata(&self, handle: &Handle) -> Option<Arc<BindingsMetadata>> {
+    pub(crate) fn get_bindings_metadata(&self, handle: &Handle) -> Option<Arc<BindingsMetadata>> {
         match self.get_answers(handle) {
             Some(answers) => Some(answers.bindings().metadata().dupe()),
             None => Some(self.get_solutions(handle)?.metadata().dupe()),
@@ -1375,7 +1378,11 @@ impl<'a> Transaction<'a> {
     }
 
     /// Look up the `ClassFields` for a class, which may be defined in another module.
-    pub fn get_class_fields(&self, source_handle: &Handle, class: &Class) -> Option<ClassFields> {
+    pub(crate) fn get_class_fields(
+        &self,
+        source_handle: &Handle,
+        class: &Class,
+    ) -> Option<ClassFields> {
         let handle = self.imported_handle(
             source_handle,
             class.module_name(),
@@ -1390,7 +1397,7 @@ impl<'a> Transaction<'a> {
     }
 
     /// A `TypeEnv` for reading the definition data of types in `handle`'s answers.
-    pub fn type_env(&self, handle: &Handle) -> TransactionTypeEnv<'_> {
+    pub(crate) fn type_env(&self, handle: &Handle) -> TransactionTypeEnv<'_> {
         let config = self.get_module(handle).config.read();
         TransactionTypeEnv {
             transaction: self,
@@ -1401,7 +1408,7 @@ impl<'a> Transaction<'a> {
         }
     }
 
-    pub fn get_ast(&self, handle: &Handle) -> Option<Arc<ruff_python_ast::ModModule>> {
+    pub(crate) fn get_ast(&self, handle: &Handle) -> Option<Arc<ruff_python_ast::ModModule>> {
         self.with_module_inner(handle, |x| x.get_ast())
     }
 
@@ -1413,12 +1420,12 @@ impl<'a> Transaction<'a> {
         self.with_module_inner(handle, |x| x.get_parsed_module())
     }
 
-    pub fn get_config(&self, handle: &Handle) -> Option<ArcId<ConfigFile>> {
+    pub(crate) fn get_config(&self, handle: &Handle) -> Option<ArcId<ConfigFile>> {
         // We ignore the ModuleState, but no worries, this is not on a critical path
         self.with_module_config_inner(handle, |c, _| Some(c.dupe()))
     }
 
-    pub fn get_load(&self, handle: &Handle) -> Option<Arc<Load>> {
+    pub(crate) fn get_load(&self, handle: &Handle) -> Option<Arc<Load>> {
         self.with_module_inner(handle, |x| x.get_load())
     }
 
@@ -1472,7 +1479,7 @@ impl<'a> Transaction<'a> {
     /// The loaded handles, one per file. A file checked in several Python environments has a
     /// handle for each, which differ only in the importer's site-package path. Keep the handle of
     /// the file's own environment if it was checked there, or one importer's copy otherwise.
-    pub fn loaded_handles_one_per_file(&self) -> Vec<Handle> {
+    pub(crate) fn loaded_handles_one_per_file(&self) -> Vec<Handle> {
         let file = |handle: &Handle| {
             (
                 handle.module(),
@@ -1493,16 +1500,16 @@ impl<'a> Transaction<'a> {
     }
 
     /// The errors of every loaded module, reporting each file once.
-    pub fn get_all_errors(&self) -> Errors {
+    pub(crate) fn get_all_errors(&self) -> Errors {
         self.get_errors(&self.loaded_handles_one_per_file())
     }
 
-    pub fn config_finder(&self) -> &ConfigFinder {
+    pub(crate) fn config_finder(&self) -> &ConfigFinder {
         &self.data.state.config_finder
     }
 
     /// Run `op` on the state's thread pool. See `State::install`.
-    pub fn install<OP, R>(&self, op: OP) -> R
+    pub(crate) fn install<OP, R>(&self, op: OP) -> R
     where
         OP: FnOnce() -> R + Send,
         R: Send,
@@ -1513,7 +1520,7 @@ impl<'a> Transaction<'a> {
     /// Search through the export table of every module we know about.
     /// Searches will be performed in parallel on chunks of modules, to speed things up.
     /// The order of the resulting `Vec` is unspecified.
-    pub fn search_exports<V: Send + Sync>(
+    pub(crate) fn search_exports<V: Send + Sync>(
         &self,
         searcher: impl Fn(&Handle, &Exports, &SmallMap<Name, ExportLocation>) -> Vec<V> + Sync,
         custom_thread_pool: Option<&ThreadPool>,
@@ -1573,13 +1580,13 @@ impl<'a> Transaction<'a> {
         Ok(all_results.into_inner().into_iter().flatten().collect())
     }
 
-    pub fn get_config_errors(&self) -> Vec<ConfigError> {
+    pub(crate) fn get_config_errors(&self) -> Vec<ConfigError> {
         self.data.state.config_finder.errors()
     }
 
     /// The `Require` level this transaction retains `handle` at, or `None` if
     /// it has no such module.
-    pub fn get_require(&self, handle: &Handle) -> Option<Require> {
+    pub(crate) fn get_require(&self, handle: &Handle) -> Option<Require> {
         if let Some(v) = self.data.updated_modules.get(handle) {
             Some(v.state.require())
         } else {
@@ -1587,7 +1594,7 @@ impl<'a> Transaction<'a> {
         }
     }
 
-    pub fn get_module_info(&self, handle: &Handle) -> Option<Module> {
+    pub(crate) fn get_module_info(&self, handle: &Handle) -> Option<Module> {
         self.get_load(handle).map(|x| x.module_info.dupe())
     }
 
@@ -1607,7 +1614,7 @@ impl<'a> Transaction<'a> {
     /// filesystem handle: as with `get_transitive_rdeps`, the rdeps of an
     /// in-memory handle contain only itself, which would make any file an IDE
     /// has open look unused.
-    pub fn get_rdeps(&self, handle: &Handle) -> HashSet<Handle> {
+    pub(crate) fn get_rdeps(&self, handle: &Handle) -> HashSet<Handle> {
         assert!(self.data.track_deps, "dependencies are not tracked");
         let path = handle.path().as_path();
         let mut rdeps = HashSet::new();
@@ -1638,7 +1645,7 @@ impl<'a> Transaction<'a> {
     /// The handle of the module `module` at `path`, looked up from `importer`. Every lookup from
     /// `importer` into another module uses it, whether or not `importer` imports that module, so
     /// that all of them reach the same module.
-    pub fn imported_handle(
+    pub(crate) fn imported_handle(
         &self,
         importer: &Handle,
         module: ModuleName,
@@ -1658,7 +1665,7 @@ impl<'a> Transaction<'a> {
     /// Note that for IDE services, if the given handle is an in-memory one, then you are probably
     /// not getting what you want, because the set of rdeps of in-memory file for IDE service will
     /// only contain itself.
-    pub fn get_transitive_rdeps(&self, handle: Handle) -> HashSet<Handle> {
+    pub(crate) fn get_transitive_rdeps(&self, handle: Handle) -> HashSet<Handle> {
         assert!(self.data.track_deps, "dependencies are not tracked");
         let mut transitive_rdeps = HashSet::new();
         let mut work_list = self.copies(&handle);
@@ -1674,7 +1681,7 @@ impl<'a> Transaction<'a> {
     }
 
     /// Return all handles for which there is data, in a non-deterministic order.
-    pub fn handles(&self) -> Vec<Handle> {
+    pub(crate) fn handles(&self) -> Vec<Handle> {
         if self.data.updated_modules.is_empty() {
             // Optimized path
             self.readable.modules.keys().cloned().collect()
@@ -1695,7 +1702,7 @@ impl<'a> Transaction<'a> {
     }
 
     /// Return all modules for which there is data, in a non-deterministic order.
-    pub fn modules(&self) -> SmallSet<ModuleName> {
+    pub(crate) fn modules(&self) -> SmallSet<ModuleName> {
         self.readable
             .modules
             .keys()
@@ -1709,7 +1716,7 @@ impl<'a> Transaction<'a> {
             .collect()
     }
 
-    pub fn module_count(&self) -> usize {
+    pub(crate) fn module_count(&self) -> usize {
         let transaction = self.data.updated_modules.len();
         let base = self.readable.modules.len();
         if transaction == 0 || base == 0 {
@@ -1727,7 +1734,7 @@ impl<'a> Transaction<'a> {
 
     /// Computes line count split between user-owned and dependency modules.
     /// Returns (user_lines, dependency_lines).
-    pub fn split_line_count(&self, user_handles: &HashSet<&Handle>) -> (usize, usize) {
+    pub(crate) fn split_line_count(&self, user_handles: &HashSet<&Handle>) -> (usize, usize) {
         let mut user_lines = 0;
         let mut dep_lines = 0;
 
@@ -1766,7 +1773,7 @@ impl<'a> Transaction<'a> {
     }
 
     /// Create a handle for import `module` within the handle `handle`
-    pub fn import_handle(
+    pub(crate) fn import_handle(
         &self,
         handle: &Handle,
         module: ModuleName,
@@ -1813,7 +1820,7 @@ impl<'a> Transaction<'a> {
     }
 
     /// Create a handle for import `module` within the handle `handle`, preferring `.py` over `.pyi`
-    pub fn import_handle_prefer_executable(
+    pub(crate) fn import_handle_prefer_executable(
         &self,
         handle: &Handle,
         module: ModuleName,
@@ -1840,7 +1847,7 @@ impl<'a> Transaction<'a> {
     }
 
     /// Create a handle for import `module` within the handle `handle`
-    pub fn import_prefixes(&self, handle: &Handle, module: ModuleName) -> Vec<ModuleName> {
+    pub(crate) fn import_prefixes(&self, handle: &Handle, module: ModuleName) -> Vec<ModuleName> {
         find_import_prefixes(&self.get_module(handle).config.read(), module)
     }
 
@@ -2611,7 +2618,7 @@ impl<'a> Transaction<'a> {
             .is_some()
     }
 
-    pub fn get_stdlib(&self, handle: &Handle) -> Arc<Stdlib> {
+    pub(crate) fn get_stdlib(&self, handle: &Handle) -> Arc<Stdlib> {
         if self.data.stdlib.len() == 1 {
             // Since we know our one must exist, we can shortcut
             return self.data.stdlib.first().unwrap().1.dupe();
@@ -3122,7 +3129,7 @@ impl<'a> Transaction<'a> {
     /// Request underlying ignored diagnostics before checking, for explicit raw inspection.
     /// Cached results may omit them; only checked modules with disabled overlap policy rebuild.
     #[cfg(test)]
-    pub fn require_ignored_diagnostics(&mut self) {
+    pub(crate) fn require_ignored_diagnostics(&mut self) {
         if !self.data.needs_ignored_diagnostics {
             self.data.needs_ignored_diagnostics = true;
             let possibly_skipped = self
@@ -3154,7 +3161,7 @@ impl<'a> Transaction<'a> {
 
     /// The data returned by the ConfigFinder might have changed. Note: invalidate find is not also required to run. When
     /// a config changes, this function guarantees the next transaction run will invalidate find accordingly.
-    pub fn invalidate_config(&mut self) {
+    pub(crate) fn invalidate_config(&mut self) {
         *self.data.inputs_changed.get_mut() = true;
         // We clear the global config cache, rather than making a dedicated copy.
         // This is reasonable, because we will cache the result on ModuleData.
@@ -3213,7 +3220,7 @@ impl<'a> Transaction<'a> {
     /// requerying a build system). If `configs` is empty, we short circuit.
     /// E.g. a file was opened or closed, changing the set of 'open' build system targets,
     /// and affecting how a go-to-definition or hover result would be produced.
-    pub fn invalidate_find_for_configs(&mut self, configs: SmallSet<ArcId<ConfigFile>>) {
+    pub(crate) fn invalidate_find_for_configs(&mut self, configs: SmallSet<ArcId<ConfigFile>>) {
         if configs.is_empty() {
             return;
         }
@@ -3286,7 +3293,7 @@ impl<'a> Transaction<'a> {
     /// Called if the files read from the disk might have changed.
     /// Specify which files might have changed.
     /// You must use the same absolute/relative paths as were given by `find`.
-    pub fn invalidate_disk(&mut self, files: &[PathBuf]) {
+    pub(crate) fn invalidate_disk(&mut self, files: &[PathBuf]) {
         if files.is_empty() {
             return;
         }
@@ -3302,7 +3309,7 @@ impl<'a> Transaction<'a> {
         );
     }
 
-    pub fn report_timings(&mut self, path: &Path) -> anyhow::Result<()> {
+    pub(crate) fn report_timings(&mut self, path: &Path) -> anyhow::Result<()> {
         let mut file = BufWriter::new(File::create(path)?);
         writeln!(file, "Module,Step,Seconds")?;
         file.flush()?;
@@ -3410,7 +3417,7 @@ impl<'a> Transaction<'a> {
     /// Each entry maps a module's absolute filesystem path to the list of absolute
     /// paths of its direct dependencies. Bundled typeshed and in-memory modules are
     /// excluded.
-    pub fn get_dependency_graph(&self, handles: &[Handle]) -> Vec<(PathBuf, Vec<PathBuf>)> {
+    pub(crate) fn get_dependency_graph(&self, handles: &[Handle]) -> Vec<(PathBuf, Vec<PathBuf>)> {
         assert!(self.data.track_deps, "dependencies are not tracked");
         // Build a set of module names → filesystem paths for the handles the
         // caller cares about (i.e. the project files from the config globs).
@@ -3436,7 +3443,7 @@ impl<'a> Transaction<'a> {
         graph
     }
 
-    pub fn get_exports(&self, handle: &Handle) -> Arc<SmallMap<Name, ExportLocation>> {
+    pub(crate) fn get_exports(&self, handle: &Handle) -> Arc<SmallMap<Name, ExportLocation>> {
         let module_data = self.get_module(handle);
         self.lookup_export(module_data)
             .exports(&self.lookup(module_data))
@@ -3463,13 +3470,13 @@ impl<'a> Transaction<'a> {
         self.lookup_export(module_data)
     }
 
-    pub fn get_module_docstring_range(&self, handle: &Handle) -> Option<TextRange> {
+    pub(crate) fn get_module_docstring_range(&self, handle: &Handle) -> Option<TextRange> {
         let module_data = self.get_module(handle);
         self.lookup_export(module_data).docstring_range()
     }
 
     /// Demand that a module reaches Solutions and return its PysaSolutions.
-    pub fn resolve_pysa_solutions(
+    pub(crate) fn resolve_pysa_solutions(
         &self,
         handle: &Handle,
     ) -> Arc<crate::report::pysa::PysaSolutions> {
@@ -3485,7 +3492,7 @@ impl<'a> Transaction<'a> {
     }
 
     /// Demand that a module reaches Solutions and return its CinderXSolutions.
-    pub fn resolve_cinderx_solutions(
+    pub(crate) fn resolve_cinderx_solutions(
         &self,
         handle: &Handle,
     ) -> Arc<crate::report::cinderx::CinderxSolutions> {
@@ -3516,7 +3523,7 @@ impl<'a> Transaction<'a> {
 /// env. So every borrow the env returns stays valid for the env's lifetime, even if the
 /// transaction later replaces a module's `Answers` with its `Solutions`. Like `AnswerScope`, the
 /// env is not `Sync`.
-pub struct TransactionTypeEnv<'a> {
+pub(crate) struct TransactionTypeEnv<'a> {
     transaction: &'a Transaction<'a>,
     /// The module this env was created for. Other modules are looked up with the handles it gets
     /// for them.
@@ -4528,7 +4535,7 @@ impl<'a> CommittingTransaction<'a> {
     /// Give up the right to commit, keeping the transaction and its state read
     /// lock. Unlike acquiring both locks, releasing one cannot deadlock, so
     /// this imposes no ordering constraint on the caller.
-    pub fn downgrade(self) -> Transaction<'a> {
+    pub(crate) fn downgrade(self) -> Transaction<'a> {
         self.transaction
     }
 }
@@ -4575,10 +4582,10 @@ impl<'a> AsRef<Transaction<'a>> for CommittingTransaction<'a> {
 
 /// A thin wrapper around `Transaction`, so that the ability to cancel the transaction is only
 /// exposed for this struct.
-pub struct CancellableTransaction<'a>(Transaction<'a>);
+pub(crate) struct CancellableTransaction<'a>(Transaction<'a>);
 
 impl CancellableTransaction<'_> {
-    pub fn run(
+    pub(crate) fn run(
         &mut self,
         handles: &[Handle],
         require: Require,
@@ -4587,7 +4594,7 @@ impl CancellableTransaction<'_> {
         self.0.run_internal(handles, require, custom_thread_pool)
     }
 
-    pub fn get_cancellation_handle(&self) -> CancellationHandle {
+    pub(crate) fn get_cancellation_handle(&self) -> CancellationHandle {
         self.0.data.todo.get_cancellation_handle()
     }
 }
@@ -4631,7 +4638,7 @@ pub struct State {
 /// For the same reason, a caller must not take another lock on the state, such
 /// as by opening a `Transaction`, while a reader is alive.
 #[cfg(test)]
-pub struct StateReader<'a> {
+pub(crate) struct StateReader<'a> {
     readable: RwLockReadGuard<'a, StateData>,
 }
 
@@ -4639,7 +4646,7 @@ pub struct StateReader<'a> {
 impl StateReader<'_> {
     /// The solutions for a module, or `None` if the state has no such module or
     /// has not solved it.
-    pub fn get_solutions(&self, handle: &Handle) -> Option<&Solutions> {
+    pub(crate) fn get_solutions(&self, handle: &Handle) -> Option<&Solutions> {
         self.readable
             .modules
             .get(handle)?
@@ -4663,26 +4670,26 @@ impl State {
         }
     }
 
-    pub fn config_finder(&self) -> &ConfigFinder {
+    pub(crate) fn config_finder(&self) -> &ConfigFinder {
         &self.config_finder
     }
 
     /// See `StateData::generation`.
-    pub fn generation(&self) -> u64 {
+    pub(crate) fn generation(&self) -> u64 {
         self.state.read().generation
     }
 
     /// Open a read view of the committed state. See `StateReader` for the
     /// locking this implies.
     #[cfg(test)]
-    pub fn reader(&self) -> StateReader<'_> {
+    pub(crate) fn reader(&self) -> StateReader<'_> {
         StateReader {
             readable: self.state.read(),
         }
     }
 
     /// Run `op` on the state's thread pool, which has an increased stack size.
-    pub fn install<OP, R>(&self, op: OP) -> R
+    pub(crate) fn install<OP, R>(&self, op: OP) -> R
     where
         OP: FnOnce() -> R + Send,
         R: Send,
@@ -4742,7 +4749,7 @@ impl State {
         }
     }
 
-    pub fn new_transaction<'a>(
+    pub(crate) fn new_transaction<'a>(
         &'a self,
         default_require: Require,
         subscriber: Option<Box<dyn Subscriber + 'a>>,
@@ -4754,7 +4761,10 @@ impl State {
     /// Dependencies only matter when a change must find the modules that depend on it, which never
     /// happens in a transaction that is not invalidated after it starts computing and is never
     /// committed (the return type is not a `CommittingTransaction`).
-    pub fn new_one_shot_transaction<'a>(&'a self, default_require: Require) -> Transaction<'a> {
+    pub(crate) fn new_one_shot_transaction<'a>(
+        &'a self,
+        default_require: Require,
+    ) -> Transaction<'a> {
         self.read_transaction(default_require, false, None)
     }
 
@@ -4831,7 +4841,7 @@ impl State {
         self.new_transaction(Require::Exports, None)
     }
 
-    pub fn cancellable_transaction<'a>(&'a self) -> CancellableTransaction<'a> {
+    pub(crate) fn cancellable_transaction<'a>(&'a self) -> CancellableTransaction<'a> {
         CancellableTransaction(self.transaction())
     }
 
@@ -4848,7 +4858,7 @@ impl State {
         }
     }
 
-    pub fn try_new_committable_transaction<'a>(
+    pub(crate) fn try_new_committable_transaction<'a>(
         &'a self,
         default_require: Require,
         subscriber: Option<Box<dyn Subscriber + 'a>>,
@@ -4877,7 +4887,7 @@ impl State {
     /// Commit, then downgrade the write guard and hand back a transaction over
     /// the state just written. No other commit can land in between, so the
     /// caller does not have to re-establish what it just committed.
-    pub fn commit_transaction_downgrade<'a>(
+    pub(crate) fn commit_transaction_downgrade<'a>(
         &'a self,
         transaction: CommittingTransaction<'a>,
         telemetry: Option<&mut TelemetryEvent>,
@@ -5039,7 +5049,7 @@ impl State {
     }
 
     #[cfg(test)]
-    pub fn run(
+    pub(crate) fn run(
         &self,
         handles: &[Handle],
         require: RequireLevels,

@@ -40,9 +40,9 @@ pub(crate) enum TypeModifier {
 /// A class reference along with the modifiers that were stripped to extract it.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct ClassWithModifiers {
-    pub class: ClassRef,
+    pub(crate) class: ClassRef,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub modifiers: Vec<TypeModifier>,
+    pub(crate) modifiers: Vec<TypeModifier>,
 }
 
 impl ClassWithModifiers {
@@ -57,24 +57,24 @@ impl ClassWithModifiers {
 // List of class names that a type refers to, after stripping Optional and Awaitable.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, Hash)]
 pub(crate) struct ClassNamesFromType {
-    pub classes: Vec<ClassWithModifiers>,
+    pub(crate) classes: Vec<ClassWithModifiers>,
     // Is there an element (after stripping) that isn't a class name?
     #[serde(skip_serializing_if = "<&bool>::not")]
-    pub is_exhaustive: bool,
+    pub(crate) is_exhaustive: bool,
 }
 
 /// Information needed from Pysa about a type.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, Hash)]
 pub(crate) struct PysaType {
     // Pretty string representation of the type. Usually meant for the user.
-    pub string: String,
+    pub(crate) string: String,
 
     // Whether the type is a bool/int/float/enum, after stripping Optional and Awaitable.
     #[serde(flatten)]
-    pub scalar_type_properties: ScalarTypeProperties,
+    pub(crate) scalar_type_properties: ScalarTypeProperties,
 
     #[serde(skip_serializing_if = "ClassNamesFromType::skip_serializing")]
-    pub class_names: ClassNamesFromType,
+    pub(crate) class_names: ClassNamesFromType,
 }
 
 impl ClassNamesFromType {
@@ -443,13 +443,13 @@ impl PysaType {
 pub(crate) struct ScalarTypeProperties {
     // Whether the type is a bool/int/float/enum, after stripping Optional and Awaitable.
     #[serde(skip_serializing_if = "<&bool>::not")]
-    pub is_bool: bool,
+    pub(crate) is_bool: bool,
     #[serde(skip_serializing_if = "<&bool>::not")]
-    pub is_int: bool,
+    pub(crate) is_int: bool,
     #[serde(skip_serializing_if = "<&bool>::not")]
-    pub is_float: bool,
+    pub(crate) is_float: bool,
     #[serde(skip_serializing_if = "<&bool>::not")]
-    pub is_enum: bool,
+    pub(crate) is_enum: bool,
 }
 
 impl ScalarTypeProperties {

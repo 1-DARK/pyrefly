@@ -90,31 +90,31 @@ static SPHINX_REFERENCE_PATTERN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r":([a-zA-Z0-9_-]+):`([^`]+)`").expect("invalid regex"));
 
 struct HoverValue {
-    pub kind: Option<SymbolKind>,
-    pub name: Option<String>,
-    pub type_: Type,
-    pub range: Option<Range>,
-    pub docstring: Option<Docstring>,
-    pub parameter_docs: Vec<(String, String)>,
-    pub property_accessors: Option<String>,
-    pub type_sources: Vec<String>,
-    pub display: Option<String>,
-    pub show_go_to_links: bool,
+    pub(crate) kind: Option<SymbolKind>,
+    pub(crate) name: Option<String>,
+    pub(crate) type_: Type,
+    pub(crate) range: Option<Range>,
+    pub(crate) docstring: Option<Docstring>,
+    pub(crate) parameter_docs: Vec<(String, String)>,
+    pub(crate) property_accessors: Option<String>,
+    pub(crate) type_sources: Vec<String>,
+    pub(crate) display: Option<String>,
+    pub(crate) show_go_to_links: bool,
 }
 
 /// Hover contents and whether another verbosity request can reveal more detail.
 ///
 /// Hover verbosity currently has two states: named nested unions or fully expanded unions.
 pub(crate) struct HoverResult {
-    pub hover: Hover,
-    pub can_increase_verbosity: bool,
+    pub(crate) hover: Hover,
+    pub(crate) can_increase_verbosity: bool,
 }
 
 /// Display knobs for a hover request. `verbosity_level > 0` expands named nested unions.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct HoverOptions {
-    pub show_go_to_links: bool,
-    pub verbosity_level: usize,
+    pub(crate) show_go_to_links: bool,
+    pub(crate) verbosity_level: usize,
 }
 
 /// Hover qualifies the module of a value's type, but not of a signature, where a

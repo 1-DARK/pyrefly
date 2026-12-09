@@ -33,9 +33,9 @@ use crate::state::lsp::FindDefinitionItemWithDocstring;
 // Intentionally refer to decorators by names instead of uniquely identifying them. Some special handling
 // (i.e., see the usage of `GRAPHQL_DECORATORS`) are triggered when decorators are matched by names.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GraphQLDecoratorRef {
-    pub module: &'static str,
-    pub name: &'static str,
+pub(crate) struct GraphQLDecoratorRef {
+    pub(crate) module: &'static str,
+    pub(crate) name: &'static str,
 }
 
 impl GraphQLDecoratorRef {
@@ -113,7 +113,7 @@ fn decorator_matches_graphql_ref(
 /// Per-module information required for the pysa report step.
 ///
 /// Built while the AST and answers are still available, persists after eviction.
-pub struct PysaModuleIndex {
+pub(crate) struct PysaModuleIndex {
     /// FuncDefIndex → FunctionRef for functions defined with `def`.
     func_def_to_function_ref: HashMap<FuncDefIndex, FunctionRef>,
 
@@ -142,7 +142,7 @@ pub struct PysaModuleIndex {
 
 impl PysaModuleIndex {
     /// Build the index for a single module from its full context.
-    pub fn build(context: &ModuleAnswersContext, env: &dyn TypeEnv) -> PysaModuleIndex {
+    pub(crate) fn build(context: &ModuleAnswersContext, env: &dyn TypeEnv) -> PysaModuleIndex {
         // Step 1: Build short_identifier_to_function_ref and short_identifier_to_setter_ref
         // by iterating all KeyDecoratedFunction entries.
         let mut short_identifier_to_function_ref = HashMap::new();
@@ -284,7 +284,10 @@ impl PysaModuleIndex {
     }
 
     /// Look up a FunctionRef by FuncDefIndex.
-    pub fn get_function_ref_by_func_def_index(&self, func_def_index: FuncDefIndex) -> FunctionRef {
+    pub(crate) fn get_function_ref_by_func_def_index(
+        &self,
+        func_def_index: FuncDefIndex,
+    ) -> FunctionRef {
         self.func_def_to_function_ref
             .get(&func_def_index)
             .expect("FuncDefIndex missing from PysaModuleIndex")
@@ -295,7 +298,7 @@ impl PysaModuleIndex {
     ///
     /// When `skip_property_getter` is true, returns the property setter's FunctionRef
     /// if one exists; otherwise falls back to the normal (getter) FunctionRef.
-    pub fn get_function_ref_by_short_identifier(
+    pub(crate) fn get_function_ref_by_short_identifier(
         &self,
         short_identifier: ShortIdentifier,
         skip_property_getter: bool,
@@ -313,7 +316,7 @@ impl PysaModuleIndex {
     }
 
     /// Look up a FunctionRef for a class's own callable field.
-    pub fn get_function_ref_for_class_field(
+    pub(crate) fn get_function_ref_for_class_field(
         &self,
         class_id: ClassId,
         field_name: &Name,
@@ -326,12 +329,12 @@ impl PysaModuleIndex {
     /// For a property defined via assignment (e.g., `foo = property(get_foo)`),
     /// returns the getter's FunctionRef. The `field_range` is the declaration
     /// range of the class field (as returned by go-to-definition).
-    pub fn get_property_getter_ref(&self, field_range: TextRange) -> Option<&FunctionRef> {
+    pub(crate) fn get_property_getter_ref(&self, field_range: TextRange) -> Option<&FunctionRef> {
         self.property_range_to_getter_ref.get(&field_range)
     }
 
     /// Return all FunctionRefs for class fields that have a matching graphql decorator.
-    pub fn get_graphql_decorated_class_fields(
+    pub(crate) fn get_graphql_decorated_class_fields(
         &self,
         class_id: ClassId,
         predicate: impl Fn(&GraphQLDecoratorRef) -> bool,

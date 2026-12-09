@@ -43,12 +43,12 @@ use crate::state::lsp::ReferenceOptions;
 use crate::state::require::Require;
 use crate::state::state::CancellableTransaction;
 
-pub struct CallerInfo {
-    pub call_range: TextRange,
-    pub name: String,
-    pub full_range: TextRange,
-    pub name_range: TextRange,
-    pub kind: SymbolKind,
+pub(crate) struct CallerInfo {
+    pub(crate) call_range: TextRange,
+    pub(crate) name: String,
+    pub(crate) full_range: TextRange,
+    pub(crate) name_range: TextRange,
+    pub(crate) kind: SymbolKind,
 }
 
 /// Finds a function definition at a specific position in an AST.
@@ -346,7 +346,7 @@ impl CancellableTransaction<'_> {
     /// - Vector of (call_site_range, containing_function_name, containing_function_range)
     ///
     /// Returns Err if the request is canceled during execution.
-    pub fn find_global_incoming_calls_from_function_definition(
+    pub(crate) fn find_global_incoming_calls_from_function_definition(
         &mut self,
         sys_info: SysInfo,
         definition_kind: DefinitionMetadata,
@@ -449,7 +449,7 @@ impl CancellableTransaction<'_> {
     /// Results are grouped by target module for consistency with find_global_callers_from_definition.
     ///
     /// Returns Err if the request is canceled during execution.
-    pub fn find_global_outgoing_calls_from_function_definition(
+    pub(crate) fn find_global_outgoing_calls_from_function_definition(
         &mut self,
         handle: &Handle,
         position: TextSize,

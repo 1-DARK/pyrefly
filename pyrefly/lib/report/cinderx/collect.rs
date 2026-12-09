@@ -56,11 +56,11 @@ use crate::state::state::TransactionTypeEnv;
 /// Collected per-module type data for the CinderX report.
 pub(crate) struct ModuleTypeData {
     /// Deduplicated type table entries.
-    pub entries: Vec<TypeTableEntry>,
+    pub(crate) entries: Vec<TypeTableEntry>,
     /// Per-expression located type references into the table.
-    pub locations: Vec<LocatedType>,
+    pub(crate) locations: Vec<LocatedType>,
     /// All classes encountered during type conversion, for MRO collection.
-    pub classes: Vec<Class>,
+    pub(crate) classes: Vec<Class>,
 }
 
 /// Collect per-expression types for a single module.

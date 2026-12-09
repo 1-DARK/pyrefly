@@ -233,7 +233,7 @@ impl<'a> SourceOrderVisitor<'a> for OverriddenOperatorFinder<'_, '_> {
 }
 
 impl Transaction<'_> {
-    pub fn semantic_tokens(
+    pub(crate) fn semantic_tokens(
         &self,
         handle: &Handle,
         limit_range: Option<TextRange>,
