@@ -1770,7 +1770,8 @@ impl ConfigFile {
     }
 
     /// Create a `Handle` for the given path, deriving its module name from the search paths,
-    /// falling back to `self.fallback_search_path` and finally `__unknown__`.
+    /// falling back to `self.fallback_search_path`, then to a name relative to the config root
+    /// (see `ModuleName::project_relative`), and finally `__unknown__`.
     pub fn handle_from_module_path(&self, module_path: ModulePath) -> Handle {
         let named_by = |db: &Option<ArcId<Box<dyn SourceDatabase>>>| {
             db.as_ref()
@@ -1810,6 +1811,15 @@ impl ConfigFile {
                     fallback_paths.iter(),
                     &self.extra_file_extensions,
                 )
+                .or_else(|| {
+                    if self.disable_search_path_heuristics || !self.from_real_config_file() {
+                        return None;
+                    }
+                    let root = self.source.root_from_file()?.to_path_buf();
+                    ModuleName::from_path(path, [root].iter(), &self.extra_file_extensions).map(
+                        |name| ModuleNameWithKind::fallback(ModuleName::project_relative(name)),
+                    )
+                })
                 .unwrap_or(ModuleNameWithKind::guaranteed(ModuleName::unknown()));
                 Handle::from_with_module_name_kind(module_kind, module_path, self.get_sys_info())
             }
@@ -5536,6 +5546,43 @@ output-format = "omit-errors"
         ));
         assert_eq!(test.module(), ModuleName::from_str("tests.helpers"));
         assert!(test.is_fallback());
+    }
+
+    #[test]
+    fn test_file_outside_import_roots_is_named_from_config_root() {
+        let tempdir = TempDir::new().unwrap();
+        let root = tempdir.path();
+        let mut config = ConfigFile {
+            source: ConfigSource::File(root.join(ConfigFile::PYREFLY_FILE_NAME)),
+            import_root: Some(root.join("src")),
+            ..Default::default()
+        };
+        config.python_environment.set_empty_to_default();
+        config.interpreters.skip_interpreter_query = true;
+        config.configure();
+        let name = |config: &ConfigFile| {
+            config
+                .handle_from_module_path(ModulePath::filesystem(root.join("tests/sub/test_a.py")))
+                .module()
+        };
+
+        assert_eq!(
+            name(&config),
+            ModuleName::from_str("<project>.tests.sub.test_a")
+        );
+        config.disable_search_path_heuristics = true;
+        assert_eq!(
+            name(&config),
+            ModuleName::unknown(),
+            "the name is a search path heuristic"
+        );
+        config.disable_search_path_heuristics = false;
+        config.source = ConfigSource::PythonToolMarker(root.join(ConfigFile::PYPROJECT_FILE_NAME));
+        assert_eq!(
+            name(&config),
+            ModuleName::unknown(),
+            "a pyproject.toml without a pyrefly section is not a config file"
+        );
     }
 
     #[test]

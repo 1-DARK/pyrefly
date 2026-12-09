@@ -566,13 +566,8 @@ fn test_relative_import_resolves_outside_import_root() {
         errors,
         [
             "src/mypkg/core.py:1: Cannot find module `tests.sub.helpers`",
-            // bug: `from .helpers import X` should resolve to `tests/sub/helpers.py`.
-            // https://github.com/facebook/pyrefly/issues/5594
-            "tests/sub/test_a.py:1: Cannot find module `helpers`",
             "tests/sub/test_a.py:2: Cannot find module `helpers`",
             "tests/sub/test_a.py:3: Cannot find module `tests.sub.helpers`",
-            // bug: `from .sub.helpers import X` should resolve to `tests/sub/helpers.py`.
-            "tests/test_b.py:1: Cannot find module `sub.helpers`",
         ]
     );
 }
@@ -628,7 +623,14 @@ fn test_relative_import_outside_import_root_of_installed_package() {
         &["pkg/b.py"],
     );
 
-    assert_eq!(errors, ["pkg/b.py:1: Cannot find module `a`"]);
+    assert_eq!(
+        errors,
+        [
+            // bug: the relative import names `pkg/a.py` from the config root, while the absolute
+            // import finds the installed copy, so the same class has two names.
+            "pkg/b.py:4: Argument `<project>.pkg.a.C` is not assignable to parameter `x` with type `pkg.a.C` in function `f`",
+        ]
+    );
 }
 
 #[derive(Debug)]
