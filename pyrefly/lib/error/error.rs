@@ -280,7 +280,7 @@ impl<W: Write> ErrorRenderer<W> {
         }
     }
 
-    pub(crate) fn styled(writer: W) -> Self {
+    fn styled(writer: W) -> Self {
         Self {
             writer,
             mode: ErrorRenderMode::Color,

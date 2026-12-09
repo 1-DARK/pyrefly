@@ -297,7 +297,7 @@ pub(crate) fn get_all_classes(context: &ModuleAnswersContext) -> impl Iterator<I
         .map(|idx| context.answers.get_idx(idx).unwrap().0.dupe().unwrap())
 }
 
-pub(crate) fn get_class_field_from_current_class_only<'a>(
+fn get_class_field_from_current_class_only<'a>(
     class: &Class,
     field_name: &Name,
     context: &'a ModuleAnswersContext,

@@ -159,7 +159,7 @@ impl TestSubscriber {
 
 /// Progress bar subscriber that shows the progress of the computation.
 /// Slightly tweaked to never show decreasing percentages.
-pub(crate) struct ProgressBarSubscriber {
+struct ProgressBarSubscriber {
     /// The actual progress bar drawn to the screen.
     progress_bar: ProgressBar,
     /// The mutable data we have.
@@ -250,7 +250,7 @@ impl ProgressBarSubscriber {
 /// A simple progress bar subscriber that prints log-style progress messages.
 /// Suitable for non-interactive environments (e.g., when output is piped to a file
 /// or when pyrefly is invoked by another tool like pysa).
-pub(crate) struct SimpleProgressBarSubscriber {
+struct SimpleProgressBarSubscriber {
     state: Mutex<ProgressBarState>,
 }
 

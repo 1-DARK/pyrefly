@@ -31,7 +31,7 @@ use crate::report::pysa::function::FunctionRef;
 use crate::report::pysa::function::should_export_decorated_function;
 use crate::report::pysa::module::ModuleId;
 
-pub(crate) enum Scope {
+enum Scope {
     TopLevel,
     ExportedFunction {
         function_id: FunctionId,

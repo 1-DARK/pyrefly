@@ -212,7 +212,7 @@ impl Step {
 /// Atomic storage for `Option<Step>`, using `AtomicU8` with a sentinel
 /// for `None`. Encapsulates the `Step` <-> `u8` encoding.
 #[derive(Debug)]
-pub(crate) struct AtomicStep(AtomicU8);
+struct AtomicStep(AtomicU8);
 
 impl AtomicStep {
     pub(crate) fn new(step: Option<Step>) -> Self {
@@ -232,7 +232,7 @@ impl AtomicStep {
     /// Store a specific completed step with release ordering.
     /// This is the synchronization point: readers seeing this value
     /// are guaranteed to see the step data stored before this call.
-    pub(crate) fn store_completed(&self, step: Step) {
+    fn store_completed(&self, step: Step) {
         self.0.store(step.to_u8(), Ordering::Release);
     }
 

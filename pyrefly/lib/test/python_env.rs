@@ -63,7 +63,7 @@ pub(crate) struct TestPackage {
 
 impl TestPackage {
     /// Create a package with a src-layout: `{project_root}/src/{package_name}/`.
-    pub(crate) fn src_layout(project_root: impl Into<PathBuf>, name: &str, version: &str) -> Self {
+    fn src_layout(project_root: impl Into<PathBuf>, name: &str, version: &str) -> Self {
         let project_root = project_root.into();
         let normalized = name.replace('-', "_");
         let import_root = project_root.join("src");

@@ -82,7 +82,7 @@ pub trait ConfigConfigurer: Send + Sync + 'static {
 /// A basic [`ConfigConfigurer`] implementation that only calls [`ConfigFile::configure_at()`]
 /// and returns the configured config. Any errors are ignored, and an empty [`Vec<ConfigError>`]
 /// is always returned.
-pub(crate) struct DefaultConfigConfigurer {}
+struct DefaultConfigConfigurer {}
 
 impl ConfigConfigurer for DefaultConfigConfigurer {
     fn configure(

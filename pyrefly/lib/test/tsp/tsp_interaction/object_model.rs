@@ -501,7 +501,7 @@ impl TestTspClient {
         }
     }
 
-    pub(crate) fn expect_message_helper<F>(&self, expected_msg: Message, should_skip: F)
+    fn expect_message_helper<F>(&self, expected_msg: Message, should_skip: F)
     where
         F: Fn(&Message) -> bool,
     {

@@ -529,7 +529,7 @@ impl LoaderFindCache {
     }
 
     #[allow(unused)] // will be used soon
-    pub(crate) fn find_import_with_phantom_paths(
+    fn find_import_with_phantom_paths(
         &self,
         module: ModuleName,
         origin: Option<&ModulePath>,

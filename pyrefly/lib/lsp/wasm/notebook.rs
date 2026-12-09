@@ -181,7 +181,7 @@ pub(crate) struct ExecutionSummary {
 /// @since 3.17.0
 #[derive(Debug, Eq, PartialEq, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct NotebookCellTextDocumentFilter {
+struct NotebookCellTextDocumentFilter {
     /// A filter that matches against the notebook
     /// containing the notebook cell. If a string
     /// value is provided it matches against the
@@ -198,7 +198,7 @@ pub(crate) struct NotebookCellTextDocumentFilter {
 
 #[derive(Debug, Eq, PartialEq, Clone, Deserialize, Serialize)]
 #[serde(untagged)]
-pub(crate) enum NotebookDocumentFilterOrString {
+enum NotebookDocumentFilterOrString {
     String(String),
     Filter(NotebookDocumentFilter),
 }
@@ -209,7 +209,7 @@ pub(crate) enum NotebookDocumentFilterOrString {
 /// @since 3.17.0
 #[derive(Debug, Eq, PartialEq, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct NotebookDocumentFilter {
+struct NotebookDocumentFilter {
     /// The type of the enclosing notebook.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notebook_type: Option<String>,

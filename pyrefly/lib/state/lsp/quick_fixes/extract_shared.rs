@@ -45,7 +45,7 @@ pub(crate) const DEFAULT_INDENT: &str = "    ";
 
 /// Visits referenced calls in a root expression's callee chain. Their argument ranges are
 /// disjoint, unlike references nested inside an enclosing call's arguments.
-pub(crate) fn visit_referenced_calls(
+fn visit_referenced_calls(
     ast: &ModModule,
     references: &HashSet<TextRange>,
     mut visit: impl FnMut(&ExprCall),
@@ -643,7 +643,7 @@ pub(crate) fn target_insertion_point(
 }
 
 /// Return the `pass` statement if the class body contains only a docstring and a single `pass`.
-pub(crate) fn replaceable_pass_stmt(class_def: &StmtClassDef) -> Option<&Stmt> {
+fn replaceable_pass_stmt(class_def: &StmtClassDef) -> Option<&Stmt> {
     let mut non_docstring = class_def
         .body
         .iter()

@@ -69,7 +69,7 @@ pub(crate) fn debug_info(
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct DebugInfo {
+struct DebugInfo {
     modules: SmallMap<ModuleName, Module>,
 }
 

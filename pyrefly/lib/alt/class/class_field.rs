@@ -709,7 +709,7 @@ impl ClassField {
         }
     }
 
-    pub(crate) fn instantiate_helper(&self, f: &mut dyn FnMut(&mut Type)) -> Self {
+    fn instantiate_helper(&self, f: &mut dyn FnMut(&mut Type)) -> Self {
         match &self.0 {
             ClassFieldInner::Property { ty, is_abstract } => {
                 let mut ty = ty.clone();
@@ -5998,7 +5998,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// member of an earlier ancestor's own bases first (e.g. `A.f` instead of
     /// `D.f` for `class C(B, D)`). Generic substitutions are preserved via
     /// instantiation against each ancestor.
-    pub(crate) fn inherited_member_where<T>(
+    fn inherited_member_where<T>(
         &self,
         cls: &Class,
         name: &Name,

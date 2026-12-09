@@ -6,18 +6,18 @@
  */
 
 pub(crate) mod annotation_renderer;
-pub(crate) mod dirty;
-pub(crate) mod epoch;
+mod dirty;
+mod epoch;
 pub(crate) mod errors;
 pub(crate) mod ide;
-pub(crate) mod import_cycles;
-pub(crate) mod import_tracker;
+mod import_cycles;
+mod import_tracker;
 pub(crate) mod load;
 pub(crate) mod loader;
 pub(crate) mod lsp;
-pub(crate) mod lsp_attributes;
-pub(crate) mod memory;
-pub(crate) mod module;
+mod lsp_attributes;
+mod memory;
+mod module;
 pub(crate) mod notebook;
 pub(crate) mod pytest;
 pub(crate) mod require;

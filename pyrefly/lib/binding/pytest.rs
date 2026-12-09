@@ -249,7 +249,7 @@ fn parametrize_names(expr: &Expr) -> Option<Vec<Name>> {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct PytestFixtureDefinitions {
+struct PytestFixtureDefinitions {
     module: Option<ShortIdentifier>,
     classes: SmallMap<Idx<KeyClass>, ShortIdentifier>,
 }

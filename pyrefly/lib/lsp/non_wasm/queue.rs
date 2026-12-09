@@ -363,7 +363,7 @@ impl LspQueue {
     }
 }
 
-pub(crate) struct HeavyTask(
+struct HeavyTask(
     Box<dyn FnOnce(&Server, &dyn Telemetry, &mut TelemetryEvent) + Send + Sync + 'static>,
 );
 

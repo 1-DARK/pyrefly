@@ -54,7 +54,7 @@ pub(crate) const FROZEN: Name = Name::new_static("frozen");
 pub(crate) const FROZEN_DEFAULT: bool = false;
 pub(crate) const EXTRA: Name = Name::new_static("extra");
 pub(crate) const GET_PYDANTIC_CORE_SCHEMA: Name = Name::new_static("__get_pydantic_core_schema__");
-pub(crate) const ALIAS_GENERATOR: Name = Name::new_static("alias_generator");
+const ALIAS_GENERATOR: Name = Name::new_static("alias_generator");
 
 #[derive(Debug, Clone, PartialEq, Eq, TypeEq, VisitMut)]
 pub enum PydanticAliasGenerator {

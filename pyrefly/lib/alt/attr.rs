@@ -504,7 +504,7 @@ impl NotFoundOn {
 }
 
 impl InternalError {
-    pub(crate) fn add_to(
+    fn add_to(
         self,
         env: &dyn TypeEnv,
         errors: &ErrorCollector,

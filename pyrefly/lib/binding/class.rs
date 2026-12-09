@@ -1070,7 +1070,7 @@ impl<'a> BindingsBuilder<'a> {
 
     /// Like `bind_unread_argument`, for the keyword arguments of a functional
     /// class definition that reads none of them.
-    pub(crate) fn bind_unread_keywords(&mut self, keywords: &mut [Keyword]) {
+    fn bind_unread_keywords(&mut self, keywords: &mut [Keyword]) {
         for kw in keywords.iter_mut() {
             self.bind_unread_argument(&mut kw.value);
         }

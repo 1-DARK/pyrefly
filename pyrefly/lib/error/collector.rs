@@ -61,11 +61,7 @@ impl ModuleDiagnostics {
     }
 
     /// Replay diagnostics that remain valid in the receiving context.
-    pub(crate) fn replay_filtered(
-        &self,
-        errors: &ErrorCollector,
-        mut keep: impl FnMut(&Error) -> bool,
-    ) {
+    fn replay_filtered(&self, errors: &ErrorCollector, mut keep: impl FnMut(&Error) -> bool) {
         if errors.is_active() {
             let replayed = ModuleErrors {
                 clean: true,
@@ -342,7 +338,7 @@ pub(crate) struct BorrowedCollectedErrors<'a> {
     pub(crate) hints: Vec<CollectedDiagnostic<'a>>,
     pub(crate) directives: Vec<CollectedDiagnostic<'a>>,
     pub(crate) suppressed: Vec<CollectedDiagnostic<'a>>,
-    pub(crate) disabled: Vec<CollectedDiagnostic<'a>>,
+    disabled: Vec<CollectedDiagnostic<'a>>,
 }
 
 impl BorrowedCollectedErrors<'_> {

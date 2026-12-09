@@ -205,7 +205,7 @@ const MAX_OVERLOAD_ROWS: usize = 64;
 
 /// The types implied by one consistent combination of overload branches across a call.
 #[derive(Clone, Debug)]
-pub(crate) struct OverloadRow {
+struct OverloadRow {
     values: SmallMap<Var, Type>,
 }
 

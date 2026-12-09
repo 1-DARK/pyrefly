@@ -235,7 +235,7 @@ pub enum TypeShapeTrait {
 /// Thin wrapper around `LinedBuffer::python_ast_range_for_expr` that accepts
 /// a `ModuleInfo` for convenience. Callers with direct access to a
 /// `LinedBuffer` can call the method directly.
-pub(crate) fn python_ast_range_for_expr(
+fn python_ast_range_for_expr(
     module_info: &ModuleInfo,
     original_range: TextRange,
     expr: &Expr,
@@ -1001,7 +1001,7 @@ impl<'a> CalleesWithLocation<'a> {
             .sorted_by(|a, b| a.target.cmp(&b.target))
             .collect_vec()
     }
-    pub(crate) fn callee_from_type(
+    fn callee_from_type(
         &self,
         ty: &Type,
         call_target: Option<&Expr>,

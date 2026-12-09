@@ -137,7 +137,7 @@ mod quick_fixes;
 pub(crate) use self::quick_fixes::add_override::override_in_scope;
 pub(crate) use self::quick_fixes::implement_abstract_members::MemberRenderer;
 pub(crate) use self::quick_fixes::line_indent_and_start;
-pub(crate) use self::quick_fixes::move_module::MoveModuleMemberContext;
+use self::quick_fixes::move_module::MoveModuleMemberContext;
 pub(crate) use self::quick_fixes::types::LocalRefactorCodeAction;
 
 #[derive(Debug)]
@@ -163,7 +163,7 @@ pub(crate) struct OperatorCall<'a> {
     /// operand. It holds only the operator, parentheses, and trivia.
     pub(crate) operator_range: TextRange,
     /// The range of the whole operation.
-    pub(crate) range: TextRange,
+    range: TextRange,
     /// The `(receiver, dunder)` pairs that the operator can call, in the order that Python tries
     /// them. It is empty for `is`, `is not`, and `not`, which call no dunder method.
     pub(crate) dunders: Vec<(&'a Expr, Name)>,
@@ -652,7 +652,7 @@ pub(crate) fn attribute_symbol_kind_from_type(ty: &Type, env: &dyn TypeEnv) -> S
 /// Generic helper to visit keyword arguments with a custom handler.
 /// The handler receives the keyword index and reference, and returns true to stop iteration.
 /// This function will also take in a generic function which is used a filter
-pub(crate) fn visit_keyword_arguments_until_match<F>(call: &ExprCall, mut filter: F) -> bool
+fn visit_keyword_arguments_until_match<F>(call: &ExprCall, mut filter: F) -> bool
 where
     F: FnMut(usize, &Keyword) -> bool,
 {
@@ -666,11 +666,7 @@ where
 
 /// For relative imports (dots > 0), resolve the module name using
 /// the current file's module name as context.
-pub(crate) fn resolve_relative_module_name(
-    handle: &Handle,
-    module_name: ModuleName,
-    dots: u32,
-) -> ModuleName {
+fn resolve_relative_module_name(handle: &Handle, module_name: ModuleName, dots: u32) -> ModuleName {
     if dots > 0 {
         let is_init = handle.path().is_init();
         let suffix = if module_name.as_str().is_empty() {
@@ -5469,7 +5465,7 @@ impl<'a> Transaction<'a> {
     }
 
     /// Returns implicit constructor-protocol references to a definition in `handle`.
-    pub(crate) fn constructor_references_from_definition(
+    fn constructor_references_from_definition(
         &self,
         handle: &Handle,
         definition_metadata: &DefinitionMetadata,

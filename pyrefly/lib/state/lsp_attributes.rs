@@ -20,7 +20,7 @@ use crate::export::doc_ranges::class_doc_ranges;
 use crate::export::doc_ranges::function_doc_ranges;
 
 #[derive(Debug, Clone)]
-pub(crate) enum AttributeKind {
+enum AttributeKind {
     Function,
     Class,
     Assignment,
@@ -28,8 +28,8 @@ pub(crate) enum AttributeKind {
 
 #[derive(Debug, Clone)]
 pub(crate) struct AttributeContext {
-    pub(crate) parent_classes: Vec<ruff_python_ast::name::Name>,
-    pub(crate) kind: AttributeKind,
+    parent_classes: Vec<ruff_python_ast::name::Name>,
+    kind: AttributeKind,
 }
 
 impl AttributeContext {

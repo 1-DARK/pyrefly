@@ -11,13 +11,13 @@
 //! conversion without linking the native server or its transports.
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) mod requests;
+mod requests;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod server;
 pub(crate) mod type_conversion;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod type_facts;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) mod validation;
+mod validation;
 
 pub(crate) use type_conversion::convert_type_in_transaction;

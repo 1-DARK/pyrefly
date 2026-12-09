@@ -6,8 +6,8 @@
  */
 
 use pyrefly_build::handle::Handle;
-pub(crate) use pyrefly_glean_schema::report::glean::facts;
-pub(crate) use pyrefly_glean_schema::report::glean::schema;
+use pyrefly_glean_schema::report::glean::facts;
+use pyrefly_glean_schema::report::glean::schema;
 
 use crate::state::state::Transaction;
 

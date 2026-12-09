@@ -17,7 +17,7 @@ use xxhash_rust::xxh64::Xxh64;
 
 use crate::error::error::ReportedError;
 
-pub(crate) fn severity_to_code_climate_str(severity: Severity) -> Option<&'static str> {
+fn severity_to_code_climate_str(severity: Severity) -> Option<&'static str> {
     match severity {
         Severity::Ignore => None,
         Severity::Hint | Severity::Info => Some("info"),
@@ -32,7 +32,7 @@ pub(crate) fn severity_to_code_climate_str(severity: Severity) -> Option<&'stati
 /// Used to serialize errors for platforms that expect the CodeClimate format, like GitLab CI/CD's
 /// Code Quality report artifact <https://docs.gitlab.com/ci/testing/code_quality>.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
-pub(crate) struct CodeClimateIssue {
+struct CodeClimateIssue {
     #[serde(rename = "type")]
     issue_type: String,
     check_name: String,

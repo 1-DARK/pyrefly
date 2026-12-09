@@ -120,7 +120,7 @@ impl ClassNamesFromType {
         self.prepend_modifier(TypeModifier::Awaitable)
     }
 
-    pub(crate) fn prepend_coroutine(self) -> ClassNamesFromType {
+    fn prepend_coroutine(self) -> ClassNamesFromType {
         self.prepend_modifier(TypeModifier::Coroutine)
     }
 

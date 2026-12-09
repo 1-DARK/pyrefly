@@ -186,7 +186,7 @@ impl<'a> BindingsBuilder<'a> {
     ///
     /// Return the value of the attribute assignment (as an ExprOrBinding);
     /// this might be used to record self-attribute assignments.
-    pub(crate) fn bind_attr_assign_impl(
+    fn bind_attr_assign_impl(
         &mut self,
         mut attr: ExprAttribute,
         mut assigned: Option<&mut Expr>,
@@ -258,7 +258,7 @@ impl<'a> BindingsBuilder<'a> {
 
     /// Create a binding to verify that a subscript assignment is valid and
     /// potentially narrow (or invalidate narrows on) the name assigned to.
-    pub(crate) fn bind_subscript_assign_impl(
+    fn bind_subscript_assign_impl(
         &mut self,
         mut subscript: ExprSubscript,
         mut assigned: Option<&mut Expr>,

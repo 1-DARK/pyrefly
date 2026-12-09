@@ -1385,7 +1385,7 @@ impl CalcStack {
 /// The variants are ordered by "advancement" (Fresh < InProgress < HasPlaceholder < Done).
 /// The `advancement_rank()` method encodes this ordering for use during SCC merge.
 #[derive(Debug)]
-pub(crate) enum SccNodeState {
+enum SccNodeState {
     /// Node is queued for the iterative driver and has no live calculation.
     Fresh,
     /// Node has a live calculation on the Rust call stack.
@@ -1450,7 +1450,7 @@ enum BindingAction<'answer> {
 /// Iteration state is SCC-scoped so that disjoint SCCs can iterate
 /// independently.
 #[derive(Debug)]
-pub(crate) struct SccIterationState {
+struct SccIterationState {
     /// Current iteration number (starts at 1).
     pub iteration: u32,
     /// Current and previous answer generations. `NeedsDemotion` means SCC
@@ -1482,7 +1482,7 @@ pub(crate) struct SccIterationState {
 /// often need to drop that borrow before mutating. This enum captures just
 /// enough information to decide what action to take.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SccNodeStateKind {
+enum SccNodeStateKind {
     /// Node has not been processed yet in this iteration.
     Fresh,
     /// Node is in progress and a previous answer is available for warm-start.
@@ -1546,7 +1546,7 @@ impl SccOwner {
 /// enforces LIFO ordering, so we only need to track the state of each
 /// participant (Fresh/InProgress/Done).
 #[derive(Debug)]
-pub(crate) struct Scc {
+struct Scc {
     /// State of each participant in this SCC.
     /// Keys are all participants; values track their computation state.
     node_state: BTreeMap<CalcId, SccNodeState>,
@@ -2059,7 +2059,7 @@ impl ThreadState {
     }
 
     /// Append an expected type trace to the active sink. No-op if no sink is installed.
-    pub(crate) fn record_expected_type_trace(&self, loc: TextRange, ty: Arc<Type>) {
+    fn record_expected_type_trace(&self, loc: TextRange, ty: Arc<Type>) {
         if let Some(sink) = self.trace_sink.borrow_mut().as_mut() {
             sink.expected_types.insert(loc, ty);
         }
@@ -2701,7 +2701,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Record an expected type trace.
-    pub(crate) fn record_expected_type_trace(&self, loc: TextRange, ty: &Type) {
+    fn record_expected_type_trace(&self, loc: TextRange, ty: &Type) {
         // Guard on the trace sink before cloning: in a normal (non-tracing) check
         // there is no sink installed, so the clone would be pure waste.
         if self.current().tracing_enabled() {

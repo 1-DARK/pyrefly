@@ -289,7 +289,7 @@ pub(crate) fn is_pytest_fixture_parameter_context(
         || is_pytest_test_function(function_def, class_is_test)
 }
 
-pub(crate) fn find_pytest_fixture_definitions_in_module(
+fn find_pytest_fixture_definitions_in_module(
     module: &ModModule,
     bindings: &Bindings,
     fixture_name: &Name,

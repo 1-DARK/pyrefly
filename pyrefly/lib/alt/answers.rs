@@ -348,7 +348,7 @@ impl VisitMut<Type> for OverloadedCallee {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct Traces {
+struct Traces {
     types: SmallMap<TextRange, Arc<Type>>,
     /// A map from (range of callee, overload information)
     overloaded_callees: SmallMap<TextRange, OverloadedCallee>,
@@ -999,7 +999,7 @@ table!(
 );
 
 #[derive(Debug)]
-pub(crate) struct SolutionsData {
+struct SolutionsData {
     table: SolutionsTable,
 }
 
@@ -2062,7 +2062,7 @@ impl Answers {
 
     /// Merge accumulated trace side effects into the persisted trace store.
     /// No-op if tracing is not enabled.
-    pub(crate) fn merge_trace_side_effects(&self, side_effects: TraceSideEffects) {
+    fn merge_trace_side_effects(&self, side_effects: TraceSideEffects) {
         if let Some(trace_store) = &self.trace {
             trace_store.lock().merge(side_effects);
         }

@@ -5,9 +5,9 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-pub(crate) mod ast_visitor;
+mod ast_visitor;
 pub(crate) mod call_graph;
-pub(crate) mod capnp_writer;
+mod capnp_writer;
 pub(crate) mod captured_variable;
 pub(crate) mod class;
 pub(crate) mod collect;
@@ -17,14 +17,14 @@ pub(crate) mod global_variable;
 pub(crate) mod is_test_module;
 pub(crate) mod location;
 pub(crate) mod module;
-pub(crate) mod module_index;
+mod module_index;
 pub(crate) mod override_graph;
 #[allow(clippy::all)]
 #[expect(unreachable_pub, reason = "Generated code")]
 pub(crate) mod pysa_report_capnp;
 pub(crate) mod scope;
-pub(crate) mod step_logger;
-pub(crate) mod type_of_expression;
+mod step_logger;
+mod type_of_expression;
 pub(crate) mod types;
 
 use core::panic;
@@ -98,7 +98,7 @@ pub enum PysaFormat {
 }
 
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct PysaProjectModule {
+struct PysaProjectModule {
     pub module_id: ModuleId,
     pub module_name: ModuleName,        // e.g, `foo.bar`
     pub source_path: ModulePathDetails, // Path to the source code
@@ -121,7 +121,7 @@ pub(crate) struct PysaProjectModule {
 
 /// Format of the index file `pyrefly.pysa.json`
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct PysaProjectFile {
+struct PysaProjectFile {
     pub format_version: u32,
     pub modules: HashMap<ModuleId, PysaProjectModule>,
     pub builtin_module_ids: Vec<ModuleId>,
@@ -133,7 +133,7 @@ pub(crate) struct PysaProjectFile {
 
 /// Format of the file `definitions/id-my.module.json` containing all definitions
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct PysaModuleDefinitions {
+struct PysaModuleDefinitions {
     pub format_version: u32,
     pub module_id: ModuleId,
     pub module_name: ModuleName,
@@ -145,11 +145,11 @@ pub(crate) struct PysaModuleDefinitions {
 
 /// Type identifier within a function's deduplicated type table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
-pub(crate) struct LocalTypeId(pub u32);
+struct LocalTypeId(pub u32);
 
 /// Per-function type-of-expression data, with deduplicated types.
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct FunctionTypeOfExpressions {
+struct FunctionTypeOfExpressions {
     /// Deduplicated type table. `LocalTypeId(n)` refers to `type_table[n]`.
     pub type_table: Vec<PysaType>,
     /// Map from expression location to its LocalTypeId in the type table.
@@ -158,7 +158,7 @@ pub(crate) struct FunctionTypeOfExpressions {
 
 /// Format of the file `type_of_expressions/id-my.module.json` containing type of expressions
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct PysaModuleTypeOfExpressions {
+struct PysaModuleTypeOfExpressions {
     pub format_version: u32,
     pub module_id: ModuleId,
     pub module_name: ModuleName,
@@ -168,7 +168,7 @@ pub(crate) struct PysaModuleTypeOfExpressions {
 
 /// Format of the file `call_graphs/id-my.module.json` containing module call graphs
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct PysaModuleCallGraphs {
+struct PysaModuleCallGraphs {
     pub format_version: u32,
     pub module_id: ModuleId,
     pub module_name: ModuleName,
@@ -364,7 +364,7 @@ fn absolutize_source_path(details: &ModulePathDetails) -> ModulePathDetails {
     }
 }
 
-pub(crate) fn export_module_definitions(
+fn export_module_definitions(
     context: &ModuleContext,
     captured_variables: &ModuleCapturedVariables<FunctionRef>,
     reversed_override_graph: &ModuleReversedOverrideGraph,
@@ -388,9 +388,7 @@ pub(crate) fn export_module_definitions(
     }
 }
 
-pub(crate) fn export_module_type_of_expressions(
-    context: &ModuleContext,
-) -> PysaModuleTypeOfExpressions {
+fn export_module_type_of_expressions(context: &ModuleContext) -> PysaModuleTypeOfExpressions {
     let functions = export_type_of_expressions(context);
     PysaModuleTypeOfExpressions {
         format_version: 1,
@@ -401,7 +399,7 @@ pub(crate) fn export_module_type_of_expressions(
     }
 }
 
-pub(crate) fn export_module_call_graphs(
+fn export_module_call_graphs(
     context: &ModuleContext,
     captured_variables: &ModuleCapturedVariables<FunctionRef>,
 ) -> PysaModuleCallGraphs {
@@ -533,7 +531,7 @@ fn write_typeshed_files(results_directory: &Path) -> anyhow::Result<()> {
 }
 
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct PysaTypeError {
+struct PysaTypeError {
     pub module_name: ModuleName,
     pub module_path: ModulePathDetails,
     pub location: PysaLocation,
@@ -542,7 +540,7 @@ pub(crate) struct PysaTypeError {
 }
 
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct PysaTypeErrorsFile {
+struct PysaTypeErrorsFile {
     pub format_version: u32,
     pub errors: Vec<PysaTypeError>,
 }

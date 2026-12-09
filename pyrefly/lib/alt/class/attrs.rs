@@ -82,7 +82,7 @@ pub(crate) fn is_attrs_setters_frozen(ty: &Type, env: &dyn TypeEnv) -> bool {
 /// Recognizes `attr.setters.pipe` / `attrs.setters.pipe`, the combinator that runs several
 /// `on_setattr` hooks in sequence. A `pipe(...)` containing `setters.frozen` still freezes the
 /// attribute, so we look through it at its arguments.
-pub(crate) fn is_attrs_setters_pipe(ty: &Type, env: &dyn TypeEnv) -> bool {
+fn is_attrs_setters_pipe(ty: &Type, env: &dyn TypeEnv) -> bool {
     if let Type::Function(f) = ty
         && let FunctionKind::Def(id) = &f.metadata.kind
     {

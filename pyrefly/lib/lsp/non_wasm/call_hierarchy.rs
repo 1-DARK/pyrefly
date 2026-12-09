@@ -77,7 +77,7 @@ pub(crate) fn find_function_at_position_in_ast(
 /// information needed to represent it in the call hierarchy.
 /// For module-level code (e.g., `if __name__ == "__main__":`), returns
 /// the module name with `<module>` suffix.
-pub(crate) fn find_containing_function_for_call(
+fn find_containing_function_for_call(
     module_name: ModuleName,
     ast: &ModModule,
     position: TextSize,

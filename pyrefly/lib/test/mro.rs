@@ -15,11 +15,7 @@ use crate::test::util::get_class;
 use crate::test::util::mk_state;
 use crate::testcase;
 
-pub(crate) fn get_class_mro<'a>(
-    name: &str,
-    handle: &Handle,
-    reader: &'a StateReader<'_>,
-) -> &'a ClassMro {
+fn get_class_mro<'a>(name: &str, handle: &Handle, reader: &'a StateReader<'_>) -> &'a ClassMro {
     let cls = get_class(name, handle, reader);
     reader
         .get_solutions(handle)

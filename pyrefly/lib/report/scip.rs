@@ -224,11 +224,7 @@ impl<W: Write + Send> ScipWriter<W> {
     }
 
     /// Builds the document of `handle`, if it is one of the indexed files.
-    pub(crate) fn write_document(
-        &self,
-        transaction: &Transaction,
-        handle: &Handle,
-    ) -> anyhow::Result<()> {
+    fn write_document(&self, transaction: &Transaction, handle: &Handle) -> anyhow::Result<()> {
         if !self.handles.contains(handle) {
             return Ok(());
         }

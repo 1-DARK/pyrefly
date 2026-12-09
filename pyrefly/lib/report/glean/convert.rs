@@ -69,7 +69,7 @@ use crate::types::types::Type;
 const TYPE_SEPARATORS: [char; 12] = [',', '|', '[', ']', '{', '}', '(', ')', '=', ':', '\'', '"'];
 
 #[derive(Clone, Debug)]
-pub(crate) struct DefinitionLocation {
+struct DefinitionLocation {
     pub name: String,
     pub file: Option<src::File>,
 }

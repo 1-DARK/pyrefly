@@ -8315,7 +8315,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         cls.is(KnownClass::ShapeExtensionsIntTuple)
     }
 
-    pub(crate) fn is_int_tuples_class(&self, cls: &Class) -> bool {
+    fn is_int_tuples_class(&self, cls: &Class) -> bool {
         cls.is(KnownClass::ShapeExtensionsIntTuples)
     }
 
@@ -8325,7 +8325,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         )))
     }
 
-    pub(crate) fn bare_int_tuples(&self) -> Type {
+    fn bare_int_tuples(&self) -> Type {
         self.heap.mk_tuple(Tuple::Unbounded(Box::new(
             self.heap.mk_int_tuple(IntTuple::shapeless()),
         )))

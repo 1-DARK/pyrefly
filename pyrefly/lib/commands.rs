@@ -6,26 +6,26 @@
  */
 
 pub(crate) mod all;
-pub(crate) mod bazel_check;
-pub(crate) mod buck_check;
+mod bazel_check;
+mod buck_check;
 pub(crate) mod check;
 pub(crate) mod config_finder;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) mod coverage;
-pub(crate) mod dump_config;
+mod coverage;
+mod dump_config;
 pub(crate) mod files;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) mod infer;
+mod infer;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) mod init;
+mod init;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod lsp;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) mod query;
+mod query;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) mod stubgen;
+mod stubgen;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) mod suppress;
+mod suppress;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod tsp;
 #[cfg(not(target_arch = "wasm32"))]

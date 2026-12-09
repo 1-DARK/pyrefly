@@ -11,7 +11,7 @@ use std::hash::Hash;
 /// Collects all key-value pairs from the iterator into a HashMap,
 /// but fails if there are duplicate keys.
 /// This is similar to `.collect::<HashMap<K, V>>()`.
-pub(crate) fn collect_no_duplicate_keys<K, V>(
+fn collect_no_duplicate_keys<K, V>(
     mut iter: impl Iterator<Item = (K, V)>,
 ) -> Result<HashMap<K, V>, ()>
 where

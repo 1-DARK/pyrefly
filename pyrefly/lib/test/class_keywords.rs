@@ -18,7 +18,7 @@ use crate::types::class::ClassType;
 use crate::types::literal::Lit;
 use crate::types::types::Type;
 
-pub(crate) fn get_class_metadata<'a>(
+fn get_class_metadata<'a>(
     name: &str,
     handle: &Handle,
     reader: &'a StateReader<'_>,

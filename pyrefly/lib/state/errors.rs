@@ -812,7 +812,7 @@ impl Errors {
 
     /// Collects errors for the unused ignore comments of one module, given the module's
     /// diagnostics that a suppression affects.
-    pub(crate) fn collect_unused_ignore_errors_for_module<'a>(
+    fn collect_unused_ignore_errors_for_module<'a>(
         LoadErrors {
             load,
             module_ranges,

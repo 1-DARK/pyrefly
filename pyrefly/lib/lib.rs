@@ -48,7 +48,7 @@ mod report;
 // Re-export the generated Cap'n Proto module at crate root, because the generated
 // code references types via `crate::pysa_report_capnp::...`.
 #[allow(clippy::all)]
-pub(crate) use report::pysa::pysa_report_capnp;
+use report::pysa::pysa_report_capnp;
 mod solver;
 mod state;
 #[cfg(not(target_arch = "wasm32"))]
@@ -58,7 +58,7 @@ mod test;
 #[cfg(any(not(target_arch = "wasm32"), target_os = "wasi"))]
 mod tsp;
 
-pub(crate) use compat::*;
+use compat::*;
 pub use pyrefly_util::version::VERSION;
 
 /// This interface is NOT stable and should not be relied upon.

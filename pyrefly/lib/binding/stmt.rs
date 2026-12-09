@@ -123,7 +123,7 @@ use crate::types::types::AnyStyle;
 /// Special import function names. These are runtime functions that dynamically import
 /// thrift types or other Python modules. We recognize them so we can synthesize
 /// equivalent import bindings for type checking.
-pub(crate) const SPECIAL_IMPORT_FUNCTIONS: &[&str] = &[
+const SPECIAL_IMPORT_FUNCTIONS: &[&str] = &[
     "import_thrift",
     "importThrift",
     "import_python",
@@ -299,7 +299,7 @@ impl LoopMentions {
             .expect("walking a loop finds its names")
     }
 
-    pub(crate) fn walk_for(&mut self, x: &StmtFor) {
+    fn walk_for(&mut self, x: &StmtFor) {
         // The header's names count for the enclosing loops, whose code contains it, but not for
         // this loop. The iterable is evaluated once, before the first iteration, so no iteration
         // changes what it reads. The targets are rebound at the start of every iteration, so
@@ -314,7 +314,7 @@ impl LoopMentions {
         });
     }
 
-    pub(crate) fn walk_while(&mut self, x: &StmtWhile) {
+    fn walk_while(&mut self, x: &StmtWhile) {
         self.walk_loop(x.range, |this| {
             this.visit_expr(&x.test);
             this.visit_body(&x.body);
@@ -1083,7 +1083,7 @@ impl<'a> BindingsBuilder<'a> {
     }
 
     /// Bind the annotation in an `AnnAssign`
-    pub(crate) fn bind_annotation(
+    fn bind_annotation(
         &mut self,
         name: &Identifier,
         annotation: &mut Expr,

@@ -19,7 +19,7 @@
 //! ```
 
 pub(crate) mod collect;
-pub(crate) mod convert;
+mod convert;
 pub(crate) mod display;
 pub(crate) mod types;
 

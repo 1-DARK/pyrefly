@@ -1384,7 +1384,7 @@ impl BindingTable {
         self.insert_idx(idx, value)
     }
 
-    pub(crate) fn insert_idx<K: Keyed>(&mut self, idx: Idx<K>, value: K::Value) -> Idx<K>
+    fn insert_idx<K: Keyed>(&mut self, idx: Idx<K>, value: K::Value) -> Idx<K>
     where
         BindingTable: TableKeyed<K, Value = BindingEntry<K>>,
     {
@@ -1617,7 +1617,7 @@ impl<'a> BindingsBuilder<'a> {
         }
     }
 
-    pub(crate) fn record_unused_imports(&mut self, unused: Vec<UnusedImport>) {
+    fn record_unused_imports(&mut self, unused: Vec<UnusedImport>) {
         for import in &unused {
             self.error(
                 import.range,
@@ -1652,7 +1652,7 @@ impl<'a> BindingsBuilder<'a> {
             .push((range, yield_keys, yield_from_keys));
     }
 
-    pub(crate) fn record_used_imports_from_dunder_all_names<T>(&mut self, dunder_all_names: T)
+    fn record_used_imports_from_dunder_all_names<T>(&mut self, dunder_all_names: T)
     where
         T: Iterator<Item = &'a Name>,
     {
@@ -2938,7 +2938,7 @@ impl<'a> BindingsBuilder<'a> {
     ///
     /// This is used when looking up names in static type contexts or for narrowing,
     /// where we don't want to pin partial types. Should be called after `lookup_name`.
-    pub(crate) fn mark_does_not_pin_if_first_use(&mut self, def_idx: Idx<Key>) {
+    fn mark_does_not_pin_if_first_use(&mut self, def_idx: Idx<Key>) {
         if let Some(Binding::NameAssign(na)) = self.idx_to_binding_mut(def_idx)
             && matches!(na.first_use, FirstUse::Undetermined)
         {

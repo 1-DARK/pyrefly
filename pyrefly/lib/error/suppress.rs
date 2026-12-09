@@ -56,7 +56,7 @@ pub(crate) enum CommentLocation {
 
 /// Which operations [`update_suppressions_in_files`] should perform.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SuppressionMode {
+enum SuppressionMode {
     /// Add suppression comments for non-UnusedIgnore errors.
     Add,
     /// Remove unused ignore comments for UnusedIgnore and UnusedTypeIgnore errors.

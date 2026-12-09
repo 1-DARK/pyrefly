@@ -208,8 +208,8 @@ impl<T: TspInterface> TspServer<T> {
 ///
 /// Each connection has its own response channel but shares the underlying
 /// `TspServer` core with all other connections.
-pub(crate) struct TspConnection<T: TspInterface> {
-    pub(crate) server: Arc<TspServer<T>>,
+struct TspConnection<T: TspInterface> {
+    server: Arc<TspServer<T>>,
     response_sender: crossbeam_channel::Sender<Message>,
 }
 

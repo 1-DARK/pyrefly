@@ -69,7 +69,7 @@ impl TypeErrorDisplayStatusVersion {
     /// for an unknown future version (e.g. `v3` from a VSIX newer than
     /// the binary) gets clamped to this — the closest thing we can
     /// offer to what the client opted into.
-    pub(crate) const LATEST: Self = Self::V2;
+    const LATEST: Self = Self::V2;
 }
 
 /// Resolve the wire shape from

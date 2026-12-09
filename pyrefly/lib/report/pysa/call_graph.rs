@@ -107,7 +107,7 @@ fn pysa_find_preference() -> FindPreference {
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Serialize, Hash, PartialOrd, Ord)]
-pub(crate) enum OriginKind {
+enum OriginKind {
     GetAttrConstantLiteral,
     ComparisonOperator,
     GeneratorIter,
@@ -470,7 +470,7 @@ impl Unresolved {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum MaybeResolved<T> {
+enum MaybeResolved<T> {
     Resolved(T),
     PartiallyResolved(T, UnresolvedReason),
     Unresolved(UnresolvedReason),
@@ -688,7 +688,7 @@ impl<Function: FunctionTrait> CallCallees<Function> {
         !self.is_empty() || self.is_resolved()
     }
 
-    pub(crate) fn all_targets(&self) -> impl Iterator<Item = &PysaCallTarget<Function>> {
+    fn all_targets(&self) -> impl Iterator<Item = &PysaCallTarget<Function>> {
         self.call_targets
             .iter()
             .chain(self.init_targets.iter())
@@ -787,7 +787,7 @@ impl<Function: FunctionTrait> AttributeAccessCallees<Function> {
             && self.global_targets.is_empty()
     }
 
-    pub(crate) fn all_targets(&self) -> impl Iterator<Item = &PysaCallTarget<Function>> {
+    fn all_targets(&self) -> impl Iterator<Item = &PysaCallTarget<Function>> {
         self.if_called
             .all_targets()
             .chain(self.property_setters.iter())
@@ -850,7 +850,7 @@ impl<Function: FunctionTrait> IdentifierCallees<Function> {
             && self.captured_variables.is_empty()
     }
 
-    pub(crate) fn all_targets(&self) -> impl Iterator<Item = &PysaCallTarget<Function>> {
+    fn all_targets(&self) -> impl Iterator<Item = &PysaCallTarget<Function>> {
         self.if_called.all_targets()
     }
 
@@ -895,7 +895,7 @@ impl<Function: FunctionTrait> DefineCallees<Function> {
         self.define_targets.is_empty()
     }
 
-    pub(crate) fn all_targets(&self) -> impl Iterator<Item = &PysaCallTarget<Function>> {
+    fn all_targets(&self) -> impl Iterator<Item = &PysaCallTarget<Function>> {
         self.define_targets.iter()
     }
 
@@ -929,7 +929,7 @@ impl<Function: FunctionTrait> FormatStringArtificialCallees<Function> {
         self.targets.is_empty()
     }
 
-    pub(crate) fn all_targets(&self) -> impl Iterator<Item = &PysaCallTarget<Function>> {
+    fn all_targets(&self) -> impl Iterator<Item = &PysaCallTarget<Function>> {
         self.targets.iter()
     }
 
@@ -967,7 +967,7 @@ impl<Function: FunctionTrait> FormatStringStringifyCallees<Function> {
         self.targets.is_empty()
     }
 
-    pub(crate) fn all_targets(&self) -> impl Iterator<Item = &PysaCallTarget<Function>> {
+    fn all_targets(&self) -> impl Iterator<Item = &PysaCallTarget<Function>> {
         self.targets.iter()
     }
 
@@ -1011,7 +1011,7 @@ impl<Function: FunctionTrait> ReturnShimCallees<Function> {
         self.targets.is_empty()
     }
 
-    pub(crate) fn all_targets(&self) -> impl Iterator<Item = &PysaCallTarget<Function>> {
+    fn all_targets(&self) -> impl Iterator<Item = &PysaCallTarget<Function>> {
         self.targets.iter()
     }
 
@@ -1081,9 +1081,7 @@ impl<Function: FunctionTrait> ExpressionCallees<Function> {
         }
     }
 
-    pub(crate) fn all_targets<'a>(
-        &'a self,
-    ) -> Box<dyn Iterator<Item = &'a PysaCallTarget<Function>> + 'a> {
+    fn all_targets<'a>(&'a self) -> Box<dyn Iterator<Item = &'a PysaCallTarget<Function>> + 'a> {
         match self {
             ExpressionCallees::Call(call_callees) => Box::new(call_callees.all_targets()),
             ExpressionCallees::Identifier(identifier_callees) => {
@@ -1229,7 +1227,7 @@ macro_rules! debug_println {
     };
 }
 
-pub(crate) fn has_toplevel_call(body: &[Stmt], callee_name: &str) -> bool {
+fn has_toplevel_call(body: &[Stmt], callee_name: &str) -> bool {
     body.iter().any(|stmt| match stmt {
         Stmt::Expr(stmt_expr) => match &*stmt_expr.value {
             Expr::Call(call) => match &*call.func {

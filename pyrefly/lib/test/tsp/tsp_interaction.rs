@@ -7,19 +7,19 @@
 
 //! Tests for TSP (Type Server Protocol) request handlers
 
-pub(crate) mod explicit_config;
+mod explicit_config;
 #[cfg(unix)]
-pub(crate) mod extra_connection;
-pub(crate) mod get_python_search_paths;
-pub(crate) mod get_snapshot;
-pub(crate) mod get_supported_protocol_version;
-pub(crate) mod get_type_queries;
-pub(crate) mod initial_configuration;
-pub(crate) mod initialize;
-pub(crate) mod notebook;
-pub(crate) mod object_model;
-pub(crate) mod request_errors;
-pub(crate) mod resolve_import;
-pub(crate) mod snapshot_changed;
-pub(crate) mod type_facts;
-pub(crate) mod unopened_files;
+mod extra_connection;
+mod get_python_search_paths;
+mod get_snapshot;
+mod get_supported_protocol_version;
+mod get_type_queries;
+mod initial_configuration;
+mod initialize;
+mod notebook;
+mod object_model;
+mod request_errors;
+mod resolve_import;
+mod snapshot_changed;
+mod type_facts;
+mod unopened_files;

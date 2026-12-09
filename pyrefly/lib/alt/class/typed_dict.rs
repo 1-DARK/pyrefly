@@ -74,8 +74,8 @@ const DEFAULT_PARAM: Name = Name::new_static("default");
 const UPDATE_METHOD: Name = Name::new_static("update");
 const ITEMS_METHOD: Name = Name::new_static("items");
 const VALUES_METHOD: Name = Name::new_static("values");
-pub(crate) const REQUIRED_KEYS: Name = Name::new_static("__required_keys__");
-pub(crate) const OPTIONAL_KEYS: Name = Name::new_static("__optional_keys__");
+const REQUIRED_KEYS: Name = Name::new_static("__required_keys__");
+const OPTIONAL_KEYS: Name = Name::new_static("__optional_keys__");
 
 /// The TypedDict a dict literal is being checked against. A declared TypedDict takes its
 /// fields from the class's `ClassMetadata`; an anonymous one carries them directly. This is a

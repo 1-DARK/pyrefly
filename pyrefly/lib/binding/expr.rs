@@ -175,7 +175,7 @@ pub(crate) enum TypeExpressionContext {
 
 impl Usage {
     /// The usage for a condition within an expression that has this usage.
-    pub(crate) fn as_condition(&self) -> Self {
+    fn as_condition(&self) -> Self {
         match self {
             Self::CurrentIdx(idx) | Self::Condition(idx) => Self::Condition(*idx),
             Self::Inspection | Self::Static(..) | Self::Unchecked => self.clone(),
@@ -268,11 +268,7 @@ enum TestAssertion {
 }
 
 impl TestAssertion {
-    pub(crate) fn to_narrow_ops(
-        &self,
-        builder: &BindingsBuilder,
-        args: &[Expr],
-    ) -> Option<NarrowOps> {
+    fn to_narrow_ops(&self, builder: &BindingsBuilder, args: &[Expr]) -> Option<NarrowOps> {
         match self {
             Self::AssertTrue if let Some(arg0) = args.first() => {
                 Some(NarrowOps::from_expr(builder, Some(arg0)))

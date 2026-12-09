@@ -89,7 +89,7 @@ use crate::types::env::TypeEnv;
 static SPHINX_REFERENCE_PATTERN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r":([a-zA-Z0-9_-]+):`([^`]+)`").expect("invalid regex"));
 
-pub(crate) struct HoverValue {
+struct HoverValue {
     pub kind: Option<SymbolKind>,
     pub name: Option<String>,
     pub type_: Type,

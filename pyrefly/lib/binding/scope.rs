@@ -866,7 +866,7 @@ pub(crate) enum FlowIdx {
 impl FlowIdx {
     /// The key of a value that cannot be a loop head: a flow has a loop-head value only while
     /// its loop is open, so the flows that outlive binding have none.
-    pub(crate) fn after_loops(self) -> Idx<Key> {
+    fn after_loops(self) -> Idx<Key> {
         match self {
             Self::Key(idx) => idx,
             Self::LoopHead(_) => unreachable!("a loop-head value outlived its loop"),
@@ -1229,7 +1229,7 @@ impl ScopeClass {
         }
     }
 
-    pub(crate) fn add_attributes_defined_by_method(
+    fn add_attributes_defined_by_method(
         &mut self,
         method_name: Name,
         attributes: SmallMap<Name, MethodAttribute>,
@@ -1259,7 +1259,7 @@ impl ScopeClass {
     /// established before unrecognized helper methods are processed. This ensures both
     /// that we don't produce unnecessary errors about attributes implicitly defined in
     /// unrecognized methods, and that constructors take precedence.
-    pub(crate) fn method_defined_attributes(
+    fn method_defined_attributes(
         self,
     ) -> impl Iterator<Item = (Hashed<Name>, MethodThatSetsAttr, MethodAttribute)> {
         Self::iter_attributes(self.attributes_from_recognized_methods, true).chain(
@@ -1567,7 +1567,7 @@ impl Loop {
 /// Represents forks in control flow that contain branches. Used to
 /// control how the final flow from merging branches behaves.
 #[derive(Clone, Debug)]
-pub(crate) struct Fork {
+struct Fork {
     /// The Flow that was live at the top of the fork
     base: Flow,
     /// The flow resulting from branches of the fork
@@ -2388,7 +2388,7 @@ impl Scopes {
         self.current().finally_depth > 0
     }
 
-    pub(crate) fn finally_depth(&self) -> usize {
+    fn finally_depth(&self) -> usize {
         self.current().finally_depth
     }
 
@@ -3638,7 +3638,7 @@ impl Scopes {
 
     /// Does the module have `from __future__ import annotations`?
     /// Most callers should use `BindingsBuilder::annotation_evaluation`.
-    pub(crate) fn has_future_annotations(&self) -> bool {
+    fn has_future_annotations(&self) -> bool {
         // Look up through scopes to find the module scope's flag
         for scope in self.iter_rev() {
             if matches!(scope.kind, ScopeKind::Module) {
@@ -3735,7 +3735,7 @@ impl Scopes {
     /// Add a loop exit point to the current innermost loop with the current flow.
     ///
     /// Return a bool indicating whether we were in a loop (if we weren't, we do nothing).
-    pub(crate) fn add_loop_exit(&mut self, exit: LoopExit) -> bool {
+    fn add_loop_exit(&mut self, exit: LoopExit) -> bool {
         let scope = self.current_mut();
         let Some(innermost) = scope.loops.last_mut() else {
             return false;
@@ -4791,7 +4791,7 @@ impl Scopes {
 pub(crate) struct ScopeTrace(ScopeTreeNode);
 
 impl ScopeTrace {
-    pub(crate) fn toplevel_scope(&self) -> &Scope {
+    fn toplevel_scope(&self) -> &Scope {
         &self.0.scope
     }
 

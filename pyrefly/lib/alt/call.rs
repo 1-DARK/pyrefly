@@ -173,9 +173,9 @@ pub enum CallTarget {
 /// One callable view and the return identities justified by its constructor.
 #[derive(Debug, Clone)]
 pub struct IntersectionCallTarget {
-    pub(crate) ty: Type,
+    ty: Type,
     pub(crate) target: CallTarget,
-    pub(crate) constructor_witnesses: Vec<Type>,
+    constructor_witnesses: Vec<Type>,
 }
 
 /// The inferred type of a call and the correlated overload solutions used to build it.

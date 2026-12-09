@@ -163,7 +163,7 @@ struct CachedArgument {
     traces: Option<TraceSideEffects>,
 }
 
-pub(crate) enum PreparedExprCall<'a> {
+enum PreparedExprCall<'a> {
     Resolved(Type),
     Callee(ExprCallee<'a>),
 }
@@ -1766,7 +1766,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub(crate) fn prepare_expr_call<'a>(
+    fn prepare_expr_call<'a>(
         &self,
         x: &'a ExprCall,
         errors: &ErrorCollector,
@@ -1795,7 +1795,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         })
     }
 
-    pub(crate) fn finish_prepared_expr_call(
+    fn finish_prepared_expr_call(
         &self,
         prepared: PreparedExprCall,
         hint: Option<HintRef>,

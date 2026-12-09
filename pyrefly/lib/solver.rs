@@ -7,5 +7,5 @@
 
 pub(crate) mod shape;
 pub(crate) mod solver;
-pub(crate) mod subset;
+mod subset;
 pub(crate) mod type_order;

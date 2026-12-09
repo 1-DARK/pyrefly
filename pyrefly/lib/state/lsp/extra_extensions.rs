@@ -57,7 +57,7 @@ fn find_symbol_range_in_text(content: &str, symbol: &str) -> Option<TextRange> {
 }
 
 impl Transaction<'_> {
-    pub(crate) fn config_has_extra_extensions(&self, handle: &Handle) -> bool {
+    fn config_has_extra_extensions(&self, handle: &Handle) -> bool {
         !self
             .config_finder()
             .python_file(handle.module_kind(), handle.path())
@@ -72,7 +72,7 @@ impl Transaction<'_> {
     /// This handles go-to-definition for imports from non-Python files (e.g.
     /// `.thrift`) by locating the symbol name in the source text, so the user
     /// lands on the actual definition rather than just the top of the file.
-    pub(crate) fn find_symbol_in_non_python_module(
+    fn find_symbol_in_non_python_module(
         &self,
         handle: &Handle,
         module_name: ModuleName,
@@ -320,7 +320,7 @@ impl Transaction<'_> {
 }
 
 impl FindDefinitionItemWithDocstring {
-    pub(crate) fn is_python_module(&self) -> bool {
+    fn is_python_module(&self) -> bool {
         self.module
             .path()
             .as_path()

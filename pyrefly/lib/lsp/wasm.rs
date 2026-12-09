@@ -12,6 +12,6 @@ pub(crate) mod inlay_hints;
 pub(crate) mod notebook;
 mod override_completion;
 pub(crate) mod provide_type;
-pub(crate) mod semantic_tokens;
+mod semantic_tokens;
 pub(crate) mod signature_help;
-pub(crate) mod type_source;
+mod type_source;
