@@ -478,22 +478,32 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         if field.is_none() {
             return self.heap.mk_none();
         }
-        if let Type::ClassType(field) = &field
-            && self.inherits_from_django_field(field.class_object())
-        {
-            for (param, arg) in field.targs().iter_paired() {
-                let arg = self.solver().force(arg.clone(), self);
-                if param.name().as_str() == "_GT" && !matches!(arg, Type::Any(AnyStyle::Implicit)) {
-                    return arg;
-                }
-            }
-            if let Some(member) =
-                self.get_class_member(field.class_object(), &DJANGO_PRIVATE_GET_TYPE)
-            {
-                return member.ty();
+        let Type::ClassType(field) = &field else {
+            return self.heap.mk_any_implicit();
+        };
+        // Stub releases name and order a subclass's type parameters differently, but every
+        // field is `Field[_ST, _GT]` at its root, so the read type is that base's second
+        // argument.
+        let base = if field.is(KnownClass::DjangoField) {
+            Some(field.clone())
+        } else {
+            self.get_mro_for_class(field.class_object())
+                .ancestors(self.stdlib)
+                .find(|ancestor| ancestor.is(KnownClass::DjangoField))
+                .map(|ancestor| ancestor.substitute_with(&field.substitution(), self))
+        };
+        let Some(base) = base else {
+            return self.heap.mk_any_implicit();
+        };
+        if let [_, get_type] = base.targs().as_slice() {
+            let get_type = self.solver().force(get_type.clone(), self);
+            if !matches!(get_type, Type::Any(AnyStyle::Implicit)) {
+                return get_type;
             }
         }
-        self.heap.mk_any_implicit()
+        // Stubs whose type parameters have no defaults declare the read type here instead.
+        self.get_class_member(field.class_object(), &DJANGO_PRIVATE_GET_TYPE)
+            .map_or_else(|| self.heap.mk_any_implicit(), |member| member.ty())
     }
 
     /// Resolve supported expressions to database values in the receiving row.

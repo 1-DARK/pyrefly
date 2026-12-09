@@ -433,3 +433,35 @@ for message in Message.objects.annotate(count=models.Count("recipient__subscript
     assert_type(message.count, int)
 "#,
 );
+
+// Recent django-stubs name each field's type parameters differently and give them defaults.
+// `ScoreField` also reverses their order, so only `Field`'s second argument is its read type.
+django_testcase!(
+    test_annotate_output_field_read_type_from_field_base,
+    r#"
+from typing import Generic, TypeVar, assert_type
+
+from django.db import models
+
+_ST_Score_contra = TypeVar("_ST_Score_contra", contravariant=True, default=int)
+_GT_Score_co = TypeVar("_GT_Score_co", covariant=True, default=str)
+
+class ScoreField(
+    models.IntegerField[_ST_Score_contra, _GT_Score_co],
+    Generic[_GT_Score_co, _ST_Score_contra],
+): ...
+
+class Tally(models.Count):
+    output_field = ScoreField()
+
+class Book(models.Model):
+    pages = models.IntegerField()
+
+for book in Book.objects.annotate(
+    wrapped=models.ExpressionWrapper(models.F("pages"), output_field=ScoreField()),
+    tally=Tally("pk"),
+):
+    assert_type(book.wrapped, str)
+    assert_type(book.tally, str)
+"#,
+);
