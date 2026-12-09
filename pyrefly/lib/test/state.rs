@@ -593,9 +593,8 @@ fn test_relative_import_resolves_outside_import_root_with_fallback_search_path()
     assert_eq!(
         errors,
         [
-            // bug: `from .factories import X` should resolve to `tests/factories.py`.
-            // https://github.com/facebook/pyrefly/issues/5823
-            "tests/test_a.py:1: Cannot find module `factories`",
+            // bug: a relative import should resolve without the fallback warning.
+            "tests/test_a.py:1: Import `tests.factories` was resolved relative to the importing file because it was not found on the search path or the site package path",
         ]
     );
 }

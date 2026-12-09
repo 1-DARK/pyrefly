@@ -672,15 +672,10 @@ fn find_directory_relative_fallback_import(
     find_module(
         module,
         config
-            .fallback_search_path_for_directory(origin_path.and_then(Path::parent))
-            .iter()
-            .filter(|root| {
-                // A directory inside a regular package is never an import root at runtime,
-                // since it would truncate the package's module names.
-                !["__init__.py", "__init__.pyi"]
-                    .iter()
-                    .any(|init| dir_cache.file_exists(&root.join(init)))
-            }),
+            .fallback_import_roots_for_directory(origin_path.and_then(Path::parent), |path| {
+                dir_cache.file_exists(path)
+            })
+            .iter(),
         options.module_options(style_filter, include_shape_stubs, &mut namespaces),
     )
     .or_else(|| {

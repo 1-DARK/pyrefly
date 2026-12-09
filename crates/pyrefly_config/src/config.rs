@@ -1340,6 +1340,31 @@ impl ConfigFile {
         )
     }
 
+    /// The directories on the fallback search path that can be import roots for a file in
+    /// `directory`. On the directory-relative fallback search path, a directory inside a regular
+    /// package is left out: it is never an import root at runtime, since it would truncate the
+    /// package's module names. `is_file` reports whether a path is an existing file.
+    pub fn fallback_import_roots_for_directory(
+        &self,
+        directory: Option<&Path>,
+        is_file: impl Fn(&Path) -> bool,
+    ) -> Vec<PathBuf> {
+        let directory_relative = matches!(
+            self.fallback_search_path,
+            FallbackSearchPath::DirectoryRelative(_)
+        );
+        self.fallback_search_path_for_directory(directory)
+            .iter()
+            .filter(|root| {
+                !directory_relative
+                    || !["__init__.py", "__init__.pyi"]
+                        .iter()
+                        .any(|init| is_file(&root.join(init)))
+            })
+            .cloned()
+            .collect()
+    }
+
     pub fn site_package_path(&self) -> impl Iterator<Item = &PathBuf> + Clone {
         // we can use unwrap here, because the value in the root config must
         // be set in `ConfigFile::configure()`.
@@ -1804,7 +1829,10 @@ impl ConfigFile {
                     .chain(interpreter_stdlib)
                     .chain(self.site_package_path())
                     .chain(self.heuristic_search_path());
-                let fallback_paths = self.fallback_search_path_for_directory(path.parent());
+                // Naming uses the same import roots as import lookup, or the file's relative
+                // imports would resolve against a truncated package.
+                let fallback_paths =
+                    self.fallback_import_roots_for_directory(path.parent(), Path::is_file);
                 let module_kind = ModuleName::from_path_with_fallback(
                     path,
                     search_paths,
@@ -5546,6 +5574,43 @@ output-format = "omit-errors"
         ));
         assert_eq!(test.module(), ModuleName::from_str("tests.helpers"));
         assert!(test.is_fallback());
+    }
+
+    #[test]
+    fn test_fallback_import_roots_skip_regular_package_directories() {
+        let tempdir = TempDir::new().unwrap();
+        let root = tempdir.path();
+        TestPath::setup_test_directory(
+            root,
+            vec![TestPath::dir(
+                "tests",
+                vec![TestPath::file("__init__.py"), TestPath::dir("sub", vec![])],
+            )],
+        );
+        let tests = root.join("tests");
+        let sub = tests.join("sub");
+        let mut config = ConfigFile {
+            fallback_search_path: FallbackSearchPath::DirectoryRelative(
+                DirectoryRelativeFallbackSearchPathCache::new(Some(root.to_path_buf())),
+            ),
+            ..Default::default()
+        };
+        let all = config.fallback_search_path_for_directory(Some(&sub));
+        assert!(all.contains(&tests));
+        assert_eq!(
+            config.fallback_import_roots_for_directory(Some(&sub), Path::is_file),
+            all.iter()
+                .filter(|p| **p != tests)
+                .cloned()
+                .collect::<Vec<_>>(),
+            "`tests/` has an `__init__.py`, so it is not an import root"
+        );
+        config.fallback_search_path = FallbackSearchPath::Explicit(Arc::new(vec![tests.clone()]));
+        assert_eq!(
+            config.fallback_import_roots_for_directory(Some(&sub), Path::is_file),
+            vec![tests],
+            "the explicit fallback search path is used as given"
+        );
     }
 
     #[test]
