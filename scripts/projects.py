@@ -1119,13 +1119,6 @@ def get_mypy_primer_projects() -> list[Project]:
             pyrefly_cmd="{pyrefly} alectryon.py",
         ),
         Project(
-            location="https://github.com/yurijmikhalevich/rclip",
-            mypy_cmd="{mypy} rclip --explicit-package-bases",
-            pyright_cmd="{pyright}",
-            pyrefly_cmd="{pyrefly} rclip",
-            deps=["numpy", "types-Pillow", "types-requests", "types-tqdm"],
-        ),
-        Project(
             location="https://github.com/psycopg/psycopg",
             mypy_cmd="{mypy}",
             pyright_cmd="{pyright}",
