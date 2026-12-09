@@ -232,7 +232,8 @@ impl ModuleStateMut {
 
     /// Blocks until `computing` is clear and acquires a clean guard even when the module was
     /// already checked in the current epoch (used for on-demand require upgrades).
-    pub fn start_clean_for_require_upgrade(&self) -> CleanGuard<'_> {
+    #[expect(dead_code, reason = "preparatory plumbing for an upcoming commit")]
+    pub(crate) fn start_clean_for_require_upgrade(&self) -> CleanGuard<'_> {
         let mut computing = self.computing.lock();
         while *computing {
             self.computing_condvar.wait(&mut computing);

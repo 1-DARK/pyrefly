@@ -596,6 +596,10 @@ pub(crate) enum ImportLookupMode {
     TypeChecking,
     /// Resolve the import in type-checking precedence order, ignoring
     /// `replace-imports-with-any` and `replace-untyped-imports-with-any`.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "currently constructed only in tests")
+    )]
     TypeCheckingBypass,
     /// Resolve the import for a particular module style.
     Style {
