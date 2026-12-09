@@ -108,7 +108,7 @@ pub use ruff_python_ast::Stmt as TypeQueryStmt;
 pub use ruff_python_ast::StmtClassDef as TypeQueryStmtClassDef;
 pub use ruff_python_ast::StmtFunctionDef as TypeQueryStmtFunctionDef;
 use type_table::TypeTableBuilder;
-pub use type_table::TypeTableResponseData;
+use type_table::TypeTableResponseData;
 use type_table::located_type_table_refs;
 use type_table::type_to_indexed_shape;
 

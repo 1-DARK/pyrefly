@@ -11,7 +11,7 @@ use std::sync::LazyLock;
 use std::sync::atomic::Ordering;
 
 use dupe::Dupe;
-pub(crate) use pyrefly_build::module_resolver::DirEntryCache;
+use pyrefly_build::module_resolver::DirEntryCache;
 use pyrefly_build::module_resolver::FindResult;
 use pyrefly_build::module_resolver::ModuleResolutionObserver;
 use pyrefly_build::module_resolver::StubSearchResult;

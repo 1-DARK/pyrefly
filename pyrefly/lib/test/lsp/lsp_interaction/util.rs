@@ -20,7 +20,6 @@ use pyrefly_util::telemetry::TelemetryEventKind;
 
 use crate::module::bundled::BundledStub;
 use crate::module::typeshed::typeshed;
-pub(crate) use crate::test::util::get_test_files_root;
 
 pub(crate) fn bundled_typeshed_path() -> PathBuf {
     let mut path = std::env::temp_dir();

@@ -19,5 +19,3 @@ pub(crate) mod type_conversion;
 pub(crate) mod type_facts;
 #[cfg(not(target_arch = "wasm32"))]
 mod validation;
-
-pub(crate) use type_conversion::convert_type_in_transaction;

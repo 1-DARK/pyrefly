@@ -13,7 +13,7 @@ use pyrefly_lsp_test::object_model::InitializeSettings;
 use pyrefly_lsp_test::object_model::LspInteraction;
 use serde_json::json;
 
-use crate::test::lsp::lsp_interaction::util::get_test_files_root;
+use crate::test::util::get_test_files_root;
 
 fn init_with_workspace_edit_support(root_path: &std::path::Path) -> (LspInteraction, Uri) {
     let scope_uri = Uri::from_file_path(root_path).unwrap();

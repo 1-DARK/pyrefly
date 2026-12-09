@@ -15,7 +15,7 @@ use pyrefly_lsp_test::object_model::LspInteraction;
 use pyrefly_lsp_test::object_model::LspInteractionArgs;
 use serde_json::json;
 
-use crate::test::lsp::lsp_interaction::util::get_test_files_root;
+use crate::test::util::get_test_files_root;
 
 #[test]
 fn test_workspace_symbol() {

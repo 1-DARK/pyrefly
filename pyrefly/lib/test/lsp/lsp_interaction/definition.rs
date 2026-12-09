@@ -30,9 +30,9 @@ use tempfile::TempDir;
 
 use crate::test::lsp::lsp_interaction::util::bundled_typeshed_path;
 use crate::test::lsp::lsp_interaction::util::expect_definition_points_to_symbol;
-use crate::test::lsp::lsp_interaction::util::get_test_files_root;
 use crate::test::lsp::lsp_interaction::util::line_at_location;
 use crate::test::lsp::lsp_interaction::util::wait_for_disk_invalidation;
+use crate::test::util::get_test_files_root;
 
 fn test_go_to_def(
     root: PathBuf,

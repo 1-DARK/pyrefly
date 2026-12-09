@@ -2338,7 +2338,7 @@ impl<'a> BindingsBuilder<'a> {
     }
 
     pub(crate) fn check_decoded_annotation(&self, expr: &Expr) {
-        ruff_syntax::check_decoded_annotation(expr, self.sys_info.version(), &self.errors);
+        ruff_syntax::source::check_decoded_annotation(expr, self.sys_info.version(), &self.errors);
     }
 
     pub(crate) fn error(&self, range: TextRange, kind: ErrorKind, msg: String) {

@@ -21,7 +21,7 @@ use pyrefly_lsp_test::object_model::LspInteraction;
 use pyrefly_lsp_test::object_model::LspInteractionArgs;
 use serde_json::json;
 
-use crate::test::lsp::lsp_interaction::util::get_test_files_root;
+use crate::test::util::get_test_files_root;
 
 /// Tests that prepareCallHierarchy returns a valid CallHierarchyItem for a function definition
 #[test]

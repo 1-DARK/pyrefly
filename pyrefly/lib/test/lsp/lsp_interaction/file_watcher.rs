@@ -33,9 +33,9 @@ use serde::Deserialize;
 use serde_json::json;
 use tempfile::TempDir;
 
-use crate::test::lsp::lsp_interaction::util::get_test_files_root;
 #[cfg(unix)]
 use crate::test::python_env::TestVenv;
+use crate::test::util::get_test_files_root;
 
 fn path_to_lsp_glob(path: &Path) -> String {
     path.to_string_lossy().replace(MAIN_SEPARATOR, "/")

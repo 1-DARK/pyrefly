@@ -507,6 +507,7 @@ mod tests {
 
     use clap::Parser;
     use pretty_assertions::assert_eq;
+    use pyrefly_build::module_resolver::DirEntryCache;
     use pyrefly_config::args::ConfigOverrideArgs;
     use pyrefly_config::config::ConfigScope;
     use pyrefly_python::module_name::ModuleName;
@@ -522,7 +523,6 @@ mod tests {
     use crate::commands::check::Handles;
     use crate::config::config::ConfigSource;
     use crate::config::environment::environment::PythonEnvironment;
-    use crate::module::finder::DirEntryCache;
     use crate::module::finder::FindImportOptions;
     use crate::module::finder::find_import;
     use crate::state::require::Require;

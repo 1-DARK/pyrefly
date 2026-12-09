@@ -15,7 +15,6 @@ use crate::config::error_kind::ErrorKind;
 use crate::error::collector::ErrorCollector;
 
 pub(crate) mod source;
-pub(crate) use source::check_decoded_annotation;
 
 fn emit(collected: Vec<SemanticSyntaxError>, errors: &ErrorCollector) {
     // Ruff also reports `NonModuleImportStar` for a `lazy from x import *` outside module

@@ -25,9 +25,9 @@ use pyrefly_util::fs_anyhow::write;
 use pyrefly_util::telemetry::TelemetryEventKind;
 use serde_json::json;
 
-use crate::test::lsp::lsp_interaction::util::get_test_files_root;
 #[cfg(unix)]
 use crate::test::python_env::TestVenv;
+use crate::test::util::get_test_files_root;
 
 #[test]
 fn test_did_change_configuration() {

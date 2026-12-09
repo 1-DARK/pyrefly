@@ -12,6 +12,7 @@ use std::path::PathBuf;
 
 use dupe::Dupe;
 use pyrefly_build::handle::Handle;
+use pyrefly_build::module_resolver::DirEntryCache;
 use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_config::finder::ConfigFinder;
 use pyrefly_graph::index::Idx;
@@ -68,7 +69,6 @@ use crate::commands::coverage::types::*;
 use crate::error::error::Error;
 use crate::export::exports::ExportLocation;
 use crate::export::exports::Exports;
-use crate::module::finder::DirEntryCache;
 use crate::module::finder::FindImportOptions;
 use crate::module::finder::ImportLookupMode;
 use crate::module::finder::find_import_with_mode;

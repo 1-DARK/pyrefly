@@ -21,7 +21,7 @@ use pyrefly_util::telemetry::EmptyResponseReason;
 use pyrefly_util::telemetry::TelemetryEventKind;
 use serde_json::json;
 
-use crate::test::lsp::lsp_interaction::util::get_test_files_root;
+use crate::test::util::get_test_files_root;
 
 const RECV_TIMEOUT: Duration = Duration::from_secs(30);
 

@@ -10,6 +10,7 @@
 use dupe::Dupe;
 use lsp_types::Uri;
 use pyrefly_build::handle::Handle;
+use pyrefly_build::module_resolver::DirEntryCache;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::sys_info::PythonPlatform;
 use pyrefly_python::sys_info::PythonVersion;
@@ -28,13 +29,12 @@ use ruff_text_size::TextSize;
 use tempfile::TempDir;
 
 use crate::lsp::module_helpers::to_real_path;
-use crate::module::finder::DirEntryCache;
 use crate::module::finder::FindImportOptions;
 use crate::module::finder::find_import;
 use crate::state::require::Require;
 use crate::state::state::State;
 use crate::test::util::TestEnv;
-use crate::tsp::convert_type_in_transaction;
+use crate::tsp::type_conversion::convert_type_in_transaction;
 
 /// Re-exported declarations resolve to their original definition, using the
 /// source handle's `SysInfo` when the transaction holds more than one.

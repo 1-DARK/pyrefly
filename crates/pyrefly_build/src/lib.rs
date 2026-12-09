@@ -54,7 +54,7 @@ use crate::query::SourceDbQuerier;
 use crate::query::buck::BxlArgs;
 use crate::query::buck::BxlQuerier;
 use crate::query::custom::CustomQuerier;
-pub use crate::query::custom::CustomQueryArgs;
+use crate::query::custom::CustomQueryArgs;
 use crate::source_db::Target;
 use crate::source_db::query_source_db::QuerySourceDatabase;
 

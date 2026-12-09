@@ -24,7 +24,7 @@ use serde_json::json;
 
 use crate::lsp::non_wasm::type_error_display_status::TypeErrorDisplayStatusChangedNotification;
 use crate::lsp::non_wasm::type_error_display_status::TypeErrorDisplayStatusRequest;
-use crate::test::lsp::lsp_interaction::util::get_test_files_root;
+use crate::test::util::get_test_files_root;
 
 /// A project with no `[build-system]` must neither report a build status nor
 /// push a refresh notification.

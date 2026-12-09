@@ -21,7 +21,7 @@ use pyrefly_lsp_test::object_model::LspInteraction;
 use serde_json::json;
 
 use crate::test::lsp::lsp_interaction::util::check_inlay_hint_label_values;
-use crate::test::lsp::lsp_interaction::util::get_test_files_root;
+use crate::test::util::get_test_files_root;
 
 #[test]
 fn test_inlay_hint_default_config() {

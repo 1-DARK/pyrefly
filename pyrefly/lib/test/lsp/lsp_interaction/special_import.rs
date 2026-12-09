@@ -14,7 +14,7 @@ use pyrefly_lsp_test::object_model::InitializeSettings;
 use pyrefly_lsp_test::object_model::LspInteraction;
 use tempfile::TempDir;
 
-use crate::test::lsp::lsp_interaction::util::get_test_files_root;
+use crate::test::util::get_test_files_root;
 
 /// The `TempDir` is returned alongside the interaction because it owns the fixture
 /// files, which must outlive the language server.

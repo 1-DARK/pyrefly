@@ -2758,7 +2758,7 @@ impl CheckArgs {
         if let Some(glean) = &self.output.report_glean {
             fs_anyhow::create_dir_all(glean)?;
             for handle in handles {
-                let naming = report::glean::GleanNaming::new(
+                let naming = report::glean::convert::GleanNaming::new(
                     transaction
                         .get_config(handle)
                         .and_then(|config| config.module_names.dupe()),

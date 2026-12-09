@@ -13,7 +13,7 @@ use crate::state::state::Transaction;
 
 pub(crate) mod convert;
 
-pub(crate) use convert::GleanNaming;
+use convert::GleanNaming;
 
 pub(crate) fn glean(
     transaction: &Transaction,

@@ -87,6 +87,7 @@ mod tests {
 
     use dupe::Dupe;
     use pyrefly_build::handle::Handle;
+    use pyrefly_build::module_resolver::DirEntryCache;
     use pyrefly_python::module_name::ModuleName;
     use pyrefly_util::telemetry::QueueName;
     use pyrefly_util::telemetry::TelemetryEventKind;
@@ -95,7 +96,6 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
-    use crate::module::finder::DirEntryCache;
     use crate::module::finder::FindImportOptions;
     use crate::module::finder::find_import;
     use crate::test::util::TestEnv;

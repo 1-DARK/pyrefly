@@ -31,7 +31,7 @@ use pyrefly_util::stdlib::register_stdlib_paths;
 use serde_json::Value;
 use serde_json::json;
 
-use crate::test::lsp::lsp_interaction::util::get_test_files_root;
+use crate::test::util::get_test_files_root;
 
 fn require_markdown_initialize(interaction: &LspInteraction) {
     let settings = InitializeSettings {

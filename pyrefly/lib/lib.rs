@@ -107,7 +107,7 @@ pub mod library {
                 pub use crate::lsp::non_wasm::protocol::Notification;
                 pub use crate::lsp::non_wasm::protocol::Request;
                 pub use crate::lsp::non_wasm::protocol::Response;
-                pub use crate::lsp::non_wasm::server::TypeErrorDisplayStatusRequest;
+                pub use crate::lsp::non_wasm::type_error_display_status::TypeErrorDisplayStatusRequest;
                 pub use crate::lsp::wasm::provide_type::ProvideType;
                 pub use crate::module::bundled::BundledStub;
                 pub use crate::module::third_party::get_bundled_third_party;
@@ -121,7 +121,7 @@ pub mod library {
                 pub use crate::query::TypeQueryStmtClassDef;
                 pub use crate::query::TypeQueryStmtFunctionDef;
                 pub use crate::query::TypeQueryStmtWalker;
-                pub use crate::query::TypeTableResponseData;
+                pub use crate::query::type_table::TypeTableResponseData;
                 pub use crate::state::load::FileContents;
                 pub use crate::state::require::Require;
                 pub use crate::state::require::RequireLevels;

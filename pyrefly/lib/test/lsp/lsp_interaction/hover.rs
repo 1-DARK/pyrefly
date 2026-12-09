@@ -13,7 +13,7 @@ use pyrefly_lsp_test::object_model::LspInteraction;
 use serde_json::json;
 use tempfile::TempDir;
 
-use crate::test::lsp::lsp_interaction::util::get_test_files_root;
+use crate::test::util::get_test_files_root;
 
 #[test]
 fn hover_dunder_all_unimported_submodule_has_fallback() {

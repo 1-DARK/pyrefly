@@ -45,8 +45,8 @@ use tempfile::TempDir;
 
 use crate::lsp::non_wasm::code_lens::OverrideCodeLensRequest;
 use crate::lsp::non_wasm::code_lens::OverrideCodeLensTargets;
-use crate::test::lsp::lsp_interaction::util::get_test_files_root;
 use crate::test::lsp::lsp_interaction::util::wait_for_disk_invalidation;
+use crate::test::util::get_test_files_root;
 
 fn runnable_code_lens_config() -> serde_json::Value {
     json!([{
