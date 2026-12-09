@@ -6,9 +6,10 @@
  */
 
 //! Warm `textDocument/rename` latency against a fully indexed PyTorch checkout.
-//! Each target exercises one kind of cross-file rename. Setup, indexing, and a
-//! first rename of each target happen before Criterion measures it, so each
-//! sample measures only an end-to-end rename request on a warm server.
+//! Each target exercises one kind of cross-file rename. Setup and indexing happen
+//! in the first selected target, and a first rename of each target happens before
+//! Criterion measures it, so each sample measures only an end-to-end rename
+//! request on a warm server. Targets that a filter excludes cost nothing.
 
 use std::cell::Cell;
 use std::hint::black_box;
@@ -39,8 +40,8 @@ const TARGETS: &[(&str, &str, u32, u32)] = &[
         142,
         17,
     ),
-    ("override_base", "torch/nn/modules/module.py", 525, 4),
-    ("override_member", "torch/nn/modules/linear.py", 45, 8),
+    ("overridden_method", "torch/nn/modules/module.py", 525, 4),
+    ("override", "torch/nn/modules/linear.py", 45, 8),
     ("stub_class", "torch/nn/parameter.pyi", 4, 6),
     ("constructor_parameter", "torch/nn/modules/linear.py", 97, 8),
     (
@@ -77,47 +78,57 @@ fn rename_bench(c: &mut Criterion) {
     let Some(root) = pytorch_root_or_skip() else {
         return;
     };
-    let mut interaction = LspInteraction::new_with_args(LspInteractionArgs {
-        args: LspArgs {
-            indexing_mode: IndexingMode::LazyBlocking,
-            workspace_indexing_limit: usize::MAX,
-            ..lsp_args()
-        },
-        telemetry: Box::new(NoTelemetry),
-        thread_count: ThreadCount::AllThreads,
-        thrift_remapper: None,
-    });
-    interaction.client.set_message_logging(false);
-    interaction
-        .client
-        .set_timeouts(Duration::from_secs(600), Duration::from_secs(1800));
-    interaction.set_root(root.clone());
-    interaction
-        .initialize(InitializeSettings {
-            workspace_folders: Some(vec![(
-                "pytorch".to_owned(),
-                Uri::from_file_path(&root).unwrap(),
-            )]),
-            configuration: Some(None),
-            ..Default::default()
-        })
-        .unwrap();
-
     let mut group = c.benchmark_group("pytorch_rename");
     group.sample_size(10);
     group.measurement_time(Duration::from_secs(1));
     group.warm_up_time(Duration::from_millis(1));
+    let mut interaction = None;
     for &(name, file, line, col) in TARGETS {
-        interaction.client.did_open(file);
-        let uri = Uri::from_file_path(root.join(file)).unwrap();
-        let (edits, files) = rename(&interaction, &uri, line, col);
-        eprintln!("pytorch_rename/{name}: {edits} edits in {files} files");
+        let mut uri = None;
         group.bench_function(name, |b| {
-            b.iter(|| rename(&interaction, &uri, line, col));
+            let interaction = interaction.get_or_insert_with(|| {
+                let mut interaction = LspInteraction::new_with_args(LspInteractionArgs {
+                    args: LspArgs {
+                        indexing_mode: IndexingMode::LazyBlocking,
+                        workspace_indexing_limit: usize::MAX,
+                        ..lsp_args()
+                    },
+                    telemetry: Box::new(NoTelemetry),
+                    thread_count: ThreadCount::AllThreads,
+                    thrift_remapper: None,
+                });
+                interaction.client.set_message_logging(false);
+                interaction
+                    .client
+                    .set_timeouts(Duration::from_secs(600), Duration::from_secs(1800));
+                interaction.set_root(root.clone());
+                interaction
+                    .initialize(InitializeSettings {
+                        workspace_folders: Some(vec![(
+                            "pytorch".to_owned(),
+                            Uri::from_file_path(&root).unwrap(),
+                        )]),
+                        configuration: Some(None),
+                        ..Default::default()
+                    })
+                    .unwrap();
+                interaction
+            });
+            let uri = uri.get_or_insert_with(|| {
+                interaction.client.did_open(file);
+                let uri = Uri::from_file_path(root.join(file)).unwrap();
+                let (edits, files) = rename(interaction, &uri, line, col);
+                eprintln!("pytorch_rename/{name}: {edits} edits in {files} files");
+                uri
+            });
+            b.iter(|| rename(interaction, uri, line, col));
         });
     }
     group.finish();
-    interaction.shutdown().unwrap();
+
+    if let Some(interaction) = interaction {
+        interaction.shutdown().unwrap();
+    }
 }
 
 criterion_group!(benches, rename_bench);
