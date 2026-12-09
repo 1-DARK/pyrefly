@@ -68,7 +68,7 @@
           "default": []
         },
         "ignore-errors-in-generated-code": {
-          "description": "Whether to ignore type errors in generated code. If enabled, generated files will be treated as if they are included in project-excludes. The generated code status is determined by checking if the file contents contain the substring '@generated'.",
+          "description": "Whether to ignore type errors in generated code. If enabled, generated files will be treated as if they are included in project-excludes. The generated code status is determined by checking if the file contents contain the substring '\u0040generated'.",
           "type": "boolean",
           "default": false
         },

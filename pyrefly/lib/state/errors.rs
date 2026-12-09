@@ -1110,6 +1110,7 @@ mod tests {
     use pyrefly_python::ignore::Ignore;
     use pyrefly_python::ignore::PhysicalLines;
     use pyrefly_python::ignore::Tool;
+    use pyrefly_python::module::GENERATED_TOKEN;
     use pyrefly_python::module::Module;
     use pyrefly_python::module_name::ModuleName;
     use pyrefly_python::module_path::ModulePath;
@@ -1952,15 +1953,17 @@ def f(some_condition: bool):
 
     #[test]
     fn test_invalid_ignore_generated_unused_filter() {
-        let (errors, _tdir) =
-            get_errors_with_config("# @generated\nx = 1  # pyrefly: ignore\n", |config| {
+        let (errors, _tdir) = get_errors_with_config(
+            &format!("# {GENERATED_TOKEN}\nx = 1  # pyrefly: ignore\n"),
+            |config| {
                 config.root.ignore_errors_in_generated_code = Some(true);
                 config
                     .root
                     .errors
                     .get_or_insert_with(Default::default)
                     .set_error_severity(ErrorKind::UnusedIgnore, Severity::Error);
-            });
+            },
+        );
         assert!(
             errors
                 .collect_display_errors_with_unused_ignores()
@@ -2175,10 +2178,12 @@ x: int = "oops"  # pyrefly: ignoree
 
     #[test]
     fn test_invalid_ignore_comment_skipped_in_generated_code() {
-        let contents = r#"# @generated
+        let contents = format!(
+            r#"# {GENERATED_TOKEN}
 x: int = 1  # type: ignore1  # pyrefly: ignoree
-"#;
-        let (errors, _tdir) = get_errors_with_config(contents, |config| {
+"#
+        );
+        let (errors, _tdir) = get_errors_with_config(&contents, |config| {
             config.root.ignore_errors_in_generated_code = Some(true);
         });
         let display = errors.collect_display_errors_with_unused_ignores();

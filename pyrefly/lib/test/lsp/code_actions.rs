@@ -11,6 +11,7 @@ use pretty_assertions::assert_eq;
 use pyrefly_build::handle::Handle;
 use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_python::ast::Ast;
+use pyrefly_python::module::GENERATED_TOKEN;
 use pyrefly_python::module::Module;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::sys_info::PythonVersion;
@@ -2480,9 +2481,9 @@ fn quickfix_remove_unused_suppression_offered_at_line_end() {
 
 #[test]
 fn quickfix_remove_unused_suppression_not_offered_in_generated_file() {
-    let code = "# @generated\nx = 1  # pyrefly: ignore\n";
+    let code = format!("# {GENERATED_TOKEN}\nx = 1  # pyrefly: ignore\n");
     let position = TextSize::try_from(code.find("# pyrefly: ignore").unwrap()).unwrap();
-    assert!(remove_unused_ignore_results(TestEnv::new(), code, position).is_empty());
+    assert!(remove_unused_ignore_results(TestEnv::new(), &code, position).is_empty());
 }
 
 #[test]
