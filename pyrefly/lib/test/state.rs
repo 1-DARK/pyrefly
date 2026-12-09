@@ -585,7 +585,10 @@ fn test_relative_import_resolves_outside_import_root_with_fallback_search_path()
             ("src/mypkg/__init__.py", ""),
             ("tests/__init__.py", ""),
             ("tests/factories.py", "X = 1\n"),
-            ("tests/test_a.py", "from .factories import X\n"),
+            (
+                "tests/test_a.py",
+                "from .factories import X\nfrom . import factories\nimport tests.factories\n",
+            ),
         ],
         &["tests/test_a.py"],
     );
@@ -593,8 +596,9 @@ fn test_relative_import_resolves_outside_import_root_with_fallback_search_path()
     assert_eq!(
         errors,
         [
-            // bug: a relative import should resolve without the fallback warning.
-            "tests/test_a.py:1: Import `tests.factories` was resolved relative to the importing file because it was not found on the search path or the site package path",
+            // `tests/` isn't an import root, so only the fallback search path finds an absolute
+            // import of it, with its warning. The relative imports above it need no warning.
+            "tests/test_a.py:3: Import `tests.factories` was resolved relative to the importing file because it was not found on the search path or the site package path",
         ]
     );
 }

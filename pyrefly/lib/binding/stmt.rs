@@ -563,7 +563,7 @@ impl<'a> BindingsBuilder<'a> {
                             name: name.clone(),
                             original_name_range: None,
                             check_deprecated: Some(range),
-                            fallback: Some(self.import_fallback(range, &name)),
+                            fallback: Some(self.import_fallback(range, &name, false)),
                         }))
                     } else {
                         Binding::Any(AnyStyle::Implicit)
@@ -2508,7 +2508,7 @@ impl<'a> BindingsBuilder<'a> {
                     // Every import still binds a name, which the static definitions
                     // pass has already declared; skipping the binding would leave that
                     // declaration without one.
-                    let diagnostic = self.module_diagnostic(m, x.range, is_optional_import);
+                    let diagnostic = self.module_diagnostic(m, x.range, is_optional_import, false);
 
                     match x.asname {
                         Some(asname) => {
@@ -2829,6 +2829,7 @@ impl<'a> BindingsBuilder<'a> {
         module_name: ModuleName,
         range: TextRange,
         is_optional_import: bool,
+        is_relative_import: bool,
     ) -> Option<ModuleDiagnostic> {
         if is_directory_import(module_name) || self.scopes.is_unreachable_from_static_test() {
             None
@@ -2837,16 +2838,23 @@ impl<'a> BindingsBuilder<'a> {
                 range,
                 is_optional_import,
                 is_in_type_checking_block: self.type_checking_depth > 0,
+                is_relative_import,
             })
         }
     }
 
-    fn import_fallback(&self, range: TextRange, bound_name: &Name) -> ImportFallback {
+    fn import_fallback(
+        &self,
+        range: TextRange,
+        bound_name: &Name,
+        is_relative_import: bool,
+    ) -> ImportFallback {
         ImportFallback {
             diagnostic: ModuleDiagnostic {
                 range,
                 is_optional_import: self.scopes.has_try_fallback(bound_name),
                 is_in_type_checking_block: self.type_checking_depth > 0,
+                is_relative_import,
             },
             is_unreachable: self.scopes.is_unreachable_from_static_test(),
         }
@@ -2854,6 +2862,7 @@ impl<'a> BindingsBuilder<'a> {
 
     fn bind_module_exports(&mut self, x: StmtImportFrom, m: ModuleName) {
         let module_range = x.range;
+        let is_relative_import = x.level > 0;
         // A statement with no names failed to parse, so it has no fallback to check.
         let is_optional_import = !x.names.is_empty()
             && x.names.iter().all(|a| {
@@ -2874,7 +2883,7 @@ impl<'a> BindingsBuilder<'a> {
                 m,
                 m.components().into_boxed_slice(),
                 None,
-                self.module_diagnostic(m, module_range, is_optional_import),
+                self.module_diagnostic(m, module_range, is_optional_import, is_relative_import),
             ))),
         );
         for x in x.names {
@@ -2930,7 +2939,7 @@ impl<'a> BindingsBuilder<'a> {
                     name: x.name.id.clone(),
                     original_name_range,
                     check_deprecated: Some(x.range),
-                    fallback: Some(self.import_fallback(x.range, &asname.id)),
+                    fallback: Some(self.import_fallback(x.range, &asname.id, is_relative_import)),
                 }));
                 // __future__ imports have side effects even if not explicitly used,
                 // so we skip the unused import check for them.

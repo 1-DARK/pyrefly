@@ -2760,6 +2760,9 @@ pub(crate) struct ModuleDiagnostic {
     /// The import is inside an `if TYPE_CHECKING:` block and never runs, so a module found
     /// without its source is not reported.
     pub(crate) is_in_type_checking_block: bool,
+    /// The import is relative (`from .x import y`). Its module name comes from the importing
+    /// file's own package, so finding it on the fallback search path is not reported.
+    pub(crate) is_relative_import: bool,
 }
 
 #[derive(Clone, Debug)]

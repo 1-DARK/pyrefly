@@ -6768,9 +6768,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Some(FindError::MissingSource(..) | FindError::MissingSourceForStubs(..)) => {
                 diagnostic.is_optional_import || never_runs
             }
+            Some(FindError::FallbackSearchPathRelativeImport(..)) => diagnostic.is_relative_import,
             Some(
-                FindError::FallbackSearchPathRelativeImport(..)
-                | FindError::UntypedImport(..)
+                FindError::UntypedImport(..)
                 | FindError::UntypedImportNoStubs(..)
                 | FindError::Ignored,
             )
