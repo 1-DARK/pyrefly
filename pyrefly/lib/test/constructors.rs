@@ -12,6 +12,7 @@ use pyrefly_types::function::FuncMetadata;
 use pyrefly_util::thread_pool::ThreadCount;
 use ruff_text_size::TextRange;
 
+use crate::alt::call::ConstructorTArgs;
 use crate::alt::callable::CallArg;
 use crate::solver::solver::ArgumentKey;
 use crate::test::util::TestEnv;
@@ -27,8 +28,9 @@ fn test_explicit_new_receiver_with_ellipsis_inputs() {
     let class = get_class("Model", &handle, &state.reader());
     transaction
         .ad_hoc_solve(&handle, "explicit_new_receiver", |solver| {
-            let mut cls = solver.as_class_type_unchecked(&class);
-            let model_type = solver.heap.mk_class_type(cls.clone());
+            let cls = solver.as_class_type_unchecked(&class);
+            let mut ctor_targs = ConstructorTArgs::new(cls.targs().clone());
+            let model_type = solver.heap.mk_class_type(cls);
             let receiver = solver.heap.mk_type_of(model_type.clone());
             let first = solver.heap.mk_none();
             let second = solver.heap.mk_any_explicit();
@@ -56,7 +58,7 @@ fn test_explicit_new_receiver_with_ellipsis_inputs() {
                 None,
                 None,
                 None,
-                Some(cls.targs_mut()),
+                Some(&mut ctor_targs),
             );
             assert!(specialization_errors.is_empty());
             assert!(return_errors.is_empty());

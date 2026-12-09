@@ -30,7 +30,6 @@ use pyrefly_types::tuple::Tuple;
 use pyrefly_types::typed_dict::ANONYMOUS_TYPED_DICT;
 use pyrefly_types::typed_dict::ExtraItems;
 use pyrefly_types::types::AnyStyle;
-use pyrefly_types::types::TArgs;
 use pyrefly_types::types::TParams;
 use pyrefly_types::types::Type;
 use pyrefly_types::types::Var;
@@ -55,6 +54,7 @@ use starlark_map::small_set::SmallSet;
 use crate::alt::answers::LookupAnswer;
 use crate::alt::answers_solver::AnswersSolver;
 use crate::alt::answers_solver::TypeCheckOptions;
+use crate::alt::call::ConstructorTArgs;
 use crate::alt::expr::ArgumentCache;
 use crate::alt::expr::ExprOptions;
 use crate::alt::expr::TypeOrExpr;
@@ -2608,7 +2608,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         context: Option<&dyn Fn() -> ErrorContext>,
         hint: Option<HintRef>,
         contextually_opaque_defaults: Option<&SmallSet<Quantified>>,
-        mut ctor_targs: Option<&mut TArgs>,
+        mut ctor_targs: Option<&mut ConstructorTArgs>,
     ) -> (
         Type,
         Vec<TypeVarSpecializationError>,
@@ -2658,7 +2658,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         context: Option<&dyn Fn() -> ErrorContext>,
         hint: Option<&Type>,
         contextually_opaque_defaults: Option<&SmallSet<Quantified>>,
-        ctor_targs: &mut Option<&mut TArgs>,
+        ctor_targs: &mut Option<&mut ConstructorTArgs>,
     ) -> (
         Type,
         Vec<TypeVarSpecializationError>,
@@ -2750,7 +2750,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // Count only receivers supplied outside args. __new__ can later move a cls
         // already in args into self_obj without changing the source argument list.
         let implicit_receiver_count = usize::from(self_obj.is_some());
-        if let Some(targs) = ctor_targs.as_mut() {
+        if let Some(ctor) = ctor_targs.as_mut() {
+            let targs = &mut ctor.args;
             let qs = self.solver().freshen_class_targs(targs, self.uniques, self);
             extend_shape_extension_vars_from_targs(&mut shape_extension_vars, targs, self);
             let mp = targs.substitution_map();
@@ -2915,12 +2916,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // A violation belongs to this call, so that an overload that causes one is rejected. It
         // must be taken before generalizing, which expands the answer's var away.
         let restriction_errors = ctor_targs.as_ref().map_or_else(Vec::new, |targs| {
-            self.solver().take_restricted_answer_errors(targs)
+            self.solver().take_restricted_answer_errors(&targs.args)
         });
         if let Some(targs) = ctor_targs {
             let recorded_vars = call_context.captured_vars();
             self.solver()
-                .generalize_class_targs(targs, &recorded_vars, self);
+                .generalize_class_targs(&mut targs.args, &recorded_vars, self);
         }
         let (overload_table, finish_result, defaults_used) = self.solver().finish_call_boundary(
             self.solver().config.infer_with_first_use,

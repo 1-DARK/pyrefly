@@ -195,13 +195,25 @@ impl CallOutcome {
     }
 }
 
+/// The class arguments carried through one constructor attempt.
+#[derive(Clone)]
+pub(crate) struct ConstructorTArgs {
+    pub(super) args: TArgs,
+}
+
+impl ConstructorTArgs {
+    pub(crate) fn new(args: TArgs) -> Self {
+        Self { args }
+    }
+}
+
 struct AcceptedIntersectionCall {
     index: usize,
     ty: Type,
     arg_errors: ErrorCollector,
     call_errors: ErrorCollector,
     return_errors: ErrorCollector,
-    ctor_targs: Option<TArgs>,
+    ctor_targs: Option<ConstructorTArgs>,
 }
 
 #[derive(Debug, Clone)]
@@ -1381,8 +1393,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         hint: Option<HintRef>,
     ) -> Option<CallOutcome> {
         let dunder_call = self.get_metaclass_dunder_call(cls)?;
-        // Clone targs because we don't want instantiations from metaclass __call__
-        let mut ctor_targs = cls.targs().clone();
+        // Clone these arguments because metaclass inference must not change the class call.
+        let mut ctor_targs = ConstructorTArgs::new(cls.targs().clone());
         let mut ret = self.call_infer_with_callee_range(
             self.as_call_target_or_error(
                 dunder_call,
@@ -1403,8 +1415,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Some(&mut ctor_targs),
         );
         self.solver()
-            .finish_class_targs(&mut ctor_targs, self.uniques, self);
-        ret.ty.subst_mut(&ctor_targs.substitution_map());
+            .finish_class_targs(&mut ctor_targs.args, self.uniques, self);
+        ret.ty.subst_mut(&ctor_targs.args.substitution_map());
         Some(ret)
     }
 
@@ -1856,6 +1868,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 };
             }
         }
+        let mut ctor_targs = ConstructorTArgs::new(cls.targs().clone());
         let mut dunder_new_ret = None;
         let preserve_self = constructor_kind == ConstructorKind::TypeOfSelf;
         let (overrides_new, dunder_new_has_errors) =
@@ -1891,8 +1904,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     &return_errors,
                     context,
                     hint,
-                    Some(cls.targs_mut()),
+                    Some(&mut ctor_targs),
                 );
+                *cls.targs_mut() = ctor_targs.args.clone();
                 // __new__ was checked against [cls, *args]. Constructor-specific checks
                 // consume args, so exclude the synthetic cls from their source input view.
                 constructor_argmap = Some(argmap.without_first_positional_argument());
@@ -1979,8 +1993,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 &return_errors,
                 context,
                 hint,
-                Some(cls.targs_mut()),
+                Some(&mut ctor_targs),
             );
+            *cls.targs_mut() = ctor_targs.args;
             constructor_argmap = Some(argmap);
             if !init_table.is_empty() {
                 ctor_table = Some(init_table);
@@ -2146,6 +2161,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         };
         let hint = None; // discard hint
         let init_method = self.get_typed_dict_dunder_init(&typed_dict);
+        let mut ctor_targs = ConstructorTArgs::new(typed_dict.targs().clone());
         let errors = self.error_collector();
         let arg_errors = self.error_collector();
         let return_errors = self.error_collector();
@@ -2166,8 +2182,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             &return_errors,
             context,
             hint,
-            Some(typed_dict.targs_mut()),
+            Some(&mut ctor_targs),
         );
+        *typed_dict.targs_mut() = ctor_targs.args;
         self.solver()
             .finish_class_targs(typed_dict.targs_mut(), self.uniques, self);
         let specialization_errors = self
@@ -2307,7 +2324,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         return_errors: &ErrorCollector,
         context: Option<&dyn Fn() -> ErrorContext>,
         hint: Option<HintRef>,
-        ctor_targs: Option<&mut TArgs>,
+        ctor_targs: Option<&mut ConstructorTArgs>,
     ) -> CallOutcome {
         let metadata = call_target.function_metadata();
         if let Some(FunctionKind::Synthesized(symbol)) = metadata.map(|meta| &meta.kind)
@@ -2880,7 +2897,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         return_errors: &ErrorCollector,
         context: Option<&dyn Fn() -> ErrorContext>,
         hint: Option<HintRef>,
-        ctor_targs: Option<&mut TArgs>,
+        ctor_targs: Option<&mut ConstructorTArgs>,
     ) -> CallOutcome {
         let solver = self.for_intersection_arguments();
         let call = CallWithTypes::new();
@@ -2917,7 +2934,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     ctor_targs
                         .as_ref()
                         .into_iter()
-                        .flat_map(|targs| targs.as_slice()),
+                        .flat_map(|ctor| ctor.args.as_slice()),
                 )
                 .cloned(),
         );
@@ -3126,7 +3143,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         return_errors: &ErrorCollector,
         context: Option<&dyn Fn() -> ErrorContext>,
         hint: Option<HintRef>,
-        ctor_targs: Option<&mut TArgs>,
+        ctor_targs: Option<&mut ConstructorTArgs>,
     ) -> CallOutcome {
         let hint = HintRef::filter_for_call(hint, tparams);
         let retry_input = hint.map(|_| (callable.clone(), self_obj.clone()));
@@ -3234,7 +3251,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         errors: &ErrorCollector,
         context: Option<&dyn Fn() -> ErrorContext>,
         hint: Option<HintRef>,
-        ctor_targs: Option<&mut TArgs>,
+        ctor_targs: Option<&mut ConstructorTArgs>,
     ) -> CallOutcome {
         self.call_infer_with_callee_range(
             call_target,
@@ -3261,7 +3278,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         return_errors: &ErrorCollector,
         context: Option<&dyn Fn() -> ErrorContext>,
         hint: Option<HintRef>,
-        ctor_targs: Option<&mut TArgs>,
+        ctor_targs: Option<&mut ConstructorTArgs>,
     ) -> CallOutcome {
         self.call_infer_with_callee_range(
             call_target,

@@ -47,7 +47,6 @@ use pyrefly_types::tuple::Tuple;
 use pyrefly_types::type_output::DisplayOutput;
 use pyrefly_types::type_output::TypeOutput;
 use pyrefly_types::type_var::Restriction;
-use pyrefly_types::types::TArgs;
 use pyrefly_types::types::Type;
 use pyrefly_types::types::Var;
 use pyrefly_util::display::DisplayWithCtx;
@@ -66,6 +65,7 @@ use crate::alt::answers::LookupAnswer;
 use crate::alt::answers::OverloadTrace;
 use crate::alt::answers::TraceReceiver;
 use crate::alt::answers_solver::AnswersSolver;
+use crate::alt::call::ConstructorTArgs;
 use crate::alt::call::TargetWithTParams;
 use crate::alt::callable::ArgMap;
 use crate::alt::callable::CallArg;
@@ -95,7 +95,7 @@ pub(crate) enum OverloadReceiver {
 struct CalledOverload<'f> {
     func: &'f TargetWithTParams<Function>,
     res: Type,
-    ctor_targs: Option<TArgs>,
+    ctor_targs: Option<ConstructorTArgs>,
     table: OverloadTable,
     arg_errors: ErrorCollector,
     call_errors: ErrorCollector,
@@ -356,7 +356,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         context: Option<&dyn Fn() -> ErrorContext>,
         hint: Option<HintRef>,
         // If we're constructing a class, its type arguments. A successful call will fill these in.
-        ctor_targs: Option<&mut TArgs>,
+        ctor_targs: Option<&mut ConstructorTArgs>,
     ) -> (Type, Callable, OverloadTable, ArgMap) {
         let (self_obj, trace_receiver) = match receiver {
             OverloadReceiver::None => (None, TraceReceiver::Unknown),
@@ -980,7 +980,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         arguments_range: TextRange,
         errors: &ErrorCollector,
         hint: Option<HintRef>,
-        ctor_targs: &Option<&mut TArgs>,
+        ctor_targs: &Option<&mut ConstructorTArgs>,
     ) -> (CalledOverload<'c>, bool) {
         // Collect placeholder vars so we can save/restore them around each overload evaluation. This
         // prevents premature pinning of vars on failed overload calls.
@@ -1288,7 +1288,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         arguments_range: TextRange,
         hint: Option<HintRef>,
         contextually_opaque_defaults: Option<&SmallSet<Quantified>>,
-        ctor_targs: &Option<&mut TArgs>,
+        ctor_targs: &Option<&mut ConstructorTArgs>,
     ) -> CalledOverload<'c> {
         // Create a copy of the class type arguments (if any) that should be filled in by this call.
         // The `callable_infer` call below will fill in this copy with the type arguments set
