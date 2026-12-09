@@ -42,6 +42,8 @@ use tracing::info;
 use tracing::warn;
 
 use crate::commands::lsp::IndexingMode;
+use crate::lsp::non_wasm::connection::Connection;
+use crate::lsp::non_wasm::connection::MessageReader;
 use crate::lsp::non_wasm::initial_configuration::InitialConfigurationEvents;
 use crate::lsp::non_wasm::lsp::new_response;
 use crate::lsp::non_wasm::protocol::Message;
@@ -50,8 +52,6 @@ use crate::lsp::non_wasm::protocol::Request;
 use crate::lsp::non_wasm::protocol::Response;
 use crate::lsp::non_wasm::queue::LspEvent;
 use crate::lsp::non_wasm::queue::QueuedEvent;
-use crate::lsp::non_wasm::server::Connection;
-use crate::lsp::non_wasm::server::MessageReader;
 use crate::lsp::non_wasm::server::ProcessEvent;
 use crate::lsp::non_wasm::server::ServerCapabilitiesWithTypeHierarchy;
 use crate::lsp::non_wasm::server::TspInterface;

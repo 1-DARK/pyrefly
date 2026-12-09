@@ -133,7 +133,7 @@ pub(crate) fn find_and_migrate_in_memory(
         let ctx = || format!("While parsing pyproject.toml at {}", path.display());
         match (has_mypy, has_pyright, has_basedpyright) {
             (true, _, _) => Ok(Some((
-                mypy::parse_pyproject_config(&raw_file).with_context(ctx)?,
+                mypy::pyproject::parse_pyproject_config(&raw_file).with_context(ctx)?,
                 MigratedFromKind::Mypy(MigratedConfigSource::PyprojectToml),
             ))),
             // A `[tool.pyright]` alongside a `[tool.basedpyright]` is rejected
@@ -346,7 +346,7 @@ impl Args {
         let parent = original_config_path.parent().unwrap().display();
 
         let try_mypy = || {
-            mypy::parse_pyproject_config(&raw_file)
+            mypy::pyproject::parse_pyproject_config(&raw_file)
                 .inspect(|_| {
                     info!("Migrating [tool.mypy] config from pyproject.toml in `{parent}`")
                 })

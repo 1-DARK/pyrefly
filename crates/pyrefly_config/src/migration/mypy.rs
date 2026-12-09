@@ -6,8 +6,6 @@
  */
 
 pub(crate) mod ini;
-mod pyproject;
+pub(crate) mod pyproject;
 pub(crate) mod regex_converter;
 pub(crate) mod util;
-
-pub(crate) use pyproject::parse_pyproject_config;

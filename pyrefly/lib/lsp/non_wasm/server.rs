@@ -311,6 +311,8 @@ use crate::lsp::non_wasm::code_lens::OverrideCodeLensRefreshNotification;
 use crate::lsp::non_wasm::code_lens::OverrideCodeLensRequest;
 use crate::lsp::non_wasm::code_lens::OverrideCodeLensTarget;
 use crate::lsp::non_wasm::code_lens::OverrideCodeLensTargets;
+use crate::lsp::non_wasm::connection::Connection;
+use crate::lsp::non_wasm::connection::MessageReader;
 use crate::lsp::non_wasm::convert_module_package::convert_module_package_code_actions;
 use crate::lsp::non_wasm::document_symbols::flatten_to_symbol_information;
 use crate::lsp::non_wasm::external_provider::ExternalProvider;
@@ -619,9 +621,6 @@ pub(crate) trait TspInterface: Send + Sync + 'static {
     /// the URI cannot be mapped to a path.
     fn resolve_uri_to_path(&self, uri: &Uri) -> Option<PathBuf>;
 }
-
-pub use super::connection::Connection;
-pub(crate) use super::connection::MessageReader;
 
 struct ServerConnection(Connection);
 

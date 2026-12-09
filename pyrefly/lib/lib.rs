@@ -97,6 +97,7 @@ pub mod library {
                 pub use crate::commands::util;
                 pub use crate::error::error::SerializableError;
                 pub use crate::error::legacy::LegacyError;
+                pub use crate::lsp::non_wasm::connection::Connection;
                 pub use crate::lsp::non_wasm::external_provider::ExternalProvider;
                 pub use crate::lsp::non_wasm::external_provider::NoExternalProvider;
                 pub use crate::lsp::non_wasm::module_helpers::PathRemapper;
@@ -106,7 +107,6 @@ pub mod library {
                 pub use crate::lsp::non_wasm::protocol::Notification;
                 pub use crate::lsp::non_wasm::protocol::Request;
                 pub use crate::lsp::non_wasm::protocol::Response;
-                pub use crate::lsp::non_wasm::server::Connection;
                 pub use crate::lsp::non_wasm::server::TypeErrorDisplayStatusRequest;
                 pub use crate::lsp::wasm::provide_type::ProvideType;
                 pub use crate::module::bundled::BundledStub;

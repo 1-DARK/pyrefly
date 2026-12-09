@@ -30,12 +30,12 @@ use serde_json::Value;
 use crate::commands::lsp::IndexingMode;
 use crate::commands::tsp::TspArgs;
 use crate::commands::tsp::run_tsp;
+use crate::lsp::non_wasm::connection::Connection;
 use crate::lsp::non_wasm::protocol::JsonRpcMessage;
 use crate::lsp::non_wasm::protocol::Message;
 use crate::lsp::non_wasm::protocol::Notification;
 use crate::lsp::non_wasm::protocol::Request;
 use crate::lsp::non_wasm::protocol::Response;
-use crate::lsp::non_wasm::server::Connection;
 use crate::test::util::init_test;
 
 #[derive(Default)]

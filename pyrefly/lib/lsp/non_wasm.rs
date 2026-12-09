@@ -8,7 +8,7 @@
 mod build_system;
 pub(crate) mod call_hierarchy;
 pub(crate) mod code_lens;
-mod connection;
+pub(crate) mod connection;
 mod convert_module_package;
 pub(crate) mod document_symbols;
 pub(crate) mod external_provider;
