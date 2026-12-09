@@ -28,7 +28,7 @@ use crate::error::collector::ErrorCollector;
 use crate::module::parse::expression_depth_error;
 use crate::module::ruff_syntax::emit;
 
-pub(in crate::module) fn check(
+pub(crate) fn check(
     module: &ModModule,
     source: &str,
     version: TargetVersion,

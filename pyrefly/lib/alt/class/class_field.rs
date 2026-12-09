@@ -6201,7 +6201,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Compute the instantiated type of a TypedDict field from an already-resolved class member,
     /// handling generic TypedDicts by substituting type arguments from the instance.
     /// The returned type does not encode requiredness information (that is stored as qualifiers).
-    pub(in crate::alt::class) fn instantiate_typed_dict_field_type(
+    pub(crate) fn instantiate_typed_dict_field_type(
         &self,
         td: &ClassType,
         name: &Name,
