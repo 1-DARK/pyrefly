@@ -245,7 +245,7 @@ pub fn int_type_is_provably_nonnegative(ty: &Type) -> bool {
     }
 }
 
-pub(crate) fn int_is_provably_nonnegative(dim: &Int) -> bool {
+fn int_is_provably_nonnegative(dim: &Int) -> bool {
     match dim {
         Int::Literal(n) => *n >= 0,
         Int::Int => false,
@@ -332,7 +332,7 @@ pub fn int_type_is_provably_negative(ty: &Type) -> bool {
     }
 }
 
-pub(crate) fn int_is_provably_negative(dim: &Int) -> bool {
+fn int_is_provably_negative(dim: &Int) -> bool {
     match dim {
         Int::Literal(n) => *n < 0,
         Int::Int | Int::Symbolic(_) | Int::Abs(_) | Int::Pow(_, _) => false,

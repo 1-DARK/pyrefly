@@ -192,7 +192,7 @@ impl PyrightConfig {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum DiagnosticLevel {
+enum DiagnosticLevel {
     None,
     Hint,
     Information,
@@ -220,7 +220,7 @@ impl From<DiagnosticLevel> for Severity {
 
 #[derive(Deserialize)]
 #[serde(untagged)]
-pub(crate) enum DiagnosticLevelOrBool {
+enum DiagnosticLevelOrBool {
     DiagnosticLevel(DiagnosticLevel),
     Bool(bool),
 }
@@ -780,14 +780,14 @@ impl RuleOverrides {
 
 #[derive(thiserror::Error, Debug)]
 #[error("No [tool.pyright] section found in pyproject.toml")]
-pub(crate) struct PyrightNotFoundError {}
+struct PyrightNotFoundError {}
 
 /// basedpyright itself rejects a `pyproject.toml` that carries both a
 /// `[tool.pyright]` and a `[tool.basedpyright]` section, so there is no
 /// well-defined config for us to migrate.
 #[derive(thiserror::Error, Debug)]
 #[error("Both `[tool.pyright]` and `[tool.basedpyright]` sections are not supported.")]
-pub(crate) struct BothPyrightSectionsError {}
+struct BothPyrightSectionsError {}
 
 /// Parse the pyright or basedpyright section of a `pyproject.toml`.
 ///

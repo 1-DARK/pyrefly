@@ -130,8 +130,7 @@ pub type LookupCallback = Arc<dyn Fn(&Path) -> ArcId<ConfigFile> + Send + Sync>;
 
 /// Function that replaces the config found for a Python file with one for that file alone, such
 /// as a PEP 723 script that runs in its own environment.
-pub(crate) type FileCallback =
-    Box<dyn Fn(ArcId<ConfigFile>, &ModulePath) -> ArcId<ConfigFile> + Send + Sync>;
+type FileCallback = Box<dyn Fn(ArcId<ConfigFile>, &ModulePath) -> ArcId<ConfigFile> + Send + Sync>;
 
 /// A way to find a config file given a directory or Python file.
 /// Uses a lot of caching.

@@ -151,7 +151,7 @@ impl QuantifiedOrigin {
     }
 
     /// Whether the quantified is a receiver, whose bound it stores.
-    pub(crate) fn is_receiver(&self) -> bool {
+    fn is_receiver(&self) -> bool {
         matches!(
             self,
             Self::SelfOf | Self::UnboundMethodSelf | Self::MethodReceiver
@@ -759,7 +759,7 @@ impl Quantified {
     /// being replaced. A legacy default can name its own type variable or one whose default names
     /// it back (`T = TypeVar("T", default=list["T"])`), so a type variable whose default is being
     /// replaced gets the gradual form of its kind rather than its default again.
-    pub(crate) fn gradual_type_of_default<E: TypeEnv + ?Sized>(
+    fn gradual_type_of_default<E: TypeEnv + ?Sized>(
         kind: QuantifiedKind,
         default: Option<&Type>,
         expanding: &mut Vec<TParamDecl>,

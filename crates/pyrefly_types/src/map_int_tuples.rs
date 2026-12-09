@@ -353,11 +353,7 @@ impl TypeLambda {
     }
 
     /// Applies this function to every `IntTuple` in an eagerly reducible tuple.
-    pub(crate) fn apply_to_tuple(
-        &self,
-        tuple: Tuple,
-        env: &dyn TypeEnv,
-    ) -> Result<Type, ShapeError> {
+    fn apply_to_tuple(&self, tuple: Tuple, env: &dyn TypeEnv) -> Result<Type, ShapeError> {
         let map = |ty: &Type| {
             IntTuple::from_shape_arg_or_tuple_carrier(ty, env)
                 .map(|shape| self.apply(shape.to_shape_arg_type()))

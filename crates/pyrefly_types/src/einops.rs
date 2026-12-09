@@ -43,7 +43,7 @@ pub(crate) struct EinopsPattern {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum EinopsPatternUnsupported {
+enum EinopsPatternUnsupported {
     /// Splitting one input dimension requires lengths for all but one component axis.
     UnresolvedInputComposition,
 }

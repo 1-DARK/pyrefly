@@ -80,7 +80,7 @@ impl CategorizedEvents {
             .chain(self.unknown.iter())
     }
 
-    pub(crate) fn should_ignore(path: &Path) -> bool {
+    fn should_ignore(path: &Path) -> bool {
         path.components()
             .any(|c| matches!(c, Component::Normal(name) if name == "__pycache__"))
             || is_python_stdlib_file(path)

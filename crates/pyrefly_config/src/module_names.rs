@@ -86,7 +86,7 @@ impl ModuleNames {
 
     /// The module name of a file, given by its absolute path. A file outside the working
     /// directory is listed by its absolute path.
-    pub(crate) fn module_of_path(&self, path: &Path) -> Option<ModuleName> {
+    fn module_of_path(&self, path: &Path) -> Option<ModuleName> {
         let listed = path.strip_prefix(&self.cwd).unwrap_or(path).to_str()?;
         self.module_of_file(&listed.replace('\\', "/"))
     }

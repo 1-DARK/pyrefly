@@ -35,7 +35,7 @@ impl ConfigFileKind {
         }
     }
 
-    pub(crate) fn toml_identifier(self) -> String {
+    fn toml_identifier(self) -> String {
         match self {
             // This makes me question if pyproject should be a part of the enum at all
             Self::Pyproject => "".to_owned(),

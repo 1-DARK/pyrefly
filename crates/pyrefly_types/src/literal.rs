@@ -281,7 +281,7 @@ impl Lit {
 
     /// Writes the escaped string representation directly to a formatter.
     /// This avoids allocating intermediate strings for each character.
-    pub(crate) fn write_escaped(
+    fn write_escaped(
         &self,
         f: &mut impl fmt::Write,
         use_single_quotes_for_string: bool,

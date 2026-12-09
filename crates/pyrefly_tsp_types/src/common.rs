@@ -53,10 +53,7 @@ impl Default for tsp::ResolveImportOptions {
 
 /// Handle TypeServer Protocol (TSP) requests that don't implement the LSP Request trait
 #[allow(dead_code)]
-pub(crate) fn as_tsp_request<T>(
-    x: &Request,
-    method_name: &str,
-) -> Option<Result<T, serde_json::Error>>
+fn as_tsp_request<T>(x: &Request, method_name: &str) -> Option<Result<T, serde_json::Error>>
 where
     T: DeserializeOwned,
 {
@@ -72,11 +69,7 @@ where
 
 /// Helper to build a JSON-RPC error response for TSP handlers
 #[allow(dead_code)]
-pub(crate) fn error_response(
-    id: lsp_server::RequestId,
-    code: i32,
-    message: String,
-) -> lsp_server::Response {
+fn error_response(id: lsp_server::RequestId, code: i32, message: String) -> lsp_server::Response {
     lsp_server::Response {
         id,
         response_result: Err(ResponseError {

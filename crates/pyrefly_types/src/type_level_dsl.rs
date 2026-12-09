@@ -618,7 +618,7 @@ impl ResolvedTypeShapeDslFunction {
     }
 }
 
-pub(crate) const MAX_HELPER_CALL_DEPTH: usize = 32;
+const MAX_HELPER_CALL_DEPTH: usize = 32;
 pub const MAX_HELPER_GRAPH_NODES: usize = 4096;
 pub const MAX_HELPER_GRAPH_EDGES: usize = 16384;
 
@@ -1123,7 +1123,7 @@ pub enum TypeShapeDslParameterNarrowing {
 
 impl TypeShapeDslParameterNarrowing {
     /// Whether this use excludes `None`.
-    pub(crate) fn proves_not_none(self) -> bool {
+    fn proves_not_none(self) -> bool {
         matches!(self, Self::NonNone | Self::Integer)
     }
 

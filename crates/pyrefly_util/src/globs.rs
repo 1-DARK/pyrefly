@@ -948,7 +948,7 @@ impl Globs {
 /// 3. `.ignore`: if it exists, behaves similar to `.gitignore`
 /// 4. `.git/info/excludes`: if it exists, behaves similar to `.gitignore`
 #[derive(Debug)]
-pub(crate) struct GlobFilter {
+struct GlobFilter {
     excludes: Globs,
     ignores: Vec<Gitignore>,
     ignore_paths: Vec<PathBuf>,
@@ -1037,7 +1037,7 @@ impl GlobFilter {
         }
     }
 
-    pub(crate) fn ignore_files(root: &Path) -> (Vec<Gitignore>, Vec<anyhow::Error>, Vec<PathBuf>) {
+    fn ignore_files(root: &Path) -> (Vec<Gitignore>, Vec<anyhow::Error>, Vec<PathBuf>) {
         let mut errors = vec![];
         let mut ignores = vec![];
         let mut ignore_paths = vec![];

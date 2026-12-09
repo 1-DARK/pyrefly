@@ -614,7 +614,7 @@ impl Ast {
 
     /// Pytest reads `__tracebackhide__` from frame locals when formatting tracebacks, so an
     /// assignment to it is live even though no Python expression reads it.
-    pub(crate) fn is_pytest_tracebackhide(name: &str) -> bool {
+    fn is_pytest_tracebackhide(name: &str) -> bool {
         name == "__tracebackhide__"
     }
 

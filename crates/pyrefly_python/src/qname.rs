@@ -122,7 +122,7 @@ impl QName {
         Adapter(self).to_string()
     }
 
-    pub(crate) fn fmt_with_location(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt_with_location(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.module_name())?;
         if !self.parent().is_toplevel() {
             write!(f, ".{}", self.module().display(self.parent()))?;

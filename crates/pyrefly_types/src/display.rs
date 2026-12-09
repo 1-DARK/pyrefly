@@ -427,7 +427,7 @@ impl<'a> TypeDisplayContext<'a> {
     }
 
     // Private method for internal use
-    pub(crate) fn display_internal(&'a self, t: &'a Type) -> impl Display + 'a {
+    fn display_internal(&'a self, t: &'a Type) -> impl Display + 'a {
         Fmt(|f| self.fmt_helper(t, f, false))
     }
 

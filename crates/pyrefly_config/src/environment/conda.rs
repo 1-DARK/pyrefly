@@ -31,7 +31,7 @@ pub(crate) fn find(env_path: &Path) -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
-pub(crate) fn get_env_path(env_name: &str) -> anyhow::Result<PathBuf> {
+fn get_env_path(env_name: &str) -> anyhow::Result<PathBuf> {
     let mut cmd = Command::new("conda");
     cmd.args(["info", "--envs", "--json"]);
 

@@ -198,7 +198,7 @@ impl DirEntryCache {
         }
     }
 
-    pub(crate) fn dir_exists(&self, dir: &Path) -> bool {
+    fn dir_exists(&self, dir: &Path) -> bool {
         match (dir.parent(), dir.file_name()) {
             (Some(parent), Some(name)) => {
                 if let Some(entries) = self.get_entries(parent) {
@@ -826,7 +826,7 @@ where
 /// search phases.
 #[cfg(test)]
 #[derive(Debug)]
-pub(crate) struct ModuleResolver {
+struct ModuleResolver {
     roots: Vec<PathBuf>,
     dir_cache: DirEntryCache,
 }

@@ -58,7 +58,7 @@ pub struct EnvironmentArgs {
     /// A named collection of error severities and behavior settings that serves as the base configuration.
     /// Any explicit settings you specify override the preset.
     #[arg(short, long)]
-    pub(crate) preset: Option<Preset>,
+    preset: Option<Preset>,
 
     /// Configures Pyrefly to replace `project-excludes` fully rather than
     /// append whatever is in your configuration or passed by CLI to Pyrefly's
@@ -69,12 +69,12 @@ pub struct EnvironmentArgs {
         require_equals = true,
         num_args = 0..=1,
     )]
-    pub(crate) disable_project_excludes_heuristics: Option<bool>,
+    disable_project_excludes_heuristics: Option<bool>,
 
     /// The list of directories where imports are imported from, including
     /// type checked files.
     #[arg(long, value_parser = absolute_path_parser)]
-    pub(crate) search_path: Option<Vec<PathBuf>>,
+    search_path: Option<Vec<PathBuf>>,
 
     /// Disable Pyrefly default heuristics, specifically those around
     /// constructing a modified search path. Setting this flag will instruct
@@ -86,7 +86,7 @@ pub struct EnvironmentArgs {
         require_equals = true,
         num_args = 0..=1,
     )]
-    pub(crate) disable_search_path_heuristics: Option<bool>,
+    disable_search_path_heuristics: Option<bool>,
 
     /// Enable walk-up fallback search paths, where Pyrefly walks
     /// up from each importing file's directory to the config root to
@@ -97,30 +97,30 @@ pub struct EnvironmentArgs {
         require_equals = true,
         num_args = 0..=1,
     )]
-    pub(crate) enable_fallback_search_path: Option<bool>,
+    enable_fallback_search_path: Option<bool>,
 
     /// The Python version any `sys.version` checks should evaluate against.
     #[arg(long)]
-    pub(crate) python_version: Option<PythonVersion>,
+    python_version: Option<PythonVersion>,
 
     /// The platform any `sys.platform` checks should evaluate against.
     #[arg(long)]
-    pub(crate) python_platform: Option<Vec<PythonPlatform>>,
+    python_platform: Option<Vec<PythonPlatform>>,
 
     /// Directories containing third-party package imports, searched
     /// after first checking `search_path` and `typeshed`.
     #[arg(long = "site-packages-path", visible_alias = "site-package-path")]
-    pub(crate) site_package_path: Option<Vec<PathBuf>>,
+    site_package_path: Option<Vec<PathBuf>>,
 
     /// Use a specific Conda environment to query Python environment information,
     /// even if it isn't activated.
     #[arg(long, group = "env_source")]
-    pub(crate) conda_environment: Option<String>,
+    conda_environment: Option<String>,
 
     /// The path to a Python executable that will be queried for `python-version`
     /// `python-platform`, or `site-packages-path` if any of the values are missing.
     #[arg(long, value_name = "EXE_PATH", group = "env_source")]
-    pub(crate) python_interpreter_path: Option<PathBuf>,
+    python_interpreter_path: Option<PathBuf>,
 
     /// The Python executable name available on your PATH that will be queried for your
     /// `python-version`, `python-platform`, or `site-packages-path` if any of the values
@@ -129,12 +129,12 @@ pub struct EnvironmentArgs {
     /// machine, but want to use one other than the default.
     /// When this and `python-interpreter-path` are unset, we query for `python3` and `python`.
     #[arg(long, value_name = "COMMAND", group = "env_source")]
-    pub(crate) fallback_python_interpreter_name: Option<String>,
+    fallback_python_interpreter_name: Option<String>,
 
     /// Skip doing any automatic querying for `python-interpreter-path`,
     /// `fallback-python-interpreter-name`, or `conda-environment`
     #[arg(long, group = "env_source")]
-    pub(crate) skip_interpreter_query: bool,
+    skip_interpreter_query: bool,
 
     /// Don't warn that the `PYTHONPATH` environment variable is set when querying
     /// a Python interpreter.
@@ -144,22 +144,22 @@ pub struct EnvironmentArgs {
         require_equals = true,
         num_args = 0..=1,
     )]
-    pub(crate) disable_pythonpath_warning: Option<bool>,
+    disable_pythonpath_warning: Option<bool>,
 
     /// Override the bundled typeshed with a custom path.
     #[arg(long, value_parser = absolute_path_parser)]
-    pub(crate) typeshed_path: Option<PathBuf>,
+    typeshed_path: Option<PathBuf>,
 
     /// JSON object mapping source file paths, relative to the working directory, to module
     /// names, for files that a build system imports under a name their path doesn't give.
     /// Pyrefly checks the listed files under these names, finds them by these names when no
     /// other import lookup finds a module, and reports such as `--report-glean` use them.
     #[arg(long, value_name = "FILE", value_parser = interned_path_parser)]
-    pub(crate) module_names: Option<InternedPath>,
+    module_names: Option<InternedPath>,
 
     /// The contents of `module_names`, read once by `validate` and shared by every config.
     #[arg(skip)]
-    pub(crate) loaded_module_names: OnceLock<ArcId<ModuleNames>>,
+    loaded_module_names: OnceLock<ArcId<ModuleNames>>,
 }
 
 impl EnvironmentArgs {
@@ -236,7 +236,7 @@ impl EnvironmentArgs {
     /// Apply environment-related overrides to the config. Called by
     /// `ConfigOverrideArgs::override_config` and directly by commands
     /// that only flatten `EnvironmentArgs`.
-    pub(crate) fn override_environment_config(&self, config: &mut ConfigFile) {
+    fn override_environment_config(&self, config: &mut ConfigFile) {
         if let Some(x) = self.preset {
             config.root.preset = Some(x);
             config.synthesized_preset_reason = Some(SynthesizedPresetReason::UserOverride);

@@ -69,7 +69,7 @@ impl MemoryUsage {
         }
     }
 
-    pub(crate) fn max_by_field(x: &Self, y: &Self) -> Self {
+    fn max_by_field(x: &Self, y: &Self) -> Self {
         Self {
             physical: cmp::max(x.physical, y.physical),
             allocated: cmp::max(x.allocated, y.allocated),

@@ -115,7 +115,7 @@ pub(crate) enum BuckExitReason {
 }
 
 impl BuckExitReason {
-    pub(crate) fn from_exit_code(code: i32) -> Self {
+    fn from_exit_code(code: i32) -> Self {
         match code {
             0 => Self::Success,
             1 => Self::UnknownFailure,

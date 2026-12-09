@@ -5,15 +5,15 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-pub(crate) mod active_environment;
-pub(crate) mod conda;
+mod active_environment;
+mod conda;
 #[expect(
     clippy::module_inception,
     reason = "environment is both the module group and public API"
 )]
 pub mod environment;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) mod interpreter_query;
+mod interpreter_query;
 pub mod interpreters;
 pub(crate) mod pixi;
 pub mod script;

@@ -60,7 +60,7 @@ impl LinedBuffer {
     /// Clamp a byte offset so it is safe to pass to `LineIndex::source_location`.
     /// Handles offsets past EOF (#1698) and offsets inside multi-byte UTF-8
     /// characters (#3041).
-    pub(crate) fn clamp_position(&self, offset: TextSize) -> TextSize {
+    fn clamp_position(&self, offset: TextSize) -> TextSize {
         let buffer_len = self.buffer.len();
         let mut pos = offset.to_usize();
         if pos > buffer_len {
@@ -467,7 +467,7 @@ impl LineNumber {
         Self(NonZeroU32::new(x.get().try_into().unwrap()).unwrap())
     }
 
-    pub(crate) fn to_one_indexed(self) -> OneIndexed {
+    fn to_one_indexed(self) -> OneIndexed {
         OneIndexed::new(self.0.get() as usize).unwrap()
     }
 

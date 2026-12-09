@@ -5,22 +5,22 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-pub(crate) mod config_option_migrater;
-pub(crate) mod error_codes;
-pub(crate) mod ignore_missing_imports;
-pub(crate) mod mypy;
-pub(crate) mod project_excludes;
-pub(crate) mod project_includes;
-pub(crate) mod pyright;
-pub(crate) mod python_interpreter;
-pub(crate) mod python_platform;
-pub(crate) mod python_version;
+mod config_option_migrater;
+mod error_codes;
+mod ignore_missing_imports;
+mod mypy;
+mod project_excludes;
+mod project_includes;
+mod pyright;
+mod python_interpreter;
+mod python_platform;
+mod python_version;
 pub mod run;
-pub(crate) mod search_path;
-pub(crate) mod site_package_path;
-pub(crate) mod sub_configs;
-pub(crate) mod type_checking_mode;
-pub(crate) mod untyped_def_behavior;
+mod search_path;
+mod site_package_path;
+mod sub_configs;
+mod type_checking_mode;
+mod untyped_def_behavior;
 
 #[cfg(test)]
-pub(crate) mod test_util;
+mod test_util;

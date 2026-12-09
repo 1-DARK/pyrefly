@@ -255,7 +255,7 @@ impl Interpreters {
     }
 
     /// Find the nearest project environment, preferring venv over Pixi at the same root.
-    pub(crate) fn find_project_interpreter(start_path: &Path) -> Option<PathBuf> {
+    fn find_project_interpreter(start_path: &Path) -> Option<PathBuf> {
         Self::search_roots(start_path)
             .find_map(|root| venv::find_in_root(root).or_else(|| pixi::find_in_workspace(root)))
     }

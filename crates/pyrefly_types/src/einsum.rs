@@ -31,24 +31,24 @@ use crate::shaped_array::broadcast_shapes;
 
 /// One occurrence of a label: the input term it appears in and its position in that term.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct EinsumLocation {
+struct EinsumLocation {
     pub(crate) input: usize,
-    pub(crate) dimension: usize,
+    dimension: usize,
 }
 
 /// Every occurrence of one label, in source order.
 #[derive(Debug, Clone)]
-pub(crate) struct EinsumLabel {
+struct EinsumLabel {
     pub(crate) name: String,
-    pub(crate) locations: Vec<EinsumLocation>,
+    locations: Vec<EinsumLocation>,
 }
 
 /// An equation in the explicit subset supported by shape evaluation.
 #[derive(Debug, Clone)]
 pub(crate) struct EinsumEquation {
-    pub(crate) input_ranks: Vec<usize>,
+    input_ranks: Vec<usize>,
     /// Distinct labels, ordered by their first appearance.
-    pub(crate) labels: Vec<EinsumLabel>,
+    labels: Vec<EinsumLabel>,
     /// Indices into `labels`, ordered by their appearance in the output term.
     pub(crate) output: Vec<usize>,
 }

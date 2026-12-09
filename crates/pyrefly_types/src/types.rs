@@ -1797,7 +1797,7 @@ impl Type {
 
     /// Recurses through type-variable positions while tracking type parameters declared by
     /// enclosing generic types.
-    pub(crate) fn recurse_with_type_parameter_scopes<'a>(
+    fn recurse_with_type_parameter_scopes<'a>(
         &'a self,
         in_scope: &mut Vec<&'a Quantified>,
         f: &mut dyn FnMut(&'a Type, &mut Vec<&'a Quantified>),

@@ -237,7 +237,7 @@ pub struct CoverageConfig {
 
     /// Any unknown config items
     #[serde(default, flatten)]
-    pub(crate) extras: ExtraConfigs,
+    extras: ExtraConfigs,
 }
 
 impl CoverageConfig {
@@ -561,7 +561,7 @@ impl FallbackSearchPath {
         }
     }
 
-    pub(crate) fn repr_for_directory(&self, directory: Option<&Path>) -> String {
+    fn repr_for_directory(&self, directory: Option<&Path>) -> String {
         match (self, directory) {
             (Self::Explicit(paths), _) => format!("{:?}", **paths),
             (Self::DirectoryRelative(c), Some(start)) => format!("{:?}", &**c.get_ancestors(start)),
@@ -1176,7 +1176,7 @@ impl ConfigFile {
 
 impl ConfigFile {
     pub const PYREFLY_FILE_NAME: &str = "pyrefly.toml";
-    pub(crate) const PYREFLY_HIDDEN_FILE_NAME: &str = ".pyrefly.toml";
+    const PYREFLY_HIDDEN_FILE_NAME: &str = ".pyrefly.toml";
     pub const PYPROJECT_FILE_NAME: &str = "pyproject.toml";
     pub(crate) const CONFIG_FILE_NAMES: &[&str] = &[
         Self::PYREFLY_FILE_NAME,
@@ -1299,7 +1299,7 @@ impl ConfigFile {
 
     /// Explicit search paths from CLI args and config file, excluding the
     /// heuristic import_root.
-    pub(crate) fn explicit_search_path(&self) -> impl Iterator<Item = &PathBuf> + Clone {
+    fn explicit_search_path(&self) -> impl Iterator<Item = &PathBuf> + Clone {
         self.search_path_from_args
             .iter()
             .chain(self.search_path_from_file.iter())
@@ -1313,7 +1313,7 @@ impl ConfigFile {
     }
 
     /// The heuristic import_root, if search path heuristics are enabled.
-    pub(crate) fn heuristic_search_path(&self) -> impl Iterator<Item = &PathBuf> + Clone {
+    fn heuristic_search_path(&self) -> impl Iterator<Item = &PathBuf> + Clone {
         if self.disable_search_path_heuristics {
             None.iter()
         } else {
@@ -1324,7 +1324,7 @@ impl ConfigFile {
     /// The fallback search path, if search path heuristics are enabled. Module naming, import
     /// lookup, and the import lookup path in errors read the fallback search path through this
     /// method, so they agree on when it applies.
-    pub(crate) fn heuristic_fallback_search_path(&self) -> Option<&FallbackSearchPath> {
+    fn heuristic_fallback_search_path(&self) -> Option<&FallbackSearchPath> {
         (!self.disable_search_path_heuristics).then_some(&self.fallback_search_path)
     }
 

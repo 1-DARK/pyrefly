@@ -634,7 +634,7 @@ pub(crate) fn index_shape_from_type(
 
 /// Apply a single integer index — removes first dimension.
 /// E.g. `Tensor[10, 20][i]` -> `Tensor[20]`
-pub(crate) fn index_shape_int(shape: &IntTuple, env: &dyn TypeEnv) -> Result<IntTuple, ShapeError> {
+fn index_shape_int(shape: &IntTuple, env: &dyn TypeEnv) -> Result<IntTuple, ShapeError> {
     match shape.view() {
         IntTupleView::Concrete(dims) => {
             if dims.is_empty() {
@@ -660,7 +660,7 @@ pub(crate) fn index_shape_int(shape: &IntTuple, env: &dyn TypeEnv) -> Result<Int
 /// Apply a single slice to first dimension.
 /// E.g. `Tensor[10, 20][2:5]` -> `Tensor[3, 20]`
 /// With step: `Tensor[100][::2]` -> `Tensor[50]` (ceil_div(100, 2))
-pub(crate) fn index_shape_slice(
+fn index_shape_slice(
     shape: &IntTuple,
     start: Option<Int>,
     stop: Option<Int>,
@@ -824,7 +824,7 @@ impl AdvancedIndexPlan {
 /// `pre_ops` are applied left-to-right from dim 0.
 /// `post_ops` are applied from the end (only when `has_ellipsis` is true).
 /// Dims between pre and post (the ellipsis range) are preserved.
-pub(crate) fn index_shape_multi(
+fn index_shape_multi(
     shape: &IntTuple,
     pre_ops: &[IndexOp],
     post_ops: &[IndexOp],

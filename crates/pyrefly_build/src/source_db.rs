@@ -101,7 +101,7 @@ impl fmt::Debug for ConfigName {
 /// that only works if we reuse the `ModulePath` and don't create new ones each time.
 /// Use this cache to ensure we are reusing them.
 #[derive(Debug)]
-pub(crate) struct ModulePathCache(RwLock<SmallMap<PathBuf, ModulePath>>);
+struct ModulePathCache(RwLock<SmallMap<PathBuf, ModulePath>>);
 
 impl ModulePathCache {
     pub(crate) fn new() -> Self {
