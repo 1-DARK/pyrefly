@@ -15,8 +15,10 @@ use std::fmt::Display;
 use std::rc::Rc;
 use std::sync::Arc;
 
+#[cfg(test)]
 use itertools::Either;
 
+#[cfg(test)]
 pub fn append<A, B>(a: A, b: B) -> impl Iterator<Item = Either<A::Item, B::Item>>
 where
     A: IntoIterator,

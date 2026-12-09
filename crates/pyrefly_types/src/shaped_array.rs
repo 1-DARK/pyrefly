@@ -470,17 +470,6 @@ impl IntTuple {
         )
     }
 
-    pub fn rank(&self) -> usize {
-        match &self.0 {
-            IntTupleRepr::Concrete(dims) => dims.len(),
-            IntTupleRepr::Gradual | IntTupleRepr::Unpacked { .. } => {
-                // For unpacked shapes, rank is unknown at parse time
-                // This should not be called for variadic shapes
-                panic!("Cannot determine rank of variadic tensor shape")
-            }
-        }
-    }
-
     pub fn is_empty(&self) -> bool {
         match &self.0 {
             IntTupleRepr::Concrete(dims) => dims.is_empty(),
@@ -493,17 +482,6 @@ impl IntTuple {
         match &self.0 {
             IntTupleRepr::Concrete(dims) => Some(dims),
             IntTupleRepr::Gradual | IntTupleRepr::Unpacked { .. } => None,
-        }
-    }
-
-    /// Get dims as a Vec for concrete shapes, panics for unpacked
-    /// This is used by meta-shape code that doesn't support variadic shapes yet
-    pub fn dims(&self) -> &Vec<Int> {
-        match &self.0 {
-            IntTupleRepr::Concrete(dims) => dims,
-            IntTupleRepr::Gradual | IntTupleRepr::Unpacked { .. } => {
-                panic!("Meta-shape operations do not yet support variadic tensor shapes")
-            }
         }
     }
 }

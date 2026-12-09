@@ -79,6 +79,7 @@ impl ErrorDisplayConfig {
     }
 
     /// Iterate over `(ErrorKind, Severity)` entries in this config.
+    #[cfg(test)]
     pub fn iter(&self) -> impl Iterator<Item = (ErrorKind, Severity)> + '_ {
         self.0.iter().map(|(&k, &s)| (k, s))
     }

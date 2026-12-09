@@ -278,15 +278,6 @@ impl ConfigFinder {
         }
     }
 
-    /// Get the config file associated with a (non-Python) file. If no config exists
-    /// on disk, return `None`.
-    ///
-    /// When searching for a config for a Python file, prefer [`Self::python_file`],
-    /// which will construct a synthetic config.
-    pub fn file(&self, file: &Path) -> Option<ArcId<ConfigFile>> {
-        self.directory(file.parent()?)
-    }
-
     /// Get the config file associated with a directory. If no config exists on disk,
     /// returns `None`.
     pub fn directory(&self, dir: &Path) -> Option<ArcId<ConfigFile>> {

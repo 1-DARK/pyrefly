@@ -82,10 +82,6 @@ impl<K, V> IndexMap<K, V> {
         }
     }
 
-    pub fn reserve(&mut self, capacity: usize) {
-        self.items.resize_with(self.items.len() + capacity, || None);
-    }
-
     #[expect(dead_code)] // Logically part of the API
     fn values_mut(&mut self) -> impl Iterator<Item = &mut V> {
         self.items.iter_mut().filter_map(|v| v.as_mut())

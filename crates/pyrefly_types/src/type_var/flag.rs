@@ -405,6 +405,7 @@ impl FlagDomain {
     }
 
     /// A domain admitting exactly integer tuples of `arity` elements.
+    #[cfg(test)]
     pub fn fixed_tuple(arity: usize) -> Self {
         Self {
             integer: false,

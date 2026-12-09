@@ -113,11 +113,6 @@ impl ModuleNameWithKind {
         self.name
     }
 
-    /// Get the kind of this module name (Guaranteed or Fallback).
-    pub fn kind(&self) -> ModuleNameKind {
-        self.kind
-    }
-
     /// Returns true if this module name was created using fallback heuristics.
     pub fn is_fallback(&self) -> bool {
         self.kind == ModuleNameKind::Fallback
@@ -213,10 +208,6 @@ impl ModuleName {
         Self::from_str("types")
     }
 
-    pub fn warnings() -> Self {
-        Self::from_str("warnings")
-    }
-
     pub fn collections() -> Self {
         Self::from_str("collections")
     }
@@ -249,16 +240,8 @@ impl ModuleName {
         Self::from_str("string.templatelib")
     }
 
-    pub fn pydantic() -> Self {
-        Self::from_str("pydantic.main")
-    }
-
     pub fn pydantic_package() -> Self {
         Self::from_str("pydantic")
-    }
-
-    pub fn pydantic_settings() -> Self {
-        Self::from_str("pydantic_settings.main")
     }
 
     pub fn pydantic_dataclasses() -> Self {

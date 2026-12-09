@@ -191,10 +191,6 @@ impl ClassFieldProperties {
         }
     }
 
-    pub fn is_initialized_on_class(&self) -> bool {
-        self.is_initialized_on_class
-    }
-
     /// Attach the method-copy policy found during binding.
     /// Record that a `def` declares the field.
     pub fn with_is_def(mut self, value: bool) -> Self {
@@ -205,9 +201,6 @@ impl ClassFieldProperties {
     pub fn with_django_queryset_only(mut self, value: Option<bool>) -> Self {
         self.django_queryset_only = value;
         self
-    }
-    pub fn is_defined_in_class_body(&self) -> bool {
-        self.is_defined_in_class_body
     }
 
     /// Whether `self` and `other` declare a field the same way, wherever in the file they are.
@@ -604,6 +597,7 @@ impl Class {
         self.def(env).has_decorators
     }
 
+    #[cfg(test)]
     pub fn deprecation<'a, E: TypeEnv + ?Sized>(&'a self, env: &'a E) -> Option<&'a Deprecation> {
         self.def(env).deprecation.as_deref()
     }
@@ -836,32 +830,12 @@ impl ClassType {
         self.0.is(known)
     }
 
-    pub fn def<'a, E: TypeEnv + ?Sized>(&'a self, env: &'a E) -> &'a ClassDef {
-        self.0.def(env)
-    }
-
     pub fn name<'a, E: TypeEnv + ?Sized>(&'a self, env: &'a E) -> &'a Name {
         self.0.name(env)
     }
 
     pub fn qname<'a, E: TypeEnv + ?Sized>(&'a self, env: &'a E) -> &'a QName {
         self.0.qname(env)
-    }
-
-    pub fn range<E: TypeEnv + ?Sized>(&self, env: &E) -> TextRange {
-        self.0.range(env)
-    }
-
-    pub fn module<'a, E: TypeEnv + ?Sized>(&'a self, env: &'a E) -> &'a Module {
-        self.0.module(env)
-    }
-
-    pub fn is_protocol<E: TypeEnv + ?Sized>(&self, env: &E) -> bool {
-        self.0.is_protocol(env)
-    }
-
-    pub fn deprecation<'a, E: TypeEnv + ?Sized>(&'a self, env: &'a E) -> Option<&'a Deprecation> {
-        self.0.deprecation(env)
     }
 
     pub fn kind<E: TypeEnv + ?Sized>(&self, env: &E) -> ClassKind {

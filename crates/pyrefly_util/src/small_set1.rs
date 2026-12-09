@@ -60,12 +60,6 @@ impl<T> SmallSet1<T> {
         }
     }
 
-    pub fn first(&self) -> &T {
-        match &self.0 {
-            SmallSet1Inner::One(item) => item,
-            SmallSet1Inner::Set(set) => set.iter().next().unwrap(),
-        }
-    }
     /// Check if the set contains the given element.
     pub fn contains(&self, x: &T) -> bool
     where

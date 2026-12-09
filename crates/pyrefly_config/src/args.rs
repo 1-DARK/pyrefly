@@ -225,14 +225,6 @@ impl EnvironmentArgs {
         self.loaded_module_names.get()
     }
 
-    pub fn preset(&self) -> Option<Preset> {
-        self.preset
-    }
-
-    pub fn disable_project_excludes_heuristics(&self) -> Option<bool> {
-        self.disable_project_excludes_heuristics
-    }
-
     /// Apply environment-related overrides to the config. Called by
     /// `ConfigOverrideArgs::override_config` and directly by commands
     /// that only flatten `EnvironmentArgs`.

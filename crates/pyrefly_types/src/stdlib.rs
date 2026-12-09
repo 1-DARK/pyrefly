@@ -72,6 +72,7 @@ pub struct Stdlib {
     list: StdlibResult<(Class, Arc<TParams>)>,
     dict: StdlibResult<(Class, Arc<TParams>)>,
     partial: StdlibResult<(Class, Arc<TParams>)>,
+    #[cfg(test)]
     deque: StdlibResult<(Class, Arc<TParams>)>,
     frozenset: StdlibResult<(Class, Arc<TParams>)>,
     dict_items: StdlibResult<(Class, Arc<TParams>)>,
@@ -262,6 +263,7 @@ impl Stdlib {
             list: lookup_generic(builtins, "list", 1),
             dict: lookup_generic(builtins, "dict", 2),
             partial: lookup_generic(ModuleName::from_str("functools"), "partial", 1),
+            #[cfg(test)]
             deque: lookup_generic(ModuleName::collections(), "deque", 1),
             frozenset: lookup_generic(builtins, "frozenset", 1),
             dict_items: lookup_generic(collections_abc, "dict_items", 2),
@@ -502,6 +504,7 @@ impl Stdlib {
         &Self::unwrap(&self.list).0
     }
 
+    #[cfg(test)]
     pub fn deque(&self, x: Type) -> ClassType {
         Self::apply(&self.deque, vec![x])
     }

@@ -19,7 +19,6 @@ use crate::heap::TypeHeap;
 use crate::read_only::ReadOnlyReason;
 use crate::simplify;
 use crate::stdlib::Stdlib;
-use crate::types::Substitution;
 use crate::types::Type;
 
 #[derive(
@@ -36,14 +35,6 @@ impl TypedDictField {
     /// Check if this field is read-only.
     pub fn is_read_only(&self) -> bool {
         self.read_only_reason.is_some()
-    }
-
-    pub fn substitute_with(self, substitution: &Substitution) -> Self {
-        Self {
-            ty: substitution.substitute_into(self.ty),
-            required: self.required,
-            read_only_reason: self.read_only_reason,
-        }
     }
 }
 
@@ -67,10 +58,6 @@ impl AnonymousTypedDictInner {
         self.fields
             .iter()
             .find_map(|(n, field)| if n == name { Some(field) } else { None })
-    }
-
-    pub fn to_type(self, heap: &TypeHeap) -> Type {
-        heap.mk_anonymous_typed_dict(self)
     }
 }
 

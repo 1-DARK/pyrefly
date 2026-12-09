@@ -79,10 +79,6 @@ impl Int {
         Self::Literal(value)
     }
 
-    pub fn is_literal(&self) -> bool {
-        matches!(self, Self::Literal(_))
-    }
-
     /// Replace a gradual size leaf with a materialization marker, mirroring how
     /// `Type::materialize` rewrites `Any` to `Type::Materialization`. A gradual
     /// dimension is the shape analog of `Any`, so materializing it keeps

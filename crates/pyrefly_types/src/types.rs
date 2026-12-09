@@ -899,18 +899,6 @@ impl BoundMethodType {
         }
     }
 
-    pub fn subst_self_type_mut(&mut self, replacement: &Type) {
-        match self {
-            Self::Function(func) => func.signature.subst_self_type_mut(replacement),
-            Self::Forall(forall) => forall.body.signature.subst_self_type_mut(replacement),
-            Self::Overload(overload) => {
-                for sig in overload.signatures.iter_mut() {
-                    sig.subst_self_type_mut(replacement)
-                }
-            }
-        }
-    }
-
     pub fn metadata(&self) -> &FuncMetadata {
         match self {
             Self::Function(func) => &func.metadata,
@@ -990,13 +978,6 @@ impl OverloadType {
             Self::Forall(forall) => {
                 Forallable::Function(forall.body.clone()).forall(forall.tparams.clone())
             }
-        }
-    }
-
-    fn subst_self_type_mut(&mut self, replacement: &Type) {
-        match self {
-            Self::Function(f) => f.signature.subst_self_type_mut(replacement),
-            Self::Forall(forall) => forall.body.signature.subst_self_type_mut(replacement),
         }
     }
 
@@ -1455,10 +1436,6 @@ impl VisitMut for Type {
 }
 
 impl Type {
-    pub fn arc_clone(self: Arc<Self>) -> Self {
-        Arc::unwrap_or_clone(self)
-    }
-
     pub fn never() -> Self {
         Type::Never(NeverStyle::Never)
     }

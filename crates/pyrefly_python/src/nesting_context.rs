@@ -57,10 +57,6 @@ impl NestingContext {
         matches!(self.0.as_ref(), NestingContextInner::Toplevel)
     }
 
-    pub fn is_class(&self) -> bool {
-        matches!(self.0.as_ref(), NestingContextInner::Class(..))
-    }
-
     pub fn is_function(&self) -> bool {
         matches!(self.0.as_ref(), NestingContextInner::Function(..))
     }

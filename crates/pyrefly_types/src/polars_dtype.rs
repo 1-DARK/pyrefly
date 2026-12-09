@@ -278,7 +278,6 @@ impl PolarsDType {
     pub const Duration: Self = Self::Scalar(PolarsScalarDType::Duration);
     pub const Time: Self = Self::Scalar(PolarsScalarDType::Time);
     pub const Null: Self = Self::Scalar(PolarsScalarDType::Null);
-    pub const Object: Self = Self::Scalar(PolarsScalarDType::Object);
 
     pub fn from_polars_name(name: &str) -> Option<Self> {
         PolarsScalarDType::POLARS_NAMED_DTYPES
