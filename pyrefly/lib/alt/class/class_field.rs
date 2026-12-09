@@ -830,8 +830,7 @@ impl ClassField {
 
     fn instantiate_for(&self, heap: &TypeHeap, instance: &Instance, env: &dyn TypeEnv) -> Self {
         self.instantiate_helper(&mut |ty| {
-            ty.subst_self_type_mut(&instance.to_type(heap, env));
-            instance.instantiate_member(ty)
+            instance.instantiate_member(ty, &instance.to_type(heap, env));
         })
     }
 

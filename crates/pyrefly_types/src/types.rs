@@ -669,19 +669,38 @@ impl TArgs {
     }
 
     pub fn substitute_into_mut(&self, ty: &mut Type) {
+        self.substitute_into_mut_impl(ty, None);
+    }
+
+    pub fn substitute_into_member(&self, ty: &mut Type, receiver: &Type) {
+        self.substitute_into_mut_impl(ty, Some(receiver));
+    }
+
+    fn substitute_into_mut_impl(&self, ty: &mut Type, receiver: Option<&Type>) {
         match ty {
             Type::TypeAlias(ta) | Type::UntypedAlias(ta)
                 if matches!(**ta, TypeAliasData::Ref(_)) =>
             {
-                // Repeated match because pattern guards cannot mutably borrow.
+                // An alias reference's only type payload is its stored arguments; replace them
+                // with this access's arguments for deferred substitution.
                 if let TypeAliasData::Ref(r) = &mut **ta {
                     // Store targs so they can be applied when the value is looked up.
-                    r.args = Some(self.clone().without_specialization())
+                    r.args = Some(self.clone().without_specialization());
                 } else {
-                    unreachable!("guarded by matches! above")
+                    unreachable!("guarded by matches! above");
                 }
             }
-            _ => self.substitution().substitute_into_mut(ty),
+            _ => match receiver {
+                Some(receiver) if self.as_slice().is_empty() => ty.subst_self_type_mut(receiver),
+                Some(receiver) => {
+                    let mp = self.substitution_map();
+                    ty.subst_mut_fn_with_receiver(
+                        &mut |q| mp.get(q).map(|t| (*t).clone()),
+                        receiver,
+                    );
+                }
+                None => self.substitution().substitute_into_mut(ty),
+            },
         }
     }
 
@@ -2040,31 +2059,55 @@ impl Type {
 
     /// Substitutes free quantified values while respecting `Forall` and `MapIntTuples` binders.
     pub fn subst_mut_fn(&mut self, mp: &mut dyn FnMut(&Quantified) -> Option<Type>) {
-        // We are looking up Quantified in a map, and Quantified may contain a Quantified within it.
-        // Therefore, to make sure we still get matches, work top-down (not using `transform`).
+        self.subst_mut_fn_impl(mp, None);
+    }
+
+    /// Instantiate a member's free parameters and bind its `Self` in one pass. A replacement
+    /// is already in the caller's scope: never substitute inside it again.
+    pub fn subst_mut_fn_with_receiver(
+        &mut self,
+        mp: &mut dyn FnMut(&Quantified) -> Option<Type>,
+        receiver: &Type,
+    ) {
+        self.subst_mut_fn_impl(mp, Some(receiver));
+    }
+
+    fn subst_mut_fn_impl(
+        &mut self,
+        mp: &mut dyn FnMut(&Quantified) -> Option<Type>,
+        receiver: Option<&Type>,
+    ) {
         fn f(
             ty: &mut Type,
             mp: &mut dyn FnMut(&Quantified) -> Option<Type>,
+            receiver: Option<&Type>,
             shadowed: &mut Vec<Quantified>,
         ) {
-            if let Type::Quantified(x) = ty {
-                if !shadowed.contains(x)
-                    && let Some(w) = mp(x)
-                {
-                    *ty = w;
+            match ty {
+                Type::SelfType(_) if let Some(receiver) = receiver => *ty = receiver.clone(),
+                Type::Quantified(x) => {
+                    if !shadowed.contains(x)
+                        && let Some(w) = mp(x)
+                    {
+                        *ty = w;
+                    } else if let Some(receiver) = receiver {
+                        // Keep the existing Self rules for a declaration's bounds and defaults.
+                        ty.subst_self_type_mut(receiver);
+                    }
                 }
-            } else if let Type::Forall(forall) = ty {
-                let old_len = shadowed.len();
-                shadowed.extend(forall.tparams.iter().cloned());
-                ty.recurse_mut(&mut |x| f(x, mp, shadowed));
-                shadowed.truncate(old_len);
-            } else if let Type::TypeLevelDslCall(call) = ty {
-                call.subst_parts_mut(shadowed, &mut |x, shadowed| f(x, mp, shadowed));
-            } else {
-                ty.recurse_mut(&mut |x| f(x, mp, shadowed));
+                Type::Forall(forall) => {
+                    let old_len = shadowed.len();
+                    shadowed.extend(forall.tparams.iter().cloned());
+                    ty.recurse_mut(&mut |x| f(x, mp, receiver, shadowed));
+                    shadowed.truncate(old_len);
+                }
+                Type::TypeLevelDslCall(call) => {
+                    call.subst_parts_mut(shadowed, &mut |x, shadowed| f(x, mp, receiver, shadowed));
+                }
+                _ => ty.recurse_mut(&mut |x| f(x, mp, receiver, shadowed)),
             }
         }
-        f(self, mp, &mut Vec::new());
+        f(self, mp, receiver, &mut Vec::new());
     }
 
     pub fn subst_mut(&mut self, mp: &SmallMap<&Quantified, &Type>) {

@@ -98,10 +98,9 @@ impl<'a> Instance<'a> {
         }
     }
 
-    /// Instantiate a type that is relative to the class type parameters
-    /// by substituting in the type arguments.
-    pub(crate) fn instantiate_member(&self, raw_member: &mut Type) {
-        self.targs.substitute_into_mut(raw_member)
+    /// Instantiate a class member, using both the class arguments and the bound receiver.
+    pub(crate) fn instantiate_member(&self, raw_member: &mut Type, receiver: &Type) {
+        self.targs.substitute_into_member(raw_member, receiver);
     }
 
     pub(crate) fn to_type(&self, heap: &TypeHeap, env: &dyn TypeEnv) -> Type {
