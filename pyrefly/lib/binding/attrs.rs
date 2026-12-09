@@ -5,6 +5,9 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use pyrefly_config::error_kind::ErrorKind;
+use pyrefly_types::class::AttrsFieldSpecifier;
+use pyrefly_types::class::AttrsFieldSpecifierKind;
 use ruff_python_ast::ExceptHandler;
 use ruff_python_ast::Expr;
 use ruff_python_ast::Parameters;
@@ -17,10 +20,7 @@ use starlark_map::small_set::SmallSet;
 use crate::binding::binding::ClassFieldDefinition;
 use crate::binding::binding::ExprOrBinding;
 use crate::binding::bindings::BindingsBuilder;
-use crate::config::error_kind::ErrorKind;
 use crate::export::special::SpecialExport;
-use crate::types::class::AttrsFieldSpecifier;
-use crate::types::class::AttrsFieldSpecifierKind;
 
 /// `@<field>.default` / `@<field>.validator` / `@<field>.converter` methods found in a class body.
 #[derive(Default)]

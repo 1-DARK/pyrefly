@@ -43,6 +43,7 @@
 //! - Parenthesized (`"(1+T)"`) → parens stripped, parsed as arithmetic
 //! - Scalar (`""`) → rank-0 tensor
 
+use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_graph::index::Idx;
 use pyrefly_python::ast::Ast;
 use pyrefly_python::keywords::is_valid_identifier;
@@ -52,6 +53,9 @@ use pyrefly_types::dimension::Int;
 use pyrefly_types::quantified::QuantifiedKind;
 use pyrefly_types::shaped_array::IntTuple;
 use pyrefly_types::type_var::Restriction;
+use pyrefly_types::types::AnyStyle;
+use pyrefly_types::types::Forallable;
+use pyrefly_types::types::Type;
 use ruff_python_ast::Expr;
 use ruff_python_ast::ExprStringLiteral;
 use ruff_python_ast::name::Name;
@@ -66,11 +70,7 @@ use crate::binding::binding::Binding;
 use crate::binding::binding::ImportBinding;
 use crate::binding::binding::Key;
 use crate::binding::shape_type::ShapeDeclarationKind;
-use crate::config::error_kind::ErrorKind;
 use crate::error::collector::ErrorCollector;
-use crate::types::types::AnyStyle;
-use crate::types::types::Forallable;
-use crate::types::types::Type;
 
 const JAXTYPING_WRAPPERS: &[&str] = &[
     "Float",

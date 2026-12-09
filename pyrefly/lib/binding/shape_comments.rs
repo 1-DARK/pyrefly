@@ -34,6 +34,7 @@
 //! whole annotations or complete components within a multiline annotation. An
 //! enclosing type ending on the same line takes precedence over its children.
 
+use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_python::ast::Ast;
 use pyrefly_util::lined_buffer::LineNumber;
 use ruff_python_ast::Decorator;
@@ -50,7 +51,6 @@ use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
 use starlark_map::small_map::SmallMap;
 
-use crate::config::error_kind::ErrorKind;
 use crate::error::collector::ErrorCollector;
 use crate::module::module_info::ModuleInfo;
 use crate::module::parse::expression_depth_error;

@@ -5,7 +5,18 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_python::dunder;
+use pyrefly_types::callable::Callable;
+use pyrefly_types::callable::Param;
+use pyrefly_types::callable::ParamList;
+use pyrefly_types::callable::Required;
+use pyrefly_types::class::Class;
+use pyrefly_types::class::ClassType;
+use pyrefly_types::function::FuncMetadata;
+use pyrefly_types::function::Function;
+use pyrefly_types::literal::Lit;
+use pyrefly_types::types::Type;
 use ruff_python_ast::name::Name;
 use starlark_map::small_set::SmallSet;
 use starlark_map::smallmap;
@@ -14,18 +25,7 @@ use crate::alt::answers::LookupAnswer;
 use crate::alt::answers_solver::AnswersSolver;
 use crate::alt::types::class_metadata::ClassSynthesizedField;
 use crate::alt::types::class_metadata::ClassSynthesizedFields;
-use crate::config::error_kind::ErrorKind;
 use crate::error::collector::ErrorCollector;
-use crate::types::callable::Callable;
-use crate::types::callable::Param;
-use crate::types::callable::ParamList;
-use crate::types::callable::Required;
-use crate::types::class::Class;
-use crate::types::class::ClassType;
-use crate::types::function::FuncMetadata;
-use crate::types::function::Function;
-use crate::types::literal::Lit;
-use crate::types::types::Type;
 
 const NAMED_TUPLE_REPLACE: Name = Name::new_static("_replace");
 

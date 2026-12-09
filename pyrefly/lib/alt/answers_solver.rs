@@ -29,6 +29,9 @@ use dupe::IterDupedExt;
 use fxhash::FxHashMap;
 use fxhash::FxHashSet;
 use pyrefly_build::handle::Handle;
+use pyrefly_config::base::RecursionLimitConfig;
+use pyrefly_config::base::RecursionOverflowHandler;
+use pyrefly_config::error_kind::ErrorKind;
 #[cfg(test)]
 use pyrefly_graph::calculation::Calculation;
 #[cfg(test)]
@@ -41,17 +44,32 @@ use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModulePath;
 #[cfg(test)]
 use pyrefly_python::sys_info::SysInfo;
+use pyrefly_types::class::Class;
+use pyrefly_types::class::ClassDef;
+use pyrefly_types::class::ClassFields;
 use pyrefly_types::class::ClassType;
 use pyrefly_types::declaration::DeclarationId;
 use pyrefly_types::declaration::DeclarationRow;
+use pyrefly_types::env::TypeEnv;
+use pyrefly_types::equality::TypeEq;
+use pyrefly_types::equality::TypeEqCtx;
+use pyrefly_types::function::FuncDef;
+use pyrefly_types::function::FuncDefId;
 use pyrefly_types::heap::TypeHeap;
 use pyrefly_types::known_class::KnownClass;
+use pyrefly_types::quantified::TParamDecl;
 use pyrefly_types::sentinel::Sentinel;
+use pyrefly_types::stdlib::Stdlib;
 use pyrefly_types::type_alias::TypeAlias;
 use pyrefly_types::type_alias::TypeAliasData;
 use pyrefly_types::type_alias::TypeAliasDef;
 use pyrefly_types::type_alias::TypeAliasIndex;
+use pyrefly_types::type_info::TypeInfo;
 use pyrefly_types::type_var::PreInferenceVariance;
+use pyrefly_types::type_var::Restriction;
+use pyrefly_types::types::TParams;
+use pyrefly_types::types::Type;
+use pyrefly_types::types::Var;
 use pyrefly_util::arc_id::ArcId;
 use pyrefly_util::display::DisplayWithCtx;
 use pyrefly_util::display::Fmt;
@@ -101,9 +119,6 @@ use crate::binding::bindings::BindingEntry;
 use crate::binding::bindings::BindingTable;
 use crate::binding::bindings::Bindings;
 use crate::binding::table::TableKeyed;
-use crate::config::base::RecursionLimitConfig;
-use crate::config::base::RecursionOverflowHandler;
-use crate::config::error_kind::ErrorKind;
 use crate::dispatch_anyidx;
 use crate::error::collector::ErrorCollector;
 use crate::error::context::ErrorContext;
@@ -118,21 +133,6 @@ use crate::solver::solver::PinError;
 use crate::solver::solver::SubsetError;
 use crate::solver::solver::VarRecurser;
 use crate::solver::type_order::TypeOrder;
-use crate::types::class::Class;
-use crate::types::class::ClassDef;
-use crate::types::class::ClassFields;
-use crate::types::env::TypeEnv;
-use crate::types::equality::TypeEq;
-use crate::types::equality::TypeEqCtx;
-use crate::types::function::FuncDef;
-use crate::types::function::FuncDefId;
-use crate::types::quantified::TParamDecl;
-use crate::types::stdlib::Stdlib;
-use crate::types::type_info::TypeInfo;
-use crate::types::type_var::Restriction;
-use crate::types::types::TParams;
-use crate::types::types::Type;
-use crate::types::types::Var;
 
 pub struct TypeCheckOptions<'a, 'subset> {
     errors: &'a ErrorCollector,
@@ -4499,10 +4499,10 @@ mod scc_tests {
 
     use pyrefly_build::handle::SitePackagePath;
     use pyrefly_types::lit_int::LitInt;
+    use pyrefly_types::literal::Lit;
     use vec1::vec1;
 
     use super::*;
-    use crate::types::literal::Lit;
 
     /// Create a dummy `SccNodeState::Done` for testing.
     fn done_for_test() -> SccNodeState {

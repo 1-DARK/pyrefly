@@ -17,8 +17,11 @@
 //! Note: nn.Module call forwarding (`__call__` -> `forward`) is declared in
 //! the torch stubs with `shape_extensions.ProxyMethod`.
 
+use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_python::dunder;
 use pyrefly_types::callable::Params;
+use pyrefly_types::class::Class;
+use pyrefly_types::class::ClassType;
 use pyrefly_types::known_class::KnownClass;
 use pyrefly_types::literal::Lit;
 use pyrefly_types::tuple::Tuple;
@@ -39,11 +42,8 @@ use crate::alt::types::class_metadata::ClassSynthesizedField;
 use crate::alt::types::class_metadata::ClassSynthesizedFields;
 use crate::binding::binding::NNModuleRegistrationKind;
 use crate::binding::binding::NNModuleRegistrations;
-use crate::config::error_kind::ErrorKind;
 use crate::error::collector::ErrorCollector;
 use crate::error::context::ErrorContext;
-use crate::types::class::Class;
-use crate::types::class::ClassType;
 
 pub(crate) fn is_nn_module_dict(cls: &ClassType) -> bool {
     cls.class_object().is(KnownClass::TorchModuleDict)

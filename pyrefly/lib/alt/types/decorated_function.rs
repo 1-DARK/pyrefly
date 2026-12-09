@@ -20,20 +20,19 @@ use pyrefly_types::callable::Param;
 use pyrefly_types::class::Class;
 use pyrefly_types::class::ClassType;
 use pyrefly_types::def_path::DefPath;
+use pyrefly_types::env::TypeEnv;
 use pyrefly_types::function::Deprecation;
 use pyrefly_types::function::FuncDefIndex;
+use pyrefly_types::function::FuncMetadata;
 use pyrefly_types::keywords::TypeMap;
 use pyrefly_types::quantified::Quantified;
 use pyrefly_types::type_level_dsl::ParsedTypeShapeDslFunction;
 use pyrefly_types::types::TParams;
+use pyrefly_types::types::Type;
 use pyrefly_util::display::DisplayWith;
 use pyrefly_util::display::DisplayWithCtx;
 use ruff_python_ast::name::Name;
 use starlark_map::small_map::SmallMap;
-
-use crate::types::env::TypeEnv;
-use crate::types::function::FuncMetadata;
-use crate::types::types::Type;
 
 /// Information about the function def before decorators are applied. The metadata stored here
 /// includes information from decorators, like @classmethod.

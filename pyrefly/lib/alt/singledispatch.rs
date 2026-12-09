@@ -8,10 +8,22 @@
 //! Solving-phase support for `functools.singledispatch`, whose typing behavior the typeshed stub
 //! cannot express.
 
+use pyrefly_config::error_kind::ErrorKind;
+use pyrefly_types::callable::Callable;
+use pyrefly_types::callable::Param;
+use pyrefly_types::callable::Params;
 use pyrefly_types::class::Class;
 use pyrefly_types::class::ClassType;
+use pyrefly_types::function::FuncFlags;
+use pyrefly_types::function::FuncMetadata;
+use pyrefly_types::function::Function;
+use pyrefly_types::function::FunctionKind;
+use pyrefly_types::keywords::KwCall;
+use pyrefly_types::keywords::TypeMap;
 use pyrefly_types::known_class::KnownClass;
 use pyrefly_types::types::BoundMethodType;
+use pyrefly_types::types::Forallable;
+use pyrefly_types::types::Type;
 use ruff_python_ast::Arguments;
 use ruff_python_ast::Expr;
 use ruff_python_ast::name::Name;
@@ -22,19 +34,7 @@ use crate::alt::answers_solver::AnswersSolver;
 use crate::alt::callable::CallArg;
 use crate::alt::callable::CallKeyword;
 use crate::alt::unwrap::HintRef;
-use crate::config::error_kind::ErrorKind;
 use crate::error::collector::ErrorCollector;
-use crate::types::callable::Callable;
-use crate::types::callable::Param;
-use crate::types::callable::Params;
-use crate::types::function::FuncFlags;
-use crate::types::function::FuncMetadata;
-use crate::types::function::Function;
-use crate::types::function::FunctionKind;
-use crate::types::keywords::KwCall;
-use crate::types::keywords::TypeMap;
-use crate::types::types::Forallable;
-use crate::types::types::Type;
 
 /// Definition-site facts about a decorated function, used to validate it when it is a
 /// `@singledispatch` dispatcher.

@@ -5,8 +5,11 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_python::dunder;
+use pyrefly_types::class::Class;
 use pyrefly_types::known_class::KnownClass;
+use pyrefly_types::types::Type;
 use ruff_python_ast::name::Name;
 use starlark_map::small_map::SmallMap;
 
@@ -14,10 +17,7 @@ use crate::alt::answers::LookupAnswer;
 use crate::alt::answers_solver::AnswersSolver;
 use crate::alt::types::class_metadata::ClassSynthesizedField;
 use crate::alt::types::class_metadata::ClassSynthesizedFields;
-use crate::config::error_kind::ErrorKind;
 use crate::error::collector::ErrorCollector;
-use crate::types::class::Class;
-use crate::types::types::Type;
 
 // https://github.com/python/cpython/blob/a8ec511900d0d84cffbb4ee6419c9a790d131129/Lib/functools.py#L173
 // conversion order of rich comparison methods:

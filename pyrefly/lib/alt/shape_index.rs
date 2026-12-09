@@ -9,6 +9,7 @@
 
 use std::slice;
 
+use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_types::callable::Param;
 use pyrefly_types::callable::Required;
 use pyrefly_types::dimension::Int;
@@ -32,7 +33,6 @@ use crate::alt::answers_solver::AnswersSolver;
 use crate::alt::shape_extension::direct_function_parameter_sources;
 use crate::alt::solve::TypeFormContext;
 use crate::binding::binding::FunctionDefData;
-use crate::config::error_kind::ErrorKind;
 use crate::error::collector::ErrorCollector;
 
 impl<Ans: LookupAnswer> AnswersSolver<'_, '_, Ans> {

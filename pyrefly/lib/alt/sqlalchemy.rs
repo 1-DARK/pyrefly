@@ -5,10 +5,15 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_python::module_name::ModuleName;
+use pyrefly_types::class::Class;
+use pyrefly_types::class::ClassType;
 use pyrefly_types::function::FunctionKind;
 use pyrefly_types::known_class::KnownClass;
+use pyrefly_types::literal::Lit;
 use pyrefly_types::type_alias::TypeAliasData;
+use pyrefly_types::types::Type;
 use pyrefly_util::suggest::Candidate;
 use pyrefly_util::suggest::best_suggestion;
 use ruff_python_ast::Arguments;
@@ -25,12 +30,7 @@ use crate::alt::callable::CallArg;
 use crate::alt::callable::CallKeyword;
 use crate::alt::callable::CallWithTypes;
 use crate::alt::unwrap::HintRef;
-use crate::config::error_kind::ErrorKind;
 use crate::error::collector::ErrorCollector;
-use crate::types::class::Class;
-use crate::types::class::ClassType;
-use crate::types::literal::Lit;
-use crate::types::types::Type;
 
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     pub(crate) fn call_sqlalchemy_mapped_column(

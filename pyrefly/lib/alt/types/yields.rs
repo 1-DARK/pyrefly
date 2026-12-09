@@ -10,12 +10,11 @@ use std::fmt;
 use pyrefly_derive::TypeEq;
 use pyrefly_derive::Visit;
 use pyrefly_derive::VisitMut;
+use pyrefly_types::env::TypeEnv;
 use pyrefly_types::heap::TypeHeap;
+use pyrefly_types::types::Type;
 use pyrefly_util::display::DisplayWith;
 use pyrefly_util::display::DisplayWithCtx;
-
-use crate::types::env::TypeEnv;
-use crate::types::types::Type;
 
 #[derive(Clone, Debug, Visit, VisitMut, TypeEq, Eq, PartialEq)]
 pub struct YieldResult {

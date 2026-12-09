@@ -10,13 +10,24 @@ use std::iter;
 use std::sync::Arc;
 
 use dupe::Dupe;
+use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_derive::TypeEq;
 use pyrefly_derive::Visit;
 use pyrefly_derive::VisitMut;
 use pyrefly_python::dunder;
+use pyrefly_types::class::Class;
+use pyrefly_types::class::ClassType;
+use pyrefly_types::display::ClassDisplayContext;
+use pyrefly_types::env::TypeEnv;
 use pyrefly_types::function::Deprecation;
+use pyrefly_types::keywords::DataclassFieldKeywords;
+use pyrefly_types::keywords::DataclassKeywords;
+use pyrefly_types::keywords::DataclassTransformMetadata;
 use pyrefly_types::known_class::KnownClass;
+use pyrefly_types::stdlib::Stdlib;
 use pyrefly_types::typed_dict::ExtraItems;
+use pyrefly_types::types::CalleeKind;
+use pyrefly_types::types::Type;
 use pyrefly_util::display::DisplayWith;
 use pyrefly_util::display::DisplayWithCtx;
 use pyrefly_util::display::commas_iter;
@@ -31,18 +42,7 @@ use crate::alt::class::class_field::ClassField;
 use crate::alt::types::pydantic::PydanticModelKind;
 use crate::alt::types::pydantic::PydanticValidationFlags;
 use crate::binding::pydantic::PydanticAliasGenerator;
-use crate::config::error_kind::ErrorKind;
 use crate::error::collector::ErrorCollector;
-use crate::types::class::Class;
-use crate::types::class::ClassType;
-use crate::types::display::ClassDisplayContext;
-use crate::types::env::TypeEnv;
-use crate::types::keywords::DataclassFieldKeywords;
-use crate::types::keywords::DataclassKeywords;
-use crate::types::keywords::DataclassTransformMetadata;
-use crate::types::stdlib::Stdlib;
-use crate::types::types::CalleeKind;
-use crate::types::types::Type;
 
 /// Deprecation derived only from class decorators, independently of bases and fields.
 #[derive(Clone, Debug, Visit, VisitMut, TypeEq, PartialEq, Eq)]

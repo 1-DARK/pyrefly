@@ -5,11 +5,14 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_graph::index::Idx;
 use pyrefly_python::ast::Ast;
 use pyrefly_python::dunder;
 use pyrefly_python::module_path::ModuleStyle;
 use pyrefly_python::short_identifier::ShortIdentifier;
+use pyrefly_types::callable::unexpected_keyword;
+use pyrefly_types::types::AnyStyle;
 use pyrefly_util::visit::Visit;
 use pyrefly_util::visit::VisitMut;
 use ruff_python_ast::AtomicNodeIndex;
@@ -68,11 +71,8 @@ use crate::binding::scope::FlowStyle;
 use crate::binding::scope::Scope;
 use crate::binding::scope::TerminationKind;
 use crate::binding::scope::is_constant_name;
-use crate::config::error_kind::ErrorKind;
 use crate::export::deprecation::parse_deprecation;
 use crate::export::special::SpecialExport;
-use crate::types::callable::unexpected_keyword;
-use crate::types::types::AnyStyle;
 
 /// Detect assignments to `__class__` in the current lambda scope before binding any reads.
 fn assigns_dunder_class(expr: &Expr) -> bool {

@@ -9,10 +9,12 @@
 
 use std::sync::Arc;
 
+use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_types::callable::Param;
 use pyrefly_types::callable::Params;
 use pyrefly_types::class::Class;
 use pyrefly_types::dimension::Int;
+use pyrefly_types::env::TypeEnv;
 use pyrefly_types::function::Function;
 use pyrefly_types::known_class::KnownClass;
 use pyrefly_types::named_ints::NamedInt;
@@ -42,9 +44,7 @@ use crate::alt::answers_solver::AnswersSolver;
 use crate::alt::solve::TypeFormContext;
 use crate::binding::binding::FunctionDefData;
 use crate::binding::shape_type::TypeParameterBound;
-use crate::config::error_kind::ErrorKind;
 use crate::error::collector::ErrorCollector;
-use crate::types::env::TypeEnv;
 
 /// Returns whether `ty` is the normalized upper bound for an `IntTuple`-bounded `TypeVar`.
 ///

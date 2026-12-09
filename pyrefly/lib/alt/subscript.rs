@@ -6,12 +6,14 @@
  */
 
 use num_traits::ToPrimitive;
+use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_python::dunder;
 use pyrefly_types::known_class::KnownClass;
 use pyrefly_types::lit_int::LitInt;
 use pyrefly_types::literal::Lit;
 use pyrefly_types::shaped_array::IntTuple;
 use pyrefly_types::tuple::Tuple;
+use pyrefly_types::types::Type;
 use ruff_python_ast::Expr;
 use ruff_python_ast::ExprSlice;
 use ruff_text_size::Ranged;
@@ -20,10 +22,8 @@ use ruff_text_size::TextRange;
 use crate::alt::answers::LookupAnswer;
 use crate::alt::answers_solver::AnswersSolver;
 use crate::alt::callable::CallArg;
-use crate::config::error_kind::ErrorKind;
 use crate::error::collector::ErrorCollector;
 use crate::error::context::ErrorContext;
-use crate::types::types::Type;
 
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// When indexing/slicing tuples with literals, try to infer a more precise type

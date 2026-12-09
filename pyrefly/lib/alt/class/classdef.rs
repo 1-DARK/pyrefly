@@ -6,8 +6,16 @@
  */
 
 use pyrefly_types::callable::Callable;
+use pyrefly_types::callable::Param;
+use pyrefly_types::callable::Required;
+use pyrefly_types::class::Class;
+use pyrefly_types::class::ClassDefId;
+use pyrefly_types::class::ClassType;
+use pyrefly_types::function::Deprecation;
 use pyrefly_types::known_class::KnownClass;
 use pyrefly_types::special_form::SpecialForm;
+use pyrefly_types::types::TParams;
+use pyrefly_types::types::Type;
 use ruff_python_ast::name::Name;
 use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
@@ -29,14 +37,6 @@ use crate::binding::binding::KeyClassDisjointBase;
 use crate::binding::binding::KeyClassField;
 use crate::binding::binding::KeyClassMetadata;
 use crate::binding::binding::KeyClassMro;
-use crate::types::callable::Param;
-use crate::types::callable::Required;
-use crate::types::class::Class;
-use crate::types::class::ClassDefId;
-use crate::types::class::ClassType;
-use crate::types::function::Deprecation;
-use crate::types::types::TParams;
-use crate::types::types::Type;
 
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     // Given a constructor (__new__ or metaclass __call__) that returns `ty`, return true if the type is:

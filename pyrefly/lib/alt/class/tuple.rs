@@ -6,14 +6,14 @@
  */
 
 use pyrefly_python::dunder;
+use pyrefly_types::class::ClassType;
 use pyrefly_types::known_class::KnownClass;
+use pyrefly_types::simplify::simplify_tuples;
+use pyrefly_types::tuple::Tuple;
+use pyrefly_types::types::Type;
 
 use crate::alt::answers::LookupAnswer;
 use crate::alt::answers_solver::AnswersSolver;
-use crate::types::class::ClassType;
-use crate::types::simplify::simplify_tuples;
-use crate::types::tuple::Tuple;
-use crate::types::types::Type;
 
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     pub fn as_tuple(&self, cls: &ClassType) -> Option<Tuple> {

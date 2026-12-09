@@ -29,14 +29,32 @@ use crossbeam_utils::CachePadded;
 use dupe::Dupe;
 use dupe::OptionDupedExt;
 use pyrefly_build::handle::Handle;
+use pyrefly_config::base::RecursionLimitConfig;
+use pyrefly_config::error::ErrorDisplayConfig;
 use pyrefly_graph::index::Idx;
 use pyrefly_python::module_key::ModuleKey;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModulePath;
+use pyrefly_types::callable::Callable;
+use pyrefly_types::class::Class;
+use pyrefly_types::class::ClassDef;
+use pyrefly_types::class::ClassDefId;
+use pyrefly_types::class::ClassFields;
 use pyrefly_types::declaration::DeclarationId;
 use pyrefly_types::declaration::DeclarationRow;
+use pyrefly_types::env::TypeEnv;
+use pyrefly_types::equality::TypeEq;
+use pyrefly_types::equality::TypeEqCtx;
+use pyrefly_types::function::FuncDef;
+use pyrefly_types::function::FuncDefId;
+use pyrefly_types::heap::TypeHeap;
+use pyrefly_types::stdlib::Stdlib;
 use pyrefly_types::type_alias::TypeAliasDef;
 use pyrefly_types::type_alias::TypeAliasIndex;
+use pyrefly_types::types::Forall;
+use pyrefly_types::types::Forallable;
+use pyrefly_types::types::TParams;
+use pyrefly_types::types::Type;
 use pyrefly_util::display::DisplayWith;
 use pyrefly_util::display::DisplayWithCtx;
 use pyrefly_util::lock::Mutex;
@@ -71,8 +89,6 @@ use crate::binding::bindings::BindingTable;
 use crate::binding::bindings::Bindings;
 use crate::binding::metadata::BindingsMetadata;
 use crate::binding::table::TableKeyed;
-use crate::config::base::RecursionLimitConfig;
-use crate::config::error::ErrorDisplayConfig;
 use crate::dispatch_anyidx;
 use crate::error::collector::ErrorCollector;
 use crate::error::collector::ModuleDiagnostics;
@@ -91,22 +107,6 @@ use crate::table;
 use crate::table_for_each;
 use crate::table_mut_for_each;
 use crate::table_try_for_each;
-use crate::types::callable::Callable;
-use crate::types::class::Class;
-use crate::types::class::ClassDef;
-use crate::types::class::ClassDefId;
-use crate::types::class::ClassFields;
-use crate::types::env::TypeEnv;
-use crate::types::equality::TypeEq;
-use crate::types::equality::TypeEqCtx;
-use crate::types::function::FuncDef;
-use crate::types::function::FuncDefId;
-use crate::types::heap::TypeHeap;
-use crate::types::stdlib::Stdlib;
-use crate::types::types::Forall;
-use crate::types::types::Forallable;
-use crate::types::types::TParams;
-use crate::types::types::Type;
 
 /// The index stores reference edges that cannot be recovered by scanning the current module's AST.
 /// This includes references to external definitions and implicit constructor-protocol references.
@@ -2326,14 +2326,14 @@ mod tests {
     use std::sync::mpsc;
     use std::thread;
 
+    use pyrefly_config::error::ErrorConfig;
+    use pyrefly_config::error::ErrorDisplayConfig;
+    use pyrefly_config::error_kind::ErrorKind;
     use pyrefly_python::ignore::Tool;
     use pyrefly_python::ignore::TypeIgnoreUnknownTagBehavior;
     use ruff_text_size::TextSize;
 
     use super::*;
-    use crate::config::error::ErrorConfig;
-    use crate::config::error::ErrorDisplayConfig;
-    use crate::config::error_kind::ErrorKind;
 
     fn test_module() -> ModuleInfo {
         ModuleInfo::new(

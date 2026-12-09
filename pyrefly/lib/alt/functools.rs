@@ -10,12 +10,25 @@
 use std::borrow::Cow;
 
 use itertools::Itertools;
+use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_python::ast::Ast;
 use pyrefly_python::dunder;
+use pyrefly_types::callable::Callable;
+use pyrefly_types::callable::Param;
+use pyrefly_types::callable::ParamList;
+use pyrefly_types::callable::Params;
+use pyrefly_types::callable::PrefixParam;
+use pyrefly_types::callable::Required;
 use pyrefly_types::class::ClassType;
+use pyrefly_types::function::FuncMetadata;
+use pyrefly_types::function::Function;
 use pyrefly_types::known_class::KnownClass;
 use pyrefly_types::quantified::Quantified;
 use pyrefly_types::quantified::QuantifiedKind;
+use pyrefly_types::types::BoundMethodType;
+use pyrefly_types::types::Overload;
+use pyrefly_types::types::OverloadType;
+use pyrefly_types::types::Type;
 use pyrefly_types::types::Var;
 use ruff_python_ast::Expr;
 use ruff_python_ast::name::Name;
@@ -35,20 +48,7 @@ use crate::alt::callable::CallWithTypes;
 use crate::alt::class::class_field::ClassAttribute;
 use crate::alt::expr::TypeOrExpr;
 use crate::alt::unwrap::HintRef;
-use crate::config::error_kind::ErrorKind;
 use crate::error::collector::ErrorCollector;
-use crate::types::callable::Callable;
-use crate::types::callable::Param;
-use crate::types::callable::ParamList;
-use crate::types::callable::Params;
-use crate::types::callable::PrefixParam;
-use crate::types::callable::Required;
-use crate::types::function::FuncMetadata;
-use crate::types::function::Function;
-use crate::types::types::BoundMethodType;
-use crate::types::types::Overload;
-use crate::types::types::OverloadType;
-use crate::types::types::Type;
 
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Handle partial application, retaining a nominal descriptor for `partialmethod`.

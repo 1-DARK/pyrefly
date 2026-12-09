@@ -9,6 +9,7 @@ use std::mem;
 use std::sync::Arc;
 
 use dupe::Dupe as _;
+use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_graph::index::Idx;
 use pyrefly_python::ast::Ast;
 use pyrefly_python::docstring::DocRanges;
@@ -16,6 +17,13 @@ use pyrefly_python::keywords::is_valid_identifier;
 use pyrefly_python::nesting_context::NestingContext;
 use pyrefly_python::qname::QName;
 use pyrefly_python::short_identifier::ShortIdentifier;
+use pyrefly_types::class::ClassDef;
+use pyrefly_types::class::ClassDefId;
+use pyrefly_types::class::ClassFieldProperties;
+use pyrefly_types::class::ClassFields;
+use pyrefly_types::quantified::QuantifiedAnchor;
+use pyrefly_types::quantified::TParamOwner;
+use pyrefly_types::types::AnyStyle;
 use pyrefly_util::prelude::SliceExt;
 use ruff_python_ast::Expr;
 use ruff_python_ast::ExprDict;
@@ -89,19 +97,11 @@ use crate::binding::scope::ClassIndices;
 use crate::binding::scope::FlowStyle;
 use crate::binding::scope::Scope;
 use crate::binding::shape_type::ShapeDeclarationOwner;
-use crate::config::error_kind::ErrorKind;
 use crate::export::deprecation::parse_deprecation;
 use crate::export::doc_ranges::class_doc_ranges;
 use crate::export::doc_ranges::function_doc_ranges;
 use crate::export::doc_ranges::visit_trailing_docstring;
 use crate::export::special::SpecialExport;
-use crate::types::class::ClassDef;
-use crate::types::class::ClassDefId;
-use crate::types::class::ClassFieldProperties;
-use crate::types::class::ClassFields;
-use crate::types::quantified::QuantifiedAnchor;
-use crate::types::quantified::TParamOwner;
-use crate::types::types::AnyStyle;
 
 enum IllegalIdentifierHandling {
     Error,

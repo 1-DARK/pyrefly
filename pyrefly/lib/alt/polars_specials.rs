@@ -7,11 +7,17 @@
 
 //! Column-aware typing for Polars, Narwhals, and pandas DataFrames.
 
+use pyrefly_config::error_kind::ErrorKind;
+use pyrefly_types::class::Class;
 use pyrefly_types::data_frame::DataFrameKind;
 use pyrefly_types::data_frame::DataFrameSchema;
 use pyrefly_types::data_frame::SchemaCompleteness;
 use pyrefly_types::data_frame::SchemaRole;
+use pyrefly_types::env::TypeEnv;
+use pyrefly_types::function::FuncDefId;
+use pyrefly_types::function::FunctionKind;
 use pyrefly_types::known_class::KnownClass;
+use pyrefly_types::literal::Lit;
 use pyrefly_types::polars_dtype::PolarsArrayShape;
 use pyrefly_types::polars_dtype::PolarsDType;
 use pyrefly_types::series::SeriesSchema;
@@ -44,13 +50,7 @@ use crate::alt::callable::CallKeyword;
 use crate::binding::polars::PolarsMutationKind;
 use crate::binding::polars::PolarsMutationMethod;
 use crate::binding::polars::polars_column_mutation;
-use crate::config::error_kind::ErrorKind;
 use crate::error::collector::ErrorCollector;
-use crate::types::class::Class;
-use crate::types::env::TypeEnv;
-use crate::types::function::FuncDefId;
-use crate::types::function::FunctionKind;
-use crate::types::literal::Lit;
 
 const POLARS_MODULE: &str = "polars";
 const POLARS_MODULE_PREFIX: &str = "polars.";

@@ -14,11 +14,25 @@
 //! decorator input types, and the `assoc`/`fields`/`fields_dict` runtime helpers.
 
 use dupe::Dupe;
+use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::short_identifier::ShortIdentifier;
+use pyrefly_types::callable::Param;
+use pyrefly_types::class::Class;
+use pyrefly_types::class::ClassType;
+use pyrefly_types::env::TypeEnv;
+use pyrefly_types::function::FunctionKind;
+use pyrefly_types::keywords::DataclassFieldDefault;
+use pyrefly_types::keywords::DataclassFieldKeywords;
+use pyrefly_types::keywords::DataclassKeywords;
+use pyrefly_types::keywords::TypeMap;
 use pyrefly_types::known_class::KnownClass;
+use pyrefly_types::literal::Lit;
+use pyrefly_types::tuple::Tuple;
 use pyrefly_types::typed_dict::AnonymousTypedDictInner;
 use pyrefly_types::typed_dict::TypedDictField;
+use pyrefly_types::types::CalleeKind;
+use pyrefly_types::types::Type;
 use pyrefly_util::display::DisplayWithCtx;
 use ruff_python_ast::Arguments;
 use ruff_python_ast::Expr;
@@ -39,21 +53,7 @@ use crate::alt::unwrap::HintRef;
 use crate::binding::binding::Key;
 use crate::binding::binding::KeyDecorator;
 use crate::binding::binding::KeyUndecoratedFunction;
-use crate::config::error_kind::ErrorKind;
 use crate::error::collector::ErrorCollector;
-use crate::types::callable::Param;
-use crate::types::class::Class;
-use crate::types::class::ClassType;
-use crate::types::env::TypeEnv;
-use crate::types::function::FunctionKind;
-use crate::types::keywords::DataclassFieldDefault;
-use crate::types::keywords::DataclassFieldKeywords;
-use crate::types::keywords::DataclassKeywords;
-use crate::types::keywords::TypeMap;
-use crate::types::literal::Lit;
-use crate::types::tuple::Tuple;
-use crate::types::types::CalleeKind;
-use crate::types::types::Type;
 
 /// Suppresses the assignment check against a field's declared type. Required-ness instead uses
 /// binding-phase identity; this type-based path covers generic assignments with no binding context.

@@ -14,6 +14,7 @@ use pyrefly_python::short_identifier::ShortIdentifier;
 use pyrefly_python::symbol_kind::SymbolKind;
 use pyrefly_python::sys_info::SysInfo;
 use pyrefly_types::function::Deprecation;
+use pyrefly_types::globals::ImplicitGlobal;
 use pyrefly_util::visit::Visit;
 use ruff_python_ast::ExceptHandler;
 use ruff_python_ast::Expr;
@@ -45,7 +46,6 @@ use crate::export::deprecation::parse_deprecation;
 use crate::export::doc_ranges::class_doc_ranges;
 use crate::export::doc_ranges::function_doc_ranges;
 use crate::export::special::SpecialExport;
-use crate::types::globals::ImplicitGlobal;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum MutableCaptureKind {

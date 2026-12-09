@@ -9,6 +9,8 @@ use pyrefly_graph::index::Idx;
 use pyrefly_python::ast::Ast;
 use pyrefly_python::nesting_context::NestingContext;
 use pyrefly_python::short_identifier::ShortIdentifier;
+use pyrefly_types::facet::UnresolvedFacetChain;
+use pyrefly_types::facet::UnresolvedFacetKind;
 use ruff_python_ast::AtomicNodeIndex;
 use ruff_python_ast::Expr;
 use ruff_python_ast::ExprNumberLiteral;
@@ -46,8 +48,6 @@ use crate::binding::narrow::NarrowingSubject;
 use crate::binding::narrow::expr_to_subjects;
 use crate::binding::scope::FlowStyle;
 use crate::export::special::SpecialExport;
-use crate::types::facet::UnresolvedFacetChain;
-use crate::types::facet::UnresolvedFacetKind;
 
 /// A case always matches only when its pattern is irrefutable for the subject and it has no guard.
 pub(crate) fn match_case_always_matches(

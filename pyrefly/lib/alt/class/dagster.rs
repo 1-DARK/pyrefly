@@ -11,6 +11,7 @@ use std::iter;
 
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_types::known_class::KnownClass;
+use pyrefly_types::types::Type;
 use ruff_python_ast::Expr;
 use ruff_python_ast::name::Name;
 use ruff_text_size::TextRange;
@@ -18,7 +19,6 @@ use ruff_text_size::TextRange;
 use crate::alt::answers::LookupAnswer;
 use crate::alt::answers_solver::AnswersSolver;
 use crate::alt::types::class_metadata::ClassMetadata;
-use crate::types::types::Type;
 
 const RESOURCE_FACTORY: Name = Name::new_static("ConfigurableResourceFactory");
 const PARTIAL_RESOURCE: Name = Name::new_static("PartialResource");

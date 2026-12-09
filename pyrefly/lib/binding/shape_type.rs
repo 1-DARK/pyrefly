@@ -7,6 +7,7 @@
 
 use std::sync::Arc;
 
+use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_graph::index::Idx;
 use pyrefly_python::ast::Ast;
 use pyrefly_python::keywords::is_valid_identifier;
@@ -41,7 +42,6 @@ use crate::binding::scope::FlowIdx;
 use crate::binding::shape_comments::ShapeCommentAnnotation;
 use crate::binding::shape_comments::ShapeCommentTarget;
 use crate::binding::shape_comments::TypeComponentStep;
-use crate::config::error_kind::ErrorKind;
 use crate::export::special::SpecialExport;
 
 #[derive(Clone, Debug)]

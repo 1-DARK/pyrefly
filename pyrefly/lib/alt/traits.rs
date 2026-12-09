@@ -8,9 +8,17 @@
 use std::sync::Arc;
 
 use pyrefly_graph::index::Idx;
+use pyrefly_types::annotation::Annotation;
 use pyrefly_types::heap::TypeHeap;
+use pyrefly_types::sentinel::SentinelName;
 use pyrefly_types::type_alias::TypeAlias;
 use pyrefly_types::type_info::JoinStyle;
+use pyrefly_types::type_info::TypeInfo;
+use pyrefly_types::type_var::PreInferenceVariance;
+use pyrefly_types::type_var::Restriction;
+use pyrefly_types::types::TParams;
+use pyrefly_types::types::Type;
+use pyrefly_types::types::Var;
 use ruff_python_ast::name::Name;
 use ruff_text_size::TextRange;
 
@@ -94,14 +102,6 @@ use crate::binding::binding::KeyYieldFrom;
 use crate::binding::binding::Keyed;
 use crate::binding::binding::NoneIfRecursive;
 use crate::error::collector::ErrorCollector;
-use crate::types::annotation::Annotation;
-use crate::types::sentinel::SentinelName;
-use crate::types::type_info::TypeInfo;
-use crate::types::type_var::PreInferenceVariance;
-use crate::types::type_var::Restriction;
-use crate::types::types::TParams;
-use crate::types::types::Type;
-use crate::types::types::Var;
 
 pub enum SolveResult<K: Keyed> {
     Answer(K::Answer),

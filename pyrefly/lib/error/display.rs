@@ -6,14 +6,14 @@
  */
 
 use pyrefly_python::module_name::ModuleName;
+use pyrefly_types::display::TypeDisplayContext;
+use pyrefly_types::env::TypeEnv;
 use pyrefly_types::function::FunctionKind;
+use pyrefly_types::types::Type;
 use pyrefly_util::display::DisplayWithCtx;
 
 use crate::error::context::ErrorContext;
 use crate::error::context::TypeCheckKind;
-use crate::types::display::TypeDisplayContext;
-use crate::types::env::TypeEnv;
-use crate::types::types::Type;
 
 impl ErrorContext {
     pub fn format(&self, env: &dyn TypeEnv) -> String {

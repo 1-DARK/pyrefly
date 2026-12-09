@@ -5,6 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_python::dunder;
 use pyrefly_types::callable::Param;
 use pyrefly_types::callable::Params;
@@ -29,7 +30,6 @@ use crate::alt::answers::LookupAnswer;
 use crate::alt::answers_solver::AnswersSolver;
 use crate::alt::shape_extension::direct_function_parameter_sources;
 use crate::binding::binding::FunctionDefData;
-use crate::config::error_kind::ErrorKind;
 use crate::error::collector::ErrorCollector;
 
 #[derive(Clone, PartialEq, Eq)]

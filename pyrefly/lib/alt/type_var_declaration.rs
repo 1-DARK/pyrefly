@@ -8,6 +8,13 @@
 //! Parsing of legacy `TypeVar`, `ParamSpec`, and `TypeVarTuple` declarations, and validation
 //! of type variable defaults.
 
+use pyrefly_config::error_kind::ErrorKind;
+use pyrefly_types::literal::Lit;
+use pyrefly_types::quantified::QuantifiedKind;
+use pyrefly_types::quantified::TypeVarLike;
+use pyrefly_types::type_var::PreInferenceVariance;
+use pyrefly_types::type_var::Restriction;
+use pyrefly_types::types::Type;
 use pyrefly_util::display::DisplayWithCtx;
 use ruff_python_ast::Expr;
 use ruff_python_ast::ExprCall;
@@ -19,14 +26,7 @@ use ruff_text_size::TextRange;
 use crate::alt::answers::LookupAnswer;
 use crate::alt::answers_solver::AnswersSolver;
 use crate::alt::solve::TypeFormContext;
-use crate::config::error_kind::ErrorKind;
 use crate::error::collector::ErrorCollector;
-use crate::types::literal::Lit;
-use crate::types::quantified::QuantifiedKind;
-use crate::types::quantified::TypeVarLike;
-use crate::types::type_var::PreInferenceVariance;
-use crate::types::type_var::Restriction;
-use crate::types::types::Type;
 
 /// The variance declared by a variance keyword argument to a legacy type variable.
 fn keyword_variance(keyword: &str) -> Option<PreInferenceVariance> {

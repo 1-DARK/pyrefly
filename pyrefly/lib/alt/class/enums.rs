@@ -9,10 +9,13 @@ use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_python::ast::Ast;
 use pyrefly_python::dunder;
 use pyrefly_types::annotation::Annotation;
+use pyrefly_types::class::Class;
 use pyrefly_types::class::ClassType;
 use pyrefly_types::known_class::KnownClass;
+use pyrefly_types::literal::Lit;
 use pyrefly_types::literal::LitEnum;
 use pyrefly_types::read_only::ReadOnlyReason;
+use pyrefly_types::types::Type;
 use ruff_python_ast::helpers::is_dunder;
 use ruff_python_ast::helpers::is_sunder;
 use ruff_python_ast::name::Name;
@@ -35,9 +38,6 @@ use crate::error::collector::ErrorCollector;
 use crate::error::context::ErrorContext;
 use crate::error::context::TypeCheckContext;
 use crate::error::context::TypeCheckKind;
-use crate::types::class::Class;
-use crate::types::literal::Lit;
-use crate::types::types::Type;
 
 /// The `_value_` attribute in enums is reserved, and can be annotated to
 /// indicate an explicit type restriction on enum members. Looking it up

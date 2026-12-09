@@ -8,6 +8,7 @@
 use dupe::Dupe;
 use pyrefly_types::class::Class;
 use pyrefly_types::class::ClassType;
+use pyrefly_types::env::TypeEnv;
 use pyrefly_types::heap::TypeHeap;
 use pyrefly_types::literal::LitStyle;
 use pyrefly_types::quantified::Quantified;
@@ -20,7 +21,6 @@ use pyrefly_types::types::Type;
 
 use crate::alt::attr::ClassBase;
 use crate::alt::class::class_field::DescriptorBase;
-use crate::types::env::TypeEnv;
 
 #[derive(Debug)]
 pub(crate) enum InstanceKind<'a> {

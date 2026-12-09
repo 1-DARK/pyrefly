@@ -5,10 +5,28 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_python::dunder;
+use pyrefly_types::callable::Callable;
+use pyrefly_types::callable::Param;
+use pyrefly_types::callable::ParamList;
+use pyrefly_types::callable::Params;
+use pyrefly_types::callable::Required;
+use pyrefly_types::class::Class;
+use pyrefly_types::class::ClassType;
+use pyrefly_types::display::ClassDisplayContext;
+use pyrefly_types::function::FuncMetadata;
+use pyrefly_types::function::Function;
+use pyrefly_types::keywords::ConverterMap;
+use pyrefly_types::keywords::DataclassFieldDefault;
+use pyrefly_types::keywords::DataclassFieldKeywords;
+use pyrefly_types::keywords::TypeMap;
 use pyrefly_types::known_class::KnownClass;
+use pyrefly_types::literal::Lit;
 use pyrefly_types::typed_dict::AnonymousTypedDictInner;
 use pyrefly_types::typed_dict::TypedDictField;
+use pyrefly_types::types::Forallable;
+use pyrefly_types::types::Type;
 use pyrefly_util::display::DisplayWithCtx;
 use pyrefly_util::prelude::SliceExt;
 use ruff_python_ast::Arguments;
@@ -43,27 +61,9 @@ use crate::binding::pydantic::LT;
 use crate::binding::pydantic::MODEL_CONSTRUCT;
 use crate::binding::pydantic::STRICT;
 use crate::binding::pydantic::VALIDATION_ALIAS;
-use crate::config::error_kind::ErrorKind;
 use crate::error::collector::ErrorCollector;
 use crate::error::context::TypeCheckContext;
 use crate::error::context::TypeCheckKind;
-use crate::types::callable::Callable;
-use crate::types::callable::Param;
-use crate::types::callable::ParamList;
-use crate::types::callable::Params;
-use crate::types::callable::Required;
-use crate::types::class::Class;
-use crate::types::class::ClassType;
-use crate::types::display::ClassDisplayContext;
-use crate::types::function::FuncMetadata;
-use crate::types::function::Function;
-use crate::types::keywords::ConverterMap;
-use crate::types::keywords::DataclassFieldDefault;
-use crate::types::keywords::DataclassFieldKeywords;
-use crate::types::keywords::TypeMap;
-use crate::types::literal::Lit;
-use crate::types::types::Forallable;
-use crate::types::types::Type;
 
 /// Which constructor-copy builtin `call_dataclasses_replace` is serving. Chosen by the caller so the
 /// method itself doesn't re-derive dispatch from boolean flags.

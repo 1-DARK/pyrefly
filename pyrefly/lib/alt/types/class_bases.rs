@@ -9,15 +9,21 @@ use std::fmt;
 use std::sync::LazyLock;
 
 use dupe::Dupe;
+use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_derive::TypeEq;
 use pyrefly_derive::Visit;
 use pyrefly_derive::VisitMut;
 use pyrefly_python::ast::Ast;
 use pyrefly_python::short_identifier::ShortIdentifier;
+use pyrefly_types::class::Class;
 use pyrefly_types::class::ClassType;
+use pyrefly_types::env::TypeEnv;
 use pyrefly_types::known_class::KnownClass;
+use pyrefly_types::quantified::Quantified;
 use pyrefly_types::special_form::SpecialForm;
+use pyrefly_types::tuple::Tuple;
 use pyrefly_types::type_info::TypeInfo;
+use pyrefly_types::types::Type;
 use pyrefly_util::display::DisplayWith;
 use pyrefly_util::display::DisplayWithCtx;
 use pyrefly_util::display::commas_iter;
@@ -34,14 +40,8 @@ use crate::binding::base_class::BaseClass;
 use crate::binding::base_class::BaseClassExpr;
 use crate::binding::binding::Key;
 use crate::binding::binding::KeyTParams;
-use crate::config::error_kind::ErrorKind;
 use crate::error::collector::ErrorCollector;
 use crate::error::style::ErrorStyle;
-use crate::types::class::Class;
-use crate::types::env::TypeEnv;
-use crate::types::quantified::Quantified;
-use crate::types::tuple::Tuple;
-use crate::types::types::Type;
 
 /// Information computed from the full base types of a class
 /// - The base types themselves

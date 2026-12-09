@@ -32,12 +32,15 @@
 
 use std::slice;
 
+use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_python::ast::Ast;
 use pyrefly_types::dimension::Int;
+use pyrefly_types::env::TypeEnv;
 use pyrefly_types::known_class::KnownClass;
 use pyrefly_types::shaped_array::IntTuple;
 use pyrefly_types::shaped_array::IntTupleView;
 use pyrefly_types::shaped_array::tuple_carrier_to_shape;
+use pyrefly_types::types::Type;
 use ruff_python_ast::AtomicNodeIndex;
 use ruff_python_ast::Expr;
 use ruff_python_ast::ExprContext;
@@ -50,10 +53,7 @@ use crate::alt::answers_solver::AnswersSolver;
 use crate::alt::solve::TypeFormContext;
 use crate::binding::shape_type::BoundShapeComment;
 use crate::binding::shape_type::ShapeCommentMode;
-use crate::config::error_kind::ErrorKind;
 use crate::error::collector::ErrorCollector;
-use crate::types::env::TypeEnv;
-use crate::types::types::Type;
 
 /// The rank stated by a tuple carrier; gradual `Any` states no rank.
 fn carrier_int_tuple(base: &Type, env: &dyn TypeEnv) -> Option<IntTuple> {

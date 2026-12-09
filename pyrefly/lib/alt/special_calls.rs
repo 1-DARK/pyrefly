@@ -13,12 +13,23 @@
 
 use std::iter;
 
+use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_python::dunder;
+use pyrefly_types::callable::Param;
+use pyrefly_types::callable::Params;
+use pyrefly_types::callable::unexpected_keyword;
+use pyrefly_types::class::Class;
 use pyrefly_types::display::TypeDisplayContext;
+use pyrefly_types::env::TypeEnv;
+use pyrefly_types::function::FunctionKind;
 use pyrefly_types::known_class::KnownClass;
+use pyrefly_types::literal::Lit;
 use pyrefly_types::shaped_array::IntTuple;
 use pyrefly_types::shaped_array::IntTupleView;
 use pyrefly_types::shaped_array::is_tuple_carrier_shape_middle;
+use pyrefly_types::tuple::Tuple;
+use pyrefly_types::types::Forallable;
+use pyrefly_types::types::Type;
 use pyrefly_util::display::DisplayWithCtx;
 use pyrefly_util::visit::Visit;
 use pyrefly_util::visit::VisitMut;
@@ -41,21 +52,10 @@ use crate::alt::types::class_metadata::ProtocolMetadata;
 use crate::alt::types::decorated_function::Decorator;
 use crate::alt::types::decorated_function::SpecialDecorator;
 use crate::alt::unwrap::HintRef;
-use crate::config::error_kind::ErrorKind;
 use crate::error::collector::ErrorCollector;
 use crate::error::context::TypeCheckContext;
 use crate::error::context::TypeCheckKind;
 use crate::solver::solver::SubsetError;
-use crate::types::callable::Param;
-use crate::types::callable::Params;
-use crate::types::callable::unexpected_keyword;
-use crate::types::class::Class;
-use crate::types::env::TypeEnv;
-use crate::types::function::FunctionKind;
-use crate::types::literal::Lit;
-use crate::types::tuple::Tuple;
-use crate::types::types::Forallable;
-use crate::types::types::Type;
 
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Interpret an arbitrary expression as a shape without trusting unvalidated type variables.

@@ -10,12 +10,11 @@ use std::fmt;
 use pyrefly_derive::TypeEq;
 use pyrefly_derive::Visit;
 use pyrefly_derive::VisitMut;
+use pyrefly_types::env::TypeEnv;
+use pyrefly_types::quantified::Quantified;
+use pyrefly_types::types::Type;
 use pyrefly_util::display::DisplayWith;
 use pyrefly_util::display::DisplayWithCtx;
-
-use crate::types::env::TypeEnv;
-use crate::types::quantified::Quantified;
-use crate::types::types::Type;
 
 /// Python's legacy (pre-PEP 695) type variable syntax is not syntactic at all, it requires
 /// name resolution of global variables plus multiple sets of rules for when a global that

@@ -12,7 +12,9 @@
 //! body to infer the symbolic `IntTuples` source. This module owns both interpretations and the
 //! annotation and call-boundary policy that selects between them.
 
+use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_types::callable::Param;
+use pyrefly_types::class::Class;
 use pyrefly_types::equality::TypeEq;
 use pyrefly_types::equality::TypeEqCtx;
 use pyrefly_types::known_class::KnownClass;
@@ -35,13 +37,11 @@ use crate::alt::answers_solver::TypeCheckOptions;
 use crate::alt::solve::Iterable;
 use crate::alt::solve::TypeFormContext;
 use crate::binding::binding::TypeLevelLambdaParameter;
-use crate::config::error_kind::ErrorKind;
 use crate::error::collector::ErrorCollector;
 use crate::error::context::ErrorContext;
 use crate::error::context::TypeCheckContext;
 use crate::solver::solver::CallContext;
 use crate::solver::solver::SubsetError;
-use crate::types::class::Class;
 
 /// The parts of a `MapIntTuples` parameter pattern needed during argument matching.
 pub(crate) struct MapIntTuplesParameterPattern<'a> {

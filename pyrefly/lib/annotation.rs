@@ -12,13 +12,12 @@ use pyrefly_types::callable::Param;
 use pyrefly_types::callable::Params;
 use pyrefly_types::callable::Required;
 use pyrefly_types::display::TypeDisplayContext;
+use pyrefly_types::env::TypeEnv;
 use pyrefly_types::types::BoundMethodType;
 use pyrefly_types::types::Forallable;
 use pyrefly_types::types::Overload;
 use pyrefly_types::types::OverloadType;
 use pyrefly_types::types::Type;
-
-use crate::types::env::TypeEnv;
 
 /// Render an internal type as valid Python annotation syntax.
 pub(crate) fn format_annotation(

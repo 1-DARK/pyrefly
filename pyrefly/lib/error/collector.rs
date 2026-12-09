@@ -11,11 +11,14 @@ use std::mem;
 use std::sync::Arc;
 
 use dupe::Dupe;
+use pyrefly_config::error::ErrorConfig;
 use pyrefly_config::error_kind::ErrorKind;
+use pyrefly_config::error_kind::Severity;
 use pyrefly_python::ignore::MalformedReason;
 use pyrefly_python::ignore::Suppression;
 use pyrefly_python::ignore::SuppressionEffect;
 use pyrefly_python::ignore::Tool;
+use pyrefly_types::env::TypeEnv;
 use pyrefly_util::lined_buffer::LineNumber;
 use pyrefly_util::lock::Mutex;
 use ruff_text_size::Ranged;
@@ -23,8 +26,6 @@ use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
 use starlark_map::small_set::SmallSet;
 
-use crate::config::error::ErrorConfig;
-use crate::config::error_kind::Severity;
 use crate::error::context::ErrorContext;
 use crate::error::error::BaselineStatus;
 use crate::error::error::Error;
@@ -33,7 +34,6 @@ use crate::error::error::ReportedError;
 use crate::error::style::ErrorStyle;
 use crate::module::module_info::ModuleInfo;
 use crate::state::errors::find_containing_range;
-use crate::types::env::TypeEnv;
 
 #[derive(Debug, Default)]
 struct ModuleErrors {
@@ -977,6 +977,9 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::Arc;
 
+    use pyrefly_config::error::ErrorDisplayConfig;
+    use pyrefly_config::error_kind::ErrorKind;
+    use pyrefly_config::error_kind::Severity;
     use pyrefly_python::ignore::Tool;
     use pyrefly_python::ignore::TypeIgnoreUnknownTagBehavior;
     use pyrefly_python::module_name::ModuleName;
@@ -986,9 +989,6 @@ mod tests {
     use ruff_text_size::TextSize;
 
     use super::*;
-    use crate::config::error::ErrorDisplayConfig;
-    use crate::config::error_kind::ErrorKind;
-    use crate::config::error_kind::Severity;
 
     fn add(errors: &ErrorCollector, range: TextRange, kind: ErrorKind, msg: String) {
         errors.error_builder(range, kind, msg).emit();

@@ -20,6 +20,8 @@ use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::nesting_context::NestingContext;
 use pyrefly_python::short_identifier::ShortIdentifier;
 use pyrefly_python::sys_info::SysInfo;
+use pyrefly_types::class::ClassDefId;
+use pyrefly_types::type_info::JoinStyle;
 use pyrefly_util::suggest::Candidate;
 use pyrefly_util::suggest::Search;
 use pyrefly_util::suggest::char_mask;
@@ -92,8 +94,6 @@ use crate::export::definitions::MutableCaptureKind;
 use crate::export::exports::LookupExport;
 use crate::export::special::SpecialExport;
 use crate::module::module_info::ModuleInfo;
-use crate::types::class::ClassDefId;
-use crate::types::type_info::JoinStyle;
 
 /// The result of looking up a name in the current scope stack for a read
 /// operation.

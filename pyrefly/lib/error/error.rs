@@ -27,6 +27,9 @@ use lsp_types::Diagnostic;
 use lsp_types::DiagnosticSeverity;
 use lsp_types::DiagnosticTag;
 use lsp_types::Uri;
+use pyrefly_config::error_kind::ErrorKind;
+use pyrefly_config::error_kind::Severity;
+use pyrefly_config::error_kind::ShownSeverity;
 use pyrefly_python::ignore::SuppressionEdit;
 use pyrefly_python::ignore::SuppressionEffect;
 use pyrefly_python::ignore::Tool;
@@ -48,9 +51,6 @@ use starlark_map::small_map::SmallMap;
 use starlark_map::small_set::SmallSet;
 use yansi::Paint;
 
-use crate::config::error_kind::ErrorKind;
-use crate::config::error_kind::Severity;
-use crate::config::error_kind::ShownSeverity;
 use crate::error::legacy::LegacyError;
 
 /// A secondary annotation that labels a span in the same file as the primary error.

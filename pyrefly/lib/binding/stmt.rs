@@ -6,6 +6,7 @@
  */
 
 use dupe::Dupe;
+use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_graph::index::Idx;
 use pyrefly_python::ast::Ast;
 use pyrefly_python::keywords::is_reserved_keyword;
@@ -14,10 +15,18 @@ use pyrefly_python::nesting_context::NestingContext;
 use pyrefly_python::qname::QName;
 use pyrefly_python::short_identifier::ShortIdentifier;
 use pyrefly_python::sys_info::SysInfo;
+use pyrefly_types::alias::resolve_typeshed_alias;
 use pyrefly_types::declaration::DeclarationId;
 use pyrefly_types::declaration::DeclarationKind;
 use pyrefly_types::declaration::DeclarationRow;
+use pyrefly_types::facet::UnresolvedFacetKind;
+use pyrefly_types::quantified::QuantifiedAnchor;
+use pyrefly_types::quantified::QuantifiedKind;
+use pyrefly_types::quantified::TParamDecl;
+use pyrefly_types::quantified::TParamOwner;
+use pyrefly_types::special_form::SpecialForm;
 use pyrefly_types::type_var::RestrictionKind;
+use pyrefly_types::types::AnyStyle;
 use ruff_python_ast::Arguments;
 use ruff_python_ast::AtomicNodeIndex;
 use ruff_python_ast::ExceptHandler;
@@ -106,19 +115,10 @@ use crate::binding::scope::LoopExit;
 use crate::binding::scope::Scope;
 use crate::binding::scope::SelfAttrAssignTarget;
 use crate::binding::scope::TerminationKind;
-use crate::config::error_kind::ErrorKind;
 use crate::export::definitions::Definitions;
 use crate::export::definitions::MutableCaptureKind;
 use crate::export::special::SpecialExport;
 use crate::state::loader::FindingOrError;
-use crate::types::alias::resolve_typeshed_alias;
-use crate::types::facet::UnresolvedFacetKind;
-use crate::types::quantified::QuantifiedAnchor;
-use crate::types::quantified::QuantifiedKind;
-use crate::types::quantified::TParamDecl;
-use crate::types::quantified::TParamOwner;
-use crate::types::special_form::SpecialForm;
-use crate::types::types::AnyStyle;
 
 /// Special import function names. These are runtime functions that dynamically import
 /// thrift types or other Python modules. We recognize them so we can synthesize

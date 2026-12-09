@@ -9,6 +9,8 @@ use std::io;
 use std::io::Write;
 use std::path::Path;
 
+use pyrefly_config::config::BaselineFormat;
+use pyrefly_config::config::BaselineMatchingMode;
 use pyrefly_config::error_kind::Severity;
 use pyrefly_util::absolutize::Absolutize;
 use pyrefly_util::thread_pool::in_thread_pool;
@@ -16,8 +18,6 @@ use rayon::prelude::*;
 use serde::Deserialize;
 use serde::Serialize;
 
-use crate::config::config::BaselineFormat;
-use crate::config::config::BaselineMatchingMode;
 use crate::error::error::Error;
 use crate::error::error::ReportedError;
 
@@ -354,6 +354,7 @@ mod tests {
     use std::sync::Arc;
 
     use dupe::Dupe;
+    use pyrefly_config::error_kind::ErrorKind;
     use pyrefly_python::module::Module;
     use pyrefly_python::module_name::ModuleName;
     use pyrefly_python::module_path::ModulePath;
@@ -363,7 +364,6 @@ mod tests {
     use ruff_text_size::TextSize;
 
     use super::*;
-    use crate::config::error_kind::ErrorKind;
     use crate::error::error::BaselineStatus;
 
     #[test]

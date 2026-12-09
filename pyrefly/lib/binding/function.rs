@@ -10,6 +10,8 @@ use std::mem;
 use std::slice;
 
 use dupe::Dupe as _;
+use pyrefly_config::base::InferReturnTypes;
+use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_graph::index::Idx;
 use pyrefly_python::ast::AssignmentTargetKind;
 use pyrefly_python::ast::Ast;
@@ -20,7 +22,11 @@ use pyrefly_python::nesting_context::NestingContext;
 use pyrefly_python::short_identifier::ShortIdentifier;
 use pyrefly_python::sys_info::SysInfo;
 use pyrefly_types::function::BodyKind;
+use pyrefly_types::function::FuncDefIndex;
 use pyrefly_types::function::FuncFacts;
+use pyrefly_types::quantified::QuantifiedAnchor;
+use pyrefly_types::quantified::TParamOwner;
+use pyrefly_types::types::AnyStyle;
 use pyrefly_util::prelude::VecExt;
 use pyrefly_util::visit::Visit;
 use ruff_python_ast::Decorator;
@@ -92,13 +98,7 @@ use crate::binding::scope::Scope;
 use crate::binding::scope::UnusedParameter;
 use crate::binding::scope::UnusedVariable;
 use crate::binding::scope::YieldsAndReturns;
-use crate::config::base::InferReturnTypes;
-use crate::config::error_kind::ErrorKind;
 use crate::export::special::SpecialExport;
-use crate::types::function::FuncDefIndex;
-use crate::types::quantified::QuantifiedAnchor;
-use crate::types::quantified::TParamOwner;
-use crate::types::types::AnyStyle;
 
 struct Decorators {
     has_no_type_check: bool,

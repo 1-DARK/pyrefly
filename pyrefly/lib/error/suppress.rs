@@ -869,7 +869,9 @@ mod tests {
 
     use dupe::Dupe;
     use pyrefly_build::handle::Handle;
+    use pyrefly_config::config::ConfigFile;
     use pyrefly_config::error_kind::Severity;
+    use pyrefly_config::finder::ConfigFinder;
     use pyrefly_python::ignore::TypeIgnoreUnknownTagBehavior;
     use pyrefly_python::module_name::ModuleName;
     use pyrefly_python::module_path::ModulePath;
@@ -880,8 +882,6 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::config::config::ConfigFile;
-    use crate::config::finder::ConfigFinder;
     use crate::error::suppress;
     use crate::state::errors::Errors;
     use crate::state::load::FileContents;

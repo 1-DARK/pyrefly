@@ -224,6 +224,7 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::Arc;
 
+    use pyrefly_config::error_kind::ErrorKind;
     use pyrefly_python::module::Module;
     use pyrefly_python::module_name::ModuleName;
     use pyrefly_python::module_path::ModulePath;
@@ -231,7 +232,6 @@ mod tests {
     use ruff_text_size::TextSize;
 
     use super::*;
-    use crate::config::error_kind::ErrorKind;
 
     fn make_module(contents: &str) -> Module {
         Module::new(

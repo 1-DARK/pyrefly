@@ -8,7 +8,16 @@
 use std::mem::replace;
 use std::slice;
 
+use pyrefly_config::error_kind::ErrorKind;
+use pyrefly_types::callable::Param;
+use pyrefly_types::callable::PrefixParam;
+use pyrefly_types::callable::Required;
+use pyrefly_types::lit_int::LitInt;
+use pyrefly_types::literal::Lit;
 use pyrefly_types::literal::LitStyle;
+use pyrefly_types::special_form::SpecialForm;
+use pyrefly_types::tuple::Tuple;
+use pyrefly_types::types::Type;
 use pyrefly_types::types::UnpackKind;
 use pyrefly_util::display::DisplayWithCtx;
 use pyrefly_util::prelude::SliceExt;
@@ -25,16 +34,7 @@ use ruff_text_size::TextRange;
 use crate::alt::answers::LookupAnswer;
 use crate::alt::answers_solver::AnswersSolver;
 use crate::alt::solve::TypeFormContext;
-use crate::config::error_kind::ErrorKind;
 use crate::error::collector::ErrorCollector;
-use crate::types::callable::Param;
-use crate::types::callable::PrefixParam;
-use crate::types::callable::Required;
-use crate::types::lit_int::LitInt;
-use crate::types::literal::Lit;
-use crate::types::special_form::SpecialForm;
-use crate::types::tuple::Tuple;
-use crate::types::types::Type;
 
 fn is_chained_attribute_access(x: &Expr) -> bool {
     match x {

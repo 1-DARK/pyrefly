@@ -9,11 +9,11 @@ use std::cmp::Reverse;
 use std::fmt::Display;
 
 use dupe::Dupe;
+use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_python::module_path::ModulePath;
 use pyrefly_util::display;
 use starlark_map::small_map::SmallMap;
 
-use crate::config::error_kind::ErrorKind;
 use crate::error::error::ReportedError;
 
 type ErrorCounts = SmallMap<ErrorKind, usize>;

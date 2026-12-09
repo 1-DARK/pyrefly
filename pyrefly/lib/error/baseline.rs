@@ -15,6 +15,7 @@ use std::path::Path;
 
 use anyhow::Context;
 use anyhow::Result;
+use pyrefly_config::config::BaselineMatchingMode;
 use pyrefly_config::error_kind::Severity;
 use pyrefly_util::absolutize::Absolutize;
 use pyrefly_util::prelude::SliceExt;
@@ -24,7 +25,6 @@ use similar::DiffOp;
 use similar::capture_diff_slices;
 use tempfile::Builder;
 
-use crate::config::config::BaselineMatchingMode;
 use crate::error::error::Error;
 use crate::error::error::ReportedError;
 use crate::error::legacy::BaselineError;
@@ -598,6 +598,7 @@ mod tests {
     use std::sync::Arc;
 
     use dupe::Dupe;
+    use pyrefly_config::error_kind::ErrorKind;
     use pyrefly_python::module::Module;
     use pyrefly_python::module_name::ModuleName;
     use pyrefly_python::module_path::ModulePath;
@@ -605,7 +606,6 @@ mod tests {
     use ruff_text_size::TextSize;
 
     use super::*;
-    use crate::config::error_kind::ErrorKind;
 
     /// Whether the processor suppresses `error`, expressed through the public batch API.
     fn is_suppressed(processor: &BaselineProcessor, error: &Error) -> bool {

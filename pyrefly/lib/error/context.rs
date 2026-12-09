@@ -5,18 +5,18 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_types::callable::Callable;
+use pyrefly_types::display::TypeDisplayContext;
+use pyrefly_types::env::TypeEnv;
 use pyrefly_types::function::FunctionKind;
+use pyrefly_types::types::Type;
 use pyrefly_util::display::DisplayWithCtx;
 use ruff_python_ast::name::Name;
 use ruff_text_size::TextRange;
 
 use crate::binding::binding::AnnotationTarget;
-use crate::config::error_kind::ErrorKind;
-use crate::types::display::TypeDisplayContext;
-use crate::types::env::TypeEnv;
-use crate::types::types::Type;
 
 /// General context for an error. For many errors, the root cause is some steps removed from what
 /// the user sees. For example:

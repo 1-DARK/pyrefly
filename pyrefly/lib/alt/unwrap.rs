@@ -8,22 +8,22 @@
 use std::slice;
 
 use pyrefly_python::module_name::ModuleName;
+use pyrefly_types::callable::Param;
+use pyrefly_types::class::ClassType;
 use pyrefly_types::known_class::KnownClass;
+use pyrefly_types::literal::Lit;
+use pyrefly_types::stdlib::Stdlib;
+use pyrefly_types::tuple::Tuple;
 use pyrefly_types::types::TArgs;
 use pyrefly_types::types::TParams;
+use pyrefly_types::types::Type;
+use pyrefly_types::types::Var;
 use ruff_python_ast::name::Name;
 use ruff_text_size::TextRange;
 
 use crate::alt::answers::LookupAnswer;
 use crate::alt::answers_solver::AnswersSolver;
 use crate::error::collector::ErrorCollector;
-use crate::types::callable::Param;
-use crate::types::class::ClassType;
-use crate::types::literal::Lit;
-use crate::types::stdlib::Stdlib;
-use crate::types::tuple::Tuple;
-use crate::types::types::Type;
-use crate::types::types::Var;
 
 /// Maximum size for a union hint. Hints wider than this are not tried
 /// individually, as doing so would be prohibitively expensive.

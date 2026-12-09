@@ -7,6 +7,7 @@
 
 use dupe::Dupe;
 use pyrefly_graph::index::Idx;
+use pyrefly_types::types::Type;
 use ruff_python_ast::name::Name;
 use starlark_map::small_map::SmallMap;
 
@@ -16,7 +17,6 @@ use crate::binding::binding::KeyDecorator;
 use crate::binding::pytest::PytestParametrization;
 use crate::binding::pytest::PytestParametrizationRow;
 use crate::error::collector::ErrorCollector;
-use crate::types::types::Type;
 
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Infer parameter types only from rows that supply values directly.

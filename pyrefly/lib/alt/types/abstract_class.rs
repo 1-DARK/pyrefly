@@ -8,14 +8,13 @@
 use std::fmt;
 
 use pyrefly_derive::TypeEq;
+use pyrefly_types::env::TypeEnv;
+use pyrefly_types::types::Type;
 use pyrefly_util::display::DisplayWith;
 use pyrefly_util::visit::Visit;
 use pyrefly_util::visit::VisitMut;
 use ruff_python_ast::name::Name;
 use starlark_map::small_set::SmallSet;
-
-use crate::types::env::TypeEnv;
-use crate::types::types::Type;
 
 #[derive(Clone, Debug, TypeEq, PartialEq, Eq)]
 pub struct AbstractClassMembers {
