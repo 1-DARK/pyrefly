@@ -1001,7 +1001,7 @@ impl<'a> BindingsBuilder<'a> {
                             match base {
                                 Expr::Name(name) => {
                                     break self
-                                        .value_idx_at_name_read(&ShortIdentifier::expr_name(name));
+                                        .value_idx_at_name_read(ShortIdentifier::expr_name(name));
                                 }
                                 Expr::Named(named) => {
                                     let Expr::Name(name) = &*named.target else {

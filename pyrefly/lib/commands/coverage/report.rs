@@ -31,6 +31,7 @@ pub struct ReportArgs {
     #[command(flatten)]
     files: FilesArgs,
 
+    /// Python environment overrides.
     #[command(flatten)]
     config_override: EnvironmentArgs,
 

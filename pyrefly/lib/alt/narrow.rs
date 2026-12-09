@@ -2742,15 +2742,15 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     pub fn check_match_exhaustiveness(
         &self,
-        subject_idx: &Idx<Key>,
+        subject_idx: Idx<Key>,
         narrowing_subject: Option<&NarrowingSubject>,
         narrow_ops_for_fall_through: &(NarrowOp, TextRange),
-        subject_range: &TextRange,
+        subject_range: TextRange,
         show_subject_expr: bool,
         errors: &ErrorCollector,
     ) {
         let (op, narrow_range) = narrow_ops_for_fall_through;
-        let subject_info = self.with_type_for_exhaustiveness_check(self.get_idx(*subject_idx));
+        let subject_info = self.with_type_for_exhaustiveness_check(self.get_idx(subject_idx));
         let error_kind = if self.is_closed_type_for_exhaustiveness_check(subject_info.ty()) {
             ErrorKind::NonExhaustiveMatch
         } else {
@@ -2774,7 +2774,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     type_info.with_narrow(resolved_chain.facets(), subject_info.ty().clone());
                 let narrowed =
                     self.narrow(&narrowing_subject_info, op, *narrow_range, &ignore_errors);
-                self.get_facet_chain_type(&narrowed, &resolved_chain, *subject_range)
+                self.get_facet_chain_type(&narrowed, &resolved_chain, subject_range)
             }
         };
         self.expand_mut(&mut remaining_ty);
@@ -2786,12 +2786,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let remaining_display = self.for_display(remaining_ty.clone());
         let ctx = TypeDisplayContext::new(self, &[&subject_display, &remaining_display]);
         let displayed_subject = if show_subject_expr {
-            self.module().code_at(*subject_range).to_owned()
+            self.module().code_at(subject_range).to_owned()
         } else {
             ctx.display(&subject_display).to_string()
         };
         let message = format!("Match on `{displayed_subject}` is not exhaustive");
-        let mut builder = errors.error_builder(*subject_range, error_kind, message);
+        let mut builder = errors.error_builder(subject_range, error_kind, message);
         if let Some(missing_cases) = self.format_missing_cases(&remaining_ty) {
             builder = builder.with_detail(format!("Missing cases: {}", missing_cases));
         }
@@ -2800,11 +2800,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     pub fn check_match_case_reachability(
         &self,
-        subject_idx: &Idx<Key>,
+        subject_idx: Idx<Key>,
         narrowing_subject: Option<&NarrowingSubject>,
         narrow_ops_for_case: &(NarrowOp, TextRange),
         prev_case_negations: Option<&MatchCaseNegations>,
-        case_range: &TextRange,
+        case_range: TextRange,
         errors: &ErrorCollector,
     ) {
         let (op, narrow_range) = narrow_ops_for_case;
@@ -2812,7 +2812,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         if !can_check_pattern && (narrowing_subject.is_some() || prev_case_negations.is_none()) {
             return;
         }
-        let subject_info = self.with_type_for_exhaustiveness_check(self.get_idx(*subject_idx));
+        let subject_info = self.with_type_for_exhaustiveness_check(self.get_idx(subject_idx));
         let subject_ty = subject_info.ty().clone();
         // Earlier cases can exhaust an expression subject even when the current
         // pattern is unclassifiable. Otherwise, preserve the classifier's veto.
@@ -2830,7 +2830,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 None | Some(NarrowingSubject::Name(_)) => {
                     let narrowed = self.narrow(&subject_info, op, *narrow_range, &ignore_errors);
                     let has_never_trigger_facet =
-                        self.has_never_match_trigger_facet(&narrowed, op, *case_range);
+                        self.has_never_match_trigger_facet(&narrowed, op, case_range);
                     (narrowed, None, has_never_trigger_facet)
                 }
                 Some(NarrowingSubject::Facets(_, facets)) => {
@@ -2861,7 +2861,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
         let mut narrowed_ty = match resolved_facet_chain {
             Some(resolved_chain) => {
-                self.get_facet_chain_type(&narrowed_info, &resolved_chain, *case_range)
+                self.get_facet_chain_type(&narrowed_info, &resolved_chain, case_range)
             }
             None => narrowed_info.ty().clone(),
         };
@@ -2881,7 +2881,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let subject_display = self.display(reported_ty);
         self.error(
             errors,
-            *case_range,
+            case_range,
             ErrorKind::UnreachableMatchCase,
             format!("Case pattern can never match subject of type `{subject_display}`"),
         );

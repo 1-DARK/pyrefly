@@ -101,15 +101,12 @@ use crate::types::display::LspDisplayMode;
 use crate::types::display::TypeDisplayContext;
 use crate::types::env::TypeEnv;
 
-mod type_table;
+pub(crate) mod type_table;
 pub use ruff_python_ast::Decorator as TypeQueryDecorator;
 pub use ruff_python_ast::Expr as TypeQueryExpr;
 pub use ruff_python_ast::Stmt as TypeQueryStmt;
 pub use ruff_python_ast::StmtClassDef as TypeQueryStmtClassDef;
 pub use ruff_python_ast::StmtFunctionDef as TypeQueryStmtFunctionDef;
-pub use type_table::IndexedTypeShapeKind;
-pub use type_table::LocatedTypeTableRef;
-pub use type_table::SerializedTypeTableEntry;
 use type_table::TypeTableBuilder;
 pub use type_table::TypeTableResponseData;
 use type_table::located_type_table_refs;

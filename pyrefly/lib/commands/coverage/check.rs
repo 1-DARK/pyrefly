@@ -29,6 +29,7 @@ pub struct CheckArgs {
     #[command(flatten)]
     files: FilesArgs,
 
+    /// Configuration overrides.
     #[command(flatten)]
     config_override: ConfigOverrideArgs,
 

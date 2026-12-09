@@ -2631,9 +2631,9 @@ impl<'a> BindingsBuilder<'a> {
     }
 
     /// Return the unnarrowed value binding captured for this exact name read.
-    pub fn value_idx_at_name_read(&self, name: &ShortIdentifier) -> Option<Idx<Key>> {
+    pub fn value_idx_at_name_read(&self, name: ShortIdentifier) -> Option<Idx<Key>> {
         self.deferred_bound_names
-            .get(name)
+            .get(&name)
             .and_then(|deferred| deferred.value_idx)
     }
 

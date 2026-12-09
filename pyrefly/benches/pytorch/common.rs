@@ -29,8 +29,8 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
 
-use pyrefly::commands::lsp::IndexingMode;
-use pyrefly::commands::lsp::LspArgs;
+use pyrefly::library::library::library::library::IndexingMode;
+use pyrefly::library::library::library::library::LspArgs;
 
 /// PyTorch repo the OSS bench clones its pinned input from.
 const PYTORCH_REPO: &str = "https://github.com/pytorch/pytorch.git";

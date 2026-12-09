@@ -5,6 +5,9 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+//! Pyrefly's only library API is the experimental [`embed`] module. Everything else is
+//! internal to Pyrefly.
+
 #![warn(clippy::all)]
 #![allow(clippy::enum_variant_names)]
 #![allow(clippy::manual_flatten)]
@@ -24,39 +27,34 @@
 #![deny(clippy::str_to_string)]
 #![deny(clippy::trivially_copy_pass_by_ref)]
 
-pub mod alt;
+mod alt;
 mod annotation;
-pub mod binding;
+mod binding;
 #[cfg(not(target_arch = "wasm32"))]
-#[doc(hidden)]
-pub mod commands;
+mod commands;
 mod compat;
-#[doc(hidden)]
 pub mod embed;
 mod error;
 mod export;
-#[doc(hidden)]
-pub mod lsp;
+mod lsp;
 mod memory_project;
+mod module;
 #[doc(hidden)]
-pub mod module;
 pub mod playground;
-pub mod query;
+mod query;
 mod report;
 // Re-export the generated Cap'n Proto module at crate root, because the generated
 // code references types via `crate::pysa_report_capnp::...`.
 #[allow(clippy::all)]
 pub(crate) use report::pysa::pysa_report_capnp;
 mod solver;
-#[doc(hidden)]
-pub mod state;
+mod state;
 #[cfg(not(target_arch = "wasm32"))]
 mod stubgen;
 #[cfg(test)]
 mod test;
 #[cfg(any(not(target_arch = "wasm32"), target_os = "wasi"))]
-#[doc(hidden)]
-pub mod tsp;
+mod tsp;
 
 pub(crate) use compat::*;
 pub use pyrefly_util::version::VERSION;
@@ -68,6 +66,7 @@ pub use pyrefly_util::version::VERSION;
 /// to discourage Rust Analyzer from suggesting it for imports.
 /// See https://github.com/rust-lang/rust-analyzer/issues/19689.
 #[cfg(not(target_arch = "wasm32"))]
+#[doc(hidden)]
 pub mod library {
     pub mod library {
         pub mod library {
@@ -76,6 +75,7 @@ pub mod library {
                 pub use crate::commands::check::CheckArgs;
                 pub use crate::commands::check::CheckResult;
                 pub use crate::commands::check::FullCheckArgs;
+                pub use crate::commands::check::Handles;
                 pub use crate::commands::check::IncrementalCheckResult;
                 pub use crate::commands::check::IncrementalChecker;
                 pub use crate::commands::check::write_capped_errors_to_stdout;
@@ -84,8 +84,14 @@ pub mod library {
                 pub use crate::commands::config_finder::ConfigConfigurerWrapper;
                 pub use crate::commands::config_finder::default_config_finder;
                 pub use crate::commands::config_finder::default_config_finder_with_overrides;
+                pub use crate::commands::files::FilesArgs;
                 pub use crate::commands::files::UpsellDecision;
+                pub use crate::commands::lsp::IndexingMode;
+                pub use crate::commands::lsp::LspArgs;
                 pub use crate::commands::lsp::filter_unrecognized_lsp_args;
+                pub use crate::commands::lsp::run_lsp;
+                pub use crate::commands::tsp::TspArgs;
+                pub use crate::commands::tsp::run_tsp;
                 pub use crate::commands::util;
                 pub use crate::error::error::SerializableError;
                 pub use crate::error::legacy::LegacyError;
@@ -93,6 +99,17 @@ pub mod library {
                 pub use crate::lsp::non_wasm::external_provider::NoExternalProvider;
                 pub use crate::lsp::non_wasm::module_helpers::PathRemapper;
                 pub use crate::lsp::non_wasm::module_helpers::ThriftRemapper;
+                pub use crate::lsp::non_wasm::protocol::JsonRpcMessage;
+                pub use crate::lsp::non_wasm::protocol::Message;
+                pub use crate::lsp::non_wasm::protocol::Notification;
+                pub use crate::lsp::non_wasm::protocol::Request;
+                pub use crate::lsp::non_wasm::protocol::Response;
+                pub use crate::lsp::non_wasm::server::Connection;
+                pub use crate::lsp::non_wasm::server::TypeErrorDisplayStatusRequest;
+                pub use crate::lsp::wasm::provide_type::ProvideType;
+                pub use crate::module::bundled::BundledStub;
+                pub use crate::module::third_party::get_bundled_third_party;
+                pub use crate::module::typeshed::typeshed;
                 pub use crate::query::Query;
                 pub use crate::query::ResolveTargetError;
                 pub use crate::query::TypeQueryDecorator;
@@ -103,8 +120,13 @@ pub mod library {
                 pub use crate::query::TypeQueryStmtFunctionDef;
                 pub use crate::query::TypeQueryStmtWalker;
                 pub use crate::query::TypeTableResponseData;
+                pub use crate::state::load::FileContents;
                 pub use crate::state::require::Require;
                 pub use crate::state::require::RequireLevels;
+                pub use crate::state::state::CommittingTransaction;
+                pub use crate::state::state::State;
+                pub use crate::state::steps::Step;
+                pub use crate::state::subscriber::TestSubscriber;
             }
         }
     }

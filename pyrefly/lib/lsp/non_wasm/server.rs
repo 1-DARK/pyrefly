@@ -621,7 +621,6 @@ pub trait TspInterface: Send + Sync + 'static {
 }
 
 pub use super::connection::Connection;
-pub use super::connection::IoThread;
 pub use super::connection::MessageReader;
 
 struct ServerConnection(Connection);

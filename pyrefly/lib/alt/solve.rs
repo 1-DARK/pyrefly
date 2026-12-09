@@ -3422,10 +3422,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 subject_range,
                 show_subject_expr,
             } => self.check_match_exhaustiveness(
-                subject_idx,
+                *subject_idx,
                 narrowing_subject.as_ref(),
                 narrow_ops_for_fall_through.as_ref(),
-                subject_range,
+                *subject_range,
                 *show_subject_expr,
                 errors,
             ),
@@ -3436,11 +3436,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 prev_case_negations,
                 case_range,
             } => self.check_match_case_reachability(
-                subject_idx,
+                *subject_idx,
                 narrowing_subject.as_ref(),
                 narrow_ops_for_case.as_ref(),
                 prev_case_negations.as_deref(),
-                case_range,
+                *case_range,
                 errors,
             ),
             BindingExpect::GatedSuiteReachability { gates, end } => {

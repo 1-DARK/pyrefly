@@ -1568,7 +1568,7 @@ impl NarrowOps {
         name: &ExprName,
     ) -> Option<(Idx<Key>, Option<&'a Binding>)> {
         let name = ShortIdentifier::expr_name(name);
-        builder.get_original_binding(builder.value_idx_at_name_read(&name)?)
+        builder.get_original_binding(builder.value_idx_at_name_read(name)?)
     }
 
     fn op_is_still_valid(

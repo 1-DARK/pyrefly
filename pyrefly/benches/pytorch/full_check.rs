@@ -18,10 +18,10 @@
 use criterion::BatchSize;
 use criterion::Criterion;
 use criterion::criterion_group;
-use pyrefly::commands::check::Handles;
-use pyrefly::commands::files::FilesArgs;
-use pyrefly::state::require::Require;
-use pyrefly::state::state::State;
+use pyrefly::library::library::library::library::FilesArgs;
+use pyrefly::library::library::library::library::Handles;
+use pyrefly::library::library::library::library::Require;
+use pyrefly::library::library::library::library::State;
 use pyrefly_config::args::ConfigOverrideArgs;
 use pyrefly_util::thread_pool::ThreadCount;
 

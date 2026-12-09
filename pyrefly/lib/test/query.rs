@@ -23,7 +23,7 @@ use crate::config::config::ConfigSource;
 use crate::config::finder::ConfigFinder;
 use crate::query::Query;
 use crate::query::ResolveTargetError;
-use crate::query::SerializedTypeTableEntry;
+use crate::query::type_table::SerializedTypeTableEntry;
 use crate::test::util::init_test;
 
 /// Helper to create a Query with a ConfigFinder that doesn't use sourcedb.
