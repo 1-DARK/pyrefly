@@ -34,6 +34,7 @@ use crate::state::lsp::FindPreference;
 use crate::state::lsp::ReferenceOptions;
 use crate::state::require::Require;
 use crate::state::state::State;
+use crate::test::lsp::fastapi_endpoint_support::report_with_framework;
 use crate::test::util::TestEnv;
 use crate::test::util::code_frame_of_source_at_range;
 use crate::test::util::extract_cursors_for_test;
@@ -144,7 +145,7 @@ client = TestClient(app)
 client.get("/users")
 #           ^
 "#;
-    let report = super::fastapi_endpoint_support::report_with_framework(code, get_test_report);
+    let report = report_with_framework(code, get_test_report);
     let def_start = code
         .find("list_users")
         .expect("expected list_users definition");
@@ -180,7 +181,7 @@ data = {}
 data.get("/users")
 #          ^
 "#;
-    let report = super::fastapi_endpoint_support::report_with_framework(code, get_test_report);
+    let report = report_with_framework(code, get_test_report);
     assert!(
         report.contains("Definition Result: None"),
         "expected no endpoint definition for dict.get(), got:\n{report}"

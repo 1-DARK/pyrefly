@@ -19,13 +19,13 @@ use pyrefly_derive::TypeOrd;
 use pyrefly_derive::Visit;
 use pyrefly_derive::VisitMut;
 
-use super::FlagDomain;
-use super::Restriction;
-use super::RestrictionKind;
 use crate::env::TypeEnv;
 use crate::heap::TypeHeap;
 use crate::shape_index::lower_index_type;
 use crate::stdlib::Stdlib;
+use crate::type_var::Restriction;
+use crate::type_var::RestrictionKind;
+use crate::type_var::flag::FlagDomain;
 use crate::types::Type;
 
 /// A type-parameter restriction whose inference policy belongs to the experimental shape system.

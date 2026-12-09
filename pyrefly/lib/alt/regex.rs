@@ -199,8 +199,8 @@ fn parse_inline_flags(pattern: &[u8], start: usize, verbose: bool) -> Option<Inl
 
 #[cfg(test)]
 mod tests {
-    use super::RegexValidationError;
-    use super::validate_pattern;
+    use crate::alt::regex::RegexValidationError;
+    use crate::alt::regex::validate_pattern;
 
     #[test]
     fn test_validate_pattern_parentheses() {

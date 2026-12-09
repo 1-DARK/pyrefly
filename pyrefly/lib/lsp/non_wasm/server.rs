@@ -923,12 +923,12 @@ mod tests {
     use serde_json::json;
     use starlark_map::small_set::SmallSet;
 
-    use super::SOURCE_FIX_ALL_PYREFLY;
-    use super::Server;
-    use super::client_uses_custom_hover_provider;
-    use super::escape_glob_path;
-    use super::format_diagnostic_message_for_markdown;
-    use super::matches_fix_all_kind;
+    use crate::lsp::non_wasm::server::SOURCE_FIX_ALL_PYREFLY;
+    use crate::lsp::non_wasm::server::Server;
+    use crate::lsp::non_wasm::server::client_uses_custom_hover_provider;
+    use crate::lsp::non_wasm::server::escape_glob_path;
+    use crate::lsp::non_wasm::server::format_diagnostic_message_for_markdown;
+    use crate::lsp::non_wasm::server::matches_fix_all_kind;
 
     #[test]
     fn test_exact_watch_pattern_serialization() {

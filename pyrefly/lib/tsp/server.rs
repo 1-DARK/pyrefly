@@ -864,7 +864,7 @@ mod tests {
     use pyrefly_tsp_types::ConnectionRequestParams;
     use pyrefly_tsp_types::ConnectionTransportKind;
 
-    use super::IpcTransportNames;
+    use crate::tsp::server::IpcTransportNames;
 
     fn ipc_params(args: &[&str]) -> ConnectionRequestParams {
         ConnectionRequestParams {

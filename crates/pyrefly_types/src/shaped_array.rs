@@ -1437,6 +1437,7 @@ mod tests {
     use crate::shaped_array::product_factor_is_definitely_one;
     use crate::shaped_array::shape_to_tuple_carrier;
     use crate::shaped_array::tuple_carrier_to_shape;
+    use crate::shaped_array::type_to_dim;
     use crate::test_type_env::TestTypeEnv;
     use crate::test_type_env::test_decl;
     use crate::test_type_env::test_module_key;
@@ -1615,7 +1616,7 @@ mod tests {
         let ordinary = Type::Quantified(Box::new(fake_tparam("T", QuantifiedKind::TypeVar)));
         let invalid = Type::Int(Int::add(size(1), ordinary, env));
 
-        assert_eq!(super::type_to_dim(&invalid, env), None);
+        assert_eq!(type_to_dim(&invalid, env), None);
     }
 
     #[test]
@@ -1623,7 +1624,7 @@ mod tests {
         let env = &TestTypeEnv::new();
         let symbolic_var = Type::Int(Int::Symbolic(Box::new(Type::Var(Var::ZERO))));
         assert_eq!(
-            super::type_to_dim(&symbolic_var, env),
+            type_to_dim(&symbolic_var, env),
             Some(Int::Symbolic(Box::new(Type::Var(Var::ZERO))))
         );
 
@@ -1631,7 +1632,7 @@ mod tests {
             Type::Var(Var::ZERO),
         ))))));
         assert_eq!(
-            super::type_to_dim(&nested, env),
+            type_to_dim(&nested, env),
             Some(Int::Symbolic(Box::new(Type::Int(Int::Symbolic(Box::new(
                 Type::Var(Var::ZERO)
             ))))))

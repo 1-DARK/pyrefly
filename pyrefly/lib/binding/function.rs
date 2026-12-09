@@ -1838,8 +1838,8 @@ mod tests {
     use ruff_text_size::TextRange;
     use ruff_text_size::TextSize;
 
-    use super::SelfAttrNames;
-    use super::SelfAttrWrite;
+    use crate::binding::function::SelfAttrNames;
+    use crate::binding::function::SelfAttrWrite;
 
     #[test]
     fn self_attr_names_expr_lvalue_preserves_supported_targets() {

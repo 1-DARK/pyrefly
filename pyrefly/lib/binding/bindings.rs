@@ -3965,8 +3965,8 @@ impl BindingsBuilder<'_> {
 mod initialization_tests {
     use pyrefly_graph::index::Idx;
 
-    use super::InitializationStatus;
-    use super::UnsetNodes;
+    use crate::binding::bindings::InitializationStatus;
+    use crate::binding::bindings::UnsetNodes;
 
     fn is_initialized(
         unset_nodes: &UnsetNodes,

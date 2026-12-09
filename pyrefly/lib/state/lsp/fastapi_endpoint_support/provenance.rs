@@ -85,8 +85,8 @@ mod tests {
     use ruff_text_size::TextRange;
     use ruff_text_size::TextSize;
 
-    use super::is_application;
-    use super::is_test_client;
+    use crate::state::lsp::fastapi_endpoint_support::provenance::is_application;
+    use crate::state::lsp::fastapi_endpoint_support::provenance::is_test_client;
     use crate::test::util::TestEnv;
 
     fn framework_env() -> TestEnv {

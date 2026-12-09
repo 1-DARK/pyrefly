@@ -536,7 +536,7 @@ mod tests {
     use ruff_python_ast::PySourceType;
     use ruff_text_size::TextSize;
 
-    use super::find_containing_function_for_call;
+    use crate::lsp::non_wasm::call_hierarchy::find_containing_function_for_call;
 
     #[test]
     fn test_find_containing_function_for_call() {
@@ -568,7 +568,7 @@ class MyClass:
 
     #[test]
     fn test_find_function_at_position_in_ast() {
-        use super::find_function_at_position_in_ast;
+        use crate::lsp::non_wasm::call_hierarchy::find_function_at_position_in_ast;
 
         let source = r#"
 def top_level():
@@ -593,7 +593,7 @@ class MyClass:
 
     #[test]
     fn test_find_function_at_position_in_ast_returns_none_outside_functions() {
-        use super::find_function_at_position_in_ast;
+        use crate::lsp::non_wasm::call_hierarchy::find_function_at_position_in_ast;
 
         let source = "x = 10\n";
         let (ast, _, _) = Ast::parse(source, PySourceType::Python);
@@ -605,7 +605,7 @@ class MyClass:
 
     #[test]
     fn test_find_enclosing_call_range() {
-        use super::find_enclosing_call_range;
+        use crate::lsp::non_wasm::call_hierarchy::find_enclosing_call_range;
 
         let source = "foo(bar)\nfoo(bar())\nobj.method()\n";
         let (ast, _, _) = Ast::parse(source, PySourceType::Python);
@@ -633,7 +633,7 @@ class MyClass:
 
         use tempfile::tempdir;
 
-        use super::module_name_from_path;
+        use crate::lsp::non_wasm::call_hierarchy::module_name_from_path;
 
         let dir = tempdir().unwrap();
         let root = dir.path();
@@ -677,7 +677,7 @@ class MyClass:
         use lsp_types::Uri;
         use tempfile::NamedTempFile;
 
-        use super::convert_external_references_to_incoming_calls;
+        use crate::lsp::non_wasm::call_hierarchy::convert_external_references_to_incoming_calls;
 
         let source = r#"from other import target
 
@@ -733,7 +733,7 @@ x: target = None
         use lsp_types::Uri;
         use tempfile::NamedTempFile;
 
-        use super::convert_external_references_to_incoming_calls;
+        use crate::lsp::non_wasm::call_hierarchy::convert_external_references_to_incoming_calls;
 
         let source = r#"from other import target
 x: target = None

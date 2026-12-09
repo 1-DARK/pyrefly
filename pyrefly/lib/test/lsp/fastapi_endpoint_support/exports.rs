@@ -5,7 +5,13 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-use super::*;
+use crate::state::require::Require;
+use crate::test::lsp::fastapi_endpoint_support::APP;
+use crate::test::lsp::fastapi_endpoint_support::definition_names;
+use crate::test::lsp::fastapi_endpoint_support::endpoint_items;
+use crate::test::lsp::fastapi_endpoint_support::framework_env;
+use crate::test::lsp::fastapi_endpoint_support::position;
+use crate::test::lsp::fastapi_endpoint_support::state_for;
 
 const APPLICATIONS: &str = r#"
 from fastapi import FastAPI

@@ -23,14 +23,14 @@ use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
 use vec1::Vec1;
 
-use super::extract_shared::FunctionContext;
-use super::extract_shared::MethodContext;
-use super::extract_shared::build_callsite_edits;
-use super::extract_shared::code_at_range;
-use super::extract_shared::find_function_context;
-use super::types::LocalRefactorCodeAction;
 use crate::state::lsp::FindPreference;
 use crate::state::lsp::Transaction;
+use crate::state::lsp::quick_fixes::extract_shared::FunctionContext;
+use crate::state::lsp::quick_fixes::extract_shared::MethodContext;
+use crate::state::lsp::quick_fixes::extract_shared::build_callsite_edits;
+use crate::state::lsp::quick_fixes::extract_shared::code_at_range;
+use crate::state::lsp::quick_fixes::extract_shared::find_function_context;
+use crate::state::lsp::quick_fixes::types::LocalRefactorCodeAction;
 
 #[derive(Clone, Debug)]
 struct ParamSlot {

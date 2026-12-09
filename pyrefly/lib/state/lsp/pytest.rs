@@ -22,9 +22,9 @@ use ruff_python_ast::name::Name;
 use ruff_text_size::TextRange;
 use vec1::Vec1;
 
-use super::DefinitionMetadata;
-use super::FindDefinitionItemWithDocstring;
-use super::FindPreference;
+use crate::state::lsp::DefinitionMetadata;
+use crate::state::lsp::FindDefinitionItemWithDocstring;
+use crate::state::lsp::FindPreference;
 use crate::state::pytest::find_pytest_fixture_definitions_for_parameter;
 use crate::state::pytest::find_pytest_fixture_parameter_references;
 use crate::state::pytest::is_directly_parametrized;

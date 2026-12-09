@@ -334,10 +334,10 @@ mod tests {
         use std::io::BufReader;
         use std::thread;
 
-        use super::super::Connection;
-        use super::assert_notification_method;
-        use super::expect_io_error;
-        use super::notification_message;
+        use crate::lsp::non_wasm::connection::Connection;
+        use crate::lsp::non_wasm::connection::tests::assert_notification_method;
+        use crate::lsp::non_wasm::connection::tests::expect_io_error;
+        use crate::lsp::non_wasm::connection::tests::notification_message;
         use crate::lsp::non_wasm::protocol::Message;
         use crate::lsp::non_wasm::protocol::read_lsp_message;
         use crate::lsp::non_wasm::protocol::write_lsp_message;
@@ -357,7 +357,7 @@ mod tests {
 
             use tempfile::TempDir;
 
-            use super::SplitEndpointMode;
+            use crate::lsp::non_wasm::connection::tests::ipc_transport::SplitEndpointMode;
 
             pub(crate) type PeerStream = UnixStream;
 
@@ -477,7 +477,7 @@ mod tests {
 
             use uuid::Uuid;
 
-            use super::SplitEndpointMode;
+            use crate::lsp::non_wasm::connection::tests::ipc_transport::SplitEndpointMode;
 
             pub type PeerStream = File;
 

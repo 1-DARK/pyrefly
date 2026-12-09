@@ -22,12 +22,12 @@ mod tests {
     use pyrefly_util::includes::Includes;
     use pyrefly_util::thread_pool::TEST_THREAD_COUNT;
 
-    use super::emit::emit_stub;
-    use super::extract::ExtractConfig;
-    use super::extract::extract_module_stub;
     use crate::state::require::Require;
     use crate::state::state::State;
     use crate::state::state::Transaction;
+    use crate::stubgen::emit::emit_stub;
+    use crate::stubgen::extract::ExtractConfig;
+    use crate::stubgen::extract::extract_module_stub;
     use crate::test::util::TestEnv;
 
     fn run_stubgen(input: &str) -> String {

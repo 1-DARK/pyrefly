@@ -19,12 +19,12 @@ use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
 
-use super::types::LocalRefactorCodeAction;
 use crate::state::lsp::IdentifierContext;
 use crate::state::lsp::ReferenceOptions;
 use crate::state::lsp::Transaction;
 use crate::state::lsp::quick_fixes::extract_shared::find_local_definition;
 use crate::state::lsp::quick_fixes::extract_shared::reference_in_disallowed_scope;
+use crate::state::lsp::quick_fixes::types::LocalRefactorCodeAction;
 
 pub(crate) fn inline_variable_code_actions(
     transaction: &Transaction<'_>,

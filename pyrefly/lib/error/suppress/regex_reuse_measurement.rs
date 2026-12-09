@@ -8,8 +8,8 @@
 use std::sync::Barrier;
 use std::thread;
 
-use super::parse_ignore_comment_at;
-use super::replace_ignore_comment_at;
+use crate::error::suppress::parse_ignore_comment_at;
+use crate::error::suppress::replace_ignore_comment_at;
 
 struct Fixture {
     line: &'static str,

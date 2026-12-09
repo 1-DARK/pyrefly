@@ -17,16 +17,16 @@ use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
 
-use super::extract_shared::code_at_range;
-use super::extract_shared::is_member_stmt;
-use super::extract_shared::line_end_position;
-use super::extract_shared::line_indent_and_start;
-use super::extract_shared::prepare_insertion_text;
-use super::extract_shared::reindent_block;
-use super::extract_shared::selection_anchor;
-use super::extract_shared::unique_name;
-use super::types::LocalRefactorCodeAction;
 use crate::state::lsp::Transaction;
+use crate::state::lsp::quick_fixes::extract_shared::code_at_range;
+use crate::state::lsp::quick_fixes::extract_shared::is_member_stmt;
+use crate::state::lsp::quick_fixes::extract_shared::line_end_position;
+use crate::state::lsp::quick_fixes::extract_shared::line_indent_and_start;
+use crate::state::lsp::quick_fixes::extract_shared::prepare_insertion_text;
+use crate::state::lsp::quick_fixes::extract_shared::reindent_block;
+use crate::state::lsp::quick_fixes::extract_shared::selection_anchor;
+use crate::state::lsp::quick_fixes::extract_shared::unique_name;
+use crate::state::lsp::quick_fixes::types::LocalRefactorCodeAction;
 
 const DEFAULT_INDENT: &str = "    ";
 const DEFAULT_SUPERCLASS_PREFIX: &str = "Base";

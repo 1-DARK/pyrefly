@@ -20,11 +20,11 @@ use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
 
-use super::extract_shared::find_enclosing_statement_range;
-use super::extract_shared::line_indent_and_start;
-use super::extract_shared::type_to_annotation;
-use super::extract_shared::unique_name;
 use crate::state::lsp::Transaction;
+use crate::state::lsp::quick_fixes::extract_shared::find_enclosing_statement_range;
+use crate::state::lsp::quick_fixes::extract_shared::line_indent_and_start;
+use crate::state::lsp::quick_fixes::extract_shared::type_to_annotation;
+use crate::state::lsp::quick_fixes::extract_shared::unique_name;
 
 const BODY_INDENT: &str = "    ";
 

@@ -5,7 +5,11 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-use super::*;
+use crate::test::lsp::fastapi_endpoint_support::APP;
+use crate::test::lsp::fastapi_endpoint_support::definition_names;
+use crate::test::lsp::fastapi_endpoint_support::endpoint_items;
+use crate::test::lsp::fastapi_endpoint_support::position;
+use crate::test::lsp::fastapi_endpoint_support::state_for;
 
 #[test]
 fn endpoint_conditional_client_ownership() {

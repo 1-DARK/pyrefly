@@ -870,7 +870,7 @@ mod tests {
     use ruff_text_size::TextRange;
     use ruff_text_size::TextSize;
 
-    use super::FunctionKind;
+    use crate::function::FunctionKind;
     use crate::test_type_env::TestTypeEnv;
     use crate::type_ord::TypeOrd;
     use crate::type_ord::TypeOrdCtx;

@@ -22,10 +22,10 @@ use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
 use starlark_map::Hashed;
 
-use super::association_summary::Declaration;
-use super::provenance;
 use crate::binding::binding::Binding;
 use crate::binding::binding::Key;
+use crate::state::lsp::fastapi_endpoint_support::association_summary::Declaration;
+use crate::state::lsp::fastapi_endpoint_support::provenance;
 use crate::state::state::Transaction;
 
 struct Definition {

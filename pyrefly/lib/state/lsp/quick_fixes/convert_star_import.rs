@@ -22,14 +22,14 @@ use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
 
-use super::extract_shared::line_indent_and_start;
-use super::extract_shared::selection_anchor;
 use crate::binding::binding::Key;
 use crate::binding::bindings::Bindings;
 use crate::state::ide::IntermediateDefinition;
 use crate::state::ide::key_to_intermediate_definition;
 use crate::state::lsp::LocalRefactorCodeAction;
 use crate::state::lsp::Transaction;
+use crate::state::lsp::quick_fixes::extract_shared::line_indent_and_start;
+use crate::state::lsp::quick_fixes::extract_shared::selection_anchor;
 
 fn rewrite_kind() -> CodeActionKind {
     CodeActionKind::new("refactor.rewrite")

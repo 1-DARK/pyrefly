@@ -25,6 +25,7 @@ use crate::state::require::Require;
 use crate::state::state::State;
 use crate::state::state::Transaction;
 use crate::test::django::util::django_env;
+use crate::test::lsp::fastapi_endpoint_support::report_with_framework;
 use crate::test::util::TestEnv;
 use crate::test::util::extract_cursors_for_test;
 use crate::test::util::get_batched_lsp_operations_report;
@@ -6181,8 +6182,7 @@ client.get("")
 client.post("")
 #            ^
 "#;
-    let report =
-        super::fastapi_endpoint_support::report_with_framework(code, get_default_test_report());
+    let report = report_with_framework(code, get_default_test_report());
     let trimmed = report.trim();
     for expected in [
         "- (Value) /users: GET endpoint with text edit:",
@@ -6210,8 +6210,7 @@ data = {}
 data.get("")
 #         ^
 "#;
-    let report =
-        super::fastapi_endpoint_support::report_with_framework(code, get_default_test_report());
+    let report = report_with_framework(code, get_default_test_report());
     assert!(
         !report.contains("GET endpoint"),
         "Expected non-HTTP get() call to avoid endpoint completions, got:\n{report}"

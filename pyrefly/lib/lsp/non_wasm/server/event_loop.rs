@@ -16,9 +16,9 @@ use pyrefly_util::telemetry::TelemetryEventKind;
 use tracing::error;
 use tracing::info;
 
-use super::ProcessEvent;
-use super::Server;
 use crate::lsp::non_wasm::initial_configuration::InitialConfigurationEvents;
+use crate::lsp::non_wasm::server::ProcessEvent;
+use crate::lsp::non_wasm::server::Server;
 use crate::state::transaction_manager::TransactionManager;
 
 pub(crate) fn run(

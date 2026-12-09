@@ -1131,6 +1131,7 @@ mod tests {
     use crate::error::suppress::remove_unused_ignores_from_serialized;
     use crate::state::errors::Errors;
     use crate::state::errors::PARALLEL_COLLATION_MIN_MODULES;
+    use crate::state::errors::sorted_multi_line_string_ranges;
     use crate::state::load::FileContents;
     use crate::state::require::Require;
     use crate::state::state::State;
@@ -1216,7 +1217,7 @@ mod tests {
         );
         let ast = Ast::parse(module.contents(), module.source_type()).0;
 
-        assert!(super::sorted_multi_line_string_ranges(&ast, &module).is_empty());
+        assert!(sorted_multi_line_string_ranges(&ast, &module).is_empty());
     }
 
     #[test]
@@ -2288,7 +2289,7 @@ x: int = "oops"  # pyrefly: ignore
     fn test_backslash_continuation_ranges_ignores_comment_backslash() {
         use pyrefly_util::lined_buffer::LineNumber;
 
-        use super::sorted_backslash_continuation_ranges;
+        use crate::state::errors::sorted_backslash_continuation_ranges;
 
         let no_strings = vec![];
 
@@ -2320,7 +2321,7 @@ x: int = "oops"  # pyrefly: ignore
     fn test_backslash_continuation_ranges_ignores_multiline_strings() {
         use pyrefly_util::lined_buffer::LineNumber;
 
-        use super::sorted_backslash_continuation_ranges;
+        use crate::state::errors::sorted_backslash_continuation_ranges;
 
         // A backslash at end of line inside a triple-quoted string should
         // NOT be detected as a continuation.

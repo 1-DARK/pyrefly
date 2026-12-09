@@ -62,9 +62,9 @@ use ruff_text_size::TextSize;
 use serde_json::to_string;
 use vec1::Vec1;
 
-use super::DefinitionMetadata;
-use super::FindDefinitionItemWithDocstring;
 use crate::lsp::wasm::completion::RankedCompletion;
+use crate::state::lsp::DefinitionMetadata;
+use crate::state::lsp::FindDefinitionItemWithDocstring;
 use crate::state::state::Transaction;
 
 mod association;

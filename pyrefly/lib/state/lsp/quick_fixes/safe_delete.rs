@@ -18,13 +18,13 @@ use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
 use vec1::Vec1;
 
-use super::extract_shared::line_indent_and_start;
-use super::extract_shared::needs_pass_after_removal;
-use super::extract_shared::statement_removal_range_from_range;
-use super::types::LocalRefactorCodeAction;
 use crate::state::lsp::FindPreference;
 use crate::state::lsp::ReferenceOptions;
 use crate::state::lsp::Transaction;
+use crate::state::lsp::quick_fixes::extract_shared::line_indent_and_start;
+use crate::state::lsp::quick_fixes::extract_shared::needs_pass_after_removal;
+use crate::state::lsp::quick_fixes::extract_shared::statement_removal_range_from_range;
+use crate::state::lsp::quick_fixes::types::LocalRefactorCodeAction;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ParentKind {

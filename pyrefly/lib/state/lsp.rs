@@ -6977,11 +6977,11 @@ mod tests {
     use ruff_text_size::TextRange;
     use ruff_text_size::TextSize;
 
-    use super::ImmediateParent;
-    use super::SymbolMatch;
-    use super::Transaction;
-    use super::attribute_symbol_kind_from_type;
-    use super::reduce_symbol_matches;
+    use crate::state::lsp::ImmediateParent;
+    use crate::state::lsp::SymbolMatch;
+    use crate::state::lsp::attribute_symbol_kind_from_type;
+    use crate::state::lsp::reduce_symbol_matches;
+    use crate::state::state::Transaction;
     use crate::test::python_env::PythonTestWorkspace;
     use crate::test::python_env::TestPackage;
 

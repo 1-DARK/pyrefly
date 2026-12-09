@@ -323,7 +323,7 @@ pub(crate) fn render_signature_diff(
 
 #[cfg(test)]
 mod tests {
-    use super::DisplayedSignature;
+    use crate::error::signature_diff::DisplayedSignature;
     use crate::test::util::TestEnv;
 
     /// A signature whose parameters are not located, for tests without a callable subset failure.
@@ -786,7 +786,7 @@ class B(A):
     /// because `diff_ranges` produced a span past the end of the source string.
     #[test]
     fn test_render_signature_diff_callable_prefix_return_type() {
-        use super::render_signature_diff;
+        use crate::error::signature_diff::render_signature_diff;
         let expected = "() -> EdgeFoo | EdgeBar";
         let found = "() -> Edge";
         // Should not panic. The diff should highlight the return type difference.
@@ -799,7 +799,7 @@ class B(A):
 
     #[test]
     fn test_render_signature_diff_unicode_literal_return_type() {
-        use super::render_signature_diff;
+        use crate::error::signature_diff::render_signature_diff;
 
         let expected = "def _money_desc(cls: type[PensionAsset]) -> Literal['累计可领(元)']: ...";
         let found = "def _money_desc(cls: type[PensionAsset]) -> Literal['90岁累计可领(元)']: ...";

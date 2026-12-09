@@ -22,11 +22,11 @@ use ruff_text_size::TextSize;
 use vec1::Vec1;
 use vec1::vec1;
 
-use super::DefinitionMetadata;
-use super::FindDefinitionItemWithDocstring;
-use super::FindPreference;
 use crate::alt::answers::Answers;
 use crate::export::exports::Export;
+use crate::state::lsp::DefinitionMetadata;
+use crate::state::lsp::FindDefinitionItemWithDocstring;
+use crate::state::lsp::FindPreference;
 use crate::state::lsp::ImportBehavior;
 use crate::state::lsp::resolve_relative_module_name;
 use crate::state::state::Transaction;

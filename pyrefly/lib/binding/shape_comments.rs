@@ -544,10 +544,10 @@ mod tests {
     use ruff_python_ast::PySourceType;
     use ruff_text_size::Ranged;
 
-    use super::ShapeCommentTarget;
-    use super::ShapeComments;
-    use super::TypeComponentStep;
-    use super::selector_index;
+    use crate::binding::shape_comments::ShapeCommentTarget;
+    use crate::binding::shape_comments::ShapeComments;
+    use crate::binding::shape_comments::TypeComponentStep;
+    use crate::binding::shape_comments::selector_index;
     use crate::error::collector::ErrorCollector;
     use crate::error::style::ErrorStyle;
 

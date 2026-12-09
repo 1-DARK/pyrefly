@@ -16,17 +16,17 @@ use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
 
-use super::extract_shared::is_member_stmt;
-use super::extract_shared::line_indent_and_start;
-use super::extract_shared::member_name_from_stmt;
-use super::extract_shared::needs_pass_after_removal;
-use super::extract_shared::prepare_insertion_text;
-use super::extract_shared::reindent_statement;
-use super::extract_shared::selection_anchor;
-use super::extract_shared::statement_removal_range;
-use super::extract_shared::target_insertion_point;
-use super::types::LocalRefactorCodeAction;
 use crate::state::lsp::Transaction;
+use crate::state::lsp::quick_fixes::extract_shared::is_member_stmt;
+use crate::state::lsp::quick_fixes::extract_shared::line_indent_and_start;
+use crate::state::lsp::quick_fixes::extract_shared::member_name_from_stmt;
+use crate::state::lsp::quick_fixes::extract_shared::needs_pass_after_removal;
+use crate::state::lsp::quick_fixes::extract_shared::prepare_insertion_text;
+use crate::state::lsp::quick_fixes::extract_shared::reindent_statement;
+use crate::state::lsp::quick_fixes::extract_shared::selection_anchor;
+use crate::state::lsp::quick_fixes::extract_shared::statement_removal_range;
+use crate::state::lsp::quick_fixes::extract_shared::target_insertion_point;
+use crate::state::lsp::quick_fixes::types::LocalRefactorCodeAction;
 
 /// Builds pull-members-up refactor actions for the supplied selection.
 pub(crate) fn pull_members_up_code_actions(

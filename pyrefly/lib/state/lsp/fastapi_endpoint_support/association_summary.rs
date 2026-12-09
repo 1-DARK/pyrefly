@@ -295,8 +295,8 @@ mod tests {
     use ruff_text_size::TextRange;
     use ruff_text_size::TextSize;
 
-    use super::Declaration;
-    use super::SourceBindings;
+    use crate::state::lsp::fastapi_endpoint_support::association_summary::Declaration;
+    use crate::state::lsp::fastapi_endpoint_support::association_summary::SourceBindings;
 
     fn summary(source: &str) -> SourceBindings {
         SourceBindings::from_ast(&Ast::parse(source, PySourceType::Python).0)

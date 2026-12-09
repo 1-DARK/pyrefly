@@ -22,8 +22,8 @@ use ruff_text_size::Ranged;
 use serde::Deserialize;
 use serde::Serialize;
 
-use super::CodeLensError;
 use crate::binding::binding::KeyUndecoratedFunction;
+use crate::lsp::non_wasm::server::code_lens::CodeLensError;
 use crate::state::state::Transaction;
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -154,7 +154,7 @@ fn collect_symbol_lenses(
 mod tests {
     use lsp_types::Uri;
 
-    use super::unresolved_code_lenses;
+    use crate::lsp::non_wasm::server::code_lens::reference_count::unresolved_code_lenses;
     use crate::state::require::Require;
     use crate::test::util::TestEnv;
 

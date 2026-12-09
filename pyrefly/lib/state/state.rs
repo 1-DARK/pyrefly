@@ -5102,9 +5102,9 @@ mod tests {
     use pyrefly_types::def_path::DefPath;
     use ruff_python_ast::name::Name;
 
-    use super::ClassRead;
-    use super::ClassReadLog;
-    use super::ClassReads;
+    use crate::state::state::ClassRead;
+    use crate::state::state::ClassReadLog;
+    use crate::state::state::ClassReads;
 
     #[test]
     fn test_class_reads() {

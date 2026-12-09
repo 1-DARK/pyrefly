@@ -19,12 +19,12 @@ use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
 use vec1::Vec1;
 
-use super::types::LocalRefactorCodeAction;
 use crate::state::lsp::FindPreference;
 use crate::state::lsp::Transaction;
 use crate::state::lsp::quick_fixes::extract_shared::NameRefCollector;
 use crate::state::lsp::quick_fixes::extract_shared::find_enclosing_function;
 use crate::state::lsp::quick_fixes::extract_shared::find_local_definition;
+use crate::state::lsp::quick_fixes::types::LocalRefactorCodeAction;
 
 pub(crate) fn inline_parameter_code_actions(
     transaction: &Transaction<'_>,

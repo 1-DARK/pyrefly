@@ -11,12 +11,12 @@ use std::io::Write;
 
 use pyrefly_python::module_path::ModulePathDetails;
 
-use super::PysaModuleCallGraphs;
-use super::PysaModuleDefinitions;
-use super::PysaModuleTypeOfExpressions;
-use super::PysaProjectFile;
-use super::PysaTypeErrorsFile;
-use super::pysa_report_capnp;
+use crate::report::pysa::PysaModuleCallGraphs;
+use crate::report::pysa::PysaModuleDefinitions;
+use crate::report::pysa::PysaModuleTypeOfExpressions;
+use crate::report::pysa::PysaProjectFile;
+use crate::report::pysa::PysaProjectModule;
+use crate::report::pysa::PysaTypeErrorsFile;
 use crate::report::pysa::call_graph::AttributeAccessCallees;
 use crate::report::pysa::call_graph::CallCallees;
 use crate::report::pysa::call_graph::CallGraph;
@@ -47,6 +47,7 @@ use crate::report::pysa::function::FunctionParameters;
 use crate::report::pysa::function::FunctionRef;
 use crate::report::pysa::function::FunctionSignature;
 use crate::report::pysa::location::PysaLocation;
+use crate::report::pysa::pysa_report_capnp;
 use crate::report::pysa::scope::ScopeParent;
 use crate::report::pysa::types::ClassNamesFromType;
 use crate::report::pysa::types::ClassWithModifiers;
@@ -898,7 +899,7 @@ fn set_function_call_graph(
 
 fn set_project_module(
     mut builder: pysa_report_capnp::pysa_project_module::Builder,
-    module: &super::PysaProjectModule,
+    module: &PysaProjectModule,
 ) {
     builder.reborrow().set_module_id(module.module_id.to_int());
     builder

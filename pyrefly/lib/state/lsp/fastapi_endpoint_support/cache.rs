@@ -24,9 +24,9 @@ use ruff_python_ast::visitor::walk_stmt;
 use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
 
-use super::EndpointDecoratorSpec;
-use super::association_summary::SourceBindings;
-use super::endpoint_decorator_spec;
+use crate::state::lsp::fastapi_endpoint_support::EndpointDecoratorSpec;
+use crate::state::lsp::fastapi_endpoint_support::association_summary::SourceBindings;
+use crate::state::lsp::fastapi_endpoint_support::endpoint_decorator_spec;
 
 #[derive(Default)]
 pub(crate) struct EndpointModuleCache {
@@ -127,7 +127,7 @@ mod tests {
     use pyrefly_python::module_name::ModuleName;
     use pyrefly_python::module_path::ModulePath;
 
-    use super::EndpointModuleCache;
+    use crate::state::lsp::fastapi_endpoint_support::cache::EndpointModuleCache;
 
     fn module(path: &str, source: &str) -> Module {
         Module::new(

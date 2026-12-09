@@ -325,7 +325,7 @@ mod tests {
     use serde_json::json;
     use tempfile::tempdir;
 
-    use super::safe_delete_file_code_actions;
+    use crate::lsp::non_wasm::safe_delete_file::safe_delete_file_code_actions;
     use crate::test::util::TestEnv;
 
     #[test]

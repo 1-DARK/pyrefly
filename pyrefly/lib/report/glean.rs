@@ -6,8 +6,6 @@
  */
 
 use pyrefly_build::handle::Handle;
-use pyrefly_glean_schema::report::glean::facts;
-use pyrefly_glean_schema::report::glean::schema;
 
 use crate::state::state::Transaction;
 
@@ -395,7 +393,8 @@ class Colour(StrEnum):
 
 #[test]
 fn ownership_test() {
-    use crate::report::glean::facts::GleanEntry;
+    use pyrefly_glean_schema::report::glean::facts::GleanEntry;
+
     use crate::state::require::Require;
     use crate::test::util::mk_multi_file_state_assert_no_errors;
 

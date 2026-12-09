@@ -389,9 +389,9 @@ mod tests {
         use pyrefly_config::migration::run::MigratedConfigSource;
         use pyrefly_config::migration::run::MigratedFromKind;
 
-        use super::super::BuildSystemStatus;
-        use super::super::TypeErrorDisplayStatusVersion;
-        use super::super::derive_v2_response;
+        use crate::lsp::non_wasm::type_error_display_status::BuildSystemStatus;
+        use crate::lsp::non_wasm::type_error_display_status::TypeErrorDisplayStatusVersion;
+        use crate::lsp::non_wasm::type_error_display_status::derive_v2_response;
         use crate::state::lsp::TypeCheckingMode;
 
         #[test]
@@ -734,8 +734,8 @@ mod tests {
         /// missing or explicit `null` → V1; known version → that version;
         /// unknown future version → LATEST.
         mod negotiate {
-            use super::super::super::TypeErrorDisplayStatusVersion;
-            use super::super::super::negotiate_type_error_display_status_version;
+            use crate::lsp::non_wasm::type_error_display_status::TypeErrorDisplayStatusVersion;
+            use crate::lsp::non_wasm::type_error_display_status::negotiate_type_error_display_status_version;
 
             #[test]
             fn missing_initialization_options_resolves_to_v1() {
@@ -813,7 +813,7 @@ mod tests {
 
             #[test]
             fn push_defaults_to_disabled() {
-                use super::super::super::should_push_type_error_display_status;
+                use crate::lsp::non_wasm::type_error_display_status::should_push_type_error_display_status;
                 assert!(!should_push_type_error_display_status(None));
                 let opts = serde_json::json!({ "pyrefly": {} });
                 assert!(!should_push_type_error_display_status(Some(&opts)));
@@ -823,7 +823,7 @@ mod tests {
 
             #[test]
             fn push_honors_explicit_opt_in() {
-                use super::super::super::should_push_type_error_display_status;
+                use crate::lsp::non_wasm::type_error_display_status::should_push_type_error_display_status;
                 let opts = serde_json::json!({ "pyrefly": { "pushTypeErrorDisplayStatus": true } });
                 assert!(should_push_type_error_display_status(Some(&opts)));
                 let opts =

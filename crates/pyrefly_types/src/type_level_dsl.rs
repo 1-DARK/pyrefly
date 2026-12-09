@@ -892,11 +892,11 @@ mod source_range_table_tests {
     use std::hash::Hash;
     use std::hash::Hasher;
 
+    use ruff_text_size::TextRange;
     use ruff_text_size::TextSize;
 
-    use super::SourceRangeTable;
-    use super::TextRange;
-    use super::TypeShapeDslAssignment;
+    use crate::type_level_dsl::SourceRangeTable;
+    use crate::type_level_dsl::TypeShapeDslAssignment;
 
     fn range(start: u32, end: u32) -> TextRange {
         TextRange::new(TextSize::new(start), TextSize::new(end))

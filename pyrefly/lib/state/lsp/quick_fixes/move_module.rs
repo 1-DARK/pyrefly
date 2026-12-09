@@ -28,21 +28,21 @@ use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
 use vec1::Vec1;
 
-use super::extract_shared::decorator_matches_name;
-use super::extract_shared::has_existing_from_import;
-use super::extract_shared::line_end_position;
-use super::extract_shared::line_indent_and_start;
-use super::extract_shared::member_name_from_stmt;
-use super::extract_shared::needs_pass_after_removal;
-use super::extract_shared::prepare_insertion_text;
-use super::extract_shared::reindent_statement;
-use super::extract_shared::selection_anchor;
-use super::extract_shared::statement_removal_range;
-use super::extract_shared::statement_removal_range_from_range;
-use super::types::LocalRefactorCodeAction;
 use crate::state::ide::insert_import_edit;
 use crate::state::lsp::ImportFormat;
 use crate::state::lsp::Transaction;
+use crate::state::lsp::quick_fixes::extract_shared::decorator_matches_name;
+use crate::state::lsp::quick_fixes::extract_shared::has_existing_from_import;
+use crate::state::lsp::quick_fixes::extract_shared::line_end_position;
+use crate::state::lsp::quick_fixes::extract_shared::line_indent_and_start;
+use crate::state::lsp::quick_fixes::extract_shared::member_name_from_stmt;
+use crate::state::lsp::quick_fixes::extract_shared::needs_pass_after_removal;
+use crate::state::lsp::quick_fixes::extract_shared::prepare_insertion_text;
+use crate::state::lsp::quick_fixes::extract_shared::reindent_statement;
+use crate::state::lsp::quick_fixes::extract_shared::selection_anchor;
+use crate::state::lsp::quick_fixes::extract_shared::statement_removal_range;
+use crate::state::lsp::quick_fixes::extract_shared::statement_removal_range_from_range;
+use crate::state::lsp::quick_fixes::types::LocalRefactorCodeAction;
 
 fn move_kind() -> CodeActionKind {
     CodeActionKind::new("refactor.move")

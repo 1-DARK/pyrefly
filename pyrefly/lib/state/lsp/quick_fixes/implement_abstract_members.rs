@@ -39,17 +39,17 @@ use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
 use starlark_map::Hashed;
 
-use super::extract_shared::DEFAULT_INDENT;
-use super::extract_shared::line_indent_and_start;
-use super::extract_shared::prepare_insertion_text;
-use super::extract_shared::selection_anchor;
-use super::extract_shared::target_insertion_point;
-use super::extract_shared::unique_name;
 use crate::binding::binding::KeyClass;
 use crate::state::annotation_renderer::AnnotationRenderer;
 use crate::state::lsp::ImportFormat;
 use crate::state::lsp::LocalRefactorCodeAction;
 use crate::state::lsp::Transaction;
+use crate::state::lsp::quick_fixes::extract_shared::DEFAULT_INDENT;
+use crate::state::lsp::quick_fixes::extract_shared::line_indent_and_start;
+use crate::state::lsp::quick_fixes::extract_shared::prepare_insertion_text;
+use crate::state::lsp::quick_fixes::extract_shared::selection_anchor;
+use crate::state::lsp::quick_fixes::extract_shared::target_insertion_point;
+use crate::state::lsp::quick_fixes::extract_shared::unique_name;
 
 struct AbstractMemberInfo {
     name: Name,

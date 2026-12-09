@@ -84,7 +84,7 @@ mod tests {
     use std::panic::catch_unwind;
     use std::sync::Arc;
 
-    use super::StepSlot;
+    use crate::state::step_slot::StepSlot;
 
     #[test]
     fn into_inner_transfers_the_slot_reference() {

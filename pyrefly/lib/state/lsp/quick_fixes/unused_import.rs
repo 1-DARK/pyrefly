@@ -17,9 +17,9 @@ use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
 
-use super::extract_shared::line_end_position;
-use super::extract_shared::line_indent_and_start;
 use crate::binding::scope::UnusedImport;
+use crate::state::lsp::quick_fixes::extract_shared::line_end_position;
+use crate::state::lsp::quick_fixes::extract_shared::line_indent_and_start;
 
 pub(crate) fn remove_unused_import_code_action(
     module_info: &Module,

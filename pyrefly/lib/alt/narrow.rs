@@ -3052,7 +3052,7 @@ fn classify_match_case_op(op: &NarrowOp) -> (bool, bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::classify_match_case_op;
+    use crate::alt::narrow::classify_match_case_op;
     use crate::binding::narrow::AtomicNarrowOp;
     use crate::binding::narrow::NarrowOp;
 

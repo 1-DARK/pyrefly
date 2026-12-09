@@ -17,9 +17,9 @@ use std::iter;
 
 use ruff_python_ast::name::Name;
 
-use super::heap::TypeHeap;
-use super::stdlib::Stdlib;
-use super::types::Type;
+use crate::heap::TypeHeap;
+use crate::stdlib::Stdlib;
+use crate::types::Type;
 
 #[derive(Debug, Clone)]
 pub struct ImplicitGlobal {

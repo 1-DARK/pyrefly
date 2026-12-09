@@ -63,7 +63,7 @@ mod tests {
     use std::env::current_dir;
     use std::path::Path;
 
-    use super::Absolutize;
+    use crate::absolutize::Absolutize;
 
     #[test]
     fn test_absolutize_from_relative_base() {

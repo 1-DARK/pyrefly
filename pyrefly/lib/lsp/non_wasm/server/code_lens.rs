@@ -26,12 +26,12 @@ use lsp_types::Uri;
 use pyrefly_util::telemetry::ActivityKey;
 use pyrefly_util::telemetry::EmptyResponseReason;
 
-use super::FindReferencesRequest;
-use super::ReferenceTaskKind;
-use super::Server;
 use crate::commands::lsp::IndexingMode;
 use crate::lsp::non_wasm::lsp::new_response;
 use crate::lsp::non_wasm::protocol::Response;
+use crate::lsp::non_wasm::server::FindReferencesRequest;
+use crate::lsp::non_wasm::server::ReferenceTaskKind;
+use crate::lsp::non_wasm::server::Server;
 use crate::state::lsp::FindPreference;
 use crate::state::lsp::ImportBehavior;
 use crate::state::lsp::ReferenceOptions;

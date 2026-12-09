@@ -24,13 +24,13 @@ use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
 
-use super::types::LocalRefactorCodeAction;
 use crate::state::lsp::Transaction;
 use crate::state::lsp::quick_fixes::extract_shared::find_local_definition;
 use crate::state::lsp::quick_fixes::extract_shared::first_parameter_name;
 use crate::state::lsp::quick_fixes::extract_shared::is_disallowed_scope_expr;
 use crate::state::lsp::quick_fixes::extract_shared::is_static_or_class_method;
 use crate::state::lsp::quick_fixes::extract_shared::wrap_if_needed;
+use crate::state::lsp::quick_fixes::types::LocalRefactorCodeAction;
 
 pub(crate) fn inline_method_code_actions(
     transaction: &Transaction<'_>,

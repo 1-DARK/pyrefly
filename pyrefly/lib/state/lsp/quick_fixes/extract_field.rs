@@ -20,15 +20,15 @@ use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
 use vec1::Vec1;
 
-use super::extract_shared::first_parameter_name;
-use super::extract_shared::function_has_decorator;
-use super::extract_shared::is_exact_expression;
-use super::extract_shared::line_indent_and_start;
-use super::extract_shared::split_selection;
-use super::extract_shared::validate_non_empty_selection;
-use super::types::LocalRefactorCodeAction;
 use crate::state::lsp::FindPreference;
 use crate::state::lsp::Transaction;
+use crate::state::lsp::quick_fixes::extract_shared::first_parameter_name;
+use crate::state::lsp::quick_fixes::extract_shared::function_has_decorator;
+use crate::state::lsp::quick_fixes::extract_shared::is_exact_expression;
+use crate::state::lsp::quick_fixes::extract_shared::line_indent_and_start;
+use crate::state::lsp::quick_fixes::extract_shared::split_selection;
+use crate::state::lsp::quick_fixes::extract_shared::validate_non_empty_selection;
+use crate::state::lsp::quick_fixes::types::LocalRefactorCodeAction;
 
 const DEFAULT_FIELD_PREFIX: &str = "extracted_field";
 

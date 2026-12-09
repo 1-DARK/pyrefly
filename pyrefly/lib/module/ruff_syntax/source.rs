@@ -24,9 +24,9 @@ use ruff_python_parser::semantic_errors::SemanticSyntaxError;
 use ruff_python_parser::semantic_errors::SemanticSyntaxErrorKind;
 use ruff_text_size::TextRange;
 
-use super::emit;
 use crate::error::collector::ErrorCollector;
 use crate::module::parse::expression_depth_error;
+use crate::module::ruff_syntax::emit;
 
 pub(in crate::module) fn check(
     module: &ModModule,

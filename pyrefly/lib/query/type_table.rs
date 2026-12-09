@@ -31,11 +31,11 @@ use pyrefly_util::lined_buffer::PythonASTRange;
 use serde::Serialize;
 use xxhash_rust::xxh64::Xxh64;
 
-use super::TypeShapeContext;
-use super::TypeShapeTrait;
-use super::literal_value_shape_name;
-use super::qname_to_string;
-use super::typed_dict_traits;
+use crate::query::TypeShapeContext;
+use crate::query::TypeShapeTrait;
+use crate::query::literal_value_shape_name;
+use crate::query::qname_to_string;
+use crate::query::typed_dict_traits;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct LocatedTypeTableRef {

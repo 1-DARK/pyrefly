@@ -11,7 +11,6 @@ use pyrefly_build::handle::Handle;
 use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
 
-use super::types::LocalRefactorCodeAction;
 use crate::state::lsp::Transaction;
 use crate::state::lsp::quick_fixes::extract_shared::find_enclosing_statement_range;
 use crate::state::lsp::quick_fixes::extract_shared::is_exact_expression;
@@ -19,6 +18,7 @@ use crate::state::lsp::quick_fixes::extract_shared::line_indent_and_start;
 use crate::state::lsp::quick_fixes::extract_shared::split_selection;
 use crate::state::lsp::quick_fixes::extract_shared::unique_name;
 use crate::state::lsp::quick_fixes::extract_shared::validate_non_empty_selection;
+use crate::state::lsp::quick_fixes::types::LocalRefactorCodeAction;
 
 const DEFAULT_VARIABLE_PREFIX: &str = "extracted_value";
 

@@ -752,6 +752,8 @@ mod tests {
     use crate::quantified::QuantifiedIdentity;
     use crate::quantified::QuantifiedKind;
     use crate::quantified::QuantifiedOrigin;
+    use crate::simplify::MAX_UNION_MEMBERS;
+    use crate::simplify::TUPLE_UNION_WIDENING_THRESHOLD;
     use crate::simplify::intersect;
     use crate::simplify::simplify_tuples_and_distribute_unpacking;
     use crate::simplify::unions;
@@ -816,7 +818,7 @@ mod tests {
         let heap = TypeHeap::new();
         // More than `MAX_UNION_MEMBERS` distinct members survive squashing, so the union is
         // widened to `Any`.
-        let xs: Vec<Type> = (0..=(super::MAX_UNION_MEMBERS as i64))
+        let xs: Vec<Type> = (0..=(MAX_UNION_MEMBERS as i64))
             .map(|i| LitInt::new(i).to_implicit_type())
             .collect();
         assert!(matches!(unions(xs, env, &heap), Type::Any(_)));
@@ -1005,7 +1007,7 @@ mod tests {
         let heap = TypeHeap::new();
         // Build more than the threshold of distinct-length tuples so the widening fires. Mixed
         // arities can't merge per-position, so they collapse to an unbounded `tuple[None, ...]`.
-        let xs = (1..=(super::TUPLE_UNION_WIDENING_THRESHOLD + 1))
+        let xs = (1..=(TUPLE_UNION_WIDENING_THRESHOLD + 1))
             .map(|i| Type::concrete_tuple(vec![Type::None; i]))
             .collect();
         let res = unions(xs, env, &heap);
@@ -1078,7 +1080,7 @@ mod tests {
         // and the collapse fires. Their only element, `None`, is already part of the expected
         // union, and the varying arities keep the result on the unbounded-widening path.
         xs.extend(
-            (3..=(super::TUPLE_UNION_WIDENING_THRESHOLD + 3))
+            (3..=(TUPLE_UNION_WIDENING_THRESHOLD + 3))
                 .map(|i| Type::concrete_tuple(vec![Type::None; i])),
         );
 

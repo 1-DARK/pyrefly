@@ -7205,13 +7205,13 @@ def greet(name, *args):
 
 mod extract_field_tests {
     use pretty_assertions::assert_eq;
+    use pyrefly_python::module::Module;
+    use ruff_text_size::TextRange;
 
-    use super::Module;
-    use super::Require;
-    use super::TextRange;
-    use super::apply_refactor_edits_for_module;
-    use super::find_marked_range;
-    use super::mk_multi_file_state_assert_no_errors;
+    use crate::state::require::Require;
+    use crate::test::lsp::code_actions::apply_refactor_edits_for_module;
+    use crate::test::lsp::code_actions::find_marked_range;
+    use crate::test::util::mk_multi_file_state_assert_no_errors;
 
     fn compute_extract_field_actions(
         code: &str,

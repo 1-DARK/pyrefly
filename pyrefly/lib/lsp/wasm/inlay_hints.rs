@@ -884,7 +884,7 @@ mod tests {
     use pyrefly_types::types::Type;
     use ruff_python_ast::name::Name;
 
-    use super::Transaction;
+    use crate::state::state::Transaction;
 
     fn any_type() -> Type {
         TypeHeap::new().mk_any_explicit()

@@ -52,11 +52,11 @@ mod impl_ {
     use ruff_text_size::TextSize;
     use starlark_map::small_set::SmallSet;
 
-    use super::set_display_pos_fragment;
     use crate::binding::binding::Binding;
     use crate::binding::binding::FirstUse;
     use crate::binding::binding::Key;
     use crate::binding::bindings::Bindings;
+    use crate::lsp::wasm::type_source::set_display_pos_fragment;
     use crate::state::lsp::IdentifierContext;
     use crate::state::state::Transaction;
 
