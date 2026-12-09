@@ -8,6 +8,7 @@
 use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_python::ast::Ast;
 use pyrefly_python::ignore::Ignore;
+use pyrefly_python::ignore::PhysicalLines;
 use pyrefly_python::sys_info::PythonVersion;
 use pyrefly_util::visit::Visit;
 use ruff_python_ast::Expr;
@@ -67,13 +68,15 @@ fn expression_depth_error_impl(stack: &mut Vec<(&Expr, usize)>) -> Option<TextRa
     None
 }
 
+/// Parse the source the `lines` were split from.
 pub(crate) fn module_parse(
-    contents: &str,
+    lines: &PhysicalLines,
     version: PythonVersion,
     source_type: PySourceType,
     errors: &ErrorCollector,
     keep_tokens: bool,
 ) -> (ModModule, Option<Tokens>, Ignore) {
+    let contents = lines.code();
     let (parsed, parse_errors, unsupported_syntax_errors) =
         Ast::parse_with_version(contents, version, source_type);
     for err in parse_errors {
@@ -91,7 +94,7 @@ pub(crate) fn module_parse(
             .emit();
     }
 
-    let ignore = Ignore::from_tokens(contents, parsed.tokens());
+    let ignore = Ignore::from_tokens(lines, parsed.tokens());
     let tokens = if keep_tokens {
         Some(parsed.tokens().clone())
     } else {

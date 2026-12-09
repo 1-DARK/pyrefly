@@ -12,8 +12,9 @@
 //! checker (enum member resolution, enum value access, exhaustiveness, protocol
 //! structural matching, narrowing, gradual-typing calls, type-variable joins,
 //! inferred typed dicts, unions of typed dicts, overload resolution, nested generic
-//! construction, and the
-//! Polars/pandas schema-tracking dispatch chain run against non-DataFrame receivers)
+//! construction, the
+//! Polars/pandas schema-tracking dispatch chain run against non-DataFrame receivers,
+//! and comment-heavy source)
 //! and times a single in-memory check of it. `SHARED_STATE`
 //! pre-initializes the stdlib once, so only the snippet's check is measured, and
 //! each case asserts its expected error count up front so a scenario that stops
@@ -460,6 +461,13 @@ fn constructor_calls(count: usize) -> String {
     format!("class K: ...\n{calls}")
 }
 
+/// `count` comment-only lines followed by one statement, so that splitting the source into lines and
+/// reading its suppression comments dominate the check. Well-typed, so no errors.
+fn comment_lines(count: usize) -> String {
+    let comments = joined(count, "\n", |i| format!("# comment {i}"));
+    format!("{comments}\nx: int = 1\n")
+}
+
 fn pandas_method_calls(count: usize) -> String {
     const METHODS: [&str; 4] = ["head", "drop", "rename", "copy"];
     let calls = joined(count, "\n", |i| {
@@ -556,6 +564,10 @@ fn attribute_initialization(c: &mut Criterion) {
         }
     }
     group.finish();
+}
+
+fn comment_heavy_module(c: &mut Criterion) {
+    measure(c, "comment_lines_20000", comment_lines(20_000), 0);
 }
 
 /// Smoke benchmark validating the harness end-to-end.
@@ -1311,6 +1323,7 @@ criterion_group!(
     method_name_collision,
     constructor_dispatch,
     pandas_method_dispatch,
+    comment_heavy_module,
     suggestion_search,
     suggestion_whole_file,
     suggestion_real,

@@ -36,6 +36,7 @@ use dupe::OptionDupedExt;
 use pyrefly_build::handle::Handle;
 use pyrefly_config::config::ConfigFile;
 use pyrefly_config::error_kind::ErrorKind;
+use pyrefly_python::ignore::PhysicalLines;
 use pyrefly_python::module::Module;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModulePath;
@@ -224,7 +225,7 @@ impl ImportCycles {
                     Some(ast) => import_targets(&ast, &load.module_info),
                     None => {
                         let (ast, _, _) = module_parse(
-                            load.module_info.contents(),
+                            &PhysicalLines::new(load.module_info.contents()),
                             handle.sys_info().version(),
                             load.module_info.source_type(),
                             &ErrorCollector::new(load.module_info.dupe(), ErrorStyle::Never),

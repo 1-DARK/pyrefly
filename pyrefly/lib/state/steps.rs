@@ -19,6 +19,7 @@ use pyrefly_build::handle::Handle;
 use pyrefly_config::base::ClassDecoratorBehavior;
 use pyrefly_config::base::InferReturnTypes;
 use pyrefly_config::base::RecursionLimitConfig;
+use pyrefly_python::ignore::PhysicalLines;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModulePath;
 use pyrefly_python::sys_info::SysInfo;
@@ -524,8 +525,9 @@ impl Step {
     #[inline(never)]
     fn step_ast<Lookup>(ctx: &Context<Lookup>, load: Arc<Load>) -> Arc<ParsedModule> {
         let errors = ErrorCollector::new(load.module_info.dupe(), load.error_style);
+        let lines = PhysicalLines::new(load.module_info.contents());
         let (module, tokens, ignore) = module_parse(
-            load.module_info.contents(),
+            &lines,
             ctx.sys_info.version(),
             load.module_info.source_type(),
             &errors,
@@ -535,7 +537,7 @@ impl Step {
         // The ranges serve only to collate the module's diagnostics, so a module whose
         // diagnostics are not computed, such as a dependency, skips the work.
         let module_ranges = (load.error_style != ErrorStyle::Never).then(|| {
-            let module_ranges = ModuleRanges::compute(&module, &load.module_info);
+            let module_ranges = ModuleRanges::compute(&module, &load.module_info, &lines);
             errors.add_misplaced_ignores(&module_ranges.misplaced_ignore_all);
             errors.add_invalid_ignores();
             errors.add_ignore_without_code();

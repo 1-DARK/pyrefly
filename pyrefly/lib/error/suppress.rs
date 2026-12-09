@@ -17,6 +17,7 @@ use clap::ValueEnum;
 use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_python::ast::Ast;
 use pyrefly_python::ignore::Ignore;
+use pyrefly_python::ignore::PhysicalLines;
 use pyrefly_python::ignore::Tool;
 use pyrefly_python::ignore::apply_suppression_edits_to_line;
 use pyrefly_python::ignore::physical_lines_with_endings;
@@ -260,7 +261,7 @@ fn read_and_validate_file(path: &Path) -> anyhow::Result<ValidatedFile> {
     if file.contains(GENERATED_TOKEN) {
         return Ok(ValidatedFile::Unsupported("Generated file"));
     }
-    let ignore = Ignore::from_tokens(&file, parsed.tokens());
+    let ignore = Ignore::from_tokens(&PhysicalLines::new(&file), parsed.tokens());
     Ok(ValidatedFile::Supported(file, parsed.into_syntax(), ignore))
 }
 
@@ -597,9 +598,11 @@ fn update_suppressions_in_files(
             );
             let multiline_string_ranges = sorted_multi_line_string_ranges(&ast, &module);
 
-            let raw_lines: Vec<&str> = source_lines.iter().map(|l| l.text()).collect();
-            backslash_ranges =
-                sorted_backslash_continuation_ranges(&raw_lines, &multiline_string_ranges, &ignore);
+            backslash_ranges = sorted_backslash_continuation_ranges(
+                &PhysicalLines::new(&file),
+                &multiline_string_ranges,
+                &ignore,
+            );
             let bracket_ranges = sorted_bracketed_continuation_ranges(&ast, &module);
 
             // Remap error lines inside multi-line strings or backslash

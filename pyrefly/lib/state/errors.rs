@@ -20,12 +20,12 @@ use pyrefly_config::config::ConfigFile;
 use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_config::error_kind::Severity;
 use pyrefly_python::ignore::Ignore;
+use pyrefly_python::ignore::PhysicalLines;
 use pyrefly_python::ignore::Suppression;
 use pyrefly_python::ignore::SuppressionEffect;
 use pyrefly_python::ignore::Tool;
 use pyrefly_python::ignore::misplaced_ignore_errors;
 use pyrefly_python::ignore::parse_ignore_all;
-use pyrefly_python::ignore::physical_lines;
 use pyrefly_python::module::Module;
 use pyrefly_python::module_path::ModulePath;
 use pyrefly_util::arc_id::ArcId;
@@ -120,7 +120,7 @@ fn collect_string_ranges(expr: &Expr, module: &Module, ranges: &mut Vec<(LineNum
 /// multiline strings are also excluded, since `\` at end of line inside a
 /// triple-quoted string is string content, not a line continuation.
 pub(crate) fn sorted_backslash_continuation_ranges(
-    lines: &[&str],
+    lines: &PhysicalLines,
     multiline_string_ranges: &[(LineNumber, LineNumber)],
     ignore: &Ignore,
 ) -> Vec<(LineNumber, LineNumber)> {
@@ -138,10 +138,14 @@ pub(crate) fn sorted_backslash_continuation_ranges(
         let line_num = LineNumber::from_zero_indexed(i as u32);
         if find_containing_range(multiline_string_ranges, line_num).is_some() {
             i += 1;
-        } else if is_continuation(lines[i], line_num, ignore) {
+        } else if is_continuation(lines.text(i), line_num, ignore) {
             let start = i;
             while i < lines.len()
-                && is_continuation(lines[i], LineNumber::from_zero_indexed(i as u32), ignore)
+                && is_continuation(
+                    lines.text(i),
+                    LineNumber::from_zero_indexed(i as u32),
+                    ignore,
+                )
                 && find_containing_range(
                     multiline_string_ranges,
                     LineNumber::from_zero_indexed(i as u32),
@@ -263,18 +267,18 @@ pub(crate) struct ModuleRanges {
 }
 
 impl ModuleRanges {
-    /// Compute multi-line ranges and ignore-all directives from the AST and module source.
-    pub(crate) fn compute(ast: &ModModule, module_info: &Module) -> Self {
+    /// Compute multi-line ranges and ignore-all directives from the AST and the lines of the
+    /// module's source.
+    pub(crate) fn compute(ast: &ModModule, module_info: &Module, lines: &PhysicalLines) -> Self {
         let mut multi_line = sorted_multi_line_string_ranges(ast, module_info);
-        let lines = physical_lines(module_info.contents());
         multi_line.extend(sorted_backslash_continuation_ranges(
-            &lines,
+            lines,
             &multi_line,
             module_info.ignore(),
         ));
         multi_line.sort();
-        let ignore_all = parse_ignore_all(module_info.contents(), &multi_line);
-        let misplaced_ignore_all = misplaced_ignore_errors(module_info.contents(), &multi_line);
+        let ignore_all = parse_ignore_all(lines, &multi_line);
+        let misplaced_ignore_all = misplaced_ignore_errors(lines, &multi_line);
         Self {
             multi_line,
             ignore_all,
@@ -1104,6 +1108,7 @@ mod tests {
     use pyrefly_config::finder::ConfigFinder;
     use pyrefly_python::ast::Ast;
     use pyrefly_python::ignore::Ignore;
+    use pyrefly_python::ignore::PhysicalLines;
     use pyrefly_python::ignore::Tool;
     use pyrefly_python::module::Module;
     use pyrefly_python::module_name::ModuleName;
@@ -2287,10 +2292,11 @@ x: int = "oops"  # pyrefly: ignore
 
         // A trailing backslash inside a comment should NOT trigger continuation.
         let lines = vec!["x = 1  # comment \\", "y = 2"];
+        let code = lines.join("\n");
         let ranges = sorted_backslash_continuation_ranges(
-            &lines,
+            &PhysicalLines::new(&code),
             &no_strings,
-            &Ignore::new(&lines.join("\n")),
+            &Ignore::new(&code),
         );
         assert!(
             ranges.is_empty(),
@@ -2299,10 +2305,11 @@ x: int = "oops"  # pyrefly: ignore
 
         // A real continuation should still be detected.
         let lines = vec!["x = 1 + \\", "    2"];
+        let code = lines.join("\n");
         let ranges = sorted_backslash_continuation_ranges(
-            &lines,
+            &PhysicalLines::new(&code),
             &no_strings,
-            &Ignore::new(&lines.join("\n")),
+            &Ignore::new(&code),
         );
         assert_eq!(ranges.len(), 1);
         assert_eq!(ranges[0].0, LineNumber::from_zero_indexed(0));
@@ -2326,10 +2333,11 @@ x: int = "oops"  # pyrefly: ignore
             LineNumber::from_zero_indexed(0),
             LineNumber::from_zero_indexed(2),
         )];
+        let code = lines.join("\n");
         let ranges = sorted_backslash_continuation_ranges(
-            &lines,
+            &PhysicalLines::new(&code),
             &string_ranges,
-            &Ignore::new(&lines.join("\n")),
+            &Ignore::new(&code),
         );
         assert!(
             ranges.is_empty(),
