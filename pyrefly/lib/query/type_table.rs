@@ -310,7 +310,7 @@ pub(super) fn type_to_indexed_shape(
         Type::PartialTypedDict(class_type) => {
             typed_dict_to_indexed_shape(context, class_type, true, table)
         }
-        Type::Type(inner) => {
+        Type::Type(inner) | Type::LiteralAlias(inner) => {
             let inner = type_to_indexed_shape(context, inner, table);
             insert_indexed_named(table, "typing.Type", vec![inner], None, Vec::new())
         }

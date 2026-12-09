@@ -455,7 +455,7 @@ impl TypeConverter<'_> {
             // `type[X]` is the class object (instantiable), not an instance,
             // whatever TSP shape `X` converted to: a `Class` for `type[C]`, a
             // `Var` for `type[T]`, a `Union` for `type[A | B]`, etc.
-            PyreflyType::Type(inner) => {
+            PyreflyType::Type(inner) | PyreflyType::LiteralAlias(inner) => {
                 map_type_flags(self.convert(inner), |_| TypeFlags::INSTANTIABLE)
             }
 

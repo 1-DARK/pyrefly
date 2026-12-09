@@ -1708,7 +1708,7 @@ impl<'a> TypeDisplayContext<'a> {
                 }
                 output.write_str("type[Any]")
             }
-            Type::Type(ty) => {
+            Type::Type(ty) | Type::LiteralAlias(ty) => {
                 if self.always_display_builtins_module_name {
                     output.write_str("builtins.")?;
                 }

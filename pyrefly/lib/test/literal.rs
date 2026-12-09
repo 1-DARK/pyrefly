@@ -8,6 +8,28 @@
 use crate::testcase;
 
 testcase!(
+    test_literal_args,
+    r#"
+from typing import Any, Literal, TypeAlias, assert_type
+
+Key = Literal["a", "b", "c"]
+Alias: TypeAlias = Key
+type Scoped = Literal["a"]
+
+assert_type(Literal[None].__args__, tuple[Any, ...])
+assert_type(Alias.__args__, tuple[Any, ...])
+Scoped.__args__  # E: has no attribute `__args__`
+
+result: dict[Key, str] = {}
+for key in Key.__args__:
+    result[key] = "abc"
+
+def check_class(cls: type[Literal["a"]]) -> None:
+    cls.__args__  # E: has no class attribute `__args__`
+"#,
+);
+
+testcase!(
     test_literal_annotation_recovery_boundary,
     r#"
 from typing import Any, Literal, assert_type

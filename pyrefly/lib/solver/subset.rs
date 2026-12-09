@@ -2533,6 +2533,12 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
             (got, Type::SpecializedClassDef(want)) => {
                 self.is_subset_eq(got, &Type::type_of(Type::ClassType(want.clone())))
             }
+            (Type::LiteralAlias(inner), want) => {
+                self.is_subset_eq(&Type::type_of((**inner).clone()), want)
+            }
+            (got, Type::LiteralAlias(inner)) => {
+                self.is_subset_eq(got, &Type::type_of((**inner).clone()))
+            }
             (got_ty, want_ty)
                 if let Some(got_alias) = as_type_alias(got_ty)
                     && let Some(want_alias) = as_type_alias(want_ty) =>

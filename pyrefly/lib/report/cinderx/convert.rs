@@ -233,7 +233,7 @@ pub(crate) fn type_to_structured(
         Type::Any(_) => insert_simple_other_form("typing.Any", table),
         Type::None => insert_simple_other_form("None", table),
         Type::Never(_) => insert_simple_other_form("typing.Never", table),
-        Type::Type(inner) => {
+        Type::Type(inner) | Type::LiteralAlias(inner) => {
             let inner_idx = type_to_structured(env, inner, table, pending_class_traits);
             insert_wrapper_other_form("typing.Type", inner_idx, table)
         }

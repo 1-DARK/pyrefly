@@ -1236,6 +1236,8 @@ pub enum Type {
     /// cannot be assigned to `type[T]`.
     /// The second field carries the metadata items (the `...` in `Annotated[T, ...]`).
     Annotated(Box<Type>, Box<[Type]>),
+    /// The runtime object produced by `Literal[...]`, wrapping its annotation type.
+    LiteralAlias(Box<Type>),
     Unpack(Box<Type>, UnpackKind),
     TypeVar(TypeVar),
     ParamSpec(ParamSpec),
@@ -1357,7 +1359,7 @@ impl Visit for Type {
             Type::Kwargs(x) => x.visit(f),
             Type::ArgsValue(x) => x.visit(f),
             Type::KwargsValue(x) => x.visit(f),
-            Type::Type(x) => x.visit(f),
+            Type::Type(x) | Type::LiteralAlias(x) => x.visit(f),
             Type::TypeForm(x) => x.visit(f),
             Type::Ellipsis | Type::Falsy | Type::Truthy => {}
             Type::Any(x) => x.visit(f),
@@ -1420,7 +1422,7 @@ impl VisitMut for Type {
             Type::Kwargs(x) => x.visit_mut(f),
             Type::ArgsValue(x) => x.visit_mut(f),
             Type::KwargsValue(x) => x.visit_mut(f),
-            Type::Type(x) => x.visit_mut(f),
+            Type::Type(x) | Type::LiteralAlias(x) => x.visit_mut(f),
             Type::TypeForm(x) => x.visit_mut(f),
             Type::Ellipsis | Type::Falsy | Type::Truthy => {}
             Type::Any(x) => x.visit_mut(f),
@@ -2781,7 +2783,9 @@ impl Type {
             Type::Literal(lit) if let Lit::Int(x) = &lit.value => Some(x.as_bool()),
             Type::Literal(lit) if let Lit::Bytes(x) = &lit.value => Some(!x.is_empty()),
             Type::Literal(lit) if let Lit::Str(x) = &lit.value => Some(!x.is_empty()),
-            Type::SpecializedClassDef(_) | Type::Type(_) | Type::Truthy => Some(true),
+            Type::SpecializedClassDef(_) | Type::Type(_) | Type::LiteralAlias(_) | Type::Truthy => {
+                Some(true)
+            }
             Type::None | Type::Falsy => Some(false),
             Type::Sentinel(_) => Some(true),
             Type::Tuple(Tuple::Concrete(elements)) => Some(!elements.is_empty()),
@@ -2875,6 +2879,7 @@ impl Type {
             | Type::TypeGuard(_)
             | Type::TypeIs(_)
             | Type::Annotated(_, _)
+            | Type::LiteralAlias(_)
             | Type::Unpack(..)
             | Type::TypeVar(_)
             | Type::ParamSpec(_)

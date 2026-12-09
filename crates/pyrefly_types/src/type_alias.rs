@@ -57,7 +57,7 @@ pub enum TypeAliasStyle {
 #[derive(Visit, VisitMut, TypeEq, TypeOrd)]
 pub struct TypeAlias {
     pub name: Box<Name>,
-    /// The expression type retains explicit class specialization for value access.
+    /// The expression type retains runtime alias information for value access.
     ty: Box<Type>,
     pub style: TypeAliasStyle,
 }
@@ -89,6 +89,7 @@ impl TypeAlias {
     pub fn as_type(&self) -> Type {
         match self.ty.as_ref() {
             Type::SpecializedClassDef(cls) => Type::type_of(Type::ClassType(cls.clone())),
+            Type::LiteralAlias(inner) => Type::type_of((**inner).clone()),
             ty => ty.clone(),
         }
     }

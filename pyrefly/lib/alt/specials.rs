@@ -402,7 +402,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         literals.push(self.heap.mk_any_error());
                     }
                 }
-                self.heap.mk_type_of(self.unions(literals))
+                Type::LiteralAlias(Box::new(self.unions(literals)))
             }
             SpecialForm::Concatenate => {
                 if arguments.len() < 2 {

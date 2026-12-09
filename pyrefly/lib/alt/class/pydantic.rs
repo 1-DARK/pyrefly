@@ -968,7 +968,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     .any(|metadata| self.pydantic_metadata_has_custom_schema(metadata))
                     || self.pydantic_alias_has_custom_schema(inner, gas)
             }
-            Type::Type(inner) => self.pydantic_alias_has_custom_schema(inner, gas),
+            Type::Type(inner) | Type::LiteralAlias(inner) => {
+                self.pydantic_alias_has_custom_schema(inner, gas)
+            }
             Type::TypeAlias(alias) => {
                 self.pydantic_alias_has_custom_schema(self.get_type_alias(alias).as_type_ref(), gas)
             }

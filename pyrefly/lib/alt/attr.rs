@@ -545,6 +545,7 @@ struct PropertyAttr {
 enum AttributeBase1 {
     EnumLiteral(LitEnum),
     LiteralString,
+    LiteralAlias(Box<Type>),
     ClassInstance(ClassType),
     /// A function with a precise `__wrapped__` attribute and ordinary function behavior.
     WrappedFunction(ClassType, Type),
@@ -791,6 +792,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             }
             AttributeBase1::LiteralString => {
                 self.add_class_fields(self.stdlib.str().class_object(), candidates);
+            }
+            AttributeBase1::LiteralAlias(_) => {
+                candidates.insert(Name::new_static("__args__"));
             }
             AttributeBase1::TypedDict(td) => {
                 self.add_class_fields(td.class_object(), candidates);
@@ -2036,6 +2040,23 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 acc.found_type(ty, base);
             }
             AttributeBase1::Never => acc.found_type(self.heap.mk_never(), base),
+            AttributeBase1::LiteralAlias(_) if attr_name.as_str() == "__args__" => {
+                acc.found_type(
+                    self.heap.mk_unbounded_tuple(self.heap.mk_any_explicit()),
+                    base,
+                );
+            }
+            AttributeBase1::LiteralAlias(inner) => {
+                // Other attributes use the class-object approximation for the represented type.
+                let mut bases = Vec::new();
+                self.as_attribute_base1_of_type((**inner).clone(), &mut bases);
+                if bases.is_empty() {
+                    bases.push(AttributeBase1::ClassInstance(self.stdlib.object().clone()));
+                }
+                for base in bases {
+                    self.lookup_attr_static1(base, attr_name, acc);
+                }
+            }
             AttributeBase1::EnumLiteral(e) if matches!(attr_name.as_str(), "name" | "_name_") => {
                 acc.found_type(Lit::Str(e.member.as_str().into()).to_implicit_type(), base)
             }
@@ -2870,6 +2891,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 acc.push(AttributeBase1::ClassInstance(self.erase_tuple_type(tuple)))
             }
             Type::LiteralString(_) => acc.push(AttributeBase1::LiteralString),
+            Type::LiteralAlias(inner) => acc.push(AttributeBase1::LiteralAlias(inner)),
             Type::Literal(f) if matches!(f.value, Lit::Str(_)) => {
                 acc.push(AttributeBase1::LiteralString)
             }
@@ -3870,6 +3892,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 return self.completions_with_dispatch_inner1(protocol_base, attribute_name, res);
             }
             AttributeBase1::LiteralString
+            | AttributeBase1::LiteralAlias(_)
             | AttributeBase1::WrappedFunction(..)
             | AttributeBase1::Module(_)
             | AttributeBase1::QuantifiedValue(_)
@@ -3925,6 +3948,24 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             }
             AttributeBase1::LiteralString => {
                 self.completions_class_type(self.stdlib.str(), expected_attribute_name, res)
+            }
+            AttributeBase1::LiteralAlias(inner) => {
+                let mut bases = Vec::new();
+                self.as_attribute_base1_of_type((**inner).clone(), &mut bases);
+                for base in bases {
+                    self.completions_inner1(&base, expected_attribute_name, res);
+                }
+                let name = Name::new_static("__args__");
+                if expected_attribute_name.is_none_or(|expected| *expected == name) {
+                    res.push(AttrInfo {
+                        name,
+                        ty: None,
+                        is_deprecated: false,
+                        definition: AttrDefinition::Synthetic,
+                        is_reexport: false,
+                        is_from_object: false,
+                    });
+                }
             }
             AttributeBase1::TypedDict(_) => self.completions_class_type(
                 self.stdlib.typed_dict_fallback(),

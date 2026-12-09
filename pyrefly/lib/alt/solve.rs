@@ -1665,10 +1665,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         if !self.has_valid_annotation_syntax(expr, errors) {
             return TypeAlias::error(name.clone(), style);
         }
-        // Preserve annotation metadata and exact class expressions through alias chains.
+        // Preserve annotation metadata and runtime alias information through alias chains.
         let ty = if let Type::TypeAlias(alias) = &ty
-            && let value @ (Type::Annotated(..) | Type::SpecializedClassDef(_)) =
-                self.get_type_alias(alias).as_type_ref().clone()
+            && let value @ (Type::Annotated(..)
+            | Type::SpecializedClassDef(_)
+            | Type::LiteralAlias(_)) = self.get_type_alias(alias).as_type_ref().clone()
         {
             value
         } else {
@@ -1683,6 +1684,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 .map(|shape| vec![Lit::Str(shape.into()).to_implicit_type()].into_boxed_slice()),
         };
         let is_specialized_class = matches!(&ty, Type::SpecializedClassDef(_));
+        let is_literal_alias =
+            style != TypeAliasStyle::Scoped && matches!(&ty, Type::LiteralAlias(_));
         let untyped = self.untype_opt(ty.clone(), range, errors);
         let ty = if let Some(untyped) = untyped {
             let validated =
@@ -1707,6 +1710,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // been interpreted as a shape in this declaration.
         let stored_ty = if let Some(metadata) = annotated_metadata {
             Type::Annotated(Box::new(ty), metadata)
+        } else if is_literal_alias {
+            Type::LiteralAlias(Box::new(ty))
         } else if is_specialized_class && let Type::ClassType(cls) = ty {
             Type::SpecializedClassDef(cls)
         } else {
@@ -7684,6 +7689,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         match ty {
             Type::SpecializedClassDef(_)
             | Type::Type(_)
+            | Type::LiteralAlias(_)
             | Type::TypeVar(_)
             | Type::ParamSpec(_)
             | Type::TypeVarTuple(_)
@@ -8553,6 +8559,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 }
                 Some(self.validate_untyped_type_var_context(*t, range, errors, context))
             }
+            Type::LiteralAlias(inner) => Some(*inner),
             _ => None,
         }
     }
