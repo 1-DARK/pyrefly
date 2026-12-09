@@ -317,6 +317,20 @@ impl Default for ConfigSource {
     }
 }
 
+impl Display for ConfigSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Synthetic(_) => write!(f, "Default configuration"),
+            Self::PythonToolMarker(path) | Self::Marker(path) | Self::FailedParse(path) => write!(
+                f,
+                "Default configuration for project root marked by `{}`",
+                path.display()
+            ),
+            Self::File(path) => write!(f, "Configuration at `{}`", path.display()),
+        }
+    }
+}
+
 #[derive(
     Debug,
     PartialEq,

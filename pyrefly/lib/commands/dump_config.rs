@@ -128,29 +128,14 @@ fn dump_config(
     config_finder.print_errors();
     for (config, files) in configs_to_files.into_iter() {
         let config_env = clap_env("CONFIG");
-        match &config.source {
-            ConfigSource::Synthetic(_) => {
-                println!("Default configuration");
-            }
-            ConfigSource::PythonToolMarker(path)
-            | ConfigSource::Marker(path)
-            | ConfigSource::FailedParse(path) => {
-                println!(
-                    "Default configuration for project root marked by `{}`",
-                    path.display()
-                );
-            }
-            ConfigSource::File(path) => {
-                let config_from = if std::env::var(&config_env)
-                    .is_ok_and(|f| &Path::new(&f).absolutize() == path)
-                {
-                    format!(" (from env {})", config_env)
-                } else {
-                    "".to_owned()
-                };
-                println!("Configuration at `{}`{}", path.display(), config_from);
-            }
-        }
+        let config_from = if let ConfigSource::File(path) = &config.source
+            && std::env::var(&config_env).is_ok_and(|f| &Path::new(&f).absolutize() == path)
+        {
+            format!(" (from env {config_env})")
+        } else {
+            String::new()
+        };
+        println!("{}{config_from}", config.source);
         println!("  Using interpreter: {}", config.interpreters);
         if full {
             println!("  Configuration settings (TOML):");
