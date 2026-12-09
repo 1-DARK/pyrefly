@@ -195,15 +195,17 @@ impl CallOutcome {
     }
 }
 
-/// The class arguments carried through one constructor attempt.
+/// The class arguments for one constructor attempt. Fixed arguments still supply
+/// receiver and shape context, but this call does not own their inference.
 #[derive(Clone)]
 pub(crate) struct ConstructorTArgs {
     pub(super) args: TArgs,
+    pub(super) infer: bool,
 }
 
 impl ConstructorTArgs {
-    pub(crate) fn new(args: TArgs) -> Self {
-        Self { args }
+    pub(crate) fn new(args: TArgs, infer: bool) -> Self {
+        Self { args, infer }
     }
 }
 
@@ -1383,6 +1385,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     fn call_metaclass(
         &self,
         cls: &ClassType,
+        infer_class_targs: bool,
         arguments_range: TextRange,
         args: &[CallArg],
         keywords: &[CallKeyword],
@@ -1394,7 +1397,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ) -> Option<CallOutcome> {
         let dunder_call = self.get_metaclass_dunder_call(cls)?;
         // Clone these arguments because metaclass inference must not change the class call.
-        let mut ctor_targs = ConstructorTArgs::new(cls.targs().clone());
+        let mut ctor_targs = ConstructorTArgs::new(cls.targs().clone(), infer_class_targs);
         let mut ret = self.call_infer_with_callee_range(
             self.as_call_target_or_error(
                 dunder_call,
@@ -1414,9 +1417,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             hint,
             Some(&mut ctor_targs),
         );
-        self.solver()
-            .finish_class_targs(&mut ctor_targs.args, self.uniques, self);
-        ret.ty.subst_mut(&ctor_targs.args.substitution_map());
+        if ctor_targs.infer {
+            self.solver()
+                .finish_class_targs(&mut ctor_targs.args, self.uniques, self);
+            ret.ty
+                .subst_mut(&ctor_targs.args.inferred_args_substitution(cls.targs()));
+        }
         Some(ret)
     }
 
@@ -1768,11 +1774,16 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         context: Option<&dyn Fn() -> ErrorContext>,
         hint: Option<&Type>,
     ) -> ConstructedInstance {
-        // Based on https://typing.readthedocs.io/en/latest/spec/constructors.html.
+        // Only a bare class name introduces slots for this call to infer. An explicit
+        // argument can be the very same quantified type found in the class declaration.
+        let infer_class_targs = constructor_kind == ConstructorKind::BareClassName;
         let (vs, matched_hint) = if let Some(hint) = hint {
-            let vs = self
-                .solver()
-                .freshen_class_targs(cls.targs_mut(), self.uniques, self);
+            let vs = if infer_class_targs {
+                self.solver()
+                    .freshen_class_targs(cls.targs_mut(), self.uniques, self)
+            } else {
+                QuantifiedHandle::empty()
+            };
 
             // Argument matching, not the hint, solves the enclosing call's type parameters.
             let call_vars = hint
@@ -1782,11 +1793,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 .collect::<Vec<_>>();
             let snapshot = self.solver().snapshot_exact_vars(&call_vars);
             let matched_hint = self.is_subset_eq(&self.heap.mk_class_type(cls.clone()), hint);
-            self.solver().generalize_class_targs_for_constructor_hint(
-                cls.targs_mut(),
-                &SmallSet::new(),
-                self,
-            );
+            if infer_class_targs {
+                self.solver().generalize_class_targs_for_constructor_hint(
+                    cls.targs_mut(),
+                    &SmallSet::new(),
+                    self,
+                );
+            }
             self.solver().restore_vars(snapshot);
             (vs, matched_hint)
         } else {
@@ -1808,6 +1821,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             ty: ret, argmap, ..
         }) = self.call_metaclass(
             &cls,
+            infer_class_targs,
             arguments_range,
             args,
             keywords,
@@ -1868,11 +1882,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 };
             }
         }
-        let mut ctor_targs = ConstructorTArgs::new(cls.targs().clone());
+        let mut ctor_targs = ConstructorTArgs::new(cls.targs().clone(), infer_class_targs);
         let mut dunder_new_ret = None;
+        let mut new_signature_targs = None;
         let preserve_self = constructor_kind == ConstructorKind::TypeOfSelf;
         let (overrides_new, dunder_new_has_errors) =
             if let Some(new_method) = self.get_dunder_new(&cls, preserve_self) {
+                new_signature_targs = infer_class_targs.then(|| cls.targs().clone());
                 let cls_ty = if preserve_self {
                     self.heap.mk_type_of(self.heap.mk_self_type(cls.clone()))
                 } else {
@@ -1906,7 +1922,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     hint,
                     Some(&mut ctor_targs),
                 );
-                *cls.targs_mut() = ctor_targs.args.clone();
+                if infer_class_targs {
+                    *cls.targs_mut() = ctor_targs.args.clone();
+                }
                 // __new__ was checked against [cls, *args]. Constructor-specific checks
                 // consume args, so exclude the synthetic cls from their source input view.
                 constructor_argmap = Some(argmap.without_first_positional_argument());
@@ -1948,13 +1966,17 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     // The error/implicit-Any exception above is our recovery policy, not a spec rule:
                     // an unavailable or inferred return annotation should not erase the known
                     // constructed class. Those cases continue to `__init__` below.
-                    self.solver()
-                        .finish_class_targs(cls.targs_mut(), self.uniques, self);
+                    let mut ret = ret;
+                    if let Some(signature_targs) = &new_signature_targs {
+                        self.solver()
+                            .finish_class_targs(cls.targs_mut(), self.uniques, self);
+                        ret.subst_mut(&cls.targs().inferred_args_substitution(signature_targs));
+                    }
                     let specialization_errors = self
                         .finish_quantified(vs, self.solver().config.infer_with_first_use)
                         .err();
                     return ConstructedInstance {
-                        ty: ret.subst(&cls.targs().substitution_map()),
+                        ty: ret,
                         matched_hint,
                         arg_errors,
                         return_errors,
@@ -1995,7 +2017,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 hint,
                 Some(&mut ctor_targs),
             );
-            *cls.targs_mut() = ctor_targs.args;
+            if infer_class_targs {
+                *cls.targs_mut() = ctor_targs.args;
+            }
             constructor_argmap = Some(argmap);
             if !init_table.is_empty() {
                 ctor_table = Some(init_table);
@@ -2045,13 +2069,17 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 &errors,
             );
         }
-        self.solver()
-            .finish_class_targs(cls.targs_mut(), self.uniques, self);
+        if infer_class_targs {
+            self.solver()
+                .finish_class_targs(cls.targs_mut(), self.uniques, self);
+        }
         let specialization_errors = self
             .finish_quantified(vs, self.solver().config.infer_with_first_use)
             .err();
         let result = if let Some(mut ret) = dunder_new_ret {
-            ret.subst_mut(&cls.targs().substitution_map());
+            if let Some(signature_targs) = &new_signature_targs {
+                ret.subst_mut(&cls.targs().inferred_args_substitution(signature_targs));
+            }
             ret
         } else if constructor_kind == ConstructorKind::TypeOfSelf {
             self.heap.mk_self_type(cls)
@@ -2161,7 +2189,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         };
         let hint = None; // discard hint
         let init_method = self.get_typed_dict_dunder_init(&typed_dict);
-        let mut ctor_targs = ConstructorTArgs::new(typed_dict.targs().clone());
+        let mut ctor_targs = ConstructorTArgs {
+            args: typed_dict.targs().clone(),
+            infer: true,
+        };
         let errors = self.error_collector();
         let arg_errors = self.error_collector();
         let return_errors = self.error_collector();

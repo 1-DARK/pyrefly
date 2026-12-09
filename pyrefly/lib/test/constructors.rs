@@ -29,7 +29,7 @@ fn test_explicit_new_receiver_with_ellipsis_inputs() {
     transaction
         .ad_hoc_solve(&handle, "explicit_new_receiver", |solver| {
             let cls = solver.as_class_type_unchecked(&class);
-            let mut ctor_targs = ConstructorTArgs::new(cls.targs().clone());
+            let mut ctor_targs = ConstructorTArgs::new(cls.targs().clone(), false);
             let model_type = solver.heap.mk_class_type(cls);
             let receiver = solver.heap.mk_type_of(model_type.clone());
             let first = solver.heap.mk_none();

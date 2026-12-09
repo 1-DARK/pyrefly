@@ -2752,9 +2752,18 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let implicit_receiver_count = usize::from(self_obj.is_some());
         if let Some(ctor) = ctor_targs.as_mut() {
             let targs = &mut ctor.args;
-            let qs = self.solver().freshen_class_targs(targs, self.uniques, self);
+            let qs = if ctor.infer {
+                self.solver().freshen_class_targs(targs, self.uniques, self)
+            } else {
+                QuantifiedHandle::empty()
+            };
             extend_shape_extension_vars_from_targs(&mut shape_extension_vars, targs, self);
-            let mp = targs.substitution_map();
+            // Member lookup already applied the class arguments. Only replace placeholders
+            // that became fresh inference variables in this attempt.
+            let mp = targs
+                .iter_paired()
+                .filter(|(_, ty)| matches!(ty, Type::Var(v) if qs.vars().contains(v)))
+                .collect();
             callable.params.visit_mut(&mut |t| t.subst_mut(&mp));
             if let Some(obj) = self_obj.as_mut() {
                 obj.subst_mut(&mp);
@@ -2915,13 +2924,18 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
         // A violation belongs to this call, so that an overload that causes one is rejected. It
         // must be taken before generalizing, which expands the answer's var away.
-        let restriction_errors = ctor_targs.as_ref().map_or_else(Vec::new, |targs| {
-            self.solver().take_restricted_answer_errors(&targs.args)
-        });
-        if let Some(targs) = ctor_targs {
+        let restriction_errors = ctor_targs
+            .as_ref()
+            .filter(|ctor| ctor.infer)
+            .map_or_else(Vec::new, |ctor| {
+                self.solver().take_restricted_answer_errors(&ctor.args)
+            });
+        if let Some(ctor) = ctor_targs
+            && ctor.infer
+        {
             let recorded_vars = call_context.captured_vars();
             self.solver()
-                .generalize_class_targs(&mut targs.args, &recorded_vars, self);
+                .generalize_class_targs(&mut ctor.args, &recorded_vars, self);
         }
         let (overload_table, finish_result, defaults_used) = self.solver().finish_call_boundary(
             self.solver().config.infer_with_first_use,

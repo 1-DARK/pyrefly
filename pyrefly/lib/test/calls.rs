@@ -1351,7 +1351,6 @@ def f(cls: type[A]):
 );
 
 testcase!(
-    bug = "Constructor calls infer or reapply fixed class arguments",
     test_constructor_with_reordered_enclosing_type_parameters,
     r#"
 from __future__ import annotations
@@ -1363,17 +1362,17 @@ class Pair[T, U]:
         self.b = b
 
     def swapped(self) -> Pair[U, T]:
-        return Pair[U, T](self.b, self.a)  # E: not assignable to parameter `a` # E: not assignable to parameter `b`
+        return Pair[U, T](self.b, self.a)
 
     def inferred(self) -> Pair[U, T]:
         return Pair(self.b, self.a)
 
     def wrong(self) -> None:
-        Pair[T, U](self.b, self.a)
+        Pair[T, U](self.b, self.a)  # E: not assignable to parameter `a` # E: not assignable to parameter `b`
 
     def through_type(self, ctor: type[Pair[U, T]]) -> Pair[U, T]:
-        ctor(self.a, self.b)
-        return ctor(self.b, self.a)  # E: not assignable to parameter `a` # E: not assignable to parameter `b`
+        ctor(self.a, self.b)  # E: not assignable to parameter `a` # E: not assignable to parameter `b`
+        return ctor(self.b, self.a)
 
     def through_self(self) -> Self:
         return type(self)(self.a, self.b)
@@ -1390,9 +1389,9 @@ class ViaNew[T, U]:
         return super().__new__(cls)
 
     def swapped(self, a: T, b: U) -> ViaNew[U, T]:
-        result = ViaNew[U, T](b, a)  # E: not assignable to parameter `a` # E: not assignable to parameter `b`
-        assert_type(result, ViaNew[U, T])  # E: assert_type(ViaNew[T, U], ViaNew[U, T]) failed
-        return result  # E: not assignable to declared return type
+        result = ViaNew[U, T](b, a)
+        assert_type(result, ViaNew[U, T])
+        return result
 
 ViaNew[int, str](1, "s", None)  # E: Expected 2 positional arguments, got 3
 
@@ -1402,7 +1401,7 @@ class Factory[T, U]:
 
     @staticmethod
     def swapped(a: T, b: U) -> tuple[U, T]:
-        return assert_type(Factory[U, T](b, a), tuple[U, T])  # E: not assignable to declared return type # E: assert_type(tuple[T, U], tuple[U, T]) failed # E: not assignable to parameter `a` # E: not assignable to parameter `b`
+        return assert_type(Factory[U, T](b, a), tuple[U, T])
 
 "#,
 );

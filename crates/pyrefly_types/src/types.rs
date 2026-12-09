@@ -664,6 +664,18 @@ impl TArgs {
         tparams.iter().zip(tys.iter()).collect()
     }
 
+    /// Resolve the declaration placeholders a constructor signature still contained when read.
+    /// Arguments already specialized at that point must not be substituted a second time.
+    pub fn inferred_args_substitution(&self, before: &Self) -> SmallMap<&Quantified, &Type> {
+        self.iter_paired()
+            .zip(before.as_slice())
+            .filter_map(|((param, after), before)| {
+                (matches!(before, Type::Quantified(q) if &**q == param) && before != after)
+                    .then_some((param, after))
+            })
+            .collect()
+    }
+
     pub fn substitution<'a>(&'a self) -> Substitution<'a> {
         Substitution(self.substitution_map())
     }
