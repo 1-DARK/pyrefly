@@ -27,7 +27,7 @@ use crate::types::types::Var;
 
 /// Maximum size for a union hint. Hints wider than this are not tried
 /// individually, as doing so would be prohibitively expensive.
-pub const MAX_HINT_WIDTH: usize = 32;
+pub(crate) const MAX_HINT_WIDTH: usize = 32;
 
 // The error collector is None for a "soft" type hint, where we try to
 // match an expression against a hint, but fall back to the inferred type

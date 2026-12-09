@@ -8,7 +8,7 @@
 use anstream::ColorChoice;
 use pyrefly_util::trace::init_tracing;
 
-pub fn init_test() {
+pub(crate) fn init_test() {
     ColorChoice::write_global(ColorChoice::Always);
     init_tracing(true, true);
 }

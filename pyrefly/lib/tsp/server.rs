@@ -130,7 +130,7 @@ impl IpcTransportNames {
     }
 }
 
-pub struct TspServer<T: TspInterface> {
+pub(crate) struct TspServer<T: TspInterface> {
     inner: Arc<T>,
     /// The number of opens, edits, and closes of documents. See `get_snapshot`.
     pub(super) open_file_events: AtomicU64,
@@ -208,7 +208,7 @@ impl<T: TspInterface> TspServer<T> {
 ///
 /// Each connection has its own response channel but shares the underlying
 /// `TspServer` core with all other connections.
-pub struct TspConnection<T: TspInterface> {
+pub(crate) struct TspConnection<T: TspInterface> {
     pub(crate) server: Arc<TspServer<T>>,
     response_sender: crossbeam_channel::Sender<Message>,
 }
@@ -762,7 +762,7 @@ fn parse_tsp_request(request: &Request) -> Option<TSPRequests> {
     serde_json::from_value::<TSPRequests>(wrapper).ok()
 }
 
-pub fn tsp_loop(
+pub(crate) fn tsp_loop(
     lsp_server: impl TspInterface,
     mut reader: MessageReader,
     initial_configuration_request: Option<(RequestId, Instant)>,
@@ -846,7 +846,7 @@ fn is_semantic_tokens_request(request: &Request) -> bool {
 }
 
 /// Generate TSP-specific server capabilities.
-pub fn tsp_capabilities(
+pub(crate) fn tsp_capabilities(
     indexing_mode: IndexingMode,
     initialization_params: &InitializeParams,
 ) -> ServerCapabilitiesWithTypeHierarchy {

@@ -84,7 +84,7 @@ fn series_literal_name(expr: &Expr) -> Option<(Name, Box<Expr>)> {
 }
 
 /// Classify mutations that may change a bound frame's columns.
-pub fn polars_column_mutation(method: &str, args: &Arguments) -> Option<PolarsMutationKind> {
+pub(crate) fn polars_column_mutation(method: &str, args: &Arguments) -> Option<PolarsMutationKind> {
     match PolarsMutationMethod::parse(method)? {
         PolarsMutationMethod::InsertColumn => Some(match insert_column_spec(args) {
             Some((name, index, callee)) => PolarsMutationKind::Insert(name, index, callee),

@@ -42,12 +42,12 @@ pub(crate) fn visit_trailing_docstring(
     }
 }
 
-pub fn function_doc_ranges(x: &StmtFunctionDef) -> DocRanges {
+pub(crate) fn function_doc_ranges(x: &StmtFunctionDef) -> DocRanges {
     doc_ranges_from_parts(Docstring::range_from_stmts(&x.body), &x.parameters)
 }
 
 /// A class's parameters are those of its `__init__`.
-pub fn class_doc_ranges(x: &StmtClassDef) -> DocRanges {
+pub(crate) fn class_doc_ranges(x: &StmtClassDef) -> DocRanges {
     let docstring = Docstring::range_from_stmts(&x.body);
     match x.body.iter().rev().find_map(|stmt| match stmt {
         Stmt::FunctionDef(init) if init.name.id == dunder::INIT => Some(init),
@@ -59,7 +59,10 @@ pub fn class_doc_ranges(x: &StmtClassDef) -> DocRanges {
 }
 
 /// The documentation of a function with the given docstring and parameters.
-pub fn doc_ranges_from_parts(docstring: Option<TextRange>, parameters: &Parameters) -> DocRanges {
+pub(crate) fn doc_ranges_from_parts(
+    docstring: Option<TextRange>,
+    parameters: &Parameters,
+) -> DocRanges {
     DocRanges::new(
         docstring,
         parameters

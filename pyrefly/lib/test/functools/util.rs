@@ -10,7 +10,7 @@ use crate::test::util::TestEnv;
 /// `functools` lives in the bundled typeshed, so (unlike the `attrs` tests) no extra stub
 /// search-path is needed. This mirrors the per-library test-module layout and gives the
 /// `functools` tests their own macro/namespace.
-pub fn functools_env() -> TestEnv {
+pub(crate) fn functools_env() -> TestEnv {
     TestEnv::new()
 }
 

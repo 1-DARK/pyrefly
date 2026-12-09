@@ -32,7 +32,7 @@ pub(crate) fn severity_to_code_climate_str(severity: Severity) -> Option<&'stati
 /// Used to serialize errors for platforms that expect the CodeClimate format, like GitLab CI/CD's
 /// Code Quality report artifact <https://docs.gitlab.com/ci/testing/code_quality>.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
-pub struct CodeClimateIssue {
+pub(crate) struct CodeClimateIssue {
     #[serde(rename = "type")]
     issue_type: String,
     check_name: String,
@@ -69,7 +69,7 @@ struct CodeClimateIssuePosition {
 }
 
 impl CodeClimateIssue {
-    pub fn from_error(relative_to: &Path, reported: &impl ReportedError) -> Option<Self> {
+    pub(crate) fn from_error(relative_to: &Path, reported: &impl ReportedError) -> Option<Self> {
         let severity = severity_to_code_climate_str(reported.severity())?.to_owned();
         let error = reported.error();
 
@@ -117,10 +117,10 @@ impl CodeClimateIssue {
 
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
 #[serde(transparent)]
-pub struct CodeClimateIssues(Vec<CodeClimateIssue>);
+pub(crate) struct CodeClimateIssues(Vec<CodeClimateIssue>);
 
 impl CodeClimateIssues {
-    pub fn from_errors(relative_to: &Path, errors: &[impl ReportedError]) -> Self {
+    pub(crate) fn from_errors(relative_to: &Path, errors: &[impl ReportedError]) -> Self {
         Self(
             errors
                 .iter()

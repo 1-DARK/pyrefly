@@ -35,14 +35,14 @@ use starlark_map::small_set::SmallSet;
 use crate::report::glean::convert::gather_nonlocal_variables;
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum ScipSymbol {
+pub(crate) enum ScipSymbol {
     Global(Vec<Descriptor>),
     Local(usize),
 }
 
 /// The SCIP symbol of every name a module defines, keyed by the defining identifier, in source
 /// order.
-pub fn definitions(module: ModuleName, ast: &ModModule) -> Vec<(TextRange, ScipSymbol)> {
+pub(crate) fn definitions(module: ModuleName, ast: &ModModule) -> Vec<(TextRange, ScipSymbol)> {
     let module_path = vec![descriptor(module.as_str(), Suffix::Namespace)];
     let mut builder = Builder {
         scopes: vec![Scope::new(ScopeKind::Module, module_path.clone())],
@@ -54,7 +54,7 @@ pub fn definitions(module: ModuleName, ast: &ModModule) -> Vec<(TextRange, ScipS
     builder.definitions
 }
 
-pub fn descriptor(name: &str, suffix: Suffix) -> Descriptor {
+pub(crate) fn descriptor(name: &str, suffix: Suffix) -> Descriptor {
     Descriptor {
         name: name.to_owned(),
         suffix: suffix.into(),

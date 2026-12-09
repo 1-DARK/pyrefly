@@ -28,7 +28,7 @@ use crate::types::env::TypeEnv;
 
 /// Convert to a path we can show to the user. The contents may not match the disk, but it has
 /// to be basically right.
-pub fn to_real_path(path: &ModulePath) -> Option<PathBuf> {
+pub(crate) fn to_real_path(path: &ModulePath) -> Option<PathBuf> {
     match path.details() {
         ModulePathDetails::FileSystem(path)
         | ModulePathDetails::Memory(path)
@@ -79,7 +79,7 @@ pub fn to_real_path(path: &ModulePath) -> Option<PathBuf> {
     }
 }
 
-pub fn collect_symbol_def_paths(env: &dyn TypeEnv, t: &Type) -> Vec<(QName, PathBuf)> {
+pub(crate) fn collect_symbol_def_paths(env: &dyn TypeEnv, t: &Type) -> Vec<(QName, PathBuf)> {
     // A type can name a definition more than once, so keep one entry per location.
     let mut definitions = SmallMap::new();
     t.universe(&mut |t| {

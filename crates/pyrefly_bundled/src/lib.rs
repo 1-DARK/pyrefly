@@ -7,6 +7,8 @@
 
 //! Internal to [Pyrefly](https://github.com/pyrefly-org/pyrefly), with no stable API.
 
+#![warn(unreachable_pub)]
+
 use std::io::Read;
 use std::path::Path;
 use std::path::PathBuf;

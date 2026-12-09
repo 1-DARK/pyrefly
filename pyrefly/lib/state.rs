@@ -5,25 +5,25 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-pub mod annotation_renderer;
-pub mod dirty;
-pub mod epoch;
-pub mod errors;
-pub mod ide;
-pub mod import_cycles;
-pub mod import_tracker;
-pub mod load;
-pub mod loader;
-pub mod lsp;
-pub mod lsp_attributes;
-pub mod memory;
-pub mod module;
-pub mod notebook;
-pub mod pytest;
-pub mod require;
-pub mod semantic_tokens;
-pub mod state;
+pub(crate) mod annotation_renderer;
+pub(crate) mod dirty;
+pub(crate) mod epoch;
+pub(crate) mod errors;
+pub(crate) mod ide;
+pub(crate) mod import_cycles;
+pub(crate) mod import_tracker;
+pub(crate) mod load;
+pub(crate) mod loader;
+pub(crate) mod lsp;
+pub(crate) mod lsp_attributes;
+pub(crate) mod memory;
+pub(crate) mod module;
+pub(crate) mod notebook;
+pub(crate) mod pytest;
+pub(crate) mod require;
+pub(crate) mod semantic_tokens;
+pub(crate) mod state;
 mod step_slot;
-pub mod steps;
-pub mod subscriber;
-pub mod transaction_manager;
+pub(crate) mod steps;
+pub(crate) mod subscriber;
+pub(crate) mod transaction_manager;

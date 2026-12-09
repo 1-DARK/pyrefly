@@ -17,7 +17,7 @@ use crate::lsp::non_wasm::protocol::Notification;
 use crate::lsp::non_wasm::protocol::Request;
 use crate::lsp::non_wasm::protocol::Response;
 
-pub fn as_notification<T>(x: &Notification) -> Option<Result<T::Params, serde_json::Error>>
+pub(crate) fn as_notification<T>(x: &Notification) -> Option<Result<T::Params, serde_json::Error>>
 where
     T: lsp_types::Notification,
     T::Params: DeserializeOwned,
@@ -32,7 +32,7 @@ where
     }
 }
 
-pub fn as_request<T>(x: &Request) -> Option<Result<T::Params, serde_json::Error>>
+pub(crate) fn as_request<T>(x: &Request) -> Option<Result<T::Params, serde_json::Error>>
 where
     T: lsp_types::Request,
     T::Params: DeserializeOwned,
@@ -47,7 +47,7 @@ where
     }
 }
 
-pub fn as_request_response_pair<T>(
+pub(crate) fn as_request_response_pair<T>(
     request: &Request,
     response: &Response,
 ) -> Option<(T::Params, Result<T::Result, serde_json::Error>)>
@@ -65,7 +65,7 @@ where
 }
 
 /// Create a new `Notification` object with the correct name from the given params.
-pub fn new_notification<T>(params: T::Params) -> Notification
+pub(crate) fn new_notification<T>(params: T::Params) -> Notification
 where
     T: lsp_types::Notification,
 {
@@ -76,7 +76,7 @@ where
     }
 }
 
-pub fn new_response<T>(id: RequestId, params: anyhow::Result<T>) -> Response
+pub(crate) fn new_response<T>(id: RequestId, params: anyhow::Result<T>) -> Response
 where
     T: serde::Serialize,
 {

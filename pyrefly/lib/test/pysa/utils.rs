@@ -29,7 +29,7 @@ use crate::state::state::State;
 use crate::state::state::Transaction;
 use crate::test::util::TestEnv;
 
-pub fn create_state(module_name: &str, python_code: &str) -> State {
+pub(crate) fn create_state(module_name: &str, python_code: &str) -> State {
     let mut test_env = TestEnv::new();
     test_env.add(module_name, python_code);
     let (state, _) = test_env
@@ -38,7 +38,7 @@ pub fn create_state(module_name: &str, python_code: &str) -> State {
     state
 }
 
-pub fn get_handle_for_module_name(module_name: &str, transaction: &Transaction) -> Handle {
+pub(crate) fn get_handle_for_module_name(module_name: &str, transaction: &Transaction) -> Handle {
     // This is slow, but we don't care in tests.
     transaction
         .handles()
@@ -47,7 +47,7 @@ pub fn get_handle_for_module_name(module_name: &str, transaction: &Transaction) 
         .unwrap_or_else(|| panic!("expected valid module name, got `{module_name}`"))
 }
 
-pub fn get_class(module_name: &str, class_name: &str, context: &ModuleContext) -> Class {
+pub(crate) fn get_class(module_name: &str, class_name: &str, context: &ModuleContext) -> Class {
     let transaction = context.resolver.transaction_for_tests();
     let handle = get_handle_for_module_name(module_name, transaction);
 
@@ -62,12 +62,16 @@ pub fn get_class(module_name: &str, class_name: &str, context: &ModuleContext) -
         .unwrap_or_else(|| panic!("expected valid class name, got `{module_name}.{class_name}`"))
 }
 
-pub fn get_class_ref(module_name: &str, class_name: &str, context: &ModuleContext) -> ClassRef {
+pub(crate) fn get_class_ref(
+    module_name: &str,
+    class_name: &str,
+    context: &ModuleContext,
+) -> ClassRef {
     let class = get_class(module_name, class_name, context);
     ClassRef::from_class(&class, context)
 }
 
-pub fn get_function_ref(
+pub(crate) fn get_function_ref(
     module_name: &str,
     function_name: &str,
     context: &ModuleContext,
@@ -123,7 +127,7 @@ fn get_method_ref_with_predicate(
         .as_function_ref(&module_context)
 }
 
-pub fn get_method_ref(
+pub(crate) fn get_method_ref(
     module_name: &str,
     class_name: &str,
     function_name: &str,
@@ -132,7 +136,7 @@ pub fn get_method_ref(
     get_method_ref_with_predicate(module_name, class_name, function_name, context, |_| true)
 }
 
-pub fn get_property_setter_ref(
+pub(crate) fn get_property_setter_ref(
     module_name: &str,
     class_name: &str,
     function_name: &str,
@@ -147,7 +151,7 @@ pub fn get_property_setter_ref(
     )
 }
 
-pub fn get_global_ref(
+pub(crate) fn get_global_ref(
     module_name: &str,
     global_name: &str,
     context: &ModuleContext,
@@ -162,7 +166,7 @@ pub fn get_global_ref(
     }
 }
 
-pub fn create_location(
+pub(crate) fn create_location(
     start_line: u32,
     start_column: u32,
     end_line: u32,

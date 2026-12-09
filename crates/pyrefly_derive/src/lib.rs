@@ -8,6 +8,8 @@
 //! A proc-macro for pieces of Pyrefly.
 //! Should not be used outside of Pyrefly.
 
+#![warn(unreachable_pub)]
+
 #[allow(unused_extern_crates)] // proc_macro is very special
 extern crate proc_macro;
 

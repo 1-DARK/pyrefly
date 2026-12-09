@@ -859,7 +859,7 @@ impl NarrowOp {
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct NarrowOps(pub SmallMap<Name, (NarrowOp, TextRange)>);
+pub(crate) struct NarrowOps(pub SmallMap<Name, (NarrowOp, TextRange)>);
 
 impl AtomicNarrowOp {
     /// Whether both ops are the same truthiness test or the same comparison against a
@@ -907,7 +907,7 @@ impl NarrowOp {
 
 impl NarrowOps {
     /// The name and value test that these ops consist of, if they are a single value test.
-    pub fn as_value_test(&self) -> Option<(&Name, &AtomicNarrowOp)> {
+    pub(crate) fn as_value_test(&self) -> Option<(&Name, &AtomicNarrowOp)> {
         if self.0.len() != 1 {
             return None;
         }
@@ -921,11 +921,11 @@ impl NarrowOps {
 
 /// A canonical pair of distinct names that cannot both be `None`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ExcludedNonePair([Name; 2]);
+pub(crate) struct ExcludedNonePair([Name; 2]);
 
 impl ExcludedNonePair {
     /// Extract the relationship implied when exactly `x is None and y is None` is false.
-    pub fn from_test(test: &Expr) -> Option<Self> {
+    pub(crate) fn from_test(test: &Expr) -> Option<Self> {
         let Expr::BoolOp(ExprBoolOp {
             op: BoolOp::And,
             values,
@@ -958,23 +958,23 @@ impl ExcludedNonePair {
 /// enclosing finally suites and eager class scopes have completed, and discards pairs at
 /// loop and exception boundaries. Materialized narrows share ordinary exception-flow limits.
 #[derive(Clone, Debug, Default)]
-pub struct ExcludedNonePairs(Vec<ExcludedNonePair>);
+pub(crate) struct ExcludedNonePairs(Vec<ExcludedNonePair>);
 
 impl ExcludedNonePairs {
     /// Record a pair without duplicating an existing relationship.
-    pub fn insert(&mut self, pair: ExcludedNonePair) {
+    pub(crate) fn insert(&mut self, pair: ExcludedNonePair) {
         if !self.0.contains(&pair) {
             self.0.push(pair);
         }
     }
 
     /// Remove relationships that depend on the previous value of `name`.
-    pub fn invalidate(&mut self, name: &Name) {
+    pub(crate) fn invalidate(&mut self, name: &Name) {
         self.0.retain(|pair| !pair.0.contains(name));
     }
 
     /// Retain only the relationships that hold on every incoming path.
-    pub fn intersection<'a>(mut paths: impl Iterator<Item = &'a Self>) -> Self {
+    pub(crate) fn intersection<'a>(mut paths: impl Iterator<Item = &'a Self>) -> Self {
         let Some(first) = paths.next() else {
             return Self::default();
         };
@@ -986,7 +986,7 @@ impl ExcludedNonePairs {
     }
 
     /// Build only additional operations implied by existing pairs and `None` narrows.
-    pub fn implied_narrows(&self, narrow_ops: &NarrowOps) -> NarrowOps {
+    pub(crate) fn implied_narrows(&self, narrow_ops: &NarrowOps) -> NarrowOps {
         let mut implied = NarrowOps::new();
         if self.0.is_empty() {
             return implied;
@@ -1018,7 +1018,7 @@ impl ExcludedNonePairs {
 }
 
 impl NarrowOps {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self(SmallMap::new())
     }
 
@@ -1027,7 +1027,12 @@ impl NarrowOps {
     /// If the subject's name already has a narrowing operation, combines them with AND.
     /// Otherwise, inserts a new entry. Used when rebasing alias narrowing operations
     /// back onto the original match subject.
-    pub fn and_for_subject(&mut self, subject: &NarrowingSubject, op: NarrowOp, range: TextRange) {
+    pub(crate) fn and_for_subject(
+        &mut self,
+        subject: &NarrowingSubject,
+        op: NarrowOp,
+        range: TextRange,
+    ) {
         let name = subject.name().clone();
         match self.0.entry(name) {
             Entry::Occupied(mut entry) => {
@@ -1040,7 +1045,7 @@ impl NarrowOps {
         }
     }
 
-    pub fn negate(&self) -> Self {
+    pub(crate) fn negate(&self) -> Self {
         Self(
             self.0
                 .iter()
@@ -1049,7 +1054,7 @@ impl NarrowOps {
         )
     }
 
-    pub fn set_allow_never_collapse(&mut self) {
+    pub(crate) fn set_allow_never_collapse(&mut self) {
         for (op, _) in self.0.values_mut() {
             op.set_allow_never_collapse();
         }
@@ -1068,7 +1073,7 @@ impl NarrowOps {
         existing_op.and(op)
     }
 
-    pub fn and_all(&mut self, other: Self) {
+    pub(crate) fn and_all(&mut self, other: Self) {
         let mut seen = SmallSet::new();
         for (name, (op, range)) in other.0 {
             seen.insert(name.clone());
@@ -1102,7 +1107,7 @@ impl NarrowOps {
         existing_op.or(op)
     }
 
-    pub fn or_all(&mut self, other: Self) {
+    pub(crate) fn or_all(&mut self, other: Self) {
         let mut seen = SmallSet::new();
         for (name, (op, range)) in other.0 {
             seen.insert(name.clone());
@@ -1149,7 +1154,7 @@ impl NarrowOps {
         }
     }
 
-    pub fn from_single_narrow_op(left: &Expr, op: AtomicNarrowOp, range: TextRange) -> Self {
+    pub(crate) fn from_single_narrow_op(left: &Expr, op: AtomicNarrowOp, range: TextRange) -> Self {
         let mut narrow_ops = Self::new();
         for subject in expr_to_subjects(left) {
             narrow_ops.and_atomic_for_subject(subject, op.clone(), range);
@@ -1157,7 +1162,7 @@ impl NarrowOps {
         narrow_ops
     }
 
-    pub fn from_expr(builder: &BindingsBuilder, test: Option<&Expr>) -> Self {
+    pub(crate) fn from_expr(builder: &BindingsBuilder, test: Option<&Expr>) -> Self {
         Self::from_expr_helper(builder, test, SmallSet::new())
     }
 
@@ -1722,7 +1727,9 @@ fn parse_identifier_chain_inner(
 /// Given an expression, determine whether it is a chain of properties (attribute/concrete index) rooted at a name,
 /// and if so, return the name and the chain of properties.
 /// For example: x.y.[0].z
-pub fn identifier_and_chain_for_expr(expr: &Expr) -> Option<(Identifier, UnresolvedFacetChain)> {
+pub(crate) fn identifier_and_chain_for_expr(
+    expr: &Expr,
+) -> Option<(Identifier, UnresolvedFacetChain)> {
     let mut rev_chain = Vec::new();
     let id = parse_identifier_chain_inner(expr, &mut rev_chain, false)?;
     let mut chain = Vec1::try_from_vec(rev_chain).ok()?;
@@ -1733,7 +1740,7 @@ pub fn identifier_and_chain_for_expr(expr: &Expr) -> Option<(Identifier, Unresol
 /// Similar to identifier_and_chain_for_expr, except if we encounter a non-concrete subscript in the chain
 /// we only return the prefix before that location.
 /// For example: w.x[y].z -> w.x
-pub fn identifier_and_chain_prefix_for_expr(
+pub(crate) fn identifier_and_chain_prefix_for_expr(
     expr: &Expr,
 ) -> Option<(Identifier, Vec<UnresolvedFacetKind>)> {
     if matches!(expr, Expr::Name(_)) {
@@ -1787,7 +1794,7 @@ fn dict_get_subject_for_call_expr(call_expr: &ExprCall) -> Option<NarrowingSubje
     None
 }
 
-pub fn expr_to_subjects(expr: &Expr) -> Vec<NarrowingSubject> {
+pub(crate) fn expr_to_subjects(expr: &Expr) -> Vec<NarrowingSubject> {
     fn f(expr: &Expr, res: &mut Vec<NarrowingSubject>) {
         match expr {
             Expr::Name(name) => res.push(NarrowingSubject::Name(name.id.clone())),

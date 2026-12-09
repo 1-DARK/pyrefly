@@ -5,9 +5,9 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-pub mod definitions;
-pub mod deprecation;
-pub mod doc_ranges;
-pub mod exports;
-pub mod special;
-pub mod symbols;
+pub(crate) mod definitions;
+pub(crate) mod deprecation;
+pub(crate) mod doc_ranges;
+pub(crate) mod exports;
+pub(crate) mod special;
+pub(crate) mod symbols;

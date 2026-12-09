@@ -13,7 +13,7 @@ use crate::migration::config_option_migrater::ConfigOptionMigrater;
 use crate::migration::pyright::PyrightConfig;
 
 /// Configuration option for Python platform
-pub struct PythonPlatformConfig;
+pub(crate) struct PythonPlatformConfig;
 
 impl ConfigOptionMigrater for PythonPlatformConfig {
     fn migrate_from_mypy(

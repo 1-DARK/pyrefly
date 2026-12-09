@@ -116,7 +116,7 @@ impl Ranged for BaseClassCall {
 
 /// Where a base class expression appears, which determines whether a call is a valid base.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BaseClassSite {
+pub(crate) enum BaseClassSite {
     /// The base class list of a `class` statement, which Python evaluates like any other
     /// expression.
     ClassStatement,
@@ -199,7 +199,7 @@ impl Ranged for BaseClass {
 }
 
 impl<'a> BindingsBuilder<'a> {
-    pub fn base_class_of(&self, base_expr: Expr, site: BaseClassSite) -> BaseClass {
+    pub(crate) fn base_class_of(&self, base_expr: Expr, site: BaseClassSite) -> BaseClass {
         match self.as_special_export(&base_expr) {
             Some(SpecialExport::TypedDict) => BaseClass::TypedDict(base_expr.range()),
             Some(SpecialExport::TypingNamedTuple) | Some(SpecialExport::CollectionsNamedTuple) => {

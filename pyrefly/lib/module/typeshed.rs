@@ -156,7 +156,7 @@ fn stdlib_error_overrides() -> HashMap<ErrorKind, Severity> {
 /// `typeshed_path` config option. Stdlib modules will be resolved from
 /// `<typeshed_path>/stdlib`; the source database supports virtual typesheds supplied by
 /// embedders.
-pub fn custom_typeshed_stdlib_config(config: &ConfigFile) -> ArcId<ConfigFile> {
+pub(crate) fn custom_typeshed_stdlib_config(config: &ConfigFile) -> ArcId<ConfigFile> {
     let mut config_file =
         create_bundled_stub_config(None, Some(stdlib_error_overrides()), Some(true));
     config_file.typeshed_path = config.typeshed_path.clone();
@@ -241,7 +241,7 @@ static CUSTOM_TYPESHED_VERSIONS: LazyLock<RwLock<HashMap<InternedPath, CustomVer
 
 /// Forget every custom typeshed's parsed metadata, so the next lookup re-reads it from disk.
 /// Called when a watched `VERSIONS` file changes.
-pub fn clear_custom_typeshed_versions() {
+pub(crate) fn clear_custom_typeshed_versions() {
     CUSTOM_TYPESHED_VERSIONS.write().clear();
 }
 
@@ -253,7 +253,11 @@ pub fn clear_custom_typeshed_versions() {
 /// than once at load. A module with no declared ancestor is allowed through: absence of metadata
 /// is not evidence of removal. Answering "excludes" rather than "allows" keeps the safe answer
 /// on `false`, so a typeshed we know nothing about is never filtered.
-pub fn custom_typeshed_excludes(stdlib: &Path, module: ModuleName, version: PythonVersion) -> bool {
+pub(crate) fn custom_typeshed_excludes(
+    stdlib: &Path,
+    module: ModuleName,
+    version: PythonVersion,
+) -> bool {
     /// Why the metadata was unusable goes to `debug!`; the caller emits the single user-facing
     /// warning, so that re-reads after a `VERSIONS` edit do not repeat it on every lookup.
     fn load(stdlib: &Path) -> CustomVersions {

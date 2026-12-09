@@ -20,9 +20,9 @@ use pyrefly_util::telemetry::TelemetryEventKind;
 
 use crate::module::bundled::BundledStub;
 use crate::module::typeshed::typeshed;
-pub use crate::test::util::get_test_files_root;
+pub(crate) use crate::test::util::get_test_files_root;
 
-pub fn bundled_typeshed_path() -> PathBuf {
+pub(crate) fn bundled_typeshed_path() -> PathBuf {
     let mut path = std::env::temp_dir();
     path.push(typeshed().unwrap().get_path_name());
     path
@@ -36,7 +36,7 @@ pub fn bundled_typeshed_path() -> PathBuf {
 ///
 /// `DefinitionResponse` and `TypeDefinitionResponse` are distinct types with the
 /// same shape; this trait lets the test helper below accept either.
-pub trait DefinitionLocations {
+pub(crate) trait DefinitionLocations {
     fn as_locations(&self) -> Option<&[Location]>;
 }
 
@@ -67,7 +67,7 @@ impl DefinitionLocations for TypeDefinitionResponse {
 }
 
 /// Reads the content at the returned location and verifies it contains the expected symbol.
-pub fn expect_definition_points_to_symbol(
+pub(crate) fn expect_definition_points_to_symbol(
     response: Option<&impl DefinitionLocations>,
     expected_file_pattern: &str,
     expected_symbol: &str,
@@ -104,7 +104,7 @@ pub fn expect_definition_points_to_symbol(
 
 /// Helper to read line content at a specific location.
 /// Useful for multi-target tests that need to check multiple responses.
-pub fn line_at_location(location: &Location) -> Option<String> {
+pub(crate) fn line_at_location(location: &Location) -> Option<String> {
     let path = location.uri.to_file_path().ok()?;
     let content = fs::read_to_string(&path).ok()?;
     content
@@ -115,7 +115,7 @@ pub fn line_at_location(location: &Location) -> Option<String> {
 
 /// Validates inlay hint label parts against expected values and location presence.
 /// Each tuple in `expected` contains (value, should_have_location).
-pub fn check_inlay_hint_label_values(
+pub(crate) fn check_inlay_hint_label_values(
     hint: &lsp_types::InlayHint,
     expected: &[(&str, bool)],
 ) -> bool {
@@ -143,7 +143,7 @@ pub fn check_inlay_hint_label_values(
 }
 
 /// Waits until a background disk invalidation, such as the one queued by `didSave`, has committed.
-pub fn wait_for_disk_invalidation(telemetry_events: &Receiver<Arc<RecordedTelemetryEvent>>) {
+pub(crate) fn wait_for_disk_invalidation(telemetry_events: &Receiver<Arc<RecordedTelemetryEvent>>) {
     loop {
         let event = telemetry_events
             .recv_timeout(Duration::from_secs(30))

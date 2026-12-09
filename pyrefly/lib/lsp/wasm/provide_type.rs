@@ -47,7 +47,7 @@ pub struct ProvideTypeResponse {
     pub contents: Vec<MarkupContent>,
 }
 
-pub fn provide_type(
+pub(crate) fn provide_type(
     transaction: &mut Transaction<'_>,
     handle: &Handle,
     positions: Vec<Position>,

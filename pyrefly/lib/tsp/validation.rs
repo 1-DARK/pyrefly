@@ -25,7 +25,7 @@ use lsp_types::Uri;
 /// Returned when the client supplies a snapshot version that no longer matches
 /// the server's current snapshot. The client should re-fetch the snapshot and
 /// retry.
-pub fn snapshot_outdated_error(client_snapshot: i32, server_snapshot: i32) -> ResponseError {
+pub(crate) fn snapshot_outdated_error(client_snapshot: i32, server_snapshot: i32) -> ResponseError {
     ResponseError {
         code: ErrorCode::ServerCancelled as i32,
         message: format!(
@@ -36,7 +36,7 @@ pub fn snapshot_outdated_error(client_snapshot: i32, server_snapshot: i32) -> Re
 }
 
 /// Build a `ResponseError` for invalid / malformed request parameters.
-pub fn invalid_params_error(detail: &str) -> ResponseError {
+pub(crate) fn invalid_params_error(detail: &str) -> ResponseError {
     ResponseError {
         code: ErrorCode::InvalidParams as i32,
         message: format!("Invalid params: {detail}"),
@@ -45,7 +45,7 @@ pub fn invalid_params_error(detail: &str) -> ResponseError {
 }
 
 /// Build a `ResponseError` for an unexpected internal failure.
-pub fn internal_error(detail: &str) -> ResponseError {
+pub(crate) fn internal_error(detail: &str) -> ResponseError {
     ResponseError {
         code: ErrorCode::InternalError as i32,
         message: format!("Internal error: {detail}"),
@@ -62,7 +62,7 @@ pub fn internal_error(detail: &str) -> ResponseError {
 /// Returns the parsed [`Uri`] for any valid URI regardless of scheme.
 /// Use this when the handler can resolve non-file URIs (e.g. notebook
 /// cell URIs) via [`TspInterface::resolve_uri_to_path`].
-pub fn parse_uri(uri: &str) -> Result<Uri, ResponseError> {
+pub(crate) fn parse_uri(uri: &str) -> Result<Uri, ResponseError> {
     Uri::parse(uri).map_err(|_| invalid_params_error("URI is not valid"))
 }
 

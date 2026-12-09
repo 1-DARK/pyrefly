@@ -31,7 +31,7 @@ use crate::report::pysa::function::FunctionRef;
 use crate::report::pysa::function::should_export_decorated_function;
 use crate::report::pysa::module::ModuleId;
 
-pub enum Scope {
+pub(crate) enum Scope {
     TopLevel,
     ExportedFunction {
         function_id: FunctionId,
@@ -71,11 +71,11 @@ pub enum Scope {
     ClassArguments,
 }
 
-pub struct Scopes {
+pub(crate) struct Scopes {
     stack: Vec<Scope>,
 }
 
-pub enum ExportFunctionDecorators {
+pub(crate) enum ExportFunctionDecorators {
     #[allow(dead_code)]
     InDecoratedFunction,
     InParentScope,
@@ -83,20 +83,20 @@ pub enum ExportFunctionDecorators {
     Ignore,
 }
 
-pub enum ExportClassDecorators {
+pub(crate) enum ExportClassDecorators {
     #[allow(dead_code)]
     InDecoratedClassTopLevel,
     InParentScope,
     Ignore,
 }
 
-pub enum ExportDefaultArguments {
+pub(crate) enum ExportDefaultArguments {
     InFunction,
     InParentScope,
     Ignore,
 }
 
-pub struct ScopeExportedFunctionFlags {
+pub(crate) struct ScopeExportedFunctionFlags {
     pub include_top_level: bool,
     pub include_class_top_level: bool,
     pub include_function_decorators: ExportFunctionDecorators,
@@ -105,7 +105,7 @@ pub struct ScopeExportedFunctionFlags {
 }
 
 impl Scopes {
-    pub fn current_exported_function(
+    pub(crate) fn current_exported_function(
         &self,
         module_id: ModuleId,
         module_name: ModuleName,
@@ -206,7 +206,7 @@ impl Scopes {
     }
 }
 
-pub trait AstScopedVisitor {
+pub(crate) trait AstScopedVisitor {
     fn visit_statement(&mut self, stmt: &Stmt, scopes: &Scopes) {
         let _ = stmt;
         let _ = scopes;
@@ -526,7 +526,7 @@ fn visit_statement<V: AstScopedVisitor>(
     }
 }
 
-pub fn visit_module_ast<V: AstScopedVisitor>(
+pub(crate) fn visit_module_ast<V: AstScopedVisitor>(
     visitor: &mut V,
     module_context: &ModuleContext,
 ) -> Scopes {

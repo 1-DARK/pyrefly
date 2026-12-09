@@ -142,7 +142,7 @@ impl LegacyError {
 }
 
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
-pub struct LegacyErrors {
+pub(crate) struct LegacyErrors {
     pub errors: Vec<LegacyError>,
 }
 
@@ -153,7 +153,7 @@ const PARALLEL_CONVERSION_MIN_ERRORS: usize = 4096;
 impl LegacyErrors {
     /// Convert `errors`, in parallel when there are many. Errors from one module are usually
     /// adjacent, so each run of errors with the same path relativizes that path once.
-    pub fn from_errors<E: ReportedError>(relative_to: &Path, errors: &[E]) -> Self {
+    pub(crate) fn from_errors<E: ReportedError>(relative_to: &Path, errors: &[E]) -> Self {
         fn convert<'a, E: ReportedError>(
             relative_to: &Path,
             run: &'a [E],
@@ -182,7 +182,7 @@ impl LegacyErrors {
     /// from `errors`, without building it. On a thread pool, many errors are converted and
     /// serialized in parallel, each chunk into its own buffer, and the buffers are written in
     /// order. The work is done in waves, so only a wave's buffers are held at once.
-    pub fn write_json<E: ReportedError>(
+    pub(crate) fn write_json<E: ReportedError>(
         writer: &mut impl Write,
         relative_to: &Path,
         errors: &[E],
@@ -261,7 +261,7 @@ impl<W: Write> Write for Indented<W> {
 }
 
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
-pub struct BaselineError {
+pub(crate) struct BaselineError {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub column: Option<usize>,
     pub path: String,
@@ -292,7 +292,7 @@ impl BaselineError {
 }
 
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq, Default)]
-pub struct BaselineErrors {
+pub(crate) struct BaselineErrors {
     /// The severity threshold in effect when the baseline was written. A diagnostic below
     /// it was never recorded, so matching must not let one take part. Recording the
     /// threshold rather than reading the current run's `--min-severity` keeps that
@@ -304,7 +304,7 @@ pub struct BaselineErrors {
 }
 
 impl BaselineErrors {
-    pub fn from_errors(
+    pub(crate) fn from_errors(
         relative_to: &Path,
         min_severity: Severity,
         errors: &[impl ReportedError],
@@ -319,7 +319,7 @@ impl BaselineErrors {
     }
 
     /// Remove fields that are not needed by a minimal baseline.
-    pub fn with_format(
+    pub(crate) fn with_format(
         mut self,
         matching_mode: BaselineMatchingMode,
         format: BaselineFormat,

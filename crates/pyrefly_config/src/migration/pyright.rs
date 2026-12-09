@@ -29,14 +29,14 @@ use crate::error_kind::Severity;
 /// e.g. with a different Python version, search path, and platform.
 /// pyrefly does not support any of that, so we only look for rule overrides.
 #[derive(Clone, Debug, Deserialize)]
-pub struct ExecEnv {
+pub(crate) struct ExecEnv {
     pub root: String,
     #[serde(flatten)]
     pub errors: RuleOverrides,
 }
 
 impl ExecEnv {
-    pub fn convert(self) -> anyhow::Result<SubConfig> {
+    pub(crate) fn convert(self) -> anyhow::Result<SubConfig> {
         let settings = ConfigBase {
             errors: self.errors.to_config(),
             ..Default::default()
@@ -50,7 +50,7 @@ impl ExecEnv {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum TypeCheckingMode {
+pub(crate) enum TypeCheckingMode {
     Off,
     Basic,
     Standard,
@@ -62,7 +62,7 @@ pub enum TypeCheckingMode {
 }
 
 #[derive(Clone, Debug, Deserialize)]
-pub struct PyrightConfig {
+pub(crate) struct PyrightConfig {
     #[serde(rename = "include")]
     pub project_includes: Option<Globs>,
     #[serde(rename = "exclude")]
@@ -142,7 +142,7 @@ impl PyrightConfig {
         Ok(config)
     }
 
-    pub fn convert(mut self) -> ConfigFile {
+    pub(crate) fn convert(mut self) -> ConfigFile {
         // Execution environments inherit this rule unless they override it explicitly.
         let overlap_default = match self.type_checking_mode {
             Some(TypeCheckingMode::Off | TypeCheckingMode::Basic) => Severity::Ignore,
@@ -252,7 +252,7 @@ impl From<DiagnosticLevelOrBool> for Severity {
 #[derive(Clone, Debug, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 #[serde(default)]
-pub struct RuleOverrides {
+pub(crate) struct RuleOverrides {
     // Import rules
     #[serde_as(as = "Option<FromInto<DiagnosticLevelOrBool>>")]
     pub(crate) report_import_cycles: Option<Severity>,
@@ -449,7 +449,7 @@ pub struct RuleOverrides {
 
 impl RuleOverrides {
     /// Convert the RuleOverrides into an ErrorDisplayConfig map.
-    pub fn to_config(&self) -> Option<ErrorDisplayConfig> {
+    pub(crate) fn to_config(&self) -> Option<ErrorDisplayConfig> {
         let mut map = HashMap::new();
         let mut add = |value, kind| {
             // If multiple Pyright overrides map to the same Pyrefly error
@@ -780,14 +780,14 @@ impl RuleOverrides {
 
 #[derive(thiserror::Error, Debug)]
 #[error("No [tool.pyright] section found in pyproject.toml")]
-pub struct PyrightNotFoundError {}
+pub(crate) struct PyrightNotFoundError {}
 
 /// basedpyright itself rejects a `pyproject.toml` that carries both a
 /// `[tool.pyright]` and a `[tool.basedpyright]` section, so there is no
 /// well-defined config for us to migrate.
 #[derive(thiserror::Error, Debug)]
 #[error("Both `[tool.pyright]` and `[tool.basedpyright]` sections are not supported.")]
-pub struct BothPyrightSectionsError {}
+pub(crate) struct BothPyrightSectionsError {}
 
 /// Parse the pyright or basedpyright section of a `pyproject.toml`.
 ///
@@ -795,7 +795,7 @@ pub struct BothPyrightSectionsError {}
 /// this is the parse boundary that enforces that invariant, so callers do not
 /// have to check for the sections themselves before calling. Callers that want
 /// a Pyrefly config call [`PyrightConfig::convert`].
-pub fn parse_pyproject_toml(raw_file: &str) -> anyhow::Result<PyrightConfig> {
+pub(crate) fn parse_pyproject_toml(raw_file: &str) -> anyhow::Result<PyrightConfig> {
     #[derive(Deserialize)]
     struct Tool {
         pyright: Option<PyrightConfig>,

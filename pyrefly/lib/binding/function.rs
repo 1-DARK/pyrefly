@@ -188,7 +188,7 @@ impl<'a, 'b> SourceOrderVisitor<'a> for SuperMethodCallFinder<'b> {
     }
 }
 
-pub struct SelfAssignments {
+pub(crate) struct SelfAssignments {
     pub method_name: Name,
     pub instance_attributes: SmallMap<Name, MethodAttribute>,
     pub nn_module_registrations: NNModuleRegistrations,
@@ -1387,7 +1387,7 @@ impl<'a> BindingsBuilder<'a> {
         (body_kind, !skips_body, is_return_inferred, self_assignments)
     }
 
-    pub fn function_def(&mut self, mut x: StmtFunctionDef, parent: &NestingContext) {
+    pub(crate) fn function_def(&mut self, mut x: StmtFunctionDef, parent: &NestingContext) {
         // Parse-error recovery produces a nameless function (e.g. a `def` with no
         // name, or a decorator with no definition after it). It defines nothing,
         // but its decorators are still expressions that the static definitions pass

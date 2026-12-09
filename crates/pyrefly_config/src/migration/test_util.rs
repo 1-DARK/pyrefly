@@ -9,7 +9,7 @@ use crate::migration::pyright::PyrightConfig;
 use crate::migration::pyright::RuleOverrides;
 
 /// Helper function to create a default PyrightConfig with all fields set to None or empty.
-pub fn default_pyright_config() -> PyrightConfig {
+pub(crate) fn default_pyright_config() -> PyrightConfig {
     PyrightConfig {
         project_includes: None,
         project_excludes: None,

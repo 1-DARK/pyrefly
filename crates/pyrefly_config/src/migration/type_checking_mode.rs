@@ -15,7 +15,7 @@ use crate::migration::pyright::{self};
 
 /// Configuration option for the default errors that are shown.
 /// Note: this must be run before [`crate::migration::error_codes::ErrorCodes`]
-pub struct TypeCheckingMode;
+pub(crate) struct TypeCheckingMode;
 
 impl ConfigOptionMigrater for TypeCheckingMode {
     fn migrate_from_mypy(&self, _: &Ini, _: &mut ConfigFile) -> anyhow::Result<()> {

@@ -2694,7 +2694,7 @@ pub struct LambdaParamId(pub u32);
 
 /// Which rule a lambda's parameters follow, decided while its enclosing expression is bound.
 #[derive(Copy, Clone, Debug)]
-pub enum LambdaKind {
+pub(crate) enum LambdaKind {
     Ordinary,
     /// A lambda whose parameter denotes a type rather than a runtime value.
     TypeLevel,
@@ -3995,7 +3995,7 @@ pub struct NNModuleRegistration {
     pub value: Expr,
 }
 
-pub type NNModuleRegistrations = SmallMap<Name, Vec<NNModuleRegistration>>;
+pub(crate) type NNModuleRegistrations = SmallMap<Name, Vec<NNModuleRegistration>>;
 
 /// Bindings for fields synthesized by a class, such as a dataclass's `__init__` method. This
 /// has to be its own key/binding type because of the dependencies between the various pieces of

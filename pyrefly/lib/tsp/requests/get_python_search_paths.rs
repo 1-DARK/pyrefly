@@ -30,7 +30,7 @@ impl<T: TspInterface> TspServer<T> {
     ///
     /// For notebook cell URIs, resolves to the parent notebook's filesystem
     /// path so that search paths reflect the notebook's project context.
-    pub fn handle_get_python_search_paths(
+    pub(crate) fn handle_get_python_search_paths(
         &self,
         id: RequestId,
         params: GetPythonSearchPathsParams,

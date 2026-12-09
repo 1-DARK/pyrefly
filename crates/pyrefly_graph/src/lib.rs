@@ -7,6 +7,8 @@
 
 //! Internal to [Pyrefly](https://github.com/pyrefly-org/pyrefly), with no stable API.
 
+#![warn(unreachable_pub)]
+
 pub mod calculation;
 pub mod index;
 pub mod index_map;

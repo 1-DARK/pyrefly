@@ -107,7 +107,7 @@ fn pysa_find_preference() -> FindPreference {
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Serialize, Hash, PartialOrd, Ord)]
-pub enum OriginKind {
+pub(crate) enum OriginKind {
     GetAttrConstantLiteral,
     ComparisonOperator,
     GeneratorIter,
@@ -169,13 +169,13 @@ impl std::fmt::Display for OriginKind {
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Serialize, Hash, PartialOrd, Ord)]
-pub struct Origin {
+pub(crate) struct Origin {
     kind: OriginKind,
     location: PysaLocation,
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Hash, PartialOrd, Ord)]
-pub enum ExpressionIdentifier {
+pub(crate) enum ExpressionIdentifier {
     Regular(PysaLocation),
     ArtificialAttributeAccess(Origin),
     ArtificialCall(Origin),
@@ -220,7 +220,7 @@ impl std::fmt::Display for ExpressionIdentifier {
 }
 
 impl ExpressionIdentifier {
-    pub fn as_key(&self) -> String {
+    pub(crate) fn as_key(&self) -> String {
         format!("{}", self)
     }
 
@@ -236,7 +236,7 @@ impl ExpressionIdentifier {
     }
 }
 
-pub trait ExpressionIdTrait:
+pub(crate) trait ExpressionIdTrait:
     std::fmt::Debug + PartialEq + Eq + Clone + Hash + Serialize + PartialOrd + Ord
 {
 }
@@ -261,7 +261,7 @@ struct DunderAttrCallees {
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Serialize, Copy, Hash, PartialOrd, Ord)]
-pub enum ImplicitReceiver {
+pub(crate) enum ImplicitReceiver {
     TrueWithClassReceiver,
     TrueWithObjectReceiver,
     False,
@@ -275,7 +275,7 @@ impl ImplicitReceiver {
     }
 }
 
-pub trait FunctionTrait:
+pub(crate) trait FunctionTrait:
     std::fmt::Debug + PartialEq + Eq + Clone + Hash + Serialize + PartialOrd + Ord
 {
 }
@@ -283,7 +283,7 @@ pub trait FunctionTrait:
 impl FunctionTrait for FunctionRef {}
 
 #[derive(Debug, PartialEq, Eq, Clone, Hash, Serialize, PartialOrd, Ord)]
-pub enum Target<Function: FunctionTrait> {
+pub(crate) enum Target<Function: FunctionTrait> {
     Function(Function),  // Either a function or a method
     Overrides(Function), // All overrides of the given method
     FormatString,
@@ -315,7 +315,7 @@ impl<Function: FunctionTrait> Target<Function> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Hash, PartialOrd, Ord)]
-pub struct PysaCallTarget<Function: FunctionTrait> {
+pub(crate) struct PysaCallTarget<Function: FunctionTrait> {
     pub target: Target<Function>,
     // `TrueWithClassReceiver` or `TrueWithObjectReceiver` if the call has an implicit receiver,
     // such as calling an instance or a class method.
@@ -361,31 +361,31 @@ impl<Function: FunctionTrait> PysaCallTarget<Function> {
     }
 
     #[cfg(test)]
-    pub fn with_implicit_receiver(mut self, implicit_receiver: ImplicitReceiver) -> Self {
+    pub(crate) fn with_implicit_receiver(mut self, implicit_receiver: ImplicitReceiver) -> Self {
         self.implicit_receiver = implicit_receiver;
         self
     }
 
     #[cfg(test)]
-    pub fn with_implicit_dunder_call(mut self, implicit_dunder_call: bool) -> Self {
+    pub(crate) fn with_implicit_dunder_call(mut self, implicit_dunder_call: bool) -> Self {
         self.implicit_dunder_call = implicit_dunder_call;
         self
     }
 
     #[cfg(test)]
-    pub fn with_is_class_method(mut self, is_class_method: bool) -> Self {
+    pub(crate) fn with_is_class_method(mut self, is_class_method: bool) -> Self {
         self.is_class_method = is_class_method;
         self
     }
 
     #[cfg(test)]
-    pub fn with_is_static_method(mut self, is_static_method: bool) -> Self {
+    pub(crate) fn with_is_static_method(mut self, is_static_method: bool) -> Self {
         self.is_static_method = is_static_method;
         self
     }
 
     #[cfg(test)]
-    pub fn with_return_type(mut self, return_type: ScalarTypeProperties) -> Self {
+    pub(crate) fn with_return_type(mut self, return_type: ScalarTypeProperties) -> Self {
         self.return_type = return_type;
         self
     }
@@ -404,7 +404,7 @@ impl<Function: FunctionTrait> PysaCallTarget<Function> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub enum UnresolvedReason {
+pub(crate) enum UnresolvedReason {
     // Argument is a lambda.
     LambdaArgument,
     // Unexpected pyrefly::CallTarget type.
@@ -446,7 +446,7 @@ impl UnresolvedReason {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub enum Unresolved {
+pub(crate) enum Unresolved {
     False,
     True(UnresolvedReason),
 }
@@ -470,7 +470,7 @@ impl Unresolved {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum MaybeResolved<T> {
+pub(crate) enum MaybeResolved<T> {
     Resolved(T),
     PartiallyResolved(T, UnresolvedReason),
     Unresolved(UnresolvedReason),
@@ -572,7 +572,7 @@ where
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct HigherOrderParameter<Function: FunctionTrait> {
+pub(crate) struct HigherOrderParameter<Function: FunctionTrait> {
     pub index: u32,
     pub call_targets: Vec<PysaCallTarget<Function>>,
     #[serde(skip_serializing_if = "Unresolved::is_resolved")]
@@ -608,7 +608,7 @@ impl<Function: FunctionTrait> HigherOrderParameter<Function> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct CallCallees<Function: FunctionTrait> {
+pub(crate) struct CallCallees<Function: FunctionTrait> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub call_targets: Vec<PysaCallTarget<Function>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -622,7 +622,7 @@ pub struct CallCallees<Function: FunctionTrait> {
 }
 
 impl<Function: FunctionTrait> CallCallees<Function> {
-    pub fn empty() -> Self {
+    pub(crate) fn empty() -> Self {
         CallCallees {
             call_targets: vec![],
             init_targets: vec![],
@@ -642,7 +642,7 @@ impl<Function: FunctionTrait> CallCallees<Function> {
         }
     }
 
-    pub fn new_unresolved(unresolved: UnresolvedReason) -> Self {
+    pub(crate) fn new_unresolved(unresolved: UnresolvedReason) -> Self {
         CallCallees {
             call_targets: vec![],
             init_targets: vec![],
@@ -688,7 +688,7 @@ impl<Function: FunctionTrait> CallCallees<Function> {
         !self.is_empty() || self.is_resolved()
     }
 
-    pub fn all_targets(&self) -> impl Iterator<Item = &PysaCallTarget<Function>> {
+    pub(crate) fn all_targets(&self) -> impl Iterator<Item = &PysaCallTarget<Function>> {
         self.call_targets
             .iter()
             .chain(self.init_targets.iter())
@@ -747,7 +747,7 @@ impl<Function: FunctionTrait> CallCallees<Function> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct AttributeAccessCallees<Function: FunctionTrait> {
+pub(crate) struct AttributeAccessCallees<Function: FunctionTrait> {
     /// When the attribute access is called, the callees it may resolve to
     pub if_called: CallCallees<Function>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -787,7 +787,7 @@ impl<Function: FunctionTrait> AttributeAccessCallees<Function> {
             && self.global_targets.is_empty()
     }
 
-    pub fn all_targets(&self) -> impl Iterator<Item = &PysaCallTarget<Function>> {
+    pub(crate) fn all_targets(&self) -> impl Iterator<Item = &PysaCallTarget<Function>> {
         self.if_called
             .all_targets()
             .chain(self.property_setters.iter())
@@ -816,7 +816,7 @@ impl<Function: FunctionTrait> AttributeAccessCallees<Function> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct IdentifierCallees<Function: FunctionTrait> {
+pub(crate) struct IdentifierCallees<Function: FunctionTrait> {
     /// When the attribute access is called, the callees it may resolve to
     pub if_called: CallCallees<Function>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -850,7 +850,7 @@ impl<Function: FunctionTrait> IdentifierCallees<Function> {
             && self.captured_variables.is_empty()
     }
 
-    pub fn all_targets(&self) -> impl Iterator<Item = &PysaCallTarget<Function>> {
+    pub(crate) fn all_targets(&self) -> impl Iterator<Item = &PysaCallTarget<Function>> {
         self.if_called.all_targets()
     }
 
@@ -872,7 +872,7 @@ impl<Function: FunctionTrait> IdentifierCallees<Function> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct DefineCallees<Function: FunctionTrait> {
+pub(crate) struct DefineCallees<Function: FunctionTrait> {
     pub define_targets: Vec<PysaCallTarget<Function>>,
 }
 
@@ -895,7 +895,7 @@ impl<Function: FunctionTrait> DefineCallees<Function> {
         self.define_targets.is_empty()
     }
 
-    pub fn all_targets(&self) -> impl Iterator<Item = &PysaCallTarget<Function>> {
+    pub(crate) fn all_targets(&self) -> impl Iterator<Item = &PysaCallTarget<Function>> {
         self.define_targets.iter()
     }
 
@@ -906,7 +906,7 @@ impl<Function: FunctionTrait> DefineCallees<Function> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct FormatStringArtificialCallees<Function: FunctionTrait> {
+pub(crate) struct FormatStringArtificialCallees<Function: FunctionTrait> {
     pub targets: Vec<PysaCallTarget<Function>>,
 }
 
@@ -929,7 +929,7 @@ impl<Function: FunctionTrait> FormatStringArtificialCallees<Function> {
         self.targets.is_empty()
     }
 
-    pub fn all_targets(&self) -> impl Iterator<Item = &PysaCallTarget<Function>> {
+    pub(crate) fn all_targets(&self) -> impl Iterator<Item = &PysaCallTarget<Function>> {
         self.targets.iter()
     }
 
@@ -940,7 +940,7 @@ impl<Function: FunctionTrait> FormatStringArtificialCallees<Function> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct FormatStringStringifyCallees<Function: FunctionTrait> {
+pub(crate) struct FormatStringStringifyCallees<Function: FunctionTrait> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub targets: Vec<PysaCallTarget<Function>>,
     #[serde(skip_serializing_if = "Unresolved::is_resolved")]
@@ -967,7 +967,7 @@ impl<Function: FunctionTrait> FormatStringStringifyCallees<Function> {
         self.targets.is_empty()
     }
 
-    pub fn all_targets(&self) -> impl Iterator<Item = &PysaCallTarget<Function>> {
+    pub(crate) fn all_targets(&self) -> impl Iterator<Item = &PysaCallTarget<Function>> {
         self.targets.iter()
     }
 
@@ -978,13 +978,13 @@ impl<Function: FunctionTrait> FormatStringStringifyCallees<Function> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub enum ReturnShimArgumentMapping {
+pub(crate) enum ReturnShimArgumentMapping {
     ReturnExpression,
     ReturnExpressionElement,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ReturnShimCallees<Function: FunctionTrait> {
+pub(crate) struct ReturnShimCallees<Function: FunctionTrait> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub targets: Vec<PysaCallTarget<Function>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1011,7 +1011,7 @@ impl<Function: FunctionTrait> ReturnShimCallees<Function> {
         self.targets.is_empty()
     }
 
-    pub fn all_targets(&self) -> impl Iterator<Item = &PysaCallTarget<Function>> {
+    pub(crate) fn all_targets(&self) -> impl Iterator<Item = &PysaCallTarget<Function>> {
         self.targets.iter()
     }
 
@@ -1022,7 +1022,7 @@ impl<Function: FunctionTrait> ReturnShimCallees<Function> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub enum ExpressionCallees<Function: FunctionTrait> {
+pub(crate) enum ExpressionCallees<Function: FunctionTrait> {
     Call(CallCallees<Function>),
     Identifier(IdentifierCallees<Function>),
     AttributeAccess(AttributeAccessCallees<Function>),
@@ -1034,7 +1034,7 @@ pub enum ExpressionCallees<Function: FunctionTrait> {
 
 impl<Function: FunctionTrait> ExpressionCallees<Function> {
     #[cfg(test)]
-    pub fn map_function<OutputFunction: FunctionTrait, MapFunction>(
+    pub(crate) fn map_function<OutputFunction: FunctionTrait, MapFunction>(
         self,
         map: &MapFunction,
     ) -> ExpressionCallees<OutputFunction>
@@ -1081,7 +1081,7 @@ impl<Function: FunctionTrait> ExpressionCallees<Function> {
         }
     }
 
-    pub fn all_targets<'a>(
+    pub(crate) fn all_targets<'a>(
         &'a self,
     ) -> Box<dyn Iterator<Item = &'a PysaCallTarget<Function>> + 'a> {
         match self {
@@ -1127,22 +1127,24 @@ impl<Function: FunctionTrait> ExpressionCallees<Function> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct CallGraph<ExpressionId: ExpressionIdTrait, Function: FunctionTrait>(
+pub(crate) struct CallGraph<ExpressionId: ExpressionIdTrait, Function: FunctionTrait>(
     HashMap<ExpressionId, ExpressionCallees<Function>>,
 );
 
 impl<ExpressionId: ExpressionIdTrait, Function: FunctionTrait> CallGraph<ExpressionId, Function> {
     #[cfg(test)]
-    pub fn from_map(map: HashMap<ExpressionId, ExpressionCallees<Function>>) -> Self {
+    pub(crate) fn from_map(map: HashMap<ExpressionId, ExpressionCallees<Function>>) -> Self {
         Self(map)
     }
 
     #[cfg(test)]
-    pub fn into_iter(self) -> impl Iterator<Item = (ExpressionId, ExpressionCallees<Function>)> {
+    pub(crate) fn into_iter(
+        self,
+    ) -> impl Iterator<Item = (ExpressionId, ExpressionCallees<Function>)> {
         self.0.into_iter()
     }
 
-    pub fn as_map(&self) -> &HashMap<ExpressionId, ExpressionCallees<Function>> {
+    pub(crate) fn as_map(&self) -> &HashMap<ExpressionId, ExpressionCallees<Function>> {
         &self.0
     }
 
@@ -1162,26 +1164,28 @@ impl<ExpressionId: ExpressionIdTrait, Function: FunctionTrait> Default
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CallGraphs<ExpressionId: ExpressionIdTrait, Function: FunctionTrait>(
+pub(crate) struct CallGraphs<ExpressionId: ExpressionIdTrait, Function: FunctionTrait>(
     HashMap<Function, CallGraph<ExpressionId, Function>>,
 );
 
 impl<ExpressionId: ExpressionIdTrait, Function: FunctionTrait> CallGraphs<ExpressionId, Function> {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self(HashMap::new())
     }
 
     #[cfg(test)]
-    pub fn from_map(map: HashMap<Function, CallGraph<ExpressionId, Function>>) -> Self {
+    pub(crate) fn from_map(map: HashMap<Function, CallGraph<ExpressionId, Function>>) -> Self {
         Self(map)
     }
 
-    pub fn into_iter(self) -> impl Iterator<Item = (Function, CallGraph<ExpressionId, Function>)> {
+    pub(crate) fn into_iter(
+        self,
+    ) -> impl Iterator<Item = (Function, CallGraph<ExpressionId, Function>)> {
         self.0.into_iter()
     }
 
     #[cfg(test)]
-    pub fn intersect(&mut self, other: &Self) {
+    pub(crate) fn intersect(&mut self, other: &Self) {
         self.0.retain(|target, _| other.0.contains_key(target));
     }
 
@@ -4466,7 +4470,7 @@ fn resolve_expression(
 }
 
 // Requires `context` to be the module context of the decorators.
-pub fn resolve_decorator_callees(
+pub(crate) fn resolve_decorator_callees(
     decorators: &[Decorator],
     context: &ModuleContext,
 ) -> HashMap<PysaLocation, Vec<Target<FunctionRef>>> {
@@ -4521,7 +4525,7 @@ pub fn resolve_decorator_callees(
     decorator_callees
 }
 
-pub fn export_call_graphs(
+pub(crate) fn export_call_graphs(
     context: &ModuleContext,
     captured_variables: &ModuleCapturedVariables<FunctionRef>,
 ) -> CallGraphs<ExpressionIdentifier, FunctionRef> {

@@ -178,14 +178,14 @@ impl Serialize for ClassRef {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub enum PysaClassMro {
+pub(crate) enum PysaClassMro {
     Resolved(Vec<ClassRef>),
     Cyclic,
 }
 
 /// See `pyrefly::binding::ClassFieldDeclaration`
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub enum PysaClassFieldDeclaration {
+pub(crate) enum PysaClassFieldDeclaration {
     DeclaredByAnnotation,
     DeclaredWithoutAnnotation,
     AssignedInBody,
@@ -194,7 +194,7 @@ pub enum PysaClassFieldDeclaration {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub struct PysaClassField {
+pub(crate) struct PysaClassField {
     #[serde(rename = "type")]
     pub type_: PysaType,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -206,7 +206,7 @@ pub struct PysaClassField {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub struct ClassDefinition {
+pub(crate) struct ClassDefinition {
     pub class_id: ClassId,
     pub name: String,
     pub name_location: PysaLocation,
@@ -257,25 +257,25 @@ impl PysaClassFieldDeclaration {
 
 impl ClassDefinition {
     #[cfg(test)]
-    pub fn with_bases(mut self, bases: Vec<ClassRef>) -> Self {
+    pub(crate) fn with_bases(mut self, bases: Vec<ClassRef>) -> Self {
         self.bases = bases;
         self
     }
 
     #[cfg(test)]
-    pub fn with_mro(mut self, mro: PysaClassMro) -> Self {
+    pub(crate) fn with_mro(mut self, mro: PysaClassMro) -> Self {
         self.mro = mro;
         self
     }
 
     #[cfg(test)]
-    pub fn with_fields(mut self, fields: HashMap<Name, PysaClassField>) -> Self {
+    pub(crate) fn with_fields(mut self, fields: HashMap<Name, PysaClassField>) -> Self {
         self.fields = fields;
         self
     }
 
     #[cfg(test)]
-    pub fn with_decorator_callees(
+    pub(crate) fn with_decorator_callees(
         mut self,
         decorator_callees: HashMap<PysaLocation, Vec<Target<FunctionRef>>>,
     ) -> Self {
@@ -284,20 +284,20 @@ impl ClassDefinition {
     }
 
     #[cfg(test)]
-    pub fn with_is_dataclass(mut self, is_dataclass: bool) -> Self {
+    pub(crate) fn with_is_dataclass(mut self, is_dataclass: bool) -> Self {
         self.is_dataclass = is_dataclass;
         self
     }
 }
 
-pub fn get_all_classes(context: &ModuleAnswersContext) -> impl Iterator<Item = Class> {
+pub(crate) fn get_all_classes(context: &ModuleAnswersContext) -> impl Iterator<Item = Class> {
     context
         .bindings()
         .keys::<KeyClass>()
         .map(|idx| context.answers.get_idx(idx).unwrap().0.dupe().unwrap())
 }
 
-pub fn get_class_field_from_current_class_only<'a>(
+pub(crate) fn get_class_field_from_current_class_only<'a>(
     class: &Class,
     field_name: &Name,
     context: &'a ModuleAnswersContext,
@@ -332,7 +332,7 @@ pub fn get_class_field_from_current_class_only<'a>(
     Some(synthesized_fields.get(field_name)?.inner.as_ref())
 }
 
-pub fn get_super_class_member_defining_class(
+pub(crate) fn get_super_class_member_defining_class(
     class: &Class,
     field_name: &Name,
     start_lookup_cls: Option<&ClassType>,
@@ -348,7 +348,7 @@ pub fn get_super_class_member_defining_class(
         .flatten()
 }
 
-pub fn get_class_field_declaration<'a>(
+pub(crate) fn get_class_field_declaration<'a>(
     class: &Class,
     field_name: &Name,
     context: &'a ModuleAnswersContext,
@@ -363,7 +363,7 @@ pub fn get_class_field_declaration<'a>(
         .map(|idx| context.bindings().get(idx))
 }
 
-pub fn get_class_mro<'a>(class: &Class, context: &'a ModuleAnswersContext) -> &'a ClassMro {
+pub(crate) fn get_class_mro<'a>(class: &Class, context: &'a ModuleAnswersContext) -> &'a ClassMro {
     assert_eq!(class.module_name(), context.module_info.name());
     assert_eq!(class.module_path(), context.module_info.path());
     context
@@ -374,7 +374,7 @@ pub fn get_class_mro<'a>(class: &Class, context: &'a ModuleAnswersContext) -> &'
 
 /// The fields borrow from `context`, not from `class`, so they outlive a
 /// caller that iterates the classes of a module one owned `Class` at a time.
-pub fn get_class_fields<'a>(
+pub(crate) fn get_class_fields<'a>(
     class: &Class,
     context: &'a ModuleAnswersContext,
 ) -> impl Iterator<Item = (Cow<'a, Name>, &'a ClassField)> + use<'a> {
@@ -588,7 +588,7 @@ fn get_decorator_callees(
     }
 }
 
-pub fn export_all_classes(context: &ModuleContext) -> HashMap<ClassId, ClassDefinition> {
+pub(crate) fn export_all_classes(context: &ModuleContext) -> HashMap<ClassId, ClassDefinition> {
     let env = context.resolver.type_env();
     let mut class_definitions = HashMap::new();
     let ann_assign_map = AnnAssignMap::build(&context.answers_context.ast);

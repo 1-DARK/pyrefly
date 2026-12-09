@@ -81,7 +81,7 @@ struct Node {
 
 /// The result of the last import-cycle analysis.
 #[derive(Debug, Clone, Default)]
-pub struct ImportCycles {
+pub(crate) struct ImportCycles {
     /// The import targets of each module that the analysis visited. A module whose `Load` is
     /// unchanged has unchanged source, so the next analysis reuses its targets.
     imports: Arc<HashMap<Handle, ModuleImports>>,
@@ -90,7 +90,7 @@ pub struct ImportCycles {
 }
 
 impl ImportCycles {
-    pub fn errors(&self, handle: &Handle) -> Option<ModuleDiagnostics> {
+    pub(crate) fn errors(&self, handle: &Handle) -> Option<ModuleDiagnostics> {
         self.errors.get(handle).duped()
     }
 
@@ -100,7 +100,11 @@ impl ImportCycles {
     /// Only finding the modules that report `import-cycle` scans the whole transaction. When
     /// there are none, as under the default configuration, the analysis does no graph work and
     /// keeps no results.
-    pub fn update(&self, transaction: &Transaction, pool: &ThreadPool) -> Result<Self, Cancelled> {
+    pub(crate) fn update(
+        &self,
+        transaction: &Transaction,
+        pool: &ThreadPool,
+    ) -> Result<Self, Cancelled> {
         let reporters: HashSet<Handle> = transaction
             .handles()
             .into_iter()

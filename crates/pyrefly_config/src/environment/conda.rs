@@ -13,7 +13,7 @@ use anyhow::Context as _;
 use itertools::Itertools as _;
 use serde::Deserialize;
 
-pub const ENV_VAR: &str = "CONDA_PREFIX";
+pub(crate) const ENV_VAR: &str = "CONDA_PREFIX";
 
 #[cfg(windows)]
 fn interpreter_candidates(root: &Path) -> [PathBuf; 2] {
@@ -25,13 +25,13 @@ fn interpreter_candidates(root: &Path) -> [PathBuf; 2] {
     [root.join("bin/python"), root.join("bin/python3")]
 }
 
-pub fn find(env_path: &Path) -> Option<PathBuf> {
+pub(crate) fn find(env_path: &Path) -> Option<PathBuf> {
     interpreter_candidates(env_path)
         .into_iter()
         .find(|path| path.is_file())
 }
 
-pub fn get_env_path(env_name: &str) -> anyhow::Result<PathBuf> {
+pub(crate) fn get_env_path(env_name: &str) -> anyhow::Result<PathBuf> {
     let mut cmd = Command::new("conda");
     cmd.args(["info", "--envs", "--json"]);
 
@@ -70,7 +70,7 @@ pub fn get_env_path(env_name: &str) -> anyhow::Result<PathBuf> {
     })
 }
 
-pub fn find_interpreter_from_env(env_name: &str) -> anyhow::Result<PathBuf> {
+pub(crate) fn find_interpreter_from_env(env_name: &str) -> anyhow::Result<PathBuf> {
     get_env_path(env_name).and_then(|p| {
         find(&p).ok_or_else(|| {
             anyhow::anyhow!(

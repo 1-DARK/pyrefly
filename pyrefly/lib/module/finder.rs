@@ -11,7 +11,7 @@ use std::sync::LazyLock;
 use std::sync::atomic::Ordering;
 
 use dupe::Dupe;
-pub use pyrefly_build::module_resolver::DirEntryCache;
+pub(crate) use pyrefly_build::module_resolver::DirEntryCache;
 use pyrefly_build::module_resolver::FindResult;
 use pyrefly_build::module_resolver::ModuleResolutionObserver;
 use pyrefly_build::module_resolver::StubSearchResult;
@@ -540,7 +540,7 @@ fn find_third_party_stub(
 ///     ..FindImportOptions::new(&dir_cache)
 /// }
 /// ```
-pub struct FindImportOptions<'a> {
+pub(crate) struct FindImportOptions<'a> {
     /// The file we're importing from. Determines whether imports are replaced
     /// with `typing.Any` and scopes lookups within a `SourceDatabase`. Only
     /// `None` when importing from typeshed or builtins.
@@ -553,7 +553,7 @@ pub struct FindImportOptions<'a> {
 }
 
 impl<'a> FindImportOptions<'a> {
-    pub fn new(dir_cache: &'a DirEntryCache) -> Self {
+    pub(crate) fn new(dir_cache: &'a DirEntryCache) -> Self {
         Self {
             origin: None,
             phantom_paths: None,
@@ -903,7 +903,7 @@ pub(crate) fn find_import_with_mode(
 /// Get the given [`ModuleName`] from this config's search and site package paths,
 /// resolving it the way the type checker would.
 /// Return `Err` when indicating the module could not be found.
-pub fn find_import(
+pub(crate) fn find_import(
     config: &ConfigFile,
     module: ModuleName,
     options: FindImportOptions<'_>,
@@ -912,7 +912,7 @@ pub fn find_import(
 }
 
 /// Find all legitimate imports that start with `module`
-pub fn find_import_prefixes(config: &ConfigFile, module: ModuleName) -> Vec<ModuleName> {
+pub(crate) fn find_import_prefixes(config: &ConfigFile, module: ModuleName) -> Vec<ModuleName> {
     let mut results = find_module_prefixes(
         module,
         config.search_path().chain(config.site_package_path()),
@@ -964,7 +964,7 @@ fn recommended_stubs_package(module: ModuleName) -> Option<ModuleName> {
 /// Suggest a similar stdlib module name for a mistyped import.
 /// Uses Levenshtein distance to find the closest match from typeshed's stdlib modules.
 /// Results are cached globally since typeshed doesn't change during a session.
-pub fn suggest_stdlib_import(missing: ModuleName) -> Option<ModuleName> {
+pub(crate) fn suggest_stdlib_import(missing: ModuleName) -> Option<ModuleName> {
     *STDLIB_SUGGESTION_CACHE
         .ensure(&missing, || suggest_stdlib_import_uncached(missing))
         .0

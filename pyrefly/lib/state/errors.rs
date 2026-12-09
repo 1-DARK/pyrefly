@@ -64,7 +64,7 @@ use crate::state::load::Load;
 /// the AST, including plain strings, byte strings, f-strings, and t-strings.
 /// Single-line strings (where start == end) are excluded. The returned list
 /// is sorted by start_line.
-pub fn sorted_multi_line_string_ranges(
+pub(crate) fn sorted_multi_line_string_ranges(
     ast: &ModModule,
     module: &Module,
 ) -> Vec<(LineNumber, LineNumber)> {
@@ -119,7 +119,7 @@ fn collect_string_ranges(expr: &Expr, module: &Module, ranges: &mut Vec<(LineNum
 /// `x = 1  # comment \` is not treated as a continuation. Lines inside
 /// multiline strings are also excluded, since `\` at end of line inside a
 /// triple-quoted string is string content, not a line continuation.
-pub fn sorted_backslash_continuation_ranges(
+pub(crate) fn sorted_backslash_continuation_ranges(
     lines: &[&str],
     multiline_string_ranges: &[(LineNumber, LineNumber)],
     ignore: &Ignore,
@@ -166,7 +166,7 @@ pub fn sorted_backslash_continuation_ranges(
 }
 
 /// Binary search over sorted f-string ranges to find the range containing `line`.
-pub fn find_containing_range(
+pub(crate) fn find_containing_range(
     ranges: &[(LineNumber, LineNumber)],
     line: LineNumber,
 ) -> Option<(LineNumber, LineNumber)> {
@@ -201,7 +201,7 @@ pub fn find_containing_range(
 /// expressions (e.g. a binary operator inside a ternary) are merged into a
 /// single enclosing range, preserving the binary-search invariant of
 /// `find_containing_range`.
-pub fn sorted_bracketed_continuation_ranges(
+pub(crate) fn sorted_bracketed_continuation_ranges(
     ast: &ModModule,
     module: &Module,
 ) -> Vec<(LineNumber, LineNumber)> {
@@ -343,7 +343,7 @@ impl<'a, E> BaselineGroup<'a, E> {
 
 /// Outcome of applying a baseline file.
 #[derive(Debug)]
-pub enum BaselineApplyResult {
+pub(crate) enum BaselineApplyResult {
     /// A path was configured but no file exists on disk. Tolerated as
     /// `NotCompared` in ordinary `check`; `--prune`/`--error-stale-baseline`
     /// require an existing file elsewhere.
@@ -369,7 +369,7 @@ impl BaselineApplyResult {
     /// Returns the `BaselineStatus` to assign to ordinary errors, plus
     /// pruning data (0/empty when not applicable).
     /// `tolerate_read_error` should be `true` when `--update-baseline` is set.
-    pub fn resolve(
+    pub(crate) fn resolve(
         self,
         tolerate_read_error: bool,
     ) -> anyhow::Result<(BaselineStatus, usize, BaselineErrors)> {

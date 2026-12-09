@@ -350,11 +350,11 @@ enum InternalError {
 }
 
 impl Attribute {
-    pub fn simple(ty: Type) -> Self {
+    pub(crate) fn simple(ty: Type) -> Self {
         Self::Simple(ty)
     }
 
-    pub fn class_attribute(class_attr: ClassAttribute) -> Self {
+    pub(crate) fn class_attribute(class_attr: ClassAttribute) -> Self {
         Self::ClassAttribute(class_attr)
     }
 
@@ -479,7 +479,7 @@ impl LookupResult {
 }
 
 impl NotFoundOn {
-    pub fn to_error_msg<E: TypeEnv + ?Sized>(self, env: &E, attr_name: &Name) -> String {
+    pub(crate) fn to_error_msg<E: TypeEnv + ?Sized>(self, env: &E, attr_name: &Name) -> String {
         match self {
             NotFoundOn::ClassInstance(class, _) => {
                 let class_name = class.name(env);
@@ -504,7 +504,7 @@ impl NotFoundOn {
 }
 
 impl InternalError {
-    pub fn add_to(
+    pub(crate) fn add_to(
         self,
         env: &dyn TypeEnv,
         errors: &ErrorCollector,

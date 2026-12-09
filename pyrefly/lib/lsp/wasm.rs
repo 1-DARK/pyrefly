@@ -5,13 +5,13 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-pub mod completion;
-pub mod document;
-pub mod hover;
-pub mod inlay_hints;
-pub mod notebook;
+pub(crate) mod completion;
+pub(crate) mod document;
+pub(crate) mod hover;
+pub(crate) mod inlay_hints;
+pub(crate) mod notebook;
 mod override_completion;
-pub mod provide_type;
-pub mod semantic_tokens;
-pub mod signature_help;
-pub mod type_source;
+pub(crate) mod provide_type;
+pub(crate) mod semantic_tokens;
+pub(crate) mod signature_help;
+pub(crate) mod type_source;

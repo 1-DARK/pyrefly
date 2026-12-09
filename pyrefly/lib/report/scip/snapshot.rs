@@ -197,7 +197,7 @@ impl<'a> Formatter<'a> {
     }
 }
 
-pub fn format_snapshot(
+pub(crate) fn format_snapshot(
     input: &str,
     doc: &Document,
     external_symbols: &[SymbolInformation],

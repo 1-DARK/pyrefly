@@ -14,6 +14,8 @@
 //! that both the `lsp_interaction` tests and the `pyrefly` benchmarks — separate
 //! compilation units — can share it.
 
+#![warn(unreachable_pub)]
+
 mod init;
 pub mod object_model;
 

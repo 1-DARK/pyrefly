@@ -45,11 +45,11 @@ use crate::error::context::ErrorContext;
 use crate::types::class::Class;
 use crate::types::class::ClassType;
 
-pub fn is_nn_module_dict(cls: &ClassType) -> bool {
+pub(crate) fn is_nn_module_dict(cls: &ClassType) -> bool {
     cls.class_object().is(KnownClass::TorchModuleDict)
 }
 
-pub fn is_nn_sequential(cls: &ClassType) -> bool {
+pub(crate) fn is_nn_sequential(cls: &ClassType) -> bool {
     cls.class_object().is(KnownClass::TorchSequential)
 }
 

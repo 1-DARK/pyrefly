@@ -158,7 +158,7 @@ impl Visitor for RegexConverter {
     }
 }
 
-pub fn convert(regex: &str) -> anyhow::Result<Vec<String>> {
+pub(crate) fn convert(regex: &str) -> anyhow::Result<Vec<String>> {
     let mut parser = regex_syntax::ParserBuilder::new()
         // This enables `.` to match all characters, which is a small simplification that makes Hir easier to reason about.
         .dot_matches_new_line(true)

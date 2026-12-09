@@ -18,7 +18,7 @@ use serde::Serialize;
 /// that resolves to or contains `Any`), or untyped (no annotation at all).
 /// `n_typable` is always the sum of the other three.
 #[derive(Debug, Serialize, Default, Clone, Copy, PartialEq, Eq)]
-pub struct SlotCounts {
+pub(crate) struct SlotCounts {
     /// Total number of annotation sites.
     pub n_typable: usize,
     /// Sites with a concrete annotation containing no `Any`.
@@ -30,7 +30,7 @@ pub struct SlotCounts {
 }
 
 impl SlotCounts {
-    pub fn merge(self, other: SlotCounts) -> SlotCounts {
+    pub(crate) fn merge(self, other: SlotCounts) -> SlotCounts {
         SlotCounts {
             n_typable: self.n_typable + other.n_typable,
             n_typed: self.n_typed + other.n_typed,
@@ -39,7 +39,7 @@ impl SlotCounts {
         }
     }
 
-    pub fn typed() -> SlotCounts {
+    pub(crate) fn typed() -> SlotCounts {
         SlotCounts {
             n_typable: 1,
             n_typed: 1,
@@ -48,7 +48,7 @@ impl SlotCounts {
         }
     }
 
-    pub fn any() -> SlotCounts {
+    pub(crate) fn any() -> SlotCounts {
         SlotCounts {
             n_typable: 1,
             n_typed: 0,
@@ -57,7 +57,7 @@ impl SlotCounts {
         }
     }
 
-    pub fn untyped() -> SlotCounts {
+    pub(crate) fn untyped() -> SlotCounts {
         SlotCounts {
             n_typable: 1,
             n_typed: 0,
@@ -66,7 +66,7 @@ impl SlotCounts {
         }
     }
 
-    pub fn as_untyped(self) -> SlotCounts {
+    pub(crate) fn as_untyped(self) -> SlotCounts {
         SlotCounts {
             n_typable: self.n_typable,
             n_typed: 0,
@@ -76,7 +76,7 @@ impl SlotCounts {
     }
 
     /// Coverage: (n_typed + n_any) / n_typable. Treats Any-annotated slots as covered.
-    pub fn coverage(&self) -> f64 {
+    pub(crate) fn coverage(&self) -> f64 {
         if self.n_typable == 0 {
             100.0
         } else {
@@ -85,7 +85,7 @@ impl SlotCounts {
     }
 
     /// Strict coverage: n_typed / n_typable. Only concrete types count.
-    pub fn strict_coverage(&self) -> f64 {
+    pub(crate) fn strict_coverage(&self) -> f64 {
         if self.n_typable == 0 {
             100.0
         } else {
@@ -97,7 +97,7 @@ impl SlotCounts {
 /// Annotation quality for a single slot, ordered so that `max()` gives "best-wins" semantics across
 /// overloads. `Skip` is the neutral element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum SlotRank {
+pub(crate) enum SlotRank {
     Skip,
     Untyped,
     Any,
@@ -117,7 +117,7 @@ impl From<SlotRank> for SlotCounts {
 
 /// Parameter dedup key for overload merging.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum ParamKey {
+pub(crate) enum ParamKey {
     Positional(usize),
     Named(String),
     VarPositional,
@@ -125,14 +125,14 @@ pub enum ParamKey {
 }
 
 #[derive(Debug, Copy, Clone, Serialize, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Location {
+pub(crate) struct Location {
     pub line: usize,
     pub column: usize,
 }
 
 /// Slot info for a single function parameter, as consumed by overload merging.
 #[derive(Debug, Clone)]
-pub struct Parameter {
+pub(crate) struct Parameter {
     /// Overload merge key (`None` for self/cls and implicit params).
     pub merge_key: Option<ParamKey>,
     pub rank: SlotRank,
@@ -140,7 +140,7 @@ pub struct Parameter {
 
 /// Renamed from `Suppression` to avoid collision with `pyrefly_python::ignore::Suppression`.
 #[derive(Debug, Serialize)]
-pub struct ReportSuppression {
+pub(crate) struct ReportSuppression {
     /// The suppression tool (e.g. pyrefly, mypy, pyre).
     pub kind: Tool,
     pub codes: Vec<String>,
@@ -148,7 +148,7 @@ pub struct ReportSuppression {
 }
 
 #[derive(Debug)]
-pub struct Function {
+pub(crate) struct Function {
     pub name: String,
     pub return_rank: SlotRank,
     pub parameters: Vec<Parameter>,
@@ -163,13 +163,13 @@ pub struct Function {
 }
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct ReportClass {
+pub(crate) struct ReportClass {
     pub name: String,
     pub location: Location,
 }
 
 #[derive(Debug)]
-pub struct Variable {
+pub(crate) struct Variable {
     pub name: String,
     pub slots: SlotCounts,
     pub location: Location,
@@ -180,7 +180,7 @@ pub struct Variable {
 /// Per-symbol report with kind discriminator matching typestats' model.
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind")]
-pub enum SymbolReport {
+pub(crate) enum SymbolReport {
     #[serde(rename = "attr")]
     Attr {
         name: String,
@@ -214,7 +214,7 @@ pub enum SymbolReport {
 }
 
 impl SymbolReport {
-    pub fn name(&self) -> &str {
+    pub(crate) fn name(&self) -> &str {
         match self {
             Self::Attr { name, .. }
             | Self::Function { name, .. }
@@ -223,7 +223,7 @@ impl SymbolReport {
         }
     }
 
-    pub fn name_mut(&mut self) -> &mut String {
+    pub(crate) fn name_mut(&mut self) -> &mut String {
         match self {
             Self::Attr { name, .. }
             | Self::Function { name, .. }
@@ -232,7 +232,7 @@ impl SymbolReport {
         }
     }
 
-    pub fn slots(&self) -> &SlotCounts {
+    pub(crate) fn slots(&self) -> &SlotCounts {
         match self {
             Self::Attr { slots, .. }
             | Self::Function { slots, .. }
@@ -244,7 +244,7 @@ impl SymbolReport {
 
 /// Per-kind counts of the symbols in a report.
 #[derive(Debug, Serialize, Default, Clone, Copy)]
-pub struct SymbolCounts {
+pub(crate) struct SymbolCounts {
     pub n_functions: usize,
     pub n_methods: usize,
     pub n_function_params: usize,
@@ -256,7 +256,7 @@ pub struct SymbolCounts {
 }
 
 impl SymbolCounts {
-    pub fn merge(self, other: SymbolCounts) -> SymbolCounts {
+    pub(crate) fn merge(self, other: SymbolCounts) -> SymbolCounts {
         SymbolCounts {
             n_functions: self.n_functions + other.n_functions,
             n_methods: self.n_methods + other.n_methods,
@@ -271,7 +271,7 @@ impl SymbolCounts {
 }
 
 #[derive(Debug, Serialize)]
-pub struct ModuleReport {
+pub(crate) struct ModuleReport {
     /// Fully-qualified module name (e.g. "mypackage.submodule").
     pub name: String,
     /// Filesystem path to the module source file.
@@ -290,7 +290,7 @@ pub struct ModuleReport {
 }
 
 #[derive(Debug, Serialize)]
-pub struct ReportSummary {
+pub(crate) struct ReportSummary {
     pub n_modules: usize,
     #[serde(flatten)]
     pub slots: SlotCounts,
@@ -301,7 +301,7 @@ pub struct ReportSummary {
 }
 
 #[derive(Debug, Serialize)]
-pub struct FullReport {
+pub(crate) struct FullReport {
     /// `"{major}.{minor}"` version for this report format.
     pub schema_version: String,
     pub module_reports: Vec<ModuleReport>,

@@ -24,26 +24,26 @@ use ruff_source_file::SourceLocation;
 use crate::state::load::LspFile;
 
 #[derive(Clone)]
-pub struct OpenFile {
+pub(crate) struct OpenFile {
     pub contents: Arc<LspFile>,
     pub version: i32,
 }
 
 #[derive(Default)]
-pub struct OpenFiles(RwLock<HashMap<PathBuf, OpenFile>>);
+pub(crate) struct OpenFiles(RwLock<HashMap<PathBuf, OpenFile>>);
 
 impl OpenFiles {
-    pub fn open(&self, path: PathBuf, version: i32, contents: Arc<LspFile>) {
+    pub(crate) fn open(&self, path: PathBuf, version: i32, contents: Arc<LspFile>) {
         self.0.write().insert(path, OpenFile { contents, version });
     }
 
     #[cfg(test)]
-    pub fn close(&self, path: &Path) -> Option<OpenFile> {
+    pub(crate) fn close(&self, path: &Path) -> Option<OpenFile> {
         self.close_if(path, |_| true)
     }
 
     /// Leave the document intact when the host rejects a close notification.
-    pub fn close_if(
+    pub(crate) fn close_if(
         &self,
         path: &Path,
         should_close: impl FnOnce(&OpenFile) -> bool,
@@ -55,34 +55,34 @@ impl OpenFiles {
         files.remove(path)
     }
 
-    pub fn get(&self, path: &Path) -> Option<Arc<LspFile>> {
+    pub(crate) fn get(&self, path: &Path) -> Option<Arc<LspFile>> {
         self.0
             .read()
             .get(path)
             .map(|file| Arc::clone(&file.contents))
     }
 
-    pub fn contains(&self, path: &Path) -> bool {
+    pub(crate) fn contains(&self, path: &Path) -> bool {
         self.0.read().contains_key(path)
     }
 
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.0.read().is_empty()
     }
 
-    pub fn version(&self, path: &Path) -> Option<i32> {
+    pub(crate) fn version(&self, path: &Path) -> Option<i32> {
         self.0.read().get(path).map(|file| file.version)
     }
 
     /// Read every open document under one lock, so contents and versions stay consistent.
     /// Writes go through the methods above, which keep each entry's contents and version together.
-    pub fn read(&self) -> RwLockReadGuard<'_, HashMap<PathBuf, OpenFile>> {
+    pub(crate) fn read(&self) -> RwLockReadGuard<'_, HashMap<PathBuf, OpenFile>> {
         self.0.read()
     }
 
     /// Replace contents and version together only when `f` succeeds.
     /// The callback holds the write lock and must not access this collection.
-    pub fn update(
+    pub(crate) fn update(
         &self,
         path: &Path,
         version: i32,
@@ -103,7 +103,7 @@ impl OpenFiles {
 
 impl LspFile {
     /// Apply text edits while preserving the language ID; notebooks require their own updates.
-    pub fn apply_text_changes(
+    pub(crate) fn apply_text_changes(
         &self,
         changes: Vec<TextDocumentContentChangeEvent>,
     ) -> anyhow::Result<Self> {
@@ -120,7 +120,10 @@ impl LspFile {
     }
 }
 
-pub fn apply_change_events(original: &str, changes: Vec<TextDocumentContentChangeEvent>) -> String {
+pub(crate) fn apply_change_events(
+    original: &str,
+    changes: Vec<TextDocumentContentChangeEvent>,
+) -> String {
     /// Convert lsp_types::Position to usize index for a given text.
     fn position_to_usize(
         position: lsp_types::Position,

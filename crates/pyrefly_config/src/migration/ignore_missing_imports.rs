@@ -14,7 +14,7 @@ use crate::migration::pyright::PyrightConfig;
 use crate::module_wildcard::ModuleWildcard;
 
 /// Configuration options for controlling how imports are followed.
-pub struct IgnoreMissingImports;
+pub(crate) struct IgnoreMissingImports;
 
 impl IgnoreMissingImports {
     fn module_wildcards(sections: Vec<String>) -> Vec<ModuleWildcard> {

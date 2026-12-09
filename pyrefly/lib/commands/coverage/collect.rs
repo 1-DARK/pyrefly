@@ -1472,7 +1472,7 @@ fn count_symbols(symbol_reports: &[SymbolReport], module_prefix: &str) -> Symbol
 }
 
 /// Calculate the aggregate summary by summing per-module symbol counts.
-pub fn calculate_summary(module_reports: &[ModuleReport]) -> ReportSummary {
+pub(crate) fn calculate_summary(module_reports: &[ModuleReport]) -> ReportSummary {
     let mut slots = SlotCounts::default();
     let mut symbols = SymbolCounts::default();
     for module in module_reports {
@@ -1968,7 +1968,7 @@ impl ModuleCollector {
     }
 }
 
-pub fn collect_module_reports(
+pub(crate) fn collect_module_reports(
     files_to_check: Box<dyn Includes>,
     config_finder: ConfigFinder,
     prefer_stubs: bool,

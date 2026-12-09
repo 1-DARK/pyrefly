@@ -24,7 +24,7 @@ use crate::module::bundled::BundledStub;
 use crate::module::bundled::create_bundled_stub_config;
 
 #[derive(Debug, Clone)]
-pub struct BundledTypeshedThirdParty {
+pub(crate) struct BundledTypeshedThirdParty {
     bundle: Bundle,
     package_names: SmallMap<ModuleName, ModuleName>,
 }
@@ -86,7 +86,7 @@ impl BundledStub for BundledTypeshedThirdParty {
 }
 
 impl BundledTypeshedThirdParty {
-    pub fn package_name(&self, module: ModuleName) -> Option<&ModuleName> {
+    pub(crate) fn package_name(&self, module: ModuleName) -> Option<&ModuleName> {
         self.package_names.get(&module)
     }
 }
@@ -94,7 +94,7 @@ impl BundledTypeshedThirdParty {
 static BUNDLED_TYPESHED_THIRD_PARTY: LazyLock<anyhow::Result<BundledTypeshedThirdParty>> =
     LazyLock::new(BundledTypeshedThirdParty::new);
 
-pub fn typeshed_third_party() -> anyhow::Result<&'static BundledTypeshedThirdParty> {
+pub(crate) fn typeshed_third_party() -> anyhow::Result<&'static BundledTypeshedThirdParty> {
     BUNDLED_TYPESHED_THIRD_PARTY
         .as_ref()
         .map_err(|error| anyhow!("{error:#}"))

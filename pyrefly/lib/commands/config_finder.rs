@@ -82,7 +82,7 @@ pub trait ConfigConfigurer: Send + Sync + 'static {
 /// A basic [`ConfigConfigurer`] implementation that only calls [`ConfigFile::configure_at()`]
 /// and returns the configured config. Any errors are ignored, and an empty [`Vec<ConfigError>`]
 /// is always returned.
-pub struct DefaultConfigConfigurer {}
+pub(crate) struct DefaultConfigConfigurer {}
 
 impl ConfigConfigurer for DefaultConfigConfigurer {
     fn configure(
@@ -280,7 +280,7 @@ impl ScriptEnvironments {
 /// config that an upward search finds, except that a PEP 723 script gets its own environment when
 /// its config sets `script-command`. `args` and `wrapper` must be the ones that produced the
 /// configs that `lookup` returns.
-pub fn project_config_finder(
+pub(crate) fn project_config_finder(
     lookup: LookupCallback,
     args: ConfigOverrideArgs,
     wrapper: Option<ConfigConfigurerWrapper>,
@@ -353,7 +353,7 @@ pub fn default_config_finder_with_overrides(
 ///
 /// If `wrapper` is provided, it wraps the `configure` with additional behavior
 /// (e.g., applying internal-specific defaults) before delegation.
-pub fn standard_config_finder(
+pub(crate) fn standard_config_finder(
     configure: Arc<dyn ConfigConfigurer>,
     wrapper: Option<ConfigConfigurerWrapper>,
 ) -> ConfigFinder {

@@ -19,7 +19,7 @@ const VIRTUAL_DOCUMENT_ROOT: &str = "__pyrefly_virtual__";
 
 /// Tracks mappings between URIs and generated on-disk-like paths for files that
 /// do not yet exist on disk (e.g. untitled buffers).
-pub struct UnsavedFileTracker {
+pub(crate) struct UnsavedFileTracker {
     open_file_uris: RwLock<HashMap<PathBuf, Uri>>,
     uri_to_path: RwLock<HashMap<Uri, PathBuf>>,
     virtual_document_counter: AtomicU32,
@@ -32,7 +32,7 @@ impl Default for UnsavedFileTracker {
 }
 
 impl UnsavedFileTracker {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             open_file_uris: RwLock::new(HashMap::new()),
             uri_to_path: RwLock::new(HashMap::new()),
@@ -40,7 +40,7 @@ impl UnsavedFileTracker {
         }
     }
 
-    pub fn ensure_path_for_open(&self, uri: &Uri, language_id: &str) -> PathBuf {
+    pub(crate) fn ensure_path_for_open(&self, uri: &Uri, language_id: &str) -> PathBuf {
         if let Some(existing) = self.uri_to_path.read().get(uri).cloned() {
             return existing;
         }
@@ -88,15 +88,15 @@ impl UnsavedFileTracker {
         path
     }
 
-    pub fn path_for_uri(&self, uri: &Uri) -> Option<PathBuf> {
+    pub(crate) fn path_for_uri(&self, uri: &Uri) -> Option<PathBuf> {
         self.uri_to_path.read().get(uri).cloned()
     }
 
-    pub fn uri_for_path(&self, path: &Path) -> Option<Uri> {
+    pub(crate) fn uri_for_path(&self, path: &Path) -> Option<Uri> {
         self.open_file_uris.read().get(path).cloned()
     }
 
-    pub fn forget_uri_path(&self, uri: &Uri) -> Option<PathBuf> {
+    pub(crate) fn forget_uri_path(&self, uri: &Uri) -> Option<PathBuf> {
         let removed = self.uri_to_path.write().remove(uri);
         if let Some(path) = &removed {
             self.open_file_uris.write().remove(path);

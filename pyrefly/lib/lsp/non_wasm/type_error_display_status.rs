@@ -54,7 +54,7 @@ pub enum TypeErrorDisplayStatus {
 /// bump.
 #[derive(Clone, Copy, Debug, Deserialize, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum TypeErrorDisplayStatusVersion {
+pub(crate) enum TypeErrorDisplayStatusVersion {
     /// Legacy bare-string response (the original
     /// `TypeErrorDisplayStatus` enum). Returned when the client doesn't
     /// declare a version or declares `v1`.
@@ -69,7 +69,7 @@ impl TypeErrorDisplayStatusVersion {
     /// for an unknown future version (e.g. `v3` from a VSIX newer than
     /// the binary) gets clamped to this — the closest thing we can
     /// offer to what the client opted into.
-    pub const LATEST: Self = Self::V2;
+    pub(crate) const LATEST: Self = Self::V2;
 }
 
 /// Resolve the wire shape from
@@ -87,7 +87,7 @@ impl TypeErrorDisplayStatusVersion {
 ///
 /// Pulled out as a free function so the negotiation logic is unit-
 /// testable without constructing a full `InitializeParams`.
-pub fn negotiate_type_error_display_status_version(
+pub(crate) fn negotiate_type_error_display_status_version(
     initialization_options: Option<&Value>,
 ) -> TypeErrorDisplayStatusVersion {
     initialization_options
@@ -104,7 +104,7 @@ pub fn negotiate_type_error_display_status_version(
 /// What's the current status of the build state that we want to publish to the status
 /// bar?
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum BuildSystemStatus {
+pub(crate) enum BuildSystemStatus {
     /// A source database query is in flight. A previously built database may
     /// still be serving results while this is the case.
     Building,
@@ -115,7 +115,7 @@ pub enum BuildSystemStatus {
 }
 
 impl BuildSystemStatus {
-    pub fn display(&self) -> String {
+    pub(crate) fn display(&self) -> String {
         match self {
             Self::Building => "building".to_owned(),
             Self::Ready => "ready".to_owned(),
@@ -180,11 +180,11 @@ impl lsp_types::Request for TypeErrorDisplayStatusRequest {
 /// Parameters of [`TypeErrorDisplayStatusChangedNotification`]. we have an
 /// empty struct here, since JSONRPC requires this to be an object or array.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
-pub struct TypeErrorDisplayStatusChangedParams {}
+pub(crate) struct TypeErrorDisplayStatusChangedParams {}
 
 /// Tells the client that its cached [`TypeErrorDisplayStatusRequest`] response
 /// may be stale and should be re-requested.
-pub enum TypeErrorDisplayStatusChangedNotification {}
+pub(crate) enum TypeErrorDisplayStatusChangedNotification {}
 
 impl lsp_types::Notification for TypeErrorDisplayStatusChangedNotification {
     type Params = TypeErrorDisplayStatusChangedParams;
@@ -198,7 +198,9 @@ impl lsp_types::Notification for TypeErrorDisplayStatusChangedNotification {
 /// declares that the client handles
 /// [`TypeErrorDisplayStatusChangedNotification`]. Defaults to `false`: a client
 /// that didn't opt in would log every unrecognized notification as a warning.
-pub fn should_push_type_error_display_status(initialization_options: Option<&Value>) -> bool {
+pub(crate) fn should_push_type_error_display_status(
+    initialization_options: Option<&Value>,
+) -> bool {
     initialization_options
         .and_then(|opts| opts.get("pyrefly"))
         .and_then(|pyrefly| pyrefly.get("pushTypeErrorDisplayStatus"))
@@ -219,7 +221,7 @@ const STATUS_BAR_DOCS_URL: &str = "https://pyrefly.org/en/docs/IDE/";
 /// The onboarding nudge for genuine no-config states lives in the
 /// `Some(SynthesizedPresetReason::NoNearbyConfig)` branch of
 /// `derive_v2_response` (with `Basic` label + `pyrefly init` tooltip).
-pub fn default_v2_response(pyrefly_version: Option<String>) -> TypeErrorDisplayStatusV2 {
+pub(crate) fn default_v2_response(pyrefly_version: Option<String>) -> TypeErrorDisplayStatusV2 {
     TypeErrorDisplayStatusV2 {
         version: "v2".to_owned(),
         label: None,
@@ -239,7 +241,7 @@ pub fn default_v2_response(pyrefly_version: Option<String>) -> TypeErrorDisplayS
 /// branches surface the same `Errors Off` label so users learn the
 /// state from the status bar itself; the tooltip is the place to
 /// distinguish workspace-level from config-level disable.
-pub fn derive_v2_response(
+pub(crate) fn derive_v2_response(
     reason: Option<SynthesizedPresetReason>,
     source: &ConfigSource,
     disable_type_errors_in_ide: bool,

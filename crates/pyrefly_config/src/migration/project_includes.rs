@@ -14,7 +14,7 @@ use crate::migration::mypy::util;
 use crate::migration::pyright::PyrightConfig;
 
 /// Configuration option for project includes (files, packages, modules)
-pub struct ProjectIncludes;
+pub(crate) struct ProjectIncludes;
 
 impl ConfigOptionMigrater for ProjectIncludes {
     fn migrate_from_mypy(

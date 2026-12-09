@@ -74,7 +74,7 @@ fn trace_module(transaction: &Transaction, handle: &Handle) -> Option<ModuleOutp
     })
 }
 
-pub fn trace(transaction: &Transaction) -> String {
+pub(crate) fn trace(transaction: &Transaction) -> String {
     let mut modules = Vec::new();
     for h in transaction.handles() {
         if let Some(module) = trace_module(transaction, &h) {

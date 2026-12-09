@@ -7,7 +7,7 @@
 
 use crate::test::util::TestEnv;
 
-pub fn marshmallow_env() -> TestEnv {
+pub(crate) fn marshmallow_env() -> TestEnv {
     let path = std::env::var("MARSHMALLOW_TEST_PATH").expect("MARSHMALLOW_TEST_PATH must be set");
     TestEnv::new_with_site_package_paths(&[&path])
 }

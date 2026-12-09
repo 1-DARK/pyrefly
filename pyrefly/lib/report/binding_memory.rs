@@ -25,7 +25,7 @@ use crate::table_for_each;
 
 table!(
     #[derive(Default)]
-    pub struct PhantomTable(PhantomData)
+    pub(crate) struct PhantomTable(PhantomData)
 );
 
 #[derive(Debug, Eq, PartialEq, Hash, Clone)]
@@ -59,7 +59,7 @@ impl ReportKey {
 }
 
 /// Report on how many there are of each binding, and how much memory they take up, per module.
-pub fn binding_memory(transaction: &Transaction) -> String {
+pub(crate) fn binding_memory(transaction: &Transaction) -> String {
     #[allow(clippy::trivially_copy_pass_by_ref)] // required to match the macro signature
     fn f<K: Keyed>(
         _: &PhantomData<K>,

@@ -5,15 +5,15 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-pub mod baseline;
-pub mod code_climate;
-pub mod collector;
-pub mod context;
-pub mod display;
-pub mod error;
-pub mod expectation;
-pub mod legacy;
-pub mod signature_diff;
-pub mod style;
-pub mod summarize;
-pub mod suppress;
+pub(crate) mod baseline;
+pub(crate) mod code_climate;
+pub(crate) mod collector;
+pub(crate) mod context;
+pub(crate) mod display;
+pub(crate) mod error;
+pub(crate) mod expectation;
+pub(crate) mod legacy;
+pub(crate) mod signature_diff;
+pub(crate) mod style;
+pub(crate) mod summarize;
+pub(crate) mod suppress;

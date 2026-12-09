@@ -111,7 +111,7 @@ struct PyProject {
 
 #[derive(thiserror::Error, Debug)]
 #[error("No [tool.mypy] section found in pyproject.toml")]
-pub struct MypyNotFoundError {}
+pub(crate) struct MypyNotFoundError {}
 
 /// Convert a pyproject.toml file to an Ini object that can be used with the existing ConfigOptionMigrater implementations
 fn pyproject_to_ini(raw_file: &str) -> anyhow::Result<Ini> {
@@ -296,7 +296,7 @@ fn join_strings(strings: &[String]) -> String {
     strings.join(",")
 }
 
-pub fn parse_pyproject_config(raw_file: &str) -> anyhow::Result<ConfigFile> {
+pub(crate) fn parse_pyproject_config(raw_file: &str) -> anyhow::Result<ConfigFile> {
     Ok(migrate_mypy_ini(&pyproject_to_ini(raw_file)?))
 }
 

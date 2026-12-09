@@ -92,7 +92,7 @@ const SCHEME: &str = "scip-python";
 const MANAGER: &str = "python";
 
 #[derive(Debug, Clone)]
-pub struct Package {
+pub(crate) struct Package {
     pub name: String,
     pub version: String,
 }
@@ -100,7 +100,7 @@ pub struct Package {
 impl Package {
     /// The package of the project's own symbols. Explicit values come first, then `[project]`
     /// and `[tool.poetry]` in the project root's `pyproject.toml`.
-    pub fn project(
+    pub(crate) fn project(
         project_root: &Path,
         name: Option<String>,
         version: Option<String>,
@@ -131,7 +131,7 @@ impl Package {
 /// metadata, then each document in path order, then the external symbols. Documents can be
 /// built while the files are being checked, from a solutions hook, and are kept serialized
 /// until they are written.
-pub struct ScipWriter<W> {
+pub(crate) struct ScipWriter<W> {
     writer: Mutex<W>,
     handles: SmallSet<Handle>,
     documents: Mutex<Vec<(String, Vec<u8>)>>,
@@ -145,7 +145,7 @@ pub struct ScipWriter<W> {
 }
 
 impl<W: Write + Send> ScipWriter<W> {
-    pub fn new(
+    pub(crate) fn new(
         mut writer: W,
         handles: &[Handle],
         project_root: &Path,
@@ -192,7 +192,7 @@ impl<W: Write + Send> ScipWriter<W> {
     }
 
     /// Writes documents from the solutions hook and releases their answers afterwards.
-    pub fn start<'a>(self, transaction: &mut Transaction<'a>) -> Arc<Self>
+    pub(crate) fn start<'a>(self, transaction: &mut Transaction<'a>) -> Arc<Self>
     where
         W: 'a,
     {
@@ -224,7 +224,11 @@ impl<W: Write + Send> ScipWriter<W> {
     }
 
     /// Builds the document of `handle`, if it is one of the indexed files.
-    pub fn write_document(&self, transaction: &Transaction, handle: &Handle) -> anyhow::Result<()> {
+    pub(crate) fn write_document(
+        &self,
+        transaction: &Transaction,
+        handle: &Handle,
+    ) -> anyhow::Result<()> {
         if !self.handles.contains(handle) {
             return Ok(());
         }
@@ -242,7 +246,7 @@ impl<W: Write + Send> ScipWriter<W> {
     }
 
     /// Detaches the solutions hook, then writes the documents and the external symbols.
-    pub fn finish(self: Arc<Self>, transaction: &mut Transaction) -> anyhow::Result<W> {
+    pub(crate) fn finish(self: Arc<Self>, transaction: &mut Transaction) -> anyhow::Result<W> {
         transaction.set_solutions_hook(None);
         transaction.set_evict_answers_after_scip_hook(false);
         let scip = Arc::into_inner(self).expect("the solutions hook holds the only other copy");

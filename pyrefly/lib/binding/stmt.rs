@@ -265,7 +265,7 @@ fn pattern_may_raise(x: &Pattern) -> bool {
 /// the enclosing scope with the same name an eager key that collapses to a `Forward`. A walrus
 /// target in a comprehension binds in the enclosing scope, so it is a real write.
 #[derive(Default)]
-pub struct LoopMentions {
+pub(crate) struct LoopMentions {
     /// The names of the loops being walked, innermost last.
     open: Vec<SmallSet<Name>>,
     /// The names of the loops walked, by loop range.
@@ -285,7 +285,11 @@ impl LoopMentions {
 
     /// The names the loop `range` mentions, walking `walk_loop` for it unless the walk of an
     /// enclosing loop already found them.
-    pub fn take(&mut self, range: TextRange, walk: impl FnOnce(&mut Self)) -> SmallSet<Name> {
+    pub(crate) fn take(
+        &mut self,
+        range: TextRange,
+        walk: impl FnOnce(&mut Self),
+    ) -> SmallSet<Name> {
         if let Some(names) = self.walked.remove(&range) {
             return names;
         }
@@ -295,7 +299,7 @@ impl LoopMentions {
             .expect("walking a loop finds its names")
     }
 
-    pub fn walk_for(&mut self, x: &StmtFor) {
+    pub(crate) fn walk_for(&mut self, x: &StmtFor) {
         // The header's names count for the enclosing loops, whose code contains it, but not for
         // this loop. The iterable is evaluated once, before the first iteration, so no iteration
         // changes what it reads. The targets are rebound at the start of every iteration, so
@@ -310,7 +314,7 @@ impl LoopMentions {
         });
     }
 
-    pub fn walk_while(&mut self, x: &StmtWhile) {
+    pub(crate) fn walk_while(&mut self, x: &StmtWhile) {
         self.walk_loop(x.range, |this| {
             this.visit_expr(&x.test);
             this.visit_body(&x.body);
@@ -1079,7 +1083,7 @@ impl<'a> BindingsBuilder<'a> {
     }
 
     /// Bind the annotation in an `AnnAssign`
-    pub fn bind_annotation(
+    pub(crate) fn bind_annotation(
         &mut self,
         name: &Identifier,
         annotation: &mut Expr,
@@ -1193,7 +1197,7 @@ impl<'a> BindingsBuilder<'a> {
 
     /// Evaluate the statements and update the bindings.
     /// Every statement should end up in the bindings, perhaps with a location that is never used.
-    pub fn stmt(&mut self, x: Stmt, parent: &NestingContext) {
+    pub(crate) fn stmt(&mut self, x: Stmt, parent: &NestingContext) {
         // A statement header is evaluated before any branch can jump, so it may raise even when
         // every branch terminates the flow and the postlude below is therefore ignored. A bare
         // `return`/`break`/`continue` evaluates nothing, which is what keeps it unsuppressible.

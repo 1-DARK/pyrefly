@@ -359,15 +359,15 @@ mod tests {
 
             use super::SplitEndpointMode;
 
-            pub type PeerStream = UnixStream;
+            pub(crate) type PeerStream = UnixStream;
 
-            pub struct SingleEndpoint {
+            pub(crate) struct SingleEndpoint {
                 pub name: String,
                 listener: UnixListener,
                 _tempdir: TempDir,
             }
 
-            pub struct SplitEndpoint {
+            pub(crate) struct SplitEndpoint {
                 pub input_name: String,
                 pub output_name: String,
                 mode: SplitEndpointMode,
@@ -376,7 +376,7 @@ mod tests {
                 _tempdir: TempDir,
             }
 
-            pub struct MissingSplitOutputEndpoint {
+            pub(crate) struct MissingSplitOutputEndpoint {
                 pub input_name: String,
                 pub output_name: String,
                 _input_listener: UnixListener,
@@ -392,7 +392,7 @@ mod tests {
                     .to_owned()
             }
 
-            pub fn single_endpoint(_label: &str) -> io::Result<SingleEndpoint> {
+            pub(crate) fn single_endpoint(_label: &str) -> io::Result<SingleEndpoint> {
                 let tempdir = tempfile::tempdir()?;
                 let name = socket_name(&tempdir, "single.sock");
                 let listener = UnixListener::bind(&name)?;
@@ -403,12 +403,14 @@ mod tests {
                 })
             }
 
-            pub fn accept_single_endpoint(endpoint: SingleEndpoint) -> io::Result<PeerStream> {
+            pub(crate) fn accept_single_endpoint(
+                endpoint: SingleEndpoint,
+            ) -> io::Result<PeerStream> {
                 let (stream, _) = endpoint.listener.accept()?;
                 Ok(stream)
             }
 
-            pub fn split_endpoint(
+            pub(crate) fn split_endpoint(
                 label: &str,
                 mode: SplitEndpointMode,
             ) -> io::Result<SplitEndpoint> {
@@ -427,7 +429,7 @@ mod tests {
                 })
             }
 
-            pub fn accept_split_endpoint(
+            pub(crate) fn accept_split_endpoint(
                 endpoint: SplitEndpoint,
             ) -> io::Result<(PeerStream, PeerStream)> {
                 let (output_stream, _) = endpoint.output_listener.accept()?;
@@ -442,12 +444,13 @@ mod tests {
                 Ok((input_stream, output_stream))
             }
 
-            pub fn missing_endpoint_name(_label: &str) -> io::Result<String> {
+            pub(crate) fn missing_endpoint_name(_label: &str) -> io::Result<String> {
                 let tempdir = tempfile::tempdir()?;
                 Ok(socket_name(&tempdir, "missing.sock"))
             }
 
-            pub fn missing_split_output_endpoint() -> io::Result<MissingSplitOutputEndpoint> {
+            pub(crate) fn missing_split_output_endpoint() -> io::Result<MissingSplitOutputEndpoint>
+            {
                 let tempdir = tempfile::tempdir()?;
                 let input_name = socket_name(&tempdir, "input.sock");
                 let output_name = socket_name(&tempdir, "missing-output.sock");

@@ -6,4 +6,4 @@
  */
 
 mod schema;
-pub mod util;
+pub(crate) mod util;

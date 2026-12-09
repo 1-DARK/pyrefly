@@ -278,7 +278,7 @@ fn recurse_stmt_adding_symbols(
     }
 }
 
-pub fn flatten_to_symbol_information(
+pub(crate) fn flatten_to_symbol_information(
     symbols: Vec<DocumentSymbol>,
     uri: &lsp_types::Uri,
 ) -> Vec<lsp_types::SymbolInformation> {

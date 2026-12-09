@@ -155,7 +155,7 @@ impl Bounds {
 
 /// Full per-branch capture used transiently during overload probing.
 #[derive(Clone, Debug)]
-pub struct OverloadBranch {
+pub(crate) struct OverloadBranch {
     branch_index: usize,
     values: SmallMap<Var, Variable>,
     /// The captured vars that appear in the parameters the branch was matched against. The other
@@ -3503,7 +3503,7 @@ impl SubsetError {
 
 /// Cached result for a recursive subset check. Used by `Subset::subset_cache`.
 #[derive(Clone, Debug)]
-pub enum SubsetCacheEntry {
+pub(crate) enum SubsetCacheEntry {
     /// Currently being computed — used for coinductive cycle detection.
     /// Treated as `Ok(())`: if we encounter a pair already being checked,
     /// we optimistically assume the check succeeds (coinductive reasoning).
@@ -3917,7 +3917,7 @@ impl<'subset> CallContext<'subset> {
 
 /// A helper to implement subset ergonomically.
 /// Should only be used within `crate::subset`, which implements part of it.
-pub struct Subset<'solver, 'subset, Ans: LookupAnswer> {
+pub(crate) struct Subset<'solver, 'subset, Ans: LookupAnswer> {
     pub(crate) solver: &'solver Solver,
     pub type_order: TypeOrder<'solver, Ans>,
     gas: Gas,
@@ -3968,7 +3968,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
     /// This can be used to roll back the cache after some speculative calculation by recording its
     /// pre-calculation size, doing the calculation, then truncating back to the recorded size.
     /// This works because the cache is a `SmallMap`, which preserves insertion order.
-    pub fn truncate_subset_cache(&mut self, cache_size: usize) {
+    pub(crate) fn truncate_subset_cache(&mut self, cache_size: usize) {
         while self.subset_cache.len() > cache_size {
             self.subset_cache.pop();
         }
@@ -3989,7 +3989,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
     }
 
     /// Run `f` as a speculative subset check, rolling back to the current state if it fails.
-    pub fn with_snapshot(
+    pub(crate) fn with_snapshot(
         &mut self,
         vars: &[Var],
         f: impl FnOnce(&mut Self) -> Result<(), SubsetError>,
@@ -4057,17 +4057,17 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
         })
     }
 
-    pub fn is_consistent(&mut self, got: &Type, want: &Type) -> Result<(), SubsetError> {
+    pub(crate) fn is_consistent(&mut self, got: &Type, want: &Type) -> Result<(), SubsetError> {
         self.is_subset_eq(got, want)?;
         self.is_subset_eq(want, got)
     }
 
-    pub fn is_equivalent(&mut self, got: &Type, want: &Type) -> Result<(), SubsetError> {
+    pub(crate) fn is_equivalent(&mut self, got: &Type, want: &Type) -> Result<(), SubsetError> {
         self.is_consistent(&got.materialize(&self.type_order), want)?;
         self.is_consistent(got, &want.materialize(&self.type_order))
     }
 
-    pub fn is_subset_eq(&mut self, got: &Type, want: &Type) -> Result<(), SubsetError> {
+    pub(crate) fn is_subset_eq(&mut self, got: &Type, want: &Type) -> Result<(), SubsetError> {
         if self.gas.stop() {
             return Err(SubsetError::Other);
         }
@@ -4110,7 +4110,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
 
     /// Runs `f` within the given call context, restoring the current context afterwards.
     /// Directly runs `f` within the current context if the given context is `None`.
-    pub fn with_active_call_context<T>(
+    pub(crate) fn with_active_call_context<T>(
         &mut self,
         call_context: Option<CallContext<'subset>>,
         f: impl FnOnce(&mut Self) -> T,

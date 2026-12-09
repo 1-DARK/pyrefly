@@ -133,7 +133,7 @@ fn diff_ranges(expected: &str, found: &str) -> Option<(Range<usize>, Range<usize
 }
 
 /// A signature as displayed in a signature diff.
-pub struct DisplayedSignature<'a> {
+pub(crate) struct DisplayedSignature<'a> {
     pub text: &'a str,
     /// The display of each parameter, in the order the parameter list displays them. The
     /// parameter indices of a `ParamsSubsetError` point into this list.
@@ -158,7 +158,7 @@ fn param_range(
 }
 
 /// The parts of two signatures that fail the assignability check.
-pub enum SignatureFailure<'a> {
+pub(crate) enum SignatureFailure<'a> {
     /// The parameters fail as `params` describes, and the return types also fail if
     /// `return_type` is set.
     Params {
@@ -258,7 +258,7 @@ fn mismatch_spans(
 /// The gutter-stripping logic depends on the current output format of
 /// `SnippetRenderer::plain()`. If that format changes upstream, this
 /// post-processing may need to be updated.
-pub fn render_signature_diff(
+pub(crate) fn render_signature_diff(
     expected: &DisplayedSignature,
     found: &DisplayedSignature,
     failure: Option<&SignatureFailure>,

@@ -31,7 +31,7 @@ pub(crate) struct ModuleWildcard {
 }
 
 #[derive(PartialEq)]
-pub enum Match {
+pub(crate) enum Match {
     #[expect(
         clippy::enum_variant_names,
         reason = "NoMatch is the clearest name for the non-matching case"
@@ -64,7 +64,7 @@ impl ModuleWildcard {
         self.pattern.as_str()
     }
 
-    pub fn is_negation(&self) -> bool {
+    pub(crate) fn is_negation(&self) -> bool {
         self.origin.starts_with('!')
     }
 }

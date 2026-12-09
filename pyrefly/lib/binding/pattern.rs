@@ -976,7 +976,7 @@ impl<'a> BindingsBuilder<'a> {
         }
     }
 
-    pub fn stmt_match(&mut self, mut x: StmtMatch, parent: &NestingContext) {
+    pub(crate) fn stmt_match(&mut self, mut x: StmtMatch, parent: &NestingContext) {
         let mut subject = self.declare_current_idx(Key::MatchSubject(x.subject.range()));
         self.ensure_expr(&mut x.subject, subject.usage());
         let subject_expr = x.subject.clone();

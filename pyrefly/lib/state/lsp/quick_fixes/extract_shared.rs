@@ -265,7 +265,7 @@ pub(crate) struct NameRefCollector {
 
 impl NameRefCollector {
     /// Creates a new collector for the given identifier name.
-    pub fn new(name: String) -> Self {
+    pub(crate) fn new(name: String) -> Self {
         Self {
             name,
             load_refs: Vec::new(),
@@ -274,7 +274,7 @@ impl NameRefCollector {
     }
 
     /// Collects references from statements, skipping nested function/class definitions.
-    pub fn visit_stmts(&mut self, stmts: &[Stmt]) {
+    pub(crate) fn visit_stmts(&mut self, stmts: &[Stmt]) {
         for stmt in stmts {
             if self.invalid {
                 return;

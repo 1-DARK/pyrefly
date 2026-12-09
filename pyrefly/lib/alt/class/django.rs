@@ -64,7 +64,7 @@ const DJANGO_PRIVATE_GET_TYPE: Name = Name::new_static("_pyi_private_get_type");
 const DJANGO_PRIVATE_SET_TYPE: Name = Name::new_static("_pyi_private_set_type");
 const COMBINABLE: Name = Name::new_static("Combinable");
 
-pub fn is_django_choices_subclass(bases_with_metadata: &[(Class, &ClassMetadata)]) -> bool {
+pub(crate) fn is_django_choices_subclass(bases_with_metadata: &[(Class, &ClassMetadata)]) -> bool {
     bases_with_metadata.iter().any(|(base, base_meta)| {
         base.is(KnownClass::DjangoChoices)
             || base_meta
@@ -77,7 +77,7 @@ pub fn is_django_choices_subclass(bases_with_metadata: &[(Class, &ClassMetadata)
 /// Strip the label element from a Django enum tuple value.
 /// Django `Choices` enums use `(value, label)` tuples; this strips the last
 /// element (the label) and returns the remaining value portion.
-pub fn transform_django_enum_value(ty: Type, heap: &TypeHeap) -> Type {
+pub(crate) fn transform_django_enum_value(ty: Type, heap: &TypeHeap) -> Type {
     match ty {
         Type::Tuple(Tuple::Concrete(elements)) if elements.len() >= 2 => {
             let value_len = elements.len() - 1;

@@ -457,7 +457,7 @@ fn field_hash(name: &Name) -> u32 {
 
 /// One read of a class: kinds of its keys, or one of its fields (see `ClassReads`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ClassRead {
+pub(crate) struct ClassRead {
     class: ClassDefId,
     /// The hash of the field's name, for a read of a field.
     field: Option<u32>,
@@ -531,10 +531,10 @@ impl ClassRead {
 /// which costs O(n log n) for all of them rather than O(n) for each. Each read is kept once, since a
 /// module reads the same field of a class many times.
 #[derive(Debug, Default)]
-pub struct ClassReadLog(FxHashSet<ClassRead>);
+pub(crate) struct ClassReadLog(FxHashSet<ClassRead>);
 
 impl ClassReadLog {
-    pub fn push(&mut self, read: ClassRead) {
+    pub(crate) fn push(&mut self, read: ClassRead) {
         self.0.insert(read);
     }
 }

@@ -52,7 +52,7 @@ use crate::state::state::Transaction;
 use crate::types::env::TypeEnv;
 
 /// A single module's stub content, in source order.
-pub struct ModuleStub {
+pub(crate) struct ModuleStub {
     pub items: Vec<StubItem>,
     /// Whether any item uses `Incomplete` (so we know whether to
     /// emit `from _typeshed import Incomplete`).
@@ -61,7 +61,7 @@ pub struct ModuleStub {
     pub typing_imports: BTreeSet<&'static str>,
 }
 
-pub enum StubItem {
+pub(crate) enum StubItem {
     Import(StubImport),
     Function(StubFunction),
     Class(StubClass),
@@ -69,12 +69,12 @@ pub enum StubItem {
     TypeAlias(StubTypeAlias),
 }
 
-pub struct StubImport {
+pub(crate) struct StubImport {
     pub text: String,
     pub is_future: bool,
 }
 
-pub struct StubFunction {
+pub(crate) struct StubFunction {
     pub name: String,
     pub is_async: bool,
     pub type_params: Option<String>,
@@ -84,14 +84,14 @@ pub struct StubFunction {
     pub docstring: Option<String>,
 }
 
-pub struct StubParam {
+pub(crate) struct StubParam {
     pub prefix: &'static str,
     pub name: String,
     pub annotation: Option<String>,
     pub default: Option<String>,
 }
 
-pub struct StubClass {
+pub(crate) struct StubClass {
     pub name: String,
     pub type_params: Option<String>,
     pub bases: String,
@@ -100,25 +100,25 @@ pub struct StubClass {
     pub docstring: Option<String>,
 }
 
-pub struct StubVariable {
+pub(crate) struct StubVariable {
     pub name: String,
     pub annotation: Option<String>,
     pub value: Option<String>,
 }
 
-pub struct StubTypeAlias {
+pub(crate) struct StubTypeAlias {
     /// e.g. `type Vector = list[float]`.
     pub text: String,
 }
 
 /// Configuration for stub extraction.
-pub struct ExtractConfig {
+pub(crate) struct ExtractConfig {
     pub include_private: bool,
     pub include_docstrings: bool,
 }
 
 /// Extract a `ModuleStub` from a type-checked module.
-pub fn extract_module_stub(
+pub(crate) fn extract_module_stub(
     transaction: &Transaction,
     handle: &Handle,
     config: &ExtractConfig,

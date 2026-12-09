@@ -62,13 +62,13 @@ enum State {
 }
 
 /// Delays ordinary events until the initial workspace settings are committed.
-pub struct InitialConfigurationEvents<'a> {
+pub(crate) struct InitialConfigurationEvents<'a> {
     queue: &'a LspQueue,
     state: State,
 }
 
 impl<'a> InitialConfigurationEvents<'a> {
-    pub fn new(queue: &'a LspQueue, request: Option<(RequestId, Instant)>) -> Self {
+    pub(crate) fn new(queue: &'a LspQueue, request: Option<(RequestId, Instant)>) -> Self {
         let state = request.map_or(State::Ready, |(request_id, started_at)| State::Waiting {
             request_id,
             started_at,
@@ -77,7 +77,7 @@ impl<'a> InitialConfigurationEvents<'a> {
         Self { queue, state }
     }
 
-    pub fn recv(&mut self) -> Result<QueuedEvent, RecvError> {
+    pub(crate) fn recv(&mut self) -> Result<QueuedEvent, RecvError> {
         loop {
             let event = match &mut self.state {
                 State::Draining(deferred) => match self.queue.try_recv_priority() {
@@ -164,7 +164,7 @@ impl<'a> InitialConfigurationEvents<'a> {
         }
     }
 
-    pub fn has_subsequent_mutation(&self, event: &QueuedEvent) -> bool {
+    pub(crate) fn has_subsequent_mutation(&self, event: &QueuedEvent) -> bool {
         let deferred = match &self.state {
             State::Draining(deferred) => deferred.has_subsequent_mutation(event),
             State::Waiting { .. } | State::Applying { .. } | State::Ready => false,

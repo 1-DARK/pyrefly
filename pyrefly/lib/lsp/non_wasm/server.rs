@@ -338,7 +338,7 @@ use crate::lsp::non_wasm::safe_delete_file::safe_delete_file_code_actions;
 use crate::lsp::non_wasm::stdlib::should_show_stdlib_error;
 use crate::lsp::non_wasm::type_error_display_status::BuildSystemStatus;
 use crate::lsp::non_wasm::type_error_display_status::TypeErrorDisplayStatus;
-pub use crate::lsp::non_wasm::type_error_display_status::TypeErrorDisplayStatusChangedNotification;
+pub(crate) use crate::lsp::non_wasm::type_error_display_status::TypeErrorDisplayStatusChangedNotification;
 use crate::lsp::non_wasm::type_error_display_status::TypeErrorDisplayStatusChangedParams;
 pub use crate::lsp::non_wasm::type_error_display_status::TypeErrorDisplayStatusRequest;
 use crate::lsp::non_wasm::type_error_display_status::TypeErrorDisplayStatusResponse;
@@ -438,14 +438,14 @@ enum ReferenceTaskKind {
     CodeLens { version: Option<i32> },
 }
 
-pub struct InitializeInfo {
+pub(crate) struct InitializeInfo {
     pub params: InitializeParams,
     pub supports_diagnostic_markdown: bool,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum DiagnosticSource {
+pub(crate) enum DiagnosticSource {
     // The diagnostic comes from an in-progress transaction on the recheck thread
     Streaming,
     // The diagnostic comes from a committing transaction in the LSP thread
@@ -456,13 +456,13 @@ pub enum DiagnosticSource {
     DidClose,
 }
 
-pub enum DidCloseKind {
+pub(crate) enum DidCloseKind {
     NotebookDocument,
     TextDocument,
 }
 
 /// Interface exposed for TSP to interact with the LSP server
-pub trait TspInterface: Send + Sync + 'static {
+pub(crate) trait TspInterface: Send + Sync + 'static {
     fn sender(&self) -> &Sender<Message>;
 
     fn lsp_queue(&self) -> &LspQueue;
@@ -621,7 +621,7 @@ pub trait TspInterface: Send + Sync + 'static {
 }
 
 pub use super::connection::Connection;
-pub use super::connection::MessageReader;
+pub(crate) use super::connection::MessageReader;
 
 struct ServerConnection(Connection);
 
@@ -1193,7 +1193,7 @@ struct CompletionResolveData {
     auto_import: AutoImportCompletionData,
 }
 
-pub struct Server {
+pub(crate) struct Server {
     connection: ServerConnection,
     lsp_queue: LspQueue,
     recheck_queue: HeavyTaskQueue,
@@ -1332,7 +1332,7 @@ pub struct Server {
     server_version: Option<String>,
 }
 
-pub fn shutdown_finish(sender: &Sender<Message>, reader: &mut MessageReader, id: RequestId) {
+pub(crate) fn shutdown_finish(sender: &Sender<Message>, reader: &mut MessageReader, id: RequestId) {
     let response = Response::new_ok(id, ());
     if sender.send(response.into()).is_err() {
         return;
@@ -1368,7 +1368,7 @@ pub fn shutdown_finish(sender: &Sender<Message>, reader: &mut MessageReader, id:
 // Waits for the client initialize request, returning the initialize request ID and params.
 // If the connection is closed, or we receive an exit notification, returns None.
 // If we receive an unexpected shutdown notification, respond and wait for exit.
-pub fn initialize_start(
+pub(crate) fn initialize_start(
     sender: &Sender<Message>,
     reader: &mut MessageReader,
 ) -> anyhow::Result<Option<(RequestId, InitializeInfo)>> {
@@ -1423,7 +1423,7 @@ pub fn initialize_start(
 // If the connection is closed, or we receive an exit notification, returns false.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ServerCapabilitiesWithTypeHierarchy {
+pub(crate) struct ServerCapabilitiesWithTypeHierarchy {
     #[serde(flatten)]
     base: ServerCapabilities,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1458,7 +1458,7 @@ impl lsp_types::Request for HoverRequestWithVerbosity {
 }
 
 impl ServerCapabilitiesWithTypeHierarchy {
-    pub fn set_experimental(&mut self, value: Value) {
+    pub(crate) fn set_experimental(&mut self, value: Value) {
         self.base.experimental = Some(value);
     }
 }
@@ -1471,7 +1471,7 @@ struct InitializeResult<C> {
     server_info: Option<ServerInfo>,
 }
 
-pub fn initialize_finish<C: Serialize>(
+pub(crate) fn initialize_finish<C: Serialize>(
     sender: &Sender<Message>,
     reader: &mut MessageReader,
     id: RequestId,
@@ -1533,7 +1533,7 @@ pub fn initialize_finish<C: Serialize>(
 /// - priority_events includes those that should be handled as soon as possible (e.g. know that a
 ///   request is cancelled)
 /// - queued_events includes most of the other events.
-pub fn dispatch_lsp_events(server: &Server, reader: &mut MessageReader) {
+pub(crate) fn dispatch_lsp_events(server: &Server, reader: &mut MessageReader) {
     while let Some(msg) = reader.recv() {
         match msg {
             Message::Request(x) => {
@@ -1676,7 +1676,7 @@ fn client_uses_custom_hover_provider(initialization_params: &InitializeParams) -
         .unwrap_or(false)
 }
 
-pub fn capabilities(
+pub(crate) fn capabilities(
     indexing_mode: IndexingMode,
     initialization_params: &InitializeParams,
 ) -> ServerCapabilitiesWithTypeHierarchy {
@@ -1825,7 +1825,7 @@ pub fn capabilities(
     }
 }
 
-pub enum ProcessEvent {
+pub(crate) enum ProcessEvent {
     Continue,
     Exit,
 }
@@ -1845,7 +1845,7 @@ struct TypeHierarchyTarget {
     is_object: bool,
 }
 
-pub fn lsp_loop(
+pub(crate) fn lsp_loop(
     connection: Connection,
     mut reader: MessageReader,
     initialization: InitializeInfo,
@@ -3136,7 +3136,7 @@ impl Server {
         Ok(ProcessEvent::Continue)
     }
 
-    pub fn new(
+    pub(crate) fn new(
         connection: Connection,
         lsp_queue: LspQueue,
         initialize_params: InitializeParams,
@@ -3298,7 +3298,7 @@ impl Server {
         (s, initial_workspace_configuration_request)
     }
 
-    pub fn telemetry_state(&self) -> TelemetryServerState {
+    pub(crate) fn telemetry_state(&self) -> TelemetryServerState {
         TelemetryServerState {
             has_sourcedb: self.workspaces.sourcedb_available(),
             id: self.id,
@@ -3312,7 +3312,7 @@ impl Server {
 
     /// Record file-level telemetry stats for the given URI.
     /// If the URI is a notebook cell, maps it to the parent notebook path.
-    pub fn set_file_stats(&self, uri: Uri, telemetry: &mut TelemetryEvent) {
+    pub(crate) fn set_file_stats(&self, uri: Uri, telemetry: &mut TelemetryEvent) {
         let path = if let Some(notebook_path) = self.open_notebook_cells.read().get(&uri) {
             Some(notebook_path.clone())
         } else {
@@ -7157,7 +7157,7 @@ impl Server {
         )
     }
 
-    pub fn to_lsp_location(&self, location: &TextRangeWithModule) -> Option<Location> {
+    pub(crate) fn to_lsp_location(&self, location: &TextRangeWithModule) -> Option<Location> {
         let TextRangeWithModule {
             module: definition_module_info,
             range,
@@ -7193,7 +7193,7 @@ impl Server {
             })
     }
 
-    pub fn from_lsp_position(
+    pub(crate) fn from_lsp_position(
         &self,
         uri: &Uri,
         module: &ModuleInfo,
@@ -7203,7 +7203,12 @@ impl Server {
         module.from_lsp_position(position, notebook_cell)
     }
 
-    pub fn from_lsp_range(&self, uri: &Uri, module: &ModuleInfo, position: Range) -> TextRange {
+    pub(crate) fn from_lsp_range(
+        &self,
+        uri: &Uri,
+        module: &ModuleInfo,
+        position: Range,
+    ) -> TextRange {
         let notebook_cell = self.maybe_get_code_cell_index(uri);
         module.from_lsp_range(position, notebook_cell)
     }

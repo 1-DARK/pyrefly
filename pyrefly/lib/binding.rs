@@ -5,26 +5,26 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-pub mod attrs;
-pub mod base_class;
-pub mod binding;
-pub mod bindings;
-pub mod class;
+pub(crate) mod attrs;
+pub(crate) mod base_class;
+pub(crate) mod binding;
+pub(crate) mod bindings;
+pub(crate) mod class;
 pub(crate) mod classmethod;
 pub(crate) mod def_paths;
 pub(crate) mod def_rows;
-pub mod django;
-pub mod expr;
-pub mod function;
-pub mod metadata;
-pub mod narrow;
-pub mod pattern;
-pub mod polars;
-pub mod pydantic;
-pub mod pytest;
-pub mod scope;
-pub mod shape_comments;
-pub mod shape_type;
-pub mod stmt;
-pub mod table;
-pub mod target;
+pub(crate) mod django;
+pub(crate) mod expr;
+pub(crate) mod function;
+pub(crate) mod metadata;
+pub(crate) mod narrow;
+pub(crate) mod pattern;
+pub(crate) mod polars;
+pub(crate) mod pydantic;
+pub(crate) mod pytest;
+pub(crate) mod scope;
+pub(crate) mod shape_comments;
+pub(crate) mod shape_type;
+pub(crate) mod stmt;
+pub(crate) mod table;
+pub(crate) mod target;

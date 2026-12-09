@@ -52,7 +52,7 @@ impl Serialize for ScopeParent {
     }
 }
 
-pub fn get_scope_parent(context: &ModuleAnswersContext, range: TextRange) -> ScopeParent {
+pub(crate) fn get_scope_parent(context: &ModuleAnswersContext, range: TextRange) -> ScopeParent {
     Ast::locate_node(&context.ast, range.start())
         .iter()
         .find_map(|node| match node {

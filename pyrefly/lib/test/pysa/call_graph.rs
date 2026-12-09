@@ -86,7 +86,7 @@ fn split_module_and_identifier(string: &str) -> (String, String) {
     }
 }
 
-pub fn split_module_class_and_identifier(string: &str) -> (String, Option<String>, String) {
+pub(crate) fn split_module_class_and_identifier(string: &str) -> (String, Option<String>, String) {
     let parts: Vec<&str> = string.split('.').collect();
     if let Some((last, rest)) = parts.split_last()
         && let Some((second_to_last, rest_of_rest)) = rest.split_last()

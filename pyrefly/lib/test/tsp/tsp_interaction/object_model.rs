@@ -39,7 +39,7 @@ use crate::lsp::non_wasm::server::Connection;
 use crate::test::util::init_test;
 
 #[derive(Default)]
-pub struct InitializeSettings {
+pub(crate) struct InitializeSettings {
     pub workspace_folders: Option<Vec<(String, Uri)>>,
     // initial configuration to send after initialization
     // When Some, configuration will be sent after initialization
@@ -49,7 +49,7 @@ pub struct InitializeSettings {
     pub file_watch: bool,
 }
 
-pub struct TestTspServer {
+pub(crate) struct TestTspServer {
     sender: crossbeam_channel::Sender<Message>,
     timeout: Duration,
     /// Handle to the spawned server thread
@@ -60,7 +60,10 @@ pub struct TestTspServer {
 }
 
 impl TestTspServer {
-    pub fn new(sender: crossbeam_channel::Sender<Message>, request_idx: Arc<Mutex<i32>>) -> Self {
+    pub(crate) fn new(
+        sender: crossbeam_channel::Sender<Message>,
+        request_idx: Arc<Mutex<i32>>,
+    ) -> Self {
         Self {
             sender,
             timeout: Duration::from_secs(25),
@@ -71,7 +74,7 @@ impl TestTspServer {
     }
 
     /// Send a message to this server
-    pub fn send_message(&self, msg: Message) {
+    pub(crate) fn send_message(&self, msg: Message) {
         eprintln!(
             "client--->server {}",
             serde_json::to_string(&JsonRpcMessage::from_message(msg.clone())).unwrap()
@@ -81,7 +84,7 @@ impl TestTspServer {
         }
     }
 
-    pub fn send_initialize(&mut self, params: Value) {
+    pub(crate) fn send_initialize(&mut self, params: Value) {
         let id = self.next_request_id();
         self.send_message(Message::Request(Request {
             id,
@@ -91,7 +94,7 @@ impl TestTspServer {
         }))
     }
 
-    pub fn send_initialized(&self) {
+    pub(crate) fn send_initialized(&self) {
         self.send_message(Message::Notification(Notification {
             method: "initialized".to_owned(),
             params: serde_json::json!({}),
@@ -99,7 +102,7 @@ impl TestTspServer {
         }));
     }
 
-    pub fn send_shutdown(&self, id: RequestId) {
+    pub(crate) fn send_shutdown(&self, id: RequestId) {
         self.send_message(Message::Request(Request {
             id,
             method: lsp_types::ShutdownRequest::METHOD.as_str().to_owned(),
@@ -108,7 +111,7 @@ impl TestTspServer {
         }));
     }
 
-    pub fn send_exit(&self) {
+    pub(crate) fn send_exit(&self) {
         self.send_message(Message::Notification(Notification {
             method: ExitNotification::METHOD.as_str().to_owned(),
             params: serde_json::json!(null),
@@ -116,7 +119,7 @@ impl TestTspServer {
         }));
     }
 
-    pub fn get_supported_protocol_version(&mut self) {
+    pub(crate) fn get_supported_protocol_version(&mut self) {
         let id = self.next_request_id();
         self.send_message(Message::Request(Request {
             id,
@@ -126,7 +129,7 @@ impl TestTspServer {
         }));
     }
 
-    pub fn get_snapshot(&mut self) {
+    pub(crate) fn get_snapshot(&mut self) {
         let id = self.next_request_id();
         self.send_message(Message::Request(Request {
             id,
@@ -137,7 +140,7 @@ impl TestTspServer {
     }
 
     /// Send a `typeServer/resolveImport` request.
-    pub fn resolve_import(
+    pub(crate) fn resolve_import(
         &mut self,
         source_uri: &str,
         name_parts: Vec<&str>,
@@ -161,7 +164,7 @@ impl TestTspServer {
     }
 
     /// Send a `typeServer/getPythonSearchPaths` request.
-    pub fn get_python_search_paths(&mut self, from_uri: &str, snapshot: i32) {
+    pub(crate) fn get_python_search_paths(&mut self, from_uri: &str, snapshot: i32) {
         let id = self.next_request_id();
         self.send_message(Message::Request(Request {
             id,
@@ -175,19 +178,31 @@ impl TestTspServer {
     }
 
     /// Send a `typeServer/getDeclaredType` request with a Node arg.
-    pub fn get_declared_type(&mut self, uri: &str, line: u32, character: u32, snapshot: i32) {
+    pub(crate) fn get_declared_type(
+        &mut self,
+        uri: &str,
+        line: u32,
+        character: u32,
+        snapshot: i32,
+    ) {
         self.send_get_type_request("typeServer/getDeclaredType", uri, line, character, snapshot);
     }
 
     /// Send a `typeServer/getComputedType` request with a Node arg.
-    pub fn get_computed_type(&mut self, uri: &str, line: u32, character: u32, snapshot: i32) {
+    pub(crate) fn get_computed_type(
+        &mut self,
+        uri: &str,
+        line: u32,
+        character: u32,
+        snapshot: i32,
+    ) {
         self.send_get_type_request("typeServer/getComputedType", uri, line, character, snapshot);
     }
 
     /// Send a `typeServer/getComputedType` request whose node arg spans an
     /// explicit `[start, end)` range rather than a single (empty) position.
     /// Used to exercise the range-aware call-expression handling.
-    pub fn get_computed_type_range(
+    pub(crate) fn get_computed_type_range(
         &mut self,
         uri: &str,
         start_line: u32,
@@ -216,7 +231,7 @@ impl TestTspServer {
 
     /// Send a `pyrefly/typeFacts` request. Each query is `(range, expected)`, with
     /// the range as `(start_line, start_character, end_line, end_character)`.
-    pub fn type_facts(
+    pub(crate) fn type_facts(
         &mut self,
         uri: &str,
         queries: &[((u32, u32, u32, u32), bool)],
@@ -240,7 +255,12 @@ impl TestTspServer {
     }
 
     /// Send a `pyrefly/typeFacts` request with queries in their JSON form.
-    pub fn type_facts_raw(&mut self, uri: &str, queries: Vec<serde_json::Value>, snapshot: i32) {
+    pub(crate) fn type_facts_raw(
+        &mut self,
+        uri: &str,
+        queries: Vec<serde_json::Value>,
+        snapshot: i32,
+    ) {
         let id = self.next_request_id();
         self.send_message(Message::Request(Request {
             id,
@@ -251,7 +271,13 @@ impl TestTspServer {
     }
 
     /// Send a `typeServer/getExpectedType` request with a Node arg.
-    pub fn get_expected_type(&mut self, uri: &str, line: u32, character: u32, snapshot: i32) {
+    pub(crate) fn get_expected_type(
+        &mut self,
+        uri: &str,
+        line: u32,
+        character: u32,
+        snapshot: i32,
+    ) {
         self.send_get_type_request("typeServer/getExpectedType", uri, line, character, snapshot);
     }
 
@@ -283,7 +309,7 @@ impl TestTspServer {
     }
 
     /// Returns the `vscode-notebook-cell:` URI for a notebook cell.
-    pub fn cell_uri(&self, file_name: &str, cell_name: &str) -> Uri {
+    pub(crate) fn cell_uri(&self, file_name: &str, cell_name: &str) -> Uri {
         let root = self.get_root_or_panic();
         let file_uri = Uri::from_file_path(root.join(file_name)).unwrap();
         Uri::parse(&format!(
@@ -298,7 +324,7 @@ impl TestTspServer {
     /// Each string becomes a separate code cell. The notebook is
     /// registered via `notebookDocument/didOpen` so the server tracks
     /// the cell URIs in `open_notebook_cells`.
-    pub fn open_notebook(&self, file_name: &str, cell_contents: Vec<&str>) {
+    pub(crate) fn open_notebook(&self, file_name: &str, cell_contents: Vec<&str>) {
         let root = self.get_root_or_panic();
         let notebook_path = root.join(file_name);
         let notebook_uri = Uri::from_file_path(&notebook_path).unwrap().to_string();
@@ -340,7 +366,7 @@ impl TestTspServer {
         }));
     }
 
-    pub fn did_open(&self, file: &'static str) {
+    pub(crate) fn did_open(&self, file: &'static str) {
         let path = self.get_root_or_panic().join(file);
         self.send_message(Message::Notification(Notification {
             method: "textDocument/didOpen".to_owned(),
@@ -356,7 +382,7 @@ impl TestTspServer {
         }));
     }
 
-    pub fn did_change(&self, file: &'static str, content: &str, version: i32) {
+    pub(crate) fn did_change(&self, file: &'static str, content: &str, version: i32) {
         let path = self.get_root_or_panic().join(file);
         self.send_message(Message::Notification(Notification {
             method: "textDocument/didChange".to_owned(),
@@ -373,7 +399,7 @@ impl TestTspServer {
         }));
     }
 
-    pub fn did_close(&self, file: &'static str) {
+    pub(crate) fn did_close(&self, file: &'static str) {
         let path = self.get_root_or_panic().join(file);
         self.send_message(Message::Notification(Notification {
             method: "textDocument/didClose".to_owned(),
@@ -386,7 +412,7 @@ impl TestTspServer {
         }));
     }
 
-    pub fn did_change_watched_files(&self, file: &'static str, change_type: &str) {
+    pub(crate) fn did_change_watched_files(&self, file: &'static str, change_type: &str) {
         let path = self.get_root_or_panic().join(file);
         let file_change_type = match change_type {
             "created" => 1, // CREATED
@@ -406,7 +432,7 @@ impl TestTspServer {
         }));
     }
 
-    pub fn get_initialize_params(&self, settings: &InitializeSettings) -> Value {
+    pub(crate) fn get_initialize_params(&self, settings: &InitializeSettings) -> Value {
         let mut params: Value = serde_json::json!({
             "rootPath": "/",
             "processId": std::process::id(),
@@ -460,14 +486,14 @@ impl TestTspServer {
     }
 }
 
-pub struct TestTspClient {
+pub(crate) struct TestTspClient {
     receiver: crossbeam_channel::Receiver<Message>,
     timeout: Duration,
     root: Option<PathBuf>,
 }
 
 impl TestTspClient {
-    pub fn new(receiver: crossbeam_channel::Receiver<Message>) -> Self {
+    pub(crate) fn new(receiver: crossbeam_channel::Receiver<Message>) -> Self {
         Self {
             receiver,
             timeout: Duration::from_secs(25),
@@ -475,7 +501,7 @@ impl TestTspClient {
         }
     }
 
-    pub fn expect_message_helper<F>(&self, expected_msg: Message, should_skip: F)
+    pub(crate) fn expect_message_helper<F>(&self, expected_msg: Message, should_skip: F)
     where
         F: Fn(&Message) -> bool,
     {
@@ -507,13 +533,13 @@ impl TestTspClient {
         }
     }
 
-    pub fn expect_response(&self, expected_response: Response) {
+    pub(crate) fn expect_response(&self, expected_response: Response) {
         self.expect_message_helper(Message::Response(expected_response), |msg| {
             matches!(msg, Message::Notification(_) | Message::Request(_))
         });
     }
 
-    pub fn expect_any_message(&self) {
+    pub(crate) fn expect_any_message(&self) {
         match self.receiver.recv_timeout(self.timeout) {
             Ok(msg) => {
                 eprintln!(
@@ -530,7 +556,7 @@ impl TestTspClient {
         }
     }
 
-    pub fn receive_any_message(&self) -> Message {
+    pub(crate) fn receive_any_message(&self) -> Message {
         match self.receiver.recv_timeout(self.timeout) {
             Ok(msg) => {
                 eprintln!(
@@ -550,7 +576,7 @@ impl TestTspClient {
 
     /// Receive messages until a Response is found, skipping any Notification
     /// or Request messages. Returns the Response.
-    pub fn receive_response_skip_notifications(&self) -> Response {
+    pub(crate) fn receive_response_skip_notifications(&self) -> Response {
         loop {
             match self.receiver.recv_timeout(self.timeout) {
                 Ok(msg) => {
@@ -575,7 +601,7 @@ impl TestTspClient {
 
     /// Receive messages until a Notification with the given method is found,
     /// skipping any other messages. Returns the notification params.
-    pub fn expect_notification(&self, method: &str) -> serde_json::Value {
+    pub(crate) fn expect_notification(&self, method: &str) -> serde_json::Value {
         loop {
             match self.receiver.recv_timeout(self.timeout) {
                 Ok(msg) => {
@@ -601,18 +627,18 @@ impl TestTspClient {
     }
 }
 
-pub struct TspInteraction {
+pub(crate) struct TspInteraction {
     pub server: TestTspServer,
     pub client: TestTspClient,
 }
 
 impl TspInteraction {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::with_config(None)
     }
 
     /// Starts a server as `pyrefly tsp --config <config>` would.
-    pub fn with_config(config: Option<PathBuf>) -> Self {
+    pub(crate) fn with_config(config: Option<PathBuf>) -> Self {
         init_test();
 
         let ((conn_server, server_reader), (conn_client, _client_reader)) = Connection::memory();
@@ -653,7 +679,7 @@ impl TspInteraction {
         Self { server, client }
     }
 
-    pub fn initialize(&mut self, settings: InitializeSettings) {
+    pub(crate) fn initialize(&mut self, settings: InitializeSettings) {
         self.server
             .send_initialize(self.server.get_initialize_params(&settings));
         self.client.expect_any_message();
@@ -668,7 +694,7 @@ impl TspInteraction {
         }
     }
 
-    pub fn shutdown(&self) {
+    pub(crate) fn shutdown(&self) {
         let shutdown_id = RequestId::from(999);
         self.server.send_shutdown(shutdown_id.clone());
 
@@ -681,7 +707,7 @@ impl TspInteraction {
         self.server.send_exit();
     }
 
-    pub fn set_root(&mut self, root: PathBuf) {
+    pub(crate) fn set_root(&mut self, root: PathBuf) {
         self.server.root = Some(root.clone());
         self.client.root = Some(root);
     }
@@ -693,7 +719,7 @@ impl TspInteraction {
 
 /// Create a minimal `pyproject.toml` so pyrefly recognises the directory as a
 /// project root.
-pub fn write_pyproject(dir: &std::path::Path) {
+pub(crate) fn write_pyproject(dir: &std::path::Path) {
     let content = r#"[build-system]
 requires = ["setuptools"]
 build-backend = "setuptools.build_meta"
@@ -707,7 +733,7 @@ version = "1.0.0"
 
 /// Send a `typeServer/getSnapshot` request and return the current snapshot
 /// value from the TSP server.
-pub fn get_current_snapshot(tsp: &mut TspInteraction, expected_id: i32) -> i32 {
+pub(crate) fn get_current_snapshot(tsp: &mut TspInteraction, expected_id: i32) -> i32 {
     tsp.server.get_snapshot();
     let resp = tsp.client.receive_response_skip_notifications();
     assert_eq!(resp.id, RequestId::from(expected_id));

@@ -18,7 +18,7 @@ use crate::state::state::TransactionData;
 /// `TransactionManager` aims to always produce a transaction that contains the up-to-date
 /// in-memory contents.
 #[derive(Default)]
-pub struct TransactionManager<'a> {
+pub(crate) struct TransactionManager<'a> {
     /// Invariant:
     /// If it's None, then the main `State` already contains up-to-date checked content
     /// of all in-memory files.
@@ -29,7 +29,7 @@ pub struct TransactionManager<'a> {
 impl<'a> TransactionManager<'a> {
     #[expect(clippy::result_large_err)] // Both results are basically the same size
     /// Produce a possibly committable transaction in order to recheck in-memory files.
-    pub fn get_possibly_committable_transaction(
+    pub(crate) fn get_possibly_committable_transaction(
         &mut self,
         state: &'a State,
     ) -> Result<CommittingTransaction<'a>, Transaction<'a>> {
@@ -59,7 +59,7 @@ impl<'a> TransactionManager<'a> {
     ///
     /// If we were unable to restore a transaction from saved state, we create a fresh transaction.
     /// Callers may need to re-validate open files in this case.
-    pub fn non_committable_transaction(&mut self, state: &'a State) -> Transaction<'a> {
+    pub(crate) fn non_committable_transaction(&mut self, state: &'a State) -> Transaction<'a> {
         let previous_blocking = match self.saved_state.take() {
             Some(saved_state) => match saved_state.restore() {
                 Ok(tx) => return tx,
@@ -76,7 +76,7 @@ impl<'a> TransactionManager<'a> {
     }
 
     /// This function should be called once we finished using transaction for an LSP request.
-    pub fn save(&mut self, transaction: Transaction<'a>, telemetry: &mut TelemetryEvent) {
+    pub(crate) fn save(&mut self, transaction: Transaction<'a>, telemetry: &mut TelemetryEvent) {
         self.saved_state = Some(transaction.save(telemetry))
     }
 }

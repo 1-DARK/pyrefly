@@ -90,7 +90,7 @@ struct QueryOutput {
 /// Given a path to a Python interpreter executable, query that interpreter for its
 /// version, platform, and site package path. Return an error in the case of failure during
 /// execution, parsing, or deserializing.
-pub fn query(interpreter: &Path) -> anyhow::Result<PythonEnvironment> {
+pub(crate) fn query(interpreter: &Path) -> anyhow::Result<PythonEnvironment> {
     let mut command = Command::new(interpreter);
     command.arg("-c");
     command.arg(QUERY_SCRIPT);

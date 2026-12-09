@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 const CONFIG_FILE: &str = "pyvenv.cfg";
 const CANDIDATE_DIRS: &[&str] = &[".venv", "venv", "env"];
-pub const ENV_VAR: &str = "VIRTUAL_ENV";
+pub(crate) const ENV_VAR: &str = "VIRTUAL_ENV";
 
 /// A venv root is any directory holding a `pyvenv.cfg`.
 fn is_venv_root(dir: &Path) -> bool {
@@ -37,7 +37,7 @@ fn find_interpreter(root: &Path) -> Option<PathBuf> {
 }
 
 /// Find the interpreter in a known virtual environment root.
-pub fn find_active(root: &Path) -> Option<PathBuf> {
+pub(crate) fn find_active(root: &Path) -> Option<PathBuf> {
     if is_venv_root(root) {
         find_interpreter(root)
     } else {

@@ -23,7 +23,7 @@ impl<T: TspInterface> TspServer<T> {
     /// For example, in `foo(4)` where `def foo(a: int | str)`, the expected
     /// type of the argument `4` is `int | str`. Where no expected-type context
     /// applies, this falls back to the computed type at the position.
-    pub fn handle_get_expected_type<'a>(
+    pub(crate) fn handle_get_expected_type<'a>(
         &'a self,
         ide_transaction_manager: &mut TransactionManager<'a>,
         telemetry_event: &mut TelemetryEvent,

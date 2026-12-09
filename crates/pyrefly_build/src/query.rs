@@ -37,8 +37,8 @@ use vec1::vec1;
 use crate::source_db::ConfigName;
 use crate::source_db::Target;
 
-pub mod buck;
-pub mod custom;
+pub(crate) mod buck;
+pub(crate) mod custom;
 
 pub(crate) fn path_is_from_stubs_package(path: &Path) -> bool {
     path.components().any(|component| {
@@ -79,7 +79,7 @@ pub(crate) enum Include {
 }
 
 impl Include {
-    pub fn path(path: InternedPath) -> Self {
+    pub(crate) fn path(path: InternedPath) -> Self {
         Self::Path(path)
     }
 
@@ -96,7 +96,7 @@ impl Include {
 /// Based on the buck2 exit code documentation:
 /// <https://buck2.build/docs/users/commands_extra/exit_codes/>
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum BuckExitReason {
+pub(crate) enum BuckExitReason {
     Success,
     UnknownFailure,
     InfraError,
@@ -115,7 +115,7 @@ pub enum BuckExitReason {
 }
 
 impl BuckExitReason {
-    pub fn from_exit_code(code: i32) -> Self {
+    pub(crate) fn from_exit_code(code: i32) -> Self {
         match code {
             0 => Self::Success,
             1 => Self::UnknownFailure,
@@ -175,7 +175,7 @@ fn format_parse_error_context(content: &str, error_line_1indexed: usize) -> Stri
     }
 }
 
-pub struct QueryResult {
+pub(crate) struct QueryResult {
     pub db: anyhow::Result<TargetManifestDatabase>,
     pub build_id: Option<String>,
     pub(crate) build_duration: Option<Duration>,
@@ -184,7 +184,7 @@ pub struct QueryResult {
     pub exit_reason: Option<BuckExitReason>,
 }
 
-pub trait SourceDbQuerier: Send + Sync + fmt::Debug {
+pub(crate) trait SourceDbQuerier: Send + Sync + fmt::Debug {
     /// Query the sourcedb for the set of files provided, running from the CWD.
     /// Returns the parsed source database or any errors that occurred, and an
     /// optional string representing a unique ID from the build system,
@@ -492,7 +492,9 @@ pub(crate) struct TargetManifestDatabase {
 impl TargetManifestDatabase {
     /// Consumes the raw database and produces a resolved map of targets to manifests,
     /// along with a list of any non-Python file types discovered by the BXL script.
-    pub fn produce_map(mut self) -> (SmallMap<Target, PythonLibraryManifest>, SmallSet<String>) {
+    pub(crate) fn produce_map(
+        mut self,
+    ) -> (SmallMap<Target, PythonLibraryManifest>, SmallSet<String>) {
         let mut result = SmallMap::new();
         let aliases: SmallMap<Target, Target> = self
             .db
@@ -538,7 +540,7 @@ mod tests {
     use super::*;
 
     impl TargetManifestDatabase {
-        pub fn new(db: SmallMap<Target, TargetManifest>, root: PathBuf) -> Self {
+        pub(crate) fn new(db: SmallMap<Target, TargetManifest>, root: PathBuf) -> Self {
             TargetManifestDatabase {
                 db,
                 root,
@@ -552,7 +554,7 @@ mod tests {
         /// We also add a few extra entries to model some of the behavior around multiple entries
         /// (i.e. multiple file paths corresponding to a module path, multiple module paths in
         /// different targets).
-        pub fn get_test_database() -> Self {
+        pub(crate) fn get_test_database() -> Self {
             TargetManifestDatabase::new(
                 smallmap! {
                     Target::from_string("//colorama:py-stubs".to_owned()) => TargetManifest::lib(
@@ -816,7 +818,7 @@ mod tests {
             }
         }
 
-        pub fn lib(
+        pub(crate) fn lib(
             srcs: &[(&str, &[&str])],
             deps: &[&str],
             buildfile: &str,

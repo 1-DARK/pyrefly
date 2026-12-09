@@ -21,20 +21,20 @@ struct CompletionMruEntry {
 }
 
 #[derive(Clone, Debug)]
-pub struct CompletionMru {
+pub(crate) struct CompletionMru {
     entries: VecDeque<CompletionMruEntry>,
     max_entries: usize,
 }
 
 impl CompletionMru {
-    pub fn new(max_entries: usize) -> Self {
+    pub(crate) fn new(max_entries: usize) -> Self {
         Self {
             entries: VecDeque::new(),
             max_entries,
         }
     }
 
-    pub fn record(&mut self, label: &str, auto_import_text: &str) {
+    pub(crate) fn record(&mut self, label: &str, auto_import_text: &str) {
         let needle = CompletionMruEntry {
             label: label.to_owned(),
             auto_import_text: auto_import_text.to_owned(),
@@ -48,7 +48,7 @@ impl CompletionMru {
         }
     }
 
-    pub fn index_for(&self, label: &str, auto_import_text: &str) -> Option<usize> {
+    pub(crate) fn index_for(&self, label: &str, auto_import_text: &str) -> Option<usize> {
         self.entries
             .iter()
             .position(|entry| entry.label == label && entry.auto_import_text == auto_import_text)

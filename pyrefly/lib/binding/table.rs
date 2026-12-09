@@ -15,15 +15,15 @@ pub trait TableKeyed<K> {
 
 #[macro_export]
 macro_rules! table {
-    (#[$($derive:tt)*] pub struct $name:ident(pub $t:tt)) => {
-        table!(@impl, [pub], #[$($derive)*] pub struct $name($t));
+    (#[$($derive:tt)*] $struct_vis:vis struct $name:ident(pub $t:tt)) => {
+        table!(@impl, [pub], #[$($derive)*] $struct_vis struct $name($t));
     };
-    (#[$($derive:tt)*] pub struct $name:ident($t:tt)) => {
-        table!(@impl, [], #[$($derive)*] pub struct $name($t));
+    (#[$($derive:tt)*] $struct_vis:vis struct $name:ident($t:tt)) => {
+        table!(@impl, [], #[$($derive)*] $struct_vis struct $name($t));
     };
-    (@impl, [$($vis:tt)*], #[$($derive:tt)*] pub struct $name:ident($t:tt)) => {
+    (@impl, [$($vis:tt)*], #[$($derive:tt)*] $struct_vis:vis struct $name:ident($t:tt)) => {
         #[$($derive)*]
-        pub struct $name {
+        $struct_vis struct $name {
             $($vis)* types: $t<$crate::binding::binding::Key>,
             $($vis)* expectations: $t<$crate::binding::binding::KeyExpect>,
             $($vis)* type_aliases: $t<$crate::binding::binding::KeyTypeAlias>,

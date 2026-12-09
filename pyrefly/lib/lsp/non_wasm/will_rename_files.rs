@@ -161,7 +161,7 @@ impl<'a> RenameUsageVisitor<'a> {
 ///
 /// If the client supports `workspace.workspaceEdit.documentChanges`, the response will use
 /// `document_changes` instead of `changes` for better ordering guarantees and version checking.
-pub fn will_rename_files(
+pub(crate) fn will_rename_files(
     state: &State,
     transaction: &Transaction<'_>,
     params: RenameFilesParams,

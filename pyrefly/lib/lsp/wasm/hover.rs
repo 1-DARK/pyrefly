@@ -89,7 +89,7 @@ use crate::types::env::TypeEnv;
 static SPHINX_REFERENCE_PATTERN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r":([a-zA-Z0-9_-]+):`([^`]+)`").expect("invalid regex"));
 
-pub struct HoverValue {
+pub(crate) struct HoverValue {
     pub kind: Option<SymbolKind>,
     pub name: Option<String>,
     pub type_: Type,
@@ -105,14 +105,14 @@ pub struct HoverValue {
 /// Hover contents and whether another verbosity request can reveal more detail.
 ///
 /// Hover verbosity currently has two states: named nested unions or fully expanded unions.
-pub struct HoverResult {
+pub(crate) struct HoverResult {
     pub hover: Hover,
     pub can_increase_verbosity: bool,
 }
 
 /// Display knobs for a hover request. `verbosity_level > 0` expands named nested unions.
 #[derive(Debug, Clone, Copy)]
-pub struct HoverOptions {
+pub(crate) struct HoverOptions {
     pub show_go_to_links: bool,
     pub verbosity_level: usize,
 }
@@ -254,7 +254,7 @@ impl HoverValue {
         Some(url.to_string())
     }
 
-    pub fn format(&self, transaction: &Transaction, handle: &Handle) -> Hover {
+    pub(crate) fn format(&self, transaction: &Transaction, handle: &Handle) -> Hover {
         let type_env = transaction.type_env(handle);
         let docstring_formatted = match &self.docstring {
             Some(docstring) => {
@@ -1622,7 +1622,7 @@ fn inherited_method_docstring(
     })
 }
 
-pub fn get_hover(
+pub(crate) fn get_hover(
     transaction: &Transaction<'_>,
     handle: &Handle,
     position: TextSize,
@@ -1671,7 +1671,7 @@ fn resolve_property_accessors(
 }
 
 /// Build hover contents and report whether the compact type display can be expanded.
-pub fn get_hover_with_verbosity(
+pub(crate) fn get_hover_with_verbosity(
     transaction: &Transaction<'_>,
     handle: &Handle,
     position: TextSize,

@@ -59,7 +59,7 @@ const HEADER: &str = "enable-shape-type-comments";
 
 /// Which part of an annotation a `# shaped:` comment applies to.
 #[derive(Clone, Debug)]
-pub enum ShapeCommentTarget {
+pub(crate) enum ShapeCommentTarget {
     /// The payload is the shape string of `Shaped[<annotation>, "<payload>"]`.
     Append,
     /// The payload replaces the written type that the path of `.args[i]` indices
@@ -69,7 +69,7 @@ pub enum ShapeCommentTarget {
 
 /// A `# shapes:` comment.
 #[derive(Clone, Debug)]
-pub struct ShapeCommentDeclaration {
+pub(crate) struct ShapeCommentDeclaration {
     /// The range of `text` in the source.
     pub range: TextRange,
     /// The declared names, in the syntax of a `@shape_vars` string.
@@ -78,7 +78,7 @@ pub struct ShapeCommentDeclaration {
 
 /// A path through the written annotation to a complete type component.
 #[derive(Clone, Copy, Debug)]
-pub enum TypeComponentStep {
+pub(crate) enum TypeComponentStep {
     Argument(usize),
     UnionLeft,
     UnionRight,
@@ -86,7 +86,7 @@ pub enum TypeComponentStep {
 
 /// A `# shaped:` comment.
 #[derive(Clone, Debug)]
-pub struct ShapeCommentAnnotation {
+pub(crate) struct ShapeCommentAnnotation {
     /// The range of the whole comment.
     pub range: TextRange,
     /// The component within the enclosing annotation that owns this comment.
@@ -98,7 +98,7 @@ pub struct ShapeCommentAnnotation {
 
 /// The shape comments of a module, keyed by what they belong to.
 #[derive(Default, Debug)]
-pub struct ShapeComments {
+pub(crate) struct ShapeComments {
     /// Keyed by the range of the declaring function or class name.
     pub declarations: SmallMap<TextRange, ShapeCommentDeclaration>,
     /// Keyed by the whole written annotation, before string annotations are parsed.
@@ -126,7 +126,7 @@ enum Owner {
 }
 
 impl ShapeComments {
-    pub fn new(module: &ModModule, info: &ModuleInfo, errors: &ErrorCollector) -> Self {
+    pub(crate) fn new(module: &ModModule, info: &ModuleInfo, errors: &ErrorCollector) -> Self {
         let mut comments = Self::default();
         let contents = info.contents().as_str();
         let header_end = module

@@ -55,6 +55,6 @@ fn is_pytest_module(context: &ModuleAnswersContext) -> bool {
 /// We currently use the following heuristics:
 /// - If a class inherits from `unittest.TestCase`, we assume this is a test file.
 /// - If `pytest` is imported and at least one function starts with `test_`, we assume this is a test file.
-pub fn is_test_module(context: &ModuleAnswersContext) -> bool {
+pub(crate) fn is_test_module(context: &ModuleAnswersContext) -> bool {
     is_unittest_module(context) || is_pytest_module(context)
 }

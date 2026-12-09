@@ -80,14 +80,14 @@ impl TypeParameterBound {
 /// dimension -- while in a `Shaped` string, names that `@shape_vars` does not
 /// declare resolve through ordinary scopes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ShapeDeclarationKind {
+pub(crate) enum ShapeDeclarationKind {
     Jaxtyping,
     ShapeVars,
 }
 
 impl ShapeDeclarationKind {
     /// The decorator's spelling, for diagnostics.
-    pub fn decorator(self) -> &'static str {
+    pub(crate) fn decorator(self) -> &'static str {
         match self {
             Self::Jaxtyping => "@static_jaxtyping",
             Self::ShapeVars => "@shape_vars",
@@ -115,7 +115,7 @@ impl ShapeDeclarationKind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ShapeDeclarationOwner {
+pub(crate) enum ShapeDeclarationOwner {
     Function(Option<Idx<KeyClass>>),
     Class(Idx<KeyClass>),
 }
@@ -126,7 +126,7 @@ pub enum ShapeDeclarationOwner {
 /// resolved by lookup rather than discovery: every name a shape string may
 /// mention is known before any annotation is solved.
 #[derive(Clone, Debug)]
-pub struct ShapeDeclaration {
+pub(crate) struct ShapeDeclaration {
     kind: ShapeDeclarationKind,
     dims: Box<[Quantified]>,
     /// Range of the name carrying the declaration. Definitions that inherit a
@@ -136,11 +136,11 @@ pub struct ShapeDeclaration {
 }
 
 impl ShapeDeclaration {
-    pub fn kind(&self) -> ShapeDeclarationKind {
+    pub(crate) fn kind(&self) -> ShapeDeclarationKind {
         self.kind
     }
 
-    pub fn dims(&self) -> &[Quantified] {
+    pub(crate) fn dims(&self) -> &[Quantified] {
         &self.dims
     }
 
@@ -150,14 +150,14 @@ impl ShapeDeclaration {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ShapeCommentMode {
+pub(crate) enum ShapeCommentMode {
     Append,
     Replace,
 }
 
 /// A bound comment transformation, keyed by the written type it applies to.
 #[derive(Clone, Debug)]
-pub struct BoundShapeComment {
+pub(crate) struct BoundShapeComment {
     pub payload: Expr,
     pub range: TextRange,
     pub mode: ShapeCommentMode,
@@ -165,7 +165,7 @@ pub struct BoundShapeComment {
 
 /// Shape declarations and class boundaries, used to resolve shape expressions.
 #[derive(Clone, Debug, Default)]
-pub struct ShapeDeclarations {
+pub(crate) struct ShapeDeclarations {
     scopes: Vec<(TextRange, Arc<ShapeDeclaration>)>,
     classes: Vec<(TextRange, Idx<KeyClass>)>,
     pub(crate) comment_targets: SmallMap<TextRange, BoundShapeComment>,
@@ -177,14 +177,14 @@ pub struct ShapeDeclarations {
 }
 
 impl ShapeDeclarations {
-    pub fn finish(mut self) -> Self {
+    pub(crate) fn finish(mut self) -> Self {
         if self.scopes.is_empty() {
             self.classes.clear();
         }
         self
     }
 
-    pub fn push_class(&mut self, range: TextRange, class: Idx<KeyClass>) {
+    pub(crate) fn push_class(&mut self, range: TextRange, class: Idx<KeyClass>) {
         self.classes.push((range, class));
     }
 
@@ -219,11 +219,11 @@ impl ShapeDeclarations {
             })
     }
 
-    pub fn contains(&self, range: TextRange, kind: ShapeDeclarationKind) -> bool {
+    pub(crate) fn contains(&self, range: TextRange, kind: ShapeDeclarationKind) -> bool {
         self.enclosing(range).any(|scope| scope.kind == kind)
     }
 
-    pub fn resolve(
+    pub(crate) fn resolve(
         &self,
         range: TextRange,
         kind: ShapeDeclarationKind,
@@ -239,18 +239,18 @@ impl ShapeDeclarations {
     /// A dimension inherited from an enclosing definition is bound there, and
     /// binding it again here would produce a second variable of the same name
     /// that no longer substitutes against the first.
-    pub fn declared_by(&self, range: TextRange) -> Option<&ShapeDeclaration> {
+    pub(crate) fn declared_by(&self, range: TextRange) -> Option<&ShapeDeclaration> {
         self.scopes
             .iter()
             .find(|(_, scope)| scope.declared_at == range)
             .map(|(_, scope)| scope.as_ref())
     }
 
-    pub fn is_shaped_annotation(&self, range: TextRange) -> bool {
+    pub(crate) fn is_shaped_annotation(&self, range: TextRange) -> bool {
         self.shaped_annotations.contains_key(&range)
     }
 
-    pub fn shaped_annotation_metadata(&self, range: TextRange) -> Option<&str> {
+    pub(crate) fn shaped_annotation_metadata(&self, range: TextRange) -> Option<&str> {
         self.shaped_annotations.get(&range).map(Box::as_ref)
     }
 }

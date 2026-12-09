@@ -12,7 +12,7 @@ use crate::migration::config_option_migrater::ConfigOptionMigrater;
 use crate::migration::pyright::PyrightConfig;
 
 /// Configuration option for site package path
-pub struct SitePackagePath;
+pub(crate) struct SitePackagePath;
 
 impl ConfigOptionMigrater for SitePackagePath {
     fn migrate_from_mypy(

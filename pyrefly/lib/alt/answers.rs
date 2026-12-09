@@ -348,7 +348,7 @@ impl VisitMut<Type> for OverloadedCallee {
 }
 
 #[derive(Debug, Default)]
-pub struct Traces {
+pub(crate) struct Traces {
     types: SmallMap<TextRange, Arc<Type>>,
     /// A map from (range of callee, overload information)
     overloaded_callees: SmallMap<TextRange, OverloadedCallee>,
@@ -471,7 +471,7 @@ struct AlignedAnswer<T>(T);
 
 /// An answer allocation owned by its result table.
 #[doc(hidden)]
-pub struct AnswerBox<T>(Box<AlignedAnswer<T>>);
+pub(crate) struct AnswerBox<T>(Box<AlignedAnswer<T>>);
 
 /// An answer whose key type has been erased, mirroring `std::any::Any`.
 ///

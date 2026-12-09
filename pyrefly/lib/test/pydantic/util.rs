@@ -9,7 +9,7 @@ use pyrefly_python::ignore::TypeIgnoreUnknownTagBehavior;
 
 use crate::test::util::TestEnv;
 
-pub fn pydantic_env() -> TestEnv {
+pub(crate) fn pydantic_env() -> TestEnv {
     let path = std::env::var("PYDANTIC_TEST_PATH").expect("PYDANTIC_TEST_PATH must be set");
     // Modules omitted from this partial fixture are intentionally approximated as gradual.
     let env = TestEnv::new_with_site_package_paths(&[&path]).with_replace_imports_with_any(&[

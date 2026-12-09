@@ -24,7 +24,7 @@ impl<T: TspInterface> TspServer<T> {
     /// events of this server and `TspInterface::generation`. The protocol
     /// carries an `i32`, so the sum wraps. A client only compares snapshots for
     /// equality, so the snapshot still changes exactly when a counter changes.
-    pub fn get_snapshot(&self) -> i32 {
+    pub(crate) fn get_snapshot(&self) -> i32 {
         let sum = self
             .open_file_events
             .load(Ordering::Relaxed)

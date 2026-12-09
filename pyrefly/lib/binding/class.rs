@@ -247,7 +247,7 @@ impl<'a> BindingsBuilder<'a> {
         synthesized_base_classes
     }
 
-    pub fn class_def(&mut self, mut x: StmtClassDef, parent: &NestingContext) {
+    pub(crate) fn class_def(&mut self, mut x: StmtClassDef, parent: &NestingContext) {
         // See the matching comment in `function_def`: a nameless class comes from
         // parse-error recovery and defines nothing, but its decorators still do.
         if x.name.id.is_empty() {
@@ -780,7 +780,7 @@ impl<'a> BindingsBuilder<'a> {
     }
 
     /// Extracts the documentation of each field, keyed by the field's range.
-    pub fn extract_field_docstrings(body: &[Stmt]) -> SmallMap<TextRange, DocRanges> {
+    pub(crate) fn extract_field_docstrings(body: &[Stmt]) -> SmallMap<TextRange, DocRanges> {
         let mut field_docstrings = SmallMap::new();
         let mut first_function_ranges = SmallMap::new();
 
@@ -1330,7 +1330,7 @@ impl<'a> BindingsBuilder<'a> {
         );
     }
 
-    pub fn synthesize_enum_def(
+    pub(crate) fn synthesize_enum_def(
         &mut self,
         name: &ExprName,
         parent: &NestingContext,
@@ -1452,7 +1452,7 @@ impl<'a> BindingsBuilder<'a> {
 
     // This functional form supports renaming illegal identifiers and specifying defaults
     // but cannot specify the type of each element
-    pub fn synthesize_collections_named_tuple_def(
+    pub(crate) fn synthesize_collections_named_tuple_def(
         &mut self,
         class_name: Identifier,
         parent: &NestingContext,
@@ -1562,7 +1562,7 @@ impl<'a> BindingsBuilder<'a> {
     }
 
     // This functional form allows specifying types for each element, but not default values
-    pub fn synthesize_typing_named_tuple_def(
+    pub(crate) fn synthesize_typing_named_tuple_def(
         &mut self,
         class_name: Identifier,
         parent: &NestingContext,
@@ -1616,7 +1616,7 @@ impl<'a> BindingsBuilder<'a> {
     }
 
     // Synthesize a class definition for NewType
-    pub fn synthesize_typing_new_type(
+    pub(crate) fn synthesize_typing_new_type(
         &mut self,
         name: &ExprName,
         parent: &NestingContext,
@@ -1661,7 +1661,7 @@ impl<'a> BindingsBuilder<'a> {
         );
     }
 
-    pub fn synthesize_typed_dict_def(
+    pub(crate) fn synthesize_typed_dict_def(
         &mut self,
         name: &ExprName,
         parent: &NestingContext,
@@ -1763,7 +1763,7 @@ impl<'a> BindingsBuilder<'a> {
     }
 
     // Check that the variable name in a functional class definition matches the first argument string
-    pub fn check_functional_definition_name(
+    pub(crate) fn check_functional_definition_name(
         &mut self,
         name: &Name,
         arg: &Expr,

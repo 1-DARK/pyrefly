@@ -25,7 +25,7 @@ use crate::migration::sub_configs::SubConfigs;
 use crate::migration::type_checking_mode::TypeCheckingMode;
 use crate::migration::untyped_def_behavior::UntypedDefBehaviorConfig;
 
-pub fn parse_mypy_config(ini_path: &Path) -> anyhow::Result<ConfigFile> {
+pub(crate) fn parse_mypy_config(ini_path: &Path) -> anyhow::Result<ConfigFile> {
     let mut default = IniDefault::default();
     // Need to set this to properly parse things like the PyTorch mypy.ini file,
     // Which has a multiline `files` comment that gets parsed incorrectly without this.

@@ -528,7 +528,6 @@ mod test {
     use pyrefly_util::globs::Globs;
     use pyrefly_util::globs::HiddenDirFilter;
     use pyrefly_util::thread_pool::TEST_THREAD_COUNT;
-    use tempfile;
 
     use super::*;
     use crate::test::util::TestEnv;

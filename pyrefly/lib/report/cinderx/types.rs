@@ -30,7 +30,7 @@ use xxhash_rust::xxh64::Xxh64;
 /// Each variant maps to a category of Python type that CinderX cares about.
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind")]
-pub enum StructuredType {
+pub(crate) enum StructuredType {
     /// Real Python class with qualified name and type arguments.
     /// Covers ClassType, TypedDict, and other types backed by actual Python classes.
     #[serde(rename = "class")]
@@ -96,7 +96,7 @@ pub enum StructuredType {
 
 /// A single entry in the type table: structured type + structural hash.
 #[derive(Debug, Clone, Serialize)]
-pub struct TypeTableEntry {
+pub(crate) struct TypeTableEntry {
     #[serde(flatten)]
     pub ty: StructuredType,
     pub hash: u64,
@@ -113,7 +113,7 @@ pub struct TypeTableEntry {
 /// without the narrow and `is_narrowed_mismatch` indicates whether the narrowed
 /// and unnarrowed types differ structurally.
 #[derive(Debug, Clone, Serialize)]
-pub struct LocatedType {
+pub(crate) struct LocatedType {
     #[serde(rename = "loc")]
     pub location: PythonASTRange,
     #[serde(rename = "type")]

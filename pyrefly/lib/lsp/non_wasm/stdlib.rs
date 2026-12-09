@@ -12,7 +12,7 @@ use pyrefly_util::arc_id::ArcId;
 
 use crate::lsp::non_wasm::type_error_display_status::TypeErrorDisplayStatus;
 
-pub fn should_show_stdlib_error(
+pub(crate) fn should_show_stdlib_error(
     config: &ArcId<ConfigFile>,
     type_error_status: TypeErrorDisplayStatus,
     path: &Path,

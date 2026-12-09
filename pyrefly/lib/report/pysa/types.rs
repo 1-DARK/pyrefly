@@ -28,7 +28,7 @@ use crate::types::env::TypeEnv;
 
 /// Modifier that was stripped from a type to extract the underlying class.
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum TypeModifier {
+pub(crate) enum TypeModifier {
     Optional,               // Optional[T]
     Coroutine,              // Coroutine[<...>]
     Awaitable,              // Awaitable[T]
@@ -39,14 +39,14 @@ pub enum TypeModifier {
 
 /// A class reference along with the modifiers that were stripped to extract it.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct ClassWithModifiers {
+pub(crate) struct ClassWithModifiers {
     pub class: ClassRef,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub modifiers: Vec<TypeModifier>,
 }
 
 impl ClassWithModifiers {
-    pub fn new(class: ClassRef) -> ClassWithModifiers {
+    pub(crate) fn new(class: ClassRef) -> ClassWithModifiers {
         ClassWithModifiers {
             class,
             modifiers: Vec::new(),
@@ -56,7 +56,7 @@ impl ClassWithModifiers {
 
 // List of class names that a type refers to, after stripping Optional and Awaitable.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, Hash)]
-pub struct ClassNamesFromType {
+pub(crate) struct ClassNamesFromType {
     pub classes: Vec<ClassWithModifiers>,
     // Is there an element (after stripping) that isn't a class name?
     #[serde(skip_serializing_if = "<&bool>::not")]
@@ -65,7 +65,7 @@ pub struct ClassNamesFromType {
 
 /// Information needed from Pysa about a type.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, Hash)]
-pub struct PysaType {
+pub(crate) struct PysaType {
     // Pretty string representation of the type. Usually meant for the user.
     pub string: String,
 
@@ -78,7 +78,7 @@ pub struct PysaType {
 }
 
 impl ClassNamesFromType {
-    pub fn from_class(class: &Class, context: &ModuleContext) -> ClassNamesFromType {
+    pub(crate) fn from_class(class: &Class, context: &ModuleContext) -> ClassNamesFromType {
         ClassNamesFromType {
             classes: vec![ClassWithModifiers::new(ClassRef::from_class(
                 class, context,
@@ -88,7 +88,10 @@ impl ClassNamesFromType {
     }
 
     #[cfg(test)]
-    pub fn from_classes(class_names: Vec<ClassRef>, is_exhaustive: bool) -> ClassNamesFromType {
+    pub(crate) fn from_classes(
+        class_names: Vec<ClassRef>,
+        is_exhaustive: bool,
+    ) -> ClassNamesFromType {
         ClassNamesFromType {
             classes: class_names
                 .into_iter()
@@ -98,7 +101,7 @@ impl ClassNamesFromType {
         }
     }
 
-    pub fn not_a_class() -> ClassNamesFromType {
+    pub(crate) fn not_a_class() -> ClassNamesFromType {
         ClassNamesFromType {
             classes: vec![],
             is_exhaustive: false,
@@ -109,27 +112,27 @@ impl ClassNamesFromType {
         self.classes.is_empty()
     }
 
-    pub fn prepend_optional(self) -> ClassNamesFromType {
+    pub(crate) fn prepend_optional(self) -> ClassNamesFromType {
         self.prepend_modifier(TypeModifier::Optional)
     }
 
-    pub fn prepend_awaitable(self) -> ClassNamesFromType {
+    pub(crate) fn prepend_awaitable(self) -> ClassNamesFromType {
         self.prepend_modifier(TypeModifier::Awaitable)
     }
 
-    pub fn prepend_coroutine(self) -> ClassNamesFromType {
+    pub(crate) fn prepend_coroutine(self) -> ClassNamesFromType {
         self.prepend_modifier(TypeModifier::Coroutine)
     }
 
-    pub fn prepend_typevar_bound(self) -> ClassNamesFromType {
+    pub(crate) fn prepend_typevar_bound(self) -> ClassNamesFromType {
         self.prepend_modifier(TypeModifier::TypeVariableBound)
     }
 
-    pub fn prepend_typevar_constraint(self) -> ClassNamesFromType {
+    pub(crate) fn prepend_typevar_constraint(self) -> ClassNamesFromType {
         self.prepend_modifier(TypeModifier::TypeVariableConstraint)
     }
 
-    pub fn prepend_modifier(mut self, modifier: TypeModifier) -> ClassNamesFromType {
+    pub(crate) fn prepend_modifier(mut self, modifier: TypeModifier) -> ClassNamesFromType {
         for class in &mut self.classes {
             class.modifiers.insert(0, modifier);
         }
@@ -149,7 +152,7 @@ impl ClassNamesFromType {
     }
 }
 
-pub fn string_for_type(env: &dyn TypeEnv, type_: &Type) -> String {
+pub(crate) fn string_for_type(env: &dyn TypeEnv, type_: &Type) -> String {
     let mut ctx = TypeDisplayContext::new(env, &[type_]);
     ctx.always_display_module_name_except_builtins();
     ctx.display(type_).to_string()
@@ -222,7 +225,7 @@ fn strip_typevar(type_: &Type, env: &dyn TypeEnv) -> Option<TypeVariableRestrict
     }
 }
 
-pub fn has_superclass(class: &Class, want: &Class, context: &ModuleContext) -> bool {
+pub(crate) fn has_superclass(class: &Class, want: &Class, context: &ModuleContext) -> bool {
     context
         .resolver
         .with_solver("pysa_has_superclass", |solver| {
@@ -347,7 +350,7 @@ fn get_classes_of_type(type_: &Type, context: &ModuleContext) -> ClassNamesFromT
 }
 
 /// Apply normalization to a type before exporting it to Pysa.
-pub fn preprocess_type(type_: &Type, context: &ModuleAnswersContext) -> Type {
+pub(crate) fn preprocess_type(type_: &Type, context: &ModuleAnswersContext) -> Type {
     let type_ = type_.clone();
     // Promote `Literal[..]` into `str` or `int`.
     let type_ = type_.promote(&context.stdlib);
@@ -356,7 +359,7 @@ pub fn preprocess_type(type_: &Type, context: &ModuleAnswersContext) -> Type {
 
 impl PysaType {
     #[cfg(test)]
-    pub fn new(string: String, class_names: ClassNamesFromType) -> PysaType {
+    pub(crate) fn new(string: String, class_names: ClassNamesFromType) -> PysaType {
         PysaType {
             string,
             scalar_type_properties: ScalarTypeProperties {
@@ -370,30 +373,30 @@ impl PysaType {
     }
 
     #[cfg(test)]
-    pub fn with_is_bool(mut self, is_bool: bool) -> PysaType {
+    pub(crate) fn with_is_bool(mut self, is_bool: bool) -> PysaType {
         self.scalar_type_properties.is_bool = is_bool;
         self
     }
 
     #[cfg(test)]
-    pub fn with_is_int(mut self, is_int: bool) -> PysaType {
+    pub(crate) fn with_is_int(mut self, is_int: bool) -> PysaType {
         self.scalar_type_properties.is_int = is_int;
         self
     }
 
     #[cfg(test)]
-    pub fn with_is_float(mut self, is_float: bool) -> PysaType {
+    pub(crate) fn with_is_float(mut self, is_float: bool) -> PysaType {
         self.scalar_type_properties.is_float = is_float;
         self
     }
 
     #[cfg(test)]
-    pub fn with_is_enum(mut self, is_enum: bool) -> PysaType {
+    pub(crate) fn with_is_enum(mut self, is_enum: bool) -> PysaType {
         self.scalar_type_properties.is_enum = is_enum;
         self
     }
 
-    pub fn from_type(type_: &Type, context: &ModuleContext) -> PysaType {
+    pub(crate) fn from_type(type_: &Type, context: &ModuleContext) -> PysaType {
         let type_ = preprocess_type(type_, &context.answers_context);
         let string = string_for_type(context.resolver.type_env(), &type_);
 
@@ -405,12 +408,12 @@ impl PysaType {
     }
 
     #[cfg(test)]
-    pub fn from_class_type(class_type: &ClassType, context: &ModuleContext) -> PysaType {
+    pub(crate) fn from_class_type(class_type: &ClassType, context: &ModuleContext) -> PysaType {
         PysaType::from_type(&Type::ClassType(class_type.clone()), context)
     }
 
     #[cfg(test)]
-    pub fn from_class(class: &Class, context: &ModuleContext) -> PysaType {
+    pub(crate) fn from_class(class: &Class, context: &ModuleContext) -> PysaType {
         PysaType::from_type(
             &Type::ClassType(ClassType::new(class.dupe(), Default::default())),
             context,
@@ -418,7 +421,7 @@ impl PysaType {
     }
 
     #[cfg(test)]
-    pub fn any_implicit() -> PysaType {
+    pub(crate) fn any_implicit() -> PysaType {
         PysaType {
             string: "Unknown".to_owned(),
             scalar_type_properties: ScalarTypeProperties::none(),
@@ -427,7 +430,7 @@ impl PysaType {
     }
 
     #[cfg(test)]
-    pub fn none() -> PysaType {
+    pub(crate) fn none() -> PysaType {
         PysaType {
             string: "None".to_owned(),
             scalar_type_properties: ScalarTypeProperties::none(),
@@ -437,7 +440,7 @@ impl PysaType {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, Copy, Hash, PartialOrd, Ord)]
-pub struct ScalarTypeProperties {
+pub(crate) struct ScalarTypeProperties {
     // Whether the type is a bool/int/float/enum, after stripping Optional and Awaitable.
     #[serde(skip_serializing_if = "<&bool>::not")]
     pub is_bool: bool,
@@ -450,7 +453,7 @@ pub struct ScalarTypeProperties {
 }
 
 impl ScalarTypeProperties {
-    pub fn from_type(type_: &Type, context: &ModuleContext) -> ScalarTypeProperties {
+    pub(crate) fn from_type(type_: &Type, context: &ModuleContext) -> ScalarTypeProperties {
         let type_ = preprocess_type(type_, &context.answers_context);
         Self::from_preprocessed_type(&type_, context)
     }
@@ -480,7 +483,7 @@ impl ScalarTypeProperties {
         }
     }
 
-    pub fn none() -> ScalarTypeProperties {
+    pub(crate) fn none() -> ScalarTypeProperties {
         ScalarTypeProperties {
             is_bool: false,
             is_int: false,
@@ -490,12 +493,12 @@ impl ScalarTypeProperties {
     }
 
     #[allow(clippy::trivially_copy_pass_by_ref)]
-    pub fn is_none(&self) -> bool {
+    pub(crate) fn is_none(&self) -> bool {
         *self == Self::none()
     }
 
     #[cfg(test)]
-    pub fn int() -> ScalarTypeProperties {
+    pub(crate) fn int() -> ScalarTypeProperties {
         ScalarTypeProperties {
             is_bool: false,
             is_int: true,
@@ -505,7 +508,7 @@ impl ScalarTypeProperties {
     }
 
     #[cfg(test)]
-    pub fn bool() -> ScalarTypeProperties {
+    pub(crate) fn bool() -> ScalarTypeProperties {
         ScalarTypeProperties {
             is_bool: true,
             is_int: true,
@@ -515,7 +518,7 @@ impl ScalarTypeProperties {
     }
 
     #[cfg(test)]
-    pub fn float() -> ScalarTypeProperties {
+    pub(crate) fn float() -> ScalarTypeProperties {
         ScalarTypeProperties {
             is_bool: false,
             is_int: false,
@@ -525,7 +528,7 @@ impl ScalarTypeProperties {
     }
 }
 
-pub fn is_callable_like(ty: &Type) -> bool {
+pub(crate) fn is_callable_like(ty: &Type) -> bool {
     match ty {
         Type::Function(_) => true,
         Type::Callable(_) => true,
@@ -541,7 +544,7 @@ pub fn is_callable_like(ty: &Type) -> bool {
     }
 }
 
-pub fn is_bound_method_like(ty: &Type) -> bool {
+pub(crate) fn is_bound_method_like(ty: &Type) -> bool {
     match ty {
         Type::BoundMethod(_) => true,
         Type::Overload(_) => true,

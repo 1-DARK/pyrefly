@@ -5,6 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+#![warn(unreachable_pub)]
 #![warn(clippy::all)]
 #![allow(clippy::enum_variant_names)]
 #![allow(clippy::manual_flatten)]

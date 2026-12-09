@@ -13,7 +13,7 @@ use pyrefly_python::PYTHON_EXTENSIONS;
 use pyrefly_util::events::CategorizedEvents;
 use starlark_map::small_set::SmallSet;
 
-pub fn should_requery_build_system(events: &CategorizedEvents) -> bool {
+pub(crate) fn should_requery_build_system(events: &CategorizedEvents) -> bool {
     static PYTHON_SUFFIXES: LazyLock<SmallSet<OsString>> = LazyLock::new(|| {
         PYTHON_EXTENSIONS
             .iter()

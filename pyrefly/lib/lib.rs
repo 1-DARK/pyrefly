@@ -8,6 +8,8 @@
 //! Pyrefly's only library API is the experimental [`embed`] module. Everything else is
 //! internal to Pyrefly.
 
+// The wasm build has no `library` module, so items that only it re-exports look unreachable.
+#![cfg_attr(not(target_arch = "wasm32"), warn(unreachable_pub))]
 #![warn(clippy::all)]
 #![allow(clippy::enum_variant_names)]
 #![allow(clippy::manual_flatten)]

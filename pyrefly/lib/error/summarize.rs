@@ -67,7 +67,7 @@ fn get_errors_per_file(
 /// path_index = 0 groups by /alpha, path_index = 1 groups by /alpha/beta,
 /// and path_index = 2 groups by alpha/beta/gamma.
 /// If the path_index is larger than the number of components in the path, then the entire path is used.
-pub fn print_error_summary(errors: &[impl ReportedError]) {
+pub(crate) fn print_error_summary(errors: &[impl ReportedError]) {
     // TODO: Consider output formatting.
     let path_errors = get_errors_per_file(errors);
     eprintln!("=== Error Summary ===");

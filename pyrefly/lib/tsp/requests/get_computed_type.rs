@@ -22,7 +22,7 @@ impl<T: TspInterface> TspServer<T> {
     /// The computed type reflects the type checker's analysis of the code
     /// flow — e.g. after narrowing inside an `isinstance` guard the computed
     /// type of a variable may be more specific than its declared annotation.
-    pub fn handle_get_computed_type<'a>(
+    pub(crate) fn handle_get_computed_type<'a>(
         &'a self,
         ide_transaction_manager: &mut TransactionManager<'a>,
         telemetry_event: &mut TelemetryEvent,

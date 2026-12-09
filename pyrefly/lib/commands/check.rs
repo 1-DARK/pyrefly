@@ -1308,7 +1308,7 @@ fn write_error_codeclimate_to_console(
 
 /// Creates the state for a command that runs over `files_to_check`, with the handles of the files.
 /// Fails if the source database cannot resolve the files.
-pub fn state_and_handles(
+pub(crate) fn state_and_handles(
     files_to_check: &dyn Includes,
     config_finder: ConfigFinder,
     thread_count: ThreadCount,

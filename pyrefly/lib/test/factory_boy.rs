@@ -6,4 +6,4 @@
  */
 
 #![cfg(test)]
-pub mod util;
+pub(crate) mod util;

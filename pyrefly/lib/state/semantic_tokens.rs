@@ -155,7 +155,7 @@ fn maybe_add_magic_function_modifier(
     }
 }
 
-pub struct SemanticTokensLegends {
+pub(crate) struct SemanticTokensLegends {
     token_types_index: HashMap<SemanticTokenTypes, u32>,
     token_modifiers_index: HashMap<SemanticTokenModifiers, u32>,
 }
@@ -222,7 +222,7 @@ impl SemanticTokensLegends {
         ]
     }
 
-    pub fn lsp_semantic_token_legends() -> SemanticTokensLegend {
+    pub(crate) fn lsp_semantic_token_legends() -> SemanticTokensLegend {
         SemanticTokensLegend {
             token_types: Self::token_type_order()
                 .into_iter()
@@ -235,7 +235,7 @@ impl SemanticTokensLegends {
         }
     }
 
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let mut token_types_index = HashMap::new();
         let mut token_modifiers_index = HashMap::new();
         for (i, token_type) in Self::token_type_order().into_iter().enumerate() {
@@ -250,7 +250,7 @@ impl SemanticTokensLegends {
         }
     }
 
-    pub fn convert_tokens_into_lsp_semantic_tokens(
+    pub(crate) fn convert_tokens_into_lsp_semantic_tokens(
         &self,
         tokens: &[SemanticTokenWithFullRange],
         module_info: Module,
@@ -325,7 +325,7 @@ impl SemanticTokensLegends {
     }
 
     #[cfg(test)]
-    pub fn get_modifiers(&self, token_modifiers_bitset: u32) -> Vec<SemanticTokenModifiers> {
+    pub(crate) fn get_modifiers(&self, token_modifiers_bitset: u32) -> Vec<SemanticTokenModifiers> {
         let mut modifiers = Vec::new();
         for (modifier, index) in &self.token_modifiers_index {
             let singleton_set = (1 << *index) as u32;
@@ -341,7 +341,7 @@ impl SemanticTokensLegends {
 
 /// The semantic tokens last sent to the client for each document.
 #[derive(Default)]
-pub struct SentSemanticTokens {
+pub(crate) struct SentSemanticTokens {
     next_result_id: usize,
     by_uri: HashMap<Uri, SemanticTokens>,
 }
@@ -362,7 +362,7 @@ impl SentSemanticTokens {
     }
 
     /// Gives `data` a new result id and records it as sent for `uri`.
-    pub fn send_full(&mut self, uri: &Uri, data: Vec<SemanticToken>) -> SemanticTokens {
+    pub(crate) fn send_full(&mut self, uri: &Uri, data: Vec<SemanticToken>) -> SemanticTokens {
         SemanticTokens {
             result_id: Some(self.record(uri, data.clone())),
             data,
@@ -371,7 +371,7 @@ impl SentSemanticTokens {
 
     /// Sends the edits from the tokens named by `previous_result_id`, if they are the last
     /// tokens sent for `uri`, and the full tokens otherwise.
-    pub fn send_delta(
+    pub(crate) fn send_delta(
         &mut self,
         uri: &Uri,
         previous_result_id: &str,
@@ -393,7 +393,7 @@ impl SentSemanticTokens {
     }
 
     /// Forgets the tokens sent for each document that `keep` rejects.
-    pub fn retain(&mut self, keep: impl Fn(&Uri) -> bool) {
+    pub(crate) fn retain(&mut self, keep: impl Fn(&Uri) -> bool) {
         self.by_uri.retain(|uri, _| keep(uri));
     }
 }
@@ -575,13 +575,13 @@ fn collect_interpolated_string_ranges(
     }
 }
 
-pub struct SemanticTokenWithFullRange {
+pub(crate) struct SemanticTokenWithFullRange {
     pub range: TextRange,
     pub token_type: SemanticTokenTypes,
     pub token_modifiers: Vec<SemanticTokenModifiers>,
 }
 
-pub struct SemanticTokenBuilder<'a> {
+pub(crate) struct SemanticTokenBuilder<'a> {
     source: &'a str,
     /// Whether the binding step parsed the string literal at a range as a forward reference.
     is_forward_ref: &'a dyn Fn(TextRange) -> bool,
@@ -599,7 +599,7 @@ pub struct SemanticTokenBuilder<'a> {
 }
 
 impl<'a> SemanticTokenBuilder<'a> {
-    pub fn new(
+    pub(crate) fn new(
         source: &'a str,
         is_forward_ref: &'a dyn Fn(TextRange) -> bool,
         is_redefinition: &'a dyn Fn(&Name, TextRange) -> bool,
@@ -704,7 +704,7 @@ impl<'a> SemanticTokenBuilder<'a> {
     /// that call one, like `len` in `len(x)`. A client that augments syntax tokens colors
     /// operators itself, but it does not know which ones are overridden. Call this before
     /// `process_syntax_tokens`, which then skips these operators, and before `process_ast`.
-    pub fn process_overridden(
+    pub(crate) fn process_overridden(
         &mut self,
         operators: impl IntoIterator<Item = (TextRange, SemanticTokenTypes)>,
         callees: impl IntoIterator<Item = TextRange>,
@@ -718,7 +718,7 @@ impl<'a> SemanticTokenBuilder<'a> {
 
     /// Add only escape sequence tokens, for a client that augments syntax tokens. Such a
     /// client colors strings itself, but it does not know where escape sequences are.
-    pub fn process_escape_sequences(&mut self, tokens: &Tokens, source: &str) {
+    pub(crate) fn process_escape_sequences(&mut self, tokens: &Tokens, source: &str) {
         for token in tokens.iter() {
             let kind = token.kind();
             if !matches!(
@@ -741,7 +741,7 @@ impl<'a> SemanticTokenBuilder<'a> {
     }
 
     /// Add syntax-level semantic tokens, using the AST for interpolated and printf formatting.
-    pub fn process_syntax_tokens(&mut self, tokens: &Tokens, ast: &ModModule) {
+    pub(crate) fn process_syntax_tokens(&mut self, tokens: &Tokens, ast: &ModModule) {
         let source = self.source;
         let mut content_ranges = Vec::new();
         let mut punctuation_ranges = Vec::new();
@@ -1342,7 +1342,7 @@ impl<'a> SemanticTokenBuilder<'a> {
         }
     }
 
-    pub fn process_ast(
+    pub(crate) fn process_ast(
         &mut self,
         ast: &ModModule,
         get_attribute_kind: &dyn Fn(
@@ -1361,7 +1361,7 @@ impl<'a> SemanticTokenBuilder<'a> {
 
     /// Sort the tokens by start. Tokens must not overlap, so a string token is split around the
     /// tokens inside it, such as the names in a forward reference.
-    pub fn all_tokens_sorted(self) -> Vec<SemanticTokenWithFullRange> {
+    pub(crate) fn all_tokens_sorted(self) -> Vec<SemanticTokenWithFullRange> {
         let (strings, mut tokens): (Vec<_>, Vec<_>) = self
             .tokens
             .into_iter()

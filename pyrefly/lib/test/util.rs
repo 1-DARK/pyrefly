@@ -119,7 +119,7 @@ pub(crate) const UNUSED_SUPPRESSION_TEST_CASES: &[UnusedSuppressionTestCase] = &
     },
 ];
 
-pub fn get_test_files_root() -> TempDir {
+pub(crate) fn get_test_files_root() -> TempDir {
     let mut source_files =
         std::env::current_dir().expect("std:env::current_dir() unavailable for test");
     let test_files_path = std::env::var("TEST_FILES_PATH")
@@ -149,7 +149,7 @@ fn copy_dir_recursively(src: &Path, dst: &Path) {
     }
 }
 
-pub fn shape_extensions_env() -> TestEnv {
+pub(crate) fn shape_extensions_env() -> TestEnv {
     let path = std::env::var("SHAPE_EXTENSIONS_TEST_PATH")
         .expect("SHAPE_EXTENSIONS_TEST_PATH must be set");
     TestEnv::new_with_site_package_paths(&[&path])
@@ -158,7 +158,7 @@ pub fn shape_extensions_env() -> TestEnv {
 /// A source database built the way `pyrefly buck-check` builds one. The manifests list
 /// module-relative paths of the checked target's files under `root/src`, of dependency files
 /// under `root/deps`, and of toolchain typeshed files under `root/typeshed`.
-pub fn buck_check_source_db(
+pub(crate) fn buck_check_source_db(
     root: &Path,
     sources: &[&str],
     dependencies: &[&str],
@@ -247,7 +247,7 @@ fn default_path(module: ModuleName) -> PathBuf {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TestEnv {
+pub(crate) struct TestEnv {
     modules: Vec<(ModuleName, ModulePath, Option<Arc<FileContents>>)>,
     version: PythonVersion,
     platform: PythonPlatform,
@@ -344,7 +344,7 @@ pub struct TestEnv {
 }
 
 impl TestEnv {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         // We aim to init the tracing before now, but if not, better now than never
         init_test();
         TestEnv {
@@ -441,36 +441,36 @@ impl TestEnv {
         }
     }
 
-    pub fn new_with_site_package_paths(paths: &[&str]) -> Self {
+    pub(crate) fn new_with_site_package_paths(paths: &[&str]) -> Self {
         let mut res = Self::new();
         res.site_package_path = paths.iter().map(PathBuf::from).collect();
         res
     }
 
-    pub fn with_site_package_paths(mut self, paths: Vec<PathBuf>) -> Self {
+    pub(crate) fn with_site_package_paths(mut self, paths: Vec<PathBuf>) -> Self {
         self.site_package_path = paths;
         self
     }
 
     /// Model PEP 610 editable installs: the interpreter reports each path as a site-package path
     /// and as an editable root.
-    pub fn with_editable_paths(mut self, paths: Vec<PathBuf>) -> Self {
+    pub(crate) fn with_editable_paths(mut self, paths: Vec<PathBuf>) -> Self {
         self.editable_path = paths;
         self
     }
 
-    pub fn with_search_paths(mut self, paths: Vec<PathBuf>) -> Self {
+    pub(crate) fn with_search_paths(mut self, paths: Vec<PathBuf>) -> Self {
         self.search_path = paths;
         self
     }
 
-    pub fn new_with_version(version: PythonVersion) -> Self {
+    pub(crate) fn new_with_version(version: PythonVersion) -> Self {
         let mut res = Self::new();
         res.version = version;
         res
     }
 
-    pub fn new_with_platform(platform: PythonPlatform) -> Self {
+    pub(crate) fn new_with_platform(platform: PythonPlatform) -> Self {
         let mut res = Self::new();
         res.platform = platform;
         res
@@ -480,7 +480,7 @@ impl TestEnv {
     /// In batch/CLI mode (`Require::Errors`), unannotated bodies are skipped.
     /// In IDE mode (`Require::Indexing` or higher), unannotated bodies are
     /// still analyzed for hover/goto-def, but return types remain `Any`.
-    pub fn new_skip_check_no_infer() -> Self {
+    pub(crate) fn new_skip_check_no_infer() -> Self {
         let mut res = Self::new();
         res.check_unannotated_defs = false;
         res.infer_return_types = InferReturnTypes::Never;
@@ -491,7 +491,7 @@ impl TestEnv {
     /// In batch/CLI mode (`Require::Errors`), unannotated bodies are skipped.
     /// In IDE mode (`Require::Indexing` or higher), unannotated bodies are
     /// still analyzed for hover/goto-def, but return types remain `Any`.
-    pub fn new_skip_check_infer_return_types() -> Self {
+    pub(crate) fn new_skip_check_infer_return_types() -> Self {
         let mut res = Self::new();
         res.check_unannotated_defs = false;
         res.infer_return_types = InferReturnTypes::Annotated;
@@ -499,7 +499,7 @@ impl TestEnv {
     }
 
     /// State 5: check all bodies, but never infer returns.
-    pub fn new_check_all_no_infer() -> Self {
+    pub(crate) fn new_check_all_no_infer() -> Self {
         let mut res = Self::new();
         res.check_unannotated_defs = true;
         res.infer_return_types = InferReturnTypes::Never;
@@ -507,14 +507,14 @@ impl TestEnv {
     }
 
     /// State 6: check all bodies, but only infer returns for annotated functions.
-    pub fn new_check_infer_annotated_only() -> Self {
+    pub(crate) fn new_check_infer_annotated_only() -> Self {
         let mut res = Self::new();
         res.check_unannotated_defs = true;
         res.infer_return_types = InferReturnTypes::Annotated;
         res
     }
 
-    pub fn new_with_untyped_def_behavior(untyped_def_behavior: UntypedDefBehavior) -> Self {
+    pub(crate) fn new_with_untyped_def_behavior(untyped_def_behavior: UntypedDefBehavior) -> Self {
         let mut res = Self::new();
         match untyped_def_behavior {
             UntypedDefBehavior::CheckAndInferReturnType => {
@@ -533,273 +533,276 @@ impl TestEnv {
         res
     }
 
-    pub fn new_with_infer_with_first_use(infer_with_first_use: bool) -> Self {
+    pub(crate) fn new_with_infer_with_first_use(infer_with_first_use: bool) -> Self {
         let mut res = Self::new();
         res.infer_with_first_use = infer_with_first_use;
         res
     }
 
-    pub fn with_class_decorator_behavior(mut self, behavior: ClassDecoratorBehavior) -> Self {
+    pub(crate) fn with_class_decorator_behavior(
+        mut self,
+        behavior: ClassDecoratorBehavior,
+    ) -> Self {
         self.class_decorator_behavior = behavior;
         self
     }
 
-    pub fn with_recursion_depth_limit(mut self, recursion_depth_limit: u32) -> Self {
+    pub(crate) fn with_recursion_depth_limit(mut self, recursion_depth_limit: u32) -> Self {
         self.recursion_depth_limit = Some(recursion_depth_limit);
         self
     }
 
-    pub fn enable_implicitly_defined_attribute_error(mut self) -> Self {
+    pub(crate) fn enable_implicitly_defined_attribute_error(mut self) -> Self {
         self.implicitly_defined_attribute_error = true;
         self
     }
 
-    pub fn enable_bad_descriptor_inheritance_error(mut self) -> Self {
+    pub(crate) fn enable_bad_descriptor_inheritance_error(mut self) -> Self {
         self.bad_descriptor_inheritance_error = true;
         self
     }
 
-    pub fn enable_bad_override_descriptor_error(mut self) -> Self {
+    pub(crate) fn enable_bad_override_descriptor_error(mut self) -> Self {
         self.bad_override_descriptor_error = true;
         self
     }
 
-    pub fn enable_inactive_code_error(mut self) -> Self {
+    pub(crate) fn enable_inactive_code_error(mut self) -> Self {
         self.inactive_code_error = true;
         self
     }
 
-    pub fn enable_uninitialized_instance_variable_error(mut self) -> Self {
+    pub(crate) fn enable_uninitialized_instance_variable_error(mut self) -> Self {
         self.uninitialized_instance_variable_error = true;
         self
     }
 
-    pub fn enable_possibly_uninitialized_attribute_error(mut self) -> Self {
+    pub(crate) fn enable_possibly_uninitialized_attribute_error(mut self) -> Self {
         self.possibly_uninitialized_attribute_error = true;
         self
     }
 
-    pub fn enable_explicit_any_error(mut self) -> Self {
+    pub(crate) fn enable_explicit_any_error(mut self) -> Self {
         self.explicit_any_error = true;
         self
     }
 
-    pub fn enable_invalid_format_spec_error(mut self) -> Self {
+    pub(crate) fn enable_invalid_format_spec_error(mut self) -> Self {
         self.invalid_format_spec_error = true;
         self
     }
 
-    pub fn enable_explicit_any_use_error(mut self) -> Self {
+    pub(crate) fn enable_explicit_any_use_error(mut self) -> Self {
         self.explicit_any_use_error = true;
         self
     }
 
-    pub fn enable_implicit_any_error(mut self) -> Self {
+    pub(crate) fn enable_implicit_any_error(mut self) -> Self {
         self.implicit_any_error = true;
         self
     }
 
-    pub fn enable_implicit_any_attribute_error(mut self) -> Self {
+    pub(crate) fn enable_implicit_any_attribute_error(mut self) -> Self {
         self.implicit_any_attribute_error = true;
         self
     }
 
-    pub fn enable_implicit_bool_error(mut self) -> Self {
+    pub(crate) fn enable_implicit_bool_error(mut self) -> Self {
         self.implicit_bool_error = true;
         self
     }
 
-    pub fn enable_unknown_attribute_type_error(mut self) -> Self {
+    pub(crate) fn enable_unknown_attribute_type_error(mut self) -> Self {
         self.unknown_attribute_type_error = true;
         self
     }
 
-    pub fn enable_unknown_base_class_error(mut self) -> Self {
+    pub(crate) fn enable_unknown_base_class_error(mut self) -> Self {
         self.unknown_base_class_error = true;
         self
     }
 
-    pub fn enable_unannotated_return_error(mut self) -> Self {
+    pub(crate) fn enable_unannotated_return_error(mut self) -> Self {
         self.unannotated_return_error = true;
         self
     }
 
-    pub fn enable_unannotated_public_return_error(mut self) -> Self {
+    pub(crate) fn enable_unannotated_public_return_error(mut self) -> Self {
         self.unannotated_public_return_error = true;
         self
     }
 
-    pub fn enable_implicit_any_parameter_error(mut self) -> Self {
+    pub(crate) fn enable_implicit_any_parameter_error(mut self) -> Self {
         self.implicit_any_parameter_error = true;
         self
     }
 
-    pub fn enable_implicit_abstract_class_error(mut self) -> Self {
+    pub(crate) fn enable_implicit_abstract_class_error(mut self) -> Self {
         self.implicit_abstract_class_error = true;
         self
     }
 
-    pub fn enable_open_unpacking_error(mut self) -> Self {
+    pub(crate) fn enable_open_unpacking_error(mut self) -> Self {
         self.open_unpacking_error = true;
         self
     }
 
-    pub fn enable_method_assign_error(mut self) -> Self {
+    pub(crate) fn enable_method_assign_error(mut self) -> Self {
         self.method_assign_error = true;
         self
     }
 
-    pub fn enable_missing_override_decorator_error(mut self) -> Self {
+    pub(crate) fn enable_missing_override_decorator_error(mut self) -> Self {
         self.missing_override_decorator_error = true;
         self
     }
 
-    pub fn enable_missing_super_call_error(mut self) -> Self {
+    pub(crate) fn enable_missing_super_call_error(mut self) -> Self {
         self.missing_super_call_error = true;
         self
     }
 
-    pub fn enable_missing_source_error(mut self) -> Self {
+    pub(crate) fn enable_missing_source_error(mut self) -> Self {
         self.missing_source_error = true;
         self
     }
 
-    pub fn enable_unsafe_multiple_inheritance_error(mut self) -> Self {
+    pub(crate) fn enable_unsafe_multiple_inheritance_error(mut self) -> Self {
         self.unsafe_multiple_inheritance_error = true;
         self
     }
 
-    pub fn enable_import_cycle_error(mut self) -> Self {
+    pub(crate) fn enable_import_cycle_error(mut self) -> Self {
         self.import_cycle_error = true;
         self
     }
 
-    pub fn enable_unused_ignore_errors(mut self) -> Self {
+    pub(crate) fn enable_unused_ignore_errors(mut self) -> Self {
         self.unused_ignore_errors = true;
         self
     }
 
-    pub fn enable_pyre_ignores(mut self) -> Self {
+    pub(crate) fn enable_pyre_ignores(mut self) -> Self {
         self.pyre_ignores = true;
         self
     }
 
-    pub fn enable_not_required_key_access_error(mut self) -> Self {
+    pub(crate) fn enable_not_required_key_access_error(mut self) -> Self {
         self.not_required_key_access_error = true;
         self
     }
 
-    pub fn enable_pytorch_efficiency_lint_error(mut self) -> Self {
+    pub(crate) fn enable_pytorch_efficiency_lint_error(mut self) -> Self {
         self.pytorch_efficiency_lint_error = true;
         self
     }
 
-    pub fn enable_incompatible_comparison_error(mut self) -> Self {
+    pub(crate) fn enable_incompatible_comparison_error(mut self) -> Self {
         self.incompatible_comparison_error = true;
         self
     }
 
-    pub fn enable_invalid_cast_warning(mut self) -> Self {
+    pub(crate) fn enable_invalid_cast_warning(mut self) -> Self {
         self.invalid_cast_warning = true;
         self
     }
 
-    pub fn enable_untyped_class_decorator_error(mut self) -> Self {
+    pub(crate) fn enable_untyped_class_decorator_error(mut self) -> Self {
         self.untyped_class_decorator_error = true;
         self
     }
 
-    pub fn enable_untyped_function_decorator_error(mut self) -> Self {
+    pub(crate) fn enable_untyped_function_decorator_error(mut self) -> Self {
         self.untyped_function_decorator_error = true;
         self
     }
 
-    pub fn enable_any_function_decorator_error(mut self) -> Self {
+    pub(crate) fn enable_any_function_decorator_error(mut self) -> Self {
         self.any_function_decorator_error = true;
         self
     }
 
-    pub fn enable_untyped_namedtuple_error(mut self) -> Self {
+    pub(crate) fn enable_untyped_namedtuple_error(mut self) -> Self {
         self.untyped_namedtuple_error = true;
         self
     }
 
-    pub fn enable_unused_call_result_error(mut self) -> Self {
+    pub(crate) fn enable_unused_call_result_error(mut self) -> Self {
         self.unused_call_result_error = true;
         self
     }
 
-    pub fn enable_implicit_any_empty_container_error(mut self) -> Self {
+    pub(crate) fn enable_implicit_any_empty_container_error(mut self) -> Self {
         self.implicit_any_empty_container_error = true;
         self
     }
 
-    pub fn enable_partially_unknown_type_error(mut self) -> Self {
+    pub(crate) fn enable_partially_unknown_type_error(mut self) -> Self {
         self.partially_unknown_type_error = true;
         self
     }
 
-    pub fn enable_string_as_iterable_warning(mut self) -> Self {
+    pub(crate) fn enable_string_as_iterable_warning(mut self) -> Self {
         self.string_as_iterable_warning = true;
         self
     }
 
-    pub fn enable_redundant_type_check_warning(mut self) -> Self {
+    pub(crate) fn enable_redundant_type_check_warning(mut self) -> Self {
         self.redundant_type_check_warning = true;
         self
     }
 
-    pub fn enable_unsupported_dynamic_base_error(mut self) -> Self {
+    pub(crate) fn enable_unsupported_dynamic_base_error(mut self) -> Self {
         self.unsupported_dynamic_base_error = true;
         self
     }
 
-    pub fn enable_strict_callable_subtyping(mut self) -> Self {
+    pub(crate) fn enable_strict_callable_subtyping(mut self) -> Self {
         self.strict_callable_subtyping = true;
         self
     }
 
-    pub fn enable_non_exhaustive_match_open_type_error(mut self) -> Self {
+    pub(crate) fn enable_non_exhaustive_match_open_type_error(mut self) -> Self {
         self.non_exhaustive_match_open_type_error = true;
         self
     }
 
-    pub fn enable_strict_partial_subtyping(mut self) -> Self {
+    pub(crate) fn enable_strict_partial_subtyping(mut self) -> Self {
         self.strict_partial_subtyping = true;
         self
     }
 
-    pub fn enable_legacy_generator_send_type(mut self) -> Self {
+    pub(crate) fn enable_legacy_generator_send_type(mut self) -> Self {
         self.legacy_generator_send_type = true;
         self
     }
 
-    pub fn enable_legacy_overload_expansion(mut self) -> Self {
+    pub(crate) fn enable_legacy_overload_expansion(mut self) -> Self {
         self.legacy_overload_expansion = true;
         self
     }
 
-    pub fn enable_treat_all_caps_as_final(mut self) -> Self {
+    pub(crate) fn enable_treat_all_caps_as_final(mut self) -> Self {
         self.treat_all_caps_as_final = true;
         self
     }
 
-    pub fn disable_use_shape_comments_and_stubs(mut self) -> Self {
+    pub(crate) fn disable_use_shape_comments_and_stubs(mut self) -> Self {
         self.use_shape_comments_and_stubs = false;
         self
     }
 
-    pub fn enable_infer_param_types_from_docstring(mut self) -> Self {
+    pub(crate) fn enable_infer_param_types_from_docstring(mut self) -> Self {
         self.infer_param_types_from_docstring = true;
         self
     }
 
-    pub fn enable_reveal_type_qualified_names(mut self) -> Self {
+    pub(crate) fn enable_reveal_type_qualified_names(mut self) -> Self {
         self.reveal_type_qualified_names = true;
         self
     }
 
-    pub fn with_type_ignore_unknown_tag_behavior(
+    pub(crate) fn with_type_ignore_unknown_tag_behavior(
         mut self,
         behavior: TypeIgnoreUnknownTagBehavior,
     ) -> Self {
@@ -807,153 +810,153 @@ impl TestEnv {
         self
     }
 
-    pub fn enable_no_any_return_error(mut self) -> Self {
+    pub(crate) fn enable_no_any_return_error(mut self) -> Self {
         self.no_any_return_error = true;
         self
     }
 
-    pub fn enable_no_any_return_explicit_error(mut self) -> Self {
+    pub(crate) fn enable_no_any_return_explicit_error(mut self) -> Self {
         self.no_any_return_explicit_error = true;
         self
     }
 
-    pub fn enable_no_any_return_implicit_error(mut self) -> Self {
+    pub(crate) fn enable_no_any_return_implicit_error(mut self) -> Self {
         self.no_any_return_implicit_error = true;
         self
     }
 
-    pub fn enable_partially_any_return_error(mut self) -> Self {
+    pub(crate) fn enable_partially_any_return_error(mut self) -> Self {
         self.partially_any_return_error = true;
         self
     }
 
-    pub fn enable_implicit_any_lambda_error(mut self) -> Self {
+    pub(crate) fn enable_implicit_any_lambda_error(mut self) -> Self {
         self.implicit_any_lambda_error = true;
         self
     }
 
-    pub fn enable_unnecessary_type_var_error(mut self) -> Self {
+    pub(crate) fn enable_unnecessary_type_var_error(mut self) -> Self {
         self.unnecessary_type_var_error = true;
         self
     }
 
-    pub fn enable_deprecated_error(mut self) -> Self {
+    pub(crate) fn enable_deprecated_error(mut self) -> Self {
         self.deprecated_error = true;
         self
     }
 
-    pub fn enable_invalid_abstract_method_error(mut self) -> Self {
+    pub(crate) fn enable_invalid_abstract_method_error(mut self) -> Self {
         self.invalid_abstract_method_error = true;
         self
     }
 
-    pub fn enable_abstract_method_with_implementation_error(mut self) -> Self {
+    pub(crate) fn enable_abstract_method_with_implementation_error(mut self) -> Self {
         self.abstract_method_with_implementation_error = true;
         self
     }
 
-    pub fn enable_property_type_mismatch_error(mut self) -> Self {
+    pub(crate) fn enable_property_type_mismatch_error(mut self) -> Self {
         self.property_type_mismatch_error = true;
         self
     }
 
-    pub fn enable_empty_body_error(mut self) -> Self {
+    pub(crate) fn enable_empty_body_error(mut self) -> Self {
         self.empty_body_error = true;
         self
     }
 
-    pub fn enable_instance_var_assign_error(mut self) -> Self {
+    pub(crate) fn enable_instance_var_assign_error(mut self) -> Self {
         self.instance_var_assign_error = true;
         self
     }
 
-    pub fn enable_unknown_argument_type_error(mut self) -> Self {
+    pub(crate) fn enable_unknown_argument_type_error(mut self) -> Self {
         self.unknown_argument_type_error = true;
         self
     }
 
-    pub fn enable_unknown_from_error_error(mut self) -> Self {
+    pub(crate) fn enable_unknown_from_error_error(mut self) -> Self {
         self.unknown_from_error_error = true;
         self
     }
 
-    pub fn enable_unknown_return_type_error(mut self) -> Self {
+    pub(crate) fn enable_unknown_return_type_error(mut self) -> Self {
         self.unknown_return_type_error = true;
         self
     }
 
-    pub fn enable_unknown_variable_type_error(mut self) -> Self {
+    pub(crate) fn enable_unknown_variable_type_error(mut self) -> Self {
         self.unknown_variable_type_error = true;
         self
     }
 
-    pub fn enable_unknown_attribute_access_error(mut self) -> Self {
+    pub(crate) fn enable_unknown_attribute_access_error(mut self) -> Self {
         self.unknown_attribute_access_error = true;
         self
     }
 
-    pub fn enable_implicit_reexport_error(mut self) -> Self {
+    pub(crate) fn enable_implicit_reexport_error(mut self) -> Self {
         self.implicit_reexport_error = true;
         self
     }
 
-    pub fn enable_overlapping_overload_error(mut self) -> Self {
+    pub(crate) fn enable_overlapping_overload_error(mut self) -> Self {
         self.overlapping_overload_error = true;
         self
     }
 
-    pub fn with_error(mut self, kind: ErrorKind, severity: Severity) -> Self {
+    pub(crate) fn with_error(mut self, kind: ErrorKind, severity: Severity) -> Self {
         self.error_overrides.push((kind, severity));
         self
     }
 
-    pub fn enable_protected_access_error(mut self) -> Self {
+    pub(crate) fn enable_protected_access_error(mut self) -> Self {
         self.protected_access_error = true;
         self
     }
 
-    pub fn enable_potential_bad_keyword_argument_error(mut self) -> Self {
+    pub(crate) fn enable_potential_bad_keyword_argument_error(mut self) -> Self {
         self.potential_bad_keyword_argument_error = true;
         self
     }
 
-    pub fn with_default_require_level(mut self, level: Require) -> Self {
+    pub(crate) fn with_default_require_level(mut self, level: Require) -> Self {
         self.default_require_level = level;
         self
     }
 
-    pub fn with_run_require(mut self, require: Require) -> Self {
+    pub(crate) fn with_run_require(mut self, require: Require) -> Self {
         self.run_require = require;
         self
     }
 
     /// A single thread makes the order in which modules are solved deterministic.
-    pub fn with_thread_count(mut self, thread_count: ThreadCount) -> Self {
+    pub(crate) fn with_thread_count(mut self, thread_count: ThreadCount) -> Self {
         self.thread_count = thread_count;
         self
     }
 
-    pub fn with_extra_file_extensions(mut self, extensions: Vec<String>) -> Self {
+    pub(crate) fn with_extra_file_extensions(mut self, extensions: Vec<String>) -> Self {
         self.extra_file_extensions = extensions;
         self
     }
 
-    pub fn with_replace_imports_with_any(mut self, modules: &[&str]) -> Self {
+    pub(crate) fn with_replace_imports_with_any(mut self, modules: &[&str]) -> Self {
         self.replace_imports_with_any = modules.iter().map(|m| (*m).to_owned()).collect();
         self
     }
 
-    pub fn with_django_model_modules(mut self, modules: &[&str]) -> Self {
+    pub(crate) fn with_django_model_modules(mut self, modules: &[&str]) -> Self {
         self.django_model_modules = modules.iter().map(|x| ModuleName::from_str(x)).collect();
         self
     }
 
-    pub fn with_version(mut self, version: PythonVersion) -> Self {
+    pub(crate) fn with_version(mut self, version: PythonVersion) -> Self {
         self.version = version;
         self
     }
 
-    pub fn add_with_path(&mut self, name: &str, path: &str, code: &str) {
+    pub(crate) fn add_with_path(&mut self, name: &str, path: &str, code: &str) {
         let has_extra_ext = self
             .extra_file_extensions
             .iter()
@@ -972,7 +975,7 @@ impl TestEnv {
         ));
     }
 
-    pub fn add(&mut self, name: &str, code: &str) {
+    pub(crate) fn add(&mut self, name: &str, code: &str) {
         let module_name = ModuleName::from_str(name);
         let relative_path = ModulePath::memory(default_path(module_name));
         self.modules.push((
@@ -982,29 +985,29 @@ impl TestEnv {
         ));
     }
 
-    pub fn one(name: &str, code: &str) -> Self {
+    pub(crate) fn one(name: &str, code: &str) -> Self {
         let mut res = Self::new();
         res.add(name, code);
         res
     }
 
-    pub fn one_with_path(name: &str, path: &str, code: &str) -> Self {
+    pub(crate) fn one_with_path(name: &str, path: &str, code: &str) -> Self {
         let mut res = Self::new();
         res.add_with_path(name, path, code);
         res
     }
 
-    pub fn add_real_path(&mut self, name: &str, path: PathBuf) {
+    pub(crate) fn add_real_path(&mut self, name: &str, path: PathBuf) {
         let module_name = ModuleName::from_str(name);
         self.modules
             .push((module_name, ModulePath::filesystem(path), None));
     }
 
-    pub fn sys_info(&self) -> SysInfo {
+    pub(crate) fn sys_info(&self) -> SysInfo {
         SysInfo::new(self.version, self.platform.clone())
     }
 
-    pub fn get_memory(&self) -> Vec<(PathBuf, Option<Arc<FileContents>>)> {
+    pub(crate) fn get_memory(&self) -> Vec<(PathBuf, Option<Arc<FileContents>>)> {
         self.modules
             .iter()
             .filter_map(|(_, path, contents)| match path.details() {
@@ -1014,7 +1017,7 @@ impl TestEnv {
             .collect()
     }
 
-    pub fn config(&self) -> ArcId<ConfigFile> {
+    pub(crate) fn config(&self) -> ArcId<ConfigFile> {
         let mut config = ConfigFile::default();
         config.python_environment.python_version = Some(self.version);
         config.python_environment.python_platform = Some(self.platform.clone());
@@ -1264,11 +1267,11 @@ impl TestEnv {
         ArcId::new(config)
     }
 
-    pub fn config_finder(&self) -> ConfigFinder {
+    pub(crate) fn config_finder(&self) -> ConfigFinder {
         ConfigFinder::new_constant(self.config())
     }
 
-    pub fn to_state(self) -> (State, impl Fn(&str) -> Handle) {
+    pub(crate) fn to_state(self) -> (State, impl Fn(&str) -> Handle) {
         let config = self.sys_info();
         let config_file = self.config();
         let handles = self
@@ -1306,7 +1309,7 @@ impl TestEnv {
     }
 }
 
-pub fn code_frame_of_source_at_range(source: &str, range: TextRange) -> String {
+pub(crate) fn code_frame_of_source_at_range(source: &str, range: TextRange) -> String {
     let index = LineIndex::from_source_text(source);
     let start_loc = index.line_column(range.start(), source);
     let end_loc = index.line_column(range.end(), source);
@@ -1343,7 +1346,7 @@ pub fn code_frame_of_source_at_range(source: &str, range: TextRange) -> String {
     }
 }
 
-pub fn code_frame_of_source_at_position(source: &str, position: TextSize) -> String {
+pub(crate) fn code_frame_of_source_at_position(source: &str, position: TextSize) -> String {
     code_frame_of_source_at_range(
         source,
         TextRange::new(position, position.checked_add(TextSize::new(1)).unwrap()),
@@ -1359,7 +1362,7 @@ pub fn code_frame_of_source_at_position(source: &str, position: TextSize) -> Str
 /// ```
 ///
 /// The position will be the position of `2` in Line 1.
-pub fn extract_cursors_for_test(source: &str) -> Vec<TextSize> {
+pub(crate) fn extract_cursors_for_test(source: &str) -> Vec<TextSize> {
     let mut ranges = Vec::new();
     let mut prev_line = "";
     let index = LineIndex::from_source_text(source);
@@ -1383,7 +1386,7 @@ pub fn extract_cursors_for_test(source: &str) -> Vec<TextSize> {
     ranges
 }
 
-pub fn mk_multi_file_state(
+pub(crate) fn mk_multi_file_state(
     files: &[(&'static str, &str)],
     default_require_level: Require,
     assert_zero_errors: bool,
@@ -1396,7 +1399,7 @@ pub fn mk_multi_file_state(
     )
 }
 
-pub fn mk_multi_file_state_with_env(
+pub(crate) fn mk_multi_file_state_with_env(
     mut test_env: TestEnv,
     files: &[(&'static str, &str)],
     default_require_level: Require,
@@ -1426,7 +1429,7 @@ pub fn mk_multi_file_state_with_env(
     (handles, state)
 }
 
-pub fn mk_multi_file_state_assert_no_errors(
+pub(crate) fn mk_multi_file_state_assert_no_errors(
     files: &[(&'static str, &str)],
     default_require_level: Require,
 ) -> (HashMap<&'static str, Handle>, State) {
@@ -1460,28 +1463,28 @@ fn get_batched_lsp_operations_report_helper(
 /// Given a list of `files`, extract the location pointed by the special `#   ^` comments
 /// (See `extract_cursors_for_test`), and perform the operation defined by `get_report`.
 /// A human-readable report of the results of all specified operations will be returned.
-pub fn get_batched_lsp_operations_report(
+pub(crate) fn get_batched_lsp_operations_report(
     files: &[(&'static str, &str)],
     get_report: impl Fn(&State, &Handle, TextSize) -> String,
 ) -> String {
     get_batched_lsp_operations_report_helper(files, true, get_report)
 }
 
-pub fn get_batched_lsp_operations_report_allow_error(
+pub(crate) fn get_batched_lsp_operations_report_allow_error(
     files: &[(&'static str, &str)],
     get_report: impl Fn(&State, &Handle, TextSize) -> String,
 ) -> String {
     get_batched_lsp_operations_report_helper(files, false, get_report)
 }
 
-pub fn get_batched_lsp_operations_report_no_cursor(
+pub(crate) fn get_batched_lsp_operations_report_no_cursor(
     files: &[(&'static str, &str)],
     get_report: impl Fn(&State, &Handle) -> String,
 ) -> String {
     get_batched_lsp_operations_report_no_cursor_helper(files, true, get_report)
 }
 
-pub fn get_batched_lsp_operations_report_no_cursor_allow_error(
+pub(crate) fn get_batched_lsp_operations_report_no_cursor_allow_error(
     files: &[(&'static str, &str)],
     get_report: impl Fn(&State, &Handle) -> String,
 ) -> String {
@@ -1511,11 +1514,11 @@ fn get_batched_lsp_operations_report_no_cursor_helper(
 
 /// `unreachable` defaults to `hint`, and `# E:` expectations only see diagnostics above
 /// `hint`, so tests report it at `warn`.
-pub fn report_unreachable_at_warn(errors: &mut ErrorDisplayConfig) {
+pub(crate) fn report_unreachable_at_warn(errors: &mut ErrorDisplayConfig) {
     errors.set_default_severity(ErrorKind::Unreachable, Severity::Warn);
 }
 
-pub fn init_test() {
+pub(crate) fn init_test() {
     ColorChoice::write_global(ColorChoice::Always);
     init_tracing(true, true);
 }
@@ -1525,7 +1528,7 @@ static SHARED_STATE: LazyLock<State> =
     LazyLock::new(|| TestEnv::one("_shared_state", "").to_state().0);
 
 /// Should only be used from the `testcase!` macro.
-pub fn testcase_for_macro(
+pub(crate) fn testcase_for_macro(
     mut env: TestEnv,
     contents: &str,
     file: &str,
@@ -1592,12 +1595,12 @@ pub fn testcase_for_macro(
     Err(anyhow!("Test took too long (> {limit}s)"))
 }
 
-pub fn mk_state(code: &str) -> (Handle, State) {
+pub(crate) fn mk_state(code: &str) -> (Handle, State) {
     let (state, handle) = TestEnv::one("main", code).to_state();
     (handle("main"), state)
 }
 
-pub fn get_class(name: &str, handle: &Handle, reader: &StateReader) -> Class {
+pub(crate) fn get_class(name: &str, handle: &Handle, reader: &StateReader) -> Class {
     let solutions = reader.get_solutions(handle).unwrap();
 
     match solutions.get(&KeyExport(Name::new(name))) {

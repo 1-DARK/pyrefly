@@ -18,7 +18,7 @@ use crate::migration::pyright::PyrightConfig;
 use crate::migration::pyright::TypeCheckingMode;
 
 /// Configuration option for error codes
-pub struct ErrorCodes;
+pub(crate) struct ErrorCodes;
 
 impl ConfigOptionMigrater for ErrorCodes {
     fn migrate_from_mypy(

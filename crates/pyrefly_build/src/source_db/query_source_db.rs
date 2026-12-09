@@ -126,7 +126,7 @@ impl Inner {
 }
 
 #[derive(Debug)]
-pub struct QuerySourceDatabase {
+pub(crate) struct QuerySourceDatabase {
     inner: RwLock<Inner>,
     /// The set of items the sourcedb has been queried for. Not all of the targets
     /// or files listed here will necessarily appear in the sourcedb, for example,
@@ -143,7 +143,7 @@ pub struct QuerySourceDatabase {
 }
 
 impl QuerySourceDatabase {
-    pub fn new(
+    pub(crate) fn new(
         cwd: PathBuf,
         querier: Arc<dyn SourceDbQuerier>,
         catch_all_targets: Vec<Target>,

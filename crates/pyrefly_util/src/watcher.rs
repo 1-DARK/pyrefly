@@ -121,7 +121,7 @@ mod watchman_query {
     }
 
     impl SubscriptionFields {
-        pub fn into_event(self, root: &Path) -> Option<Event> {
+        pub(crate) fn into_event(self, root: &Path) -> Option<Event> {
             match *self.file_type {
                 FileType::BlockSpecial
                 | FileType::CharSpecial

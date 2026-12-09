@@ -14,11 +14,11 @@ use crate::report::pysa::context::ModuleContext;
 use crate::report::pysa::function::FunctionRef;
 use crate::report::pysa::function::get_all_functions;
 
-pub struct ModuleReversedOverrideGraph(HashMap<FunctionRef, FunctionRef>);
+pub(crate) struct ModuleReversedOverrideGraph(HashMap<FunctionRef, FunctionRef>);
 
 impl ModuleReversedOverrideGraph {
     /// Look up the overridden base method for the given method.
-    pub fn get(&self, method: &FunctionRef) -> Option<&FunctionRef> {
+    pub(crate) fn get(&self, method: &FunctionRef) -> Option<&FunctionRef> {
         self.0.get(method)
     }
 }
@@ -59,7 +59,7 @@ fn find_overridden_base_method(
         .get_function_ref_for_class_field(class_id, field_name)
 }
 
-pub fn create_reversed_override_graph_for_module(
+pub(crate) fn create_reversed_override_graph_for_module(
     context: &ModuleContext,
 ) -> ModuleReversedOverrideGraph {
     let mut graph = ModuleReversedOverrideGraph(HashMap::new());

@@ -151,7 +151,7 @@ impl FunctionRef {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub enum FunctionParameter {
+pub(crate) enum FunctionParameter {
     PosOnly {
         #[serde(skip_serializing_if = "Option::is_none")]
         name: Option<Name>,
@@ -184,14 +184,14 @@ pub enum FunctionParameter {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub enum FunctionParameters {
+pub(crate) enum FunctionParameters {
     List(Vec<FunctionParameter>),
     Ellipsis,
     ParamSpec,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub struct FunctionSignature {
+pub(crate) struct FunctionSignature {
     pub parameters: FunctionParameters,
     pub return_annotation: PysaType,
 }
@@ -234,7 +234,7 @@ impl FunctionBaseDefinition {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub struct FunctionDefinition {
+pub(crate) struct FunctionDefinition {
     #[serde(flatten)]
     pub base: FunctionBaseDefinition,
     pub undecorated_signatures: Vec<FunctionSignature>,
@@ -250,49 +250,49 @@ pub struct FunctionDefinition {
 
 impl FunctionDefinition {
     #[cfg(test)]
-    pub fn with_is_staticmethod(mut self, is_staticmethod: bool) -> Self {
+    pub(crate) fn with_is_staticmethod(mut self, is_staticmethod: bool) -> Self {
         self.base.is_staticmethod = is_staticmethod;
         self
     }
 
     #[cfg(test)]
-    pub fn with_is_classmethod(mut self, is_classmethod: bool) -> Self {
+    pub(crate) fn with_is_classmethod(mut self, is_classmethod: bool) -> Self {
         self.base.is_classmethod = is_classmethod;
         self
     }
 
     #[cfg(test)]
-    pub fn with_is_stub(mut self, is_stub: bool) -> Self {
+    pub(crate) fn with_is_stub(mut self, is_stub: bool) -> Self {
         self.base.is_stub = is_stub;
         self
     }
 
     #[cfg(test)]
-    pub fn with_is_property_getter(mut self, is_property_getter: bool) -> Self {
+    pub(crate) fn with_is_property_getter(mut self, is_property_getter: bool) -> Self {
         self.base.is_property_getter = is_property_getter;
         self
     }
 
     #[cfg(test)]
-    pub fn with_is_property_setter(mut self, is_property_setter: bool) -> Self {
+    pub(crate) fn with_is_property_setter(mut self, is_property_setter: bool) -> Self {
         self.base.is_property_setter = is_property_setter;
         self
     }
 
     #[cfg(test)]
-    pub fn with_defining_class(mut self, defining_class: ClassRef) -> Self {
+    pub(crate) fn with_defining_class(mut self, defining_class: ClassRef) -> Self {
         self.base.defining_class = Some(defining_class);
         self
     }
 
     #[cfg(test)]
-    pub fn with_is_def_statement(mut self, is_def_statement: bool) -> Self {
+    pub(crate) fn with_is_def_statement(mut self, is_def_statement: bool) -> Self {
         self.base.is_def_statement = is_def_statement;
         self
     }
 
     #[cfg(test)]
-    pub fn with_decorator_callees(
+    pub(crate) fn with_decorator_callees(
         mut self,
         decorator_callees: HashMap<PysaLocation, Vec<Target<FunctionRef>>>,
     ) -> Self {
@@ -301,13 +301,16 @@ impl FunctionDefinition {
     }
 
     #[cfg(test)]
-    pub fn with_overridden_base_method(mut self, overridden_base_method: FunctionRef) -> Self {
+    pub(crate) fn with_overridden_base_method(
+        mut self,
+        overridden_base_method: FunctionRef,
+    ) -> Self {
         self.overridden_base_method = Some(overridden_base_method);
         self
     }
 
     #[cfg(test)]
-    pub fn with_name_location(mut self, name_location: Option<PysaLocation>) -> Self {
+    pub(crate) fn with_name_location(mut self, name_location: Option<PysaLocation>) -> Self {
         self.base.name_location = name_location;
         self
     }
@@ -389,7 +392,7 @@ fn assert_decorated_function_in_context(
     }
 }
 
-pub fn should_export_decorated_function(
+pub(crate) fn should_export_decorated_function(
     function: &DecoratedFunction,
     context: &ModuleAnswersContext,
 ) -> bool {
@@ -403,7 +406,7 @@ pub fn should_export_decorated_function(
 
 // From any decorated function, returns the function that should be exported.
 // Requires `context` to be the module context of the decorated function.
-pub fn get_exported_decorated_function<'a>(
+pub(crate) fn get_exported_decorated_function<'a>(
     key_decorated_function: Idx<KeyDecoratedFunction>,
     skip_property_getter: bool,
     context: &'a ModuleAnswersContext,
@@ -535,7 +538,7 @@ impl DecoratedFunction<'_> {
 
 /// Represents a function definition in pyrefly.
 #[derive(Debug, Clone)]
-pub enum FunctionNode<'a> {
+pub(crate) enum FunctionNode<'a> {
     // Function defined with a `def` statement.
     DecoratedFunction(DecoratedFunction<'a>),
     // Function-like class field that is not a `def` statement.
@@ -561,7 +564,7 @@ impl<'a> FunctionNode<'a> {
         }
     }
 
-    pub fn should_export(&self, context: &ModuleAnswersContext) -> bool {
+    pub(crate) fn should_export(&self, context: &ModuleAnswersContext) -> bool {
         match self {
             FunctionNode::DecoratedFunction(function) => {
                 should_export_decorated_function(function, context)
@@ -580,7 +583,7 @@ impl<'a> FunctionNode<'a> {
         }
     }
 
-    pub fn name<'b>(&'b self, context: &'b ModuleAnswersContext) -> Cow<'b, Name> {
+    pub(crate) fn name<'b>(&'b self, context: &'b ModuleAnswersContext) -> Cow<'b, Name> {
         match self {
             FunctionNode::DecoratedFunction(function) => Cow::Borrowed(function.name(context)),
             FunctionNode::ClassField { name, .. } => Cow::Borrowed(name),
@@ -646,7 +649,7 @@ impl<'a> FunctionNode<'a> {
         }
     }
 
-    pub fn exported_function_from_class_field(
+    pub(crate) fn exported_function_from_class_field(
         class: &Class,
         field_name: &Name,
         class_field: &'a ClassField,
@@ -685,7 +688,7 @@ impl<'a> FunctionNode<'a> {
         }
     }
 
-    pub fn as_function_ref(&self, context: &ModuleAnswersContext) -> FunctionRef {
+    pub(crate) fn as_function_ref(&self, context: &ModuleAnswersContext) -> FunctionRef {
         self.assert_in_context(context);
         assert!(self.should_export(context));
 
@@ -769,11 +772,11 @@ impl<'a> FunctionNode<'a> {
         }
     }
 
-    pub fn is_property_getter(&self) -> bool {
+    pub(crate) fn is_property_getter(&self) -> bool {
         self.property_role() == Some(PropertyRole::Getter)
     }
 
-    pub fn is_property_setter(&self) -> bool {
+    pub(crate) fn is_property_setter(&self) -> bool {
         self.property_role() == Some(PropertyRole::Setter)
     }
 
@@ -786,7 +789,7 @@ impl<'a> FunctionNode<'a> {
         }
     }
 
-    pub fn defining_cls(&self) -> Option<&Class> {
+    pub(crate) fn defining_cls(&self) -> Option<&Class> {
         match self {
             FunctionNode::DecoratedFunction(function) => function.defining_cls(),
             FunctionNode::ClassField { class, .. } => Some(class),
@@ -827,7 +830,7 @@ impl<'a> FunctionNode<'a> {
 }
 
 /// Return all functions defined with a `def` statement.
-pub fn get_all_decorated_functions<'a>(
+pub(crate) fn get_all_decorated_functions<'a>(
     context: &'a ModuleAnswersContext,
 ) -> impl Iterator<Item = DecoratedFunction<'a>> + 'a {
     context
@@ -840,7 +843,7 @@ pub fn get_all_decorated_functions<'a>(
 }
 
 /// Return all function defined in the module.
-pub fn get_all_functions<'a>(
+pub(crate) fn get_all_functions<'a>(
     context: &'a ModuleAnswersContext,
 ) -> impl Iterator<Item = FunctionNode<'a>> + 'a {
     let decorated_functions =
@@ -872,7 +875,7 @@ pub fn get_all_functions<'a>(
     decorated_functions.chain(class_fields)
 }
 
-pub fn export_all_functions(
+pub(crate) fn export_all_functions(
     context: &ModuleAnswersContext,
     env: &dyn TypeEnv,
 ) -> ModuleFunctionDefinitions<FunctionBaseDefinition> {
@@ -924,7 +927,7 @@ pub fn export_all_functions(
     function_base_definitions
 }
 
-pub fn export_function_definitions(
+pub(crate) fn export_function_definitions(
     captured_variables: &HashMap<FunctionRef, Vec<CapturedVariableRef<FunctionRef>>>,
     reversed_override_graph: &ModuleReversedOverrideGraph,
     context: &ModuleContext,

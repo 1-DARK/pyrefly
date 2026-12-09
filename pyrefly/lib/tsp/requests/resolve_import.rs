@@ -36,7 +36,7 @@ impl<T: TspInterface> TspServer<T> {
     /// [`ModuleName`], resolves via [`Transaction::import_handle`], and returns
     /// the resolved module's file URI as a string (or JSON `null` if the
     /// module cannot be found).
-    pub fn handle_resolve_import<'a>(
+    pub(crate) fn handle_resolve_import<'a>(
         &'a self,
         id: RequestId,
         params: ResolveImportParams,

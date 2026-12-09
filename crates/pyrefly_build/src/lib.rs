@@ -7,6 +7,7 @@
 
 //! Internal to [Pyrefly](https://github.com/pyrefly-org/pyrefly), with no stable API.
 
+#![warn(unreachable_pub)]
 #![warn(clippy::all)]
 #![allow(clippy::enum_variant_names)]
 #![allow(clippy::manual_flatten)]

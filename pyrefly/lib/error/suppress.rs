@@ -46,7 +46,7 @@ use crate::state::errors::sorted_multi_line_string_ranges;
 
 /// Where to place suppression comments relative to the error line.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
-pub enum CommentLocation {
+pub(crate) enum CommentLocation {
     /// Place the suppression comment on the line before the error (default).
     #[default]
     LineBefore,
@@ -56,7 +56,7 @@ pub enum CommentLocation {
 
 /// Which operations [`update_suppressions_in_files`] should perform.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SuppressionMode {
+pub(crate) enum SuppressionMode {
     /// Add suppression comments for non-UnusedIgnore errors.
     Add,
     /// Remove unused ignore comments for UnusedIgnore and UnusedTypeIgnore errors.
@@ -81,7 +81,7 @@ impl SuppressionMode {
 
 /// Which kinds of unused ignore comments to remove.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
-pub enum UnusedIgnoreKind {
+pub(crate) enum UnusedIgnoreKind {
     /// Remove unused Pyrefly and Pyre ignores (default).
     #[default]
     Pyrefly,
@@ -93,12 +93,12 @@ pub enum UnusedIgnoreKind {
 
 impl UnusedIgnoreKind {
     /// Whether unused Pyrefly and Pyre ignores should be removed.
-    pub fn includes_pyrefly_or_pyre(self) -> bool {
+    pub(crate) fn includes_pyrefly_or_pyre(self) -> bool {
         matches!(self, Self::Pyrefly | Self::All)
     }
 
     /// Whether unused `# type: ignore` comments should be removed.
-    pub fn includes_type(self) -> bool {
+    pub(crate) fn includes_type(self) -> bool {
         matches!(self, Self::Type | Self::All)
     }
 }
@@ -106,7 +106,7 @@ impl UnusedIgnoreKind {
 /// A serializable representation of an error for JSON input/output.
 /// This struct holds the fields needed to add or remove a suppression comment.
 #[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct SerializedError {
+pub(crate) struct SerializedError {
     /// The file path where the error occurs.
     pub path: PathBuf,
     /// The 0-indexed line number where the error occurs.
@@ -120,7 +120,7 @@ pub struct SerializedError {
 
 /// A line-relative source edit for an unused suppression comment.
 #[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct SerializedSuppressionEdit {
+pub(crate) struct SerializedSuppressionEdit {
     /// The suppression syntax being edited.
     pub tool: Tool,
     /// Byte offset within the diagnostic line where the edit starts.
@@ -136,7 +136,7 @@ pub struct SerializedSuppressionEdit {
 impl SerializedError {
     /// Creates a SerializedError from an internal Error.
     /// Returns None if the error is not from a filesystem path.
-    pub fn from_error(error: &Error) -> Option<Self> {
+    pub(crate) fn from_error(error: &Error) -> Option<Self> {
         if let ModulePathDetails::FileSystem(path) = error.path().details() {
             let removal_edit = error.quick_fixes().iter().find_map(|fix| match fix {
                 ErrorQuickFix::RemoveUnusedSuppression(edit) => Some(edit),
@@ -175,28 +175,28 @@ impl SerializedError {
     /// Returns true for `unused-ignore`, the serialized error kind shared by
     /// unused `# pyrefly: ignore`, `# pyre-ignore`, and `# pyre-fixme`
     /// comments. `# type: ignore` is serialized as `unused-type-ignore`.
-    pub fn is_unused_pyrefly_or_pyre_ignore(&self) -> bool {
+    pub(crate) fn is_unused_pyrefly_or_pyre_ignore(&self) -> bool {
         self.name == ErrorKind::UnusedIgnore.to_name()
     }
 
     /// Returns true if this error is an UnusedTypeIgnore error.
-    pub fn is_unused_type_ignore(&self) -> bool {
+    pub(crate) fn is_unused_type_ignore(&self) -> bool {
         self.name == ErrorKind::UnusedTypeIgnore.to_name()
     }
 
     /// Returns true if this error is a directive (e.g. reveal_type) that
     /// should never be suppressed.
-    pub fn is_directive(&self) -> bool {
+    pub(crate) fn is_directive(&self) -> bool {
         self.name == ErrorKind::RevealType.to_name()
     }
 
     /// Returns true for either unused-ignore kind.
-    pub fn is_unused_ignore(&self) -> bool {
+    pub(crate) fn is_unused_ignore(&self) -> bool {
         self.is_unused_pyrefly_or_pyre_ignore() || self.is_unused_type_ignore()
     }
 
     /// Returns whether a suppression comment may be written for this error.
-    pub fn is_suppressable(&self) -> bool {
+    pub(crate) fn is_suppressable(&self) -> bool {
         !self.is_directive()
             && !self.is_unused_ignore()
             && self.name != ErrorKind::InvalidIgnoreComment.to_name()
@@ -778,7 +778,7 @@ fn extract_error_codes(comment: &str) -> Vec<String> {
 
 /// Suppresses errors by adding ignore comments to source files.
 /// Takes a list of SerializedErrors
-pub fn suppress_errors(errors: Vec<SerializedError>, comment_location: CommentLocation) {
+pub(crate) fn suppress_errors(errors: Vec<SerializedError>, comment_location: CommentLocation) {
     let mut path_errors: SmallMap<PathBuf, Vec<SerializedError>> = SmallMap::new();
     for e in errors {
         path_errors.entry(e.path.clone()).or_default().push(e);
@@ -806,7 +806,7 @@ pub fn suppress_errors(errors: Vec<SerializedError>, comment_location: CommentLo
 /// Removes unused ignore comments from source files.
 /// Takes UnusedIgnore errors from `collect_unused_ignore_errors` and applies their
 /// structured suppression edits.
-pub fn remove_unused_ignores(
+pub(crate) fn remove_unused_ignores(
     unused_ignore_errors: &[Error],
     kind: UnusedIgnoreKind,
 ) -> anyhow::Result<usize> {
@@ -820,7 +820,7 @@ pub fn remove_unused_ignores(
 /// Removes unused ignore comments from source files using SerializedError.
 /// This is similar to remove_unused_ignores but works with SerializedError instead of Error,
 /// allowing it to be used with errors parsed from JSON.
-pub fn remove_unused_ignores_from_serialized(
+pub(crate) fn remove_unused_ignores_from_serialized(
     unused_ignore_errors: Vec<SerializedError>,
     kind: UnusedIgnoreKind,
 ) -> anyhow::Result<usize> {
@@ -877,7 +877,6 @@ mod tests {
     use pyrefly_util::arc_id::ArcId;
     use pyrefly_util::fs_anyhow;
     use pyrefly_util::thread_pool::TEST_THREAD_COUNT;
-    use tempfile;
     use tempfile::TempDir;
 
     use super::*;

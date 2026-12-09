@@ -1385,7 +1385,7 @@ impl CalcStack {
 /// The variants are ordered by "advancement" (Fresh < InProgress < HasPlaceholder < Done).
 /// The `advancement_rank()` method encodes this ordering for use during SCC merge.
 #[derive(Debug)]
-pub enum SccNodeState {
+pub(crate) enum SccNodeState {
     /// Node is queued for the iterative driver and has no live calculation.
     Fresh,
     /// Node has a live calculation on the Rust call stack.
@@ -1450,7 +1450,7 @@ enum BindingAction<'answer> {
 /// Iteration state is SCC-scoped so that disjoint SCCs can iterate
 /// independently.
 #[derive(Debug)]
-pub struct SccIterationState {
+pub(crate) struct SccIterationState {
     /// Current iteration number (starts at 1).
     pub iteration: u32,
     /// Current and previous answer generations. `NeedsDemotion` means SCC
@@ -1482,7 +1482,7 @@ pub struct SccIterationState {
 /// often need to drop that borrow before mutating. This enum captures just
 /// enough information to decide what action to take.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SccNodeStateKind {
+pub(crate) enum SccNodeStateKind {
     /// Node has not been processed yet in this iteration.
     Fresh,
     /// Node is in progress and a previous answer is available for warm-start.
@@ -1499,7 +1499,7 @@ pub enum SccNodeStateKind {
 impl SccNodeState {
     /// Compute the lightweight summary kind from this state plus whether a
     /// previous answer exists for the same node.
-    pub fn kind(&self, has_previous_answer: bool) -> SccNodeStateKind {
+    pub(crate) fn kind(&self, has_previous_answer: bool) -> SccNodeStateKind {
         match self {
             SccNodeState::Fresh => SccNodeStateKind::Fresh,
             SccNodeState::HasPlaceholder(_) => SccNodeStateKind::InProgressWithPlaceholder,
@@ -1546,7 +1546,7 @@ impl SccOwner {
 /// enforces LIFO ordering, so we only need to track the state of each
 /// participant (Fresh/InProgress/Done).
 #[derive(Debug)]
-pub struct Scc {
+pub(crate) struct Scc {
     /// State of each participant in this SCC.
     /// Keys are all participants; values track their computation state.
     node_state: BTreeMap<CalcId, SccNodeState>,

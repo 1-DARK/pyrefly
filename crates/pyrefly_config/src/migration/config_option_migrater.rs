@@ -11,7 +11,7 @@ use crate::config::ConfigFile;
 use crate::migration::pyright::PyrightConfig;
 
 /// A trait for configuration options that can be migrated from mypy or pyright to pyrefly
-pub trait ConfigOptionMigrater {
+pub(crate) trait ConfigOptionMigrater {
     /// Migrate a configuration option from mypy.ini to pyrefly config
     ///
     /// # Arguments

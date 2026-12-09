@@ -12,7 +12,7 @@ use pyrefly_types::types::UnpackKind;
 
 /// Tracks the current position in the type argument list while matching
 /// arguments to type parameters in `create_targs`.
-pub struct TArgsCursor {
+pub(crate) struct TArgsCursor {
     targs: Vec<Type>,
     idx: usize,
     /// Set when a TypeVarTuple was filled with an unbounded tuple unpack,
@@ -21,7 +21,7 @@ pub struct TArgsCursor {
 }
 
 impl TArgsCursor {
-    pub fn new(targs: Vec<Type>) -> Self {
+    pub(crate) fn new(targs: Vec<Type>) -> Self {
         Self {
             targs: Self::expand_unpacked_targs(targs),
             idx: 0,
@@ -29,16 +29,16 @@ impl TArgsCursor {
         }
     }
 
-    pub fn peek(&self) -> Option<&Type> {
+    pub(crate) fn peek(&self) -> Option<&Type> {
         self.targs.get(self.idx)
     }
 
-    pub fn nargs(&self) -> usize {
+    pub(crate) fn nargs(&self) -> usize {
         self.targs.len()
     }
 
     /// How many args are left that must be consumed?
-    pub fn nargs_unconsumed(&self, stop: usize) -> usize {
+    pub(crate) fn nargs_unconsumed(&self, stop: usize) -> usize {
         if self.idx + 1 == stop
             && matches!(
                 &self.targs[self.idx],
@@ -52,7 +52,11 @@ impl TArgsCursor {
         }
     }
 
-    pub fn consume_for_typevartuple_arg(&mut self, param_idx: usize, tparams: &TParams) -> &[Type] {
+    pub(crate) fn consume_for_typevartuple_arg(
+        &mut self,
+        param_idx: usize,
+        tparams: &TParams,
+    ) -> &[Type] {
         let args_to_consume = self.num_typevartuple_args_to_consume(param_idx, tparams);
         if args_to_consume == 0
             && matches!(
@@ -70,18 +74,18 @@ impl TArgsCursor {
         }
     }
 
-    pub fn consume_for_paramspec_value(&mut self) -> &[Type] {
+    pub(crate) fn consume_for_paramspec_value(&mut self) -> &[Type] {
         self.idx = self.targs.len();
         &self.targs
     }
 
-    pub fn consume_for_paramspec_arg(&mut self) -> &Type {
+    pub(crate) fn consume_for_paramspec_arg(&mut self) -> &Type {
         let arg = &self.targs[self.idx];
         self.idx += 1;
         arg
     }
 
-    pub fn consume_for_typevar_arg(&mut self) -> &Type {
+    pub(crate) fn consume_for_typevar_arg(&mut self) -> &Type {
         let arg = &self.targs[self.idx];
         match arg {
             Type::Unpack(inner, ..)

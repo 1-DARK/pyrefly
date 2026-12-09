@@ -22,7 +22,7 @@ struct Output {
 /// sorted set of absolute filesystem paths it directly depends on.
 /// Only modules in `handles` with on-disk paths are included; bundled typeshed
 /// and in-memory modules are excluded.
-pub fn dependency_graph(transaction: &Transaction, handles: &[Handle]) -> String {
+pub(crate) fn dependency_graph(transaction: &Transaction, handles: &[Handle]) -> String {
     let graph = transaction.get_dependency_graph(handles);
     let modules: BTreeMap<String, BTreeSet<String>> = graph
         .into_iter()

@@ -67,7 +67,7 @@ fn expression_depth_error_impl(stack: &mut Vec<(&Expr, usize)>) -> Option<TextRa
     None
 }
 
-pub fn module_parse(
+pub(crate) fn module_parse(
     contents: &str,
     version: PythonVersion,
     source_type: PySourceType,

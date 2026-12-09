@@ -69,7 +69,7 @@ use crate::types::types::Type;
 const TYPE_SEPARATORS: [char; 12] = [',', '|', '[', ']', '{', '}', '(', ')', '=', ':', '\'', '"'];
 
 #[derive(Clone, Debug)]
-pub struct DefinitionLocation {
+pub(crate) struct DefinitionLocation {
     pub name: String,
     pub file: Option<src::File>,
 }
@@ -206,7 +206,7 @@ fn file_key(file_path: &Path) -> String {
 /// Inputs beyond Pyrefly's own import resolution that decide the names and files the Glean
 /// report records.
 #[derive(Default)]
-pub struct GleanNaming {
+pub(crate) struct GleanNaming {
     /// Module names of repository files, from `--module-names`.
     module_names: Option<ArcId<ModuleNames>>,
     /// Repository-relative directory holding the stdlib sources that Pyrefly's bundled typeshed
@@ -215,7 +215,10 @@ pub struct GleanNaming {
 }
 
 impl GleanNaming {
-    pub fn new(module_names: Option<ArcId<ModuleNames>>, stdlib_root: Option<String>) -> Self {
+    pub(crate) fn new(
+        module_names: Option<ArcId<ModuleNames>>,
+        stdlib_root: Option<String>,
+    ) -> Self {
         Self {
             module_names,
             stdlib_root,
@@ -2178,7 +2181,7 @@ impl GleanState<'_> {
 
 /// Emit Glean facts, with names and files adjusted by `naming` and Pyrefly's import resolution
 /// unchanged.
-pub fn glean(
+pub(crate) fn glean(
     transaction: &Transaction,
     handle: &Handle,
     ownership: bool,

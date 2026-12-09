@@ -84,7 +84,7 @@ pub struct ParameterAnnotation {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ParamNameMatch<'param> {
+pub(crate) struct ParamNameMatch<'param> {
     pub name: &'param Name,
     pub is_vararg: bool,
     pub is_vararg_repeat: bool,

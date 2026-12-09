@@ -15,7 +15,7 @@ use crate::migration::config_option_migrater::ConfigOptionMigrater;
 use crate::migration::pyright::PyrightConfig;
 
 /// Configuration option for Python version
-pub struct PythonVersionConfig;
+pub(crate) struct PythonVersionConfig;
 
 impl ConfigOptionMigrater for PythonVersionConfig {
     fn migrate_from_mypy(

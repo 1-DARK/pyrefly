@@ -13,7 +13,7 @@ use crate::migration::config_option_migrater::ConfigOptionMigrater;
 use crate::migration::pyright::PyrightConfig;
 
 /// Configuration option for handling untyped function definitions
-pub struct UntypedDefBehaviorConfig;
+pub(crate) struct UntypedDefBehaviorConfig;
 
 impl ConfigOptionMigrater for UntypedDefBehaviorConfig {
     fn migrate_from_mypy(

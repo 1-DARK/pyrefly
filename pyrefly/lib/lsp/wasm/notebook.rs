@@ -37,7 +37,7 @@ use serde_repr::Serialize_repr;
 /// @since 3.17.0
 #[derive(Debug, Eq, PartialEq, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct NotebookDocument {
+pub(crate) struct NotebookDocument {
     /// The notebook document's URI.
     pub uri: Uri,
 
@@ -57,7 +57,7 @@ pub struct NotebookDocument {
 }
 
 impl NotebookDocument {
-    pub fn to_ruff_notebook(
+    pub(crate) fn to_ruff_notebook(
         self,
         cell_content: &HashMap<Uri, String>,
     ) -> Result<ruff_notebook::Notebook, ruff_notebook::NotebookError> {
@@ -127,7 +127,7 @@ impl NotebookDocument {
 /// @since 3.17.0
 #[derive(Debug, Eq, PartialEq, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct NotebookCell {
+pub(crate) struct NotebookCell {
     /// The cell's kind
     pub kind: NotebookCellKind,
 
@@ -148,7 +148,7 @@ pub struct NotebookCell {
 /// @since 3.17.0
 #[derive(Debug, Eq, PartialEq, Clone, Copy, Deserialize_repr, Serialize_repr)]
 #[repr(u8)]
-pub enum NotebookCellKind {
+pub(crate) enum NotebookCellKind {
     /// A markup-cell is formatted source that is used for display.
     Markup = 1,
 
@@ -161,7 +161,7 @@ pub enum NotebookCellKind {
 /// @since 3.17.0
 #[derive(Debug, Eq, PartialEq, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ExecutionSummary {
+pub(crate) struct ExecutionSummary {
     /// A strict monotonically increasing value
     /// indicating the execution order of a cell
     /// inside a notebook.
@@ -181,7 +181,7 @@ pub struct ExecutionSummary {
 /// @since 3.17.0
 #[derive(Debug, Eq, PartialEq, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct NotebookCellTextDocumentFilter {
+pub(crate) struct NotebookCellTextDocumentFilter {
     /// A filter that matches against the notebook
     /// containing the notebook cell. If a string
     /// value is provided it matches against the
@@ -198,7 +198,7 @@ pub struct NotebookCellTextDocumentFilter {
 
 #[derive(Debug, Eq, PartialEq, Clone, Deserialize, Serialize)]
 #[serde(untagged)]
-pub enum NotebookDocumentFilterOrString {
+pub(crate) enum NotebookDocumentFilterOrString {
     String(String),
     Filter(NotebookDocumentFilter),
 }
@@ -209,7 +209,7 @@ pub enum NotebookDocumentFilterOrString {
 /// @since 3.17.0
 #[derive(Debug, Eq, PartialEq, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct NotebookDocumentFilter {
+pub(crate) struct NotebookDocumentFilter {
     /// The type of the enclosing notebook.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notebook_type: Option<String>,
@@ -230,7 +230,7 @@ pub struct NotebookDocumentFilter {
 /// @since 3.17.0
 #[derive(Debug, Eq, PartialEq, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct NotebookDocumentIdentifier {
+pub(crate) struct NotebookDocumentIdentifier {
     /// The notebook document's URI.
     pub uri: Uri,
 }
@@ -240,7 +240,7 @@ pub struct NotebookDocumentIdentifier {
 /// @since 3.17.0
 #[derive(Debug, Eq, PartialEq, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct VersionedNotebookDocumentIdentifier {
+pub(crate) struct VersionedNotebookDocumentIdentifier {
     /// The version number of this notebook document.
     pub version: i32,
 
@@ -256,7 +256,7 @@ pub struct VersionedNotebookDocumentIdentifier {
 /// @since 3.17.0
 #[derive(Debug, Eq, PartialEq, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct NotebookCellArrayChange {
+pub(crate) struct NotebookCellArrayChange {
     /// The start offset of the cell that changed.
     pub start: u32,
 
@@ -273,7 +273,7 @@ pub struct NotebookCellArrayChange {
 /// @since 3.17.0
 #[derive(Debug, Eq, PartialEq, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct NotebookCellStructureChange {
+pub(crate) struct NotebookCellStructureChange {
     /// The change to the cell array.
     pub array: NotebookCellArrayChange,
 
@@ -291,7 +291,7 @@ pub struct NotebookCellStructureChange {
 /// @since 3.17.0
 #[derive(Debug, Eq, PartialEq, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct NotebookCellTextContentChange {
+pub(crate) struct NotebookCellTextContentChange {
     pub document: VersionedTextDocumentIdentifier,
     pub changes: Vec<Value>,
 }
@@ -301,7 +301,7 @@ pub struct NotebookCellTextContentChange {
 /// @since 3.17.0
 #[derive(Debug, Eq, PartialEq, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct NotebookCellChanges {
+pub(crate) struct NotebookCellChanges {
     /// Changes to the cell structure to add or remove cells.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub structure: Option<NotebookCellStructureChange>,
@@ -321,7 +321,7 @@ pub struct NotebookCellChanges {
 /// @since 3.17.0
 #[derive(Debug, Eq, PartialEq, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct NotebookDocumentChangeEvent {
+pub(crate) struct NotebookDocumentChangeEvent {
     /// The changed meta data if any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metadata: Option<Value>,
@@ -338,7 +338,7 @@ pub struct NotebookDocumentChangeEvent {
 /// @since 3.17.0
 #[derive(Debug, Eq, PartialEq, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct DidOpenNotebookDocumentParams {
+pub(crate) struct DidOpenNotebookDocumentParams {
     /// The notebook document that got opened.
     pub notebook_document: NotebookDocument,
 
@@ -352,7 +352,7 @@ pub struct DidOpenNotebookDocumentParams {
 /// @since 3.17.0
 #[derive(Debug, Eq, PartialEq, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct DidChangeNotebookDocumentParams {
+pub(crate) struct DidChangeNotebookDocumentParams {
     /// The notebook document that did change. The version number points
     /// to the version after all provided changes have been applied.
     pub notebook_document: VersionedNotebookDocumentIdentifier,
@@ -376,7 +376,7 @@ pub struct DidChangeNotebookDocumentParams {
 /// @since 3.17.0
 #[derive(Debug, Eq, PartialEq, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct DidSaveNotebookDocumentParams {
+pub(crate) struct DidSaveNotebookDocumentParams {
     /// The notebook document that got saved.
     pub notebook_document: NotebookDocumentIdentifier,
 }
@@ -386,7 +386,7 @@ pub struct DidSaveNotebookDocumentParams {
 /// @since 3.17.0
 #[derive(Debug, Eq, PartialEq, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct DidCloseNotebookDocumentParams {
+pub(crate) struct DidCloseNotebookDocumentParams {
     /// The notebook document that got closed.
     pub notebook_document: NotebookDocumentIdentifier,
 
@@ -401,7 +401,7 @@ pub struct DidCloseNotebookDocumentParams {
 ///
 /// @since 3.17.0
 #[derive(Debug)]
-pub enum DidOpenNotebookDocumentNotification {}
+pub(crate) enum DidOpenNotebookDocumentNotification {}
 
 impl lsp_types::Notification for DidOpenNotebookDocumentNotification {
     type Params = DidOpenNotebookDocumentParams;
@@ -415,7 +415,7 @@ impl lsp_types::Notification for DidOpenNotebookDocumentNotification {
 ///
 /// @since 3.17.0
 #[derive(Debug)]
-pub enum DidChangeNotebookDocumentNotification {}
+pub(crate) enum DidChangeNotebookDocumentNotification {}
 
 impl lsp_types::Notification for DidChangeNotebookDocumentNotification {
     type Params = DidChangeNotebookDocumentParams;
@@ -429,7 +429,7 @@ impl lsp_types::Notification for DidChangeNotebookDocumentNotification {
 ///
 /// @since 3.17.0
 #[derive(Debug)]
-pub enum DidSaveNotebookDocumentNotification {}
+pub(crate) enum DidSaveNotebookDocumentNotification {}
 
 impl lsp_types::Notification for DidSaveNotebookDocumentNotification {
     type Params = DidSaveNotebookDocumentParams;
@@ -443,7 +443,7 @@ impl lsp_types::Notification for DidSaveNotebookDocumentNotification {
 ///
 /// @since 3.17.0
 #[derive(Debug)]
-pub enum DidCloseNotebookDocumentNotification {}
+pub(crate) enum DidCloseNotebookDocumentNotification {}
 
 impl lsp_types::Notification for DidCloseNotebookDocumentNotification {
     type Params = DidCloseNotebookDocumentParams;

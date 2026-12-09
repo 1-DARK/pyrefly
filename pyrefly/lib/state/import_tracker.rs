@@ -32,7 +32,7 @@ fn split_head(name: &str) -> (&str, Option<&str>) {
 
 /// Tracks imports and selected module-scope bindings used to resolve annotations.
 #[derive(Default)]
-pub struct ImportTracker {
+pub(crate) struct ImportTracker {
     canonical_modules: SmallSet<ModuleName>,
     alias_modules: SmallMap<ModuleName, String>,
     imported_names: SmallMap<ModuleName, SmallMap<String, String>>,
@@ -45,7 +45,7 @@ pub struct ImportTracker {
 
 impl ImportTracker {
     /// Build an import tracker from the top-level statements in a module.
-    pub fn from_ast(
+    pub(crate) fn from_ast(
         ast: &ModModule,
         current_module: ModuleName,
         is_init: bool,
@@ -155,7 +155,7 @@ impl ImportTracker {
     /// one module would leave the other reference indistinguishable from it. This
     /// is why the whole annotation must be inspected before any reference is
     /// resolved, rather than deciding reference by reference.
-    pub fn direct_import_candidates(
+    pub(crate) fn direct_import_candidates(
         &self,
         parts: &[AnnotationPart],
         current_module: ModuleName,
@@ -191,7 +191,7 @@ impl ImportTracker {
     /// when such an import would bind a name the file already binds to something
     /// else, because that binding could shadow the module where the annotation is
     /// evaluated.
-    pub fn resolve_annotation(
+    pub(crate) fn resolve_annotation(
         &self,
         parts: &[AnnotationPart],
         current_module: ModuleName,

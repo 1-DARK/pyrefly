@@ -18,7 +18,7 @@ use crate::migration::mypy::util;
 use crate::migration::pyright::PyrightConfig;
 
 /// Configuration option for sub-configs (per-module options)
-pub struct SubConfigs;
+pub(crate) struct SubConfigs;
 
 impl ConfigOptionMigrater for SubConfigs {
     fn migrate_from_mypy(

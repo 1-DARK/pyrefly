@@ -117,7 +117,7 @@ fn nests_calls_to_depth_with(x: &Expr, depth: u32, container: fn(&Expr) -> bool)
 /// This is used to avoid re-inferring types for arguments multiple times.
 ///
 /// Implemented by keeping an `Owner` to hand out references to `Type`.
-pub struct CallWithTypes {
+pub(crate) struct CallWithTypes {
     types: Owner<Type>,
     preserve_dict_comprehensions: bool,
 }
@@ -203,7 +203,7 @@ impl<'a> CallValue<'a> {
 
 /// Owns argument caches for contextual attempts made by one constructor invocation.
 /// The arena stays off the call stack and is allocated only for eligible arguments.
-pub struct ConstructorArguments(Option<OnceCell<Box<Owner<ArgumentCache>>>>);
+pub(crate) struct ConstructorArguments(Option<OnceCell<Box<Owner<ArgumentCache>>>>);
 
 /// Lambda and comprehension bindings must be checked again under each parameter context.
 pub(crate) fn contains_argument_bindings(expr: &Expr) -> bool {
@@ -223,12 +223,12 @@ pub(crate) fn contains_argument_bindings(expr: &Expr) -> bool {
 }
 
 impl ConstructorArguments {
-    pub fn new(hint: Option<HintRef>) -> Self {
+    pub(crate) fn new(hint: Option<HintRef>) -> Self {
         Self(hint.map(|_| OnceCell::new()))
     }
 
     /// Retains expressions and shares only closed inference of nested calls.
-    pub fn prepare<'a, 'b: 'a>(
+    pub(crate) fn prepare<'a, 'b: 'a>(
         &'a self,
         args: &'a [CallArg<'b>],
         keywords: &'a [CallKeyword<'b>],
@@ -271,7 +271,7 @@ impl ConstructorArguments {
 }
 
 impl CallWithTypes {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             types: Owner::new(),
             preserve_dict_comprehensions: false,
@@ -344,7 +344,7 @@ impl CallWithTypes {
         }
     }
 
-    pub fn call_arg<'a, 'b: 'a, Ans: LookupAnswer>(
+    pub(crate) fn call_arg<'a, 'b: 'a, Ans: LookupAnswer>(
         &'a self,
         x: &CallArg<'b>,
         solver: &AnswersSolver<Ans>,
@@ -357,7 +357,7 @@ impl CallWithTypes {
         }
     }
 
-    pub fn call_keyword<'a, 'b: 'a, Ans: LookupAnswer>(
+    pub(crate) fn call_keyword<'a, 'b: 'a, Ans: LookupAnswer>(
         &'a self,
         x: &CallKeyword<'b>,
         solver: &AnswersSolver<Ans>,
@@ -370,7 +370,7 @@ impl CallWithTypes {
         }
     }
 
-    pub fn vec_call_arg<'a, 'b: 'a, Ans: LookupAnswer>(
+    pub(crate) fn vec_call_arg<'a, 'b: 'a, Ans: LookupAnswer>(
         &'a self,
         xs: &[CallArg<'b>],
         solver: &AnswersSolver<Ans>,
@@ -379,7 +379,7 @@ impl CallWithTypes {
         xs.map(|x| self.call_arg(x, solver, errors))
     }
 
-    pub fn vec_call_keyword<'a, 'b: 'a, Ans: LookupAnswer>(
+    pub(crate) fn vec_call_keyword<'a, 'b: 'a, Ans: LookupAnswer>(
         &'a self,
         xs: &[CallKeyword<'b>],
         solver: &AnswersSolver<Ans>,

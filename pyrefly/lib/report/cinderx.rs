@@ -18,10 +18,10 @@
 //!   class_metadata.json      — global class metadata (MRO + semantic tags)
 //! ```
 
-pub mod collect;
-pub mod convert;
+pub(crate) mod collect;
+pub(crate) mod convert;
 pub(crate) mod display;
-pub mod types;
+pub(crate) mod types;
 
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -437,7 +437,7 @@ fn has_protocol_ancestor(
 /// index cross-referencing required). Intended for human debugging; mirrors
 /// the output of the `view_types.py` script.
 #[cfg(test)]
-pub fn write_results(
+pub(crate) fn write_results(
     output_dir: &Path,
     transaction: &Transaction,
     handles: &[Handle],

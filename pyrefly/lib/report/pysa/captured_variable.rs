@@ -34,14 +34,14 @@ use crate::report::pysa::function::FunctionId;
 use crate::report::pysa::function::FunctionRef;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct CapturedVariableRef<Function: FunctionTrait> {
+pub(crate) struct CapturedVariableRef<Function: FunctionTrait> {
     pub outer_function: Function,
     pub name: Name,
 }
 
 impl<Function: FunctionTrait> CapturedVariableRef<Function> {
     #[cfg(test)]
-    pub fn map_function<OutputFunction: FunctionTrait, MapFunction>(
+    pub(crate) fn map_function<OutputFunction: FunctionTrait, MapFunction>(
         self,
         map: &MapFunction,
     ) -> CapturedVariableRef<OutputFunction>
@@ -56,25 +56,25 @@ impl<Function: FunctionTrait> CapturedVariableRef<Function> {
 }
 
 #[derive(Debug, Clone)]
-pub enum CaptureKind<Function: FunctionTrait> {
+pub(crate) enum CaptureKind<Function: FunctionTrait> {
     Local(Function),
     Global,
 }
 
 #[derive(Debug, Clone)]
-pub struct ModuleCapturedVariables<Function: FunctionTrait>(
+pub(crate) struct ModuleCapturedVariables<Function: FunctionTrait>(
     HashMap<Function, HashMap<Name, CaptureKind<Function>>>,
 );
 
 impl<Function: FunctionTrait> ModuleCapturedVariables<Function> {
     #[cfg(test)]
-    pub fn into_iter(
+    pub(crate) fn into_iter(
         self,
     ) -> impl Iterator<Item = (Function, HashMap<Name, CaptureKind<Function>>)> {
         self.0.into_iter()
     }
 
-    pub fn get<'a>(
+    pub(crate) fn get<'a>(
         &'a self,
         function_ref: &Function,
     ) -> Option<&'a HashMap<Name, CaptureKind<Function>>> {
@@ -319,7 +319,7 @@ impl<'a> AstScopedVisitor for CapturedVariableVisitor<'a> {
     }
 }
 
-pub fn collect_captured_variables_for_module(
+pub(crate) fn collect_captured_variables_for_module(
     context: &ModuleContext,
 ) -> ModuleCapturedVariables<FunctionRef> {
     let definition_to_function_map = build_definition_to_function_map(context);
@@ -334,7 +334,7 @@ pub fn collect_captured_variables_for_module(
     ModuleCapturedVariables(captured_variables)
 }
 
-pub fn export_captured_variables_for_module(
+pub(crate) fn export_captured_variables_for_module(
     captured_variables: &ModuleCapturedVariables<FunctionRef>,
 ) -> HashMap<FunctionRef, Vec<CapturedVariableRef<FunctionRef>>> {
     captured_variables

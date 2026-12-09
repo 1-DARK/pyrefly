@@ -58,10 +58,10 @@ impl Display for CustomQueryArgs {
 
 /// A querier allowing for a custom command when querying and constructing source DB.
 #[derive(Debug)]
-pub struct CustomQuerier(CustomQueryArgs);
+pub(crate) struct CustomQuerier(CustomQueryArgs);
 
 impl CustomQuerier {
-    pub fn new(args: CustomQueryArgs) -> Self {
+    pub(crate) fn new(args: CustomQueryArgs) -> Self {
         Self(args)
     }
 }

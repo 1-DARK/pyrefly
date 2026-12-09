@@ -1009,7 +1009,7 @@ enum Linearization {
 }
 
 impl Linearization {
-    pub fn empty() -> Self {
+    pub(crate) fn empty() -> Self {
         Linearization::Resolved {
             ancestor_chains: vec![],
             all_bases_complete: true,

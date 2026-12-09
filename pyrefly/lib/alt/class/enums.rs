@@ -42,11 +42,11 @@ use crate::types::types::Type;
 /// The `_value_` attribute in enums is reserved, and can be annotated to
 /// indicate an explicit type restriction on enum members. Looking it up
 /// on an enum member will give the raw value of that member.
-pub const VALUE: Name = Name::new_static("_value_");
+pub(crate) const VALUE: Name = Name::new_static("_value_");
 /// The `value` attribute of an enum is a property that returns `_value_`.
-pub const VALUE_PROP: Name = Name::new_static("value");
+pub(crate) const VALUE_PROP: Name = Name::new_static("value");
 
-pub const GENERATE_NEXT_VALUE: Name = Name::new_static("_generate_next_value_");
+pub(crate) const GENERATE_NEXT_VALUE: Name = Name::new_static("_generate_next_value_");
 
 #[derive(Debug)]
 pub(crate) struct EnumLookupArg {

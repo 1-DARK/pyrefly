@@ -23,7 +23,7 @@ const MANY_TO_MANY_FIELD: Name = Name::new_static("ManyToManyField");
 const CHOICES: Name = Name::new_static("choices");
 
 /// Read explicit method-copy flags once, before class statements are consumed.
-pub fn collect_django_queryset_only(body: &[Stmt]) -> SmallMap<Name, bool> {
+pub(crate) fn collect_django_queryset_only(body: &[Stmt]) -> SmallMap<Name, bool> {
     let mut flags = SmallMap::new();
     for stmt in body {
         if let Stmt::Assign(assign) = stmt
@@ -59,7 +59,7 @@ impl<'a> BindingsBuilder<'a> {
     /// Extract Django field information from class body field definitions.
     /// Scans all fields assigned in the class body for Django-specific patterns
     /// (primary_key, ForeignKey, choices).
-    pub fn extract_django_fields_from_class_body(
+    pub(crate) fn extract_django_fields_from_class_body(
         &self,
         field_definitions: &SmallMap<Name, (ClassFieldDefinition, TextRange, InitializedInClass)>,
     ) -> DjangoFieldInfo {

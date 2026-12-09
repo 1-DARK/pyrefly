@@ -7,7 +7,7 @@
 
 use crate::test::util::TestEnv;
 
-pub fn factory_boy_env() -> TestEnv {
+pub(crate) fn factory_boy_env() -> TestEnv {
     let django_path = std::env::var("DJANGO_TEST_PATH").expect("DJANGO_TEST_PATH must be set");
     let factory_boy_path =
         std::env::var("FACTORY_BOY_TEST_PATH").expect("FACTORY_BOY_TEST_PATH must be set");

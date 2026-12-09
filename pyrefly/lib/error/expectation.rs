@@ -30,7 +30,7 @@ struct PendingExpectation {
 }
 
 #[derive(Clone, Debug)]
-pub struct Expectation {
+pub(crate) struct Expectation {
     module: ModuleInfo,
     /// Expected errors: the error message on this line must contain this substring.
     error: Vec<(usize, String)>,
@@ -101,7 +101,7 @@ impl Expectation {
         }
     }
 
-    pub fn parse(module: ModuleInfo, s: &str) -> Self {
+    pub(crate) fn parse(module: ModuleInfo, s: &str) -> Self {
         let mut res = Self {
             module,
             error: Vec::new(),
@@ -140,7 +140,7 @@ impl Expectation {
         res
     }
 
-    pub fn check(&self, errors: &[Error]) -> anyhow::Result<()> {
+    pub(crate) fn check(&self, errors: &[Error]) -> anyhow::Result<()> {
         if self.error.len() != errors.len() {
             Err(anyhow::anyhow!(
                 "Expectations failed for {}: expected {} errors, but got {}",

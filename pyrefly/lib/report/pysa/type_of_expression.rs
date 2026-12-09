@@ -158,7 +158,7 @@ impl AstScopedVisitor for TypeOfExpressionVisitor<'_> {
     }
 }
 
-pub fn export_type_of_expressions(
+pub(crate) fn export_type_of_expressions(
     context: &ModuleContext,
 ) -> HashMap<FunctionId, FunctionTypeOfExpressions> {
     let mut visitor = TypeOfExpressionVisitor {

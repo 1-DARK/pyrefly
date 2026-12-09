@@ -5,11 +5,11 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-pub mod binding_memory;
-pub mod cinderx;
-pub mod debug_info;
-pub mod dependency_graph;
-pub mod glean;
-pub mod pysa;
-pub mod scip;
-pub mod trace;
+pub(crate) mod binding_memory;
+pub(crate) mod cinderx;
+pub(crate) mod debug_info;
+pub(crate) mod dependency_graph;
+pub(crate) mod glean;
+pub(crate) mod pysa;
+pub(crate) mod scip;
+pub(crate) mod trace;

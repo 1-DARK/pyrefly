@@ -769,7 +769,10 @@ fn convert_class_field_declaration_kind(
 }
 
 /// Write module definitions in Cap'n Proto format.
-pub fn write_definitions<W: Write>(writer: W, defs: &PysaModuleDefinitions) -> anyhow::Result<()> {
+pub(crate) fn write_definitions<W: Write>(
+    writer: W,
+    defs: &PysaModuleDefinitions,
+) -> anyhow::Result<()> {
     let mut message = capnp::message::Builder::new_default();
     {
         let mut root = message.init_root::<pysa_report_capnp::module_definitions::Builder>();
@@ -810,7 +813,7 @@ pub fn write_definitions<W: Write>(writer: W, defs: &PysaModuleDefinitions) -> a
 }
 
 /// Write module type-of-expressions in Cap'n Proto format.
-pub fn write_type_of_expressions<W: Write>(
+pub(crate) fn write_type_of_expressions<W: Write>(
     writer: W,
     exprs: &PysaModuleTypeOfExpressions,
 ) -> anyhow::Result<()> {
@@ -851,7 +854,10 @@ pub fn write_type_of_expressions<W: Write>(
 }
 
 /// Write module call graphs in Cap'n Proto format.
-pub fn write_call_graphs<W: Write>(writer: W, graphs: &PysaModuleCallGraphs) -> anyhow::Result<()> {
+pub(crate) fn write_call_graphs<W: Write>(
+    writer: W,
+    graphs: &PysaModuleCallGraphs,
+) -> anyhow::Result<()> {
     let mut message = capnp::message::Builder::new_default();
     {
         let mut root = message.init_root::<pysa_report_capnp::module_call_graphs::Builder>();
@@ -921,7 +927,10 @@ fn set_project_module(
 }
 
 /// Write the project file in Cap'n Proto format.
-pub fn write_project_file<W: Write>(writer: W, project: &PysaProjectFile) -> anyhow::Result<()> {
+pub(crate) fn write_project_file<W: Write>(
+    writer: W,
+    project: &PysaProjectFile,
+) -> anyhow::Result<()> {
     let mut message = capnp::message::Builder::new_default();
     {
         let mut root = message.init_root::<pysa_report_capnp::project_file::Builder>();
@@ -981,7 +990,7 @@ pub fn write_project_file<W: Write>(writer: W, project: &PysaProjectFile) -> any
 }
 
 /// Write errors file in Cap'n Proto format.
-pub fn write_errors<W: Write>(writer: W, errors: &PysaTypeErrorsFile) -> anyhow::Result<()> {
+pub(crate) fn write_errors<W: Write>(writer: W, errors: &PysaTypeErrorsFile) -> anyhow::Result<()> {
     let mut message = capnp::message::Builder::new_default();
     {
         let root = message.init_root::<pysa_report_capnp::type_errors::Builder>();

@@ -34,7 +34,7 @@ use starlark_map::small_map::SmallMap;
 use starlark_map::small_set::SmallSet;
 use tempfile::NamedTempFile;
 
-pub fn set_readonly(path: &Path, value: bool) -> anyhow::Result<()> {
+pub(crate) fn set_readonly(path: &Path, value: bool) -> anyhow::Result<()> {
     let mut permissions = fs::metadata(path)?.permissions();
     permissions.set_readonly(value);
     fs::set_permissions(path, permissions)?;
@@ -213,7 +213,7 @@ pub(crate) fn assert_bundle_order_independent(files: impl IntoIterator<Item = Bu
 ///
 /// This helper function encapsulates the common configuration logic shared across
 /// different bundled stub types (typeshed stdlib, typeshed third-party, and third-party stubs).
-pub fn create_bundled_stub_config(
+pub(crate) fn create_bundled_stub_config(
     search_paths: Option<Vec<PathBuf>>,
     error_overrides: Option<HashMap<ErrorKind, Severity>>,
     permissive_ignores: Option<bool>,

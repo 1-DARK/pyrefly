@@ -10,13 +10,13 @@ use std::env;
 use crate::test::util::TestEnv;
 
 /// Returns an environment containing minimal stubs with the real Narwhals qualified names.
-pub fn env_with_narwhals_stubs() -> TestEnv {
+pub(crate) fn env_with_narwhals_stubs() -> TestEnv {
     let path = env::var("NARWHALS_TEST_PATH").expect("NARWHALS_TEST_PATH must be set");
     TestEnv::new_with_site_package_paths(&[&path])
 }
 
 /// Narwhals wraps a backend frame, so some behavior is only observable with a backend present.
-pub fn env_with_narwhals_and_polars_stubs() -> TestEnv {
+pub(crate) fn env_with_narwhals_and_polars_stubs() -> TestEnv {
     let narwhals = env::var("NARWHALS_TEST_PATH").expect("NARWHALS_TEST_PATH must be set");
     let polars = env::var("POLARS_TEST_PATH").expect("POLARS_TEST_PATH must be set");
     TestEnv::new_with_site_package_paths(&[&narwhals, &polars])

@@ -21,7 +21,7 @@ use crate::binding::binding::KeyClass;
 
 // Tracks local names that refer to pytest so we can resolve @pytest.fixture and fixture aliases.
 #[derive(Clone, Debug, Default)]
-pub struct PytestAliases {
+pub(crate) struct PytestAliases {
     pytest_module_aliases: Vec<String>,
     fixture_aliases: Vec<String>,
     mark_aliases: Vec<String>,
@@ -29,7 +29,7 @@ pub struct PytestAliases {
 }
 
 impl PytestAliases {
-    pub fn from_module(module: &ModModule) -> Self {
+    pub(crate) fn from_module(module: &ModModule) -> Self {
         Self::from_stmts(&module.body)
     }
 
@@ -77,7 +77,7 @@ impl PytestAliases {
         aliases
     }
 
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.pytest_module_aliases.is_empty()
             && self.fixture_aliases.is_empty()
             && self.mark_aliases.is_empty()
@@ -249,19 +249,19 @@ fn parametrize_names(expr: &Expr) -> Option<Vec<Name>> {
 }
 
 #[derive(Clone, Debug)]
-pub struct PytestFixtureDefinitions {
+pub(crate) struct PytestFixtureDefinitions {
     module: Option<ShortIdentifier>,
     classes: SmallMap<Idx<KeyClass>, ShortIdentifier>,
 }
 
 #[derive(Clone, Debug)]
-pub struct PytestBindingInfo {
+pub(crate) struct PytestBindingInfo {
     aliases: PytestAliases,
     fixtures: SmallMap<Name, PytestFixtureDefinitions>,
 }
 
 impl PytestBindingInfo {
-    pub fn from_module(module: &ModModule) -> Option<Self> {
+    pub(crate) fn from_module(module: &ModModule) -> Option<Self> {
         let aliases = PytestAliases::from_module(module);
         if aliases.is_empty() {
             return None;
@@ -272,11 +272,11 @@ impl PytestBindingInfo {
         })
     }
 
-    pub fn aliases(&self) -> &PytestAliases {
+    pub(crate) fn aliases(&self) -> &PytestAliases {
         &self.aliases
     }
 
-    pub fn add_fixture_definition(
+    pub(crate) fn add_fixture_definition(
         &mut self,
         name: Name,
         return_type_key: ShortIdentifier,
@@ -299,7 +299,7 @@ impl PytestBindingInfo {
         }
     }
 
-    pub fn visible_fixture_class_key(
+    pub(crate) fn visible_fixture_class_key(
         &self,
         name: &Name,
         class_key: Option<&Idx<KeyClass>>,
@@ -314,7 +314,7 @@ impl PytestBindingInfo {
         Some(None)
     }
 
-    pub fn is_fixture_definition(
+    pub(crate) fn is_fixture_definition(
         &self,
         func_name: &ruff_python_ast::Identifier,
         class_key: Option<&Idx<KeyClass>>,
@@ -330,7 +330,10 @@ impl PytestBindingInfo {
     }
 }
 
-pub fn is_pytest_fixture_function(function_def: &StmtFunctionDef, aliases: &PytestAliases) -> bool {
+pub(crate) fn is_pytest_fixture_function(
+    function_def: &StmtFunctionDef,
+    aliases: &PytestAliases,
+) -> bool {
     function_def
         .decorator_list
         .iter()

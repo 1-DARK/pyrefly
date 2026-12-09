@@ -37,7 +37,7 @@ pub struct GlobalVariableBase {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub struct GlobalVariable {
+pub(crate) struct GlobalVariable {
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub type_: Option<PysaType>,
     pub location: PysaLocation,
@@ -45,7 +45,7 @@ pub struct GlobalVariable {
 
 /// A reference to a global variable.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct GlobalVariableRef {
+pub(crate) struct GlobalVariableRef {
     pub module_id: ModuleId,
     pub module_name: ModuleName, // For debugging purposes only. Reader should use the module id.
     pub name: Name,
@@ -196,7 +196,7 @@ fn visit_statements<'a>(
 }
 
 /// Collect global variables for a single module.
-pub fn collect_global_variables_for_module(
+pub(crate) fn collect_global_variables_for_module(
     context: &ModuleAnswersContext,
 ) -> ModuleGlobalVariables {
     let mut global_variables = ModuleGlobalVariables::new();
@@ -204,7 +204,7 @@ pub fn collect_global_variables_for_module(
     global_variables
 }
 
-pub fn export_global_variables(
+pub(crate) fn export_global_variables(
     module_global_variables: &ModuleGlobalVariables,
     context: &ModuleContext,
 ) -> HashMap<Name, GlobalVariable> {

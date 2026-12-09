@@ -7,6 +7,7 @@
 
 //! Internal to [Pyrefly](https://github.com/pyrefly-org/pyrefly), with no stable API.
 
+#![warn(unreachable_pub)]
 #![warn(clippy::all)]
 
 pub mod report;

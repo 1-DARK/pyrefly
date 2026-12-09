@@ -40,7 +40,7 @@ use crate::lsp::wasm::notebook::DidCloseNotebookDocumentParams;
 use crate::lsp::wasm::notebook::DidOpenNotebookDocumentParams;
 use crate::lsp::wasm::notebook::DidSaveNotebookDocumentParams;
 
-pub enum LspEvent {
+pub(crate) enum LspEvent {
     // Part 1: Events that the server should try to handle first.
     /// Notify the server that recheck finishes, so server can revalidate all in-memory content
     /// based on the latest `State`. The included config files are configs whose find
@@ -81,7 +81,7 @@ pub enum LspEvent {
 }
 
 /// An LSP event with the identity and enqueue time from its first queue entry.
-pub struct QueuedEvent {
+pub(crate) struct QueuedEvent {
     id: usize,
     event: LspEvent,
     enqueued_at: Instant,
@@ -96,34 +96,34 @@ impl QueuedEvent {
         }
     }
 
-    pub fn id(&self) -> usize {
+    pub(crate) fn id(&self) -> usize {
         self.id
     }
 
-    pub fn event(&self) -> &LspEvent {
+    pub(crate) fn event(&self) -> &LspEvent {
         &self.event
     }
 
     /// Return whether the event changes state observed by later queries.
-    pub fn is_mutation(&self) -> bool {
+    pub(crate) fn is_mutation(&self) -> bool {
         self.event.kind() == LspEventKind::Mutation
     }
 
-    pub fn enqueued_at(&self) -> Instant {
+    pub(crate) fn enqueued_at(&self) -> Instant {
         self.enqueued_at
     }
 
-    pub fn describe(&self) -> String {
+    pub(crate) fn describe(&self) -> String {
         self.event.describe()
     }
 
-    pub fn into_parts(self) -> (usize, LspEvent, Instant) {
+    pub(crate) fn into_parts(self) -> (usize, LspEvent, Instant) {
         (self.id, self.event, self.enqueued_at)
     }
 }
 
 impl LspEvent {
-    pub fn describe(&self) -> String {
+    pub(crate) fn describe(&self) -> String {
         match self {
             Self::RecheckFinished => "RecheckFinished".to_owned(),
             Self::CancelRequest(_) => "CancelRequest".to_owned(),
@@ -204,7 +204,7 @@ impl LspEvent {
     }
 }
 
-pub struct LspQueue {
+pub(crate) struct LspQueue {
     /// The next id to use for a new event.
     id: AtomicUsize,
     /// The index of the last queued mutation. `recv` uses this to tell handlers
@@ -234,7 +234,7 @@ pub struct LspQueue {
 }
 
 impl LspQueue {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             id: AtomicUsize::new(1),
             last_mutation: AtomicUsize::new(0),
@@ -246,7 +246,7 @@ impl LspQueue {
     }
 
     #[allow(clippy::result_large_err)]
-    pub fn send(&self, x: LspEvent) -> Result<(), SendError<LspEvent>> {
+    pub(crate) fn send(&self, x: LspEvent) -> Result<(), SendError<LspEvent>> {
         let kind = x.kind();
         let id = self.id.fetch_add(1, Ordering::Relaxed);
         if kind == LspEventKind::Mutation {
@@ -271,7 +271,7 @@ impl LspQueue {
     }
 
     /// Return the next event with its original queue metadata.
-    pub fn recv(&self) -> Result<QueuedEvent, RecvError> {
+    pub(crate) fn recv(&self) -> Result<QueuedEvent, RecvError> {
         Ok(self
             .recv_until(None)?
             .expect("a receive without a deadline waits until an event arrives"))
@@ -279,7 +279,10 @@ impl LspQueue {
 
     /// Like [`LspQueue::recv`], but return `None` if no event arrives before
     /// `deadline`.
-    pub fn recv_until(&self, deadline: Option<Instant>) -> Result<Option<QueuedEvent>, RecvError> {
+    pub(crate) fn recv_until(
+        &self,
+        deadline: Option<Instant>,
+    ) -> Result<Option<QueuedEvent>, RecvError> {
         // If a delayed request is held, wake once its window expires so we can
         // deliver it. The slot is only written by the same thread that calls
         // `recv` (via `send_delayed` during event processing), so it can't change
@@ -325,13 +328,13 @@ impl LspQueue {
 
     /// Return whether an observed mutation follows `event` in the live queue.
     /// A concurrent send can cause a false negative, but never a false positive.
-    pub fn has_subsequent_mutation(&self, event: &QueuedEvent) -> bool {
+    pub(crate) fn has_subsequent_mutation(&self, event: &QueuedEvent) -> bool {
         let last_mutation = self.last_mutation.load(Ordering::Relaxed);
         last_mutation > event.id
     }
 
     /// Return the next priority event without waiting.
-    pub fn try_recv_priority(&self) -> Result<QueuedEvent, TryRecvError> {
+    pub(crate) fn try_recv_priority(&self) -> Result<QueuedEvent, TryRecvError> {
         let (id, event, enqueued_at) = self.priority.1.try_recv()?;
         Ok(QueuedEvent::from_parts(id, event, enqueued_at))
     }
@@ -342,7 +345,11 @@ impl LspQueue {
     /// include all holding periods. At most one event is held; a second call
     /// displaces and returns the previous one so the caller can respond to the
     /// superseded request.
-    pub fn send_delayed(&self, event: QueuedEvent, ready_at: Instant) -> Option<QueuedEvent> {
+    pub(crate) fn send_delayed(
+        &self,
+        event: QueuedEvent,
+        ready_at: Instant,
+    ) -> Option<QueuedEvent> {
         self.delayed
             .lock()
             .replace((event, ready_at))
@@ -351,12 +358,12 @@ impl LspQueue {
 
     /// How long since the most recent document edit was enqueued, or `None` if
     /// no edit has happened yet.
-    pub fn time_since_last_edit(&self) -> Option<Duration> {
+    pub(crate) fn time_since_last_edit(&self) -> Option<Duration> {
         self.last_edit_time.lock().map(|t| t.elapsed())
     }
 }
 
-pub struct HeavyTask(
+pub(crate) struct HeavyTask(
     Box<dyn FnOnce(&Server, &dyn Telemetry, &mut TelemetryEvent) + Send + Sync + 'static>,
 );
 
@@ -367,7 +374,7 @@ impl HeavyTask {
 }
 
 /// A queue for heavy tasks that should be run in the background thread.
-pub struct HeavyTaskQueue {
+pub(crate) struct HeavyTaskQueue {
     task_sender: Sender<(HeavyTask, TelemetryEventKind, Instant)>,
     task_receiver: Receiver<(HeavyTask, TelemetryEventKind, Instant)>,
     stop_sender: Sender<()>,
@@ -377,7 +384,7 @@ pub struct HeavyTaskQueue {
 }
 
 impl HeavyTaskQueue {
-    pub fn new(queue_name: QueueName) -> Self {
+    pub(crate) fn new(queue_name: QueueName) -> Self {
         let (task_sender, task_receiver) = crossbeam_channel::unbounded();
         let (stop_sender, stop_receiver) = crossbeam_channel::unbounded();
         Self {
@@ -390,7 +397,7 @@ impl HeavyTaskQueue {
         }
     }
 
-    pub fn queue_task(
+    pub(crate) fn queue_task(
         &self,
         kind: TelemetryEventKind,
         f: Box<dyn FnOnce(&Server, &dyn Telemetry, &mut TelemetryEvent) + Send + Sync + 'static>,
@@ -401,7 +408,7 @@ impl HeavyTaskQueue {
         debug!("Enqueued task on {} heavy task queue", self.queue_name);
     }
 
-    pub fn run_until_stopped(&self, server: &Server, telemetry: &dyn Telemetry) {
+    pub(crate) fn run_until_stopped(&self, server: &Server, telemetry: &dyn Telemetry) {
         let mut receiver_selector = Select::new_biased();
         // Biased selector will pick the receiver with lower index over higher ones,
         // so we register priority_events_receiver first.
@@ -444,7 +451,7 @@ impl HeavyTaskQueue {
     }
 
     /// Make `run_until_stopped` exit after finishing the current task.
-    pub fn stop(&self) {
+    pub(crate) fn stop(&self) {
         self.stop_sender.send(()).expect("Failed to stop the queue");
     }
 }

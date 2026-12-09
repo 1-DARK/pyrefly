@@ -12,10 +12,10 @@ use crate::environment::conda;
 use crate::environment::venv;
 
 /// Gets the first Python interpreter set in environment variables.
-pub struct ActiveEnvironment {}
+pub(crate) struct ActiveEnvironment {}
 
 impl ActiveEnvironment {
-    pub fn find() -> Option<PathBuf> {
+    pub(crate) fn find() -> Option<PathBuf> {
         if let Ok(venv_path) = std::env::var(venv::ENV_VAR)
             && let Some(env) = venv::find_active(Path::new(&venv_path))
         {

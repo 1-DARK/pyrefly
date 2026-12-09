@@ -45,7 +45,7 @@ use crate::state::lsp::TypeCheckingMode;
 
 /// LSP workspace settings: this is all that is necessary to run an LSP at a given root.
 #[derive(Debug, Clone, Default)]
-pub struct Workspace {
+pub(crate) struct Workspace {
     /// A Python interpreter path provided by the client (e.g. via `pythonPath`).
     /// Only applied to configs that don't pick their own interpreter and haven't
     /// opted out of interpreter queries (`skip-interpreter-query`).
@@ -78,7 +78,7 @@ pub struct Workspace {
 }
 
 impl Workspace {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::default()
     }
 }
@@ -208,20 +208,20 @@ impl ConfigConfigurer for WorkspaceConfigConfigurer {
 /// values are [`WeakArcId`]s, so they will be dropped when no other references
 /// point to them. We use this for determining the list of files we need to watch
 /// when setting up the watcher.
-pub struct WeakConfigCache(Mutex<HashSet<WeakArcId<ConfigFile>>>);
+pub(crate) struct WeakConfigCache(Mutex<HashSet<WeakArcId<ConfigFile>>>);
 
 impl WeakConfigCache {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self(Mutex::new(HashSet::new()))
     }
 
-    pub fn insert(&self, config: WeakArcId<ConfigFile>) {
+    pub(crate) fn insert(&self, config: WeakArcId<ConfigFile>) {
         self.0.lock().insert(config);
     }
 
     /// Purge any [`WeakArcId`]s that are [`WeakArcId::vacant`], and return
     /// the remaining configs, converted to [`ArcId`]s.
-    pub fn clean_and_get_configs(&self) -> SmallSet<ArcId<ConfigFile>> {
+    pub(crate) fn clean_and_get_configs(&self) -> SmallSet<ArcId<ConfigFile>> {
         let mut configs = self.0.lock();
         let purged_config_count = configs.extract_if(|c| c.vacant()).count();
         if purged_config_count != 0 {
@@ -273,7 +273,7 @@ struct PyreflyClientConfig {
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub enum DiagnosticMode {
+pub(crate) enum DiagnosticMode {
     /// Compute and publish diagnostics for all files in the workspace, not just open files.
     #[serde(rename = "workspace")]
     Workspace,
@@ -285,7 +285,7 @@ pub enum DiagnosticMode {
 /// Configuration for which language services should be disabled
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct DisabledLanguageServices {
+pub(crate) struct DisabledLanguageServices {
     #[serde(default)]
     pub definition: bool,
     #[serde(default)]
@@ -321,7 +321,7 @@ pub struct DisabledLanguageServices {
 impl DisabledLanguageServices {
     /// Check if a language service is disabled based on the LSP request METHOD string
     /// Uses the METHOD constants from lsp_types::request::* types
-    pub fn is_disabled(&self, method: &str) -> bool {
+    pub(crate) fn is_disabled(&self, method: &str) -> bool {
         match method {
             "textDocument/definition" => self.definition,
             "textDocument/declaration" => self.declaration,
@@ -347,7 +347,7 @@ impl DisabledLanguageServices {
 
 /// How Pyrefly's LSP server is being driven.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ServerMode {
+pub(crate) enum ServerMode {
     /// Pyrefly is its own language server (the standalone Pyrefly VS Code
     /// extension, or any direct LSP client).
     LanguageServer,
@@ -360,7 +360,7 @@ pub enum ServerMode {
 /// https://code.visualstudio.com/docs/python/settings-reference#_pylance-language-server
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct LspAnalysisConfig {
+pub(crate) struct LspAnalysisConfig {
     pub diagnostic_mode: Option<DiagnosticMode>,
     pub import_format: Option<ImportFormat>,
     pub complete_function_parens: Option<bool>,
@@ -464,7 +464,7 @@ struct LspConfig {
     pyrefly: Option<PyreflyClientConfig>,
 }
 
-pub struct Workspaces {
+pub(crate) struct Workspaces {
     /// If a workspace is not found, this one is used. It contains every possible file on the system but is lowest priority.
     default: RwLock<Workspace>,
     pub workspaces: RwLock<SmallMap<PathBuf, Workspace>>,
@@ -483,7 +483,7 @@ fn set_if_changed<T: PartialEq>(field: &mut T, value: T, modified: &mut bool) {
 }
 
 impl Workspaces {
-    pub fn new(default: Workspace, folders: &[PathBuf]) -> Self {
+    pub(crate) fn new(default: Workspace, folders: &[PathBuf]) -> Self {
         Self {
             default: RwLock::new(default),
             workspaces: RwLock::new(
@@ -500,7 +500,7 @@ impl Workspaces {
     /// Get best workspace for a given file. Return pathbuf of workspace root along
     /// with the workspace. If PathBuf is None, we could not find
     /// a workspace and are returning the default workspace.
-    pub fn get_with<F, R>(&self, uri: PathBuf, f: F) -> R
+    pub(crate) fn get_with<F, R>(&self, uri: PathBuf, f: F) -> R
     where
         F: FnOnce((Option<&PathBuf>, &Workspace)) -> R,
     {
@@ -515,7 +515,7 @@ impl Workspaces {
         f(workspace.unwrap_or((None, &default_workspace)))
     }
 
-    pub fn config_finder(
+    pub(crate) fn config_finder(
         workspaces: Arc<Workspaces>,
         wrapper: Option<ConfigConfigurerWrapper>,
     ) -> ConfigFinder {
@@ -523,12 +523,12 @@ impl Workspaces {
         standard_config_finder(configure, wrapper)
     }
 
-    pub fn roots(&self) -> Vec<PathBuf> {
+    pub(crate) fn roots(&self) -> Vec<PathBuf> {
         self.workspaces.read().keys().cloned().collect::<Vec<_>>()
     }
 
     /// Return whether reference lenses are enabled in any configured scope.
-    pub fn references_code_lens_enabled(&self) -> bool {
+    pub(crate) fn references_code_lens_enabled(&self) -> bool {
         self.workspaces
             .read()
             .values()
@@ -537,7 +537,7 @@ impl Workspaces {
     }
 
     /// Return explicit config paths from all workspaces and the default workspace.
-    pub fn explicit_config_paths(&self) -> SmallSet<PathBuf> {
+    pub(crate) fn explicit_config_paths(&self) -> SmallSet<PathBuf> {
         let mut paths = self
             .workspaces
             .read()
@@ -550,7 +550,7 @@ impl Workspaces {
         paths
     }
 
-    pub fn changed(&self, event: WorkspaceFoldersChangeEvent) {
+    pub(crate) fn changed(&self, event: WorkspaceFoldersChangeEvent) {
         let mut workspaces = self.workspaces.write();
         for x in event.removed {
             if let Ok(path) = x.uri.to_file_path() {
@@ -575,7 +575,7 @@ impl Workspaces {
     /// owns. Ignoring them also stops a stale setting (e.g. `disableTypeErrors`
     /// left over from running the extension) from silently suppressing the
     /// diagnostics the host asked us to compute.
-    pub fn apply_client_configuration(
+    pub(crate) fn apply_client_configuration(
         &self,
         modified: &mut bool,
         scope_uri: &Option<Uri>,
@@ -763,7 +763,7 @@ impl Workspaces {
         });
     }
 
-    pub fn get_configs_for_source_db(
+    pub(crate) fn get_configs_for_source_db(
         &self,
         source_db: ArcId<Box<dyn SourceDatabase + 'static>>,
     ) -> SmallSet<ArcId<ConfigFile>> {
@@ -789,13 +789,13 @@ impl Workspaces {
         result
     }
 
-    pub fn sourcedb_available(&self) -> bool {
+    pub(crate) fn sourcedb_available(&self) -> bool {
         !self.source_db_config_map.lock().is_empty()
     }
 
     /// Check if diagnostics should be streamed for a file at the given path.
     /// Defaults to true if not explicitly configured.
-    pub fn should_stream_diagnostics(&self, path: &Path) -> bool {
+    pub(crate) fn should_stream_diagnostics(&self, path: &Path) -> bool {
         self.get_with(path.to_path_buf(), |(_, workspace)| {
             workspace.stream_diagnostics.unwrap_or(true)
         })
@@ -809,7 +809,7 @@ impl Workspaces {
     /// never for the catch-all default workspace. If the file resolves to the
     /// default workspace, `OpenFilesOnly` is returned regardless of the default
     /// workspace's settings, preventing the server from scanning the entire filesystem.
-    pub fn diagnostic_mode(&self, path: &Path) -> DiagnosticMode {
+    pub(crate) fn diagnostic_mode(&self, path: &Path) -> DiagnosticMode {
         self.get_with(path.to_path_buf(), |(workspace_root, workspace)| {
             // Only honor Workspace mode for explicit workspace folders, not
             // the catch-all default (workspace_root == None).
@@ -828,7 +828,7 @@ impl Workspaces {
     }
 
     /// Returns the workspace roots that have `DiagnosticMode::Workspace` enabled.
-    pub fn workspace_diagnostic_roots(&self) -> Vec<PathBuf> {
+    pub(crate) fn workspace_diagnostic_roots(&self) -> Vec<PathBuf> {
         self.workspaces
             .read()
             .iter()

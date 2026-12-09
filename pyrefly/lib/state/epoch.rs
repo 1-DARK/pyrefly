@@ -11,22 +11,22 @@ use std::sync::atomic::Ordering;
 use dupe::Dupe;
 
 #[derive(Debug, Clone, Dupe, Copy, PartialEq, Eq)]
-pub struct Epoch(u32);
+pub(crate) struct Epoch(u32);
 
 impl Epoch {
-    pub fn zero() -> Self {
+    pub(crate) fn zero() -> Self {
         Self(0)
     }
 
-    pub fn next(&mut self) {
+    pub(crate) fn next(&mut self) {
         self.0 += 1;
     }
 
-    pub fn as_u32(self) -> u32 {
+    pub(crate) fn as_u32(self) -> u32 {
         self.0
     }
 
-    pub fn from_u32(v: u32) -> Self {
+    pub(crate) fn from_u32(v: u32) -> Self {
         Self(v)
     }
 }
@@ -39,7 +39,7 @@ impl Epoch {
 ///
 /// If A depends on B, and A.computed < B.changed, then A is stale.
 #[derive(Debug, Clone, Copy)]
-pub struct Epochs {
+pub(crate) struct Epochs {
     /// The point at which we have validated that everything is correct.
     pub checked: Epoch,
     /// The point at which we last computed everything.
@@ -47,18 +47,18 @@ pub struct Epochs {
 }
 
 #[derive(Debug)]
-pub struct AtomicEpoch(AtomicU32);
+pub(crate) struct AtomicEpoch(AtomicU32);
 
 impl AtomicEpoch {
-    pub fn new(epoch: Epoch) -> Self {
+    pub(crate) fn new(epoch: Epoch) -> Self {
         Self(AtomicU32::new(epoch.0))
     }
 
-    pub fn load(&self) -> Epoch {
+    pub(crate) fn load(&self) -> Epoch {
         Epoch(self.0.load(Ordering::Acquire))
     }
 
-    pub fn store(&self, epoch: Epoch) {
+    pub(crate) fn store(&self, epoch: Epoch) {
         self.0.store(epoch.0, Ordering::Release);
     }
 }

@@ -17,7 +17,7 @@ use crate::migration::pyright::PyrightConfig;
 use crate::util::ConfigOrigin;
 
 /// Configuration option for Python interpreter
-pub struct PythonInterpreter;
+pub(crate) struct PythonInterpreter;
 
 impl ConfigOptionMigrater for PythonInterpreter {
     fn migrate_from_mypy(

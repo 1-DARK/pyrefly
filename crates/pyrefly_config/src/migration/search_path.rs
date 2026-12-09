@@ -15,7 +15,7 @@ use crate::migration::mypy::util;
 use crate::migration::pyright::PyrightConfig;
 
 /// Configuration option for search path
-pub struct SearchPath;
+pub(crate) struct SearchPath;
 
 impl ConfigOptionMigrater for SearchPath {
     fn migrate_from_mypy(

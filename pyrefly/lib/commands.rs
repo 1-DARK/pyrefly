@@ -5,28 +5,28 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-pub mod all;
-pub mod bazel_check;
-pub mod buck_check;
-pub mod check;
-pub mod config_finder;
+pub(crate) mod all;
+pub(crate) mod bazel_check;
+pub(crate) mod buck_check;
+pub(crate) mod check;
+pub(crate) mod config_finder;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod coverage;
-pub mod dump_config;
-pub mod files;
+pub(crate) mod coverage;
+pub(crate) mod dump_config;
+pub(crate) mod files;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod infer;
+pub(crate) mod infer;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod init;
+pub(crate) mod init;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod lsp;
+pub(crate) mod lsp;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod query;
+pub(crate) mod query;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod stubgen;
+pub(crate) mod stubgen;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod suppress;
+pub(crate) mod suppress;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod tsp;
+pub(crate) mod tsp;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod util;

@@ -14,7 +14,7 @@ use crate::migration::mypy::regex_converter;
 use crate::migration::pyright::PyrightConfig;
 
 /// Configuration option for project excludes
-pub struct ProjectExcludes;
+pub(crate) struct ProjectExcludes;
 
 impl ConfigOptionMigrater for ProjectExcludes {
     fn migrate_from_mypy(

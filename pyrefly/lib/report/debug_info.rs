@@ -33,7 +33,11 @@ use crate::state::state::Transaction;
 use crate::table_for_each;
 use crate::types::env::TypeEnv;
 
-pub fn debug_info(transaction: &Transaction, handles: &[Handle], is_javascript: bool) -> String {
+pub(crate) fn debug_info(
+    transaction: &Transaction,
+    handles: &[Handle],
+    is_javascript: bool,
+) -> String {
     fn f(transaction: &Transaction, handles: &[Handle]) -> Option<Vec<Arc<Answers>>> {
         handles.iter().map(|x| transaction.get_answers(x)).collect()
     }
@@ -65,7 +69,7 @@ pub fn debug_info(transaction: &Transaction, handles: &[Handle], is_javascript: 
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DebugInfo {
+pub(crate) struct DebugInfo {
     modules: SmallMap<ModuleName, Module>,
 }
 
@@ -90,7 +94,7 @@ struct Error {
 }
 
 impl DebugInfo {
-    pub fn new(
+    pub(crate) fn new(
         modules: &[(&ModuleInfo, &Answers, &dyn TypeEnv)],
         errors: &CollectedErrors,
     ) -> Self {

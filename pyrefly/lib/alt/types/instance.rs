@@ -23,7 +23,7 @@ use crate::alt::class::class_field::DescriptorBase;
 use crate::types::env::TypeEnv;
 
 #[derive(Debug)]
-pub enum InstanceKind<'a> {
+pub(crate) enum InstanceKind<'a> {
     ClassType(&'a ClassType),
     TypedDict,
     TypeVar(Quantified),
@@ -35,14 +35,14 @@ pub enum InstanceKind<'a> {
 
 /// Wrapper to hold a specialized instance of a class , unifying ClassType and TypedDict.
 #[derive(Debug)]
-pub struct Instance<'a> {
+pub(crate) struct Instance<'a> {
     pub kind: InstanceKind<'a>,
     pub class: &'a Class,
     pub targs: &'a TArgs,
 }
 
 impl<'a> Instance<'a> {
-    pub fn literal_string(stdlib: &'a Stdlib) -> Self {
+    pub(crate) fn literal_string(stdlib: &'a Stdlib) -> Self {
         Self {
             kind: InstanceKind::LiteralString,
             class: stdlib.str().class_object(),
@@ -50,7 +50,7 @@ impl<'a> Instance<'a> {
         }
     }
 
-    pub fn of_class(cls: &'a ClassType) -> Self {
+    pub(crate) fn of_class(cls: &'a ClassType) -> Self {
         Self {
             kind: InstanceKind::ClassType(cls),
             class: cls.class_object(),
@@ -58,7 +58,7 @@ impl<'a> Instance<'a> {
         }
     }
 
-    pub fn of_typed_dict(td: &'a ClassType) -> Self {
+    pub(crate) fn of_typed_dict(td: &'a ClassType) -> Self {
         Self {
             kind: InstanceKind::TypedDict,
             class: td.class_object(),
@@ -66,7 +66,7 @@ impl<'a> Instance<'a> {
         }
     }
 
-    pub fn of_type_var(q: Quantified, bound: &'a ClassType) -> Self {
+    pub(crate) fn of_type_var(q: Quantified, bound: &'a ClassType) -> Self {
         Self {
             kind: InstanceKind::TypeVar(q),
             class: bound.class_object(),
@@ -74,7 +74,7 @@ impl<'a> Instance<'a> {
         }
     }
 
-    pub fn of_self_type(cls: &'a ClassType) -> Self {
+    pub(crate) fn of_self_type(cls: &'a ClassType) -> Self {
         Self {
             kind: InstanceKind::SelfType,
             class: cls.class_object(),
@@ -82,7 +82,7 @@ impl<'a> Instance<'a> {
         }
     }
 
-    pub fn of_protocol(cls: &'a ClassType, self_type: Type) -> Self {
+    pub(crate) fn of_protocol(cls: &'a ClassType, self_type: Type) -> Self {
         Self {
             kind: InstanceKind::Protocol(self_type),
             class: cls.class_object(),
@@ -90,7 +90,7 @@ impl<'a> Instance<'a> {
         }
     }
 
-    pub fn of_metaclass(cls: ClassBase, metaclass: &'a ClassType) -> Self {
+    pub(crate) fn of_metaclass(cls: ClassBase, metaclass: &'a ClassType) -> Self {
         Self {
             kind: InstanceKind::Metaclass(cls),
             class: metaclass.class_object(),
@@ -100,11 +100,11 @@ impl<'a> Instance<'a> {
 
     /// Instantiate a type that is relative to the class type parameters
     /// by substituting in the type arguments.
-    pub fn instantiate_member(&self, raw_member: &mut Type) {
+    pub(crate) fn instantiate_member(&self, raw_member: &mut Type) {
         self.targs.substitute_into_mut(raw_member)
     }
 
-    pub fn to_type(&self, heap: &TypeHeap, env: &dyn TypeEnv) -> Type {
+    pub(crate) fn to_type(&self, heap: &TypeHeap, env: &dyn TypeEnv) -> Type {
         match &self.kind {
             InstanceKind::ClassType(cls) => heap.mk_class_type((*cls).clone()),
             InstanceKind::TypedDict => {
@@ -144,7 +144,7 @@ impl<'a> Instance<'a> {
 
     /// Looking up a classmethod/staticmethod from an instance base has class-like
     /// lookup behavior. When this happens, we convert from an instance base to a class base.
-    pub fn to_class_base(&self) -> ClassBase {
+    pub(crate) fn to_class_base(&self) -> ClassBase {
         match &self.kind {
             InstanceKind::ClassType(cls) => ClassBase::ClassType((*cls).clone()),
             InstanceKind::SelfType => {
@@ -162,7 +162,7 @@ impl<'a> Instance<'a> {
         }
     }
 
-    pub fn to_descriptor_base(&self) -> DescriptorBase {
+    pub(crate) fn to_descriptor_base(&self) -> DescriptorBase {
         match &self.kind {
             InstanceKind::SelfType => {
                 DescriptorBase::SelfInstance(ClassType::new(self.class.dupe(), self.targs.clone()))

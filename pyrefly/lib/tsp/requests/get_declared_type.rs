@@ -26,7 +26,7 @@ impl<T: TspInterface> TspServer<T> {
     /// Currently piggy-backs on `type_at_position`, which returns the computed
     /// type. A future improvement can separate the annotation type from the
     /// inferred type in the binding infrastructure.
-    pub fn handle_get_declared_type<'a>(
+    pub(crate) fn handle_get_declared_type<'a>(
         &'a self,
         ide_transaction_manager: &mut TransactionManager<'a>,
         telemetry_event: &mut TelemetryEvent,

@@ -48,7 +48,7 @@ impl FileContents {
 /// This is the representation of files in the language server
 /// It can be converted to `FileContents`
 #[derive(Clone, Dupe, Debug, Eq, PartialEq)]
-pub enum LspFile {
+pub(crate) enum LspFile {
     Source {
         contents: Arc<String>,
         language_id: Arc<str>,
@@ -58,21 +58,21 @@ pub enum LspFile {
 
 impl LspFile {
     #[cfg(test)]
-    pub fn get_string(&self) -> &str {
+    pub(crate) fn get_string(&self) -> &str {
         match self {
             Self::Source { contents, .. } => contents.as_str(),
             Self::Notebook(notebook) => notebook.ruff_notebook().source_code(),
         }
     }
 
-    pub fn from_source(source: String, language_id: String) -> Self {
+    pub(crate) fn from_source(source: String, language_id: String) -> Self {
         Self::Source {
             contents: Arc::new(source),
             language_id: language_id.into(),
         }
     }
 
-    pub fn to_file_contents(&self) -> FileContents {
+    pub(crate) fn to_file_contents(&self) -> FileContents {
         match self {
             Self::Source { contents, .. } => FileContents::Source(Arc::clone(contents)),
             Self::Notebook(notebook) => {

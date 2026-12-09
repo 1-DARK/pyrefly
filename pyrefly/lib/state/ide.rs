@@ -44,7 +44,7 @@ use crate::state::lsp::ImportFormat;
 
 const KEY_TO_DEFINITION_INITIAL_GAS: Gas = Gas::new(100);
 
-pub enum IntermediateDefinition {
+pub(crate) enum IntermediateDefinition {
     Local(Export),
     NamedImport(TextRange, ModuleName, Name, Option<TextRange>),
     /// The flag records whether the module was bound to an explicit alias.
@@ -68,7 +68,7 @@ pub(crate) struct ImportEdit {
     pub module_name: String,
 }
 
-pub fn key_to_intermediate_definition(
+pub(crate) fn key_to_intermediate_definition(
     bindings: &Bindings,
     key: &Key,
 ) -> Option<IntermediateDefinition> {
@@ -364,7 +364,7 @@ static COMMON_MODULE_ALIASES: LazyLock<SmallMap<&'static str, &'static str>> =
         }
     });
 
-pub fn common_alias_target_module(alias: &str) -> Option<&'static str> {
+pub(crate) fn common_alias_target_module(alias: &str) -> Option<&'static str> {
     COMMON_MODULE_ALIASES.get(alias).copied()
 }
 
@@ -397,7 +397,7 @@ pub(crate) fn prepare_import_insertion_in_range(
 
 /// Insert `import <module>` (optionally with an alias) at the top of the file.
 /// Returns (position, import text, completion label).
-pub fn import_regular_import_edit(
+pub(crate) fn import_regular_import_edit(
     ast: &ModModule,
     handle_to_import_from: Handle,
     alias: Option<&str>,

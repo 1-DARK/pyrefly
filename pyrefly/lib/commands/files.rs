@@ -160,7 +160,7 @@ pub(super) fn add_config_errors(
 /// config to determine the right globs to check. It also does not block the use of
 /// a config with a build system in project type checking mode, but should be done
 /// by [`FilesArgs::resolve`].
-pub fn get_project_config_for_current_dir(
+pub(crate) fn get_project_config_for_current_dir(
     args: ConfigOverrideArgs,
     wrapper: Option<ConfigConfigurerWrapper>,
 ) -> anyhow::Result<(ArcId<ConfigFile>, Vec<ConfigError>)> {
@@ -192,7 +192,7 @@ pub fn get_project_config_for_current_dir(
     Ok((config, errors))
 }
 
-pub fn get_config_finder_for_snippet(
+pub(crate) fn get_config_finder_for_snippet(
     config: Option<PathBuf>,
     args: ConfigOverrideArgs,
 ) -> anyhow::Result<ConfigFinder> {

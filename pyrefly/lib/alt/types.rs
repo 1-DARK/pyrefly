@@ -5,11 +5,11 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-pub mod abstract_class;
-pub mod class_bases;
-pub mod class_metadata;
-pub mod decorated_function;
-pub mod instance;
-pub mod legacy_lookup;
-pub mod pydantic;
-pub mod yields;
+pub(crate) mod abstract_class;
+pub(crate) mod class_bases;
+pub(crate) mod class_metadata;
+pub(crate) mod decorated_function;
+pub(crate) mod instance;
+pub(crate) mod legacy_lookup;
+pub(crate) mod pydantic;
+pub(crate) mod yields;

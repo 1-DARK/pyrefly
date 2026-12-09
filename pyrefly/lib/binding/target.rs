@@ -186,7 +186,7 @@ impl<'a> BindingsBuilder<'a> {
     ///
     /// Return the value of the attribute assignment (as an ExprOrBinding);
     /// this might be used to record self-attribute assignments.
-    pub fn bind_attr_assign_impl(
+    pub(crate) fn bind_attr_assign_impl(
         &mut self,
         mut attr: ExprAttribute,
         mut assigned: Option<&mut Expr>,
@@ -238,7 +238,7 @@ impl<'a> BindingsBuilder<'a> {
         value
     }
 
-    pub fn bind_attr_assign(
+    pub(crate) fn bind_attr_assign(
         &mut self,
         attr: ExprAttribute,
         assigned: &mut Expr,
@@ -258,7 +258,7 @@ impl<'a> BindingsBuilder<'a> {
 
     /// Create a binding to verify that a subscript assignment is valid and
     /// potentially narrow (or invalidate narrows on) the name assigned to.
-    pub fn bind_subscript_assign_impl(
+    pub(crate) fn bind_subscript_assign_impl(
         &mut self,
         mut subscript: ExprSubscript,
         mut assigned: Option<&mut Expr>,
@@ -292,7 +292,7 @@ impl<'a> BindingsBuilder<'a> {
         }
     }
 
-    pub fn bind_subscript_assign(
+    pub(crate) fn bind_subscript_assign(
         &mut self,
         subscript: ExprSubscript,
         assigned: &mut Expr,
@@ -409,7 +409,7 @@ impl<'a> BindingsBuilder<'a> {
         }
     }
 
-    pub fn bind_target_with_expr(
+    pub(crate) fn bind_target_with_expr(
         &mut self,
         target: &mut Expr,
         assigned: &mut Expr,
@@ -423,7 +423,7 @@ impl<'a> BindingsBuilder<'a> {
         );
     }
 
-    pub fn bind_target_no_expr(
+    pub(crate) fn bind_target_no_expr(
         &mut self,
         target: &mut Expr,
         make_binding: &dyn Fn(Option<Idx<KeyAnnotation>>) -> Binding,
@@ -443,7 +443,7 @@ impl<'a> BindingsBuilder<'a> {
     ///   binding to type check the RHS non-contextually, and then type check each
     ///   assignment - this is needed both for usage tracking and to avoid overly
     ///   aggressive contextual typing.
-    pub fn bind_targets_with_value(&mut self, targets: &mut [Expr], value: &mut Expr) {
+    pub(crate) fn bind_targets_with_value(&mut self, targets: &mut [Expr], value: &mut Expr) {
         match targets {
             [] => {}
             [target] => {
@@ -669,7 +669,7 @@ impl<'a> BindingsBuilder<'a> {
     /// resolves it. When `false`, the caller has already resolved the whole RHS once (e.g.
     /// parallel/tuple unpacking, which evaluates it before binding any name), so this call
     /// leaves `value` untouched.
-    pub fn bind_single_name_assign(
+    pub(crate) fn bind_single_name_assign(
         &mut self,
         name: &Identifier,
         mut value: Box<Expr>,

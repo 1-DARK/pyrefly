@@ -15,7 +15,7 @@ use crate::stubgen::extract::StubParam;
 use crate::stubgen::extract::StubVariable;
 
 /// Generate the full text of a `.pyi` stub file from a `ModuleStub`.
-pub fn emit_stub(stub: &ModuleStub) -> String {
+pub(crate) fn emit_stub(stub: &ModuleStub) -> String {
     let mut out = String::new();
     let has_future_imports = stub.items.iter().any(is_future_import);
     let has_generated_imports = !stub.typing_imports.is_empty() || stub.uses_incomplete;

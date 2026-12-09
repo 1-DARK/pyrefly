@@ -71,7 +71,7 @@ use crate::state::steps::StepsMut;
 /// Contains plain (non-atomic) values. Created from `ModuleStateMut`
 /// via `take_and_freeze`, created into `ModuleStateMut` via `clone_for_mutation`.
 #[derive(Debug, Clone)]
-pub struct ModuleState {
+pub(crate) struct ModuleState {
     pub require: Require,
     pub epochs: Epochs,
     pub dirty: Dirty,
@@ -79,12 +79,12 @@ pub struct ModuleState {
 }
 
 impl ModuleState {
-    pub fn line_count(&self) -> usize {
+    pub(crate) fn line_count(&self) -> usize {
         self.steps.line_count()
     }
 
     /// Create a mutable version for use during a transaction.
-    pub fn clone_for_mutation(&self) -> ModuleStateMut {
+    pub(crate) fn clone_for_mutation(&self) -> ModuleStateMut {
         ModuleStateMut {
             steps: StepsMut::from_frozen(&self.steps),
             checked: AtomicEpoch::new(self.epochs.checked),
@@ -101,7 +101,7 @@ impl ModuleState {
 // ---------------------------------------------------------------------------
 
 #[derive(Debug)]
-pub struct ModuleStateMut {
+pub(crate) struct ModuleStateMut {
     steps: StepsMut,
     checked: AtomicEpoch,
     computed_dirty: AtomicComputedDirty,
@@ -113,7 +113,7 @@ pub struct ModuleStateMut {
 }
 
 impl ModuleStateMut {
-    pub fn new(require: Require, now: Epoch) -> Self {
+    pub(crate) fn new(require: Require, now: Epoch) -> Self {
         Self {
             steps: StepsMut::new(),
             checked: AtomicEpoch::new(now),
@@ -126,55 +126,58 @@ impl ModuleStateMut {
 
     // --- Read API ---
 
-    pub fn is_checked(&self, now: Epoch) -> bool {
+    pub(crate) fn is_checked(&self, now: Epoch) -> bool {
         self.checked.load() == now
     }
 
-    pub fn next_step(&self) -> Option<Step> {
+    pub(crate) fn next_step(&self) -> Option<Step> {
         self.steps.next_step()
     }
 
-    pub fn last_step(&self) -> Option<Step> {
+    pub(crate) fn last_step(&self) -> Option<Step> {
         self.steps.last_step()
     }
 
-    pub fn require(&self) -> Require {
+    pub(crate) fn require(&self) -> Require {
         self.require.load()
     }
 
-    pub fn get_load(&self) -> Option<Arc<Load>> {
+    pub(crate) fn get_load(&self) -> Option<Arc<Load>> {
         self.steps.get_load()
     }
 
-    pub fn get_ast(&self) -> Option<Arc<ModModule>> {
+    pub(crate) fn get_ast(&self) -> Option<Arc<ModModule>> {
         self.steps.get_ast().map(|parsed| parsed.module())
     }
 
-    pub fn get_parsed_module(&self) -> Option<Arc<ParsedModule>> {
+    pub(crate) fn get_parsed_module(&self) -> Option<Arc<ParsedModule>> {
         self.steps.get_ast()
     }
 
-    pub fn get_exports(&self) -> Option<Arc<Exports>> {
+    pub(crate) fn get_exports(&self) -> Option<Arc<Exports>> {
         self.steps.get_exports()
     }
 
-    pub fn get_answers(&self) -> Option<Arc<Answers>> {
+    pub(crate) fn get_answers(&self) -> Option<Arc<Answers>> {
         self.steps.get_answers()
     }
 
-    pub fn with_answers<R>(&self, f: impl for<'a> FnOnce(Option<&'a Answers>) -> R) -> R {
+    pub(crate) fn with_answers<R>(&self, f: impl for<'a> FnOnce(Option<&'a Answers>) -> R) -> R {
         self.steps.with_answers(f)
     }
 
-    pub fn get_solutions(&self) -> Option<Arc<Solutions>> {
+    pub(crate) fn get_solutions(&self) -> Option<Arc<Solutions>> {
         self.steps.get_solutions()
     }
 
-    pub fn with_solutions<R>(&self, f: impl for<'a> FnOnce(Option<&'a Solutions>) -> R) -> R {
+    pub(crate) fn with_solutions<R>(
+        &self,
+        f: impl for<'a> FnOnce(Option<&'a Solutions>) -> R,
+    ) -> R {
         self.steps.with_solutions(f)
     }
 
-    pub fn line_count(&self) -> usize {
+    pub(crate) fn line_count(&self) -> usize {
         self.steps.line_count()
     }
 
@@ -185,7 +188,7 @@ impl ModuleStateMut {
     ///
     /// Returns `None` when `needed` is already computed.
     /// Returns `Some(guard)` when this thread should compute the next step.
-    pub fn try_start_compute(&self, needed: Step) -> Option<ComputeGuard<'_>> {
+    pub(crate) fn try_start_compute(&self, needed: Step) -> Option<ComputeGuard<'_>> {
         let mut computing = self.computing.lock();
         loop {
             if let Some(todo) = self.steps.next_step()
@@ -210,7 +213,7 @@ impl ModuleStateMut {
     ///
     /// Returns `None` when the module is already checked for this epoch.
     /// Returns `Some(guard)` when this thread should clean the module.
-    pub fn try_start_clean(&self, now: Epoch) -> Option<CleanGuard<'_>> {
+    pub(crate) fn try_start_clean(&self, now: Epoch) -> Option<CleanGuard<'_>> {
         let mut computing = self.computing.lock();
         loop {
             if self.is_checked(now) {
@@ -244,30 +247,30 @@ impl ModuleStateMut {
     // --- Dirty Marking ---
 
     /// Set the LOAD dirty flag.
-    pub fn set_dirty_load(&self) {
+    pub(crate) fn set_dirty_load(&self) {
         self.computed_dirty.set_load();
     }
 
     /// Set the FIND dirty flag.
-    pub fn set_dirty_find(&self) {
+    pub(crate) fn set_dirty_find(&self) {
         self.computed_dirty.set_find();
     }
 
     /// Set the DEPS dirty flag.
-    pub fn set_dirty_deps(&self) {
+    pub(crate) fn set_dirty_deps(&self) {
         self.computed_dirty.set_deps();
     }
 
     /// Try to mark this module's deps as dirty.
     /// Returns true if we were the one to set the flag (CAS succeeded),
     /// meaning the caller should add this module to the dirty set.
-    pub fn try_mark_deps_dirty(&self, now: Epoch) -> bool {
+    pub(crate) fn try_mark_deps_dirty(&self, now: Epoch) -> bool {
         self.computed_dirty.try_mark_deps_dirty(now)
     }
 
     /// Increase the require level and set dirty.require if increased.
     /// Returns true if require was actually increased.
-    pub fn increase_require(&self, require: Require) -> bool {
+    pub(crate) fn increase_require(&self, require: Require) -> bool {
         let dirty_require = self.require.increase(require);
         if dirty_require {
             self.computed_dirty.set_require();
@@ -276,7 +279,7 @@ impl ModuleStateMut {
     }
 
     /// Consume and produce a frozen `ModuleState`.
-    pub fn take_and_freeze(self) -> ModuleState {
+    pub(crate) fn take_and_freeze(self) -> ModuleState {
         let (computed, dirty) = self.computed_dirty.load();
         ModuleState {
             require: self.require(),
@@ -313,7 +316,7 @@ impl Drop for ComputingFlag<'_> {
 
 /// Guard held while computing a step. The `computing` flag is set while
 /// this guard is alive via the `ComputingFlag`.
-pub struct ComputeGuard<'a> {
+pub(crate) struct ComputeGuard<'a> {
     state: &'a ModuleStateMut,
     /// The next step to compute, determined atomically with the lock
     /// acquisition in `try_start_compute`.
@@ -323,17 +326,17 @@ pub struct ComputeGuard<'a> {
 
 impl<'a> ComputeGuard<'a> {
     /// The step to compute, determined when the guard was acquired.
-    pub fn todo(&self) -> Step {
+    pub(crate) fn todo(&self) -> Step {
         self.todo
     }
 
-    pub fn require(&self) -> Require {
+    pub(crate) fn require(&self) -> Require {
         self.state.require()
     }
 
     /// Compute the step, then release the computing flag and notify waiters.
     /// Returns a `PostComputeGuard` for post-compute work (diffing, eviction).
-    pub fn compute<Lookup: LookupExport + LookupAnswer>(
+    pub(crate) fn compute<Lookup: LookupExport + LookupAnswer>(
         self,
         ctx: &Context<Lookup>,
     ) -> PostComputeGuard<'a> {
@@ -356,13 +359,13 @@ impl<'a> ComputeGuard<'a> {
 /// released, so other threads can proceed. Provides access to diffing and
 /// eviction operations that are safe without exclusion (step data is in
 /// ArcSwap, old data slots are only written during clean).
-pub struct PostComputeGuard<'a> {
+pub(crate) struct PostComputeGuard<'a> {
     state: &'a ModuleStateMut,
 }
 
 impl PostComputeGuard<'_> {
     /// Evict the AST after computing answers (if not needed for retention).
-    pub fn evict_ast(&self) {
+    pub(crate) fn evict_ast(&self) {
         debug_assert!(
             self.state.steps.last_step() >= Some(Step::Answers),
             "evict_ast called before answers computed"
@@ -371,7 +374,7 @@ impl PostComputeGuard<'_> {
     }
 
     /// Evict answers after computing solutions (if not needed for retention).
-    pub fn evict_answers(&self) {
+    pub(crate) fn evict_answers(&self) {
         debug_assert!(
             self.state.steps.last_step() >= Some(Step::Solutions),
             "evict_answers called before solutions computed"
@@ -386,7 +389,7 @@ impl PostComputeGuard<'_> {
 
 /// Guard held while cleaning a module. The `computing` flag is set while
 /// this guard is alive, preventing concurrent computation from starting.
-pub struct CleanGuard<'a> {
+pub(crate) struct CleanGuard<'a> {
     state: &'a ModuleStateMut,
     _computing: ComputingFlag<'a>,
 }
@@ -394,18 +397,18 @@ pub struct CleanGuard<'a> {
 impl CleanGuard<'_> {
     /// Atomically read and clear all dirty flags in a single operation.
     /// Any flag set after this operation remains set for the next clean cycle.
-    pub fn take_dirty(&self) -> Dirty {
+    pub(crate) fn take_dirty(&self) -> Dirty {
         self.state.computed_dirty.take_dirty()
     }
 
     /// Read load data (under exclusive, for comparison during clean).
-    pub fn get_load(&self) -> Option<Arc<Load>> {
+    pub(crate) fn get_load(&self) -> Option<Arc<Load>> {
         self.state.steps.get_load()
     }
 
     /// Replace the load data. Used during clean to store a new load
     /// before calling `rebuild`.
-    pub fn store_load(&self, load: Option<Arc<Load>>) {
+    pub(crate) fn store_load(&self, load: Option<Arc<Load>>) {
         self.state.steps.store_load(load);
     }
 
@@ -449,7 +452,7 @@ impl CleanGuard<'_> {
     /// Finish clean without rebuild: module was not actually dirty.
     /// Release-stores `checked = now`. Dirty flags were already atomically
     /// consumed via `take_dirty_*` by the caller.
-    pub fn finish_clean(&self, now: Epoch) {
+    pub(crate) fn finish_clean(&self, now: Epoch) {
         // Release-store checked: synchronization point for readers.
         self.state.checked.store(now);
     }
@@ -462,7 +465,7 @@ impl CleanGuard<'_> {
 /// Unified read access for both frozen (`ModuleState`) and mutable
 /// (`ModuleStateMut`) module state. Allows `with_module_inner` to work
 /// with both committed and in-transaction modules.
-pub trait ModuleStateReader {
+pub(crate) trait ModuleStateReader {
     fn get_load(&self) -> Option<Arc<Load>>;
     fn get_ast(&self) -> Option<Arc<ModModule>>;
     fn get_parsed_module(&self) -> Option<Arc<ParsedModule>>;

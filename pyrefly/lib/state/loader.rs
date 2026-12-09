@@ -239,7 +239,7 @@ impl<T> FindingOrError<T> {
 }
 
 #[derive(Debug)]
-pub struct LoaderFindCache {
+pub(crate) struct LoaderFindCache {
     config: ArcId<ConfigFile>,
     /// Report unresolved Django model modules once per import-resolution configuration.
     django_model_modules_checked: Once,
@@ -272,7 +272,7 @@ pub struct LoaderFindCache {
 impl LoaderFindCache {
     /// A loader that resolves imports with `config`, but in the Python environment with
     /// site-package path `site_package_path` rather than `config`'s own, if one is given.
-    pub fn new_in_environment(
+    pub(crate) fn new_in_environment(
         config: &ArcId<ConfigFile>,
         site_package_path: Option<SitePackagePath>,
     ) -> Self {
@@ -291,7 +291,7 @@ impl LoaderFindCache {
         Self::new(ArcId::new(config))
     }
 
-    pub fn new(config: ArcId<ConfigFile>) -> Self {
+    pub(crate) fn new(config: ArcId<ConfigFile>) -> Self {
         // When no config feature uses origin, all import resolutions produce
         // the same result regardless of which file is importing. We can then
         // cache by ModuleName alone, reducing millions of cache entries
@@ -310,7 +310,11 @@ impl LoaderFindCache {
         }
     }
 
-    pub fn check_django_model_modules(&self, config_finder: &ConfigFinder, origin: &ModulePath) {
+    pub(crate) fn check_django_model_modules(
+        &self,
+        config_finder: &ConfigFinder,
+        origin: &ModulePath,
+    ) {
         self.django_model_modules_checked.call_once(|| {
             let errors = self
                 .config
@@ -407,7 +411,7 @@ impl LoaderFindCache {
         }
     }
 
-    pub fn find_import_prefer_executable(
+    pub(crate) fn find_import_prefer_executable(
         &self,
         module: ModuleName,
         origin: Option<&ModulePath>,
@@ -447,7 +451,7 @@ impl LoaderFindCache {
         }
     }
 
-    pub fn find_import(
+    pub(crate) fn find_import(
         &self,
         module: ModuleName,
         origin: Option<&ModulePath>,
@@ -502,7 +506,7 @@ impl LoaderFindCache {
         result
     }
 
-    pub fn find_import_for_tensor_shapes(
+    pub(crate) fn find_import_for_tensor_shapes(
         &self,
         origin: Option<&ModulePath>,
         timing: Option<&TransactionTimingCounters>,
@@ -525,7 +529,7 @@ impl LoaderFindCache {
     }
 
     #[allow(unused)] // will be used soon
-    pub fn find_import_with_phantom_paths(
+    pub(crate) fn find_import_with_phantom_paths(
         &self,
         module: ModuleName,
         origin: Option<&ModulePath>,

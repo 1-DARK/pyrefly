@@ -317,7 +317,7 @@ impl TypeCheckKind {
     }
 }
 
-pub fn function_suffix(
+pub(crate) fn function_suffix(
     env: &dyn TypeEnv,
     func_kind: Option<&FunctionKind>,
     current_module: ModuleName,

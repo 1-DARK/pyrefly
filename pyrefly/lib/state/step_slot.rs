@@ -18,34 +18,34 @@ pub(super) struct StepSlot<T> {
 }
 
 impl<T> StepSlot<T> {
-    pub fn new(value: Option<Arc<T>>) -> Self {
+    pub(crate) fn new(value: Option<Arc<T>>) -> Self {
         Self {
             inner: ArcSwapOption::new(value),
         }
     }
 
-    pub fn clone_arc(&self) -> Option<Arc<T>> {
+    pub(crate) fn clone_arc(&self) -> Option<Arc<T>> {
         self.inner.load_full()
     }
 
-    pub fn with<R>(&self, f: impl for<'a> FnOnce(Option<&'a T>) -> R) -> R {
+    pub(crate) fn with<R>(&self, f: impl for<'a> FnOnce(Option<&'a T>) -> R) -> R {
         let guard = self.inner.load();
         f(guard.as_deref())
     }
 
-    pub fn is_some(&self) -> bool {
+    pub(crate) fn is_some(&self) -> bool {
         self.with(|value| value.is_some())
     }
 
-    pub fn is_none(&self) -> bool {
+    pub(crate) fn is_none(&self) -> bool {
         !self.is_some()
     }
 
-    pub fn store(&self, value: Option<Arc<T>>) {
+    pub(crate) fn store(&self, value: Option<Arc<T>>) {
         self.inner.store(value);
     }
 
-    pub fn swap(&self, value: Option<Arc<T>>) -> Option<Arc<T>> {
+    pub(crate) fn swap(&self, value: Option<Arc<T>>) -> Option<Arc<T>> {
         self.inner.swap(value)
     }
 
@@ -59,7 +59,7 @@ impl<T> StepSlot<T> {
     ///
     /// [1]: https://github.com/vorner/arc-swap/blob/147d6c0319d389a0aaa134a67abaa00106122f7d/src/lib.rs#L406-L412
     /// [2]: https://github.com/vorner/arc-swap/blob/147d6c0319d389a0aaa134a67abaa00106122f7d/src/debt/mod.rs#L80-L110
-    pub fn into_inner(self) -> Option<Arc<T>> {
+    pub(crate) fn into_inner(self) -> Option<Arc<T>> {
         let value = self.inner.load_full();
         mem::forget(self.inner);
         value.map(|value| {

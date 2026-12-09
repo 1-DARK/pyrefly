@@ -6,16 +6,16 @@
  */
 
 use pyrefly_build::handle::Handle;
-pub use pyrefly_glean_schema::report::glean::facts;
-pub use pyrefly_glean_schema::report::glean::schema;
+pub(crate) use pyrefly_glean_schema::report::glean::facts;
+pub(crate) use pyrefly_glean_schema::report::glean::schema;
 
 use crate::state::state::Transaction;
 
-pub mod convert;
+pub(crate) mod convert;
 
-pub use convert::GleanNaming;
+pub(crate) use convert::GleanNaming;
 
-pub fn glean(
+pub(crate) fn glean(
     transaction: &Transaction,
     handle: &Handle,
     ownership: bool,

@@ -7,10 +7,10 @@
 
 //! TSP request implementations
 
-pub mod get_computed_type;
-pub mod get_declared_type;
-pub mod get_expected_type;
-pub mod get_python_search_paths;
-pub mod get_snapshot;
-pub mod get_supported_protocol_version;
-pub mod resolve_import;
+pub(crate) mod get_computed_type;
+pub(crate) mod get_declared_type;
+pub(crate) mod get_expected_type;
+pub(crate) mod get_python_search_paths;
+pub(crate) mod get_snapshot;
+pub(crate) mod get_supported_protocol_version;
+pub(crate) mod resolve_import;

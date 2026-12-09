@@ -250,7 +250,7 @@ impl Display for Origin<'_> {
 }
 
 #[derive(Debug)]
-pub struct ErrorRenderer<W> {
+pub(crate) struct ErrorRenderer<W> {
     writer: W,
     mode: ErrorRenderMode,
     snippets: Renderer,
@@ -263,7 +263,7 @@ enum ErrorRenderMode {
 }
 
 impl<W: Write> ErrorRenderer<W> {
-    pub fn new(writer: W, color_choice: anstream::ColorChoice) -> Self {
+    pub(crate) fn new(writer: W, color_choice: anstream::ColorChoice) -> Self {
         match color_choice {
             anstream::ColorChoice::Never => Self::plain(writer),
             anstream::ColorChoice::Always
@@ -272,7 +272,7 @@ impl<W: Write> ErrorRenderer<W> {
         }
     }
 
-    pub fn plain(writer: W) -> Self {
+    pub(crate) fn plain(writer: W) -> Self {
         Self {
             writer,
             mode: ErrorRenderMode::Plain,
@@ -280,7 +280,7 @@ impl<W: Write> ErrorRenderer<W> {
         }
     }
 
-    pub fn styled(writer: W) -> Self {
+    pub(crate) fn styled(writer: W) -> Self {
         Self {
             writer,
             mode: ErrorRenderMode::Color,
@@ -295,7 +295,7 @@ impl<W: Write> ErrorRenderer<W> {
         }
     }
 
-    pub fn write(
+    pub(crate) fn write(
         &mut self,
         reported: &impl ReportedError,
         project_root: &Path,
@@ -328,7 +328,7 @@ impl<W: Write> ErrorRenderer<W> {
     /// Write every error in `errors`, in order. On a thread pool, many errors are rendered in
     /// parallel, each chunk into its own buffer, and the buffers are written in order. The work
     /// is done in waves, so only a wave's buffers are held at once.
-    pub fn write_all(
+    pub(crate) fn write_all(
         &mut self,
         errors: &[impl ReportedError],
         project_root: &Path,
@@ -362,7 +362,7 @@ impl<W: Write> ErrorRenderer<W> {
         Ok(())
     }
 
-    pub fn write_serializable(
+    pub(crate) fn write_serializable(
         &mut self,
         error: &SerializableError,
         verbose: bool,
@@ -390,7 +390,7 @@ impl<W: Write> ErrorRenderer<W> {
         Ok(())
     }
 
-    pub fn flush(&mut self) -> io::Result<()> {
+    pub(crate) fn flush(&mut self) -> io::Result<()> {
         self.writer.flush()
     }
 
@@ -783,7 +783,7 @@ impl Error {
 }
 
 #[cfg(test)]
-pub fn print_errors(project_root: &Path, errors: &[Error]) {
+pub(crate) fn print_errors(project_root: &Path, errors: &[Error]) {
     let mut buf = Vec::new();
     {
         let mut renderer = ErrorRenderer::new(&mut buf, anstream::stdout().current_choice());
@@ -811,7 +811,7 @@ fn count_error_kinds(errors: &[impl ReportedError]) -> Vec<(ErrorKind, usize)> {
     res
 }
 
-pub fn print_error_counts(errors: &[impl ReportedError], limit: usize) {
+pub(crate) fn print_error_counts(errors: &[impl ReportedError], limit: usize) {
     let items = count_error_kinds(errors);
     let limit = if limit > 0 { limit } else { items.len() };
     for (error, count) in items.iter().rev().take(limit) {

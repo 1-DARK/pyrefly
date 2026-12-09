@@ -5,8 +5,8 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-pub mod emit;
-pub mod extract;
+pub(crate) mod emit;
+pub(crate) mod extract;
 
 #[cfg(test)]
 mod tests {

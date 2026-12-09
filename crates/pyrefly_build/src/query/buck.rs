@@ -89,10 +89,10 @@ impl Display for BxlArgs {
 }
 
 #[derive(Debug)]
-pub struct BxlQuerier(BxlArgs);
+pub(crate) struct BxlQuerier(BxlArgs);
 
 impl BxlQuerier {
-    pub fn new(args: BxlArgs) -> Self {
+    pub(crate) fn new(args: BxlArgs) -> Self {
         Self(args)
     }
 }

@@ -414,7 +414,6 @@ mod test {
     use pyrefly_util::thread_pool::TEST_THREAD_COUNT;
 
     const TEST_VERSION: &str = "0.0.0";
-    use tempfile;
     use tempfile::TempDir;
 
     use super::*;

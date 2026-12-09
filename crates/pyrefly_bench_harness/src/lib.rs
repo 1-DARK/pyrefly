@@ -20,6 +20,8 @@
 //! directory they point at, so they share [`index_project`] and
 //! [`report_indexed_memory`] and supply the root.
 
+#![warn(unreachable_pub)]
+
 use std::env::set_current_dir;
 use std::fs::read_to_string;
 use std::path::Path;

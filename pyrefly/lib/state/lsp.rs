@@ -316,7 +316,7 @@ pub enum ImportFormat {
 
 #[derive(Clone, Copy, Debug, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
-pub enum DisplayTypeErrors {
+pub(crate) enum DisplayTypeErrors {
     #[default]
     Default,
     ForceOff,
@@ -368,7 +368,7 @@ impl From<TypeCheckingMode> for pyrefly_config::resolve_unconfigured::Unconfigur
 }
 
 const RESOLVE_EXPORT_INITIAL_GAS: Gas = Gas::new(100);
-pub const MIN_CHARACTERS_TYPED_AUTOIMPORT: usize = 3;
+pub(crate) const MIN_CHARACTERS_TYPED_AUTOIMPORT: usize = 3;
 
 /// Determines what to do when finding definitions. Do we continue searching, or stop somewhere intermediate?
 #[derive(Clone, Copy, Debug)]
@@ -1007,7 +1007,7 @@ pub struct FindDefinitionItemWithDocstring {
 }
 
 #[derive(Debug)]
-pub struct FindDefinitionItem {
+pub(crate) struct FindDefinitionItem {
     pub metadata: DefinitionMetadata,
     pub definition_range: TextRange,
     pub module: Module,

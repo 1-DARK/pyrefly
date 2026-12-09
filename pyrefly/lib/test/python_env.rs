@@ -32,29 +32,29 @@ use tempfile::TempDir;
 /// A workspace on disk containing Python packages and virtual environments.
 ///
 /// Owns the `TempDir` whose lifetime governs all paths handed out.
-pub struct PythonTestWorkspace {
+pub(crate) struct PythonTestWorkspace {
     dir: TempDir,
 }
 
 impl PythonTestWorkspace {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             dir: TempDir::with_prefix("pyrefly_test_ws_").unwrap(),
         }
     }
 
-    pub fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         self.dir.path()
     }
 
     /// Create a synthetic (non-interpreter) virtual environment in the workspace.
-    pub fn create_venv(&self, relative_path: &str) -> TestVenv {
+    pub(crate) fn create_venv(&self, relative_path: &str) -> TestVenv {
         TestVenv::new_synthetic(self.dir.path().join(relative_path), true)
     }
 }
 
 /// A Python package that can be installed into a `TestVenv`.
-pub struct TestPackage {
+pub(crate) struct TestPackage {
     name: String,
     version: String,
     import_root: PathBuf,
@@ -63,7 +63,7 @@ pub struct TestPackage {
 
 impl TestPackage {
     /// Create a package with a src-layout: `{project_root}/src/{package_name}/`.
-    pub fn src_layout(project_root: impl Into<PathBuf>, name: &str, version: &str) -> Self {
+    pub(crate) fn src_layout(project_root: impl Into<PathBuf>, name: &str, version: &str) -> Self {
         let project_root = project_root.into();
         let normalized = name.replace('-', "_");
         let import_root = project_root.join("src");
@@ -78,7 +78,7 @@ impl TestPackage {
     }
 
     /// Create a package with a flat layout: `{project_root}/{package_name}/`.
-    pub fn flat_layout(project_root: impl Into<PathBuf>, name: &str, version: &str) -> Self {
+    pub(crate) fn flat_layout(project_root: impl Into<PathBuf>, name: &str, version: &str) -> Self {
         let project_root = project_root.into();
         let normalized = name.replace('-', "_");
         let import_root = project_root.clone();
@@ -97,11 +97,11 @@ impl TestPackage {
         self.name.replace('-', "_")
     }
 
-    pub fn import_root(&self) -> &Path {
+    pub(crate) fn import_root(&self) -> &Path {
         &self.import_root
     }
 
-    pub fn project_root(&self) -> &Path {
+    pub(crate) fn project_root(&self) -> &Path {
         &self.project_root
     }
 }
@@ -126,7 +126,7 @@ fn mock_python_platform() -> &'static str {
 const AUTO_DISCOVERED_VENV_DIR_NAMES: &[&str] = &[".venv", "venv", "env"];
 
 /// A virtual environment on disk with a `site-packages` directory.
-pub struct TestVenv {
+pub(crate) struct TestVenv {
     // Only `create_mock_interpreter` (unix-only, since it shells out to a `#!` script) needs
     // the venv root; cfg it out elsewhere so non-unix builds don't warn that it's dead.
     #[cfg(unix)]
@@ -141,14 +141,14 @@ impl TestVenv {
     /// directory tree. Use this when the venv must live at a specific path
     /// (e.g. inside a test-fixture directory); otherwise prefer
     /// `PythonTestWorkspace::create_venv`.
-    pub fn synthetic(root: impl Into<PathBuf>) -> Self {
+    pub(crate) fn synthetic(root: impl Into<PathBuf>) -> Self {
         Self::new_synthetic(root.into(), true)
     }
 
     /// Like `synthetic`, but never creates the `site-packages` directory, for
     /// tests exercising a client-reported site-packages path that is truly
     /// missing on disk (distinct from an existing-but-empty directory).
-    pub fn synthetic_without_site_packages(root: impl Into<PathBuf>) -> Self {
+    pub(crate) fn synthetic_without_site_packages(root: impl Into<PathBuf>) -> Self {
         Self::new_synthetic(root.into(), false)
     }
 
@@ -176,7 +176,7 @@ impl TestVenv {
     /// that invariant is checked by the harness itself instead of relying on
     /// each call site to pick a safe-looking name and explain why in a
     /// comment.
-    pub fn new_synthetic_excluded_from_discovery(root: impl Into<PathBuf>) -> Self {
+    pub(crate) fn new_synthetic_excluded_from_discovery(root: impl Into<PathBuf>) -> Self {
         let root = root.into();
         let name = root.file_name().and_then(|name| name.to_str());
         assert!(
@@ -188,7 +188,7 @@ impl TestVenv {
         Self::new_synthetic(root, true)
     }
 
-    pub fn site_packages(&self) -> &Path {
+    pub(crate) fn site_packages(&self) -> &Path {
         &self.site_packages
     }
 
@@ -196,7 +196,7 @@ impl TestVenv {
     /// - A `.pth` file in site-packages pointing to the package's import root
     /// - A `.dist-info/METADATA` file with package name and version
     /// - A `.dist-info/direct_url.json` with PEP 610 editable marker
-    pub fn install_editable(&self, package: &TestPackage) {
+    pub(crate) fn install_editable(&self, package: &TestPackage) {
         let dist_name = package.dist_name();
 
         // .pth file: UV writes `_editable_impl_{name}.pth`
@@ -236,7 +236,7 @@ impl TestVenv {
     /// Copy a Python module file into site-packages, keeping its filename.
     /// Returns `self` so call sites that immediately follow up with e.g.
     /// `create_mock_interpreter` can chain into one expression.
-    pub fn add_site_package_module(&self, source: &Path) -> &Self {
+    pub(crate) fn add_site_package_module(&self, source: &Path) -> &Self {
         let filename = source
             .file_name()
             .expect("module source must have a filename");
@@ -248,7 +248,7 @@ impl TestVenv {
     /// call sites that only need the interpreter path and have no other use
     /// for the venv.
     #[cfg(unix)]
-    pub fn mock_interpreter(root: impl Into<PathBuf>) -> PathBuf {
+    pub(crate) fn mock_interpreter(root: impl Into<PathBuf>) -> PathBuf {
         Self::synthetic(root).create_mock_interpreter()
     }
 
@@ -257,14 +257,14 @@ impl TestVenv {
     /// `python-interpreter-path`), never through workspace auto-discovery.
     /// See `new_synthetic_excluded_from_discovery` for the enforced invariant.
     #[cfg(unix)]
-    pub fn mock_interpreter_excluded_from_discovery(root: impl Into<PathBuf>) -> PathBuf {
+    pub(crate) fn mock_interpreter_excluded_from_discovery(root: impl Into<PathBuf>) -> PathBuf {
         Self::new_synthetic_excluded_from_discovery(root).create_mock_interpreter()
     }
 
     /// Create a mock Python interpreter at `bin/python` that responds to
     /// pyrefly's environment query with this venv's site-packages path.
     #[cfg(unix)]
-    pub fn create_mock_interpreter(&self) -> PathBuf {
+    pub(crate) fn create_mock_interpreter(&self) -> PathBuf {
         let response = self.mock_response(&[]);
         self.write_mock_interpreter(&format!(
             r#"    cat << 'EOF'
@@ -277,7 +277,7 @@ EOF"#
     /// reports `extra_site_packages`, so a test can change the environment
     /// that an already-running server sees.
     #[cfg(unix)]
-    pub fn create_mock_interpreter_switching_on(
+    pub(crate) fn create_mock_interpreter_switching_on(
         &self,
         marker: &Path,
         extra_site_packages: &[PathBuf],

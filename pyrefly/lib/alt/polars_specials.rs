@@ -131,12 +131,12 @@ fn is_polars_dataframe(cls: &Class) -> bool {
     RuntimeClass::PolarsDataFrame.matches(cls)
 }
 
-pub fn is_polars_api_series(cls: &Class) -> bool {
+pub(crate) fn is_polars_api_series(cls: &Class) -> bool {
     RuntimeClass::PolarsSeries.matches(cls) || RuntimeClass::NarwhalsSeries.matches(cls)
 }
 
 /// Identifies the callable object that also supports `pl.col.name` access.
-pub fn is_polars_col(cls: &Class) -> bool {
+pub(crate) fn is_polars_col(cls: &Class) -> bool {
     RuntimeClass::PolarsCol.matches(cls)
 }
 
@@ -198,7 +198,7 @@ fn is_pandas_dataframe(cls: &Class) -> bool {
 }
 
 /// Apply a binding-time mutation to a tracked frame schema.
-pub fn polars_degrade_for_mutation(
+pub(crate) fn polars_degrade_for_mutation(
     ty: &Type,
     kind: &PolarsMutationKind,
     is_polars_series: impl Fn(&Expr) -> bool,

@@ -58,7 +58,7 @@ pub struct CallerInfo {
 ///
 /// Uses `locate_node` for efficient single-pass traversal, consistent with
 /// other LSP position-based queries. Handles nested functions and methods.
-pub fn find_function_at_position_in_ast(
+pub(crate) fn find_function_at_position_in_ast(
     ast: &ModModule,
     position: TextSize,
 ) -> Option<&StmtFunctionDef> {
@@ -77,7 +77,7 @@ pub fn find_function_at_position_in_ast(
 /// information needed to represent it in the call hierarchy.
 /// For module-level code (e.g., `if __name__ == "__main__":`), returns
 /// the module name with `<module>` suffix.
-pub fn find_containing_function_for_call(
+pub(crate) fn find_containing_function_for_call(
     module_name: ModuleName,
     ast: &ModModule,
     position: TextSize,
@@ -114,7 +114,7 @@ pub fn find_containing_function_for_call(
 ///
 /// Takes the output from `find_global_incoming_calls_from_function_definition`
 /// and transforms it into the LSP response format.
-pub fn transform_incoming_calls(
+pub(crate) fn transform_incoming_calls(
     callers: Vec<(Module, Vec<CallerInfo>)>,
     path_remapper: Option<&PathRemapper>,
 ) -> Vec<CallHierarchyIncomingCall> {
@@ -154,7 +154,7 @@ pub fn transform_incoming_calls(
 ///
 /// Takes the output from `find_global_outgoing_calls_from_function_definition`
 /// and transforms it into the LSP response format.
-pub fn transform_outgoing_calls(
+pub(crate) fn transform_outgoing_calls(
     callees: Vec<(Module, Vec<(TextRange, TextRange)>)>,
     source_module: &Module,
     path_remapper: Option<&PathRemapper>,
@@ -248,7 +248,7 @@ fn module_name_from_path(path: &Path) -> ModuleName {
 /// For each external file, reads the source, parses the AST, filters to actual
 /// call expressions (via `find_enclosing_call_range`), and finds the enclosing
 /// function (via `find_containing_function_for_call`).
-pub fn convert_external_references_to_incoming_calls(
+pub(crate) fn convert_external_references_to_incoming_calls(
     external_refs: Vec<(Uri, Vec<Range>)>,
 ) -> Vec<CallHierarchyIncomingCall> {
     let mut results = Vec::new();
@@ -314,7 +314,7 @@ pub fn convert_external_references_to_incoming_calls(
 ///
 /// Creates the LSP CallHierarchyItem representation for a function,
 /// including its name, fully qualified detail, and range information.
-pub fn prepare_call_hierarchy_item(
+pub(crate) fn prepare_call_hierarchy_item(
     func_def: &StmtFunctionDef,
     module: &Module,
     uri: lsp_types::Uri,

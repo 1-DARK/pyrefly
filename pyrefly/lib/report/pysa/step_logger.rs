@@ -7,13 +7,13 @@
 
 use std::time::Instant;
 
-pub struct StepLogger {
+pub(crate) struct StepLogger {
     start: Instant,
     step_done_message: String,
 }
 
 impl StepLogger {
-    pub fn start(step_start_message: &str, step_done_message: &str) -> Self {
+    pub(crate) fn start(step_start_message: &str, step_done_message: &str) -> Self {
         tracing::debug!("{}...", step_start_message);
         Self {
             start: Instant::now(),
@@ -21,7 +21,7 @@ impl StepLogger {
         }
     }
 
-    pub fn finish(&self) {
+    pub(crate) fn finish(&self) {
         tracing::debug!(
             "{} in {:.3}s",
             self.step_done_message,
