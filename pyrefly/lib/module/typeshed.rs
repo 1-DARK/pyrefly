@@ -17,6 +17,7 @@ use dupe::Dupe;
 use pyrefly_bundled::bundled_typeshed;
 use pyrefly_bundled::bundled_typeshed_paths;
 use pyrefly_bundled::bundled_typeshed_versions;
+use pyrefly_config::config::ConfigFile;
 use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_config::error_kind::Severity;
 use pyrefly_python::module_name::ModuleName;
@@ -29,7 +30,6 @@ use starlark_map::small_map::SmallMap;
 use tracing::debug;
 use tracing::warn;
 
-use crate::config::config::ConfigFile;
 use crate::module::bundled::Bundle;
 use crate::module::bundled::BundleFile;
 use crate::module::bundled::BundledStub;

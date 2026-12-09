@@ -16,6 +16,11 @@ use pyrefly_config::finder::ConfigFinder;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::qname::QName;
 use pyrefly_python::short_identifier::ShortIdentifier;
+use pyrefly_types::class::Class;
+use pyrefly_types::env::TypeEnv;
+use pyrefly_types::heap::TypeHeap;
+use pyrefly_types::simplify::unions_with_literals;
+use pyrefly_types::types::Type;
 use pyrefly_util::forgetter::Forgetter;
 use pyrefly_util::fs_anyhow;
 use pyrefly_util::includes::Includes;
@@ -41,11 +46,6 @@ use crate::state::ide::ImportEdit;
 use crate::state::ide::insert_from_import_edit;
 use crate::state::lsp::AnnotationKind;
 use crate::state::require::Require;
-use crate::types::class::Class;
-use crate::types::env::TypeEnv;
-use crate::types::heap::TypeHeap;
-use crate::types::simplify::unions_with_literals;
-use crate::types::types::Type;
 
 #[deny(clippy::missing_docs_in_private_items)]
 /// Flags for controlling the behavior of the autotype command

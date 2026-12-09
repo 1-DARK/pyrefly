@@ -16,6 +16,7 @@ use pyrefly_graph::index::Idx;
 use pyrefly_python::module::Module;
 use pyrefly_types::class::Class;
 use pyrefly_types::function::FuncDefIndex;
+use pyrefly_types::stdlib::Stdlib;
 use pyrefly_util::display::DisplayWith;
 use ruff_python_ast::AnyNodeRef;
 use ruff_python_ast::Arguments;
@@ -43,7 +44,6 @@ use crate::state::lsp::FindPreference;
 use crate::state::state::Transaction;
 use crate::state::state::TransactionHandle;
 use crate::state::state::TransactionTypeEnv;
-use crate::types::stdlib::Stdlib;
 
 /// Wraps `&Transaction` to provide only the cross-module operations that pysa needs.
 /// Owns a local cache of resolved PysaSolutions to avoid redundant lookups.

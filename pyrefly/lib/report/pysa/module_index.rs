@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 
 use pyrefly_python::short_identifier::ShortIdentifier;
+use pyrefly_types::env::TypeEnv;
 use pyrefly_types::function::FuncDefId;
 use pyrefly_types::function::FuncDefIndex;
 use pyrefly_types::function::FunctionKind;
@@ -28,7 +29,6 @@ use crate::report::pysa::function::get_exported_decorated_function;
 use crate::report::pysa::function::should_export_decorated_function;
 use crate::report::pysa::types::is_callable_like;
 use crate::state::lsp::FindDefinitionItemWithDocstring;
-use crate::types::env::TypeEnv;
 
 // Intentionally refer to decorators by names instead of uniquely identifying them. Some special handling
 // (i.e., see the usage of `GRAPHQL_DECORATORS`) are triggered when decorators are matched by names.

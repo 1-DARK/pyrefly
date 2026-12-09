@@ -5,13 +5,13 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use pyrefly_config::error_kind::ErrorKind;
 use ruff_python_ast::PythonVersion;
 use ruff_python_parser::semantic_errors::SemanticSyntaxError;
 use ruff_python_parser::semantic_errors::SemanticSyntaxErrorKind;
 use ruff_text_size::TextRange;
 use starlark_map::small_set::SmallSet;
 
-use crate::config::error_kind::ErrorKind;
 use crate::error::collector::ErrorCollector;
 
 pub(crate) mod source;

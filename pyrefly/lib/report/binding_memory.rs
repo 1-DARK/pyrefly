@@ -114,6 +114,8 @@ pub(crate) fn binding_memory(transaction: &Transaction) -> String {
 mod tests {
     use pyrefly_graph::index::Idx;
     use pyrefly_python::short_identifier::ShortIdentifier;
+    use pyrefly_types::class::ClassDefId;
+    use pyrefly_types::def_path::DefPath;
     use ruff_python_ast::Identifier;
     use ruff_text_size::TextRange;
 
@@ -122,8 +124,6 @@ mod tests {
     use crate::binding::binding::BindingClassMetadata;
     use crate::binding::binding::Key;
     use crate::binding::pydantic::PydanticConfigDict;
-    use crate::types::class::ClassDefId;
-    use crate::types::def_path::DefPath;
 
     #[test]
     fn test_binding_memory() {

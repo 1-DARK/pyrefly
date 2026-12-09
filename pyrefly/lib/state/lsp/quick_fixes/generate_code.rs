@@ -11,6 +11,8 @@ use dupe::Dupe;
 use pyrefly_build::handle::Handle;
 use pyrefly_python::ast::Ast;
 use pyrefly_python::module::Module;
+use pyrefly_types::env::TypeEnv;
+use pyrefly_types::types::Type;
 use ruff_python_ast::AnyNodeRef;
 use ruff_python_ast::Expr;
 use ruff_python_ast::ModModule;
@@ -23,8 +25,6 @@ use super::extract_shared::line_indent_and_start;
 use super::extract_shared::type_to_annotation;
 use super::extract_shared::unique_name;
 use crate::state::lsp::Transaction;
-use crate::types::env::TypeEnv;
-use crate::types::types::Type;
 
 const BODY_INDENT: &str = "    ";
 

@@ -11,6 +11,8 @@ use std::str::FromStr;
 
 use clap::Parser;
 use pyrefly_config::args::ConfigOverrideArgs;
+use pyrefly_config::config::ConfigFile;
+use pyrefly_config::config::ConfigSource;
 use pyrefly_python::module_path::ModulePath;
 use pyrefly_util::absolutize::Absolutize as _;
 use pyrefly_util::arc_id::ArcId;
@@ -22,8 +24,6 @@ use crate::commands::check::Handles;
 use crate::commands::config_finder::ConfigConfigurerWrapper;
 use crate::commands::files::FilesArgs;
 use crate::commands::util::CommandExitStatus;
-use crate::config::config::ConfigFile;
-use crate::config::config::ConfigSource;
 
 #[derive(Debug, Clone)]
 enum MaxFiles {

@@ -231,6 +231,8 @@ use lsp_types::WorkspaceSymbolRequest;
 use lsp_types::WorkspaceSymbolResponse;
 use pyrefly_build::handle::Handle;
 use pyrefly_build::source_db::SourceDatabase;
+use pyrefly_config::config::ConfigFile;
+use pyrefly_config::config::ConfigScope;
 use pyrefly_config::config::ConfigSource;
 use pyrefly_config::error_kind::Severity;
 use pyrefly_python::PYTHON_EXTENSIONS;
@@ -241,6 +243,9 @@ use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_name::ModuleNameWithKind;
 use pyrefly_python::module_path::ModulePath;
 use pyrefly_python::module_path::ModulePathDetails;
+use pyrefly_types::class::ClassDefId;
+use pyrefly_types::class::ClassType;
+use pyrefly_types::env::TypeEnv;
 use pyrefly_util::absolutize::Absolutize as _;
 use pyrefly_util::arc_id::ArcId;
 use pyrefly_util::events::CategorizedEvents;
@@ -292,8 +297,6 @@ use crate::alt::types::class_metadata::ClassMro;
 use crate::binding::binding::KeyClassMro;
 use crate::commands::config_finder::ConfigConfigurerWrapper;
 use crate::commands::lsp::IndexingMode;
-use crate::config::config::ConfigFile;
-use crate::config::config::ConfigScope;
 use crate::error::baseline::BaselineWrite;
 use crate::error::baseline::StaleRowScope;
 use crate::error::baseline::write_baseline_file;
@@ -406,9 +409,6 @@ use crate::tsp::type_conversion::convert_type_in_transaction;
 use crate::tsp::type_facts::TypeFact;
 use crate::tsp::type_facts::TypeFactsQuery;
 use crate::tsp::type_facts::type_fact;
-use crate::types::class::ClassDefId;
-use crate::types::class::ClassType;
-use crate::types::env::TypeEnv;
 
 enum RequestError {
     Cancelled,

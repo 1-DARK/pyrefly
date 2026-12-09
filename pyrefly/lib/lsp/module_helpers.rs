@@ -11,6 +11,7 @@ use dupe::Dupe;
 use pyrefly_python::module_path::ModulePath;
 use pyrefly_python::module_path::ModulePathDetails;
 use pyrefly_python::qname::QName;
+use pyrefly_types::env::TypeEnv;
 use pyrefly_types::types::Type;
 use starlark_map::small_map::SmallMap;
 #[cfg(not(target_arch = "wasm32"))]
@@ -24,7 +25,6 @@ use crate::module::third_party::get_bundled_third_party;
 use crate::module::typeshed::typeshed;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::module::typeshed_third_party::typeshed_third_party;
-use crate::types::env::TypeEnv;
 
 /// Convert to a path we can show to the user. The contents may not match the disk, but it has
 /// to be basically right.

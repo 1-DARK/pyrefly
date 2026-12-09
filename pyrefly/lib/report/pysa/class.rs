@@ -14,6 +14,7 @@ use pyrefly_python::ast::Ast;
 use pyrefly_types::class::Class;
 use pyrefly_types::class::ClassFields;
 use pyrefly_types::class::ClassType;
+use pyrefly_types::env::TypeEnv;
 use ruff_python_ast::AnyNodeRef;
 use ruff_python_ast::Stmt;
 use ruff_python_ast::StmtClassDef;
@@ -51,7 +52,6 @@ use crate::report::pysa::scope::ScopeParent;
 use crate::report::pysa::scope::get_scope_parent;
 use crate::report::pysa::types::PysaType;
 use crate::report::pysa::types::is_callable_like;
-use crate::types::env::TypeEnv;
 
 /// Represents a unique identifier for a class **within a module**: its position among the classes
 /// of the module, in source order. Pysa packs it into a few bits, so it is not the class's

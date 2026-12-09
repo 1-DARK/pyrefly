@@ -16,6 +16,7 @@ use lsp_types::CompletionItemTextEdit;
 use lsp_types::InsertTextFormat;
 use lsp_types::TextEdit;
 use pyrefly_build::handle::Handle;
+use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_python::ast::Ast;
 use pyrefly_python::deprecated_aliases::is_deprecated_stdlib_alias;
 use pyrefly_python::docstring::DocRanges;
@@ -27,9 +28,12 @@ use pyrefly_python::keywords::is_valid_identifier;
 use pyrefly_python::module::Module;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::short_identifier::ShortIdentifier;
+use pyrefly_types::callable::Param;
 use pyrefly_types::display::LspDisplayMode;
+use pyrefly_types::env::TypeEnv;
 use pyrefly_types::literal::Lit;
 use pyrefly_types::tuple::Tuple;
+use pyrefly_types::types::Type;
 use pyrefly_util::display::DisplayWithCtx;
 use pyrefly_util::thread_pool::ThreadPool;
 use ruff_python_ast::AnyNodeRef;
@@ -53,7 +57,6 @@ use crate::alt::attr::AttrInfo;
 use crate::alt::polars_specials::is_polars_col;
 use crate::binding::binding::Binding;
 use crate::binding::binding::Key;
-use crate::config::error_kind::ErrorKind;
 use crate::export::exports::Export;
 use crate::export::exports::ExportLocation;
 use crate::lsp::wasm::hover::format_parameter_docs;
@@ -69,9 +72,6 @@ use crate::state::lsp::ImportFormat;
 use crate::state::lsp::MIN_CHARACTERS_TYPED_AUTOIMPORT;
 use crate::state::state::Transaction;
 use crate::state::state::TransactionHandle;
-use crate::types::callable::Param;
-use crate::types::env::TypeEnv;
-use crate::types::types::Type;
 
 /// Classification of a completion item's source, used for ranking.
 #[derive(Clone, Copy, Default)]

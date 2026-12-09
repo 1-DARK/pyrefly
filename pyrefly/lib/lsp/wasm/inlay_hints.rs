@@ -12,7 +12,9 @@ use pyrefly_build::handle::Handle;
 use pyrefly_graph::index::Idx;
 use pyrefly_python::ast::Ast;
 use pyrefly_python::module::TextRangeWithModule;
+use pyrefly_types::callable::Param;
 use pyrefly_types::literal::Lit;
+use pyrefly_types::types::Type;
 use pyrefly_util::visit::Visit;
 use ruff_python_ast::Expr;
 use ruff_python_ast::ExprAttribute;
@@ -45,8 +47,6 @@ use crate::state::lsp::InlayHintConfig;
 use crate::state::lsp::ReferenceOptions;
 use crate::state::state::CancellableTransaction;
 use crate::state::state::Transaction;
-use crate::types::callable::Param;
-use crate::types::types::Type;
 
 pub struct InlayHintData {
     pub position: TextSize,
@@ -878,13 +878,13 @@ impl<'a> Transaction<'a> {
 
 #[cfg(test)]
 mod tests {
+    use pyrefly_types::callable::Param;
+    use pyrefly_types::callable::Required;
     use pyrefly_types::heap::TypeHeap;
+    use pyrefly_types::types::Type;
     use ruff_python_ast::name::Name;
 
     use super::Transaction;
-    use crate::types::callable::Param;
-    use crate::types::callable::Required;
-    use crate::types::types::Type;
 
     fn any_type() -> Type {
         TypeHeap::new().mk_any_explicit()

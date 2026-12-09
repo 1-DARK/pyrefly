@@ -13,6 +13,7 @@ use std::time::Instant;
 use anyhow::anyhow;
 use dupe::Dupe;
 use dupe::OptionDupedExt;
+use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_python::module::Module;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModulePath;
@@ -21,7 +22,6 @@ use pyrefly_util::fs_anyhow;
 use ruff_notebook::Notebook;
 use ruff_text_size::TextRange;
 
-use crate::config::error_kind::ErrorKind;
 use crate::error::collector::ErrorCollector;
 use crate::error::collector::ModuleDiagnostics;
 use crate::error::style::ErrorStyle;

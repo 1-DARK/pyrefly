@@ -11,6 +11,7 @@ use std::path::PathBuf;
 
 use clap::Parser;
 use pyrefly_config::args::ConfigOverrideArgs;
+use pyrefly_config::config::ConfigFile;
 use pyrefly_config::file_kind::ConfigFileKind;
 use pyrefly_config::migration::run::MigrationResult;
 use pyrefly_config::migration::run::MigrationSource;
@@ -28,7 +29,6 @@ use crate::commands::check;
 use crate::commands::config_finder::ConfigConfigurerWrapper;
 use crate::commands::files::FilesArgs;
 use crate::commands::util::CommandExitStatus;
-use crate::config::config::ConfigFile;
 
 const MAX_ERRORS_TO_PROMPT_SUPPRESSION: usize = 100;
 

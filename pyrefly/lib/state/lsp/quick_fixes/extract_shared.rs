@@ -12,6 +12,9 @@ use pyrefly_build::handle::Handle;
 use pyrefly_python::ast::Ast;
 use pyrefly_python::module::Module;
 use pyrefly_python::symbol_kind::SymbolKind;
+use pyrefly_types::env::TypeEnv;
+use pyrefly_types::type_output::AnnotationPart;
+use pyrefly_types::types::Type;
 use pyrefly_util::visit::Visit;
 use ruff_python_ast::AnyNodeRef;
 use ruff_python_ast::Expr;
@@ -37,9 +40,6 @@ use crate::state::lsp::FindDefinitionItemWithDocstring;
 use crate::state::lsp::FindPreference;
 use crate::state::lsp::ReferenceOptions;
 use crate::state::lsp::Transaction;
-use crate::types::env::TypeEnv;
-use crate::types::type_output::AnnotationPart;
-use crate::types::types::Type;
 
 pub(crate) const DEFAULT_INDENT: &str = "    ";
 

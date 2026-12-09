@@ -6,6 +6,7 @@
  */
 
 use dupe::Dupe;
+use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_python::ast::Ast;
 use pyrefly_python::module::Module;
 use ruff_python_ast::AnyNodeRef;
@@ -15,7 +16,6 @@ use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
 
 use crate::ModuleInfo;
-use crate::config::error_kind::ErrorKind;
 use crate::error::error::Error;
 use crate::error::error::ErrorQuickFix;
 use crate::state::lsp::quick_fixes::extract_shared::find_enclosing_statement_range;

@@ -12,6 +12,8 @@ use dupe::Dupe;
 use pyrefly_types::class::Class;
 #[cfg(test)]
 use pyrefly_types::class::ClassType;
+use pyrefly_types::display::TypeDisplayContext;
+use pyrefly_types::env::TypeEnv;
 use pyrefly_types::heap::TypeHeap;
 use pyrefly_types::quantified::Quantified;
 use pyrefly_types::type_alias::TypeAliasData;
@@ -23,8 +25,6 @@ use serde::Serialize;
 use crate::report::pysa::ModuleContext;
 use crate::report::pysa::class::ClassRef;
 use crate::report::pysa::context::ModuleAnswersContext;
-use crate::types::display::TypeDisplayContext;
-use crate::types::env::TypeEnv;
 
 /// Modifier that was stripped from a type to extract the underlying class.
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq, Hash, PartialOrd, Ord)]

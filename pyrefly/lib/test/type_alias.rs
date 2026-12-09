@@ -5,12 +5,12 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use pyrefly_types::types::Type;
 use ruff_python_ast::name::Name;
 
 use crate::binding::binding::KeyExport;
 use crate::test::util::TestEnv;
 use crate::testcase;
-use crate::types::types::Type;
 
 testcase!(
     test_type_alias_simple,

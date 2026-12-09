@@ -21,6 +21,10 @@ use lsp_types::SemanticTokensLegend;
 use lsp_types::TextEdit;
 use pyrefly_build::handle::Handle;
 use pyrefly_build::source_db::map_db::MapDatabase;
+use pyrefly_config::config::ConfigFile;
+use pyrefly_config::config::toml_error_span;
+use pyrefly_config::error_kind::ShownSeverity;
+use pyrefly_config::finder::ConfigFinder;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModulePath;
 use pyrefly_python::module_path::ModulePathDetails;
@@ -38,10 +42,6 @@ use serde::Deserialize;
 use serde::Serialize;
 use starlark_map::small_map::SmallMap;
 
-use crate::config::config::ConfigFile;
-use crate::config::config::toml_error_span;
-use crate::config::error_kind::ShownSeverity;
-use crate::config::finder::ConfigFinder;
 use crate::lsp::wasm::hover::get_hover;
 use crate::memory_project::memory_config;
 use crate::state::load::FileContents;
@@ -641,8 +641,9 @@ impl Playground {
 
 #[cfg(test)]
 mod tests {
+    use pyrefly_config::error_kind::ErrorKind;
+
     use super::*;
-    use crate::config::error_kind::ErrorKind;
 
     // https://github.com/pyrefly-org/pyrefly/issues/5683
     #[test]

@@ -5,6 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use pyrefly_config::base::ClassDecoratorBehavior;
 use pyrefly_python::symbol_kind::SymbolKind;
 use pyrefly_types::dimension::is_gradual_size;
 use pyrefly_types::function::FunctionKind;
@@ -19,12 +20,12 @@ use pyrefly_types::type_level_dsl::TypeShapeDslInputDomain;
 use pyrefly_types::type_var::FlagDomain;
 use pyrefly_types::type_var::FlagMember;
 use pyrefly_types::type_var::Restriction;
+use pyrefly_types::types::Type;
 use pyrefly_util::display::DisplayWithCtx;
 use ruff_python_ast::name::Name;
 
 use crate::binding::binding::KeyExport;
 use crate::binding::binding::KeyTParams;
-use crate::config::base::ClassDecoratorBehavior;
 use crate::state::lsp::attribute_symbol_kind_from_type;
 use crate::state::require::Require;
 use crate::test::util::TestEnv;
@@ -32,7 +33,6 @@ use crate::test::util::get_class;
 use crate::test::util::shape_extensions_env;
 use crate::test::util::testcase_for_macro;
 use crate::testcase;
-use crate::types::types::Type;
 
 fn shape_extensions_env_with_plain_torch() -> TestEnv {
     let mut env = shape_extensions_env();

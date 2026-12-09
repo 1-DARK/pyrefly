@@ -11,6 +11,7 @@ use std::sync::Arc;
 use pyrefly_build::handle::Handle;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModulePath;
+use pyrefly_types::env::TypeEnv;
 use pyrefly_util::display::DisplayWithCtx;
 use pyrefly_util::prelude::SliceExt;
 use pyrefly_util::visit::VisitMut;
@@ -31,7 +32,6 @@ use crate::error::collector::CollectedErrors;
 use crate::module::module_info::ModuleInfo;
 use crate::state::state::Transaction;
 use crate::table_for_each;
-use crate::types::env::TypeEnv;
 
 pub(crate) fn debug_info(
     transaction: &Transaction,

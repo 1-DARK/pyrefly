@@ -14,10 +14,9 @@ use anyhow::anyhow;
 use configparser::ini::Ini;
 use glob::MatchOptions;
 use glob::Pattern;
+use pyrefly_config::config::ConfigFile;
 use pyrefly_util::fs_anyhow;
 use pyrefly_util::unix_path::path_to_unix_string;
-
-use crate::config::config::ConfigFile;
 
 /// How a file that pytest reads its configuration from stores its settings.
 #[derive(Clone, Copy)]

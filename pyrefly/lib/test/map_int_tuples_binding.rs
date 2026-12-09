@@ -13,6 +13,7 @@ use pyrefly_build::handle::Handle;
 use pyrefly_graph::index::Idx;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModulePath;
+use pyrefly_types::env::TypeEnv;
 use pyrefly_types::quantified::QuantifiedOrigin;
 use pyrefly_types::shaped_array::IntTuple;
 use pyrefly_types::type_var::Restriction;
@@ -28,7 +29,6 @@ use crate::state::load::FileContents;
 use crate::state::require::Require;
 use crate::state::state::State;
 use crate::test::util::TestEnv;
-use crate::types::env::TypeEnv;
 
 const SHAPE_EXTENSIONS: &str = "class MapIntTuples: ...\n";
 const CONSUMER: &str = "from mapmod import anchor\n\nvalue = anchor\n";

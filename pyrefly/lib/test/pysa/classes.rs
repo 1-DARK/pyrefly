@@ -10,6 +10,7 @@ use std::fs;
 
 use dupe::Dupe;
 use pretty_assertions::assert_eq;
+use pyrefly_config::config::ConfigFile;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModulePath;
 use pyrefly_types::class::ClassType;
@@ -19,7 +20,6 @@ use tempfile::TempDir;
 
 use crate::binding::binding::KeyClass;
 use crate::commands::config_finder::default_config_finder;
-use crate::config::config::ConfigFile;
 use crate::lsp::non_wasm::module_helpers::handle_from_module_path;
 use crate::report::pysa::call_graph::Target;
 use crate::report::pysa::class::ClassDefinition;

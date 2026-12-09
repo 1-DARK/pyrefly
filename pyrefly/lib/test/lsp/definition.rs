@@ -13,6 +13,8 @@ use itertools::Itertools as _;
 use lsp_types::Contents;
 use pretty_assertions::assert_eq;
 use pyrefly_build::handle::Handle;
+use pyrefly_config::config::ConfigFile;
+use pyrefly_config::finder::ConfigFinder;
 use pyrefly_python::module::TextRangeWithModule;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_name::ModuleNameWithKind;
@@ -26,8 +28,6 @@ use ruff_text_size::TextSize;
 use tempfile::TempDir;
 use tempfile::tempdir;
 
-use crate::config::config::ConfigFile;
-use crate::config::finder::ConfigFinder;
 use crate::lsp::wasm::hover::get_hover;
 use crate::state::load::FileContents;
 use crate::state::lsp::FindPreference;

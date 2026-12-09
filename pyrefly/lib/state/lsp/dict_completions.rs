@@ -16,8 +16,10 @@ use pyrefly_build::handle::Handle;
 use pyrefly_python::ast::Ast;
 use pyrefly_python::short_identifier::ShortIdentifier;
 use pyrefly_types::data_frame::DataFrameKind;
+use pyrefly_types::env::TypeEnv;
 use pyrefly_types::facet::FacetKind;
 use pyrefly_types::known_class::KnownClass;
+use pyrefly_types::types::Type;
 use pyrefly_util::display::DisplayWithCtx;
 use ruff_python_ast::AnyNodeRef;
 use ruff_python_ast::Expr;
@@ -42,8 +44,6 @@ use crate::binding::narrow::int_from_slice;
 use crate::lsp::wasm::completion::RankedCompletion;
 use crate::state::lsp::TransactionHandle;
 use crate::state::state::Transaction;
-use crate::types::env::TypeEnv;
-use crate::types::types::Type;
 
 const STRING_LITERAL_CURSOR_ALLOWANCE: TextSize = TextSize::new(4);
 

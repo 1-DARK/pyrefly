@@ -10,6 +10,7 @@
 
 use pyrefly_types::callable::Params;
 use pyrefly_types::class::Class;
+use pyrefly_types::env::TypeEnv;
 use pyrefly_types::identity::IdentityIgnored;
 use pyrefly_types::literal::Lit;
 use pyrefly_types::quantified::TypeVarLike;
@@ -28,7 +29,6 @@ use crate::report::cinderx::types::hash_class;
 use crate::report::cinderx::types::hash_literal;
 use crate::report::cinderx::types::hash_other_form;
 use crate::report::cinderx::types::hash_variable;
-use crate::types::env::TypeEnv;
 
 /// Canonicalize a fully qualified class name for the CinderX protocol.
 ///

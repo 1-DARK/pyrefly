@@ -25,6 +25,7 @@ use pyrefly_python::short_identifier::ShortIdentifier;
 use pyrefly_types::annotation::Annotation;
 use pyrefly_types::class::Class;
 use pyrefly_types::class::ClassType;
+use pyrefly_types::env::TypeEnv;
 use pyrefly_types::function::PropertyRole;
 use pyrefly_types::known_class::KnownClass;
 use pyrefly_types::types::Type;
@@ -75,7 +76,6 @@ use crate::module::finder::find_import_with_mode;
 use crate::state::require::Require;
 use crate::state::state::Transaction;
 use crate::state::state::TransactionHandle;
-use crate::types::env::TypeEnv;
 
 /// All parameters with merge keys: positional-only → index, keyword-capable → name,
 /// variadic → singleton, implicit receiver → `None`.

@@ -5,9 +5,9 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use pyrefly_config::base::ClassDecoratorBehavior;
 use pyrefly_python::sys_info::PythonVersion;
 
-use crate::config::base::ClassDecoratorBehavior;
 use crate::test::util::TestEnv;
 use crate::testcase;
 

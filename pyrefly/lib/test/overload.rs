@@ -7,8 +7,9 @@
 
 // @lint-ignore-every SPELL
 
-use crate::config::error_kind::ErrorKind;
-use crate::config::error_kind::Severity;
+use pyrefly_config::error_kind::ErrorKind;
+use pyrefly_config::error_kind::Severity;
+
 use crate::test::util::TestEnv;
 use crate::testcase;
 

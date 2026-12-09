@@ -13,6 +13,7 @@ use pyrefly_python::ast::Ast;
 use pyrefly_python::module::Module;
 use pyrefly_python::sys_info::PythonVersion;
 use pyrefly_types::known_class::KnownClass;
+use pyrefly_types::types::Type;
 use ruff_python_ast::Expr;
 use ruff_python_ast::ExprContext;
 use ruff_python_ast::Identifier;
@@ -36,7 +37,6 @@ use crate::state::ide::prepare_import_insertion;
 use crate::state::lsp::Transaction;
 use crate::state::lsp::quick_fixes::extract_shared::find_enclosing_function;
 use crate::state::lsp::quick_fixes::extract_shared::unique_name;
-use crate::types::types::Type;
 
 /// Replaces the deprecated iterator return annotation on a context manager.
 ///

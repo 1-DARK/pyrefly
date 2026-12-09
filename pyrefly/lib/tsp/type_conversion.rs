@@ -66,6 +66,7 @@ use pyrefly_types::callable::Callable;
 use pyrefly_types::callable::Params;
 use pyrefly_types::class::Class;
 use pyrefly_types::class::ClassType as PyreflyClassType;
+use pyrefly_types::env::TypeEnv;
 use pyrefly_types::function::FuncDefId;
 use pyrefly_types::function::FunctionKind;
 use pyrefly_types::literal::Lit;
@@ -74,6 +75,8 @@ use pyrefly_types::quantified::Quantified;
 use pyrefly_types::quantified::QuantifiedOrigin;
 use pyrefly_types::quantified::TypeVarLike;
 use pyrefly_types::sentinel::Sentinel;
+#[cfg(test)]
+use pyrefly_types::test_type_env::TestTypeEnv;
 use pyrefly_types::tuple::Tuple;
 use pyrefly_types::type_alias::TypeAliasData;
 use pyrefly_types::type_alias::TypeAliasRef;
@@ -85,9 +88,6 @@ use ruff_text_size::TextRange;
 
 use crate::lsp::module_helpers::to_real_path;
 use crate::state::state::Transaction;
-use crate::types::env::TypeEnv;
-#[cfg(test)]
-use crate::types::test_type_env::TestTypeEnv;
 
 /// Monotonic counter used to assign unique ids to converted types.
 static NEXT_TYPE_ID: AtomicI32 = AtomicI32::new(1);

@@ -7,9 +7,9 @@
 
 use std::fmt::Write;
 
+use pyrefly_config::error_kind::ErrorKind;
 use ruff_text_size::Ranged;
 
-use crate::config::error_kind::ErrorKind;
 use crate::test::util::TestEnv;
 use crate::test::util::testcase_for_macro;
 use crate::testcase;

@@ -10,6 +10,7 @@ use std::iter::once;
 use std::iter::once_with;
 
 use pyrefly_build::handle::Handle;
+use pyrefly_config::config::ConfigSource;
 use pyrefly_python::docstring::DocRanges;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_name::ModuleNameWithKind;
@@ -24,7 +25,6 @@ use vec1::Vec1;
 use super::DefinitionMetadata;
 use super::FindDefinitionItemWithDocstring;
 use super::FindPreference;
-use crate::config::config::ConfigSource;
 use crate::state::pytest::find_pytest_fixture_definitions_for_parameter;
 use crate::state::pytest::find_pytest_fixture_parameter_references;
 use crate::state::pytest::is_directly_parametrized;

@@ -13,6 +13,7 @@ use pyrefly_build::handle::Handle;
 use pyrefly_python::ast::Ast;
 use pyrefly_python::keywords::is_valid_identifier;
 use pyrefly_python::module::Module;
+use pyrefly_types::env::TypeEnv;
 use ruff_python_ast::AnyNodeRef;
 use ruff_python_ast::Expr;
 use ruff_python_ast::ExprDict;
@@ -34,7 +35,6 @@ use super::extract_shared::unique_name;
 use super::types::LocalRefactorCodeAction;
 use crate::state::ide::prepare_import_insertion;
 use crate::state::lsp::Transaction;
-use crate::types::env::TypeEnv;
 
 const BODY_INDENT: &str = "    ";
 const DEFAULT_MODEL_NAME: &str = "Model";

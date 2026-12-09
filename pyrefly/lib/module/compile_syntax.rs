@@ -7,6 +7,7 @@
 
 use std::mem;
 
+use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_python::ast::Ast;
 use pyrefly_python::sys_info::PythonVersion;
 use ruff_python_ast::Comprehension;
@@ -22,7 +23,6 @@ use ruff_python_ast::visitor::walk_stmt;
 use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
 
-use crate::config::error_kind::ErrorKind;
 use crate::error::collector::ErrorCollector;
 
 /// These compile-time checks must see the AST before binding prunes inactive code.

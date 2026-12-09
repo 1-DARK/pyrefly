@@ -21,9 +21,14 @@ use pyrefly_build::handle::Handle;
 use pyrefly_build::module_resolver::DirEntryCache;
 use pyrefly_build::source_db::buck_check::BuckCheckSourceDatabase;
 use pyrefly_build::source_db::map_db::MapDatabase;
+use pyrefly_config::base::ClassDecoratorBehavior;
+use pyrefly_config::base::InferReturnTypes;
+use pyrefly_config::base::UntypedDefBehavior;
+use pyrefly_config::config::ConfigFile;
 use pyrefly_config::error::ErrorDisplayConfig;
 use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_config::error_kind::Severity;
+use pyrefly_config::finder::ConfigFinder;
 use pyrefly_python::ignore::Tool;
 use pyrefly_python::ignore::TypeIgnoreUnknownTagBehavior;
 use pyrefly_python::module_name::ModuleName;
@@ -32,6 +37,8 @@ use pyrefly_python::module_path::ModulePathDetails;
 use pyrefly_python::sys_info::PythonPlatform;
 use pyrefly_python::sys_info::PythonVersion;
 use pyrefly_python::sys_info::SysInfo;
+use pyrefly_types::class::Class;
+use pyrefly_types::types::Type;
 use pyrefly_util::arc_id::ArcId;
 use pyrefly_util::fs_anyhow;
 use pyrefly_util::prelude::SliceExt;
@@ -48,11 +55,6 @@ use ruff_text_size::TextSize;
 use tempfile::TempDir;
 
 use crate::binding::binding::KeyExport;
-use crate::config::base::ClassDecoratorBehavior;
-use crate::config::base::InferReturnTypes;
-use crate::config::base::UntypedDefBehavior;
-use crate::config::config::ConfigFile;
-use crate::config::finder::ConfigFinder;
 use crate::error::error::print_errors;
 use crate::module::finder::FindImportOptions;
 use crate::module::finder::find_import;
@@ -62,8 +64,6 @@ use crate::state::require::Require;
 use crate::state::state::State;
 use crate::state::state::StateReader;
 use crate::state::subscriber::TestSubscriber;
-use crate::types::class::Class;
-use crate::types::types::Type;
 
 pub(crate) struct UnusedSuppressionTestCase {
     pub name: &'static str,

@@ -23,6 +23,7 @@ use pyrefly_python::sys_info::SysInfo;
 use pyrefly_types::callable::Param;
 use pyrefly_types::callable::Params;
 use pyrefly_types::callable::Required;
+use pyrefly_types::env::TypeEnv;
 use pyrefly_types::types::Type;
 use ruff_python_ast::BoolOp;
 use ruff_python_ast::Expr;
@@ -49,7 +50,6 @@ use crate::export::definitions::Definitions;
 use crate::export::definitions::DunderAllEntry;
 use crate::export::definitions::DunderAllKind;
 use crate::state::state::Transaction;
-use crate::types::env::TypeEnv;
 
 /// A single module's stub content, in source order.
 pub(crate) struct ModuleStub {

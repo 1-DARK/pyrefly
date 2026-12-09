@@ -11,6 +11,11 @@ use std::sync::Arc;
 
 use dupe::Dupe;
 use pyrefly_build::handle::Handle;
+use pyrefly_config::config::ConfigFile;
+use pyrefly_config::config::ConfigSource;
+use pyrefly_config::error_kind::ErrorKind;
+use pyrefly_config::error_kind::Severity;
+use pyrefly_config::finder::ConfigFinder;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModulePath;
 use pyrefly_util::absolutize::Absolutize;
@@ -20,11 +25,6 @@ use pyrefly_util::thread_pool::ThreadCount;
 use tempfile::TempDir;
 
 use crate::binding::binding::KeyClassSynthesizedFields;
-use crate::config::config::ConfigFile;
-use crate::config::config::ConfigSource;
-use crate::config::error_kind::ErrorKind;
-use crate::config::error_kind::Severity;
-use crate::config::finder::ConfigFinder;
 use crate::django_testcase;
 use crate::state::load::FileContents;
 use crate::state::require::Require;

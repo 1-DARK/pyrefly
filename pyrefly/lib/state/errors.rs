@@ -14,6 +14,9 @@ use std::sync::Arc;
 use anstream::eprintln;
 use anyhow::Context as _;
 use dupe::Dupe;
+use pyrefly_config::config::BaselineFormat;
+use pyrefly_config::config::BaselineMatchingMode;
+use pyrefly_config::config::ConfigFile;
 use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_config::error_kind::Severity;
 use pyrefly_python::ignore::Ignore;
@@ -40,9 +43,6 @@ use ruff_text_size::TextSize;
 use starlark_map::small_map::SmallMap;
 use starlark_map::small_set::SmallSet;
 
-use crate::config::config::BaselineFormat;
-use crate::config::config::BaselineMatchingMode;
-use crate::config::config::ConfigFile;
 use crate::error::baseline::BaselineProcessor;
 use crate::error::baseline::StaleRowScope;
 use crate::error::baseline::TrackedBaselineProcessor;
@@ -1106,8 +1106,10 @@ mod tests {
     use dupe::Dupe;
     use pyrefly_build::handle::Handle;
     use pyrefly_config::base::Preset;
+    use pyrefly_config::config::ConfigFile;
     use pyrefly_config::error_kind::ErrorKind;
     use pyrefly_config::error_kind::Severity;
+    use pyrefly_config::finder::ConfigFinder;
     use pyrefly_python::ast::Ast;
     use pyrefly_python::ignore::Ignore;
     use pyrefly_python::ignore::Tool;
@@ -1122,8 +1124,6 @@ mod tests {
     use ruff_text_size::Ranged;
     use tempfile::TempDir;
 
-    use crate::config::config::ConfigFile;
-    use crate::config::finder::ConfigFinder;
     use crate::error::error::ErrorRenderer;
     use crate::error::style::ErrorStyle;
     use crate::error::suppress::SerializedError;

@@ -25,9 +25,13 @@ use pyrefly_python::docstring::DocRanges;
 use pyrefly_python::docstring::Docstring;
 use pyrefly_python::docstring::parse_parameter_documentation;
 use pyrefly_python::module::Module;
+use pyrefly_types::callable::Param;
+use pyrefly_types::callable::Params;
 use pyrefly_types::display::LspDisplayMode;
 use pyrefly_types::display::TypeDisplayContext;
+use pyrefly_types::env::TypeEnv;
 use pyrefly_types::function::FuncDefId;
+use pyrefly_types::types::Type;
 use pyrefly_util::prelude::VecExt;
 use pyrefly_util::visit::Visit;
 use ruff_python_ast::Expr;
@@ -43,10 +47,6 @@ use crate::alt::answers::TraceReceiver;
 use crate::lsp::wasm::hover::func_def_doc_ranges;
 use crate::state::lsp::FindPreference;
 use crate::state::state::Transaction;
-use crate::types::callable::Param;
-use crate::types::callable::Params;
-use crate::types::env::TypeEnv;
-use crate::types::types::Type;
 
 /// A call signature with receiver information that its type alone cannot express.
 pub(crate) struct CallSignature {

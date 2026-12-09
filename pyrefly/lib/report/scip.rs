@@ -19,6 +19,7 @@ use lsp_types::Hover;
 use lsp_types::Uri;
 use protobuf::Message as _;
 use pyrefly_build::handle::Handle;
+use pyrefly_config::config::ConfigFile;
 use pyrefly_python::ast::Ast;
 use pyrefly_python::docstring::DocRanges;
 use pyrefly_python::docstring::Docstring;
@@ -28,6 +29,7 @@ use pyrefly_python::module_path::ModulePathDetails;
 use pyrefly_python::short_identifier::ShortIdentifier;
 use pyrefly_python::symbol_kind::SymbolKind;
 use pyrefly_python::sys_info::SysInfo;
+use pyrefly_types::globals::ImplicitGlobal;
 use pyrefly_types::known_class::KnownClass;
 use pyrefly_util::absolutize::Absolutize;
 use pyrefly_util::fs_anyhow;
@@ -67,7 +69,6 @@ use starlark_map::small_set::SmallSet;
 use tracing::error;
 
 use crate::binding::binding::KeyClass;
-use crate::config::config::ConfigFile;
 use crate::lsp::wasm::hover::HoverOptions;
 use crate::lsp::wasm::hover::HoverResult;
 use crate::lsp::wasm::hover::get_hover_with_verbosity;
@@ -81,7 +82,6 @@ use crate::state::lsp::FindPreference;
 use crate::state::lsp::callee_kind_from_call;
 use crate::state::require::Require;
 use crate::state::state::Transaction;
-use crate::types::globals::ImplicitGlobal;
 
 #[cfg(test)]
 mod snapshot;

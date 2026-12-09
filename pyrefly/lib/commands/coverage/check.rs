@@ -8,6 +8,7 @@
 use anstream::eprintln;
 use clap::Parser;
 use pyrefly_config::args::ConfigOverrideArgs;
+use pyrefly_config::config::ConfigScope;
 use pyrefly_config::config::OutputFormat;
 use pyrefly_config::error_kind::Severity;
 use pyrefly_util::display::number_thousands;
@@ -19,7 +20,6 @@ use crate::commands::coverage::collect::collect_module_reports;
 use crate::commands::coverage::types::SlotCounts;
 use crate::commands::files::FilesArgs;
 use crate::commands::util::CommandExitStatus;
-use crate::config::config::ConfigScope;
 
 /// Gate type-annotation coverage against a threshold.
 #[deny(clippy::missing_docs_in_private_items)]

@@ -10,6 +10,7 @@ use std::io::Write;
 
 use clap::Parser;
 use pyrefly_config::args::EnvironmentArgs;
+use pyrefly_config::config::ConfigScope;
 use pyrefly_util::thread_pool::ThreadCount;
 
 use crate::commands::config_finder::ConfigConfigurerWrapper;
@@ -18,7 +19,6 @@ use crate::commands::coverage::collect::collect_module_reports;
 use crate::commands::coverage::types::FullReport;
 use crate::commands::files::FilesArgs;
 use crate::commands::util::CommandExitStatus;
-use crate::config::config::ConfigScope;
 
 /// `(major, minor)` version for the report JSON schema.
 const REPORT_SCHEMA_VERSION: (u32, u32) = (0, 2);

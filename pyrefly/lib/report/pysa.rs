@@ -43,6 +43,7 @@ use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModulePathDetails;
 use pyrefly_python::sys_info::PythonPlatform;
 use pyrefly_python::sys_info::PythonVersion;
+use pyrefly_types::env::TypeEnv;
 use pyrefly_util::fs_anyhow;
 use pyrefly_util::interned_path::InternedPath;
 use ruff_python_ast::name::Name;
@@ -89,7 +90,6 @@ use crate::report::pysa::step_logger::StepLogger;
 use crate::report::pysa::type_of_expression::export_type_of_expressions;
 use crate::report::pysa::types::PysaType;
 use crate::state::state::Transaction;
-use crate::types::env::TypeEnv;
 
 #[derive(Debug, Clone, Copy, clap::ValueEnum)]
 pub enum PysaFormat {

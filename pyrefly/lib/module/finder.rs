@@ -34,7 +34,8 @@ use vec1::Vec1;
 static STDLIB_SUGGESTION_CACHE: LazyLock<LockedMap<ModuleName, Option<ModuleName>>> =
     LazyLock::new(LockedMap::new);
 
-use crate::config::config::ConfigFile;
+use pyrefly_config::config::ConfigFile;
+
 use crate::module::bundled::BundledStub;
 use crate::module::third_party::get_bundled_third_party;
 use crate::module::typeshed::custom_typeshed_excludes;

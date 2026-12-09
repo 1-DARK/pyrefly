@@ -23,6 +23,7 @@ use pyrefly_types::callable::ParamList;
 use pyrefly_types::callable::Params;
 use pyrefly_types::callable::PrefixParam;
 use pyrefly_types::callable::Required;
+use pyrefly_types::env::TypeEnv;
 use pyrefly_types::literal::Lit;
 use pyrefly_types::quantified::QuantifiedOrigin;
 use pyrefly_types::type_output::AnnotationPart;
@@ -49,7 +50,6 @@ use crate::state::annotation_renderer::AnnotationRenderer;
 use crate::state::lsp::ImportFormat;
 use crate::state::lsp::LocalRefactorCodeAction;
 use crate::state::lsp::Transaction;
-use crate::types::env::TypeEnv;
 
 struct AbstractMemberInfo {
     name: Name,

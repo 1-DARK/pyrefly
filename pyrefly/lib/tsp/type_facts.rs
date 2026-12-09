@@ -17,6 +17,7 @@ use lsp_types::Range;
 use pyrefly_build::handle::Handle;
 use pyrefly_python::qname::QName;
 use pyrefly_types::class::Class;
+use pyrefly_types::env::TypeEnv;
 use pyrefly_types::function::FuncFlags;
 use pyrefly_types::function::FuncMetadata;
 use pyrefly_types::types::BoundMethodType;
@@ -32,7 +33,6 @@ use crate::alt::answers_solver::AnswersSolver;
 use crate::state::state::Transaction;
 use crate::state::state::TransactionHandle;
 use crate::tsp::type_conversion::path_to_uri;
-use crate::types::env::TypeEnv;
 
 pub(crate) const TYPE_FACTS_METHOD: &str = "pyrefly/typeFacts";
 

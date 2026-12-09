@@ -16,9 +16,13 @@ use enum_iterator::Sequence;
 use parse_display::Display;
 use paste::paste;
 use pyrefly_build::handle::Handle;
+use pyrefly_config::base::ClassDecoratorBehavior;
+use pyrefly_config::base::InferReturnTypes;
+use pyrefly_config::base::RecursionLimitConfig;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModulePath;
 use pyrefly_python::sys_info::SysInfo;
+use pyrefly_types::stdlib::Stdlib;
 use pyrefly_util::uniques::UniqueFactory;
 use ruff_python_ast::ModModule;
 use ruff_python_ast::token::Tokens;
@@ -27,9 +31,6 @@ use crate::alt::answers::Answers;
 use crate::alt::answers::LookupAnswer;
 use crate::alt::answers::Solutions;
 use crate::binding::bindings::Bindings;
-use crate::config::base::ClassDecoratorBehavior;
-use crate::config::base::InferReturnTypes;
-use crate::config::base::RecursionLimitConfig;
 use crate::error::collector::ErrorCollector;
 use crate::error::collector::ModuleDiagnostics;
 use crate::error::style::ErrorStyle;
@@ -45,7 +46,6 @@ use crate::state::require::Require;
 use crate::state::state::OldData;
 use crate::state::state::TransactionTimingCounters;
 use crate::state::step_slot::StepSlot;
-use crate::types::stdlib::Stdlib;
 
 /// Context for pysa data extraction during the Solutions step.
 pub(crate) struct PysaContext<'a> {

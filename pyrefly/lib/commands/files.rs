@@ -16,7 +16,16 @@ use anyhow::Context as _;
 use clap::Parser;
 use dupe::Dupe;
 use pyrefly_config::args::ConfigOverrideArgs;
+use pyrefly_config::config::ConfigFile;
+use pyrefly_config::config::ConfigScope;
+use pyrefly_config::config::ConfigSource;
+use pyrefly_config::config::ProjectLayout;
+use pyrefly_config::config::SynthesizedPresetReason;
 use pyrefly_config::environment::script;
+use pyrefly_config::error_kind::Severity;
+use pyrefly_config::finder::ConfigError;
+use pyrefly_config::finder::ConfigFinder;
+use pyrefly_config::finder::LookupCallback;
 use pyrefly_config::resolve_unconfigured::UnconfiguredOverride;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_name::ModuleNameWithKind;
@@ -41,15 +50,6 @@ use crate::commands::config_finder::apply_unconfigured_resolver_if_applicable;
 use crate::commands::config_finder::default_config_finder_with_overrides;
 use crate::commands::config_finder::project_config_finder;
 use crate::commands::util::VersionMismatch;
-use crate::config::config::ConfigFile;
-use crate::config::config::ConfigScope;
-use crate::config::config::ConfigSource;
-use crate::config::config::ProjectLayout;
-use crate::config::config::SynthesizedPresetReason;
-use crate::config::error_kind::Severity;
-use crate::config::finder::ConfigError;
-use crate::config::finder::ConfigFinder;
-use crate::config::finder::LookupCallback;
 
 /// Whether (and how) to emit the "no `pyrefly.toml` found" upsell after
 /// a CLI check. Computed once during file resolution so the hot path

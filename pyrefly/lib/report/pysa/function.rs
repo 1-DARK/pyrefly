@@ -18,6 +18,7 @@ use pyrefly_types::callable::Callable;
 use pyrefly_types::callable::Param;
 use pyrefly_types::callable::Params;
 use pyrefly_types::class::Class;
+use pyrefly_types::env::TypeEnv;
 use pyrefly_types::function::FuncMetadata;
 use pyrefly_types::function::PropertyRole;
 use pyrefly_types::types::BoundMethodType;
@@ -54,7 +55,6 @@ use crate::report::pysa::scope::ScopeParent;
 use crate::report::pysa::scope::get_scope_parent;
 use crate::report::pysa::types::PysaType;
 use crate::report::pysa::types::is_callable_like;
-use crate::types::env::TypeEnv;
 
 /// The position of a function defined with `def` among the functions of its module, in source
 /// order. Pysa packs it into a few bits, so it is not the function's `FuncDefIndex`.
