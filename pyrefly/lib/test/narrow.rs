@@ -1912,7 +1912,7 @@ testcase!(
 from typing import assert_type, Never
 def f(x: type[int]):
     if issubclass(x, str):
-        assert_type(x, type[Never])
+        assert_type(x, Never)
     "#,
 );
 
@@ -2046,7 +2046,7 @@ testcase!(
 from typing import assert_type, Never
 def f[T: type[int]](x: T) -> T:
     if issubclass(x, str):
-        assert_type(x, type[Never])
+        assert_type(x, Never)
     return x
     "#,
 );
@@ -2057,12 +2057,12 @@ testcase!(
 from typing import assert_type, Never
 def f1[T: type[str]](x: T | type[bytes]) -> T | type[bytes]:
     if issubclass(x, int):
-        assert_type(x, type[Never])
+        assert_type(x, Never)
     return x
 
 def f2[T: type[str] | type[bytes]](x: T) -> T:
     if issubclass(x, int):
-        assert_type(x, type[Never])
+        assert_type(x, Never)
     return x
     "#,
 );

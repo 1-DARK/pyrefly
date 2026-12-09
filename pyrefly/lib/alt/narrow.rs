@@ -1241,6 +1241,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         if matches!(original, Type::ClassDef(cls) if instance_result == self.promote_silently(cls))
         {
             original.clone()
+        } else if instance_result.is_never() {
+            // No class object is left: the narrowed value cannot exist, rather than being a
+            // class object of no class.
+            instance_result
         } else {
             self.heap.mk_type_of(instance_result)
         }
@@ -1289,7 +1293,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 for q in quantifieds {
                     // The only time it's safe to simplify a quantified away is when the entire intersection is Never.
                     let intersection = narrow(&q.upper_bound(self, self.heap), right.clone());
-                    res.push(if matches!(&intersection, Type::Type(t) if t.is_never()) {
+                    res.push(if intersection.is_never() {
                         intersection
                     } else {
                         intersect(
