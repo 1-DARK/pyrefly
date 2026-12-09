@@ -2,7 +2,7 @@
 
 Real-world benchmarks over a large, pinned PyTorch checkout (15k+ Python files)
 across all cores. They cover interactive LSP latency (`cold_start`,
-`error_propagation`, `workspace_symbol`, `semantic_tokens`), cold whole-project batch throughput
+`error_propagation`, `workspace_symbol`, `semantic_tokens`, `rename`), cold whole-project batch throughput
 (`full_check`), and cold whole-project indexing (`indexed_memory`). A separate
 `pytorch_memory` target reports the memory that index holds, for the reason in
 its section below.
@@ -59,6 +59,12 @@ per bench:
   `torch/_inductor/ir.py` once, then measures warm
   `textDocument/semanticTokens/full` requests on it. Criterion id
   `pytorch/semantic_tokens_full`.
+- `pytorch/rename.rs` — the rename benchmark. Fully indexes the checkout once,
+  then measures warm `textDocument/rename` requests on symbols that cover the
+  kinds of cross-file rename: a function, a module attribute, an overridden
+  method and an override, a class declared in a stub, a constructor parameter,
+  and a `global` name. It prints the number of edits of each rename. Criterion
+  ids `pytorch_rename/<target>`.
 - `pytorch/full_check.rs` — the full-check benchmark. Fresh `State` per iteration;
   runs exactly what `pyrefly check` (project mode, no file args) does from inside
   the checkout — discovers the project and checks every project file across all
@@ -112,12 +118,14 @@ buck2 run @fbcode//mode/opt fbcode//pyrefly/pyrefly:pytorch_bench -- --bench ful
 buck2 run @fbcode//mode/opt fbcode//pyrefly/pyrefly:pytorch_bench -- --bench indexed_memory
 PYREFLY_LOG=off buck2 run @fbcode//mode/opt fbcode//pyrefly/pyrefly:pytorch_bench -- --bench workspace_symbol_init
 PYREFLY_LOG=off buck2 run @fbcode//mode/opt fbcode//pyrefly/pyrefly:pytorch_bench -- --bench semantic_tokens_full
+PYREFLY_LOG=off buck2 run @fbcode//mode/opt fbcode//pyrefly/pyrefly:pytorch_bench -- --bench pytorch_rename
 cargo bench --bench pytorch -- cold_start
 cargo bench --bench pytorch -- error_propagation
 cargo bench --bench pytorch -- full_check
 cargo bench --bench pytorch -- indexed_memory
 PYREFLY_LOG=off cargo bench --bench pytorch -- workspace_symbol_init
 PYREFLY_LOG=off cargo bench --bench pytorch -- semantic_tokens_full
+PYREFLY_LOG=off cargo bench --bench pytorch -- pytorch_rename
 
 # The memory report — its own target, so that it gets a clean process
 buck2 run @fbcode//mode/opt fbcode//pyrefly/pyrefly:pytorch_memory_bench
@@ -238,7 +246,8 @@ sha256), and uploads the tarball to Manifold. **After a bump, re-check
 `PARAM_LINE` / `PARAM_COL` in `pytorch/cold_start.rs`** — they encode the
 position of `Parameter` in `_backward.py` — and **`INDEXED_SYMBOL` /
 `INDEXED_SYMBOL_FILE` in `pytorch/workspace_symbol.rs`** — the indexed symbol
-name and file path depend on the pinned revision — **and `LINE` / `METHOD` in
+name and file path depend on the pinned revision — **`TARGETS` in
+`pytorch/rename.rs`**, which encode the positions of the renamed names — **and `LINE` / `METHOD` in
 `tsp/pytorch.rs`** (and the same position in `tsp/record/runner/index.js`), which
 encode a position in `ir.py`; then re-record the Pylance traces with
 `tsp/record/record.sh`.
