@@ -1678,3 +1678,58 @@ Rename locations:
         report.trim(),
     );
 }
+
+// Bug: from `def meth`, rename treats the method as a plain function and misses `C().meth()`.
+#[test]
+fn test_rename_method_in_compound_statement_of_class_body() {
+    let lib = r#"flag = bool()
+class C:
+    if flag:
+        def meth(self): pass
+class D:
+    try:
+        pass
+    except ImportError:
+        def meth(self): pass
+class E:
+    if flag:
+        try:
+            def meth(self): pass
+        finally:
+            pass
+C().meth()
+D().meth()
+E().meth()
+"#;
+    let main = "from lib import C, D, E\nC().meth()\nD().meth()\nE().meth()\n";
+    assert_eq!(
+        rename_from_each_occurrence(&[("lib.py", lib), ("main.py", main)], "meth"),
+        r#"From lib.py:4:13:
+lib.py:4:         def renamed(self): pass
+main.py:2: C().renamed()
+
+From lib.py:9:13:
+lib.py:9:         def renamed(self): pass
+main.py:3: D().renamed()
+
+From lib.py:13:17:
+lib.py:13:             def renamed(self): pass
+main.py:4: E().renamed()
+
+From lib.py:16:5, main.py:2:5:
+lib.py:4:         def renamed(self): pass
+lib.py:16: C().renamed()
+main.py:2: C().renamed()
+
+From lib.py:17:5, main.py:3:5:
+lib.py:9:         def renamed(self): pass
+lib.py:17: D().renamed()
+main.py:3: D().renamed()
+
+From lib.py:18:5, main.py:4:5:
+lib.py:13:             def renamed(self): pass
+lib.py:18: E().renamed()
+main.py:4: E().renamed()
+"#,
+    );
+}
