@@ -221,7 +221,7 @@ impl EnvironmentArgs {
     }
 
     /// The module names given with `--module-names`, once `validate` has read them.
-    pub fn module_names(&self) -> Option<&ArcId<ModuleNames>> {
+    pub(crate) fn module_names(&self) -> Option<&ArcId<ModuleNames>> {
         self.loaded_module_names.get()
     }
 

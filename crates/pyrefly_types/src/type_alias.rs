@@ -102,7 +102,7 @@ impl TypeAlias {
         &mut self.ty
     }
 
-    pub fn fmt_with_type<O: TypeOutput>(
+    pub(crate) fn fmt_with_type<O: TypeOutput>(
         &self,
         output: &mut O,
         write_type: &impl Fn(&Type, &mut O) -> fmt::Result,
@@ -268,7 +268,7 @@ impl TypeOrd for TypeAliasRef {
 
 impl TypeAliasRef {
     /// The key of the module that defines the alias.
-    pub fn module_key(&self) -> ModuleKey {
+    pub(crate) fn module_key(&self) -> ModuleKey {
         ModuleKey::new(self.module_name, &self.module_path)
     }
 }

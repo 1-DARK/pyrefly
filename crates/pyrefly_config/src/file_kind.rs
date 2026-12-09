@@ -25,7 +25,7 @@ pub enum ConfigFileKind {
 }
 
 impl ConfigFileKind {
-    pub fn file_name(&self) -> Option<&str> {
+    pub(crate) fn file_name(&self) -> Option<&str> {
         match self {
             Self::MyPy => Some("mypy.ini"),
             Self::Pyright => Some("pyrightconfig.json"),

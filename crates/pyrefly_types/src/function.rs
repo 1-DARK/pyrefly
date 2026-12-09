@@ -102,7 +102,7 @@ impl FuncMetadata {
     Clone, Debug, Visit, VisitMut, TypeEq, TypeOrd, PartialEq, Eq, PartialOrd, Ord, Hash
 )]
 pub struct Deprecation {
-    pub message: Option<String>,
+    pub(crate) message: Option<String>,
 }
 
 impl Deprecation {

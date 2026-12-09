@@ -49,7 +49,7 @@ impl NamedInts {
         }
     }
 
-    pub fn entries(&self) -> &[NamedInt] {
+    pub(crate) fn entries(&self) -> &[NamedInt] {
         &self.entries
     }
 

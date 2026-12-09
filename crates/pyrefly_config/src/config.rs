@@ -107,7 +107,7 @@ pub static GENERATED_FILE_CONFIG_OVERRIDE: LazyLock<
 
 /// One or more path patterns that select a sub-config.
 #[derive(Debug, PartialEq, Eq, Clone)]
-pub struct SubConfigMatches {
+pub(crate) struct SubConfigMatches {
     first: Glob,
     rest: Vec<Glob>,
 }
@@ -184,9 +184,9 @@ impl<'de> Deserialize<'de> for SubConfigMatches {
 
 #[derive(Debug, PartialEq, Eq, Deserialize, Serialize, Clone)]
 pub struct SubConfig {
-    pub matches: SubConfigMatches,
+    pub(crate) matches: SubConfigMatches,
     #[serde(flatten)]
-    pub settings: ConfigBase,
+    pub(crate) settings: ConfigBase,
 }
 
 impl SubConfig {
@@ -230,10 +230,10 @@ pub struct ResolvedConfigs(Arc<RwLock<SmallMap<ResolvedConfigKey, Arc<ResolvedCo
 #[serde(rename_all = "kebab-case")]
 pub struct CoverageConfig {
     /// Takes precedence over `project_includes` when set.
-    pub includes: Option<Globs>,
+    pub(crate) includes: Option<Globs>,
 
     /// Takes precedence over `project_excludes` when set; `--project-excludes` still wins.
-    pub excludes: Option<Globs>,
+    pub(crate) excludes: Option<Globs>,
 
     /// Any unknown config items
     #[serde(default, flatten)]
@@ -1261,7 +1261,7 @@ impl ConfigFile {
         .unwrap_or_else(|_| Globs::empty())
     }
 
-    pub fn default_true() -> bool {
+    pub(crate) fn default_true() -> bool {
         true
     }
 
@@ -1275,7 +1275,7 @@ impl ConfigFile {
         self.python_environment.python_version.unwrap()
     }
 
-    pub fn python_platform(&self) -> &PythonPlatform {
+    pub(crate) fn python_platform(&self) -> &PythonPlatform {
         // we can use unwrap here, because the value in the root config must
         // be set in `ConfigFile::configure()`.
         self.python_environment.python_platform.as_ref().unwrap()
@@ -1493,7 +1493,8 @@ impl ConfigFile {
 
     /// Whether `replace-imports-with-any` or `replace-untyped-imports-with-any` has any pattern
     /// configured for `path`.
-    pub fn has_import_replacements(&self, path: Option<&ModulePath>) -> bool {
+    #[expect(dead_code, reason = "preparatory plumbing for an upcoming commit")]
+    pub(crate) fn has_import_replacements(&self, path: Option<&ModulePath>) -> bool {
         let resolved = match path {
             Some(path) => self.resolved(path),
             None => self.resolve(ResolvedConfigKey::SubConfigs(Vec::new()), &[]),
@@ -1596,7 +1597,7 @@ impl ConfigFile {
             .expect(RESOLVED_SETTING)
     }
 
-    pub fn enabled_ignores(&self, path: &ModulePath) -> SmallSet<Tool> {
+    pub(crate) fn enabled_ignores(&self, path: &ModulePath) -> SmallSet<Tool> {
         self.resolved(path)
             .settings
             .enabled_ignores
@@ -1604,7 +1605,7 @@ impl ConfigFile {
             .expect(RESOLVED_SETTING)
     }
 
-    pub fn type_ignore_unknown_tag_behavior(
+    pub(crate) fn type_ignore_unknown_tag_behavior(
         &self,
         path: &ModulePath,
     ) -> TypeIgnoreUnknownTagBehavior {
@@ -2784,7 +2785,7 @@ impl Display for ConfigFile {
 }
 
 /// Returns an error if the path is definitely invalid.
-pub fn validate_path(path: &Path) -> anyhow::Result<()> {
+pub(crate) fn validate_path(path: &Path) -> anyhow::Result<()> {
     match path.try_exists() {
         Ok(true) => Ok(()),
         Err(err) => {

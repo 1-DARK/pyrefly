@@ -176,12 +176,12 @@ fn format_parse_error_context(content: &str, error_line_1indexed: usize) -> Stri
 }
 
 pub(crate) struct QueryResult {
-    pub db: anyhow::Result<TargetManifestDatabase>,
-    pub build_id: Option<String>,
+    pub(crate) db: anyhow::Result<TargetManifestDatabase>,
+    pub(crate) build_id: Option<String>,
     pub(crate) build_duration: Option<Duration>,
     pub(crate) parse_duration: Option<Duration>,
     pub(crate) stdout_size: Option<usize>,
-    pub exit_reason: Option<BuckExitReason>,
+    pub(crate) exit_reason: Option<BuckExitReason>,
 }
 
 pub(crate) trait SourceDbQuerier: Send + Sync + fmt::Debug {
@@ -326,24 +326,24 @@ pub(crate) trait SourceDbQuerier: Send + Sync + fmt::Debug {
 #[derive(Debug, PartialEq, Eq, Deserialize, Clone)]
 pub(crate) struct PythonLibraryManifest {
     #[serde(default)]
-    pub deps: SmallSet<Target>,
+    pub(crate) deps: SmallSet<Target>,
     pub(crate) srcs: SmallMap<ModuleName, Vec1<InternedPath>>,
     #[serde(default)]
-    pub relative_to: Option<PathBuf>,
+    pub(crate) relative_to: Option<PathBuf>,
     #[serde(flatten)]
-    pub sys_info: SysInfo,
+    pub(crate) sys_info: SysInfo,
     #[serde(default)]
     pub(crate) buildfile_path: PathBuf,
     #[serde(default, skip)]
-    pub packages: SmallMap<ModuleName, Vec1<InternedPath>>,
+    pub(crate) packages: SmallMap<ModuleName, Vec1<InternedPath>>,
     /// Per-target override of the top-level `root`, used to absolutize this
     /// target's `srcs` and `buildfile_path`.
     #[serde(default)]
-    pub root: Option<PathBuf>,
+    pub(crate) root: Option<PathBuf>,
     /// Name of the entry in [`TargetManifestDatabase::configs`] holding this
     /// target's config overrides.
     #[serde(default)]
-    pub config: Option<ConfigName>,
+    pub(crate) config: Option<ConfigName>,
 }
 
 impl PythonLibraryManifest {
@@ -472,17 +472,17 @@ pub(crate) enum TargetManifest {
 #[derive(Debug, PartialEq, Eq, Deserialize, Clone)]
 pub(crate) struct TargetManifestDatabase {
     db: SmallMap<Target, TargetManifest>,
-    pub root: PathBuf,
+    pub(crate) root: PathBuf,
     /// Config overrides shared by targets, stored as raw JSON to avoid a
     /// circular dependency between `pyrefly_build` and `pyrefly_config`.
     /// Targets select one by name through `PythonLibraryManifest::config`.
     #[serde(default)]
-    pub configs: SmallMap<ConfigName, serde_json::Value>,
+    pub(crate) configs: SmallMap<ConfigName, serde_json::Value>,
     /// Name of the entry in `configs` supplying settings that a target's own
     /// config does not set. Files belonging to no target at all are checked
     /// with it too, so a build system can be the sole source of settings.
     #[serde(default)]
-    pub default_config: Option<ConfigName>,
+    pub(crate) default_config: Option<ConfigName>,
     /// Non-Python file suffixes discovered by the BXL script (e.g. ["thrift"]).
     /// Used to watch for changes to files with these extensions.
     #[serde(default)]

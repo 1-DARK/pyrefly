@@ -91,7 +91,7 @@ pub struct TelemetryEvent {
     pub kind: TelemetryEventKind,
     pub queue: Option<Duration>,
     pub start: Instant,
-    pub invalidate: Option<Duration>,
+    pub(crate) invalidate: Option<Duration>,
     pub validate: Option<Duration>,
     pub transaction_stats: Option<TelemetryTransactionStats>,
     pub server_state: TelemetryServerState,

@@ -77,7 +77,7 @@ impl ImplicitGlobal {
         (self.ty)(stdlib, heap)
     }
 
-    pub fn doc(has_docstring: bool) -> Self {
+    pub(crate) fn doc(has_docstring: bool) -> Self {
         if has_docstring {
             Self::new("__doc__", |stdlib, _| stdlib.str().clone().to_type())
         } else {

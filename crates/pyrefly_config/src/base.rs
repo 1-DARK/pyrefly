@@ -141,7 +141,7 @@ impl Preset {
     /// the preset explicitly controls and leaves others as `None`, so the
     /// built-in defaults still apply to them. Settings that a config sets
     /// explicitly take precedence over the preset.
-    pub fn apply(self) -> ConfigBase {
+    pub(crate) fn apply(self) -> ConfigBase {
         match self {
             Preset::Off => {
                 // Silence every error kind. Leave all other settings at their
@@ -354,7 +354,7 @@ pub struct ConfigBase {
         // alias while we migrate existing fields from snake case to kebab case.
         alias = "untyped_def_behavior"
     )]
-    pub untyped_def_behavior: Option<UntypedDefBehavior>,
+    pub(crate) untyped_def_behavior: Option<UntypedDefBehavior>,
 
     /// Whether to type check the bodies of unannotated function definitions.
     /// Defaults to true.

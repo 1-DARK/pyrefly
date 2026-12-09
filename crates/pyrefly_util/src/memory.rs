@@ -33,9 +33,9 @@ impl Display for Bytes {
 
 #[derive(Debug, Clone, Default)]
 pub struct MemoryUsage {
-    pub physical: Option<Bytes>,
-    pub allocated: Option<Bytes>,
-    pub active: Option<Bytes>,
+    pub(crate) physical: Option<Bytes>,
+    pub(crate) allocated: Option<Bytes>,
+    pub(crate) active: Option<Bytes>,
 }
 
 impl Display for MemoryUsage {

@@ -40,7 +40,7 @@ static LITERAL_BYTES_MAX_SIZE: usize = 4096;
 #[derive(Visit, VisitMut, TypeEq, TypeOrd)]
 pub struct Literal {
     pub value: Lit,
-    pub style: LitStyle,
+    pub(crate) style: LitStyle,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

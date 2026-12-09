@@ -19,7 +19,7 @@ use std::sync::Arc;
 use itertools::Either;
 
 #[cfg(test)]
-pub fn append<A, B>(a: A, b: B) -> impl Iterator<Item = Either<A::Item, B::Item>>
+pub(crate) fn append<A, B>(a: A, b: B) -> impl Iterator<Item = Either<A::Item, B::Item>>
 where
     A: IntoIterator,
     B: IntoIterator,

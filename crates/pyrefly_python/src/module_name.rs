@@ -41,7 +41,7 @@ pub struct ModuleName(Intern<String>);
 /// Indicates whether a module name was found on the guaranteed search path
 /// or via fallback heuristics.
 #[derive(Clone, Dupe, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ModuleNameKind {
+pub(crate) enum ModuleNameKind {
     /// A module name found on the normal, configured search path.
     /// This is reliable for determining project structure.
     Guaranteed,

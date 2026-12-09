@@ -127,7 +127,7 @@ impl FlagMember {
     /// The fully qualified class name reported for this member. `NoneType` always uses its
     /// canonical `types` spelling, even on versions where typeshed declares it elsewhere, so
     /// that report keys do not shift with the target Python version.
-    pub fn class_name(self) -> &'static str {
+    pub(crate) fn class_name(self) -> &'static str {
         match self {
             Self::Int => "builtins.int",
             Self::Bool => "builtins.bool",
@@ -328,7 +328,7 @@ impl FlagDomain {
     }
 
     /// Accepts the declared domain exactly, rather than applying Python subtyping.
-    pub fn accepts(self, ty: &Type, env: &dyn TypeEnv) -> bool {
+    pub(crate) fn accepts(self, ty: &Type, env: &dyn TypeEnv) -> bool {
         if ty.is_any() {
             return true;
         }
@@ -406,7 +406,7 @@ impl FlagDomain {
 
     /// A domain admitting exactly integer tuples of `arity` elements.
     #[cfg(test)]
-    pub fn fixed_tuple(arity: usize) -> Self {
+    pub(crate) fn fixed_tuple(arity: usize) -> Self {
         Self {
             integer: false,
             boolean: false,
@@ -428,7 +428,7 @@ impl FlagDomain {
     }
 
     /// Greatest lower bound, or `None` when the domains are disjoint.
-    pub fn intersection(self, other: Self) -> Option<Self> {
+    pub(crate) fn intersection(self, other: Self) -> Option<Self> {
         let intersection = Self {
             integer: self.integer && other.integer,
             boolean: self.boolean && other.boolean,
@@ -470,7 +470,7 @@ impl FlagDomain {
     }
 
     /// The domain's members as types, in canonical order. Never empty.
-    pub fn types(self, stdlib: &Stdlib) -> Vec<Type> {
+    pub(crate) fn types(self, stdlib: &Stdlib) -> Vec<Type> {
         self.members()
             .map(|member| match (member, self.tuple) {
                 (FlagMember::IntTuple, FlagTuple::Fixed(arity)) => {
@@ -482,13 +482,13 @@ impl FlagDomain {
     }
 
     /// The fully qualified class names of the domain's members, in canonical order.
-    pub fn class_names(self) -> Vec<&'static str> {
+    pub(crate) fn class_names(self) -> Vec<&'static str> {
         self.members().map(FlagMember::class_name).collect()
     }
 
     /// The single type covering the whole domain: the member itself when there is only one,
     /// otherwise their union.
-    pub fn as_type(self, env: &dyn TypeEnv, heap: &TypeHeap) -> Type {
+    pub(crate) fn as_type(self, env: &dyn TypeEnv, heap: &TypeHeap) -> Type {
         let types = self.types(env.stdlib());
         assert!(
             !types.is_empty(),

@@ -71,7 +71,7 @@ impl TypeOrd for TParamDecl {}
 
 impl TParamDecl {
     /// The variance that the declaration declares, or invariance if it declares none.
-    pub fn variance<E: TypeEnv + ?Sized>(&self, env: &E) -> PreInferenceVariance {
+    pub(crate) fn variance<E: TypeEnv + ?Sized>(&self, env: &E) -> PreInferenceVariance {
         if self.has_variance {
             env.declared_variance(self)
         } else {
@@ -80,7 +80,7 @@ impl TParamDecl {
     }
 
     /// The bound or constraints that the declaration writes.
-    pub fn restriction<'a, E: TypeEnv + ?Sized>(&'a self, env: &'a E) -> &'a Restriction {
+    pub(crate) fn restriction<'a, E: TypeEnv + ?Sized>(&'a self, env: &'a E) -> &'a Restriction {
         if self.restriction_kind.is_restricted() {
             env.declared_restriction(self)
         } else {
@@ -90,7 +90,7 @@ impl TParamDecl {
 
     /// The domain of the declaration's `Flag` bound, if it writes a valid one. A declaration
     /// without a `Flag` bound needs no lookup.
-    pub fn flag_domain<E: TypeEnv + ?Sized>(&self, env: &E) -> Option<FlagDomain> {
+    pub(crate) fn flag_domain<E: TypeEnv + ?Sized>(&self, env: &E) -> Option<FlagDomain> {
         if self.restriction_kind == RestrictionKind::Flag {
             self.restriction(env).flag_domain()
         } else {
@@ -314,7 +314,7 @@ pub struct Quantified {
     variance: PreInferenceVariance,
     /// Qualified owner, e.g. `"mod.func"`, set for function type params to enable
     /// disambiguation in display (e.g. `T@mod.func`).
-    pub owner: Option<Name>,
+    pub(crate) owner: Option<Name>,
     /// Set when this must either be declared by an enclosing callable or replaced with its
     /// gradual fallback at a type boundary.
     pub(crate) needs_finalization: bool,

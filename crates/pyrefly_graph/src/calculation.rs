@@ -251,7 +251,7 @@ impl<T: Dupe> Calculation<T> {
     ///   the value passed in if another thread finished the calculation first)
     /// - `did_write` is `true` if this call was the one that wrote the value,
     ///   `false` if another thread had already written it
-    pub fn record_value(&self, value: T) -> (T, bool) {
+    pub(crate) fn record_value(&self, value: T) -> (T, bool) {
         if let Some(value) = self.get() {
             return (value, false);
         }

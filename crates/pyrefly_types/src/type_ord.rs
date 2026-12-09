@@ -32,23 +32,23 @@ use crate::types::Type;
 
 /// The context for `TypeOrd`: the env that class names are read from.
 #[derive(Clone, Copy)]
-pub struct TypeOrdCtx<'a> {
+pub(crate) struct TypeOrdCtx<'a> {
     env: &'a dyn TypeEnv,
 }
 
 impl<'a> TypeOrdCtx<'a> {
-    pub fn new(env: &'a dyn TypeEnv) -> Self {
+    pub(crate) fn new(env: &'a dyn TypeEnv) -> Self {
         Self { env }
     }
 
-    pub fn env(&self) -> &'a dyn TypeEnv {
+    pub(crate) fn env(&self) -> &'a dyn TypeEnv {
         self.env
     }
 }
 
 /// The canonical order of types (see the module documentation). Types that hold no class use the
 /// default, which is `Ord`.
-pub trait TypeOrd: Ord {
+pub(crate) trait TypeOrd: Ord {
     fn type_cmp(&self, other: &Self, ctx: &TypeOrdCtx) -> Ordering {
         let _ = ctx;
         self.cmp(other)

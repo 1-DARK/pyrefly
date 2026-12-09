@@ -62,22 +62,22 @@ impl<T> RwLock<T> {
 }
 
 #[derive(Debug, Default)]
-pub struct Condvar(sync::Condvar);
+pub(crate) struct Condvar(sync::Condvar);
 
 impl Condvar {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self(sync::Condvar::new())
     }
 
-    pub fn notify_one(&self) {
+    pub(crate) fn notify_one(&self) {
         self.0.notify_one();
     }
 
-    pub fn notify_all(&self) {
+    pub(crate) fn notify_all(&self) {
         self.0.notify_all();
     }
 
-    pub fn wait_while<'a, T, F>(
+    pub(crate) fn wait_while<'a, T, F>(
         &self,
         guard: sync::MutexGuard<'a, T>,
         condition: F,

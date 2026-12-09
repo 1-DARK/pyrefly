@@ -124,7 +124,7 @@ pub(crate) struct MypyErrorConfigFlags {
     pub(crate) disallow_incomplete_defs: bool,
     pub(crate) disallow_any_generics: bool,
     pub(crate) disallow_any_explicit: bool,
-    pub strict: bool,
+    pub(crate) strict: bool,
     pub(crate) report_deprecated_as_note: bool,
     pub(crate) allow_redefinition: bool,
 }

@@ -95,7 +95,7 @@ pub struct DataclassTransformMetadata {
     pub eq_default: bool,
     pub order_default: bool,
     pub kw_only_default: bool,
-    pub frozen_default: bool,
+    pub(crate) frozen_default: bool,
     pub field_specifiers: Vec<CalleeKind>,
 }
 

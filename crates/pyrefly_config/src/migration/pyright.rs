@@ -30,9 +30,9 @@ use crate::error_kind::Severity;
 /// pyrefly does not support any of that, so we only look for rule overrides.
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct ExecEnv {
-    pub root: String,
+    pub(crate) root: String,
     #[serde(flatten)]
-    pub errors: RuleOverrides,
+    pub(crate) errors: RuleOverrides,
 }
 
 impl ExecEnv {
@@ -64,25 +64,25 @@ pub(crate) enum TypeCheckingMode {
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct PyrightConfig {
     #[serde(rename = "include")]
-    pub project_includes: Option<Globs>,
+    pub(crate) project_includes: Option<Globs>,
     #[serde(rename = "exclude")]
-    pub project_excludes: Option<Globs>,
+    pub(crate) project_excludes: Option<Globs>,
     #[serde(rename = "extraPaths")]
-    pub search_path: Option<Vec<PathBuf>>,
+    pub(crate) search_path: Option<Vec<PathBuf>>,
     #[serde(rename = "stubPath")]
-    pub stub_path: Option<PathBuf>,
+    pub(crate) stub_path: Option<PathBuf>,
     #[serde(rename = "pythonPlatform")]
-    pub python_platform: Option<String>,
+    pub(crate) python_platform: Option<String>,
     #[serde(rename = "pythonVersion")]
-    pub python_version: Option<PythonVersion>,
+    pub(crate) python_version: Option<PythonVersion>,
     #[serde(rename = "typeCheckingMode")]
-    pub type_checking_mode: Option<TypeCheckingMode>,
+    pub(crate) type_checking_mode: Option<TypeCheckingMode>,
     #[serde(flatten)]
-    pub errors: RuleOverrides,
+    pub(crate) errors: RuleOverrides,
     #[serde(default, rename = "executionEnvironments")]
     pub(crate) execution_environments: Vec<ExecEnv>,
     #[serde(rename = "baselineFile")]
-    pub baseline_file: Option<PathBuf>,
+    pub(crate) baseline_file: Option<PathBuf>,
     #[serde(skip, default)]
     pub(crate) is_basedpyright: bool,
 }

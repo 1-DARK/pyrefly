@@ -621,7 +621,7 @@ impl TArgs {
     /// Unions in the substituted arguments are simplified, so type arguments that differ only in
     /// the order, nesting or duplication of union members compare equal. Specialization types
     /// are substituted without that simplification.
-    pub fn substitute_with(&self, substitution: &Substitution, env: &dyn TypeEnv) -> Self {
+    pub(crate) fn substitute_with(&self, substitution: &Substitution, env: &dyn TypeEnv) -> Self {
         let Some(inner) = self.0.as_deref() else {
             return Self::default();
         };
@@ -701,7 +701,7 @@ impl<'a> Substitution<'a> {
         Self(tparams.iter().zip(args).collect())
     }
 
-    pub fn substitute_into_mut(&self, ty: &mut Type) {
+    pub(crate) fn substitute_into_mut(&self, ty: &mut Type) {
         ty.subst_mut(&self.0)
     }
 
@@ -754,7 +754,7 @@ impl AnyStyle {
     /// Combine the styles of two `Any`s that flow into a single value. An error `Any` wins, so
     /// that fallout from an earlier error is never blamed on the user's explicit `Any`, and an
     /// implicit `Any` beats an explicit one for the same reason.
-    pub fn merge(self, other: Self) -> Type {
+    pub(crate) fn merge(self, other: Self) -> Type {
         match (self, other) {
             (Self::MissingImport, _) | (_, Self::MissingImport) => Type::Any(Self::MissingImport),
             (Self::Error, _) | (_, Self::Error) => Type::Any(Self::Error),
@@ -844,7 +844,7 @@ impl BoundMethodType {
     ///
     /// This is a display-only view: `bind_bound_method_type` in the solver performs the
     /// same strip, and additionally instantiates type parameters against the receiver.
-    pub fn strip_receiver(&self) -> Option<Self> {
+    pub(crate) fn strip_receiver(&self) -> Option<Self> {
         match self {
             Self::Function(func) => func.signature.strip_first_param().map(|signature| {
                 Self::Function(Function {
@@ -1447,11 +1447,11 @@ impl Type {
         }
     }
 
-    pub fn callable(params: Vec<Param>, ret: Type) -> Self {
+    pub(crate) fn callable(params: Vec<Param>, ret: Type) -> Self {
         Type::Callable(Box::new(Callable::list(ParamList::new(params), ret)))
     }
 
-    pub fn callable_ellipsis(ret: Type) -> Self {
+    pub(crate) fn callable_ellipsis(ret: Type) -> Self {
         Type::Callable(Box::new(Callable::ellipsis(ret)))
     }
 

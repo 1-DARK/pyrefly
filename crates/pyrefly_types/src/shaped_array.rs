@@ -72,7 +72,7 @@ impl IntTuple {
     /// Materialize gradual dimensions and rank in place (see `Int::materialize`).
     /// The `Unpacked` middle is a `Type` and is materialized by the generic
     /// `Type::materialize` traversal that recurses into it.
-    pub fn materialize(&mut self) {
+    pub(crate) fn materialize(&mut self) {
         match &mut self.0 {
             IntTupleRepr::Concrete(dims) => dims.iter_mut().for_each(Int::materialize),
             gradual @ IntTupleRepr::Gradual => {
@@ -966,9 +966,9 @@ fn is_shapeless(shape: &IntTuple) -> bool {
 
 /// Library-specific scalar and empty-axis conventions for reductions.
 pub(crate) struct AxisReductionPolicy {
-    pub empty_means_all: bool,
-    pub scalar_axis_ok: bool,
-    pub scalar_tuple_axis_ok: bool,
+    pub(crate) empty_means_all: bool,
+    pub(crate) scalar_axis_ok: bool,
+    pub(crate) scalar_tuple_axis_ok: bool,
     pub(crate) invalid_axis_message: &'static str,
     pub(crate) duplicate_axis_message: &'static str,
 }

@@ -158,7 +158,7 @@ impl LitInt {
         }
     }
 
-    pub fn invert(&self) -> LitInt {
+    pub(crate) fn invert(&self) -> LitInt {
         match &self.0 {
             LitIntInner::Small(x) => Self(LitIntInner::Small(!*x)),
             LitIntInner::Big(x) => Self::new_big(!(**x).clone()),

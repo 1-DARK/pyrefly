@@ -31,7 +31,7 @@
 pub mod absolutize;
 pub mod arc_id;
 pub mod args;
-pub mod assert_size;
+pub(crate) mod assert_size;
 pub mod demand_tree;
 pub mod display;
 pub mod events;
@@ -70,4 +70,4 @@ pub mod visit;
 pub mod watch_pattern;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod watcher;
-pub mod with_hash;
+pub(crate) mod with_hash;

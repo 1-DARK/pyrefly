@@ -78,7 +78,7 @@ impl Tuple {
         Self::Unpacked(Box::new(UnpackedTupleParts(prefix, middle, suffix)))
     }
 
-    pub fn fmt_with_type<O: TypeOutput>(
+    pub(crate) fn fmt_with_type<O: TypeOutput>(
         &self,
         output: &mut O,
         tuple_qname: Option<&QName>,

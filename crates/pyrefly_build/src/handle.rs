@@ -97,7 +97,8 @@ impl Handle {
     }
 
     /// This module, with import-replacement bypassing enabled or disabled.
-    pub fn with_ignore_import_replacements(self, ignore: bool) -> Self {
+    #[expect(dead_code, reason = "preparatory plumbing for an upcoming commit")]
+    pub(crate) fn with_ignore_import_replacements(self, ignore: bool) -> Self {
         Self {
             ignore_import_replacements: ignore,
             ..self
@@ -126,7 +127,8 @@ impl Handle {
         self.importer_site_package_path
     }
 
-    pub fn ignore_import_replacements(&self) -> bool {
+    #[expect(dead_code, reason = "preparatory plumbing for an upcoming commit")]
+    pub(crate) fn ignore_import_replacements(&self) -> bool {
         self.ignore_import_replacements
     }
 

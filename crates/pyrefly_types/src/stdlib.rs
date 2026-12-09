@@ -505,7 +505,7 @@ impl Stdlib {
     }
 
     #[cfg(test)]
-    pub fn deque(&self, x: Type) -> ClassType {
+    pub(crate) fn deque(&self, x: Type) -> ClassType {
         Self::apply(&self.deque, vec![x])
     }
 

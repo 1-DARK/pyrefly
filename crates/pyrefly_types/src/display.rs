@@ -2030,7 +2030,7 @@ impl<'a> ClassDisplayContext<'a> {
 }
 
 #[cfg(test)]
-pub mod tests {
+pub(crate) mod tests {
     use std::path::PathBuf;
     use std::sync::Arc;
 
@@ -2090,7 +2090,7 @@ pub mod tests {
     use crate::types::TParams;
     use crate::types::Union;
 
-    pub fn fake_class(env: &TestTypeEnv, name: &str, module: &str, range: u32) -> Class {
+    pub(crate) fn fake_class(env: &TestTypeEnv, name: &str, module: &str, range: u32) -> Class {
         let mi = Module::new(
             ModuleName::from_str(module),
             ModulePath::filesystem(PathBuf::from(module)),
@@ -2103,7 +2103,7 @@ pub mod tests {
         )
     }
 
-    pub fn fake_tparams(tparams: Vec<Quantified>) -> Arc<TParams> {
+    pub(crate) fn fake_tparams(tparams: Vec<Quantified>) -> Arc<TParams> {
         Arc::new(TParams::new(tparams))
     }
 

@@ -86,7 +86,7 @@ impl Int {
     /// equivalent to a concrete one, while still leaving it consistent (via the
     /// `Type::Materialization` subset arm) with any concrete size. Canonical
     /// gradual dimensions are always the bare `Int::Int` leaf.
-    pub fn materialize(&mut self) {
+    pub(crate) fn materialize(&mut self) {
         if matches!(self, Self::Int) {
             *self = Self::Symbolic(Box::new(Type::Materialization));
         }

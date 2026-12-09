@@ -187,7 +187,7 @@ impl Glob {
     /// Create a new `Glob`, with the pattern relative to `root`.
     /// `root` should be an absolute path.
     #[cfg(test)]
-    pub fn new_with_root(root: &Path, pattern: String) -> anyhow::Result<Self> {
+    pub(crate) fn new_with_root(root: &Path, pattern: String) -> anyhow::Result<Self> {
         Ok(Self::from_base_pattern(Self::pattern_relative_to_root(
             root,
             &Self::base_pattern(pattern)?,

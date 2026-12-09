@@ -22,7 +22,7 @@
 pub mod ast;
 pub mod comment_section;
 pub mod deprecated_aliases;
-pub mod display;
+pub(crate) mod display;
 pub mod docstring;
 pub mod dunder;
 pub mod folding;

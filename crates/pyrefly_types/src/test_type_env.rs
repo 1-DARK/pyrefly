@@ -367,7 +367,7 @@ impl TestTypeEnv {
 
     /// Declare a PEP 695 type parameter `name` of kind `kind`, with `restriction` and `default`.
     #[cfg(test)]
-    pub fn type_param(
+    pub(crate) fn type_param(
         &self,
         name: &str,
         kind: QuantifiedKind,

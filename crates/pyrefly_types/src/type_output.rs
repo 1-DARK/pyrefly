@@ -205,7 +205,7 @@ impl TypeOutput for AnnotationOutput<'_> {
 /// each of these will be concatenated to create the final type.
 /// The second element of the vector is an optional location. For any part that do have
 /// a location this will be included. For separators like '|', '[', etc. this will be None.
-pub struct OutputWithLocations<'a> {
+pub(crate) struct OutputWithLocations<'a> {
     parts: Vec<(String, Option<TextRangeWithModule>)>,
     context: &'a TypeDisplayContext<'a>,
 }

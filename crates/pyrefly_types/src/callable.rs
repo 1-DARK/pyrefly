@@ -524,7 +524,7 @@ pub enum Required {
 }
 
 impl Callable {
-    pub fn fmt_with_type<O: TypeOutput>(
+    pub(crate) fn fmt_with_type<O: TypeOutput>(
         &self,
         output: &mut O,
         write_type: &impl Fn(&Type, &mut O) -> fmt::Result,
@@ -686,7 +686,7 @@ impl Callable {
         }
     }
 
-    pub fn param_spec(p: Type, ret: Type) -> Self {
+    pub(crate) fn param_spec(p: Type, ret: Type) -> Self {
         Self {
             params: Params::ParamSpec(Box::default(), p),
             ret,
@@ -831,7 +831,7 @@ impl Callable {
         }
     }
 
-    pub fn is_typeguard(&self) -> bool {
+    pub(crate) fn is_typeguard(&self) -> bool {
         matches!(
             self,
             Self {
@@ -841,7 +841,7 @@ impl Callable {
         )
     }
 
-    pub fn is_typeis(&self) -> bool {
+    pub(crate) fn is_typeis(&self) -> bool {
         matches!(
             self,
             Self {
@@ -891,7 +891,7 @@ impl Param {
             .map_or_else(|| "...".to_owned(), |default| default.fmt_default(env))
     }
 
-    pub fn fmt_with_type<O: TypeOutput>(
+    pub(crate) fn fmt_with_type<O: TypeOutput>(
         &self,
         output: &mut O,
         write_type: &impl Fn(&Type, &mut O) -> fmt::Result,

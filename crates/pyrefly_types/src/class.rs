@@ -598,11 +598,14 @@ impl Class {
     }
 
     #[cfg(test)]
-    pub fn deprecation<'a, E: TypeEnv + ?Sized>(&'a self, env: &'a E) -> Option<&'a Deprecation> {
+    pub(crate) fn deprecation<'a, E: TypeEnv + ?Sized>(
+        &'a self,
+        env: &'a E,
+    ) -> Option<&'a Deprecation> {
         self.def(env).deprecation.as_deref()
     }
 
-    pub fn kind<E: TypeEnv + ?Sized>(&self, env: &E) -> ClassKind {
+    pub(crate) fn kind<E: TypeEnv + ?Sized>(&self, env: &E) -> ClassKind {
         ClassKind::new(self.known(), self.name(env))
     }
 
@@ -838,7 +841,7 @@ impl ClassType {
         self.0.qname(env)
     }
 
-    pub fn kind<E: TypeEnv + ?Sized>(&self, env: &E) -> ClassKind {
+    pub(crate) fn kind<E: TypeEnv + ?Sized>(&self, env: &E) -> ClassKind {
         self.0.kind(env)
     }
 }

@@ -161,7 +161,7 @@ impl Restriction {
     }
 
     /// The kind of this restriction.
-    pub fn kind(&self) -> RestrictionKind {
+    pub(crate) fn kind(&self) -> RestrictionKind {
         match self {
             Self::Unrestricted => RestrictionKind::Unrestricted,
             Self::Bound(_) | Self::Constraints(_) => RestrictionKind::Ordinary,
@@ -191,7 +191,7 @@ impl Restriction {
     }
 
     /// Whether this restriction needs one direct runtime parameter as its specialization source.
-    pub fn uses_direct_value_source(&self) -> bool {
+    pub(crate) fn uses_direct_value_source(&self) -> bool {
         matches!(self, Self::ShapeExtension(extension) if extension.uses_direct_value_source())
     }
 }

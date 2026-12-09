@@ -33,11 +33,11 @@ pub struct CustomQueryArgs {
     ///
     /// `<arg-flag>` is either `--file` or `--target`, depending on the type
     /// of `<arg>`, and `<arg>` is an absolute path to a file or a build system's target.
-    pub command: Vec1<String>,
+    pub(crate) command: Vec1<String>,
 
     /// The root of the repository. Repo roots here will be shared between configs.
     #[serde(default)]
-    pub repo_root: Option<PathBuf>,
+    pub(crate) repo_root: Option<PathBuf>,
 }
 
 impl CustomQueryArgs {

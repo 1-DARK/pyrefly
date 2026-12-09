@@ -6095,7 +6095,7 @@ impl ParsedTypeShapeDslFunction {
         &self.definition.parameters.args[index].parameter.name.id
     }
 
-    pub fn name(&self) -> &Name {
+    pub(crate) fn name(&self) -> &Name {
         &self.definition.name.id
     }
 
@@ -6152,11 +6152,11 @@ impl StructurallyValidatedTypeShapeDslFunction {
         )
     }
 
-    pub fn name(&self) -> &Name {
+    pub(crate) fn name(&self) -> &Name {
         self.parsed.name()
     }
 
-    pub fn parameter_name(&self, index: usize) -> &Name {
+    pub(crate) fn parameter_name(&self, index: usize) -> &Name {
         self.parsed.parameter_name(index)
     }
 
@@ -6521,7 +6521,7 @@ impl TypeLevelDslCall {
         }
     }
 
-    pub fn function_name(&self) -> &str {
+    pub(crate) fn function_name(&self) -> &str {
         match &self.function {
             TypeLevelDslFunction::IndexShape => "index_shape",
             TypeLevelDslFunction::UserDefined(function) => function.name().as_str(),

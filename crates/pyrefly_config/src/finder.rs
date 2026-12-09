@@ -57,7 +57,7 @@ impl ConfigError {
         }
     }
 
-    pub fn version_mismatch(msg: anyhow::Error) -> Self {
+    pub(crate) fn version_mismatch(msg: anyhow::Error) -> Self {
         Self {
             severity: Severity::Error,
             msg,
@@ -80,7 +80,7 @@ impl ConfigError {
         }
     }
 
-    pub fn context(self, context: String) -> Self {
+    pub(crate) fn context(self, context: String) -> Self {
         ConfigError {
             severity: self.severity,
             msg: self.msg.context(context),
