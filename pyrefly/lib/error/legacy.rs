@@ -53,14 +53,14 @@ fn default_legacy_severity() -> Severity {
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
 pub struct LegacyError {
     line: usize,
-    pub column: usize,
+    pub(crate) column: usize,
     stop_line: usize,
     stop_column: usize,
-    pub path: String,
+    pub(crate) path: String,
     /// This field is no longer used in Pyrefly. It is kept here for Pyre1 backward compatibility.
     code: i32,
     /// The kebab-case name of the error kind.
-    pub name: String,
+    pub(crate) name: String,
     description: String,
     concise_description: String,
     /// This field is not part of Pyre1 error format. But it's useful for Pyrefly clients
@@ -79,7 +79,7 @@ pub struct LegacyError {
 }
 
 impl LegacyError {
-    pub fn from_error(relative_to: &Path, reported: &impl ReportedError) -> Self {
+    pub(crate) fn from_error(relative_to: &Path, reported: &impl ReportedError) -> Self {
         Self::with_path(relative_path(relative_to, reported.error()), reported)
     }
 
@@ -106,14 +106,14 @@ impl LegacyError {
     }
 
     /// Mark the error as suppressed by an ignore comment.
-    pub fn into_suppressed(self) -> Self {
+    pub(crate) fn into_suppressed(self) -> Self {
         Self {
             suppressed: true,
             ..self
         }
     }
 
-    pub fn severity(&self) -> Severity {
+    pub(crate) fn severity(&self) -> Severity {
         self.severity
     }
 
@@ -143,7 +143,7 @@ impl LegacyError {
 
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
 pub(crate) struct LegacyErrors {
-    pub errors: Vec<LegacyError>,
+    pub(crate) errors: Vec<LegacyError>,
 }
 
 /// Below this many errors, `LegacyErrors::from_errors` converts on the calling thread, where
@@ -263,12 +263,12 @@ impl<W: Write> Write for Indented<W> {
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
 pub(crate) struct BaselineError {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub column: Option<usize>,
-    pub path: String,
+    pub(crate) column: Option<usize>,
+    pub(crate) path: String,
     /// The kebab-case name of the error kind.
-    pub name: String,
+    pub(crate) name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub concise_description: Option<String>,
+    pub(crate) concise_description: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     severity: Option<Severity>,
     /// Optional notebook cell number for errors in notebook files
@@ -299,8 +299,8 @@ pub(crate) struct BaselineErrors {
     /// decision stable when the flag differs between runs. Absent in baselines written
     /// before it was tracked, where nothing is held back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub min_severity: Option<Severity>,
-    pub errors: Vec<BaselineError>,
+    pub(crate) min_severity: Option<Severity>,
+    pub(crate) errors: Vec<BaselineError>,
 }
 
 impl BaselineErrors {

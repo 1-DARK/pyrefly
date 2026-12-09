@@ -220,7 +220,7 @@ pub struct TypeQueryTiming {
 /// emitted only for value shapes, not for class/type-position shapes.
 #[derive(Debug, Clone, Copy, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum TypeShapeTrait {
+pub(crate) enum TypeShapeTrait {
     /// A non-partial typed dict value shape.
     TypedDict,
     /// A partial typed dict value shape. This is mutually exclusive with
@@ -1377,7 +1377,7 @@ impl Query {
     }
 
     #[cfg(test)]
-    pub fn get_type_table_in_file_with_timing(
+    pub(crate) fn get_type_table_in_file_with_timing(
         &self,
         name: ModuleName,
         path: ModulePath,

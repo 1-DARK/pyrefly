@@ -132,7 +132,7 @@ pub(crate) struct CinderxClassInfo {
 }
 
 #[derive(Debug)]
-pub struct CinderxSolutions {
+pub(crate) struct CinderxSolutions {
     classes: HashMap<CinderxClassRef, CinderxClassInfo>,
 }
 

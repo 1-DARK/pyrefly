@@ -803,7 +803,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Specialize model fields while retaining their normal descriptor overloads.
-    pub fn get_django_class_field_type(
+    pub(crate) fn get_django_class_field_type(
         &self,
         ty: &Type,
         class: &Class,
@@ -928,7 +928,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Return the read and assignment types of a Django field.
-    pub fn get_django_field_types(
+    pub(crate) fn get_django_field_types(
         &self,
         ty: &Type,
         class: &Class,
@@ -1532,15 +1532,15 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn is_foreign_key_like_field(&self, field: &Class) -> bool {
+    pub(crate) fn is_foreign_key_like_field(&self, field: &Class) -> bool {
         field.is(KnownClass::DjangoForeignKey) || field.is(KnownClass::DjangoOneToOneField)
     }
 
-    pub fn is_many_to_many_field(&self, field: &Class) -> bool {
+    pub(crate) fn is_many_to_many_field(&self, field: &Class) -> bool {
         field.is(KnownClass::DjangoManyToManyField)
     }
 
-    pub fn get_django_enum_synthesized_fields(
+    pub(crate) fn get_django_enum_synthesized_fields(
         &self,
         cls: &Class,
     ) -> Option<ClassSynthesizedFields> {
@@ -1783,7 +1783,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn get_django_model_synthesized_fields(
+    pub(crate) fn get_django_model_synthesized_fields(
         &self,
         cls: &Class,
     ) -> Option<ClassSynthesizedFields> {
@@ -1831,7 +1831,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         Some(ClassSynthesizedFields::new(fields))
     }
 
-    pub fn solve_django_reverse_relations(
+    pub(crate) fn solve_django_reverse_relations(
         &self,
         binding: &BindingDjangoRelations,
         _range: TextRange,

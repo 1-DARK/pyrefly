@@ -308,15 +308,15 @@ pub(crate) fn custom_typeshed_excludes(
 
 impl BundledTypeshedStdlib {
     /// Decompress the stubs now instead of when the first one is loaded.
-    pub fn preload(&self) {
+    pub(crate) fn preload(&self) {
         self.bundle.preload();
     }
 
-    pub fn has_module(&self, module: ModuleName) -> bool {
+    pub(crate) fn has_module(&self, module: ModuleName) -> bool {
         self.versions.contains_key(&module)
     }
 
-    pub fn is_available_for_python_version(
+    pub(crate) fn is_available_for_python_version(
         &self,
         module: ModuleName,
         version: PythonVersion,
@@ -326,7 +326,7 @@ impl BundledTypeshedStdlib {
             .is_some_and(|range| range.contains(version))
     }
 
-    pub fn find_for_python_version(
+    pub(crate) fn find_for_python_version(
         &self,
         module: ModuleName,
         version: PythonVersion,
@@ -337,7 +337,7 @@ impl BundledTypeshedStdlib {
         self.find(module)
     }
 
-    pub fn modules_for_python_version(
+    pub(crate) fn modules_for_python_version(
         &self,
         version: PythonVersion,
     ) -> impl Iterator<Item = ModuleName> + '_ {

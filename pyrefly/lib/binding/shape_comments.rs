@@ -71,9 +71,9 @@ pub(crate) enum ShapeCommentTarget {
 #[derive(Clone, Debug)]
 pub(crate) struct ShapeCommentDeclaration {
     /// The range of `text` in the source.
-    pub range: TextRange,
+    pub(crate) range: TextRange,
     /// The declared names, in the syntax of a `@shape_vars` string.
-    pub text: Box<str>,
+    pub(crate) text: Box<str>,
 }
 
 /// A path through the written annotation to a complete type component.
@@ -88,21 +88,21 @@ pub(crate) enum TypeComponentStep {
 #[derive(Clone, Debug)]
 pub(crate) struct ShapeCommentAnnotation {
     /// The range of the whole comment.
-    pub range: TextRange,
+    pub(crate) range: TextRange,
     /// The component within the enclosing annotation that owns this comment.
-    pub component: Box<[TypeComponentStep]>,
-    pub target: ShapeCommentTarget,
+    pub(crate) component: Box<[TypeComponentStep]>,
+    pub(crate) target: ShapeCommentTarget,
     /// The payload, with ranges inside the comment.
-    pub payload: Expr,
+    pub(crate) payload: Expr,
 }
 
 /// The shape comments of a module, keyed by what they belong to.
 #[derive(Default, Debug)]
 pub(crate) struct ShapeComments {
     /// Keyed by the range of the declaring function or class name.
-    pub declarations: SmallMap<TextRange, ShapeCommentDeclaration>,
+    pub(crate) declarations: SmallMap<TextRange, ShapeCommentDeclaration>,
     /// Keyed by the whole written annotation, before string annotations are parsed.
-    pub annotations: SmallMap<TextRange, Vec<ShapeCommentAnnotation>>,
+    pub(crate) annotations: SmallMap<TextRange, Vec<ShapeCommentAnnotation>>,
 }
 
 enum Directive {

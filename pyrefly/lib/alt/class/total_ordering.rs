@@ -72,7 +72,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Synthesize the rich comparison methods that `functools.total_ordering` fills in. The
     /// methods in `synthesized`, which other decorators synthesized on `cls`, count as defined.
-    pub fn get_total_ordering_synthesized_fields(
+    pub(crate) fn get_total_ordering_synthesized_fields(
         &self,
         errors: &ErrorCollector,
         cls: &Class,

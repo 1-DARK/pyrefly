@@ -38,7 +38,7 @@ use crate::module::finder::suggest_stdlib_import;
 use crate::state::state::TransactionTimingCounters;
 
 #[derive(Debug, Clone, Dupe, PartialEq, Eq)]
-pub enum FindError {
+pub(crate) enum FindError {
     /// This module resolved only through the fallback search path heuristic.
     FallbackSearchPathRelativeImport(ModuleName),
     /// This module could not be found, and we should emit an error
@@ -169,14 +169,14 @@ impl FindError {
 }
 
 #[derive(Debug, Clone, Dupe, PartialEq, Eq)]
-pub struct Finding<T> {
+pub(crate) struct Finding<T> {
     pub(crate) finding: T,
     pub(crate) error: Option<FindError>,
 }
 
 /// Result of an attempt to find a module
 #[derive(Debug, Clone, Dupe, PartialEq, Eq)]
-pub enum FindingOrError<T> {
+pub(crate) enum FindingOrError<T> {
     /// Information about a found module. May have a non-fatal error attached.
     Finding(Finding<T>),
     /// A fatal error that prevented us from finding a module.

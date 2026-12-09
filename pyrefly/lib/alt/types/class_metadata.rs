@@ -46,7 +46,7 @@ use crate::error::collector::ErrorCollector;
 
 /// Deprecation derived only from class decorators, independently of bases and fields.
 #[derive(Clone, Debug, Visit, VisitMut, TypeEq, PartialEq, Eq)]
-pub struct ClassDeprecation(pub Option<Deprecation>);
+pub(crate) struct ClassDeprecation(pub(crate) Option<Deprecation>);
 
 impl<'e> DisplayWith<dyn TypeEnv + 'e> for ClassDeprecation {
     fn fmt(&self, f: &mut fmt::Formatter<'_>, _env: &(dyn TypeEnv + 'e)) -> fmt::Result {
@@ -57,13 +57,13 @@ impl<'e> DisplayWith<dyn TypeEnv + 'e> for ClassDeprecation {
 /// Slot names declared directly on a class via `__slots__`, when the value is
 /// statically extractable.
 #[derive(Clone, Debug, TypeEq, PartialEq, Eq)]
-pub struct SlotsInfo {
-    pub names: SmallSet<Name>,
+pub(crate) struct SlotsInfo {
+    pub(crate) names: SmallSet<Name>,
 }
 
 impl SlotsInfo {
     /// Whether `__dict__` appears among the slot names, which disables enforcement.
-    pub fn has_dict(&self) -> bool {
+    pub(crate) fn has_dict(&self) -> bool {
         self.names.contains(&dunder::DICT)
     }
 }
@@ -72,24 +72,24 @@ impl SlotsInfo {
 /// known. Dynamic `__slots__` values are present but not usable for slot-name
 /// enforcement or explicit-slot disjoint-base promotion.
 #[derive(Clone, Debug, TypeEq, PartialEq, Eq)]
-pub enum ExplicitSlots {
+pub(crate) enum ExplicitSlots {
     Absent,
     Unknown,
     Known(SlotsInfo),
 }
 
 #[derive(Clone, Copy, Debug, TypeEq, PartialEq, Eq)]
-pub enum DjangoRestFrameworkSerializerKind {
+pub(crate) enum DjangoRestFrameworkSerializerKind {
     Serializer,
     ModelSerializer,
 }
 
 impl ExplicitSlots {
-    pub fn has_explicit_slots(&self) -> bool {
+    pub(crate) fn has_explicit_slots(&self) -> bool {
         !matches!(self, Self::Absent)
     }
 
-    pub fn slots_info(&self) -> Option<&SlotsInfo> {
+    pub(crate) fn slots_info(&self) -> Option<&SlotsInfo> {
         match self {
             Self::Absent | Self::Unknown => None,
             Self::Known(slots) => Some(slots),
@@ -98,7 +98,7 @@ impl ExplicitSlots {
 }
 
 #[derive(Clone, Debug, TypeEq, PartialEq, Eq)]
-pub struct ClassMetadata {
+pub(crate) struct ClassMetadata {
     metaclass: Option<Metaclass>,
     keywords: Keywords,
     typed_dict_metadata: Option<TypedDictMetadata>,
@@ -227,7 +227,7 @@ static RECURSIVE_CLASS_METADATA: ClassMetadata = ClassMetadata {
 };
 
 impl ClassMetadata {
-    pub fn new(
+    pub(crate) fn new(
         bases: Vec<Class>,
         metaclass: Option<Metaclass>,
         keywords: Vec<(Name, Type)>,
@@ -287,77 +287,77 @@ impl ClassMetadata {
         }
     }
 
-    pub fn recursive() -> &'static Self {
+    pub(crate) fn recursive() -> &'static Self {
         &RECURSIVE_CLASS_METADATA
     }
 
     /// The class's custom (non-`type`) metaclass, if it has one.
-    pub fn custom_metaclass(&self) -> Option<&ClassType> {
+    pub(crate) fn custom_metaclass(&self) -> Option<&ClassType> {
         self.metaclass.as_ref().map(|m| m.get())
     }
 
     /// The class's metaclass.
-    pub fn metaclass<'a>(&'a self, stdlib: &'a Stdlib) -> &'a ClassType {
+    pub(crate) fn metaclass<'a>(&'a self, stdlib: &'a Stdlib) -> &'a ClassType {
         self.custom_metaclass()
             .unwrap_or_else(|| stdlib.builtins_type())
     }
 
-    pub fn keywords(&self) -> &[(Name, Type)] {
+    pub(crate) fn keywords(&self) -> &[(Name, Type)] {
         &self.keywords.0
     }
 
-    pub fn is_typed_dict(&self) -> bool {
+    pub(crate) fn is_typed_dict(&self) -> bool {
         self.typed_dict_metadata.is_some()
     }
 
     /// Returns true if this class is a pydantic model (BaseModel, RootModel, or BaseSettings).
-    pub fn is_pydantic_model(&self) -> bool {
+    pub(crate) fn is_pydantic_model(&self) -> bool {
         self.pydantic_model_kind.is_some()
     }
 
-    pub fn is_django_model(&self) -> bool {
+    pub(crate) fn is_django_model(&self) -> bool {
         self.django_model_metadata.is_some()
     }
 
-    pub fn is_django_rest_framework_serializer(&self) -> bool {
+    pub(crate) fn is_django_rest_framework_serializer(&self) -> bool {
         self.django_rest_framework_serializer_kind.is_some()
     }
 
-    pub fn is_marshmallow_schema(&self) -> bool {
+    pub(crate) fn is_marshmallow_schema(&self) -> bool {
         self.is_marshmallow_schema
     }
 
-    pub fn is_factory_boy_factory(&self) -> bool {
+    pub(crate) fn is_factory_boy_factory(&self) -> bool {
         self.is_factory_boy_factory
     }
 
-    pub fn is_django_rest_framework_model_serializer(&self) -> bool {
+    pub(crate) fn is_django_rest_framework_model_serializer(&self) -> bool {
         self.django_rest_framework_serializer_kind
             == Some(DjangoRestFrameworkSerializerKind::ModelSerializer)
     }
 
     /// Whether this class is a metaclass (i.e., a subclass of `type`).
-    pub fn is_metaclass(&self) -> bool {
+    pub(crate) fn is_metaclass(&self) -> bool {
         self.is_metaclass
     }
 
-    pub fn is_attrs_class(&self) -> bool {
+    pub(crate) fn is_attrs_class(&self) -> bool {
         self.is_attrs_class
     }
 
-    pub fn pydantic_model_kind(&self) -> Option<PydanticModelKind> {
+    pub(crate) fn pydantic_model_kind(&self) -> Option<PydanticModelKind> {
         self.pydantic_model_kind.clone()
     }
 
-    pub fn is_final(&self) -> bool {
+    pub(crate) fn is_final(&self) -> bool {
         self.is_final
     }
 
-    pub fn extends_abc(&self) -> bool {
+    pub(crate) fn extends_abc(&self) -> bool {
         self.extends_abc
     }
 
-    pub fn is_explicitly_abstract(&self) -> bool {
+    pub(crate) fn is_explicitly_abstract(&self) -> bool {
         for base in self.base_class_objects() {
             if base.is(KnownClass::Abc) {
                 return true;
@@ -368,77 +368,77 @@ impl ClassMetadata {
             .is_some_and(|metaclass| metaclass.is_explicitly_abstract)
     }
 
-    pub fn deprecation(&self) -> Option<&Deprecation> {
+    pub(crate) fn deprecation(&self) -> Option<&Deprecation> {
         self.deprecation.as_ref()
     }
 
-    pub fn is_local_disjoint_base(&self) -> bool {
+    pub(crate) fn is_local_disjoint_base(&self) -> bool {
         self.is_local_disjoint_base
     }
 
-    pub fn has_local_dataclass_slots_request(&self) -> bool {
+    pub(crate) fn has_local_dataclass_slots_request(&self) -> bool {
         self.has_local_dataclass_slots_request
     }
 
-    pub fn has_explicit_slots(&self) -> bool {
+    pub(crate) fn has_explicit_slots(&self) -> bool {
         self.explicit_slots.has_explicit_slots()
     }
 
-    pub fn has_generic_base_class(&self) -> bool {
+    pub(crate) fn has_generic_base_class(&self) -> bool {
         self.has_generic_base_class
     }
 
-    pub fn has_base_any(&self) -> bool {
+    pub(crate) fn has_base_any(&self) -> bool {
         self.has_base_any
     }
 
-    pub fn typed_dict_metadata(&self) -> Option<&TypedDictMetadata> {
+    pub(crate) fn typed_dict_metadata(&self) -> Option<&TypedDictMetadata> {
         self.typed_dict_metadata.as_ref()
     }
 
-    pub fn named_tuple_metadata(&self) -> Option<&NamedTupleMetadata> {
+    pub(crate) fn named_tuple_metadata(&self) -> Option<&NamedTupleMetadata> {
         self.named_tuple_metadata.as_ref()
     }
 
-    pub fn enum_metadata(&self) -> Option<&EnumMetadata> {
+    pub(crate) fn enum_metadata(&self) -> Option<&EnumMetadata> {
         self.enum_metadata.as_ref()
     }
 
-    pub fn base_class_objects(&self) -> &[Class] {
+    pub(crate) fn base_class_objects(&self) -> &[Class] {
         &self.bases
     }
 
-    pub fn is_protocol(&self) -> bool {
+    pub(crate) fn is_protocol(&self) -> bool {
         self.protocol_metadata.is_some()
     }
 
-    pub fn is_runtime_checkable_protocol(&self) -> bool {
+    pub(crate) fn is_runtime_checkable_protocol(&self) -> bool {
         self.protocol_metadata
             .as_ref()
             .is_some_and(|p| p.is_runtime_checkable)
     }
 
-    pub fn is_new_type(&self) -> bool {
+    pub(crate) fn is_new_type(&self) -> bool {
         self.is_new_type
     }
 
-    pub fn is_enum(&self) -> bool {
+    pub(crate) fn is_enum(&self) -> bool {
         self.enum_metadata.is_some()
     }
 
-    pub fn is_total_ordering(&self) -> bool {
+    pub(crate) fn is_total_ordering(&self) -> bool {
         self.total_ordering_metadata.is_some()
     }
 
-    pub fn total_ordering_metadata(&self) -> Option<&TotalOrderingMetadata> {
+    pub(crate) fn total_ordering_metadata(&self) -> Option<&TotalOrderingMetadata> {
         self.total_ordering_metadata.as_ref()
     }
 
-    pub fn protocol_metadata(&self) -> Option<&ProtocolMetadata> {
+    pub(crate) fn protocol_metadata(&self) -> Option<&ProtocolMetadata> {
         self.protocol_metadata.as_ref()
     }
 
-    pub fn dataclass_metadata(&self) -> Option<&DataclassMetadata> {
+    pub(crate) fn dataclass_metadata(&self) -> Option<&DataclassMetadata> {
         self.dataclass_metadata.as_ref()
     }
 
@@ -446,7 +446,7 @@ impl ClassMetadata {
     /// Dataclasses and named tuples initialize them in a synthesized `__init__`, except for a
     /// plain `@dataclass(init=False)`, and protocol members are declarations. attrs and pydantic
     /// manage initialization in ways we do not model, so they are included too.
-    pub fn initializes_annotated_fields(&self) -> bool {
+    pub(crate) fn initializes_annotated_fields(&self) -> bool {
         (self.dataclass_metadata.is_some()
             || self.named_tuple_metadata.is_some()
             || self.is_protocol())
@@ -456,19 +456,19 @@ impl ClassMetadata {
                 .is_none_or(|dc| !matches!(dc.kind, DataclassKind::Dataclass { .. }) || dc.kws.init)
     }
 
-    pub fn slots_info(&self) -> Option<&SlotsInfo> {
+    pub(crate) fn slots_info(&self) -> Option<&SlotsInfo> {
         self.explicit_slots.slots_info()
     }
 
-    pub fn dataclass_transform_metadata(&self) -> Option<&DataclassTransformMetadata> {
+    pub(crate) fn dataclass_transform_metadata(&self) -> Option<&DataclassTransformMetadata> {
         self.dataclass_transform_metadata.as_ref()
     }
 
-    pub fn is_dataclass_transform_root(&self) -> bool {
+    pub(crate) fn is_dataclass_transform_root(&self) -> bool {
         self.is_dataclass_transform_root
     }
 
-    pub fn django_model_metadata(&self) -> Option<&DjangoModelMetadata> {
+    pub(crate) fn django_model_metadata(&self) -> Option<&DjangoModelMetadata> {
         self.django_model_metadata.as_ref()
     }
 }
@@ -478,8 +478,8 @@ impl ClassMetadata {
 /// If you want to modify the type of a non-synthesized field, see
 /// AnswersSolver::get_special_class_field_type() in class_field.rs.
 #[derive(Clone, Debug, TypeEq, PartialEq, Eq)]
-pub struct ClassSynthesizedField {
-    pub inner: Arc<ClassField>,
+pub(crate) struct ClassSynthesizedField {
+    pub(crate) inner: Arc<ClassField>,
 }
 
 impl VisitMut<Type> for ClassSynthesizedField {
@@ -503,19 +503,19 @@ impl<'e> DisplayWith<dyn TypeEnv + 'e> for ClassSynthesizedField {
 }
 
 impl ClassSynthesizedField {
-    pub fn new(ty: Type) -> Self {
+    pub(crate) fn new(ty: Type) -> Self {
         Self {
             inner: Arc::new(ClassField::new_synthesized(ty)),
         }
     }
 
-    pub fn new_classvar(ty: Type) -> Self {
+    pub(crate) fn new_classvar(ty: Type) -> Self {
         Self {
             inner: Arc::new(ClassField::new_synthesized_classvar(ty)),
         }
     }
 
-    pub fn new_instance_attribute(ty: Type) -> Self {
+    pub(crate) fn new_instance_attribute(ty: Type) -> Self {
         Self {
             inner: Arc::new(ClassField::new_synthesized_instance_attribute(ty)),
         }
@@ -524,24 +524,24 @@ impl ClassSynthesizedField {
 
 /// A class's synthesized fields, such as a dataclass's `__init__` method.
 #[derive(Clone, Debug, TypeEq, PartialEq, Eq, Default, Visit, VisitMut)]
-pub struct ClassSynthesizedFields(SmallMap<Name, ClassSynthesizedField>);
+pub(crate) struct ClassSynthesizedFields(SmallMap<Name, ClassSynthesizedField>);
 
 impl ClassSynthesizedFields {
-    pub fn new(fields: SmallMap<Name, ClassSynthesizedField>) -> Self {
+    pub(crate) fn new(fields: SmallMap<Name, ClassSynthesizedField>) -> Self {
         Self(fields)
     }
 
-    pub fn get(&self, name: &Name) -> Option<&ClassSynthesizedField> {
+    pub(crate) fn get(&self, name: &Name) -> Option<&ClassSynthesizedField> {
         self.0.get(name)
     }
 
-    pub fn get_index_of(&self, name: &Name) -> Option<usize> {
+    pub(crate) fn get_index_of(&self, name: &Name) -> Option<usize> {
         self.0.get_index_of(name)
     }
 
     /// Combines two sets of synthesized fields, with the second set
     /// overwriting any fields in the first set that have the same name.
-    pub fn combine(mut self, other: Self) -> Self {
+    pub(crate) fn combine(mut self, other: Self) -> Self {
         self.0.reserve(other.0.len());
         for (name, field) in other.0.into_iter_hashed() {
             self.0.insert_hashed(name, field);
@@ -549,7 +549,7 @@ impl ClassSynthesizedFields {
         self
     }
 
-    pub fn fields(&self) -> impl ExactSizeIterator<Item = (&Name, &ClassSynthesizedField)> {
+    pub(crate) fn fields(&self) -> impl ExactSizeIterator<Item = (&Name, &ClassSynthesizedField)> {
         self.0.iter()
     }
 }
@@ -569,7 +569,7 @@ impl<'e> DisplayWith<dyn TypeEnv + 'e> for ClassSynthesizedFields {
 
 /// A struct representing a class's metaclass.
 #[derive(Clone, Debug, TypeEq, PartialEq, Eq)]
-pub struct Metaclass {
+pub(crate) struct Metaclass {
     // The class's metaclass.
     metaclass: ClassType,
     /// Whether the class has a `metaclass=...` declaration that marks the class as explicitly
@@ -585,18 +585,18 @@ impl<'e> DisplayWith<dyn TypeEnv + 'e> for Metaclass {
 }
 
 impl Metaclass {
-    pub fn new(metaclass: ClassType, is_explicitly_abstract: bool) -> Self {
+    pub(crate) fn new(metaclass: ClassType, is_explicitly_abstract: bool) -> Self {
         Self {
             metaclass,
             is_explicitly_abstract,
         }
     }
 
-    pub fn get(&self) -> &ClassType {
+    pub(crate) fn get(&self) -> &ClassType {
         &self.metaclass
     }
 
-    pub fn get_mut(&mut self) -> &mut ClassType {
+    pub(crate) fn get_mut(&mut self) -> &mut ClassType {
         &mut self.metaclass
     }
 }
@@ -610,39 +610,39 @@ impl Metaclass {
 struct Keywords(Vec<(Name, Type)>);
 
 #[derive(Clone, Debug, TypeEq, PartialEq, Eq)]
-pub struct TypedDictMetadata {
+pub(crate) struct TypedDictMetadata {
     /// Field name to the value of the `total` keyword in the defining class.
-    pub fields: SmallMap<Name, bool>,
-    pub extra_items: ExtraItems,
+    pub(crate) fields: SmallMap<Name, bool>,
+    pub(crate) extra_items: ExtraItems,
 }
 
 #[derive(Clone, Debug, TypeEq, PartialEq, Eq)]
-pub struct EnumMetadata {
-    pub cls: ClassType,
+pub(crate) struct EnumMetadata {
+    pub(crate) cls: ClassType,
     /// Is there any `_value_` field present.
-    pub has_value: bool,
+    pub(crate) has_value: bool,
     /// Whether this is a special Django enum.
-    pub is_django: bool,
+    pub(crate) is_django: bool,
 }
 
 #[derive(Clone, Debug, TypeEq, PartialEq, Eq)]
-pub struct NamedTupleMetadata {
-    pub elements: SmallSet<Name>,
+pub(crate) struct NamedTupleMetadata {
+    pub(crate) elements: SmallSet<Name>,
     /// If true, the namedtuple fields were dynamically generated (e.g., using a
     /// generator or variable) and couldn't be statically resolved.
-    pub has_dynamic_fields: bool,
-    pub directly_extends_named_tuple: bool,
+    pub(crate) has_dynamic_fields: bool,
+    pub(crate) directly_extends_named_tuple: bool,
 }
 
 /// Defaults for per-field flags that control `__init__` parameter names.
 /// Pydantic validation options retain `None` so subclasses can distinguish defaults from
 /// inherited configuration.
 #[derive(Clone, Debug, TypeEq, PartialEq, Eq)]
-pub struct InitDefaults {
-    pub init_by_name: bool,
-    pub init_by_alias: bool,
-    pub alias_generator: Option<PydanticAliasGenerator>,
-    pub pydantic_validation_flags: PydanticValidationFlags,
+pub(crate) struct InitDefaults {
+    pub(crate) init_by_name: bool,
+    pub(crate) init_by_alias: bool,
+    pub(crate) alias_generator: Option<PydanticAliasGenerator>,
+    pub(crate) pydantic_validation_flags: PydanticValidationFlags,
 }
 
 impl Default for InitDefaults {
@@ -659,7 +659,7 @@ impl Default for InitDefaults {
 /// The dataclass flavor. `auto_attribs` is attrs-only; both variants carry the
 /// `field_specifiers` recognized as field declarations (e.g. `attr.ib`).
 #[derive(Clone, Debug, TypeEq, PartialEq, Eq)]
-pub enum DataclassKind {
+pub(crate) enum DataclassKind {
     Dataclass {
         field_specifiers: Vec<CalleeKind>,
         is_stdlib_dataclass: bool,
@@ -674,7 +674,7 @@ pub enum DataclassKind {
 }
 
 impl DataclassKind {
-    pub fn field_specifiers(&self) -> &[CalleeKind] {
+    pub(crate) fn field_specifiers(&self) -> &[CalleeKind] {
         match self {
             Self::Dataclass {
                 field_specifiers, ..
@@ -687,33 +687,33 @@ impl DataclassKind {
 }
 
 #[derive(Clone, Debug, TypeEq, PartialEq, Eq)]
-pub struct DataclassMetadata {
+pub(crate) struct DataclassMetadata {
     /// Every inherited and locally declared dataclass field, in synthesized `__init__` order.
     /// Each value is the class that defines the effective field.
-    pub fields: SmallMap<Name, Class>,
+    pub(crate) fields: SmallMap<Name, Class>,
     /// Subset of `fields` that are NOT instance attributes:
     /// `ClassVar`/`InitVar`/`KW_ONLY` plus pydantic privates. Stored as
     /// the (typically small) complement of `instance_fields()` to avoid
     /// duplicating every instance-field name.
-    pub pseudo_field_names: SmallSet<Name>,
-    pub kws: DataclassKeywords,
-    pub alias_keyword: Name,
-    pub init_defaults: InitDefaults,
+    pub(crate) pseudo_field_names: SmallSet<Name>,
+    pub(crate) kws: DataclassKeywords,
+    pub(crate) alias_keyword: Name,
+    pub(crate) init_defaults: InitDefaults,
     /// Whether a default can be passed positionally to field specifier calls
-    pub default_can_be_positional: bool,
+    pub(crate) default_can_be_positional: bool,
     /// Fields targeted by `@field_validator(mode='before'|'plain')`, including inherited.
-    pub pydantic_before_validator_fields: SmallSet<Name>,
+    pub(crate) pydantic_before_validator_fields: SmallSet<Name>,
     /// Which dataclass flavor this is; carries attrs `auto_attribs`.
-    pub kind: DataclassKind,
+    pub(crate) kind: DataclassKind,
     /// Whether this class copied its metadata from a base rather than computing it from its own
     /// dataclass decorator or `dataclass_transform`. Only classes with non-inherited metadata get
     /// generated methods (such as `__lt__`) at runtime.
-    pub is_inherited: bool,
+    pub(crate) is_inherited: bool,
 }
 
 impl DataclassMetadata {
     /// Matches CPython's `fields(cls)`, in declaration order.
-    pub fn instance_fields(&self) -> impl Iterator<Item = &Name> + '_ {
+    pub(crate) fn instance_fields(&self) -> impl Iterator<Item = &Name> + '_ {
         self.fields
             .keys()
             .filter(move |n| !self.pseudo_field_names.contains(*n))
@@ -721,13 +721,13 @@ impl DataclassMetadata {
 
     /// Whether a model validator, or a field validator with unknown targets, can replace the raw
     /// input of every field.
-    pub fn pydantic_validator_replaces_all_input(&self) -> bool {
+    pub(crate) fn pydantic_validator_replaces_all_input(&self) -> bool {
         self.pydantic_before_validator_fields
             .contains(&Name::new_static("*"))
     }
 
     /// Whether validation can accept input outside this field's declared type.
-    pub fn pydantic_field_accepts_any_input(
+    pub(crate) fn pydantic_field_accepts_any_input(
         &self,
         name: &Name,
         keywords: Option<&DataclassFieldKeywords>,
@@ -737,7 +737,11 @@ impl DataclassMetadata {
     }
 
     /// Whether Pydantic lax mode converts the `__init__` input for this field.
-    pub fn is_pydantic_lax_field(&self, name: &Name, keywords: &DataclassFieldKeywords) -> bool {
+    pub(crate) fn is_pydantic_lax_field(
+        &self,
+        name: &Name,
+        keywords: &DataclassFieldKeywords,
+    ) -> bool {
         !keywords.strict.unwrap_or(self.kws.strict)
             && keywords.converter_param.is_none()
             && !self.pydantic_field_accepts_any_input(name, Some(keywords))
@@ -745,25 +749,25 @@ impl DataclassMetadata {
 }
 
 #[derive(Clone, Debug, TypeEq, PartialEq, Eq)]
-pub struct DjangoModelMetadata {
+pub(crate) struct DjangoModelMetadata {
     /// The name of the field that has primary_key=True, if any.
     /// If None, the model uses the default auto-generated `id` field.
-    pub custom_primary_key_field: Option<Name>,
+    pub(crate) custom_primary_key_field: Option<Name>,
     /// Names of ForeignKey and OneToOneField fields.
-    pub foreign_key_like_fields: Vec<Name>,
+    pub(crate) foreign_key_like_fields: Vec<Name>,
     /// Names of fields with choices=...
-    pub fields_with_choices: Vec<Name>,
+    pub(crate) fields_with_choices: Vec<Name>,
 }
 
 #[derive(Clone, Debug, TypeEq, PartialEq, Eq, Default)]
-pub struct DjangoReverseRelationIndex(SmallMap<Class, ClassSynthesizedFields>);
+pub(crate) struct DjangoReverseRelationIndex(SmallMap<Class, ClassSynthesizedFields>);
 
 impl DjangoReverseRelationIndex {
-    pub fn new(map: SmallMap<Class, ClassSynthesizedFields>) -> Self {
+    pub(crate) fn new(map: SmallMap<Class, ClassSynthesizedFields>) -> Self {
         Self(map)
     }
 
-    pub fn get(&self, cls: &Class) -> Option<&ClassSynthesizedFields> {
+    pub(crate) fn get(&self, cls: &Class) -> Option<&ClassSynthesizedFields> {
         self.0.get(cls)
     }
 }
@@ -791,13 +795,13 @@ impl VisitTrait<Type> for DjangoReverseRelationIndex {
 }
 
 #[derive(Clone, Debug, TypeEq, PartialEq, Eq)]
-pub struct ProtocolMetadata {
+pub(crate) struct ProtocolMetadata {
     /// All static members of the protocol, excluding ones defined on `object` and not overridden in a subclass.
-    pub members: SmallSet<Name>,
+    pub(crate) members: SmallSet<Name>,
     /// Attribute names CPython inspects when it checks this protocol at runtime.
-    pub runtime_members: SmallSet<Name>,
+    pub(crate) runtime_members: SmallSet<Name>,
     /// Whether this protocol is decorated with @runtime_checkable
-    pub is_runtime_checkable: bool,
+    pub(crate) is_runtime_checkable: bool,
 }
 
 impl ProtocolMetadata {
@@ -805,7 +809,7 @@ impl ProtocolMetadata {
     /// `__new__` are exempt because protocols cannot be instantiated, `__slots__` because it
     /// describes the protocol's own layout, and `__class_getitem__` because it is a
     /// class-subscription hook rather than an instance member.
-    pub fn is_required_member(name: &Name) -> bool {
+    pub(crate) fn is_required_member(name: &Name) -> bool {
         name != &dunder::INIT
             && name != &dunder::NEW
             && name != &dunder::SLOTS
@@ -814,9 +818,9 @@ impl ProtocolMetadata {
 }
 
 #[derive(Clone, Debug, TypeEq, PartialEq, Eq)]
-pub struct TotalOrderingMetadata {
+pub(crate) struct TotalOrderingMetadata {
     /// The position of the `@total_ordering` decorator in the class's decorator list.
-    pub decorator: usize,
+    pub(crate) decorator: usize,
 }
 
 /// A struct representing a class's ancestors, in method resolution order (MRO)
@@ -841,7 +845,7 @@ pub struct TotalOrderingMetadata {
 /// after nonlinearizable inheritance. Callers that need an exact ancestor list
 /// must check it.
 #[derive(Clone, Debug, Visit, VisitMut, TypeEq, PartialEq, Eq)]
-pub enum ClassMro {
+pub(crate) enum ClassMro {
     Resolved {
         ancestors: Vec<ClassType>,
         linearization_complete: bool,
@@ -880,7 +884,7 @@ impl ClassMro {
     ///
     /// TODO: We currently omit some classes that are in the runtime MRO:
     /// `Generic`, `Protocol`, and `object`.
-    pub fn new(
+    pub(crate) fn new(
         env: &dyn TypeEnv,
         cls: &Class,
         bases_with_mro: Vec<(&ClassType, &ClassMro)>,
@@ -905,14 +909,17 @@ impl ClassMro {
 
     /// The MRO doesn't track `object` directly for efficiency, since it always comes last, and
     /// some use cases (for example checking if the type is an enum) do not care about `object`.
-    pub fn ancestors_no_object(&self) -> &[ClassType] {
+    pub(crate) fn ancestors_no_object(&self) -> &[ClassType] {
         match self {
             ClassMro::Resolved { ancestors, .. } => ancestors,
             ClassMro::Cyclic => &[],
         }
     }
 
-    pub fn ancestors<'a>(&'a self, stdlib: &'a Stdlib) -> impl Iterator<Item = &'a ClassType> {
+    pub(crate) fn ancestors<'a>(
+        &'a self,
+        stdlib: &'a Stdlib,
+    ) -> impl Iterator<Item = &'a ClassType> {
         self.ancestors_no_object()
             .iter()
             .chain(iter::once(stdlib.object()))
@@ -920,7 +927,7 @@ impl ClassMro {
 
     /// Whether `ancestors_no_object` is the complete C3 MRO rather than a
     /// recovery prefix.
-    pub fn linearization_complete(&self) -> bool {
+    pub(crate) fn linearization_complete(&self) -> bool {
         matches!(
             self,
             ClassMro::Resolved {
@@ -930,7 +937,7 @@ impl ClassMro {
         )
     }
 
-    pub fn recursive() -> &'static Self {
+    pub(crate) fn recursive() -> &'static Self {
         &RECURSIVE_CLASS_MRO
     }
 }
@@ -945,7 +952,7 @@ impl ClassMro {
 /// disjoint-base information, in which case narrowing falls back to
 /// `object`.
 #[derive(Clone, Debug, Visit, VisitMut, TypeEq, PartialEq, Eq)]
-pub struct ClassDisjointBase {
+pub(crate) struct ClassDisjointBase {
     representative: Option<Class>,
 }
 
@@ -963,15 +970,15 @@ impl<'e> DisplayWith<dyn TypeEnv + 'e> for ClassDisjointBase {
 }
 
 impl ClassDisjointBase {
-    pub fn from_representative(representative: Option<Class>) -> Self {
+    pub(crate) fn from_representative(representative: Option<Class>) -> Self {
         Self { representative }
     }
 
-    pub fn recursive() -> &'static Self {
+    pub(crate) fn recursive() -> &'static Self {
         &RECURSIVE_CLASS_DISJOINT_BASE
     }
 
-    pub fn representative(&self) -> Option<&Class> {
+    pub(crate) fn representative(&self) -> Option<&Class> {
         self.representative.as_ref()
     }
 }

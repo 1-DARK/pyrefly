@@ -541,7 +541,7 @@ impl<Ans: LookupAnswer> AnswersSolver<'_, '_, Ans> {
     }
 
     /// Parse a shape-extension annotation, leaving other `Annotated` forms alone.
-    pub fn parse_shape_annotation(
+    pub(crate) fn parse_shape_annotation(
         &self,
         value: &Expr,
         slice: &Expr,

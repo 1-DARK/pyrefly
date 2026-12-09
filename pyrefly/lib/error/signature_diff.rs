@@ -134,10 +134,10 @@ fn diff_ranges(expected: &str, found: &str) -> Option<(Range<usize>, Range<usize
 
 /// A signature as displayed in a signature diff.
 pub(crate) struct DisplayedSignature<'a> {
-    pub text: &'a str,
+    pub(crate) text: &'a str,
     /// The display of each parameter, in the order the parameter list displays them. The
     /// parameter indices of a `ParamsSubsetError` point into this list.
-    pub params: &'a [String],
+    pub(crate) params: &'a [String],
 }
 
 /// Find the byte range of parameter `index` within the parameters of `sig`, which occupy

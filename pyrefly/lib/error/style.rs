@@ -9,7 +9,7 @@ use dupe::Dupe;
 
 /// How should we print out errors for a particular module.
 #[derive(Debug, Clone, Dupe, Copy, PartialEq, Eq)]
-pub enum ErrorStyle {
+pub(crate) enum ErrorStyle {
     /// Will not be printed immediately, but will be stored.
     Delayed,
     /// Errors will not be printed or stored.

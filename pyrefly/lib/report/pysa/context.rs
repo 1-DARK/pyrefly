@@ -225,7 +225,7 @@ impl<'a> PysaResolver<'a> {
 /// This is available when building `PysaSolutions`, which includes all the
 /// information we will need about a module.
 #[derive(Clone, Dupe)]
-pub struct ModuleAnswersContext {
+pub(crate) struct ModuleAnswersContext {
     pub(crate) module_id: ModuleId,
     pub(crate) module_info: Module,
     pub(crate) stdlib: Arc<Stdlib>,

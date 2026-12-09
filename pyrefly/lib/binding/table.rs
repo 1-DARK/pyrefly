@@ -7,7 +7,7 @@
 
 //! Things that abstract over the binding types.
 
-pub trait TableKeyed<K> {
+pub(crate) trait TableKeyed<K> {
     type Value;
     fn get(&self) -> &Self::Value;
     fn get_mut(&mut self) -> &mut Self::Value;
@@ -16,7 +16,7 @@ pub trait TableKeyed<K> {
 #[macro_export]
 macro_rules! table {
     (#[$($derive:tt)*] $struct_vis:vis struct $name:ident(pub $t:tt)) => {
-        table!(@impl, [pub], #[$($derive)*] $struct_vis struct $name($t));
+        table!(@impl, [pub(crate)], #[$($derive)*] $struct_vis struct $name($t));
     };
     (#[$($derive:tt)*] $struct_vis:vis struct $name:ident($t:tt)) => {
         table!(@impl, [], #[$($derive)*] $struct_vis struct $name($t));

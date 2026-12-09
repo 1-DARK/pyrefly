@@ -478,10 +478,10 @@ impl BaselineProcessor {
 
 /// The result of classifying unmatched baseline entries after a CLI check.
 pub(crate) struct BaselinePruningResult {
-    pub unused_entry_count: usize,
+    pub(crate) unused_entry_count: usize,
     /// The rows that survive, kept as a whole baseline so that a prune rewrite preserves
     /// anything recorded alongside them rather than reconstructing the file from the rows.
-    pub retained: BaselineErrors,
+    pub(crate) retained: BaselineErrors,
 }
 
 /// Which unmatched baseline rows a prune may drop.

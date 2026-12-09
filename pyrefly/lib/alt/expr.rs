@@ -142,7 +142,7 @@ use crate::error::context::TypeCheckKind;
 use crate::solver::solver::CallContext;
 
 #[derive(Debug, Clone, Copy)]
-pub enum TypeOrExpr<'a> {
+pub(crate) enum TypeOrExpr<'a> {
     /// Bundles a `Type` with a `TextRange`, allowing us to give good errors.
     Type(&'a Type, TextRange),
     Expr(&'a Expr),
@@ -151,7 +151,7 @@ pub enum TypeOrExpr<'a> {
 /// Inference under concrete hints, owned by one constructor argument.
 /// The key preserves hint member order and distinguishes inference without a hint.
 #[derive(Debug, Default)]
-pub struct ArgumentCache {
+pub(crate) struct ArgumentCache {
     outcomes: RefCell<SmallMap<Option<Vec<Type>>, CachedArgument>>,
 }
 
@@ -169,9 +169,9 @@ enum PreparedExprCall<'a> {
 }
 
 #[derive(Debug, Clone)]
-pub struct ExprCallee<'a> {
-    pub ty: Type,
-    pub expr: &'a ExprCall,
+pub(crate) struct ExprCallee<'a> {
+    pub(crate) ty: Type,
+    pub(crate) expr: &'a ExprCall,
 }
 
 /// Where a dimension expression appears, which controls whether a plain
@@ -239,7 +239,7 @@ impl Ranged for TypeOrExpr<'_> {
 static ANONYMOUS_TYPED_DICT_MAX_ITEMS: usize = 20;
 
 impl<'a> TypeOrExpr<'a> {
-    pub fn infer<Ans: LookupAnswer>(
+    pub(crate) fn infer<Ans: LookupAnswer>(
         self,
         solver: &AnswersSolver<Ans>,
         errors: &ErrorCollector,
@@ -251,7 +251,7 @@ impl<'a> TypeOrExpr<'a> {
     }
 }
 
-pub struct ExprOptions<'a, 'b, 'subset> {
+pub(crate) struct ExprOptions<'a, 'b, 'subset> {
     errors: &'a ErrorCollector,
     expectation: ExprExpectation<'a, 'b, 'subset>,
     type_form_context: Option<TypeFormContext<'subset>>,
@@ -282,7 +282,7 @@ struct FStringFormatSpec {
 }
 
 impl<'a, 'b, 'subset> ExprOptions<'a, 'b, 'subset> {
-    pub fn infer(errors: &'a ErrorCollector, hint: Option<HintRef<'a, 'b>>) -> Self {
+    pub(crate) fn infer(errors: &'a ErrorCollector, hint: Option<HintRef<'a, 'b>>) -> Self {
         Self {
             errors,
             expectation: ExprExpectation::Infer(hint),
@@ -290,7 +290,7 @@ impl<'a, 'b, 'subset> ExprOptions<'a, 'b, 'subset> {
         }
     }
 
-    pub fn check(
+    pub(crate) fn check(
         want: &'b Type,
         errors: &'a ErrorCollector,
         check_errors: &'a ErrorCollector,
@@ -309,7 +309,10 @@ impl<'a, 'b, 'subset> ExprOptions<'a, 'b, 'subset> {
         }
     }
 
-    pub fn with_type_form_context(mut self, context: Option<TypeFormContext<'subset>>) -> Self {
+    pub(crate) fn with_type_form_context(
+        mut self,
+        context: Option<TypeFormContext<'subset>>,
+    ) -> Self {
         self.type_form_context = context;
         self
     }
@@ -757,7 +760,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Infer a type for an expression, with an optional type hint that influences the inferred type.
     /// The inferred type is also checked against the hint.
     /// Convenience wrapper around `expr_with_options`.
-    pub fn expr_check(
+    pub(crate) fn expr_check(
         &self,
         x: &Expr,
         check: Option<(&Type, &dyn Fn() -> TypeCheckContext)>,
@@ -771,7 +774,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Infer a type for an expression. Convenience wrapper around `expr_with_options`.
-    pub fn expr_infer(&self, x: &Expr, errors: &ErrorCollector) -> Type {
+    pub(crate) fn expr_infer(&self, x: &Expr, errors: &ErrorCollector) -> Type {
         self.expr_with_options(x, ExprOptions::infer(errors, None))
             .into_ty()
     }
@@ -793,7 +796,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Infer a type for an expression, with an optional type hint that influences the inferred type.
     /// Convenience wrapper around `expr_with_options`.
-    pub fn expr_infer_with_hint(
+    pub(crate) fn expr_infer_with_hint(
         &self,
         x: &Expr,
         hint: Option<HintRef>,
@@ -805,7 +808,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Infer a type for an expression, with options to influence the inference and control whether
     /// and how the type is checked against an expected type.
-    pub fn expr_with_options(&self, x: &Expr, options: ExprOptions<'_, '_, '_>) -> TypeInfo {
+    pub(crate) fn expr_with_options(&self, x: &Expr, options: ExprOptions<'_, '_, '_>) -> TypeInfo {
         self.expr_with_argument_cache(x, options, None)
     }
 
@@ -3004,7 +3007,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     // Is this type a `TypedDict` or subtype of `dict`, but not `Any`?
-    pub fn is_dict_like(&self, ty: &Type) -> bool {
+    pub(crate) fn is_dict_like(&self, ty: &Type) -> bool {
         if ty.is_any() {
             return false;
         }
@@ -3023,7 +3026,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ///   or falsey (as determined by some baked in rules for literals
     ///   and looking at the `__bool__` method, if it is present).
     /// - `None` if it's truthiness is not statically known.
-    pub fn as_bool(&self, ty: &Type, range: TextRange, errors: &ErrorCollector) -> Option<bool> {
+    pub(crate) fn as_bool(
+        &self,
+        ty: &Type,
+        range: TextRange,
+        errors: &ErrorCollector,
+    ) -> Option<bool> {
         if let Type::ClassType(ct) = ty
             && self.is_typed_dict_class(ct.class_object())
         {
@@ -3183,7 +3191,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         false
     }
 
-    pub fn attr_infer_for_type(
+    pub(crate) fn attr_infer_for_type(
         &self,
         base: &Type,
         attr_name: &Name,
@@ -3278,7 +3286,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         result
     }
 
-    pub fn attr_infer(
+    pub(crate) fn attr_infer(
         &self,
         base: &TypeInfo,
         attr_name: &Name,
@@ -3291,7 +3299,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         })
     }
 
-    pub fn subscript_infer(
+    pub(crate) fn subscript_infer(
         &self,
         base: &TypeInfo,
         slice: &Expr,
@@ -3385,7 +3393,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// are gradual if needed (e.g. `list` is treated as `list[Any]` when used as an annotation).
     ///
     /// This function canonicalizes to `Type::ClassType`.
-    pub fn canonicalize_all_class_types(
+    pub(crate) fn canonicalize_all_class_types(
         &self,
         ty: Type,
         range: TextRange,
@@ -3454,7 +3462,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// The name that a `Sentinel` call gives the sentinel it creates, after checking the call's
     /// arguments.
-    pub fn solve_sentinel_name(
+    pub(crate) fn solve_sentinel_name(
         &self,
         binding: &BindingSentinelName,
         errors: &ErrorCollector,
@@ -3687,7 +3695,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn subscript_infer_for_type(
+    pub(crate) fn subscript_infer_for_type(
         &self,
         base: &Type,
         slice: &Expr,
@@ -5023,7 +5031,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Dimensions are not required to be positive here. Unlike an annotation, this
     /// records a shape that was observed rather than one being declared, and both a
     /// genuinely empty array and a shape Pyrefly gets wrong are worth writing down.
-    pub fn parse_assert_shape_expr(
+    pub(crate) fn parse_assert_shape_expr(
         &self,
         expr: &Expr,
         errors: &ErrorCollector,
@@ -5630,7 +5638,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn check_redundant_condition(
+    pub(crate) fn check_redundant_condition(
         &self,
         condition: &Expr,
         condition_type: &Type,
@@ -5663,7 +5671,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Report a non-`bool` type used where Python implicitly tests truthiness.
-    pub fn check_implicit_bool(
+    pub(crate) fn check_implicit_bool(
         &self,
         condition_type: &Type,
         range: TextRange,

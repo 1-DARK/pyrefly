@@ -545,12 +545,12 @@ pub(crate) struct FindImportOptions<'a> {
     /// The file we're importing from. Determines whether imports are replaced
     /// with `typing.Any` and scopes lookups within a `SourceDatabase`. Only
     /// `None` when importing from typeshed or builtins.
-    pub origin: Option<&'a ModulePath>,
+    pub(crate) origin: Option<&'a ModulePath>,
     /// Paths that were checked but did not exist are appended here.
-    pub phantom_paths: Option<&'a mut Vec<PathBuf>>,
+    pub(crate) phantom_paths: Option<&'a mut Vec<PathBuf>>,
     /// Directory listings cached across one resolution transaction.
-    pub dir_cache: &'a DirEntryCache,
-    pub timing: Option<&'a TransactionTimingCounters>,
+    pub(crate) dir_cache: &'a DirEntryCache,
+    pub(crate) timing: Option<&'a TransactionTimingCounters>,
 }
 
 impl<'a> FindImportOptions<'a> {

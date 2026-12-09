@@ -48,7 +48,7 @@ use crate::export::doc_ranges::function_doc_ranges;
 use crate::export::special::SpecialExport;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum MutableCaptureKind {
+pub(crate) enum MutableCaptureKind {
     /// Mutable capture coming from a `global` statement
     Global,
     /// Mutable capture coming from a `nonlocal` statement
@@ -61,7 +61,7 @@ pub enum MutableCaptureKind {
 /// This type is ordered - if there are multiple statements defining
 /// the name, then the minimal style is the one we track.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum DefinitionStyle {
+pub(crate) enum DefinitionStyle {
     /// A name defined by a mutable capture. In valid code, the current scope
     /// must be nested in some enclosing scope that defines the name.
     MutableCapture(MutableCaptureKind),
@@ -89,7 +89,7 @@ pub enum DefinitionStyle {
 
 impl DefinitionStyle {
     /// Returns true if this definition style represents an import from another module.
-    pub fn is_import(&self) -> bool {
+    pub(crate) fn is_import(&self) -> bool {
         matches!(
             self,
             DefinitionStyle::ImportAs(..)
@@ -101,34 +101,34 @@ impl DefinitionStyle {
 }
 
 #[derive(Debug, Clone)]
-pub struct Definition {
+pub(crate) struct Definition {
     /// If the definition occurs multiple times, the lowest `DefinitionStyle` is used (e.g. prefer `Local`).
-    pub style: DefinitionStyle,
+    pub(crate) style: DefinitionStyle,
     /// A location where the name is defined. Always matches the source of `self.style`.
-    pub range: TextRange,
+    pub(crate) range: TextRange,
     /// Does this definition require an `Anywhere` binding at binding time? Typically yes if there
     /// are multiple definitions, but mutable captures and `del` both require special handling.
-    pub needs_anywhere: bool,
+    pub(crate) needs_anywhere: bool,
     /// The documentation of a class or function definition.
-    pub doc_ranges: DocRanges,
+    pub(crate) doc_ranges: DocRanges,
     /// The range of the textually first site that defines this name. Unlike `range`, which follows
     /// the preferred style, this does not depend on the kinds of the definitions.
-    pub first_range: TextRange,
+    pub(crate) first_range: TextRange,
     /// The range of the textually last site that assigns or rebinds this name, including an
     /// `import foo.bar` that rebinds an alias bound by `import foo as <alias>`. When there is
     /// only one definition, this equals `range`. Used to determine if a variable is
     /// reassigned after a given point (e.g. after a nested function definition).
-    pub last_range: TextRange,
+    pub(crate) last_range: TextRange,
     /// True while every definition site is inside an `if __name__ == "__main__":` body.
     /// Such names resolve in-module but are not importable, so the export surface excludes them.
-    pub main_guard_only: bool,
+    pub(crate) main_guard_only: bool,
     /// Whether the definition sites bind a value to the name.
-    pub sites: DefinitionSites,
+    pub(crate) sites: DefinitionSites,
 }
 
 /// Whether a name's definition sites bind a value to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DefinitionSites {
+pub(crate) enum DefinitionSites {
     /// No site binds a value: each one declares the name (`global`, `nonlocal`, or a bare
     /// `x: int`) or deletes it.
     NoValue,
@@ -165,7 +165,7 @@ impl DefinitionSites {
     }
 
     /// Combines the sites of two definitions of the same name.
-    pub fn merge(self, other: Self) -> Self {
+    pub(crate) fn merge(self, other: Self) -> Self {
         match (self, other) {
             (Self::OnlyDefOrClass, Self::OnlyDefOrClass) => Self::OnlyDefOrClass,
             (Self::NoValue, Self::NoValue) => Self::NoValue,
@@ -173,13 +173,13 @@ impl DefinitionSites {
         }
     }
 
-    pub fn binds_value(self) -> bool {
+    pub(crate) fn binds_value(self) -> bool {
         self != Self::NoValue
     }
 }
 
 impl Definition {
-    pub fn annotation(&self) -> Option<ShortIdentifier> {
+    pub(crate) fn annotation(&self) -> Option<ShortIdentifier> {
         match &self.style {
             DefinitionStyle::Annotated(_, ann) => Some(*ann),
             _ => None,
@@ -225,53 +225,53 @@ impl Definition {
 
 /// What the export step records about a name marked `Final`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FinalName {
+pub(crate) struct FinalName {
     /// The assigned value, if it is a string literal (e.g. `X: Final = "x"`), used to resolve
     /// Final variable references in synthesized class field names.
-    pub string_value: Option<String>,
+    pub(crate) string_value: Option<String>,
     /// Whether the name's type is declared rather than inferred: `Final[T]` gives the type, and
     /// a bare `Final` assigned a literal has the literal's type.
-    pub has_declared_type: bool,
+    pub(crate) has_declared_type: bool,
 }
 
 /// Find the definitions available in a scope. Does not traverse inside classes/functions,
 /// since they are separate scopes.
 #[derive(Debug, Clone, Default)]
-pub struct Definitions {
+pub(crate) struct Definitions {
     /// All the names defined in this scope, including mutable captures
     /// (`global` and `nonlocal` declarations)
-    pub definitions: SmallMap<Name, Definition>,
+    pub(crate) definitions: SmallMap<Name, Definition>,
     /// All the modules that are imported with `from x import *`.
-    pub import_all: SmallMap<ModuleName, TextRange>,
+    pub(crate) import_all: SmallMap<ModuleName, TextRange>,
     /// The `__all__` variable contents.
-    pub dunder_all: DunderAll,
+    pub(crate) dunder_all: DunderAll,
     /// If the containing module `foo` is a __init__ file, then this is the set of submodules
     /// that are guaranteed to be imported under `foo` when `foo` is itself imported in downstream
     /// files.
-    pub implicitly_imported_submodules: SmallSet<Name>,
+    pub(crate) implicitly_imported_submodules: SmallSet<Name>,
     /// Deprecated names that are defined in this module.
-    pub deprecated: SmallMap<Name, Deprecation>,
+    pub(crate) deprecated: SmallMap<Name, Deprecation>,
     /// Names that are marked `Final`.
-    pub final_names: SmallMap<Name, FinalName>,
+    pub(crate) final_names: SmallMap<Name, FinalName>,
     /// Names with a definition inside an `if` whose tests depend on the environment, which
     /// another configuration would replace with another definition or none.
-    pub environment_names: SmallSet<Name>,
+    pub(crate) environment_names: SmallSet<Name>,
     /// Modules imported with `from ... import *` inside an `if` whose tests depend on the
     /// environment, so that every name they bring in is chosen by the environment.
-    pub environment_import_all: SmallSet<ModuleName>,
+    pub(crate) environment_import_all: SmallSet<ModuleName>,
     /// Special exports defined in this module
-    pub special_exports: SmallMap<Name, SpecialExport>,
+    pub(crate) special_exports: SmallMap<Name, SpecialExport>,
     /// Names that are read (not just defined) in this scope.
     /// Used to compute implicit captures when entering nested function scopes.
-    pub name_reads: SmallSet<Name>,
+    pub(crate) name_reads: SmallSet<Name>,
     /// The last outermost statement containing a finally suite or an eager class scope.
     /// Nested function scopes are excluded.
-    pub last_finally_or_class: Option<TextRange>,
+    pub(crate) last_finally_or_class: Option<TextRange>,
 }
 
 /// Whether `__all__` was explicitly defined by the user or synthesized from module definitions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum DunderAllKind {
+pub(crate) enum DunderAllKind {
     /// `__all__` was synthesized from module definitions
     #[default]
     Inferred,
@@ -283,7 +283,7 @@ pub enum DunderAllKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum DunderAllEntry {
+pub(crate) enum DunderAllEntry {
     /// The optional content range excludes the delimiters of a single string literal.
     Name(TextRange, Name, Option<TextRange>),
     Module(TextRange, ModuleName),
@@ -293,9 +293,9 @@ pub enum DunderAllEntry {
 
 /// The `__all__` variable contents with tracking of whether it was user-specified.
 #[derive(Debug, Clone, Default)]
-pub struct DunderAll {
-    pub kind: DunderAllKind,
-    pub entries: Vec<DunderAllEntry>,
+pub(crate) struct DunderAll {
+    pub(crate) kind: DunderAllKind,
+    pub(crate) entries: Vec<DunderAllEntry>,
 }
 
 impl DunderAllEntry {
@@ -433,7 +433,12 @@ fn assignment_symbol_kind(name: &Name, value: Option<&Expr>, is_final: bool) -> 
 }
 
 impl Definitions {
-    pub fn new(x: &[Stmt], module_name: ModuleName, is_init: bool, sys_info: SysInfo) -> Self {
+    pub(crate) fn new(
+        x: &[Stmt],
+        module_name: ModuleName,
+        is_init: bool,
+        sys_info: SysInfo,
+    ) -> Self {
         let mut builder = DefinitionsBuilder {
             module_name,
             sys_info,
@@ -466,7 +471,7 @@ impl Definitions {
         builder.inner
     }
 
-    pub fn inject_implicit_globals(&mut self) {
+    pub(crate) fn inject_implicit_globals(&mut self) {
         for global in ImplicitGlobal::implicit_globals(false) {
             self.definitions.insert(
                 global.name().clone(),
@@ -486,7 +491,7 @@ impl Definitions {
 
     /// Ensure that `dunder_all` is populated, synthesising it if `__all__` isn't present
     /// or if `__all__` is present but cannot be statically analyzed.
-    pub fn ensure_dunder_all(&mut self, style: ModuleStyle) {
+    pub(crate) fn ensure_dunder_all(&mut self, style: ModuleStyle) {
         // An `__all__` assigned only inside `if __name__ == "__main__":` never runs at
         // import time, so it must be treated as absent and the default synthesized instead.
         let all_main_guard_only = self
@@ -529,7 +534,7 @@ impl Definitions {
 
     /// Names that are read but not locally defined in this scope.
     /// These are implicit captures from enclosing scopes.
-    pub fn implicit_captures(&self) -> SmallSet<Name> {
+    pub(crate) fn implicit_captures(&self) -> SmallSet<Name> {
         self.name_reads
             .iter()
             .filter(|name| !self.definitions.contains_key(name.as_str()))
@@ -538,7 +543,7 @@ impl Definitions {
     }
 
     /// Add these names to `dunder_all`, if they are defined in the module.
-    pub fn extend_dunder_all(&mut self, extra: &[Name]) {
+    pub(crate) fn extend_dunder_all(&mut self, extra: &[Name]) {
         for name in extra {
             if let Some(def) = self.definitions.get(name) {
                 self.dunder_all

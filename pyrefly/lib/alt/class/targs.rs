@@ -68,7 +68,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Silently promotes a Class to a ClassType, using default type arguments. It is up to the
     /// caller to ensure they are not calling this method on a TypedDict class, which should be
     /// promoted to TypedDict instead of ClassType.
-    pub fn promote_nontypeddict_silently_to_classtype(&self, cls: &Class) -> ClassType {
+    pub(crate) fn promote_nontypeddict_silently_to_classtype(&self, cls: &Class) -> ClassType {
         ClassType::new(
             cls.dupe(),
             self.get_class_tparams(cls)
@@ -143,7 +143,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// specialize(list, [int]) == list[int]
     /// promote(list) == list[Any]
     /// instantiate(list) == list[T]
-    pub fn specialize(
+    pub(crate) fn specialize(
         &self,
         cls: &Class,
         targs: Vec<Type>,
@@ -153,7 +153,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         self.specialize_impl(cls, targs, range, true, errors)
     }
 
-    pub fn specialize_in_base_class(
+    pub(crate) fn specialize_in_base_class(
         &self,
         cls: &Class,
         targs: Vec<Type>,
@@ -182,7 +182,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         forall.apply_targs(targs)
     }
 
-    pub fn specialize_forall(
+    pub(crate) fn specialize_forall(
         &self,
         forall: Forall<Forallable>,
         targs: Vec<Type>,
@@ -192,7 +192,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         self.specialize_forall_impl(forall, targs, range, true, errors)
     }
 
-    pub fn specialize_forall_in_base_class(
+    pub(crate) fn specialize_forall_in_base_class(
         &self,
         forall: Forall<Forallable>,
         targs: Vec<Type>,
@@ -215,7 +215,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// specialize(list, [int]) == list[int]
     /// promote(list) == list[Any]
     /// instantiate(list) == list[T]
-    pub fn promote(&self, cls: &Class, range: TextRange, errors: &ErrorCollector) -> Type {
+    pub(crate) fn promote(&self, cls: &Class, range: TextRange, errors: &ErrorCollector) -> Type {
         self.promote_impl(cls, range, errors, None)
     }
 
@@ -257,7 +257,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         self.type_of_instance(cls, targs)
     }
 
-    pub fn promote_forall(
+    pub(crate) fn promote_forall(
         &self,
         forall: Forall<Forallable>,
         range: TextRange,
@@ -282,7 +282,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Version of `promote` that does not potentially raise errors.
     /// Should only be used for unusual scenarios.
-    pub fn promote_silently(&self, cls: &Class) -> Type {
+    pub(crate) fn promote_silently(&self, cls: &Class) -> Type {
         let targs = self
             .get_class_tparams(cls)
             .map_or_else(TArgs::default, |tparams| {
@@ -311,11 +311,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// specialize(list, [int]) == list[int]
     /// promote(list) == list[Any]
     /// instantiate(list) == list[T]
-    pub fn instantiate(&self, cls: &Class) -> Type {
+    pub(crate) fn instantiate(&self, cls: &Class) -> Type {
         self.type_of_instance(cls, self.targs_of_tparams(cls))
     }
 
-    pub fn instantiate_type_var_tuple(&self) -> (TParams, Type) {
+    pub(crate) fn instantiate_type_var_tuple(&self) -> (TParams, Type) {
         // Synthetic quantified with no user-visible source location. The anchor is
         // TextRange::default() as a sentinel for "no source position". Alpha-equivalence
         // in TypeEqCtx handles pairing with other synthetic quantifieds correctly.
@@ -339,7 +339,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         (tparams, tuple_ty)
     }
 
-    pub fn instantiate_unbounded_tuple(&self) -> (TParams, Type) {
+    pub(crate) fn instantiate_unbounded_tuple(&self) -> (TParams, Type) {
         // Synthetic quantified with no user-visible source location. The anchor is
         // TextRange::default() as a sentinel for "no source position". Alpha-equivalence
         // in TypeEqCtx handles pairing with other synthetic quantifieds correctly.
@@ -365,12 +365,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// classes, this is the type of an instance of this class. Unless you specifically need the
     /// ClassType inside the Type and know you don't have a TypedDict, you should instead use
     /// AnswersSolver::instantiate() to get an instance type.
-    pub fn as_class_type_unchecked(&self, class: &Class) -> ClassType {
+    pub(crate) fn as_class_type_unchecked(&self, class: &Class) -> ClassType {
         ClassType::new(class.dupe(), self.targs_of_tparams(class))
     }
 
     /// Instantiates a class or typed dictionary with fresh variables for its type parameters.
-    pub fn instantiate_fresh_class(&self, cls: &Class) -> (QuantifiedHandle, Type) {
+    pub(crate) fn instantiate_fresh_class(&self, cls: &Class) -> (QuantifiedHandle, Type) {
         let ty = self.instantiate(cls);
         match self.get_class_tparams(cls) {
             Some(tparams) => self
@@ -380,12 +380,15 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn instantiate_fresh_forall(&self, forall: Forall<Forallable>) -> (QuantifiedHandle, Type) {
+    pub(crate) fn instantiate_fresh_forall(
+        &self,
+        forall: Forall<Forallable>,
+    ) -> (QuantifiedHandle, Type) {
         self.solver()
             .fresh_quantified(&forall.tparams, forall.body.as_type(), self.uniques, self)
     }
 
-    pub fn instantiate_fresh_function(
+    pub(crate) fn instantiate_fresh_function(
         &self,
         tparams: &TParams,
         func: Function,
@@ -403,7 +406,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn instantiate_fresh_callable(
+    pub(crate) fn instantiate_fresh_callable(
         &self,
         tparams: &TParams,
         c: Callable,

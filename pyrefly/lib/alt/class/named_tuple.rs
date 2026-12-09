@@ -30,7 +30,11 @@ use crate::error::collector::ErrorCollector;
 const NAMED_TUPLE_REPLACE: Name = Name::new_static("_replace");
 
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
-    pub fn get_named_tuple_elements(&self, cls: &Class, errors: &ErrorCollector) -> SmallSet<Name> {
+    pub(crate) fn get_named_tuple_elements(
+        &self,
+        cls: &Class,
+        errors: &ErrorCollector,
+    ) -> SmallSet<Name> {
         let Some(class_fields) = self.get_class_fields(cls) else {
             return SmallSet::new();
         };
@@ -237,7 +241,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         ClassSynthesizedField::new(ty)
     }
 
-    pub fn get_named_tuple_synthesized_fields(
+    pub(crate) fn get_named_tuple_synthesized_fields(
         &self,
         cls: &Class,
     ) -> Option<ClassSynthesizedFields> {

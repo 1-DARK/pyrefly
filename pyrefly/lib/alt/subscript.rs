@@ -27,7 +27,7 @@ use crate::error::context::ErrorContext;
 
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// When indexing/slicing tuples with literals, try to infer a more precise type
-    pub fn infer_tuple_subscript(
+    pub(crate) fn infer_tuple_subscript(
         &self,
         tuple: Tuple,
         index: &Expr,
@@ -61,7 +61,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn infer_int_tuple_subscript(
+    pub(crate) fn infer_int_tuple_subscript(
         &self,
         int_tuple: &IntTuple,
         index: &Expr,
@@ -424,7 +424,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn subscript_str_literal(
+    pub(crate) fn subscript_str_literal(
         &self,
         value: &str,
         base_type: &Type,
@@ -609,7 +609,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn subscript_bytes_literal(
+    pub(crate) fn subscript_bytes_literal(
         &self,
         bytes: &[u8],
         index_expr: &Expr,

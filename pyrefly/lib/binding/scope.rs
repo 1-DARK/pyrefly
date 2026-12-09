@@ -171,14 +171,14 @@ pub(crate) struct NameWriteInfo {
     /// The annotation associated with this name in the current scope stack, if
     /// any. Used both for contextual typing and because write operations must
     /// have values assignable to the annotated type.
-    pub annotation: Option<Idx<KeyAnnotation>>,
+    pub(crate) annotation: Option<Idx<KeyAnnotation>>,
     /// If this name has multiple assignments - in which case we need to create an
     /// `Anywhere` binding and record each assignment in it's Phi binding - this is
     /// the text range used for the `Anywhere`.
     ///
     /// If this name only has one assignment, we will skip the `Anywhere` as
     /// an optimization, and this field will be `None`.
-    pub anywhere_range: Option<TextRange>,
+    pub(crate) anywhere_range: Option<TextRange>,
 }
 
 #[derive(Clone, Debug)]
@@ -218,10 +218,10 @@ impl MutableCaptureError {
 pub(crate) struct OuterCaptureInfo {
     /// The flow value idx from the nearest enclosing local scope, if the
     /// variable is not reassigned after the function definition.
-    pub value_idx: Option<FlowIdx>,
+    pub(crate) value_idx: Option<FlowIdx>,
     /// The narrow idx, if the outer scope has an active type-guard narrow
     /// and the variable is not reassigned after the function definition.
-    pub narrow_idx: Option<FlowIdx>,
+    pub(crate) narrow_idx: Option<FlowIdx>,
 }
 
 /// A name defined in a module, which needs to be convertible to an export.
@@ -1179,19 +1179,19 @@ impl FlowStyle {
 /// indexes, which get stored in various Binding nodes, must be valid.
 #[derive(Debug, Clone)]
 pub(crate) struct ClassIndices {
-    pub def_index: ClassDefId,
+    pub(crate) def_index: ClassDefId,
     /// Which of the classes with the same path the class is, in source order.
-    pub path_index: u32,
-    pub class_idx: Idx<KeyClass>,
-    pub class_object_idx: Idx<Key>,
-    pub base_type_idx: Idx<KeyClassBaseType>,
-    pub metadata_idx: Idx<KeyClassMetadata>,
-    pub mro_idx: Idx<KeyClassMro>,
-    pub disjoint_base_idx: Idx<KeyClassDisjointBase>,
-    pub synthesized_fields_idx: Idx<KeyClassSynthesizedFields>,
-    pub variance_idx: Idx<KeyVariance>,
-    pub class_checks_idx: Idx<KeyClassChecks>,
-    pub abstract_class_check_idx: Idx<KeyAbstractClassCheck>,
+    pub(crate) path_index: u32,
+    pub(crate) class_idx: Idx<KeyClass>,
+    pub(crate) class_object_idx: Idx<Key>,
+    pub(crate) base_type_idx: Idx<KeyClassBaseType>,
+    pub(crate) metadata_idx: Idx<KeyClassMetadata>,
+    pub(crate) mro_idx: Idx<KeyClassMro>,
+    pub(crate) disjoint_base_idx: Idx<KeyClassDisjointBase>,
+    pub(crate) synthesized_fields_idx: Idx<KeyClassSynthesizedFields>,
+    pub(crate) variance_idx: Idx<KeyVariance>,
+    pub(crate) class_checks_idx: Idx<KeyClassChecks>,
+    pub(crate) abstract_class_check_idx: Idx<KeyAbstractClassCheck>,
 }
 
 #[derive(Clone, Debug)]
@@ -1314,34 +1314,34 @@ fn is_test_setup_method(method_name: &Name) -> bool {
 #[derive(Default, Clone, Debug)]
 pub(crate) struct YieldsAndReturns {
     /// Each return's key, statement, reachability, and narrowed parameters.
-    pub returns: Vec<(Idx<Key>, StmtReturn, bool, Box<[Idx<Key>]>)>,
-    pub yields: Vec<(Idx<KeyYield>, ExprYield, bool)>,
-    pub yield_froms: Vec<(Idx<KeyYieldFrom>, ExprYieldFrom, bool)>,
+    pub(crate) returns: Vec<(Idx<Key>, StmtReturn, bool, Box<[Idx<Key>]>)>,
+    pub(crate) yields: Vec<(Idx<KeyYield>, ExprYield, bool)>,
+    pub(crate) yield_froms: Vec<(Idx<KeyYieldFrom>, ExprYieldFrom, bool)>,
     /// Whether this function syntactically contains `yield` or `yield from`.
     /// Python determines generator status at compile time regardless of
     /// reachability, so this is set even for yields inside dead code like
     /// `if False:`. The `yields`/`yield_froms` vectors may be empty when this
     /// is true, because dead-code branches are not traversed during binding.
-    pub is_generator: bool,
+    pub(crate) is_generator: bool,
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct InstanceAttribute {
-    pub values: Vec<ExprOrBinding>,
-    pub annotation: Option<Idx<KeyAnnotation>>,
-    pub range: TextRange,
-    pub receiver_kind: MethodSelfKind,
+    pub(crate) values: Vec<ExprOrBinding>,
+    pub(crate) annotation: Option<Idx<KeyAnnotation>>,
+    pub(crate) range: TextRange,
+    pub(crate) receiver_kind: MethodSelfKind,
     /// Whether some write assigns a value, rather than only annotating the attribute.
-    pub has_value: bool,
+    pub(crate) has_value: bool,
     /// A definition in the method's own body, rather than in a nested function body.
-    pub defined_in_method_body: bool,
+    pub(crate) defined_in_method_body: bool,
 }
 
 /// An attribute assigned in a method, with its initialization at the end of the method.
 #[derive(Clone, Debug)]
 pub(crate) struct MethodAttribute {
-    pub attribute: InstanceAttribute,
-    pub initialized: InitializationStatus,
+    pub(crate) attribute: InstanceAttribute,
+    pub(crate) initialized: InitializationStatus,
 }
 
 /// Attribute initialization combined over the reachable `return`s of a method.
@@ -1455,20 +1455,20 @@ struct VariableUsage {
 
 #[derive(Clone, Debug)]
 pub(crate) struct UnusedParameter {
-    pub name: Name,
-    pub range: TextRange,
+    pub(crate) name: Name,
+    pub(crate) range: TextRange,
 }
 
 #[derive(Clone, Debug)]
-pub struct UnusedImport {
-    pub name: Name,
-    pub range: TextRange,
+pub(crate) struct UnusedImport {
+    pub(crate) name: Name,
+    pub(crate) range: TextRange,
 }
 
 #[derive(Clone, Debug)]
-pub struct UnusedVariable {
-    pub name: Name,
-    pub range: TextRange,
+pub(crate) struct UnusedVariable {
+    pub(crate) name: Name,
+    pub(crate) range: TextRange,
 }
 
 impl ScopeFunction {
@@ -1619,10 +1619,10 @@ pub(crate) struct FinallyStart {
 /// from the end of that body.
 pub(crate) struct FinallyWrites {
     /// The names it assigns.
-    pub names: SmallSet<Name>,
+    pub(crate) names: SmallSet<Name>,
     /// The names whose attributes or items it assigns, with those attributes, or `None` if it
     /// assigns an item of the name.
-    pub facets: SmallMap<Name, Option<SmallSet<Name>>>,
+    pub(crate) facets: SmallMap<Name, Option<SmallSet<Name>>>,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -1998,9 +1998,9 @@ impl ScopeTreeNode {
 
 /// The receiver, source identifier and receiver policy of a method attribute assignment.
 pub(crate) struct SelfAttrAssignTarget<'a> {
-    pub receiver: &'a Expr,
-    pub name: &'a Identifier,
-    pub instance_only: bool,
+    pub(crate) receiver: &'a Expr,
+    pub(crate) name: &'a Identifier,
+    pub(crate) instance_only: bool,
 }
 
 /// Scopes keep track of the current stack of the scopes we are in.

@@ -39,10 +39,10 @@ use crate::error::collector::ErrorCollector;
 /// Definition-site facts about a decorated function, used to validate it when it is a
 /// `@singledispatch` dispatcher.
 pub(crate) struct DispatcherDef<'a> {
-    pub params: &'a [Param],
-    pub id_range: TextRange,
-    pub defining_cls: Option<&'a Class>,
-    pub is_staticmethod: bool,
+    pub(crate) params: &'a [Param],
+    pub(crate) id_range: TextRange,
+    pub(crate) defining_cls: Option<&'a Class>,
+    pub(crate) is_staticmethod: bool,
 }
 
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {

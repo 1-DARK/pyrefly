@@ -123,7 +123,7 @@ enum PydanticParamKey {
 }
 
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
-    pub fn get_pydantic_root_model_type_via_mro(
+    pub(crate) fn get_pydantic_root_model_type_via_mro(
         &self,
         class: &Class,
         metadata: &ClassMetadata,
@@ -149,7 +149,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         None
     }
 
-    pub fn get_pydantic_root_model_init(
+    pub(crate) fn get_pydantic_root_model_init(
         &self,
         cls: &Class,
         root_model_type: Type,
@@ -222,7 +222,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Synthesizes BaseModel's typed signature or exposes an inherited nonstandard implementation.
-    pub fn get_pydantic_model_construct(
+    pub(crate) fn get_pydantic_model_construct(
         &self,
         cls: &Class,
         dataclass: &DataclassMetadata,
@@ -279,7 +279,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         Some(ClassSynthesizedField::new(ty))
     }
 
-    pub fn get_pydantic_root_model_class_field_type(
+    pub(crate) fn get_pydantic_root_model_class_field_type(
         &self,
         cls: &Class,
         attr_name: &Name,
@@ -299,7 +299,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         )
     }
 
-    pub fn is_pydantic_strict_metadata(&self, ty: &Type) -> bool {
+    pub(crate) fn is_pydantic_strict_metadata(&self, ty: &Type) -> bool {
         match ty {
             Type::ClassType(cls) => cls.is(KnownClass::PydanticStrict),
             _ => false,
@@ -388,7 +388,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Returns Some(root_type) if the type is a RootModel, None otherwise.
     /// For unions containing multiple RootModels, extracts and returns a union of all their inner types.
     /// Recursively expands nested RootModels (e.g., RootModel[RootModel[int]] expands to RootModel[int] | int).
-    pub fn extract_root_model_inner_type(&self, ty: &Type) -> Option<Type> {
+    pub(crate) fn extract_root_model_inner_type(&self, ty: &Type) -> Option<Type> {
         match ty {
             Type::Union(f) => {
                 let root_types: Vec<Type> = f
@@ -435,7 +435,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn pydantic_config(
+    pub(crate) fn pydantic_config(
         &self,
         bases_with_metadata: &[(Class, &ClassMetadata)],
         pydantic_config_dict: &PydanticConfigDict,
@@ -737,7 +737,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             .and_then(|(_, ann)| ann.get_type().as_bool())
     }
 
-    pub fn check_pydantic_range_constraints(
+    pub(crate) fn check_pydantic_range_constraints(
         &self,
         field_name: &Name,
         field_ty: &Type,
@@ -922,7 +922,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// A class-owned schema can replace a field or union branch's input validation.
-    pub fn pydantic_type_has_custom_schema(&self, ty: &Type) -> bool {
+    pub(crate) fn pydantic_type_has_custom_schema(&self, ty: &Type) -> bool {
         match ty {
             Type::ClassType(cls) => self
                 .get_non_synthesized_class_member_and_defining_class(
@@ -986,7 +986,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Extract Pydantic Field metadata from an annotation binding.
     /// This handles the Pydantic-specific pattern where fields can be declared as:
     /// `field: Annotated[some_type, Field(some_keyword=<value>)]`
-    pub fn extract_pydantic_field_from_annotation(
+    pub(crate) fn extract_pydantic_field_from_annotation(
         &self,
         annot: Idx<KeyAnnotation>,
         field_name: &Name,
@@ -1090,7 +1090,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         None
     }
 
-    pub fn check_pydantic_argument_constraints(
+    pub(crate) fn check_pydantic_argument_constraints(
         &self,
         cls: &Class,
         dataclass: &DataclassMetadata,
@@ -1135,7 +1135,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Check literal input only when the call uses Pydantic's built-in implementation.
-    pub fn check_pydantic_model_validate_constraints(
+    pub(crate) fn check_pydantic_model_validate_constraints(
         &self,
         callee: &Type,
         args: &[Expr],

@@ -52,7 +52,7 @@ use crate::error::collector::ErrorCollector;
 
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Handle partial application, retaining a nominal descriptor for `partialmethod`.
-    pub fn call_functools_partial(
+    pub(crate) fn call_functools_partial(
         &self,
         partial_ty: &Type,
         args: &[CallArg],

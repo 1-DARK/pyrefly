@@ -224,7 +224,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn class_metadata_of(
+    pub(crate) fn class_metadata_of(
         &self,
         cls: &Class,
         bases: &[BaseClass],
@@ -1416,7 +1416,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// messages. `Protocol` is a soft reject (diagnostic only; it still becomes a
     /// dataclass at runtime); `Enum`/`TypedDict`/`NamedTuple` are hard rejects.
     /// Returns `true` on a hard reject so the decorator path can abort metadata.
-    pub fn report_forbidden_dataclass_target(
+    pub(crate) fn report_forbidden_dataclass_target(
         &self,
         name: &Name,
         is_protocol: bool,
@@ -2165,7 +2165,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn calculate_class_mro(&self, cls: &Class, errors: &ErrorCollector) -> ClassMro {
+    pub(crate) fn calculate_class_mro(&self, cls: &Class, errors: &ErrorCollector) -> ClassMro {
         let bases = self.get_base_types_for_class(cls);
         let bases_with_mros: Vec<_> = bases
             .iter()
@@ -2189,7 +2189,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ///
     /// This is the first point where both metadata and MRO are available, so
     /// generated dataclass slots are handled here rather than in `ClassMetadata`.
-    pub fn calculate_class_disjoint_base(
+    pub(crate) fn calculate_class_disjoint_base(
         &self,
         cls: &Class,
         errors: &ErrorCollector,
@@ -2329,7 +2329,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         true
     }
 
-    pub fn calculate_abstract_members(&self, cls: &Class) -> AbstractClassMembers {
+    pub(crate) fn calculate_abstract_members(&self, cls: &Class) -> AbstractClassMembers {
         if cls.is(KnownClass::TypeshedTypedDictFallback) {
             // TypedDictFallback is a fake base for TypedDict classes. Typeshed models it as
             // inheriting from Mapping for convenience, but it should not get Mapping's
@@ -2382,7 +2382,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         AbstractClassMembers::new(abstract_members)
     }
 
-    pub fn is_subclassable(&self, class: &Class) -> bool {
+    pub(crate) fn is_subclassable(&self, class: &Class) -> bool {
         !self.get_metadata_for_class(class).is_final()
             && (self.get_enum_from_class(class).is_none()
                 || self.get_enum_members(class).is_empty())

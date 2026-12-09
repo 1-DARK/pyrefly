@@ -33,9 +33,9 @@ use crate::binding::def_rows::DefRows;
 
 /// Metadata for a single class definition, populated during binding.
 #[derive(Debug, Clone)]
-pub struct ClassMetadata {
+pub(crate) struct ClassMetadata {
     /// The definition data of the class, which a `TypeEnv` reads for a `Class` of this module.
-    pub def: ClassDef,
+    pub(crate) def: ClassDef,
     /// The fields are all the names declared on the class that we were able to detect
     /// from an AST traversal, which includes:
     /// - any name defined in the class body (e.g. by assignment or a def statement)
@@ -45,7 +45,7 @@ pub struct ClassMetadata {
     /// The last case may include names that are actually declared in a parent class,
     /// because at binding time we cannot know that so we have to treat assignment
     /// as potentially defining a field that would not otherwise exist.
-    pub fields: ClassFields,
+    pub(crate) fields: ClassFields,
 }
 
 impl ClassMetadata {
@@ -70,11 +70,11 @@ impl ClassMetadata {
 
 /// What differs between two versions of a class's row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ClassRowChange {
+pub(crate) struct ClassRowChange {
     /// The fields that the class declares.
-    pub fields: bool,
+    pub(crate) fields: bool,
     /// The class's definition facts (see `ClassDef::same_definition`).
-    pub def: bool,
+    pub(crate) def: bool,
 }
 
 /// Metadata collected during the binding phase for all classes, functions and declarations of type
@@ -85,7 +85,7 @@ pub struct ClassRowChange {
 /// borrow through the `Arc` rather than cloning it, avoiding contended
 /// atomic reference count operations.
 #[derive(Debug, Clone)]
-pub struct BindingsMetadata {
+pub(crate) struct BindingsMetadata {
     /// The row of each class.
     classes: DefRows<ClassDefId, ClassMetadata>,
     /// The row of each declaration of a type variable, `ParamSpec`, `TypeVarTuple`, PEP 695 type
@@ -111,7 +111,7 @@ pub struct BindingsMetadata {
 }
 
 impl BindingsMetadata {
-    pub fn new(module: &Module) -> Self {
+    pub(crate) fn new(module: &Module) -> Self {
         Self {
             classes: DefRows::new(),
             declarations: DefRows::new(),
@@ -127,7 +127,7 @@ impl BindingsMetadata {
     /// Record a class under `id`, told apart from the earlier classes with the same id (see
     /// `ClassDefId::disambiguate`), with a placeholder row that the binding of the class definition
     /// replaces, and return the id it is recorded under.
-    pub fn push_class(&mut self, id: ClassDefId) -> ClassDefId {
+    pub(crate) fn push_class(&mut self, id: ClassDefId) -> ClassDefId {
         let id = id.disambiguate(|id| self.classes.position(id).is_some());
         self.classes.push(id, self.placeholder.clone());
         id
@@ -135,7 +135,11 @@ impl BindingsMetadata {
 
     /// Record the declaration `row` under `id`, told apart from the earlier declarations with the
     /// same id (see `DeclarationId::disambiguate`), and return the id it is recorded under.
-    pub fn push_declaration(&mut self, id: DeclarationId, row: DeclarationRow) -> DeclarationId {
+    pub(crate) fn push_declaration(
+        &mut self,
+        id: DeclarationId,
+        row: DeclarationRow,
+    ) -> DeclarationId {
         let id = id.disambiguate(|id| self.declarations.position(id).is_some());
         self.declarations.push(id, row);
         id
@@ -143,20 +147,20 @@ impl BindingsMetadata {
 
     /// The row of the declaration with `id`, or the module's placeholder row if the module does
     /// not have it, because the module was rebuilt without it during this epoch.
-    pub fn get_declaration_or_placeholder(&self, id: DeclarationId) -> &DeclarationRow {
+    pub(crate) fn get_declaration_or_placeholder(&self, id: DeclarationId) -> &DeclarationRow {
         self.declarations
             .get(id)
             .unwrap_or(&self.declaration_placeholder)
     }
 
-    pub fn get_class(&self, id: ClassDefId) -> &ClassMetadata {
+    pub(crate) fn get_class(&self, id: ClassDefId) -> &ClassMetadata {
         self.get_class_checked(id)
             .expect("the binding records every class of its module")
     }
 
     /// The row of the class with `id`, or `None` if the module does not have it, because the id
     /// is stale after an incremental rebuild.
-    pub fn get_class_checked(&self, id: ClassDefId) -> Option<&ClassMetadata> {
+    pub(crate) fn get_class_checked(&self, id: ClassDefId) -> Option<&ClassMetadata> {
         self.classes.get(id)
     }
 
@@ -165,24 +169,24 @@ impl BindingsMetadata {
     /// this epoch. A reader of the placeholder has recorded a dependency on the class, and the
     /// rebuilt module reports the missing row as changed (see `changed_class_rows`), so the reader
     /// is recomputed in the next epoch.
-    pub fn get_class_or_placeholder(&self, id: ClassDefId) -> &ClassMetadata {
+    pub(crate) fn get_class_or_placeholder(&self, id: ClassDefId) -> &ClassMetadata {
         self.get_class_checked(id).unwrap_or(&self.placeholder)
     }
 
-    pub fn get_class_mut(&mut self, id: ClassDefId) -> &mut ClassMetadata {
+    pub(crate) fn get_class_mut(&mut self, id: ClassDefId) -> &mut ClassMetadata {
         self.classes
             .get_mut(id)
             .expect("the binding records every class of its module")
     }
 
     /// The position of the class with `id` among the classes of the module, in source order.
-    pub fn class_position(&self, id: ClassDefId) -> Option<usize> {
+    pub(crate) fn class_position(&self, id: ClassDefId) -> Option<usize> {
         self.classes.position(id)
     }
 
     /// Record the function `def` under `id`, told apart from the earlier functions with the same
     /// id (see `FuncDefIndex::disambiguate`), and return the id it is recorded under.
-    pub fn push_function(&mut self, id: FuncDefIndex, def: FuncDef) -> FuncDefIndex {
+    pub(crate) fn push_function(&mut self, id: FuncDefIndex, def: FuncDef) -> FuncDefIndex {
         let id = id.disambiguate(|id| self.functions.position(id).is_some());
         self.functions.push(id, def);
         id
@@ -190,30 +194,34 @@ impl BindingsMetadata {
 
     /// The row of the function with `id`, or `None` if the module does not have it, because the id
     /// is stale after an incremental rebuild.
-    pub fn get_function_checked(&self, id: FuncDefIndex) -> Option<&FuncDef> {
+    pub(crate) fn get_function_checked(&self, id: FuncDefIndex) -> Option<&FuncDef> {
         self.functions.get(id)
     }
 
     /// The row of the function with `id`, or the module's placeholder row if the module does not
     /// have it, because the module was rebuilt without it during this epoch.
-    pub fn get_function_or_placeholder(&self, id: FuncDefIndex) -> &FuncDef {
+    pub(crate) fn get_function_or_placeholder(&self, id: FuncDefIndex) -> &FuncDef {
         self.get_function_checked(id)
             .unwrap_or(&self.function_placeholder)
     }
 
     /// The position of the function with `id` among the functions of the module, in source order.
-    pub fn function_position(&self, id: FuncDefIndex) -> Option<usize> {
+    pub(crate) fn function_position(&self, id: FuncDefIndex) -> Option<usize> {
         self.functions.position(id)
     }
 
     /// The ids and rows of the functions of the module, in no particular order.
-    pub fn functions(&self) -> impl Iterator<Item = (&FuncDefIndex, &FuncDef)> {
+    pub(crate) fn functions(&self) -> impl Iterator<Item = (&FuncDefIndex, &FuncDef)> {
         self.functions.iter()
     }
 
     /// Record the type alias `def` under `id`, told apart from the earlier type aliases with the
     /// same id (see `TypeAliasIndex::disambiguate`), and return the id it is recorded under.
-    pub fn push_type_alias(&mut self, id: TypeAliasIndex, def: TypeAliasDef) -> TypeAliasIndex {
+    pub(crate) fn push_type_alias(
+        &mut self,
+        id: TypeAliasIndex,
+        def: TypeAliasDef,
+    ) -> TypeAliasIndex {
         let id = id.disambiguate(|id| self.type_aliases.position(id).is_some());
         self.type_aliases.push(id, def);
         id
@@ -221,21 +229,21 @@ impl BindingsMetadata {
 
     /// The row of the type alias with `id`, or the module's placeholder row if the module does not
     /// have it, because the module was rebuilt without it during this epoch.
-    pub fn get_type_alias_or_placeholder(&self, id: TypeAliasIndex) -> &TypeAliasDef {
+    pub(crate) fn get_type_alias_or_placeholder(&self, id: TypeAliasIndex) -> &TypeAliasDef {
         self.type_aliases
             .get(id)
             .unwrap_or(&self.type_alias_placeholder)
     }
 
     /// Release the spare capacity of the rows once the module is bound.
-    pub fn finish(&mut self) {
+    pub(crate) fn finish(&mut self) {
         self.classes.shrink_to_fit();
         self.functions.shrink_to_fit();
         self.type_aliases.shrink_to_fit();
         self.declarations.shrink_to_fit();
     }
 
-    pub fn get_function_mut(&mut self, id: FuncDefIndex) -> &mut FuncDef {
+    pub(crate) fn get_function_mut(&mut self, id: FuncDefIndex) -> &mut FuncDef {
         self.functions
             .get_mut(id)
             .expect("the binding records every function of its module")
@@ -244,7 +252,7 @@ impl BindingsMetadata {
     /// The classes whose rows differ between `self` and `other`, and what differs. Rows are
     /// compared by id, wherever in the file their classes are, so moving a class changes nothing.
     /// A class that only one of them has counts as a change to both its fields and its definition.
-    pub fn changed_class_rows<'a>(
+    pub(crate) fn changed_class_rows<'a>(
         &'a self,
         other: &'a Self,
     ) -> impl Iterator<Item = (ClassDefId, ClassRowChange)> + 'a {

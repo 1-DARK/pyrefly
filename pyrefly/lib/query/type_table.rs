@@ -39,14 +39,14 @@ use crate::query::typed_dict_traits;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct LocatedTypeTableRef {
-    pub location: PythonASTRange,
+    pub(crate) location: PythonASTRange,
     #[serde(rename = "type")]
-    pub type_index: usize,
+    pub(crate) type_index: usize,
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-pub enum IndexedTypeShapeKind {
+pub(crate) enum IndexedTypeShapeKind {
     Named {
         name: String,
         args: Vec<usize>,
@@ -75,8 +75,8 @@ pub enum IndexedTypeShapeKind {
 #[derive(Debug, Clone, Eq, PartialEq, Serialize)]
 pub struct SerializedTypeTableEntry {
     #[serde(flatten)]
-    pub kind: IndexedTypeShapeKind,
-    pub hash: u64,
+    pub(crate) kind: IndexedTypeShapeKind,
+    pub(crate) hash: u64,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]

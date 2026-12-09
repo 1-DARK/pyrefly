@@ -66,7 +66,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         ClassSynthesizedField::new(ty)
     }
 
-    pub fn get_new_type_synthesized_fields(&self, cls: &Class) -> Option<ClassSynthesizedFields> {
+    pub(crate) fn get_new_type_synthesized_fields(
+        &self,
+        cls: &Class,
+    ) -> Option<ClassSynthesizedFields> {
         let metadata = self.get_metadata_for_class(cls);
 
         let base_classes = metadata.base_class_objects();

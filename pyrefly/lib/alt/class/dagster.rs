@@ -25,7 +25,7 @@ const PARTIAL_RESOURCE: Name = Name::new_static("PartialResource");
 const RESOURCE_DEFINITION: Name = Name::new_static("ResourceDefinition");
 
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
-    pub fn has_dagster_resource_metaclass(&self, metadata: &ClassMetadata) -> bool {
+    pub(crate) fn has_dagster_resource_metaclass(&self, metadata: &ClassMetadata) -> bool {
         let Some(metaclass) = metadata.custom_metaclass() else {
             return false;
         };
@@ -37,7 +37,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             .any(|base| base.class_object().is(KnownClass::DagsterBaseResourceMeta))
     }
 
-    pub fn dagster_rewrites_annotation(&self, annotation: &Expr) -> bool {
+    pub(crate) fn dagster_rewrites_annotation(&self, annotation: &Expr) -> bool {
         let errors = self.error_swallower();
         match annotation {
             Expr::Subscript(subscript) => matches!(
@@ -63,7 +63,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn get_dagster_init_field_type(&self, ty: &Type) -> Option<Type> {
+    pub(crate) fn get_dagster_init_field_type(&self, ty: &Type) -> Option<Type> {
         let Type::ClassType(field) = ty else {
             return None;
         };

@@ -23,7 +23,7 @@ use crate::export::special::SpecialExport;
 
 /// We only recognize a small subset of syntactical forms for expression that may appear on base classes
 #[derive(Debug, Clone)]
-pub enum BaseClassExpr {
+pub(crate) enum BaseClassExpr {
     Name(ExprName),
     Attribute {
         value: Box<BaseClassExpr>,
@@ -49,7 +49,7 @@ impl Ranged for BaseClassExpr {
 
 impl BaseClassExpr {
     /// Reconstruct a type expression only when annotation-specific parsing needs it.
-    pub fn to_expr(&self) -> Expr {
+    pub(crate) fn to_expr(&self) -> Expr {
         match self {
             Self::Name(name) => Expr::Name(name.clone()),
             Self::Attribute { value, attr, range } => Expr::Attribute(ExprAttribute {
@@ -73,7 +73,7 @@ impl BaseClassExpr {
         }
     }
 
-    pub fn from_expr(expr: &Expr) -> Option<Self> {
+    pub(crate) fn from_expr(expr: &Expr) -> Option<Self> {
         match expr {
             Expr::Name(x) => Some(Self::Name(x.clone())),
             Expr::Attribute(x) => {
@@ -100,10 +100,10 @@ impl BaseClassExpr {
 /// A call expression in the base class list of a `class` statement. Its value is only known
 /// after solving the call. The wrapped expression is always an `Expr::Call`.
 #[derive(Debug, Clone)]
-pub struct BaseClassCall(Expr);
+pub(crate) struct BaseClassCall(Expr);
 
 impl BaseClassCall {
-    pub fn as_expr(&self) -> &Expr {
+    pub(crate) fn as_expr(&self) -> &Expr {
         &self.0
     }
 }
@@ -126,16 +126,16 @@ pub(crate) enum BaseClassSite {
 }
 
 #[derive(Debug, Clone)]
-pub enum BaseClassGenericKind {
+pub(crate) enum BaseClassGenericKind {
     Generic,
     Protocol,
 }
 
 #[derive(Debug, Clone)]
-pub struct BaseClassGeneric {
-    pub kind: BaseClassGenericKind,
-    pub args: Box<[Expr]>,
-    pub range: TextRange,
+pub(crate) struct BaseClassGeneric {
+    pub(crate) kind: BaseClassGenericKind,
+    pub(crate) args: Box<[Expr]>,
+    pub(crate) range: TextRange,
 }
 
 impl Ranged for BaseClassGeneric {
@@ -148,7 +148,7 @@ impl Ranged for BaseClassGeneric {
 /// binding-level work of finding legacy type parameters versus the type-level
 /// work of computing inheritance information and the MRO.
 #[derive(Debug, Clone)]
-pub enum BaseClass {
+pub(crate) enum BaseClass {
     TypedDict(TextRange),
     Generic(BaseClassGeneric),
     BaseClassExpr(BaseClassExpr),
@@ -168,14 +168,14 @@ pub enum BaseClass {
 }
 
 impl BaseClass {
-    pub fn is_generic(&self) -> bool {
+    pub(crate) fn is_generic(&self) -> bool {
         match self {
             BaseClass::Generic(x) if !x.args.is_empty() => true,
             _ => false,
         }
     }
 
-    pub fn is_typed_dict(&self) -> bool {
+    pub(crate) fn is_typed_dict(&self) -> bool {
         match self {
             BaseClass::TypedDict(_) => true,
             _ => false,

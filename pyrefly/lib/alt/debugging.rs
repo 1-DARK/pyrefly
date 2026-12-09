@@ -30,8 +30,9 @@ use crate::dispatch_anyidx;
 ///   if debug {
 ///      ... dump some information that would be too verbose if printed for stdlib modules ...
 ///   }
+#[expect(dead_code, reason = "Helpers for ad hoc debugging")]
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
-    pub fn show_idx<K>(&self, idx: Idx<K>) -> String
+    pub(crate) fn show_idx<K>(&self, idx: Idx<K>) -> String
     where
         K: Keyed,
         BindingTable: TableKeyed<K, Value = BindingEntry<K>>,
@@ -43,7 +44,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         )
     }
 
-    pub fn show_binding_generic<K>(&self, binding: &K::Value) -> String
+    pub(crate) fn show_binding_generic<K>(&self, binding: &K::Value) -> String
     where
         K: Keyed,
         BindingTable: TableKeyed<K, Value = BindingEntry<K>>,
@@ -51,22 +52,22 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         format!("{}", binding.display_with(self.bindings()))
     }
 
-    pub fn show_binding(&self, binding: &Binding) -> String {
+    pub(crate) fn show_binding(&self, binding: &Binding) -> String {
         self.show_binding_generic::<Key>(binding)
     }
 
-    pub fn show_binding_for<K: Keyed>(&self, idx: Idx<K>) -> String
+    pub(crate) fn show_binding_for<K: Keyed>(&self, idx: Idx<K>) -> String
     where
         BindingTable: TableKeyed<K, Value = BindingEntry<K>>,
     {
         format!("{}", self.bindings().get(idx).display_with(self.bindings()))
     }
 
-    pub fn show_current_module(&self) -> String {
+    pub(crate) fn show_current_module(&self) -> String {
         format!("{}", self.module().name())
     }
 
-    pub fn show_current_idx(&self) -> String {
+    pub(crate) fn show_current_idx(&self) -> String {
         match self.stack().peek() {
             None => {
                 // In practice we'll never hit this debugging, but there's no need to panic if we do.
@@ -76,7 +77,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn show_current_binding(&self) -> String {
+    pub(crate) fn show_current_binding(&self) -> String {
         match self.stack().peek() {
             None => {
                 // In practice we'll never hit this debugging, but there's no need to panic if we do.
@@ -90,7 +91,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn show_current_stack(&self) -> impl Iterator<Item = String> {
+    pub(crate) fn show_current_stack(&self) -> impl Iterator<Item = String> {
         self.stack()
             .into_vec()
             .into_iter()
@@ -100,7 +101,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     // Get a printable representation of the current cycle.
     //
     // Panics if called when there is no cycle (should only be used to debug cycle breaking).
-    pub fn show_current_cycle(&self) -> impl Iterator<Item = String> {
+    pub(crate) fn show_current_cycle(&self) -> impl Iterator<Item = String> {
         self.stack()
             .current_cycle()
             .unwrap()

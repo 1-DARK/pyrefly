@@ -30,7 +30,7 @@ use crate::error::collector::ErrorCollector;
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Calculate class type parameters in the case where we were able to predetermine
     /// syntactically (from looking at the base class expressions) that there are no legacy type variables.
-    pub fn calculate_class_tparams_no_legacy(
+    pub(crate) fn calculate_class_tparams_no_legacy(
         &self,
         name: &Identifier,
         scoped_type_params: Option<&TypeParams>,
@@ -40,7 +40,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         self.finalize_class_tparams(name.range, tparams, errors)
     }
 
-    pub fn calculate_class_tparams(
+    pub(crate) fn calculate_class_tparams(
         &self,
         name: &Identifier,
         scoped_type_params: Option<&TypeParams>,
@@ -153,7 +153,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ///
     /// Returns the shared `Arc` rather than its contents, so a caller needing
     /// ownership can `dupe` it without the answer being cloned.
-    pub fn get_class_tparams<'b>(&'b self, class: &'b Class) -> Option<&'b Arc<TParams>> {
+    pub(crate) fn get_class_tparams<'b>(&'b self, class: &'b Class) -> Option<&'b Arc<TParams>> {
         if !class.has_tparams(self) {
             return None;
         }

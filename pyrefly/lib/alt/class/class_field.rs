@@ -127,7 +127,7 @@ use crate::solver::solver::SubsetError;
 /// Whether a read-write attribute resolves to a method. Assignment to a method is allowed, but
 /// it is reported as `method-assign`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum IsMethod {
+pub(crate) enum IsMethod {
     Yes,
     No,
 }
@@ -136,27 +136,27 @@ pub enum IsMethod {
 /// declares, like a synthesized Django or `functools.partialmethod` attribute, has no declaring
 /// class.
 #[derive(Debug, Clone)]
-pub struct FoundClassAttribute {
-    pub attribute: ClassAttribute,
-    pub declaring_class: Option<Class>,
+pub(crate) struct FoundClassAttribute {
+    pub(crate) attribute: ClassAttribute,
+    pub(crate) declaring_class: Option<Class>,
 }
 
 impl FoundClassAttribute {
-    pub fn declared(attribute: ClassAttribute, declaring_class: Class) -> Self {
+    pub(crate) fn declared(attribute: ClassAttribute, declaring_class: Class) -> Self {
         Self {
             attribute,
             declaring_class: Some(declaring_class),
         }
     }
 
-    pub fn synthesized(attribute: ClassAttribute) -> Self {
+    pub(crate) fn synthesized(attribute: ClassAttribute) -> Self {
         Self {
             attribute,
             declaring_class: None,
         }
     }
 
-    pub fn map(self, f: impl FnOnce(ClassAttribute) -> ClassAttribute) -> Self {
+    pub(crate) fn map(self, f: impl FnOnce(ClassAttribute) -> ClassAttribute) -> Self {
         Self {
             attribute: f(self.attribute),
             declaring_class: self.declaring_class,
@@ -167,7 +167,7 @@ impl FoundClassAttribute {
 /// The result of looking up an attribute access on a class (either as an instance or a
 /// class access, and possibly through a special case lookup such as a type var with a bound).
 #[derive(Debug, Clone)]
-pub enum ClassAttribute {
+pub(crate) enum ClassAttribute {
     /// A read-write attribute with a read type and an optional distinct assignment type.
     ReadWrite {
         read_type: Type,
@@ -202,7 +202,7 @@ pub enum ClassAttribute {
 }
 
 impl ClassAttribute {
-    pub fn read_write(ty: Type) -> Self {
+    pub(crate) fn read_write(ty: Type) -> Self {
         Self::ReadWrite {
             read_type: ty,
             is_method: IsMethod::No,
@@ -213,7 +213,7 @@ impl ClassAttribute {
 
     /// Like [`read_write`](Self::read_write) but marks the attribute as a
     /// class-body-declared instance variable (annotated, not `ClassVar`).
-    pub fn read_write_instance_var(ty: Type) -> Self {
+    pub(crate) fn read_write_instance_var(ty: Type) -> Self {
         Self::ReadWrite {
             read_type: ty,
             is_method: IsMethod::No,
@@ -222,19 +222,19 @@ impl ClassAttribute {
         }
     }
 
-    pub fn read_only(ty: Type, reason: ReadOnlyReason) -> Self {
+    pub(crate) fn read_only(ty: Type, reason: ReadOnlyReason) -> Self {
         Self::ReadOnly(ty, reason)
     }
 
-    pub fn no_access(reason: NoAccessReason) -> Self {
+    pub(crate) fn no_access(reason: NoAccessReason) -> Self {
         Self::NoAccess(reason)
     }
 
-    pub fn property(getter: Type, setter: Option<Type>, cls: Class) -> Self {
+    pub(crate) fn property(getter: Type, setter: Option<Type>, cls: Class) -> Self {
         Self::Property(getter, setter, cls)
     }
 
-    pub fn descriptor(descriptor: Descriptor, base: DescriptorBase) -> Self {
+    pub(crate) fn descriptor(descriptor: Descriptor, base: DescriptorBase) -> Self {
         Self::Descriptor(descriptor, base)
     }
 
@@ -261,7 +261,7 @@ impl ClassAttribute {
         }
     }
 
-    pub fn read_only_equivalent(self, reason: ReadOnlyReason) -> Self {
+    pub(crate) fn read_only_equivalent(self, reason: ReadOnlyReason) -> Self {
         match self {
             Self::ReadWrite { read_type: ty, .. } => Self::ReadOnly(ty, reason),
             Self::Property(getter, _, cls) => Self::Property(getter, None, cls),
@@ -291,7 +291,7 @@ impl ClassAttribute {
     /// that methods are always simple read-only or read-write attributes.
     ///
     /// If we encounter any other case, return `None`.
-    pub fn as_instance_method(self) -> Option<Type> {
+    pub(crate) fn as_instance_method(self) -> Option<Type> {
         match self {
             // TODO(stroxler): ReadWrite attributes are not actually methods but limiting access to
             // ReadOnly breaks unit tests; we should investigate callsites to understand this better.
@@ -305,7 +305,7 @@ impl ClassAttribute {
         }
     }
 
-    pub fn is_read_only(&self) -> bool {
+    pub(crate) fn is_read_only(&self) -> bool {
         match self {
             ClassAttribute::ReadOnly(_, _)
             | ClassAttribute::Property(_, None, _)
@@ -319,7 +319,7 @@ impl ClassAttribute {
 }
 
 #[derive(Debug, Clone, TypeEq, PartialEq, Eq, Visit, VisitMut)]
-pub struct Descriptor {
+pub(crate) struct Descriptor {
     /// This is the descriptor class, which is needed both for attribute subtyping
     /// checks in structural types and in the case where there is no getter method.
     cls: ClassType,
@@ -344,7 +344,7 @@ pub struct Descriptor {
 }
 
 #[derive(Clone, Debug)]
-pub enum DescriptorBase {
+pub(crate) enum DescriptorBase {
     Instance(ClassType),
     /// Descriptor accessed on a `Self` instance. The `ClassType` is the bounding class,
     /// but the `obj` and `objtype` arguments to `__get__`/`__set__` should use `SelfType`.
@@ -356,7 +356,7 @@ pub enum DescriptorBase {
 /// as handling method binding correctly, requires distinguishing which fields
 /// are assigned values in the class body.
 #[derive(Clone, Debug, TypeEq, Visit, VisitMut, PartialEq, Eq)]
-pub enum ClassFieldInitialization {
+pub(crate) enum ClassFieldInitialization {
     /// If this is a dataclass field, DataclassFieldKeywords stores the field's
     /// dataclass flags (which are options that control how fields behave).
     ClassBody(Option<Box<DataclassFieldKeywords>>),
@@ -419,9 +419,9 @@ impl ClassFieldInitialization {
 /// know whether it is initialized in the class body in order to determine
 /// both visibility rules and whether method binding should be performed.
 #[derive(Debug, Clone, TypeEq, PartialEq, Eq, Visit, VisitMut)]
-pub struct ClassField(ClassFieldInner, IsInherited);
+pub(crate) struct ClassField(ClassFieldInner, IsInherited);
 
-pub enum ClassFieldVariance<'a> {
+pub(crate) enum ClassFieldVariance<'a> {
     Method(&'a Type),
     Property(&'a Type),
     Field { ty: &'a Type, read_only: bool },
@@ -569,11 +569,11 @@ impl ClassField {
         )
     }
 
-    pub fn invalid_typed_dict_field(name: &Name, heap: &TypeHeap) -> Self {
+    pub(crate) fn invalid_typed_dict_field(name: &Name, heap: &TypeHeap) -> Self {
         Self::new_typed_dict_field(name, heap.mk_any_error(), None, None)
     }
 
-    pub fn typed_dict_field(
+    pub(crate) fn typed_dict_field(
         name: &Name,
         ty: Type,
         annotation: Annotation,
@@ -582,7 +582,7 @@ impl ClassField {
         Self::new_typed_dict_field(name, ty, Some(annotation), read_only_reason)
     }
 
-    pub fn for_variance_inference(&self) -> (&Type, Option<&Annotation>, bool) {
+    pub(crate) fn for_variance_inference(&self) -> (&Type, Option<&Annotation>, bool) {
         match &self.0 {
             ClassFieldInner::Property { ty, .. } => {
                 // Properties don't have annotations (defined by decorator)
@@ -607,7 +607,7 @@ impl ClassField {
         }
     }
 
-    pub fn variance_inference(&self) -> ClassFieldVariance<'_> {
+    pub(crate) fn variance_inference(&self) -> ClassFieldVariance<'_> {
         match &self.0 {
             ClassFieldInner::Method { ty, .. } => ClassFieldVariance::Method(ty),
             ClassFieldInner::Property { ty, .. } => ClassFieldVariance::Property(ty),
@@ -622,11 +622,11 @@ impl ClassField {
         }
     }
 
-    pub fn new_synthesized(ty: Type) -> Self {
+    pub(crate) fn new_synthesized(ty: Type) -> Self {
         Self::new_synthesized_inner(ty, false)
     }
 
-    pub fn new_synthesized_instance_attribute(ty: Type) -> Self {
+    pub(crate) fn new_synthesized_instance_attribute(ty: Type) -> Self {
         ClassField(
             ClassFieldInner::InstanceAttribute {
                 ty,
@@ -638,7 +638,7 @@ impl ClassField {
     }
 
     /// Like `new_synthesized`, but marks the field as a ClassVar.
-    pub fn new_synthesized_classvar(ty: Type) -> Self {
+    pub(crate) fn new_synthesized_classvar(ty: Type) -> Self {
         Self::new_synthesized_inner(ty, true)
     }
 
@@ -681,7 +681,7 @@ impl ClassField {
         }
     }
 
-    pub fn recursive(heap: &TypeHeap) -> Self {
+    pub(crate) fn recursive(heap: &TypeHeap) -> Self {
         Self(
             ClassFieldInner::ClassAttribute {
                 ty: heap.mk_any_implicit(),
@@ -984,16 +984,16 @@ impl ClassField {
             .and_then(|ty| make_bound_method(solver, instance, ty).ok())
     }
 
-    pub fn is_property(&self) -> bool {
+    pub(crate) fn is_property(&self) -> bool {
         matches!(&self.0, ClassFieldInner::Property { .. })
     }
 
-    pub fn is_simple_instance_attribute(&self) -> bool {
+    pub(crate) fn is_simple_instance_attribute(&self) -> bool {
         matches!(&self.0, ClassFieldInner::InstanceAttribute { .. })
     }
 
     /// Returns true if this field can have the `@override` decorator applied to it.
-    pub fn can_have_override_decorator(&self) -> bool {
+    pub(crate) fn can_have_override_decorator(&self) -> bool {
         match &self.0 {
             ClassFieldInner::InstanceAttribute { .. }
             | ClassFieldInner::NestedClass { .. }
@@ -1004,7 +1004,7 @@ impl ClassField {
         }
     }
 
-    pub fn ty(&self) -> Type {
+    pub(crate) fn ty(&self) -> Type {
         match &self.0 {
             ClassFieldInner::Property { ty, .. } => ty.clone(),
             ClassFieldInner::Descriptor { ty, .. } => ty.clone(),
@@ -1016,7 +1016,7 @@ impl ClassField {
         }
     }
 
-    pub fn is_staticmethod(&self) -> bool {
+    pub(crate) fn is_staticmethod(&self) -> bool {
         match &self.0 {
             ClassFieldInner::ClassAttribute {
                 is_staticmethod: true,
@@ -1029,7 +1029,7 @@ impl ClassField {
         }
     }
 
-    pub fn is_classmethod(&self) -> bool {
+    pub(crate) fn is_classmethod(&self) -> bool {
         match &self.0 {
             ClassFieldInner::Method { ty, .. } | ClassFieldInner::ClassAttribute { ty, .. } => {
                 is_classmethod_type(ty)
@@ -1038,7 +1038,7 @@ impl ClassField {
         }
     }
 
-    pub fn is_ordinary_instance_method(&self) -> bool {
+    pub(crate) fn is_ordinary_instance_method(&self) -> bool {
         match &self.0 {
             ClassFieldInner::Method { ty, .. } => is_ordinary_instance_method_type(ty),
             _ => false,
@@ -1063,7 +1063,7 @@ impl ClassField {
             })
     }
 
-    pub fn is_abstract(&self) -> bool {
+    pub(crate) fn is_abstract(&self) -> bool {
         match &self.0 {
             ClassFieldInner::Property { is_abstract, .. } => *is_abstract,
             ClassFieldInner::Descriptor { .. } => false,
@@ -1075,11 +1075,11 @@ impl ClassField {
         }
     }
 
-    pub fn as_named_tuple_type(&self) -> Type {
+    pub(crate) fn as_named_tuple_type(&self) -> Type {
         self.ty()
     }
 
-    pub fn as_named_tuple_requiredness(&self) -> Required {
+    pub(crate) fn as_named_tuple_requiredness(&self) -> Required {
         match &self.0 {
             ClassFieldInner::Property { .. } => Required::Optional(None),
             ClassFieldInner::Descriptor { .. } => Required::Optional(None),
@@ -1127,7 +1127,7 @@ impl ClassField {
 
     /// Whether this TypedDict field is required, or `None` if this is not a TypedDict field.
     /// Unlike `as_typed_dict_field_info`, this does not clone the field's type, which can be large.
-    pub fn is_required_typed_dict_field(&self, required_by_default: bool) -> Option<bool> {
+    pub(crate) fn is_required_typed_dict_field(&self, required_by_default: bool) -> Option<bool> {
         let (_, qualifiers) = self.typed_dict_annotation()?;
         Some(if qualifiers.contains(&Qualifier::Required) {
             true
@@ -1138,7 +1138,10 @@ impl ClassField {
         })
     }
 
-    pub fn as_typed_dict_field_info(&self, required_by_default: bool) -> Option<TypedDictField> {
+    pub(crate) fn as_typed_dict_field_info(
+        &self,
+        required_by_default: bool,
+    ) -> Option<TypedDictField> {
         let (ty, qualifiers) = self.typed_dict_annotation()?;
         Some(TypedDictField {
             ty: ty.clone(),
@@ -1163,7 +1166,7 @@ impl ClassField {
         }
     }
 
-    pub fn is_class_var(&self) -> bool {
+    pub(crate) fn is_class_var(&self) -> bool {
         match &self.0 {
             ClassFieldInner::Property { .. } => false,
             ClassFieldInner::Descriptor { annotation, .. } => {
@@ -1182,7 +1185,7 @@ impl ClassField {
     /// Such fields should not count as proper class-level attributes when checking a class object
     /// against a protocol, because they are instance variables (or defaults for instance creation),
     /// not attributes on the class object itself.
-    pub fn is_non_classvar_data_attribute(&self) -> bool {
+    pub(crate) fn is_non_classvar_data_attribute(&self) -> bool {
         matches!(
             &self.0,
             ClassFieldInner::ClassAttribute {
@@ -1193,7 +1196,7 @@ impl ClassField {
         )
     }
 
-    pub fn is_uninit_class_var(&self) -> bool {
+    pub(crate) fn is_uninit_class_var(&self) -> bool {
         match &self.0 {
             ClassFieldInner::Property { .. } => false,
             ClassFieldInner::Descriptor { .. } => false,
@@ -1216,7 +1219,7 @@ impl ClassField {
         }
     }
 
-    pub fn is_init_var(&self) -> bool {
+    pub(crate) fn is_init_var(&self) -> bool {
         match &self.0 {
             ClassFieldInner::Property { .. } => false,
             ClassFieldInner::Descriptor { annotation, .. } => {
@@ -1236,7 +1239,7 @@ impl ClassField {
 
     /// Whether the field is declared with the `Final` qualifier. A `@final` decoration only
     /// forbids overrides, so it does not count.
-    pub fn has_final_qualifier(&self) -> bool {
+    pub(crate) fn has_final_qualifier(&self) -> bool {
         match &self.0 {
             ClassFieldInner::Descriptor { annotation, .. }
             | ClassFieldInner::ClassAttribute { annotation, .. }
@@ -1250,7 +1253,7 @@ impl ClassField {
         }
     }
 
-    pub fn is_final(&self) -> bool {
+    pub(crate) fn is_final(&self) -> bool {
         self.has_final_qualifier()
             || match &self.0 {
                 ClassFieldInner::Property { ty, .. }
@@ -1319,7 +1322,7 @@ impl ClassField {
     /// dataclass validation, where we typically disallow non-data descriptors but certain
     /// edge cases (where instance shadows are assignable to the `__get__` return type) are ok.
     /// Descriptors excluded from the generated `__init__` cannot be shadowed by its writes.
-    pub fn non_data_descriptor_info(&self) -> Option<ClassType> {
+    pub(crate) fn non_data_descriptor_info(&self) -> Option<ClassType> {
         match &self.0 {
             ClassFieldInner::Descriptor { descriptor, .. }
                 if !descriptor.setter
@@ -1343,7 +1346,7 @@ impl ClassField {
     /// validation to check that the class-level `__get__` return type is compatible with `__set__`.
     /// Only ordinary descriptor assignments use the class-level descriptor value as an implicit
     /// default; field specifiers provide their own default semantics.
-    pub fn data_descriptor_info(&self) -> Option<ClassType> {
+    pub(crate) fn data_descriptor_info(&self) -> Option<ClassType> {
         match &self.0 {
             ClassFieldInner::Descriptor { descriptor, .. }
                 if descriptor.setter
@@ -1358,7 +1361,7 @@ impl ClassField {
         }
     }
 
-    pub fn has_explicit_annotation(&self) -> bool {
+    pub(crate) fn has_explicit_annotation(&self) -> bool {
         match &self.0 {
             ClassFieldInner::Property { .. } => false,
             ClassFieldInner::Descriptor { annotation, .. } => annotation.is_some(),
@@ -1372,7 +1375,7 @@ impl ClassField {
 
     /// Whether the field's type is declared rather than inferred: an annotated attribute, or a
     /// property whose getter has an annotated return type.
-    pub fn has_declared_type(&self) -> bool {
+    pub(crate) fn has_declared_type(&self) -> bool {
         match &self.0 {
             ClassFieldInner::Property { ty, .. } => ty
                 .toplevel_func_metadata()
@@ -1382,7 +1385,7 @@ impl ClassField {
     }
 
     /// The descriptor class whose `__get__` a read of this field calls, if there is one.
-    pub fn descriptor_getter_class(&self) -> Option<&ClassType> {
+    pub(crate) fn descriptor_getter_class(&self) -> Option<&ClassType> {
         match &self.0 {
             ClassFieldInner::Descriptor { descriptor, .. } if descriptor.getter => {
                 Some(&descriptor.cls)
@@ -1442,7 +1445,7 @@ impl ClassField {
     }
 
     /// Whether the class declares this field without initializing it.
-    pub fn is_declared_only(&self) -> bool {
+    pub(crate) fn is_declared_only(&self) -> bool {
         matches!(
             &self.0,
             ClassFieldInner::ClassAttribute {
@@ -1608,9 +1611,9 @@ fn make_bound_method<Ans: LookupAnswer>(
 /// For example, given `class A: x: int; class B(A): pass`, the defining class
 /// for attribute `x` is `A` even when `x` is looked up on `B`.
 #[derive(Debug)]
-pub struct WithDefiningClass<T> {
-    pub value: T,
-    pub defining_class: Class,
+pub(crate) struct WithDefiningClass<T> {
+    pub(crate) value: T,
+    pub(crate) defining_class: Class,
 }
 
 impl<T> WithDefiningClass<T> {
@@ -1620,7 +1623,7 @@ impl<T> WithDefiningClass<T> {
 }
 
 /// The result of processing a raw dataclass member (any annotated assignment in its body).
-pub enum DataclassMember<'a> {
+pub(crate) enum DataclassMember<'a> {
     /// A dataclass field
     Field(
         WithDefiningClass<Cow<'a, ClassField>>,
@@ -1845,7 +1848,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         );
     }
 
-    pub fn calculate_class_field(
+    pub(crate) fn calculate_class_field(
         &self,
         class: &Class,
         name: &Name,
@@ -2994,7 +2997,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Helper to infer with an optional annotation as a hint and then expand
-    pub fn attribute_expr_infer(
+    pub(crate) fn attribute_expr_infer(
         &self,
         x: &Expr,
         annotation: Option<&Annotation>,
@@ -3825,7 +3828,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Extract dataclass field keywords from a call expression if it's a dataclass field specifier.
-    pub fn compute_dataclass_field_initialization(
+    pub(crate) fn compute_dataclass_field_initialization(
         &self,
         call: &ExprCall,
         field_name: &Name,
@@ -3910,7 +3913,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// This is used for dataclass field synthesis; when accessing attributes on dataclass instances,
     /// use `get_instance_attribute` or `get_class_attribute`
-    pub fn get_dataclass_member(&self, cls: &Class, name: &Name) -> DataclassMember<'_> {
+    pub(crate) fn get_dataclass_member(&self, cls: &Class, name: &Name) -> DataclassMember<'_> {
         // Even though we check that the class member exists before calling this function,
         // it can be None if the class has an invalid MRO.
         let Some(member) = self.get_non_synthesized_dataclass_member_impl(cls, name) else {
@@ -4481,7 +4484,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         )
     }
 
-    pub fn as_param(
+    pub(crate) fn as_param(
         &self,
         field: &ClassField,
         name: &Name,
@@ -4530,7 +4533,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn as_enum_member(&self, field: &ClassField, enum_cls: &Class) -> Option<Lit> {
+    pub(crate) fn as_enum_member(&self, field: &ClassField, enum_cls: &Class) -> Option<Lit> {
         match &field.0 {
             ClassFieldInner::ClassAttribute {
                 ty: Type::Literal(lit),
@@ -4796,7 +4799,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// synthesized `__init__` that only assigns its fields and never calls a parent
     /// `__init__`. Synthesized fields are not in `class_field_map`, so the check on
     /// declared methods never sees it; this reports it at the class name instead.
-    pub fn check_missing_super_call_for_synthesized_init(
+    pub(crate) fn check_missing_super_call_for_synthesized_init(
         &self,
         cls: &Class,
         class_field_map: &SmallMap<Name, &ClassField>,
@@ -4849,7 +4852,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn check_consistent_override_for_field(
+    pub(crate) fn check_consistent_override_for_field(
         &self,
         cls: &Class,
         field_name: &Name,
@@ -5521,7 +5524,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// For classes with multiple inheritance, check that fields inherited from multiple base classes are consistent.
-    pub fn check_consistent_multiple_inheritance(&self, cls: &Class, errors: &ErrorCollector) {
+    pub(crate) fn check_consistent_multiple_inheritance(
+        &self,
+        cls: &Class,
+        errors: &ErrorCollector,
+    ) {
         struct InheritedFieldInfo<'a> {
             class: Class,
             metadata: &'a ClassMetadata,
@@ -5673,7 +5680,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn get_non_synthesized_field_from_current_class_only(
+    pub(crate) fn get_non_synthesized_field_from_current_class_only(
         &self,
         cls: &Class,
         name: &Name,
@@ -5749,7 +5756,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Only look up fields that are not synthesized. This is useful when synthesizing method signatures
     /// for typeddict, named tuple, etc.
-    pub fn get_non_synthesized_class_member(
+    pub(crate) fn get_non_synthesized_class_member(
         &self,
         cls: &Class,
         name: &Name,
@@ -5758,7 +5765,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             .map(|x| x.value)
     }
 
-    pub fn get_non_synthesized_class_member_and_defining_class(
+    pub(crate) fn get_non_synthesized_class_member_and_defining_class(
         &self,
         cls: &Class,
         name: &Name,
@@ -5771,7 +5778,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Look up a member while ignoring fields synthesized on `cls` itself, but not those
     /// synthesized on its ancestors. Use this while computing `cls`'s own synthesized fields.
-    pub fn get_class_member_ignoring_own_synthesized(
+    pub(crate) fn get_class_member_ignoring_own_synthesized(
         &self,
         cls: &Class,
         name: &Name,
@@ -5787,7 +5794,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// This function does not return fields defined in parent classes
-    pub fn get_field_from_current_class_only(
+    pub(crate) fn get_field_from_current_class_only(
         &self,
         cls: &Class,
         name: &Name,
@@ -5906,7 +5913,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         .is_some_and(|ty| ty.is_none())
     }
 
-    pub fn get_instance_attribute(
+    pub(crate) fn get_instance_attribute(
         &self,
         cls: &ClassType,
         name: &Name,
@@ -5936,7 +5943,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// TypedDict's keys are dictionary entries rather than attributes, so a key named like a
     /// special method does not define one. The TypedDict check runs only once a member is found,
     /// so a class without the method needs no `ClassMetadata`.
-    pub fn get_instance_special_method(
+    pub(crate) fn get_instance_special_method(
         &self,
         cls: &ClassType,
         name: &Name,
@@ -5958,7 +5965,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 || self.get_typed_dict_attribute(cls, name).is_some())
     }
 
-    pub fn get_self_attribute(&self, cls: &ClassType, name: &Name) -> Option<FoundClassAttribute> {
+    pub(crate) fn get_self_attribute(
+        &self,
+        cls: &ClassType,
+        name: &Name,
+    ) -> Option<FoundClassAttribute> {
         let metadata = self.get_metadata_for_class(cls.class_object());
         self.special_case_enum_attr_lookup(cls, None, metadata, name)
             .or_else(|| {
@@ -5976,7 +5987,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             })
     }
 
-    pub fn get_protocol_attribute(
+    pub(crate) fn get_protocol_attribute(
         &self,
         cls: &ClassType,
         self_type: Type,
@@ -6073,7 +6084,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             })
     }
 
-    pub fn get_metaclass_attribute(
+    pub(crate) fn get_metaclass_attribute(
         &self,
         cls: &ClassBase,
         metaclass: &ClassType,
@@ -6113,7 +6124,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     // When we're accessing the attribute of a string literal, we bind methods to
     // `LiteralString` instead of `str`, so that overload selection works correctly
     // for `LiteralString`-specific overloads defined in `str`.
-    pub fn get_literal_string_attribute(&self, name: &Name) -> Option<FoundClassAttribute> {
+    pub(crate) fn get_literal_string_attribute(&self, name: &Name) -> Option<FoundClassAttribute> {
         self.get_class_member_with_defining_class(self.stdlib.str().class_object(), name)
             .map(|member| {
                 FoundClassAttribute::declared(
@@ -6127,7 +6138,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             })
     }
 
-    pub fn get_bounded_quantified_attribute(
+    pub(crate) fn get_bounded_quantified_attribute(
         &self,
         quantified: Quantified,
         upper_bound: &ClassType,
@@ -6149,7 +6160,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Get a non-field attribute of a TypedDict instance. TypedDict fields are dict key
     /// declarations and are not accessible as attributes. However, if a field name shadows
     /// a dict method (e.g. `values`, `items`, `keys`), the method should still be accessible.
-    pub fn get_typed_dict_attribute(
+    pub(crate) fn get_typed_dict_attribute(
         &self,
         td: &ClassType,
         name: &Name,
@@ -6211,7 +6222,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             .as_instance_method()
     }
 
-    pub fn get_super_class_member(
+    pub(crate) fn get_super_class_member(
         &self,
         cls: &Class,
         start_lookup_cls: Option<&ClassType>,
@@ -6233,7 +6244,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Looks up an attribute on a super instance.
-    pub fn get_super_attribute(
+    pub(crate) fn get_super_attribute(
         &self,
         start_lookup_cls: &ClassType,
         super_obj: &SuperObj,
@@ -6325,7 +6336,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ///
     /// Access is disallowed for instance-only attributes and for attributes whose
     /// type contains a class-scoped type parameter - e.g., `class A[T]: x: T`.
-    pub fn get_class_attribute(&self, cls: &ClassBase, name: &Name) -> Option<FoundClassAttribute> {
+    pub(crate) fn get_class_attribute(
+        &self,
+        cls: &ClassBase,
+        name: &Name,
+    ) -> Option<FoundClassAttribute> {
         self.get_class_object_member(cls.class_object(), name)
             .map(|member| {
                 FoundClassAttribute::declared(
@@ -6335,7 +6350,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             })
     }
 
-    pub fn get_bounded_quantified_class_attribute(
+    pub(crate) fn get_bounded_quantified_class_attribute(
         &self,
         quantified: Quantified,
         class: &ClassType,
@@ -6354,13 +6369,18 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             })
     }
 
-    pub fn field_is_inherited_from(&self, cls: &Class, field: &Name, ancestor: KnownClass) -> bool {
+    pub(crate) fn field_is_inherited_from(
+        &self,
+        cls: &Class,
+        field: &Name,
+        ancestor: KnownClass,
+    ) -> bool {
         self.field_defining_class_matches(cls, field, |c| c.is(ancestor))
     }
 
     /// Check whether the defining class of `field` on `cls` satisfies `predicate`.
     /// Returns false if the field does not exist.
-    pub fn field_defining_class_matches(
+    pub(crate) fn field_defining_class_matches(
         &self,
         cls: &Class,
         field: &Name,
@@ -6381,7 +6401,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// lowered to `ClassType(C)`. This is needed for `type(self)()`
     /// (`TypeOfSelf` constructor kind) so that `__new__`'s `Self` return
     /// type propagates to the call result.
-    pub fn get_dunder_new(&self, cls: &ClassType, preserve_self: bool) -> Option<Type> {
+    pub(crate) fn get_dunder_new(&self, cls: &ClassType, preserve_self: bool) -> Option<Type> {
         let new_member =
             self.get_class_member_with_defining_class(cls.class_object(), &dunder::NEW)?;
         if new_member.is_defined_on(KnownClass::Object) {
@@ -6429,7 +6449,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Get the class's `__init__` method. The second argument controls whether we return an inherited `object.__init__`.
-    pub fn get_dunder_init(&self, cls: &ClassType, get_object_init: bool) -> Option<Type> {
+    pub(crate) fn get_dunder_init(&self, cls: &ClassType, get_object_init: bool) -> Option<Type> {
         self.get_dunder_init_helper(&Instance::of_class(cls), get_object_init)
     }
 
@@ -6464,7 +6484,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             })
     }
 
-    pub fn get_typed_dict_dunder_init(&self, td: &ClassType) -> Type {
+    pub(crate) fn get_typed_dict_dunder_init(&self, td: &ClassType) -> Type {
         // We synthesize `__init__`, so the lookup will never entirely fail.
         //
         // But if the user defined an `__init__` directly on the typed dict - which is always
@@ -6484,7 +6504,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Get the metaclass `__call__` method
-    pub fn get_metaclass_dunder_call(&self, cls: &ClassType) -> Option<Type> {
+    pub(crate) fn get_metaclass_dunder_call(&self, cls: &ClassType) -> Option<Type> {
         let metadata = self.get_metadata_for_class(cls.class_object());
         let metaclass = metadata.custom_metaclass()?;
         let attr =
@@ -6520,7 +6540,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn resolve_named_tuple_element(&self, cls: &ClassType, name: &Name) -> Option<Type> {
+    pub(crate) fn resolve_named_tuple_element(&self, cls: &ClassType, name: &Name) -> Option<Type> {
         let field = self.get_class_member(cls.class_object(), name)?;
         match field
             .instantiate_for(self.heap, &Instance::of_class(cls), self)
@@ -6566,7 +6586,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Resolves how to check an assignment to a class attribute. Returns `None` if the
     /// assignment is an error, which has already been reported.
-    pub fn resolve_class_attr_setter(
+    pub(crate) fn resolve_class_attr_setter(
         &self,
         class_attr: ClassAttribute,
         instance_class: Option<&ClassType>,
@@ -6786,7 +6806,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn check_class_attr_delete(
+    pub(crate) fn check_class_attr_delete(
         &self,
         class_attr: ClassAttribute,
         attr_name: &Name,
@@ -6890,7 +6910,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn is_class_attribute_subset(
+    pub(crate) fn is_class_attribute_subset(
         &self,
         got: &ClassAttribute,
         want: &ClassAttribute,
@@ -7399,7 +7419,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn resolve_get_class_attr(
+    pub(crate) fn resolve_get_class_attr(
         &self,
         attr_name: &Name,
         class_attr: ClassAttribute,
@@ -7706,7 +7726,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Return `__call__` as a bound method if instances of `cls` have `__call__`.
     /// This is what the runtime automatically does when we try to call an instance.
-    pub fn instance_as_dunder_call(&self, cls: &ClassType) -> Option<Type> {
+    pub(crate) fn instance_as_dunder_call(&self, cls: &ClassType) -> Option<Type> {
         if let Some(attr) = self.get_instance_special_method(cls, &dunder::CALL) {
             return self.resolve_dunder_call_attr(attr);
         }
@@ -7714,7 +7734,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Return `__call__` as bound method when called on `Self`.
-    pub fn self_as_dunder_call(&self, cls: &ClassType) -> Option<Type> {
+    pub(crate) fn self_as_dunder_call(&self, cls: &ClassType) -> Option<Type> {
         if let Some(found) = self.get_self_attribute(cls, &dunder::CALL) {
             return self.resolve_dunder_call_attr(found.attribute);
         }
@@ -7724,7 +7744,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Return `__call__` as a bound method if instances of `type_var` have `__call__`.
     /// We look up `__call__` from the upper bound of `type_var`, but `Self` is substituted with
     /// the `type_var` instead of the upper bound class.
-    pub fn quantified_instance_as_dunder_call(
+    pub(crate) fn quantified_instance_as_dunder_call(
         &self,
         quantified: Quantified,
         upper_bound: &ClassType,

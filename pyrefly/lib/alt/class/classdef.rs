@@ -45,7 +45,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     // Docs:
     // https://typing.python.org/en/latest/spec/constructors.html#new-method
     // https://typing.python.org/en/latest/spec/constructors.html#converting-a-constructor-to-callable
-    pub fn is_compatible_constructor_return(&self, ty: &Type, class: &Class) -> bool {
+    pub(crate) fn is_compatible_constructor_return(&self, ty: &Type, class: &Class) -> bool {
         match ty {
             Type::SelfType(ty_cls) | Type::ClassType(ty_cls) => {
                 self.has_superclass(ty_cls.class_object(), class)
@@ -59,7 +59,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// The class defined at `def_index` in this module.
-    pub fn class_definition(&self, def_index: ClassDefId) -> Class {
+    pub(crate) fn class_definition(&self, def_index: ClassDefId) -> Class {
         Class::new(
             self.module().key(),
             def_index,
@@ -68,7 +68,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Read decorator deprecation without resolving unrelated bases or fields.
-    pub fn get_deprecation_for_class(&self, cls: &Class) -> Option<&Deprecation> {
+    pub(crate) fn get_deprecation_for_class(&self, cls: &Class) -> Option<&Deprecation> {
         if !cls.has_decorators(self) {
             return None;
         }
@@ -76,17 +76,17 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             .and_then(|deprecation| deprecation.0.as_ref())
     }
 
-    pub fn get_metadata_for_class(&self, cls: &Class) -> &ClassMetadata {
+    pub(crate) fn get_metadata_for_class(&self, cls: &Class) -> &ClassMetadata {
         self.get_from_class(cls, &KeyClassMetadata(cls.index()))
             .unwrap_or(ClassMetadata::recursive())
     }
 
-    pub fn get_abstract_members_for_class(&self, cls: &Class) -> &AbstractClassMembers {
+    pub(crate) fn get_abstract_members_for_class(&self, cls: &Class) -> &AbstractClassMembers {
         self.get_from_class(cls, &KeyAbstractClassCheck(cls.index()))
             .unwrap_or(AbstractClassMembers::recursive())
     }
 
-    pub fn get_base_types_for_class(&self, cls: &Class) -> &ClassBases {
+    pub(crate) fn get_base_types_for_class(&self, cls: &Class) -> &ClassBases {
         self.get_from_class(cls, &KeyClassBaseType(cls.index()))
             .unwrap_or(ClassBases::recursive())
     }
@@ -94,7 +94,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// The source range of the decorator at `position` in the decorator list of `cls`, which must
     /// be defined in this module. Answers store the position rather than the range, so that an
     /// edit that only moves the class leaves them unchanged.
-    pub fn class_decorator_range(&self, cls: &Class, position: usize) -> TextRange {
+    pub(crate) fn class_decorator_range(&self, cls: &Class, position: usize) -> TextRange {
         assert_eq!(
             cls.module_path(),
             self.module().path(),
@@ -107,7 +107,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// The source range of the base at `position` in the base class list of `cls`, which must be
     /// defined in this module. See `class_decorator_range`.
-    pub fn class_base_range(&self, cls: &Class, position: usize) -> TextRange {
+    pub(crate) fn class_base_range(&self, cls: &Class, position: usize) -> TextRange {
         assert_eq!(
             cls.module_path(),
             self.module().path(),
@@ -120,17 +120,17 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             .range()
     }
 
-    pub fn get_mro_for_class(&self, cls: &Class) -> &ClassMro {
+    pub(crate) fn get_mro_for_class(&self, cls: &Class) -> &ClassMro {
         self.get_from_class(cls, &KeyClassMro(cls.index()))
             .unwrap_or(ClassMro::recursive())
     }
 
-    pub fn get_disjoint_base_for_class(&self, cls: &Class) -> &ClassDisjointBase {
+    pub(crate) fn get_disjoint_base_for_class(&self, cls: &Class) -> &ClassDisjointBase {
         self.get_from_class(cls, &KeyClassDisjointBase(cls.index()))
             .unwrap_or(ClassDisjointBase::recursive())
     }
 
-    pub fn get_class_field_map(&self, cls: &Class) -> SmallMap<Name, &ClassField> {
+    pub(crate) fn get_class_field_map(&self, cls: &Class) -> SmallMap<Name, &ClassField> {
         let Some(class_fields) = self.get_class_fields(cls) else {
             return SmallMap::new();
         };
@@ -145,11 +145,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         map
     }
 
-    pub fn get_enum_from_class(&self, cls: &Class) -> Option<EnumMetadata> {
+    pub(crate) fn get_enum_from_class(&self, cls: &Class) -> Option<EnumMetadata> {
         self.get_metadata_for_class(cls).enum_metadata().cloned()
     }
 
-    pub fn unwrap_class_object_silently(&self, ty: &Type) -> Option<(TParams, Type)> {
+    pub(crate) fn unwrap_class_object_silently(&self, ty: &Type) -> Option<(TParams, Type)> {
         match ty {
             Type::ClassDef(c) if c.is(KnownClass::Tuple) => {
                 Some(self.instantiate_unbounded_tuple())
@@ -224,7 +224,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Is `want` a superclass of `class` in the class hierarchy? Will return `false` if
     /// `want` is a protocol, unless it is explicitly marked as a base class in the MRO.
-    pub fn has_superclass(&self, class: &Class, want: &Class) -> bool {
+    pub(crate) fn has_superclass(&self, class: &Class, want: &Class) -> bool {
         class == want || self.get_ancestor(class, want).is_some()
     }
 
@@ -232,7 +232,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// supertype of `class` in the class hierarchy. Will return `None` if
     /// `want` is not a superclass, including if `want` is a protocol (unless it
     /// explicitly appears in the MRO).
-    pub fn as_superclass(&self, class: &ClassType, want: &Class) -> Option<ClassType> {
+    pub(crate) fn as_superclass(&self, class: &ClassType, want: &Class) -> Option<ClassType> {
         if class.class_object() == want {
             Some(class.clone())
         } else if let Some(base) = class.effective_base()
@@ -256,11 +256,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn extends_any(&self, cls: &Class) -> bool {
+    pub(crate) fn extends_any(&self, cls: &Class) -> bool {
         self.get_metadata_for_class(cls).has_base_any()
     }
 
-    pub fn class_self_param(&self, cls: &Class, posonly: bool) -> Param {
+    pub(crate) fn class_self_param(&self, cls: &Class, posonly: bool) -> Param {
         let ty = self.instantiate(cls);
         let req = Required::Required;
         let name = Name::new_static("self");

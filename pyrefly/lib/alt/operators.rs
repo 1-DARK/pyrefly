@@ -575,7 +575,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             || HintRef::soft(lhs))
     }
 
-    pub fn binop_infer(
+    pub(crate) fn binop_infer(
         &self,
         x: &ExprBinOp,
         hint: Option<HintRef>,
@@ -948,7 +948,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         })
     }
 
-    pub fn augassign_infer(
+    pub(crate) fn augassign_infer(
         &self,
         ann: Option<Idx<KeyAnnotation>>,
         x: &StmtAugAssign,
@@ -1042,7 +1042,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         result
     }
 
-    pub fn compare_infer(&self, x: &ExprCompare, errors: &ErrorCollector) -> Type {
+    pub(crate) fn compare_infer(&self, x: &ExprCompare, errors: &ErrorCollector) -> Type {
         // For chained comparisons like `a < b < c`, Python evaluates as `(a < b) and (b < c)`.
         // We need to track the current left operand as we iterate through the chain.
         let mut current_left = self.expr_infer(x.first_operand(), errors);
@@ -1359,7 +1359,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         })
     }
 
-    pub fn unop_infer(&self, x: &ExprUnaryOp, errors: &ErrorCollector) -> Type {
+    pub(crate) fn unop_infer(&self, x: &ExprUnaryOp, errors: &ErrorCollector) -> Type {
         let t = self.expr_infer(&x.operand, errors);
         if x.op == UnaryOp::Not {
             self.check_implicit_bool(&t, x.operand.range(), errors);

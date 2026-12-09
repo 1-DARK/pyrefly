@@ -16,7 +16,7 @@ use crate::alt::answers::LookupAnswer;
 use crate::alt::answers_solver::AnswersSolver;
 
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
-    pub fn as_tuple(&self, cls: &ClassType) -> Option<Tuple> {
+    pub(crate) fn as_tuple(&self, cls: &ClassType) -> Option<Tuple> {
         if let Some(named_tuple_elements) = self.named_tuple_element_types(cls) {
             return Some(Tuple::Concrete(named_tuple_elements));
         }
@@ -38,7 +38,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Check if a class that inherits from tuple defines its own `__getitem__`,
     /// which should take priority over tuple's special subscript handling.
-    pub fn class_overrides_tuple_getitem(&self, cls: &ClassType) -> bool {
+    pub(crate) fn class_overrides_tuple_getitem(&self, cls: &ClassType) -> bool {
         if cls.class_object().is(KnownClass::Tuple) {
             return false;
         }

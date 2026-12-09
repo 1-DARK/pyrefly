@@ -189,9 +189,9 @@ impl<'a, 'b> SourceOrderVisitor<'a> for SuperMethodCallFinder<'b> {
 }
 
 pub(crate) struct SelfAssignments {
-    pub method_name: Name,
-    pub instance_attributes: SmallMap<Name, MethodAttribute>,
-    pub nn_module_registrations: NNModuleRegistrations,
+    pub(crate) method_name: Name,
+    pub(crate) instance_attributes: SmallMap<Name, MethodAttribute>,
+    pub(crate) nn_module_registrations: NNModuleRegistrations,
 }
 
 /// Whether `x` only uses the type syntax that docstrings commonly contain: names, attribute
@@ -1533,20 +1533,20 @@ impl<'a> BindingsBuilder<'a> {
 /// it, and the ranges of the `if` suites enclosing it whose test may make it dead.
 #[derive(Clone)]
 pub(crate) struct LastPathExpr<'a> {
-    pub last: LastStmt,
-    pub expr: &'a Expr,
-    pub guards: Box<[TextRange]>,
+    pub(crate) last: LastStmt,
+    pub(crate) expr: &'a Expr,
+    pub(crate) guards: Box<[TextRange]>,
 }
 
 /// Path endings as a DNF: the region diverges if any clause fully diverges.
 /// Each clause is an AND of endings (every path in that alternative must be Never /
 /// non-fallthrough). An empty clause means that alternative never falls through.
 pub(crate) struct LastExpressions<'a> {
-    pub clauses: Vec<Vec<LastPathExpr<'a>>>,
+    pub(crate) clauses: Vec<Vec<LastPathExpr<'a>>>,
     /// Set when the configured environment decided which paths exist, by pruning a branch or
     /// settling an assertion. The answer then holds for that configuration only, which suits
     /// inferring a return type but not reporting code as dead.
-    pub decided_by_environment: bool,
+    pub(crate) decided_by_environment: bool,
 }
 
 fn or_dnf<'a>(

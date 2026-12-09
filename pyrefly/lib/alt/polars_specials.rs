@@ -1403,7 +1403,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         ColumnArg::Expr
     }
 
-    pub fn polars_column_name(&self, expr: &Expr) -> Option<Name> {
+    pub(crate) fn polars_column_name(&self, expr: &Expr) -> Option<Name> {
         self.polars_string_literal(expr).map(Name::new)
     }
 
@@ -1872,7 +1872,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Interpret supported `Annotated[pl.DataFrame, ...]` or `Annotated[pl.LazyFrame, ...]`
     /// metadata as a schema contract.
-    pub fn polars_frame_annotated_type(&self, inner: &Type, metadata: &[Type]) -> Option<Type> {
+    pub(crate) fn polars_frame_annotated_type(
+        &self,
+        inner: &Type,
+        metadata: &[Type],
+    ) -> Option<Type> {
         let Type::ClassType(underlying) = inner else {
             return None;
         };
@@ -2450,7 +2454,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Select list-literal columns while rejecting duplicates as Polars does.
-    pub fn polars_select_columns(
+    pub(crate) fn polars_select_columns(
         &self,
         schema: &DataFrameSchema,
         elts: &[Expr],

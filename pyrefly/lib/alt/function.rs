@@ -342,7 +342,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         self.bindings().get(idx).def.name.range()
     }
 
-    pub fn solve_function_binding(
+    pub(crate) fn solve_function_binding(
         &self,
         idx: Idx<KeyDecoratedFunction>,
         predecessor: &mut Option<Idx<Key>>,
@@ -539,7 +539,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         ty
     }
 
-    pub fn undecorated_function(
+    pub(crate) fn undecorated_function(
         &self,
         def: &FunctionDefData,
         def_index: FuncDefIndex,
@@ -857,7 +857,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn decorated_function_type(
+    pub(crate) fn decorated_function_type(
         &self,
         def: &UndecoratedFunction,
         binding: &BindingUndecoratedFunction,
@@ -1345,7 +1345,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         })
     }
 
-    pub fn get_special_decorator<'a>(
+    pub(crate) fn get_special_decorator<'a>(
         &'a self,
         decorator: &'a Decorator,
     ) -> Option<SpecialDecorator<'a>> {
@@ -1423,7 +1423,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// If the decorator corresponds to a function flag, set the flag appropriately. Returns whether a flag was set.
-    pub fn set_flag_from_special_decorator(
+    pub(crate) fn set_flag_from_special_decorator(
         &self,
         flags: &mut FuncFlags,
         decorator: &SpecialDecorator,
@@ -1584,7 +1584,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Infer a dataclass field default the same way as a parameter default.
-    pub fn field_default_for_expr(
+    pub(crate) fn field_default_for_expr(
         &self,
         value: &Expr,
         annotated: Option<&Type>,
@@ -2808,7 +2808,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// If `implementation` implements the `@overload` definitions before it, check that its
     /// signature is consistent with theirs.
-    pub fn check_overload_implementation(
+    pub(crate) fn check_overload_implementation(
         &self,
         implementation: Idx<KeyDecoratedFunction>,
         predecessor: Idx<Key>,
@@ -3613,7 +3613,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Bind a bound method by stripping its first (self/cls) parameter and optionally
     /// instantiating type variables.
-    pub fn bind_boundmethod(
+    pub(crate) fn bind_boundmethod(
         &self,
         m: &BoundMethod,
         is_subset: &mut dyn FnMut(&Type, &Type) -> bool,
@@ -3650,7 +3650,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// could accept the receiver. As with the receiver of a non-overloaded call, a protocol class
     /// may bind its classmethods even though it cannot be passed explicitly where `type[P]` is
     /// expected.
-    pub fn accepts_receiver(&self, function: &Function, receiver: &Type) -> bool {
+    pub(crate) fn accepts_receiver(&self, function: &Function, receiver: &Type) -> bool {
         let any = self.heap.mk_any_implicit();
         let erase_tparams = |ty: &Type| {
             let mut ty = ty.clone();
@@ -3687,7 +3687,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Bind `__new__` to `cls`, dropping overloads whose `cls` parameter cannot accept the
     /// class object.
-    pub fn bind_dunder_new(&self, t: &Type, cls: ClassType) -> Option<Type> {
+    pub(crate) fn bind_dunder_new(&self, t: &Type, cls: ClassType) -> Option<Type> {
         let cls_type = self.heap.mk_type_of(self.heap.mk_class_type(cls));
         let t = self.filter_overloads_by_receiver(t.clone(), &cls_type);
         let mut bound =
@@ -3699,7 +3699,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Bind a `__init__` method for constructor callable conversion.
     /// Attempts to strip the first parameter and sets the return type to the first param's type.
     /// Does not instantiate type variables (they should be inferred at the call site).
-    pub fn bind_dunder_init(&self, mut t: Type, cls: &ClassType) -> Type {
+    pub(crate) fn bind_dunder_init(&self, mut t: Type, cls: &ClassType) -> Type {
         let bound = if let Type::BoundMethod(m) = &t {
             let mut func_type = self.filter_overloads_by_receiver(m.func.clone().as_type(), &m.obj);
             // For each callable, set its return type to its first param's type (i.e. `self`).

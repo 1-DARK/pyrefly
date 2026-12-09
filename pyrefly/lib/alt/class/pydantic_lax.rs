@@ -141,7 +141,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Check each union alternative with its lax conversion and refine bool's literal inputs.
-    pub fn pydantic_lax_accepts_literal(&self, expected: &Type, literal: &Type) -> bool {
+    pub(crate) fn pydantic_lax_accepts_literal(&self, expected: &Type, literal: &Type) -> bool {
         if let Type::Union(union) = expected {
             return union
                 .members
@@ -228,7 +228,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn expand_type_for_lax_mode(&self, ty: &Type) -> Type {
+    pub(crate) fn expand_type_for_lax_mode(&self, ty: &Type) -> Type {
         match ty {
             Type::None => ty.clone(),
             // Literal types have no lax coercion - they require exact values
@@ -343,7 +343,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn build_pydantic_lax_conversion_table(&self, field_types: &[Type]) -> ConverterMap {
+    pub(crate) fn build_pydantic_lax_conversion_table(&self, field_types: &[Type]) -> ConverterMap {
         let mut table = OrderedMap::new();
 
         for field_ty in field_types {

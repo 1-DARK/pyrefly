@@ -258,7 +258,7 @@ impl LegacyTypeParamCollector {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum TypeFormContext<'a> {
+pub(crate) enum TypeFormContext<'a> {
     /// A type expression parsed without an enclosing annotation context.
     TypeExpression,
     /// Expression in a base class list
@@ -325,7 +325,7 @@ pub(crate) enum UntypeContext {
 }
 
 impl TypeFormContext<'_> {
-    pub fn quantified_kind_default(x: QuantifiedKind) -> TypeFormContext<'static> {
+    pub(crate) fn quantified_kind_default(x: QuantifiedKind) -> TypeFormContext<'static> {
         match x {
             QuantifiedKind::TypeVar => TypeFormContext::TypeVarDefault,
             QuantifiedKind::IntVar => TypeFormContext::IntVarDefault,
@@ -335,12 +335,12 @@ impl TypeFormContext<'_> {
     }
 
     /// A type argument parsed without an enclosing annotation context.
-    pub const fn type_argument() -> TypeFormContext<'static> {
+    pub(crate) const fn type_argument() -> TypeFormContext<'static> {
         TypeFormContext::TypeArgument(&TypeFormContext::TypeExpression)
     }
 
     /// Is this special form valid as an un-parameterized annotation anywhere?
-    pub fn is_valid_unparameterized_annotation(self, x: SpecialForm) -> bool {
+    pub(crate) fn is_valid_unparameterized_annotation(self, x: SpecialForm) -> bool {
         match x {
             SpecialForm::Protocol | SpecialForm::TypedDict => {
                 matches!(self, TypeFormContext::BaseClassList)
@@ -375,7 +375,7 @@ impl TypeFormContext<'_> {
 }
 
 #[derive(Debug)]
-pub enum Iterable {
+pub(crate) enum Iterable {
     OfType(Type),
     FixedLen(Vec<Type>),
     Unpacked {
@@ -488,7 +488,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// the definition uses, so it is unique per (definition, TypeVar) pair: two functions that
     /// both use an imported `T` get `Quantified`s with different identities even though they
     /// share the same module-level `TypeVar` declaration.
-    pub fn solve_legacy_tparam(
+    pub(crate) fn solve_legacy_tparam(
         &self,
         binding: &BindingLegacyTypeParam,
     ) -> LegacyTypeParameterLookup {
@@ -509,7 +509,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn solve_class_metadata(
+    pub(crate) fn solve_class_metadata(
         &self,
         binding: &BindingClassMetadata,
         errors: &ErrorCollector,
@@ -541,14 +541,18 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn solve_class_mro(&self, binding: &BindingClassMro, errors: &ErrorCollector) -> ClassMro {
+    pub(crate) fn solve_class_mro(
+        &self,
+        binding: &BindingClassMro,
+        errors: &ErrorCollector,
+    ) -> ClassMro {
         match &self.get_idx(binding.class_idx).0 {
             None => ClassMro::recursive().clone(),
             Some(cls) => self.calculate_class_mro(cls, errors),
         }
     }
 
-    pub fn solve_class_disjoint_base(
+    pub(crate) fn solve_class_disjoint_base(
         &self,
         binding: &BindingClassDisjointBase,
         errors: &ErrorCollector,
@@ -559,7 +563,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn solve_abstract_members(
+    pub(crate) fn solve_abstract_members(
         &self,
         cls: &Class,
         errors: &ErrorCollector,
@@ -603,7 +607,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         abstract_members
     }
 
-    pub fn solve_annotation(
+    pub(crate) fn solve_annotation(
         &self,
         binding: &BindingAnnotation,
         errors: &ErrorCollector,
@@ -730,28 +734,32 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Check that got is assignable to want
-    pub fn is_subset_eq(&self, got: &Type, want: &Type) -> bool {
+    pub(crate) fn is_subset_eq(&self, got: &Type, want: &Type) -> bool {
         self.is_subset_eq_with_reason(got, want).is_ok()
     }
 
-    pub fn is_subset_eq_with_reason(&self, got: &Type, want: &Type) -> Result<(), SubsetError> {
+    pub(crate) fn is_subset_eq_with_reason(
+        &self,
+        got: &Type,
+        want: &Type,
+    ) -> Result<(), SubsetError> {
         self.solver()
             .is_subset_eq(got, want, self.type_order(), None)
     }
 
-    pub fn is_consistent(&self, got: &Type, want: &Type) -> bool {
+    pub(crate) fn is_consistent(&self, got: &Type, want: &Type) -> bool {
         self.solver()
             .is_consistent(got, want, self.type_order())
             .is_ok()
     }
 
-    pub fn is_equivalent(&self, got: &Type, want: &Type) -> bool {
+    pub(crate) fn is_equivalent(&self, got: &Type, want: &Type) -> bool {
         self.solver()
             .is_equivalent(got, want, self.type_order())
             .is_ok()
     }
 
-    pub fn finish_quantified(
+    pub(crate) fn finish_quantified(
         &self,
         vs: QuantifiedHandle,
         infer_with_first_use: bool,
@@ -760,7 +768,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             .finish_quantified(vs, infer_with_first_use, self)
     }
 
-    pub fn expr_class_keyword(&self, x: &Expr, errors: &ErrorCollector) -> Annotation {
+    pub(crate) fn expr_class_keyword(&self, x: &Expr, errors: &ErrorCollector) -> Annotation {
         // For now, we happen to know that ReadOnly is the only qualifier we support here, so we can
         // make some simplifying assumptions about what patterns we need to match. We swallow
         // errors from expr_qualifier() because expr_infer will produce the same errors anyway.
@@ -874,7 +882,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Extract metadata items from an `Annotated` subscript expression.
     /// Returns the metadata items (skipping the first element which is the type).
     /// Returns an empty Vec if the expression is not `Annotated[...]`.
-    pub fn get_annotated_metadata(
+    pub(crate) fn get_annotated_metadata(
         &self,
         expr: &Expr,
         type_form_context: TypeFormContext<'_>,
@@ -1144,7 +1152,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ///
     /// Returns a Vec of length 1 unless the iterable is a union, in which case the
     /// caller must handle each case.
-    pub fn iterate(
+    pub(crate) fn iterate(
         &self,
         iterable: &Type,
         range: TextRange,
@@ -1430,7 +1438,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Given a type, determine the async iteration type; this is the type
     /// of `x` if we were to loop using `async for x in iterable`.
-    pub fn async_iterate(
+    pub(crate) fn async_iterate(
         &self,
         iterable: &Type,
         range: TextRange,
@@ -1455,7 +1463,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn get_produced_type(&self, iterables: Vec<Iterable>) -> Type {
+    pub(crate) fn get_produced_type(&self, iterables: Vec<Iterable>) -> Type {
         let mut produced_types = Vec::new();
         for iterable in iterables {
             match iterable {
@@ -1926,7 +1934,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Create TParams for a recursive reference to a type alias. This is essentially a
     /// slimmed-down version of `wrap_type_alias` that skips most validation (because the
     /// validation will be done by `wrap_type_alias`).
-    pub fn create_type_alias_params_recursive(
+    pub(crate) fn create_type_alias_params_recursive(
         &self,
         tparams: &TypeAliasParams,
         index: TypeAliasIndex,
@@ -2284,7 +2292,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Evaluate a type parameter's bound or constraints. Separate from building the
     /// parameter so that building one does not analyse the classes its bound names.
-    pub fn solve_tparam_restriction(
+    pub(crate) fn solve_tparam_restriction(
         &self,
         binding: &BindingTParamRestriction,
         errors: &ErrorCollector,
@@ -2325,7 +2333,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Evaluate and validate a type parameter's default. Both the shape-DSL special cases and
     /// the validation need the restriction the default has to satisfy, so this forces that
     /// parameter's restriction; forcing a restriction does not force the default.
-    pub fn solve_tparam_default(
+    pub(crate) fn solve_tparam_default(
         &self,
         binding: &BindingTParamDefault,
         errors: &ErrorCollector,
@@ -2428,7 +2436,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// type variable other than a type parameter before it in the same definition. A definition
     /// whose legacy type parameters declare no default costs only a look at its type parameters,
     /// which solving the module computes anyway.
-    pub fn check_legacy_tparam_defaults(&self, errors: &ErrorCollector) {
+    pub(crate) fn check_legacy_tparam_defaults(&self, errors: &ErrorCollector) {
         let bindings = self.bindings();
         for idx in bindings.keys::<KeyTParams>() {
             let range = bindings.get(idx).name.range;
@@ -2525,7 +2533,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn scoped_type_params(&self, x: Option<&TypeParams>) -> Vec<Quantified> {
+    pub(crate) fn scoped_type_params(&self, x: Option<&TypeParams>) -> Vec<Quantified> {
         match x {
             Some(x) => {
                 let mut params = Vec::new();
@@ -2554,7 +2562,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Validates `tparams` and returns a validated `TParams`. Only reads which parameters
     /// declare defaults, not the defaults themselves, so computing a definition's type parameters
     /// never evaluates a default.
-    pub fn validated_tparams(
+    pub(crate) fn validated_tparams(
         &self,
         range: TextRange,
         tparams: Vec<Quantified>,
@@ -2616,7 +2624,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         TParams::new(tparams)
     }
 
-    pub fn solve_binding(
+    pub(crate) fn solve_binding(
         &self,
         binding: &Binding,
         range: TextRange,
@@ -2729,7 +2737,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// target takes its value from, if the binding records one. This is the causal span of
     /// an `unknown-from-error` report, so a root error in the expression explains the target's
     /// inferred type even when the diagnostic highlights the target.
-    pub fn target_value_range(&self, binding: &Binding) -> Option<TextRange> {
+    pub(crate) fn target_value_range(&self, binding: &Binding) -> Option<TextRange> {
         match binding {
             Binding::IterableValueLoop(_, e, _, _, _)
             | Binding::IterableValueComprehension(e, _, _, _)
@@ -2800,7 +2808,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Force the outermost type, without deep-forcing. Without this, narrowing behavior
     /// is unpredictable and has undesirable behavior particularly in loop recursion.
-    pub fn force_for_narrowing(
+    pub(crate) fn force_for_narrowing(
         &self,
         ty: &Type,
         range: TextRange,
@@ -2824,7 +2832,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn expand_mut(&self, ty: &mut Type) {
+    pub(crate) fn expand_mut(&self, ty: &mut Type) {
         // Replace any solved recursive variables with their answers.
         self.solver().expand_mut(ty, self);
     }
@@ -3201,7 +3209,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         idx
     }
 
-    pub fn solve_expectation(
+    pub(crate) fn solve_expectation(
         &self,
         binding: &BindingExpect,
         range: TextRange,
@@ -3693,7 +3701,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         EmptyAnswer
     }
 
-    pub fn solve_type_alias(
+    pub(crate) fn solve_type_alias(
         &self,
         binding: &BindingTypeAlias,
         errors: &ErrorCollector,
@@ -3986,7 +3994,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// The checks share one `EmptyAnswer` key so class diagnostics can be forced without
     /// allocating separate pure side-effect bindings. The order has no semantic dependency;
     /// override checks run first to match the previous diagnostic order.
-    pub fn solve_class_checks(
+    pub(crate) fn solve_class_checks(
         &self,
         binding: &BindingClassChecks,
         errors: &ErrorCollector,
@@ -4276,7 +4284,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn solve_class(&self, cls: &BindingClass) -> NoneIfRecursive<Class> {
+    pub(crate) fn solve_class(&self, cls: &BindingClass) -> NoneIfRecursive<Class> {
         let def_index = match cls {
             BindingClass::ClassDef(x) => x.def_index,
             BindingClass::FunctionalClassDef(def_index, _) => *def_index,
@@ -4284,7 +4292,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         NoneIfRecursive(Some(self.class_definition(def_index)))
     }
 
-    pub fn solve_tparams(&self, binding: &BindingTParams, errors: &ErrorCollector) -> TParams {
+    pub(crate) fn solve_tparams(
+        &self,
+        binding: &BindingTParams,
+        errors: &ErrorCollector,
+    ) -> TParams {
         if binding.legacy_tparams.is_empty() {
             self.calculate_class_tparams_no_legacy(
                 &binding.name,
@@ -4302,7 +4314,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn solve_class_base_type(
+    pub(crate) fn solve_class_base_type(
         &self,
         binding: &BindingClassBaseType,
         errors: &ErrorCollector,
@@ -4313,7 +4325,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn solve_class_field(
+    pub(crate) fn solve_class_field(
         &self,
         field: &BindingClassField,
         errors: &ErrorCollector,
@@ -4336,7 +4348,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn solve_class_synthesized_fields(
+    pub(crate) fn solve_class_synthesized_fields(
         &self,
         errors: &ErrorCollector,
         binding: &BindingClassSynthesizedFields,
@@ -4382,7 +4394,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn solve_variance_binding(
+    pub(crate) fn solve_variance_binding(
         &self,
         variance_info: &BindingVariance,
         _errors: &ErrorCollector,
@@ -4584,7 +4596,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn check_final_reassignment(
+    pub(crate) fn check_final_reassignment(
         &self,
         annot: &AnnotationWithTarget,
         range: TextRange,
@@ -8076,7 +8088,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn solve_decorator(&self, x: &BindingDecorator, errors: &ErrorCollector) -> Decorator {
+    pub(crate) fn solve_decorator(
+        &self,
+        x: &BindingDecorator,
+        errors: &ErrorCollector,
+    ) -> Decorator {
         let mut ty = self.expr_infer(&x.expr, errors);
         self.pin_all_placeholder_types(&mut ty, true, x.expr.range(), errors);
         self.expand_mut(&mut ty);
@@ -8088,7 +8104,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         Decorator { ty, deprecation }
     }
 
-    pub fn solve_decorated_function(
+    pub(crate) fn solve_decorated_function(
         &self,
         x: &BindingDecoratedFunction,
         errors: &ErrorCollector,
@@ -8098,7 +8114,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         self.decorated_function_type(def, b, errors)
     }
 
-    pub fn solve_undecorated_function(
+    pub(crate) fn solve_undecorated_function(
         &self,
         x: &BindingUndecoratedFunction,
         errors: &ErrorCollector,
@@ -8126,7 +8142,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn solve_yield(&self, x: &BindingYield, errors: &ErrorCollector) -> YieldResult {
+    pub(crate) fn solve_yield(&self, x: &BindingYield, errors: &ErrorCollector) -> YieldResult {
         match x {
             BindingYield::Yield {
                 annot,
@@ -8206,7 +8222,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn solve_yield_from(
+    pub(crate) fn solve_yield_from(
         &self,
         x: &BindingYieldFrom,
         errors: &ErrorCollector,
@@ -8295,7 +8311,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Unwraps a type, originally evaluated as a value, so that it can be used as a type annotation.
     /// For example, in `def f(x: int): ...`, we evaluate `int` as a value, getting its type as
     /// `type[int]`, then call `untype(type[int])` to get the `int` annotation.
-    pub fn untype(&self, ty: Type, range: TextRange, errors: &ErrorCollector) -> Type {
+    pub(crate) fn untype(&self, ty: Type, range: TextRange, errors: &ErrorCollector) -> Type {
         if let Some(t) = self.untype_opt(ty.clone(), range, errors) {
             t
         } else {
@@ -8382,7 +8398,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         Type::SelfType(self.as_class_type_unchecked(cls))
     }
 
-    pub fn untype_opt(&self, ty: Type, range: TextRange, errors: &ErrorCollector) -> Option<Type> {
+    pub(crate) fn untype_opt(
+        &self,
+        ty: Type,
+        range: TextRange,
+        errors: &ErrorCollector,
+    ) -> Option<Type> {
         self.untype_opt_with_context(ty, range, errors, UntypeContext::Type)
     }
 
@@ -8584,14 +8605,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn untype_alias(&self, ta: &TypeAliasData) -> Type {
+    pub(crate) fn untype_alias(&self, ta: &TypeAliasData) -> Type {
         let ty = self.get_type_alias(ta).as_type();
         // We already validated the type when creating the type alias.
         self.untype(ty, TextRange::default(), &self.error_swallower())
     }
 
     // Approximate the result of calling `type()` on something of type T.
-    pub fn type_of(&self, ty: Type) -> Type {
+    pub(crate) fn type_of(&self, ty: Type) -> Type {
         match ty {
             Type::ClassType(ref cls) if self.is_typed_dict_class(cls.class_object()) => {
                 self.heap.mk_class_def(*self.stdlib.dict_object())
@@ -8630,7 +8651,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn validate_type_form(
+    pub(crate) fn validate_type_form(
         &self,
         ty: Type,
         range: TextRange,
@@ -8920,7 +8941,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         self.validate_type_form(ty, x.range(), context, errors)
     }
 
-    pub fn expr_untype(
+    pub(crate) fn expr_untype(
         &self,
         x: &Expr,
         type_form_context: TypeFormContext<'_>,
@@ -9046,7 +9067,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Try to evaluate a string literal as a forward-reference type form
     /// by resolving the name through the module's exports (PEP 747).
     /// Returns `Some(TypeForm[T])` for valid type names, `None` otherwise.
-    pub fn try_string_literal_as_typeform(
+    pub(crate) fn try_string_literal_as_typeform(
         &self,
         x: &Expr,
         hint: &Type,

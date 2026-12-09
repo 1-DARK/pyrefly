@@ -554,7 +554,7 @@ impl Debug for ClassReads {
 /// for `NameDep`: default (both flags false) means existence changed (name
 /// added/removed); flags indicate type/metadata changed without existence changing.
 #[derive(Debug, Clone, Default)]
-pub struct ModuleChanges(pub(crate) ModuleDeps);
+pub(crate) struct ModuleChanges(pub(crate) ModuleDeps);
 
 // A single dependency, passed during lookup. Can be merged into ModuleDeps.
 //

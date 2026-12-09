@@ -50,14 +50,14 @@ pub(crate) const GENERATE_NEXT_VALUE: Name = Name::new_static("_generate_next_va
 
 #[derive(Debug)]
 pub(crate) struct EnumLookupArg {
-    pub ty: Type,
-    pub range: TextRange,
-    pub is_positional: bool,
+    pub(crate) ty: Type,
+    pub(crate) range: TextRange,
+    pub(crate) is_positional: bool,
 }
 
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Suggest an enum member when a raw literal matches exactly one expected enum value.
-    pub fn suggest_enum_member_for_value(&self, got: &Type, want: &Type) -> Option<String> {
+    pub(crate) fn suggest_enum_member_for_value(&self, got: &Type, want: &Type) -> Option<String> {
         match want {
             Type::ClassType(cls) | Type::SelfType(cls) => {
                 self.suggest_enum_member_for_class_value(cls.class_object(), got)
@@ -84,12 +84,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn get_enum_member(&self, cls: &Class, name: &Name) -> Option<Lit> {
+    pub(crate) fn get_enum_member(&self, cls: &Class, name: &Name) -> Option<Lit> {
         self.get_field_from_current_class_only(cls, name)
             .and_then(|field| self.as_enum_member(field, cls))
     }
 
-    pub fn get_enum_members(&self, cls: &Class) -> SmallSet<Lit> {
+    pub(crate) fn get_enum_members(&self, cls: &Class) -> SmallSet<Lit> {
         self.get_class_fields(cls)
             .map(|class_fields| {
                 class_fields
@@ -163,7 +163,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Checks for a special-cased enum attribute, falling back to a regular instance attribute lookup.
-    pub fn get_enum_or_instance_attribute(
+    pub(crate) fn get_enum_or_instance_attribute(
         &self,
         class: &ClassType,
         metadata: &ClassMetadata,
@@ -174,7 +174,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Checks for a special-cased enum attribute on an enum literal, falling back to a regular instance attribute lookup.
-    pub fn get_enum_literal_or_instance_attribute(
+    pub(crate) fn get_enum_literal_or_instance_attribute(
         &self,
         lit: &LitEnum,
         metadata: &ClassMetadata,
@@ -236,7 +236,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         ))
     }
 
-    pub fn literal_typed_dict_key_name(&self, ty: &Type) -> Option<Name> {
+    pub(crate) fn literal_typed_dict_key_name(&self, ty: &Type) -> Option<Name> {
         let Type::Literal(lit) = ty else {
             return None;
         };
@@ -598,7 +598,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Whether the named member's literal is equivalent to the entire enum type.
     /// `member` is the canonical member name, after resolving aliases.
-    pub fn enum_literal_covers_class(&self, cls: &Class, member: &Name) -> bool {
+    pub(crate) fn enum_literal_covers_class(&self, cls: &Class, member: &Name) -> bool {
         if !self.is_expandable_enum(cls) {
             return false;
         }
@@ -620,7 +620,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Count distinct members only for enums eligible for literal expansion.
-    pub fn get_expandable_enum_member_count(&self, cls: &Class) -> Option<usize> {
+    pub(crate) fn get_expandable_enum_member_count(&self, cls: &Class) -> Option<usize> {
         if self.is_expandable_enum(cls) {
             Some(self.get_enum_members(cls).len())
         } else {
@@ -634,7 +634,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ///
     /// We currently skip the check for `_value_` if the class defines `__new__`, since that can
     /// change the value of the enum member. https://docs.python.org/3/howto/enum.html#when-to-use-new-vs-init
-    pub fn get_enum_class_field_type(
+    pub(crate) fn get_enum_class_field_type(
         &self,
         class: &Class,
         name: &Name,

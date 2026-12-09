@@ -352,7 +352,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         Ok(())
     }
 
-    pub fn apply_special_form(
+    pub(crate) fn apply_special_form(
         &self,
         special_form: SpecialForm,
         arguments: &Expr,

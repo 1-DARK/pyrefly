@@ -125,7 +125,7 @@ pub(crate) struct CallWithTypes {
 /// A call argument retains its expression when contextual checking is needed.
 /// Prepared values share inference only within their owning constructor invocation.
 #[derive(Clone, Copy, Debug)]
-pub enum CallValue<'a> {
+pub(crate) enum CallValue<'a> {
     Plain(TypeOrExpr<'a>),
     Prepared(&'a Expr, &'a ArgumentCache),
 }
@@ -152,7 +152,7 @@ impl<'a> CallValue<'a> {
         }
     }
 
-    pub fn infer<Ans: LookupAnswer>(
+    pub(crate) fn infer<Ans: LookupAnswer>(
         self,
         solver: &AnswersSolver<Ans>,
         errors: &ErrorCollector,
@@ -166,7 +166,7 @@ impl<'a> CallValue<'a> {
     }
 
     /// Infers with contextual typing while retaining any invocation-local argument cache.
-    pub fn infer_with_hint<Ans: LookupAnswer>(
+    pub(crate) fn infer_with_hint<Ans: LookupAnswer>(
         self,
         solver: &AnswersSolver<Ans>,
         hint: Option<HintRef>,
@@ -390,10 +390,10 @@ impl CallWithTypes {
 }
 
 #[derive(Clone, Debug)]
-pub struct CallKeyword<'a> {
-    pub range: TextRange,
-    pub arg: Option<&'a Identifier>,
-    pub value: CallValue<'a>,
+pub(crate) struct CallKeyword<'a> {
+    pub(crate) range: TextRange,
+    pub(crate) arg: Option<&'a Identifier>,
+    pub(crate) value: CallValue<'a>,
 }
 
 impl Ranged for CallKeyword<'_> {
@@ -403,7 +403,7 @@ impl Ranged for CallKeyword<'_> {
 }
 
 impl<'a> CallKeyword<'a> {
-    pub fn new(x: &'a Keyword) -> Self {
+    pub(crate) fn new(x: &'a Keyword) -> Self {
         Self {
             range: x.range,
             arg: x.arg.as_ref(),
@@ -411,7 +411,7 @@ impl<'a> CallKeyword<'a> {
         }
     }
 
-    pub fn materialize<Ans: LookupAnswer>(
+    pub(crate) fn materialize<Ans: LookupAnswer>(
         &self,
         solver: &AnswersSolver<Ans>,
         errors: &ErrorCollector,
@@ -446,7 +446,7 @@ impl<'a> CallKeyword<'a> {
 }
 
 #[derive(Clone, Debug)]
-pub enum CallArg<'a> {
+pub(crate) enum CallArg<'a> {
     Arg(CallValue<'a>),
     Star(CallValue<'a>, TextRange),
 }
@@ -467,7 +467,7 @@ pub(crate) enum AnyTypeSite {
 /// the selected candidate's errors are reported. Type-level DSL evaluation is currently the only
 /// fallible return-type operation, but other fallible return finalization belongs in this channel.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum ReturnTypeResolutionError {
+pub(crate) enum ReturnTypeResolutionError {
     TypeLevelDsl(ShapeError),
 }
 
@@ -481,19 +481,19 @@ impl Ranged for CallArg<'_> {
 }
 
 impl<'a> CallArg<'a> {
-    pub fn arg(x: TypeOrExpr<'a>) -> Self {
+    pub(crate) fn arg(x: TypeOrExpr<'a>) -> Self {
         Self::Arg(CallValue::Plain(x))
     }
 
-    pub fn expr(x: &'a Expr) -> Self {
+    pub(crate) fn expr(x: &'a Expr) -> Self {
         Self::arg(TypeOrExpr::Expr(x))
     }
 
-    pub fn ty(ty: &'a Type, range: TextRange) -> Self {
+    pub(crate) fn ty(ty: &'a Type, range: TextRange) -> Self {
         Self::arg(TypeOrExpr::Type(ty, range))
     }
 
-    pub fn expr_maybe_starred(x: &'a Expr) -> Self {
+    pub(crate) fn expr_maybe_starred(x: &'a Expr) -> Self {
         match x {
             Expr::Starred(inner) => {
                 Self::Star(CallValue::Plain(TypeOrExpr::Expr(&inner.value)), x.range())
@@ -502,7 +502,7 @@ impl<'a> CallArg<'a> {
         }
     }
 
-    pub fn materialize<Ans: LookupAnswer>(
+    pub(crate) fn materialize<Ans: LookupAnswer>(
         &self,
         solver: &AnswersSolver<Ans>,
         errors: &ErrorCollector,
@@ -908,12 +908,12 @@ impl CallArgPreEval<'_> {
 
 /// The parameter an argument was matched against.
 #[derive(Debug, Clone)]
-pub struct MatchedParam {
-    pub ty: Type,
-    pub name: Option<Name>,
+pub(crate) struct MatchedParam {
+    pub(crate) ty: Type,
+    pub(crate) name: Option<Name>,
     /// The inferred input before its check against `ty`, including failed checks.
     /// Unpacking and specialized pattern checks can leave this unavailable.
-    pub arg_ty: Option<Type>,
+    pub(crate) arg_ty: Option<Type>,
 }
 
 impl MatchedParam {
@@ -923,18 +923,18 @@ impl MatchedParam {
 }
 
 #[derive(Debug, Clone)]
-pub struct ArgMap {
-    pub arg_to_param: HashMap<ArgumentKey, MatchedParam>,
+pub(crate) struct ArgMap {
+    pub(crate) arg_to_param: HashMap<ArgumentKey, MatchedParam>,
     ambiguous_arguments: SmallSet<ArgumentKey>,
     /// Required parameters that were left unmatched
-    pub unmatched_params: SmallSet<Option<Name>>,
+    pub(crate) unmatched_params: SmallSet<Option<Name>>,
     /// Positional slots skipped before the first exposed source argument.
     /// Counts implicit receivers and synthetic prefixes omitted from that source view.
     positional_offset: usize,
 }
 
 impl ArgMap {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             arg_to_param: HashMap::new(),
             ambiguous_arguments: SmallSet::new(),
@@ -2481,7 +2481,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ///
     /// Each attempt consumes its own copy of `input`. When there is only one attempt, `input`
     /// is moved into it rather than cloned.
-    pub fn callable_infer_with_hint<T: Clone, R>(
+    pub(crate) fn callable_infer_with_hint<T: Clone, R>(
         &self,
         hint: Option<HintRef>,
         errors: &ErrorCollector,
@@ -2594,7 +2594,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     // overload_table), where argmap maps each argument's position to the parameter it was
     // matched against and defaults_used contains type parameters that reached their declared
     // default during finishing.
-    pub fn callable_infer(
+    pub(crate) fn callable_infer(
         &self,
         callable: Callable,
         callable_name: Option<&FunctionKind>,

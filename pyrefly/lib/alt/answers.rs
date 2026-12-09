@@ -129,9 +129,9 @@ pub struct Index {
     /// gated behind `ReferenceOptions::include_constructor_call_sites`.
     pub constructor_references: SmallMap<ModulePath, Vec<IndexedAttributeReference>>,
     /// Literal slot occurrences, including attributes declared in this module.
-    pub slot_references: SmallMap<ModulePath, Vec<IndexedAttributeReference>>,
+    pub(crate) slot_references: SmallMap<ModulePath, Vec<IndexedAttributeReference>>,
     /// Constructor keywords that refer to class fields, including fields defined in this module.
-    pub keyword_argument_references: SmallMap<ModulePath, Vec<IndexedAttributeReference>>,
+    pub(crate) keyword_argument_references: SmallMap<ModulePath, Vec<IndexedAttributeReference>>,
     /// A map from (child method range) to a list of parent method definitions (ModulePath, parent method).
     /// This is used to find reimplementations when doing find-references on parent methods.
     pub parent_methods_map: SmallMap<TextRange, Vec<(ModulePath, IndexedAttribute)>>,
@@ -141,15 +141,15 @@ pub struct Index {
 #[derive(Debug, Clone)]
 pub struct IndexedAttributeReference {
     /// The attribute that the reference resolves to.
-    pub attribute: IndexedAttribute,
+    pub(crate) attribute: IndexedAttribute,
     /// The range of the reference in the current module.
-    pub range: TextRange,
+    pub(crate) range: TextRange,
     /// The receiver's class, if the access may dispatch to an override of the attribute in a
     /// subclass of that class. This holds only for an access through a receiver whose class
     /// resolves the name to this attribute, and that is not statically bound as `super().f` and
     /// `Base.f` are. Slot names, constructor keywords and constructor calls do not access the
     /// attribute through a receiver.
-    pub dispatch_receiver: Option<Class>,
+    pub(crate) dispatch_receiver: Option<Class>,
 }
 
 /// An attribute definition, identified by its class and name. The index does not store the
@@ -157,13 +157,13 @@ pub struct IndexedAttributeReference {
 /// stored range can go stale. The range is looked up in the current class metadata instead.
 #[derive(Debug, Clone)]
 pub struct IndexedAttribute {
-    pub cls: ClassDefId,
-    pub name: Name,
+    pub(crate) cls: ClassDefId,
+    pub(crate) name: Name,
 }
 
 impl IndexedAttribute {
     /// The current declaration range of this attribute, read from the metadata of its module.
-    pub fn current_range(&self, metadata: &BindingsMetadata) -> Option<TextRange> {
+    pub(crate) fn current_range(&self, metadata: &BindingsMetadata) -> Option<TextRange> {
         metadata
             .get_class_checked(self.cls)?
             .fields
@@ -173,7 +173,7 @@ impl IndexedAttribute {
 
 /// How the source text at a reference range relates to the attribute it resolves to.
 #[derive(Debug, Clone, Copy)]
-pub enum AttributeReferenceKind {
+pub(crate) enum AttributeReferenceKind {
     /// The reference spells the attribute's own name, as in `x.attr`.
     Textual,
     /// The reference is a call site that reaches the attribute implicitly through the
@@ -216,7 +216,7 @@ pub(crate) enum TraceReceiver {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OverloadTrace {
+pub(crate) struct OverloadTrace {
     pub(crate) callable: Callable,
     tparams: Option<Arc<TParams>>,
     pub(crate) receiver: TraceReceiver,
@@ -250,7 +250,7 @@ impl OverloadTrace {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum OverloadedCallee {
+pub(crate) enum OverloadedCallee {
     Resolved {
         callable: OverloadTrace,
     },
@@ -380,11 +380,11 @@ impl Traces {
 /// Accumulates trace events during a single calculation.
 /// Published to `Traces` only when the calculation result is committed.
 #[derive(Debug, Default, Clone)]
-pub struct TraceSideEffects {
-    pub types: SmallMap<TextRange, Arc<Type>>,
-    pub overloaded_callees: SmallMap<TextRange, OverloadedCallee>,
-    pub invoked_properties: SmallMap<TextRange, Arc<Type>>,
-    pub expected_types: SmallMap<TextRange, Arc<Type>>,
+pub(crate) struct TraceSideEffects {
+    pub(crate) types: SmallMap<TextRange, Arc<Type>>,
+    pub(crate) overloaded_callees: SmallMap<TextRange, OverloadedCallee>,
+    pub(crate) invoked_properties: SmallMap<TextRange, Arc<Type>>,
+    pub(crate) expected_types: SmallMap<TextRange, Arc<Type>>,
 }
 
 impl VisitMut<Type> for TraceSideEffects {
@@ -442,7 +442,7 @@ impl TraceSideEffects {
 ///
 /// We never issue contains queries on these maps.
 #[derive(Debug)]
-pub struct Answers {
+pub(crate) struct Answers {
     bindings: Bindings,
     solver: Solver,
     table: AnswerTable,
@@ -479,7 +479,7 @@ pub(crate) struct AnswerBox<T>(Box<AlignedAnswer<T>>);
 /// Construction names the key that produced the answer, while downcasts name
 /// its answer type. How answers are allocated stays private to this module.
 #[doc(hidden)]
-pub struct AnyAnswer(Box<dyn Any + Send + Sync>);
+pub(crate) struct AnyAnswer(Box<dyn Any + Send + Sync>);
 
 impl Debug for AnyAnswer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -546,7 +546,7 @@ impl<T: Display> Display for AnswerBox<T> {
 /// The tags are independent, so a pending alias carries both. No caller reserves
 /// an alias today, but the slot supports it because a tag combination that costs
 /// nothing to handle is cheaper than a rule that every caller has to remember.
-pub struct AnswerSlot<T: Send> {
+pub(crate) struct AnswerSlot<T: Send> {
     ptr: AtomicPtr<AlignedAnswer<T>>,
     _owner: PhantomData<AnswerBox<T>>,
 }
@@ -884,7 +884,7 @@ impl<T: Send> Debug for AnswerSlot<T> {
 /// answer reads its entry, and an entry across a line boundary costs a second line per lookup.
 #[derive(Debug)]
 #[repr(align(32))]
-pub struct AnswerEntry<K: Keyed>(Vec<AnswerSlot<K::Answer>>);
+pub(crate) struct AnswerEntry<K: Keyed>(Vec<AnswerSlot<K::Answer>>);
 
 // An entry fills its aligned slot exactly, so entries in sequence never cross a cache line.
 const _: () = assert!(size_of::<AnswerEntry<Key>>() == 32);
@@ -916,7 +916,7 @@ impl<K: Keyed> AnswerEntry<K> {
 
 table!(
     #[derive(Debug, Default)]
-    pub struct AnswerTable(pub AnswerEntry)
+    pub(crate) struct AnswerTable(pub AnswerEntry)
 );
 
 impl<'e> DisplayWith<dyn TypeEnv + 'e> for Answers {
@@ -956,7 +956,7 @@ impl<'e> DisplayWith<dyn TypeEnv + 'e> for Answers {
 }
 
 #[derive(Debug)]
-pub struct SolutionsEntry<K: Keyed>(SmallMap<K, AnswerSlot<K::Answer>>);
+pub(crate) struct SolutionsEntry<K: Keyed>(SmallMap<K, AnswerSlot<K::Answer>>);
 
 impl<K: Keyed> Default for SolutionsEntry<K> {
     fn default() -> Self {
@@ -996,7 +996,7 @@ impl<K: Keyed> SolutionsEntry<K> {
 table!(
     // Only the exported keys are stored in the solutions table.
     #[derive(Default, Debug)]
-    pub struct SolutionsTable(pub SolutionsEntry)
+    pub(crate) struct SolutionsTable(pub SolutionsEntry)
 );
 
 #[derive(Debug)]
@@ -1082,7 +1082,7 @@ impl<'e> DisplayWith<dyn TypeEnv + 'e> for Solutions {
 }
 
 #[cfg(test)]
-pub struct SolutionsDifference<'a> {
+pub(crate) struct SolutionsDifference<'a> {
     key: (&'a dyn DisplayWith<Module>, &'a dyn Debug),
     lhs: Option<(&'a dyn for<'e> DisplayWith<dyn TypeEnv + 'e>, &'a dyn Debug)>,
     rhs: Option<(&'a dyn for<'e> DisplayWith<dyn TypeEnv + 'e>, &'a dyn Debug)>,
@@ -1148,15 +1148,15 @@ impl Solutions {
         self.data.table.get::<K>().answer_slots()
     }
 
-    pub fn metadata(&self) -> &Arc<BindingsMetadata> {
+    pub(crate) fn metadata(&self) -> &Arc<BindingsMetadata> {
         &self.metadata
     }
 
-    pub fn parse_errors(&self) -> &ModuleDiagnostics {
+    pub(crate) fn parse_errors(&self) -> &ModuleDiagnostics {
         &self.parse_errors
     }
 
-    pub fn binding_errors(&self) -> &ModuleDiagnostics {
+    pub(crate) fn binding_errors(&self) -> &ModuleDiagnostics {
         &self.binding_errors
     }
 
@@ -1164,35 +1164,38 @@ impl Solutions {
         &self.solve_errors
     }
 
-    pub fn module_ranges(&self) -> Option<&Arc<ModuleRanges>> {
+    pub(crate) fn module_ranges(&self) -> Option<&Arc<ModuleRanges>> {
         self.module_ranges.as_ref()
     }
 
     /// Access per-module pysa data, if pysa reporting was enabled.
-    pub fn pysa_solutions(&self) -> Option<&Arc<PysaSolutions>> {
+    pub(crate) fn pysa_solutions(&self) -> Option<&Arc<PysaSolutions>> {
         self.pysa_solutions.as_ref()
     }
 
     /// Access per-module cinderx data, if cinderx reporting was enabled.
-    pub fn cinderx_solutions(&self) -> Option<&Arc<CinderxSolutions>> {
+    pub(crate) fn cinderx_solutions(&self) -> Option<&Arc<CinderxSolutions>> {
         self.cinderx_solutions.as_ref()
     }
 
-    pub fn get<K: Exported>(&self, key: &K) -> &<K as Keyed>::Answer
+    pub(crate) fn get<K: Exported>(&self, key: &K) -> &<K as Keyed>::Answer
     where
         SolutionsTable: TableKeyed<K, Value = SolutionsEntry<K>>,
     {
         self.get_hashed(Hashed::new(key))
     }
 
-    pub fn get_hashed_opt<K: Exported>(&self, key: Hashed<&K>) -> Option<&<K as Keyed>::Answer>
+    pub(crate) fn get_hashed_opt<K: Exported>(
+        &self,
+        key: Hashed<&K>,
+    ) -> Option<&<K as Keyed>::Answer>
     where
         SolutionsTable: TableKeyed<K, Value = SolutionsEntry<K>>,
     {
         Some(self.solution_slot_hashed(key)?.get())
     }
 
-    pub fn get_hashed<K: Exported>(&self, key: Hashed<&K>) -> &<K as Keyed>::Answer
+    pub(crate) fn get_hashed<K: Exported>(&self, key: Hashed<&K>) -> &<K as Keyed>::Answer
     where
         SolutionsTable: TableKeyed<K, Value = SolutionsEntry<K>>,
     {
@@ -1245,7 +1248,10 @@ impl Solutions {
 
     /// Find the first key that differs between two solutions, with the two values.
     #[cfg(test)]
-    pub fn first_difference<'a>(&'a self, other: &'a Self) -> Option<SolutionsDifference<'a>> {
+    pub(crate) fn first_difference<'a>(
+        &'a self,
+        other: &'a Self,
+    ) -> Option<SolutionsDifference<'a>> {
         fn f<'a, K: Keyed>(
             x: &'a SolutionsEntry<K>,
             y: &'a Solutions,
@@ -1303,7 +1309,7 @@ impl Solutions {
     /// For each exported key, records the change with the correct semantics:
     /// - Added/removed keys: existence change (default NameDep for name keys).
     /// - Value changed: type/metadata change (name still exists).
-    pub fn changed_exports(&self, other: &Self, changed: &mut ModuleChanges) {
+    pub(crate) fn changed_exports(&self, other: &Self, changed: &mut ModuleChanges) {
         fn check_table<K: Keyed>(
             x: &SolutionsEntry<K>,
             y: &Solutions,
@@ -1362,7 +1368,11 @@ impl Solutions {
     ///
     /// If a calculation in old answers was never forced, we skip it — nothing
     /// could have depended on it, so there's no change to propagate.
-    pub fn changed_exports_vs_answers(&self, old_answers: &Answers, changed: &mut ModuleChanges) {
+    pub(crate) fn changed_exports_vs_answers(
+        &self,
+        old_answers: &Answers,
+        changed: &mut ModuleChanges,
+    ) {
         fn check_table_vs_answers<K: Keyed>(
             new_solutions: &SolutionsEntry<K>,
             old_answers: &Answers,
@@ -1417,7 +1427,7 @@ impl Solutions {
 
 /// The module that a cross-module lookup reads from.
 #[derive(Debug, Clone, Copy, Dupe)]
-pub enum LookupModule {
+pub(crate) enum LookupModule {
     /// The module that this name resolves to when imported from the current module.
     Import(ModuleName),
     /// The module loaded from exactly this name and path. Lookups compare the key with
@@ -1426,7 +1436,7 @@ pub enum LookupModule {
 }
 
 impl LookupModule {
-    pub fn name(self) -> ModuleName {
+    pub(crate) fn name(self) -> ModuleName {
         match self {
             Self::Import(name) => name,
             Self::Exact(key) => key.name(),
@@ -1434,7 +1444,7 @@ impl LookupModule {
     }
 }
 
-pub trait LookupAnswer: Sized {
+pub(crate) trait LookupAnswer: Sized {
     /// The module and Python environment used by this lookup.
     fn handle(&self) -> &Handle;
 
@@ -1558,7 +1568,7 @@ pub trait LookupAnswer: Sized {
 }
 
 impl Answers {
-    pub fn new(
+    pub(crate) fn new(
         bindings: Bindings,
         solver: Solver,
         enable_index: bool,
@@ -1611,11 +1621,11 @@ impl Answers {
         self.lambda_param_types.lock().get(&id).cloned()
     }
 
-    pub fn table(&self) -> &AnswerTable {
+    pub(crate) fn table(&self) -> &AnswerTable {
         &self.table
     }
 
-    pub fn bindings(&self) -> &Bindings {
+    pub(crate) fn bindings(&self) -> &Bindings {
         &self.bindings
     }
 
@@ -1739,11 +1749,11 @@ impl Answers {
         unsafe { self.answer_slot(idx).rollback_reserved_if_pending() }
     }
 
-    pub fn heap(&self) -> &TypeHeap {
+    pub(crate) fn heap(&self) -> &TypeHeap {
         &self.solver.heap
     }
 
-    pub fn solve<Ans: LookupAnswer>(
+    pub(crate) fn solve<Ans: LookupAnswer>(
         self: &Arc<Self>,
         exports: &dyn LookupExport,
         answers: &Ans,
@@ -1905,7 +1915,7 @@ impl Answers {
         }
     }
 
-    pub fn solve_exported_key<'ctx, 'answer, Ans: LookupAnswer, K: Solve<Ans> + Exported>(
+    pub(crate) fn solve_exported_key<'ctx, 'answer, Ans: LookupAnswer, K: Solve<Ans> + Exported>(
         self: &'answer Arc<Self>,
         exports: &'ctx dyn LookupExport,
         answers: &'ctx Ans,
@@ -1962,7 +1972,7 @@ impl Answers {
     /// Target-side entry point for cross-module iterative driving. The answer
     /// is stored in SCC iteration state on the shared `CalcStack` (via
     /// `thread_state`), so the `get_idx` result is discarded.
-    pub fn solve_idx_erased<Ans: LookupAnswer>(
+    pub(crate) fn solve_idx_erased<Ans: LookupAnswer>(
         self: &Arc<Self>,
         any_idx: &AnyIdx,
         answers: &Ans,
@@ -1990,12 +2000,12 @@ impl Answers {
     }
 
     /// Reserve a result slot for SCC batch publication.
-    pub fn reserve_preliminary(&self, any_idx: &AnyIdx, answer: AnyAnswer) -> bool {
+    pub(crate) fn reserve_preliminary(&self, any_idx: &AnyIdx, answer: AnyAnswer) -> bool {
         dispatch_anyidx!(any_idx, self, reserve_typed, answer)
     }
 
     /// Publish a slot previously reserved by an SCC batch.
-    pub fn publish_reserved_preliminary<Ans: LookupAnswer>(
+    pub(crate) fn publish_reserved_preliminary<Ans: LookupAnswer>(
         &self,
         reserved: &mut ReservedSlot<'_, '_, '_, Ans>,
         errors: Option<ErrorCollector>,
@@ -2007,7 +2017,7 @@ impl Answers {
     }
 
     /// Roll back a slot reserved by an SCC batch if it is still pending.
-    pub fn rollback_reserved_if_pending_preliminary<Ans: LookupAnswer>(
+    pub(crate) fn rollback_reserved_if_pending_preliminary<Ans: LookupAnswer>(
         &self,
         reserved: &mut ReservedSlot<'_, '_, '_, Ans>,
     ) -> bool {
@@ -2059,7 +2069,7 @@ impl Answers {
         unsafe { self.rollback_reserved_if_pending(idx) }
     }
 
-    pub fn solver(&self) -> &Solver {
+    pub(crate) fn solver(&self) -> &Solver {
         &self.solver
     }
 
@@ -2076,7 +2086,7 @@ impl Answers {
         }
     }
 
-    pub fn get_type_at(&self, idx: Idx<Key>) -> Option<Type> {
+    pub(crate) fn get_type_at(&self, idx: Idx<Key>) -> Option<Type> {
         Some(self.get_idx(idx)?.ty().clone())
     }
 
@@ -2090,26 +2100,26 @@ impl Answers {
         field.has_explicit_annotation().then(|| field.ty())
     }
 
-    pub fn get_annotation_type_at(&self, idx: Idx<KeyAnnotation>) -> Option<Type> {
+    pub(crate) fn get_annotation_type_at(&self, idx: Idx<KeyAnnotation>) -> Option<Type> {
         self.get_idx(idx)?.annotation.ty.clone()
     }
 
-    pub fn get_type_trace(&self, range: TextRange) -> Option<Type> {
+    pub(crate) fn get_type_trace(&self, range: TextRange) -> Option<Type> {
         let lock = self.trace.as_ref()?.lock();
         Some(lock.types.get(&range)?.as_ref().clone())
     }
 
-    pub fn get_expected_type_trace(&self, range: TextRange) -> Option<Type> {
+    pub(crate) fn get_expected_type_trace(&self, range: TextRange) -> Option<Type> {
         let lock = self.trace.as_ref()?.lock();
         Some(lock.expected_types.get(&range)?.as_ref().clone())
     }
 
-    pub fn try_get_getter_for_range(&self, range: TextRange) -> Option<Type> {
+    pub(crate) fn try_get_getter_for_range(&self, range: TextRange) -> Option<Type> {
         let lock = self.trace.as_ref()?.lock();
         Some(lock.invoked_properties.get(&range)?.as_ref().clone())
     }
 
-    pub fn get_chosen_overload_trace(&self, range: TextRange) -> Option<Type> {
+    pub(crate) fn get_chosen_overload_trace(&self, range: TextRange) -> Option<Type> {
         let lock = self.trace.as_ref()?.lock();
         lock.overloaded_callees.get(&range)?.chosen_type()
     }
@@ -2132,7 +2142,7 @@ impl Answers {
     }
 
     /// Returns all the overload, and the index of a chosen one
-    pub fn get_all_overload_trace(
+    pub(crate) fn get_all_overload_trace(
         &self,
         range: TextRange,
     ) -> Option<(Vec<OverloadTrace>, Option<usize>)> {
@@ -2140,7 +2150,7 @@ impl Answers {
         Some(lock.overloaded_callees.get(&range)?.signatures())
     }
 
-    pub fn add_parent_method_mapping(
+    pub(crate) fn add_parent_method_mapping(
         &self,
         child_range: TextRange,
         parent_module: ModulePath,
@@ -2158,11 +2168,11 @@ impl Answers {
 }
 
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
-    pub fn solver(&self) -> &Solver {
+    pub(crate) fn solver(&self) -> &Solver {
         &self.current().solver
     }
 
-    pub fn record_resolved_trace(&self, loc: TextRange, ty: &Type) {
+    pub(crate) fn record_resolved_trace(&self, loc: TextRange, ty: &Type) {
         if self.current().trace.is_some()
             && let Some(callable) = ty.clone().to_callable()
         {
@@ -2201,7 +2211,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn record_attribute_definition_index(
+    pub(crate) fn record_attribute_definition_index(
         &self,
         base: &Type,
         attribute_name: &Name,
@@ -2311,14 +2321,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn record_property_getter(&self, loc: TextRange, getter_ty: &Type) {
+    pub(crate) fn record_property_getter(&self, loc: TextRange, getter_ty: &Type) {
         if self.current().trace.is_some() && !loc.is_empty() {
             self.trace_state()
                 .record_property_getter_trace(loc, Arc::new(getter_ty.clone()));
         }
     }
 
-    pub fn record_type_trace(&self, loc: TextRange, ty: &Type) {
+    pub(crate) fn record_type_trace(&self, loc: TextRange, ty: &Type) {
         if self.current().trace.is_some() && !loc.is_empty() {
             self.trace_state()
                 .record_type_trace(loc, Arc::new(ty.clone()));

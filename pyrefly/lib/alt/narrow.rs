@@ -388,7 +388,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Calculate the intersection of a number of types
-    pub fn intersects(&self, ts: &[Type]) -> Type {
+    pub(crate) fn intersects(&self, ts: &[Type]) -> Type {
         match ts {
             [] => self.heap.mk_class_type(self.stdlib.object().clone()),
             [ty] => ty.clone(),
@@ -460,7 +460,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Intersect known type guarantees without erasing concrete information or callable metadata.
-    pub fn intersect_guarantees(&self, ts: &[Type]) -> Type {
+    pub(crate) fn intersect_guarantees(&self, ts: &[Type]) -> Type {
         fn flatten<'a>(ty: &'a Type, members: &mut Vec<&'a Type>) {
             match ty {
                 Type::Intersect(intersection) => {
@@ -562,7 +562,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// This is intentionally incomplete: uncertain type forms return `false` to avoid noisy
     /// diagnostics. Also gates parameter widening in `make_bound_method`, where returning `true`
     /// when unsure would be unsound.
-    pub fn is_provably_disjoint(&self, left: &Type, right: &Type) -> bool {
+    pub(crate) fn is_provably_disjoint(&self, left: &Type, right: &Type) -> bool {
         // Normalize types with a precise nominal runtime class, where disjointness is high signal.
         // Return `None` for structural and gradual forms to avoid noisy invalid-cast diagnostics.
         let runtime_type = |ty: &Type| match ty {
@@ -2389,7 +2389,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         result
     }
 
-    pub fn narrow(
+    pub(crate) fn narrow(
         &self,
         type_info: &TypeInfo,
         op: &NarrowOp,
@@ -2740,7 +2740,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn check_match_exhaustiveness(
+    pub(crate) fn check_match_exhaustiveness(
         &self,
         subject_idx: Idx<Key>,
         narrowing_subject: Option<&NarrowingSubject>,
@@ -2798,7 +2798,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         builder.emit();
     }
 
-    pub fn check_match_case_reachability(
+    pub(crate) fn check_match_case_reachability(
         &self,
         subject_idx: Idx<Key>,
         narrowing_subject: Option<&NarrowingSubject>,
@@ -2933,7 +2933,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn resolve_facet_chain(&self, unresolved: UnresolvedFacetChain) -> Option<FacetChain> {
+    pub(crate) fn resolve_facet_chain(
+        &self,
+        unresolved: UnresolvedFacetChain,
+    ) -> Option<FacetChain> {
         let resolved: Option<Vec<FacetKind>> = unresolved
             .facets()
             .iter()
@@ -2942,7 +2945,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         resolved.map(|facets| FacetChain::new(Vec1::try_from_vec(facets).unwrap()))
     }
 
-    pub fn resolve_facet_kind(&self, unresolved: UnresolvedFacetKind) -> Option<FacetKind> {
+    pub(crate) fn resolve_facet_kind(&self, unresolved: UnresolvedFacetKind) -> Option<FacetKind> {
         match unresolved {
             UnresolvedFacetKind::Attribute(name) => Some(FacetKind::Attribute(name)),
             UnresolvedFacetKind::Index(idx) => Some(FacetKind::Index(idx)),

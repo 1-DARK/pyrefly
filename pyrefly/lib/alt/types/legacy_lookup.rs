@@ -27,7 +27,7 @@ use pyrefly_util::display::DisplayWithCtx;
 #[derive(
     Debug, Clone, Visit, VisitMut, TypeEq, PartialEq, Eq, PartialOrd, Ord, Hash
 )]
-pub enum LegacyTypeParameterLookup {
+pub(crate) enum LegacyTypeParameterLookup {
     Parameter(Quantified),
     NotParameter(Type),
 }
@@ -42,7 +42,7 @@ impl<'e> DisplayWith<dyn TypeEnv + 'e> for LegacyTypeParameterLookup {
 }
 
 impl LegacyTypeParameterLookup {
-    pub fn parameter(&self) -> Option<&Quantified> {
+    pub(crate) fn parameter(&self) -> Option<&Quantified> {
         match self {
             Self::Parameter(p) => Some(p),
             Self::NotParameter(_) => None,

@@ -121,7 +121,7 @@ impl CalledOverload<'_> {
 }
 
 /// Performs argument type expansion for arguments to an overloaded function.
-pub struct ArgsExpander<'a, Ans: LookupAnswer> {
+pub(crate) struct ArgsExpander<'a, Ans: LookupAnswer> {
     /// The index of the next argument to expand. Left is positional args; right, keyword args.
     idx: Either<usize, usize>,
     /// Current argument lists.
@@ -134,7 +134,7 @@ pub struct ArgsExpander<'a, Ans: LookupAnswer> {
 impl<'a, Ans: LookupAnswer> ArgsExpander<'a, Ans> {
     const GAS: usize = 100;
 
-    pub fn new(
+    pub(crate) fn new(
         posargs: Vec<CallArg<'a>>,
         keywords: Vec<CallKeyword<'a>>,
         solver: &'a AnswersSolver<'a, 'a, Ans>,
@@ -152,7 +152,7 @@ impl<'a, Ans: LookupAnswer> ArgsExpander<'a, Ans> {
     }
 
     /// Expand the next argument and return the expanded argument lists.
-    pub fn expand(
+    pub(crate) fn expand(
         &mut self,
         errors: &ErrorCollector,
         owner: &'a Owner<Type>,
@@ -689,7 +689,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Read and combine the branches of an overloaded value, dropping branches that don't apply.
-    pub fn read_overloaded_branches(
+    pub(crate) fn read_overloaded_branches(
         &self,
         branches: &Vec1<Type>,
         errors: &ErrorCollector,

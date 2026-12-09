@@ -53,12 +53,12 @@ use crate::state::state::Transaction;
 
 /// A single module's stub content, in source order.
 pub(crate) struct ModuleStub {
-    pub items: Vec<StubItem>,
+    pub(crate) items: Vec<StubItem>,
     /// Whether any item uses `Incomplete` (so we know whether to
     /// emit `from _typeshed import Incomplete`).
-    pub uses_incomplete: bool,
+    pub(crate) uses_incomplete: bool,
     /// Names used by generated annotations that must be imported from `typing`.
-    pub typing_imports: BTreeSet<&'static str>,
+    pub(crate) typing_imports: BTreeSet<&'static str>,
 }
 
 pub(crate) enum StubItem {
@@ -70,51 +70,51 @@ pub(crate) enum StubItem {
 }
 
 pub(crate) struct StubImport {
-    pub text: String,
-    pub is_future: bool,
+    pub(crate) text: String,
+    pub(crate) is_future: bool,
 }
 
 pub(crate) struct StubFunction {
-    pub name: String,
-    pub is_async: bool,
-    pub type_params: Option<String>,
-    pub decorators: Vec<String>,
-    pub params: Vec<StubParam>,
-    pub return_type: Option<String>,
-    pub docstring: Option<String>,
+    pub(crate) name: String,
+    pub(crate) is_async: bool,
+    pub(crate) type_params: Option<String>,
+    pub(crate) decorators: Vec<String>,
+    pub(crate) params: Vec<StubParam>,
+    pub(crate) return_type: Option<String>,
+    pub(crate) docstring: Option<String>,
 }
 
 pub(crate) struct StubParam {
-    pub prefix: &'static str,
-    pub name: String,
-    pub annotation: Option<String>,
-    pub default: Option<String>,
+    pub(crate) prefix: &'static str,
+    pub(crate) name: String,
+    pub(crate) annotation: Option<String>,
+    pub(crate) default: Option<String>,
 }
 
 pub(crate) struct StubClass {
-    pub name: String,
-    pub type_params: Option<String>,
-    pub bases: String,
-    pub decorators: Vec<String>,
-    pub body: Vec<StubItem>,
-    pub docstring: Option<String>,
+    pub(crate) name: String,
+    pub(crate) type_params: Option<String>,
+    pub(crate) bases: String,
+    pub(crate) decorators: Vec<String>,
+    pub(crate) body: Vec<StubItem>,
+    pub(crate) docstring: Option<String>,
 }
 
 pub(crate) struct StubVariable {
-    pub name: String,
-    pub annotation: Option<String>,
-    pub value: Option<String>,
+    pub(crate) name: String,
+    pub(crate) annotation: Option<String>,
+    pub(crate) value: Option<String>,
 }
 
 pub(crate) struct StubTypeAlias {
     /// e.g. `type Vector = list[float]`.
-    pub text: String,
+    pub(crate) text: String,
 }
 
 /// Configuration for stub extraction.
 pub(crate) struct ExtractConfig {
-    pub include_private: bool,
-    pub include_docstrings: bool,
+    pub(crate) include_private: bool,
+    pub(crate) include_docstrings: bool,
 }
 
 /// Extract a `ModuleStub` from a type-checked module.

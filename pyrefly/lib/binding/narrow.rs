@@ -58,7 +58,7 @@ assert_words!(NarrowOp, 11);
 /// Indicates where an isinstance-style narrow operation originated from.
 /// This determines whether validation needs to happen during narrowing.
 #[derive(Clone, Copy, Debug)]
-pub enum NarrowSource {
+pub(crate) enum NarrowSource {
     /// From an isinstance() call - validation already happened in special_calls.rs.
     Call,
     /// From a match pattern - needs validation during narrowing.
@@ -66,7 +66,7 @@ pub enum NarrowSource {
 }
 
 #[derive(Clone, Debug)]
-pub enum AtomicNarrowOp {
+pub(crate) enum AtomicNarrowOp {
     Is(Expr),
     IsNot(Expr),
     Eq(Expr),
@@ -160,7 +160,7 @@ pub enum AtomicNarrowOp {
 }
 
 #[derive(Clone, Debug)]
-pub enum NarrowOp {
+pub(crate) enum NarrowOp {
     Atomic(Option<FacetSubject>, AtomicNarrowOp),
     And(Vec<NarrowOp>),
     Or(Vec<NarrowOp>),
@@ -350,7 +350,7 @@ impl AtomicNarrowOp {
     /// `snippet` converts a `TextRange` to a cleaned-up source string; it returns
     /// `None` for empty or unresolvable ranges, which propagates to the output.
     /// Returns `None` for `Placeholder` since it carries no useful information.
-    pub fn as_python_snippet(
+    pub(crate) fn as_python_snippet(
         &self,
         subject: &str,
         snippet: &impl Fn(TextRange) -> Option<String>,
@@ -452,7 +452,7 @@ impl AtomicNarrowOp {
         }
     }
 
-    pub fn negate(&self) -> Self {
+    pub(crate) fn negate(&self) -> Self {
         match self {
             Self::Is(v) => Self::IsNot(v.clone()),
             Self::IsNot(v) => Self::Is(v.clone()),
@@ -513,7 +513,7 @@ impl AtomicNarrowOp {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FacetOrigin {
+pub(crate) enum FacetOrigin {
     // This facet is a direct access, like `x.y`, `x[0]`, `x["key"]`
     Direct,
     // This facet came from a call to a `get` method, like `x.get("key")`
@@ -523,29 +523,29 @@ pub enum FacetOrigin {
 }
 
 #[derive(Clone, Debug)]
-pub struct FacetSubject {
-    pub chain: UnresolvedFacetChain,
-    pub origin: FacetOrigin,
+pub(crate) struct FacetSubject {
+    pub(crate) chain: UnresolvedFacetChain,
+    pub(crate) origin: FacetOrigin,
     /// When true, narrowing this facet may collapse a non-union base to `Never`.
     /// Set only for match-pattern subtraction (the negation of a fully-characterized
     /// arm), where subtracting a fully-matched member is sound.
-    pub allow_never_collapse: bool,
+    pub(crate) allow_never_collapse: bool,
 }
 
 #[derive(Clone, Debug)]
-pub enum NarrowingSubject {
+pub(crate) enum NarrowingSubject {
     Name(Name),
     Facets(Name, FacetSubject),
 }
 
 impl NarrowingSubject {
-    pub fn name(&self) -> &Name {
+    pub(crate) fn name(&self) -> &Name {
         match self {
             Self::Name(name) | Self::Facets(name, _) => name,
         }
     }
 
-    pub fn with_facet(&self, prop: UnresolvedFacetKind) -> Self {
+    pub(crate) fn with_facet(&self, prop: UnresolvedFacetKind) -> Self {
         match self {
             Self::Name(name) => Self::Facets(
                 name.clone(),
@@ -588,7 +588,7 @@ impl NarrowOp {
     ///
     /// `base_name` is the variable being narrowed. `snippet` converts a
     /// `TextRange` to a cleaned-up source string.
-    pub fn as_python_snippet(
+    pub(crate) fn as_python_snippet(
         &self,
         base_name: &Name,
         snippet: &impl Fn(TextRange) -> Option<String>,
@@ -626,7 +626,7 @@ impl NarrowOp {
         }
     }
 
-    pub fn negate(&self) -> Self {
+    pub(crate) fn negate(&self) -> Self {
         match self {
             Self::Atomic(attr, op) => Self::Atomic(attr.clone(), op.negate()),
             // A walrus assigns its value whether or not the test passes, so that fact stays
@@ -647,7 +647,7 @@ impl NarrowOp {
     /// Mark every facet subject in this op tree as allowed to collapse a non-union
     /// base to `Never`. Used on the negation of a match arm so that subtracting a
     /// fully-matched member soundly reduces the subject (see `FacetSubject`).
-    pub fn set_allow_never_collapse(&mut self) {
+    pub(crate) fn set_allow_never_collapse(&mut self) {
         match self {
             Self::Atomic(Some(facet_subject), _) => facet_subject.allow_never_collapse = true,
             Self::Atomic(None, _) => {}
@@ -661,7 +661,7 @@ impl NarrowOp {
 
     /// Whether this operation imposes no narrowing constraint (for example, an `Or`
     /// where at least one branch is an unconstrained `Placeholder`).
-    pub fn is_placeholder(&self) -> bool {
+    pub(crate) fn is_placeholder(&self) -> bool {
         match self {
             Self::Atomic(_, AtomicNarrowOp::Placeholder) => true,
             Self::Atomic(..) => false,
@@ -681,7 +681,7 @@ impl NarrowOp {
     /// Used when all sub-patterns of a class pattern are irrefutable, meaning the
     /// Placeholders (added by `and_all` for unmerged names) are spurious and would
     /// incorrectly block negative narrowing.
-    pub fn strip_placeholders(&mut self) {
+    pub(crate) fn strip_placeholders(&mut self) {
         match self {
             Self::Atomic(_, AtomicNarrowOp::Placeholder) => {
                 // Replace standalone Placeholder with nothing — caller handles this case
@@ -718,7 +718,7 @@ impl NarrowOp {
     /// to mirror the narrowing from the alias back to the original match subject. The
     /// transformation merges facet chains: if the new subject has facets (e.g., `obj.attr`)
     /// and this operation has facets, they are concatenated.
-    pub fn for_subject(&self, subject: &NarrowingSubject) -> Self {
+    pub(crate) fn for_subject(&self, subject: &NarrowingSubject) -> Self {
         fn merge_facet_subjects(base: &FacetSubject, extra: &FacetSubject) -> FacetSubject {
             let mut chain = base.chain.facets().clone();
             chain.extend(extra.chain.facets().clone());
@@ -786,7 +786,7 @@ impl NarrowOp {
     /// - We produce no answer from an `Or` unless *all* of the components can be
     ///   rebased (because if any part of an `Or` is not about a subject, then this
     ///   means that at negation time we don't know anything about that subject).
-    pub fn rebase_onto_subject(&self, subject: &NarrowingSubject) -> Option<Self> {
+    pub(crate) fn rebase_onto_subject(&self, subject: &NarrowingSubject) -> Option<Self> {
         fn rebase_facet_subject(
             base: &FacetSubject,
             extra: &FacetSubject,
@@ -859,12 +859,12 @@ impl NarrowOp {
 }
 
 #[derive(Clone, Debug, Default)]
-pub(crate) struct NarrowOps(pub SmallMap<Name, (NarrowOp, TextRange)>);
+pub(crate) struct NarrowOps(pub(crate) SmallMap<Name, (NarrowOp, TextRange)>);
 
 impl AtomicNarrowOp {
     /// Whether both ops are the same truthiness test or the same comparison against a
     /// literal, so that they agree while the tested name is not reassigned.
-    pub fn is_same_value_test(&self, other: &Self) -> bool {
+    pub(crate) fn is_same_value_test(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::IsTruthy, Self::IsTruthy) | (Self::IsFalsy, Self::IsFalsy) => true,
             (Self::Is(x), Self::Is(y))
@@ -895,7 +895,7 @@ impl AtomicNarrowOp {
 
 impl NarrowOp {
     /// Whether this op guarantees the value test `test`.
-    pub fn implies(&self, test: &AtomicNarrowOp) -> bool {
+    pub(crate) fn implies(&self, test: &AtomicNarrowOp) -> bool {
         match self {
             Self::Atomic(None, op) => op.is_same_value_test(test),
             Self::Atomic(Some(_), _) => false,

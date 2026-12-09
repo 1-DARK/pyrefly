@@ -79,7 +79,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// argument order of a generic does not depend on whether those were written
     /// as PEP 695 syntax or as a `Generic[...]` base, which reach this point by
     /// different routes.
-    pub fn finalize_class_tparams(
+    pub(crate) fn finalize_class_tparams(
         &self,
         name_range: TextRange,
         mut tparams: Vec<Quantified>,
@@ -99,7 +99,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// to this definition; it is deliberately not an inference variable that each
     /// call would instantiate independently. A nested definition may capture that
     /// symbol, just as it may capture a native type parameter from this definition.
-    pub fn collect_declared_dimensions(
+    pub(crate) fn collect_declared_dimensions(
         &self,
         callable: &impl Visit<Type>,
         tparams: &Arc<TParams>,

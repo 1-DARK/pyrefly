@@ -15,7 +15,7 @@ use ruff_python_ast::name::Name;
 /// a more keyword-like quality. E.g. `x: TypeAlias = ...` meaningfully
 /// changes the sense of the binding.
 #[derive(Debug, Clone, Dupe, Copy, PartialEq, Eq)]
-pub enum SpecialExport {
+pub(crate) enum SpecialExport {
     ClassMethod,
     StaticMethod,
     AbstractClassMethod,
@@ -109,7 +109,7 @@ pub enum SpecialExport {
 }
 
 impl SpecialExport {
-    pub fn new(name: &Name) -> Option<Self> {
+    pub(crate) fn new(name: &Name) -> Option<Self> {
         match name.as_str() {
             "TypeAlias" => Some(Self::TypeAlias),
             "classmethod" => Some(Self::ClassMethod),
@@ -207,7 +207,7 @@ impl SpecialExport {
     /// The special export that `e` names without resolving imports: a bare name such as `Final`,
     /// or an attribute of a module that defines it, such as `typing.Final`. For code that runs
     /// before bindings exist, such as computing exports.
-    pub fn from_syntax(e: &Expr) -> Option<Self> {
+    pub(crate) fn from_syntax(e: &Expr) -> Option<Self> {
         match e {
             Expr::Name(x) => Self::new(&x.id),
             Expr::Attribute(ExprAttribute { value, attr, .. })
@@ -220,7 +220,7 @@ impl SpecialExport {
         }
     }
 
-    pub fn defined_in(self, m: ModuleName) -> bool {
+    pub(crate) fn defined_in(self, m: ModuleName) -> bool {
         match self {
             Self::IntVar | Self::Flag | Self::Index | Self::MapIntTuples | Self::NamedInts => {
                 matches!(m.as_str(), "shape_extensions")
@@ -325,7 +325,7 @@ impl SpecialExport {
 
     /// Returns true if subscripting this export produces a type expression,
     /// even in a value context (e.g. `list["A | B"]`).
-    pub fn is_static_type_subscript(self) -> bool {
+    pub(crate) fn is_static_type_subscript(self) -> bool {
         matches!(
             self,
             Self::Union
@@ -351,7 +351,7 @@ impl SpecialExport {
     /// Returns true if this is a builtin type that has a single positional
     /// slot in pattern matching that binds the entire narrowed value.
     /// These types are: bool, bytearray, bytes, dict, float, frozenset, int, list, set, str, and tuple
-    pub fn is_single_positional_slot_builtin(self) -> bool {
+    pub(crate) fn is_single_positional_slot_builtin(self) -> bool {
         matches!(
             self,
             Self::Bool

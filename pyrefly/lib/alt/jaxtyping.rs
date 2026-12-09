@@ -249,7 +249,7 @@ fn parse_shape_string(shape: &str) -> Result<ParsedShape, ShapeStringError> {
 
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Check if an expression resolves to one of jaxtyping's public dtype wrappers.
-    pub fn is_jaxtyping_wrapper_expr(&self, expr: &Expr) -> bool {
+    pub(crate) fn is_jaxtyping_wrapper_expr(&self, expr: &Expr) -> bool {
         match expr {
             Expr::Name(name) => self.name_is_jaxtyping_wrapper(name),
             Expr::Attribute(attr) => {
@@ -331,7 +331,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// runtime behavior. Returning `Some` is the commit point: normal
     /// `Annotated` parsing will not run, and this hook may emit diagnostics for
     /// malformed jaxtyping shape syntax.
-    pub fn parse_jaxtyping_type_form(
+    pub(crate) fn parse_jaxtyping_type_form(
         &self,
         value: &Expr,
         slice: &Expr,

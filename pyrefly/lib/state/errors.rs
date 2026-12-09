@@ -252,7 +252,7 @@ pub(crate) fn sorted_bracketed_continuation_ranges(
 
 /// Per-module multi-line ranges and ignore-all directives, computed after parsing.
 #[derive(Debug, Clone)]
-pub struct ModuleRanges {
+pub(crate) struct ModuleRanges {
     /// Multi-line string and backslash-continuation ranges.
     pub(crate) multi_line: Vec<(LineNumber, LineNumber)>,
     /// Top-level ignore-all directives (e.g. `# pyrefly: ignore-errors`).

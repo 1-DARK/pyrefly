@@ -101,7 +101,7 @@ use crate::solver::solver::QuantifiedHandle;
 use crate::solver::solver::TypeVarSpecializationError;
 use crate::solver::solver::VarSnapshot;
 
-pub enum CallStyle<'a> {
+pub(crate) enum CallStyle<'a> {
     Method(&'a Name),
     FreeForm,
 }
@@ -129,7 +129,7 @@ fn nests_calls(x: &Expr, depth: u32) -> bool {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ConstructorKind {
+pub(crate) enum ConstructorKind {
     // `MyClass`
     BareClassName,
     // `MyClass[int]`
@@ -144,7 +144,7 @@ pub enum ConstructorKind {
 /// Note that a single "call" may invoke multiple functions under the hood,
 /// e.g., `__new__` followed by `__init__` for Class.
 #[derive(Debug, Clone)]
-pub enum CallTarget {
+pub(crate) enum CallTarget {
     /// A typing.Callable.
     Callable(TargetWithTParams<Callable>),
     /// A function.
@@ -172,17 +172,17 @@ pub enum CallTarget {
 
 /// One callable view and the return identities justified by its constructor.
 #[derive(Debug, Clone)]
-pub struct IntersectionCallTarget {
+pub(crate) struct IntersectionCallTarget {
     ty: Type,
     pub(crate) target: CallTarget,
     constructor_witnesses: Vec<Type>,
 }
 
 /// The inferred type of a call and the correlated overload solutions used to build it.
-pub struct CallOutcome {
-    pub ty: Type,
-    pub overload_table: OverloadTable,
-    pub argmap: ArgMap,
+pub(crate) struct CallOutcome {
+    pub(crate) ty: Type,
+    pub(crate) overload_table: OverloadTable,
+    pub(crate) argmap: ArgMap,
 }
 
 impl CallOutcome {
@@ -205,7 +205,7 @@ struct AcceptedIntersectionCall {
 }
 
 #[derive(Debug, Clone)]
-pub struct TargetWithTParams<T>(pub Option<Arc<TParams>>, pub T);
+pub(crate) struct TargetWithTParams<T>(pub(crate) Option<Arc<TParams>>, pub(crate) T);
 
 impl TargetWithTParams<Function> {
     fn into_type(self) -> Type {
@@ -258,7 +258,7 @@ impl CallTarget {
 }
 
 #[derive(Debug, Clone)]
-pub enum CallTargetLookup {
+pub(crate) enum CallTargetLookup {
     /// When a type is callable, this represents what can be called.
     Ok(Box<CallTarget>),
     /// When a type is not callable, still collect what can be called in callable "subcases". This is
@@ -642,7 +642,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn as_call_target(&self, ty: Type) -> CallTargetLookup {
+    pub(crate) fn as_call_target(&self, ty: Type) -> CallTargetLookup {
         self.as_call_target_impl(ty, None)
     }
 
@@ -1202,7 +1202,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn as_call_target_or_error(
+    pub(crate) fn as_call_target_or_error(
         &self,
         ty: Type,
         call_style: CallStyle,
@@ -1300,7 +1300,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// produce correct results for arbitrary kinds of attributes. If you don't know whether an attribute is a magic
     /// dunder attribute, it's highly likely that this method isn't the right thing to do for you. Examples of
     /// magic dunder methods include: `__getattr__`, `__eq__`, `__contains__`, etc. Also see [`Self::type_of_magic_dunder_attr`].
-    pub fn call_magic_dunder_method(
+    pub(crate) fn call_magic_dunder_method(
         &self,
         ty: &Type,
         method_name: &Name,
@@ -1335,7 +1335,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Calls a method. If no attribute exists with the given method name, logs an error and calls the method with
     /// an assumed type of Callable[..., Any].
-    pub fn call_method_or_error(
+    pub(crate) fn call_method_or_error(
         &self,
         ty: &Type,
         method_name: &Name,
@@ -1408,7 +1408,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         Some(ret)
     }
 
-    pub fn add_specialization_errors(
+    pub(crate) fn add_specialization_errors(
         &self,
         specialization_errors: impl IntoIterator<Item = TypeVarSpecializationError>,
         argmap: Option<&ArgMap>,
@@ -3225,7 +3225,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn call_infer(
+    pub(crate) fn call_infer(
         &self,
         call_target: CallTarget,
         args: &[CallArg],
@@ -3279,7 +3279,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Helper function hide details of call synthesis from the attribute resolution code.
-    pub fn call_property_getter(
+    pub(crate) fn call_property_getter(
         &self,
         getter_method: Type,
         range: TextRange,
@@ -3298,7 +3298,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Helper function hide details of call synthesis from the attribute resolution code.
-    pub fn call_property_setter(
+    pub(crate) fn call_property_setter(
         &self,
         setter_method: Type,
         got: CallArg,
@@ -3318,7 +3318,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Helper function hide details of call synthesis from the attribute resolution code.
-    pub fn call_descriptor_getter(
+    pub(crate) fn call_descriptor_getter(
         &self,
         getter_method: Type,
         base: DescriptorBase,
@@ -3357,7 +3357,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Helper function hide details of call synthesis from the attribute resolution code.
-    pub fn call_descriptor_setter(
+    pub(crate) fn call_descriptor_setter(
         &self,
         setter_method: Type,
         base: DescriptorBase,
@@ -3390,7 +3390,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Calls `__getattr__`, `__delattr__` or `__setattr__` for the attribute `attr_name`, where
     /// `value` is the value that `__setattr__` assigns.
-    pub fn call_attribute_dunder(
+    pub(crate) fn call_attribute_dunder(
         &self,
         dunder_ty: Type,
         attr_name: Name,
@@ -3487,7 +3487,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             .emit();
     }
 
-    pub fn constructor_to_callable(&self, cls: &ClassType) -> Type {
+    pub(crate) fn constructor_to_callable(&self, cls: &ClassType) -> Type {
         let class_type = self.heap.mk_class_type(cls.clone());
         if let Some(mut metaclass_call_attr_ty) = self.get_metaclass_dunder_call(cls) {
             // Receiver type variables must be solved before classifying the return.
@@ -3569,7 +3569,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Convert a bare class definition while keeping its type parameters generic.
-    pub fn constructor_to_callable_for_class_def(&self, cls: &Class) -> Type {
+    pub(crate) fn constructor_to_callable_for_class_def(&self, cls: &Class) -> Type {
         let Some(class_tparams) = self
             .get_class_tparams(cls)
             .filter(|tparams| !tparams.is_empty())
@@ -3585,7 +3585,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Convert `type[inner]` to a callable when `inner` is a class, `Self`, or a type variable
     /// bounded by a class.
-    pub fn constructor_to_callable_for_type_of(&self, inner: &Type) -> Option<Type> {
+    pub(crate) fn constructor_to_callable_for_type_of(&self, inner: &Type) -> Option<Type> {
         let cls = match inner {
             Type::ClassType(cls) => return Some(self.constructor_to_callable(cls)),
             Type::SelfType(cls) => cls,
@@ -3654,7 +3654,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         ty
     }
 
-    pub fn expr_call_infer(
+    pub(crate) fn expr_call_infer(
         &self,
         mut callee: ExprCallee,
         hint: Option<HintRef>,
@@ -4216,7 +4216,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         })
     }
 
-    pub fn freeform_call_infer(
+    pub(crate) fn freeform_call_infer(
         &self,
         ty: Type,
         args: &[CallArg],

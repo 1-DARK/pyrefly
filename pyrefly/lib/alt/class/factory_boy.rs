@@ -35,7 +35,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Synthesize `create`, `build`, `create_batch`, `build_batch`, and
     /// `__new__` on factory-boy `DjangoModelFactory` subclasses, returning the
     /// model type from `class Meta: model = X`.
-    pub fn get_factory_boy_synthesized_fields(
+    pub(crate) fn get_factory_boy_synthesized_fields(
         &self,
         cls: &Class,
     ) -> Option<ClassSynthesizedFields> {
@@ -96,7 +96,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// `decorator` in the body of the factory `cls`, or `None` if `decorator` is not one of
     /// the `factory.helpers` declaration decorators. None of them passes the factory, so
     /// the wrapped function has no implicit receiver.
-    pub fn factory_boy_declaration_param_types(
+    pub(crate) fn factory_boy_declaration_param_types(
         &self,
         cls: &Class,
         decorator: &Type,

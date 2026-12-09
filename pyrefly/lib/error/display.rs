@@ -16,7 +16,7 @@ use crate::error::context::ErrorContext;
 use crate::error::context::TypeCheckKind;
 
 impl ErrorContext {
-    pub fn format(&self, env: &dyn TypeEnv) -> String {
+    pub(crate) fn format(&self, env: &dyn TypeEnv) -> String {
         match self {
             Self::BadContextManager(cm) => {
                 format!("Cannot use `{}` as a context manager", cm.display_with(env))
@@ -70,7 +70,7 @@ impl ErrorContext {
 impl TypeCheckKind {
     /// Note: `got` and `want` should be processed through `AnswersSolver::for_display` before calling this function
     /// otherwise printed type representations may be non-deterministic due to unsolved vars
-    pub fn format_error(
+    pub(crate) fn format_error(
         &self,
         env: &dyn TypeEnv,
         got: &Type,

@@ -108,29 +108,29 @@ impl UnusedIgnoreKind {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct SerializedError {
     /// The file path where the error occurs.
-    pub path: PathBuf,
+    pub(crate) path: PathBuf,
     /// The 0-indexed line number where the error occurs.
-    pub line: usize,
+    pub(crate) line: usize,
     /// The kebab-case name of the error kind (e.g., "bad-assignment").
-    pub name: String,
+    pub(crate) name: String,
     /// An exact machine-applicable edit when this diagnostic reports an unused suppression.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub suppression_edit: Option<SerializedSuppressionEdit>,
+    pub(crate) suppression_edit: Option<SerializedSuppressionEdit>,
 }
 
 /// A line-relative source edit for an unused suppression comment.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct SerializedSuppressionEdit {
     /// The suppression syntax being edited.
-    pub tool: Tool,
+    pub(crate) tool: Tool,
     /// Byte offset within the diagnostic line where the edit starts.
-    pub start: usize,
+    pub(crate) start: usize,
     /// Byte offset within the diagnostic line where the edit ends.
-    pub end: usize,
+    pub(crate) end: usize,
     /// Source text expected in the range, used to reject stale edits.
-    pub expected: String,
+    pub(crate) expected: String,
     /// Replacement text for the range. Empty text removes the entire suppression.
-    pub replacement: String,
+    pub(crate) replacement: String,
 }
 
 impl SerializedError {

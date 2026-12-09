@@ -178,7 +178,7 @@ struct PysaModuleCallGraphs {
 
 /// Per-module intermediate information required by Pysa for its report step.
 /// Stored as `Arc<PysaSolutions>` inside pyrefly `Solutions` when pysa reporting is enabled.
-pub struct PysaSolutions {
+pub(crate) struct PysaSolutions {
     pub(crate) module_id: ModuleId,
     pub(crate) module_index: PysaModuleIndex,
     pub(crate) function_base_definitions: ModuleFunctionDefinitions<FunctionBaseDefinition>,

@@ -52,7 +52,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Check the arguments to a legacy `TypeVar`, `ParamSpec`, or `TypeVarTuple` call, except for
     /// the bound or constraints, the default and the variance, which the declaration's own keys
     /// evaluate.
-    pub fn check_type_var_like_call(
+    pub(crate) fn check_type_var_like_call(
         &self,
         name: &Identifier,
         x: &ExprCall,
@@ -164,7 +164,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// The variance that a legacy type variable call `x` declares with its variance keywords.
-    pub fn legacy_type_var_variance(
+    pub(crate) fn legacy_type_var_variance(
         &self,
         x: &ExprCall,
         kind: QuantifiedKind,
@@ -192,7 +192,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// The constraints or the bound that a legacy `TypeVar` call `x` declares for `name`.
-    pub fn legacy_type_var_restriction(
+    pub(crate) fn legacy_type_var_restriction(
         &self,
         name: &Name,
         x: &ExprCall,
@@ -265,7 +265,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn validate_type_var_default(
+    pub(crate) fn validate_type_var_default(
         &self,
         name: &Name,
         kind: QuantifiedKind,

@@ -89,16 +89,16 @@ use crate::state::loader::FindingOrError;
 struct LookupResult {
     /// The lookup was successful and an attribute was found, on a base and declared by a class
     /// member, if a member declares it.
-    pub found: Vec<(Attribute, AttributeBase1, Option<Class>)>,
+    pub(crate) found: Vec<(Attribute, AttributeBase1, Option<Class>)>,
     /// The attribute was not found. Callers can use fallback behavior, for
     /// example looking up a different attribute.
-    pub not_found: Vec<NotFoundOn>,
+    pub(crate) not_found: Vec<NotFoundOn>,
     /// There was a Pyrefly-internal error
-    pub internal_error: Vec<InternalError>,
+    pub(crate) internal_error: Vec<InternalError>,
 }
 
 #[derive(Debug, Clone)]
-pub enum AttrSubsetError {
+pub(crate) enum AttrSubsetError {
     // `got` is not accessible, but `want` is
     NoAccess,
     // `got` is a property, but `want` is not
@@ -145,7 +145,7 @@ pub enum AttrSubsetError {
 }
 
 impl AttrSubsetError {
-    pub fn to_error_msg(
+    pub(crate) fn to_error_msg(
         &self,
         env: &dyn TypeEnv,
         child_class: &Name,
@@ -292,7 +292,7 @@ enum NotFoundOn {
 }
 
 #[derive(Clone, Debug)]
-pub enum NoAccessReason {
+pub(crate) enum NoAccessReason {
     /// The attribute is only initialized on instances, but we saw an attempt
     /// to use it as a class attribute.
     ClassUseOfInstanceAttribute(Class),
@@ -313,7 +313,7 @@ pub enum NoAccessReason {
 }
 
 /// How to check the value assigned to an attribute on one member of the base.
-pub enum AttrSetter {
+pub(crate) enum AttrSetter {
     /// Check the value against a declared type and apply the specified narrowing rule.
     Declared { ty: Type, narrow: AttrNarrowing },
     /// A method replaced on its class; `partialmethod` supplies a descriptor rather than a callable.
@@ -327,7 +327,7 @@ pub enum AttrSetter {
 }
 
 /// When an assignment can narrow the attribute's read type.
-pub enum AttrNarrowing {
+pub(crate) enum AttrNarrowing {
     Always,
     Never,
     /// Narrow only when the assigned value fits the read type.
@@ -336,11 +336,11 @@ pub enum AttrNarrowing {
 
 /// Result of checking an assignment to an attribute.
 #[derive(Debug, Clone)]
-pub struct AttrAssignResult {
+pub(crate) struct AttrAssignResult {
     /// The type narrowed for flow sensitivity (None for properties/descriptors/setattr).
-    pub narrowed: Option<Type>,
+    pub(crate) narrowed: Option<Type>,
     /// The type to record for hover and getComputedType on the assignment target.
-    pub target_type: Option<Type>,
+    pub(crate) target_type: Option<Type>,
 }
 
 #[derive(Debug)]
@@ -364,7 +364,7 @@ impl Attribute {
 }
 
 impl NoAccessReason {
-    pub fn to_error_msg<E: TypeEnv + ?Sized>(&self, env: &E, attr_name: &Name) -> String {
+    pub(crate) fn to_error_msg<E: TypeEnv + ?Sized>(&self, env: &E, attr_name: &Name) -> String {
         match self {
             NoAccessReason::ClassUseOfInstanceAttribute(class) => {
                 let class_name = class.name(env);
@@ -411,7 +411,7 @@ impl NoAccessReason {
         }
     }
 
-    pub fn error_kind(&self, default: ErrorKind) -> ErrorKind {
+    pub(crate) fn error_kind(&self, default: ErrorKind) -> ErrorKind {
         match self {
             NoAccessReason::SuperMethodNeedsImplementation(_) => ErrorKind::AbstractMethodCall,
             NoAccessReason::ClassUseOfInstanceAttribute(_)
@@ -602,7 +602,7 @@ impl AttributeBase1 {
 /// when we look up an instance method from a class base, we get the unbound function type.
 
 #[derive(Clone, Debug)]
-pub enum ClassBase {
+pub(crate) enum ClassBase {
     ClassDef(ClassType),
     ClassType(ClassType),
     Quantified(Quantified, ClassType),
@@ -611,7 +611,7 @@ pub enum ClassBase {
 }
 
 impl ClassBase {
-    pub fn class_type(&self) -> &ClassType {
+    pub(crate) fn class_type(&self) -> &ClassType {
         match self {
             ClassBase::ClassDef(c)
             | ClassBase::ClassType(c)
@@ -621,11 +621,11 @@ impl ClassBase {
         }
     }
 
-    pub fn class_object(&self) -> &Class {
+    pub(crate) fn class_object(&self) -> &Class {
         self.class_type().class_object()
     }
 
-    pub fn targs(&self) -> Option<&TArgs> {
+    pub(crate) fn targs(&self) -> Option<&TArgs> {
         match self {
             ClassBase::ClassDef(..) => None,
             ClassBase::ClassType(c)
@@ -635,7 +635,7 @@ impl ClassBase {
         }
     }
 
-    pub fn to_type(self, heap: &TypeHeap) -> Type {
+    pub(crate) fn to_type(self, heap: &TypeHeap) -> Type {
         match self {
             ClassBase::ClassDef(c) => heap.mk_class_def(c.into_class_object()),
             ClassBase::ClassType(c) => heap.mk_type_of(heap.mk_class_type(c)),
@@ -645,7 +645,7 @@ impl ClassBase {
         }
     }
 
-    pub fn to_self_type(self, heap: &TypeHeap) -> Type {
+    pub(crate) fn to_self_type(self, heap: &TypeHeap) -> Type {
         match self {
             ClassBase::ClassDef(c) => heap.mk_class_type(c),
             ClassBase::ClassType(c) => heap.mk_class_type(c),
@@ -659,7 +659,7 @@ impl ClassBase {
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Compute the get (i.e. read) type of an attribute. If the attribute cannot be found or read,
     /// error and return `Any`. Use this to infer the type of a direct attribute fetch.
-    pub fn type_of_attr_get(
+    pub(crate) fn type_of_attr_get(
         &self,
         base: &Type,
         attr_name: &Name,
@@ -858,7 +858,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Can the attribute be successfully looked up on all union branches?
     /// Uses the full lookup pipeline (static + `__getattr__`/`__getattribute__` fallback).
-    pub fn has_attr(&self, base: &Type, attr_name: &Name) -> bool {
+    pub(crate) fn has_attr(&self, base: &Type, attr_name: &Name) -> bool {
         if let Some(attr_base) = self.as_attribute_base(base.clone()) {
             let lookup_result = self.lookup_attr(attr_base, attr_name);
             return lookup_result.internal_error.is_empty() && lookup_result.not_found.is_empty();
@@ -868,7 +868,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Does any union branch have the attribute via static lookup (class fields only,
     /// no `__getattr__`/`__getattribute__` fallback)?
-    pub fn has_static_attr(&self, base: &Type, attr_name: &Name) -> bool {
+    pub(crate) fn has_static_attr(&self, base: &Type, attr_name: &Name) -> bool {
         if let Some(attr_base) = self.as_attribute_base(base.clone()) {
             let lookup_result = self.lookup_attr_static(attr_base, attr_name);
             return lookup_result.internal_error.is_empty() && !lookup_result.found.is_empty();
@@ -882,7 +882,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// members that have the attribute, plus `Any` for members that don't. This
     /// preserves specific type information and ensures fixpoint convergence when
     /// `hasattr` is used in loops with reassignment.
-    pub fn hasattr_narrow_type(
+    pub(crate) fn hasattr_narrow_type(
         &self,
         base: &Type,
         attr_name: &Name,
@@ -917,7 +917,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// is magic or not, it's highly likely that this method isn't the right thing to do for you.
     ///
     /// Magic attrs are almost always dunder names, e.g. `__getattr__`, `__eq__`, `__contains__`, etc.
-    pub fn type_of_magic_dunder_attr(
+    pub(crate) fn type_of_magic_dunder_attr(
         &self,
         base: &Type,
         attr_name: &Name,
@@ -974,7 +974,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ///
     /// If (and only if) an attribute is a simple read-write attribute, returns the
     /// type of the term to which we set it which may be used for narrowing.
-    pub fn check_assign_to_attribute_and_infer_narrow(
+    pub(crate) fn check_assign_to_attribute_and_infer_narrow(
         &self,
         base: &Type,
         name: &Name,
@@ -1006,7 +1006,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// If `attr_name` on `base_type` resolves to a property or descriptor with a setter,
     /// returns the getter type for hover display if the property/descriptor is asymmetric
     /// compared to `setter_type`.
-    pub fn property_getter_type_for_assignment(
+    pub(crate) fn property_getter_type_for_assignment(
         &self,
         base_type: Type,
         attr_name: &Name,
@@ -1526,7 +1526,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// `__get__` (descriptor classes whose instances are typically used via the descriptor
     /// protocol rather than as standalone values).
     /// Used to detect class instances that are always truthy.
-    pub fn class_instances_always_truthy(&self, cls: &Class) -> bool {
+    pub(crate) fn class_instances_always_truthy(&self, cls: &Class) -> bool {
         let relevant_dunders = [
             &dunder::BOOL,
             &dunder::LEN,
@@ -1559,7 +1559,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         false
     }
 
-    pub fn check_attr_delete(
+    pub(crate) fn check_attr_delete(
         &self,
         base: &TypeInfo,
         attr_name: &Name,
@@ -1679,7 +1679,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// The `is_subset` function (which in most cases will just behave as the
     /// usual subset function) is provided as a callback because we need a way
     /// to track the recursive hypothesis.
-    pub fn is_protocol_subset_at_attr(
+    pub(crate) fn is_protocol_subset_at_attr(
         &self,
         got: &Type,
         protocol: &ClassType,
@@ -3346,7 +3346,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// We assume that any attribute read coming from a method call (be it a descriptor
     /// of some sort, including property, or `__getattr__` / `__getattribute__`)
     /// is idempotent, and allow narrowing that will be unsound if it is not.
-    pub fn narrowable_for_attr(
+    pub(crate) fn narrowable_for_attr(
         &self,
         base: &Type,
         attr_name: &Name,
@@ -3476,7 +3476,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         all_found
     }
 
-    pub fn check_dunder_bool_is_callable(
+    pub(crate) fn check_dunder_bool_is_callable(
         &self,
         type_of_term_used_as_bool: &Type,
         range: TextRange,
@@ -3485,7 +3485,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         self.check_dunder_bool_is_callable_inner(type_of_term_used_as_bool, range, errors, |_| {});
     }
 
-    pub fn check_dunder_bool_is_callable_and_get_type(
+    pub(crate) fn check_dunder_bool_is_callable_and_get_type(
         &self,
         type_of_term_used_as_bool: &Type,
         range: TextRange,
@@ -3498,7 +3498,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         .then(|| self.unions(types))
     }
 
-    pub fn uses_class_object_attribute_lookup(&self, ty: &Type) -> bool {
+    pub(crate) fn uses_class_object_attribute_lookup(&self, ty: &Type) -> bool {
         fn is_class_object(base: &AttributeBase1) -> bool {
             match base {
                 AttributeBase1::ClassObject(_)
@@ -3569,7 +3569,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 }
 
 #[derive(Debug, Clone)]
-pub enum AttrDefinition {
+pub(crate) enum AttrDefinition {
     FullyResolved {
         cls: Class,
         range: TextRange,
@@ -3588,15 +3588,15 @@ pub enum AttrDefinition {
 }
 
 #[derive(Debug)]
-pub struct AttrInfo {
-    pub name: Name,
-    pub ty: Option<Type>,
-    pub is_deprecated: bool,
-    pub definition: AttrDefinition,
+pub(crate) struct AttrInfo {
+    pub(crate) name: Name,
+    pub(crate) ty: Option<Type>,
+    pub(crate) is_deprecated: bool,
+    pub(crate) definition: AttrDefinition,
     /// is this defined in another module (true) or in this module (false)?
-    pub is_reexport: bool,
+    pub(crate) is_reexport: bool,
     /// Is this attribute inherited from `object` rather than defined on a subclass?
-    pub is_from_object: bool,
+    pub(crate) is_from_object: bool,
 }
 
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
@@ -3833,7 +3833,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// of the declaration in a subclass of that class. That holds for the declaration that the
     /// receiver's class resolves the name to, unless the access is statically bound, as
     /// `super().f` and `Base.f` are.
-    pub fn completions_with_dispatch(
+    pub(crate) fn completions_with_dispatch(
         &self,
         base: Type,
         attribute_name: &Name,
@@ -3990,7 +3990,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// List all the attributes available from a type. Used to power completion.
     /// Not all usages need types, so we can skip type computation with `include_types=false`.
     /// Attributes inherited from `object` are only listed when `include_object=true`.
-    pub fn completions(
+    pub(crate) fn completions(
         &self,
         base: Type,
         expected_attribute_name: Option<&Name>,

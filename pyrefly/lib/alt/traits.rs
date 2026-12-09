@@ -103,7 +103,7 @@ use crate::binding::binding::Keyed;
 use crate::binding::binding::NoneIfRecursive;
 use crate::error::collector::ErrorCollector;
 
-pub enum SolveResult<K: Keyed> {
+pub(crate) enum SolveResult<K: Keyed> {
     Answer(K::Answer),
     /// The same answer as another binding, whose result slot already holds it.
     /// Constructing this variant requires having observed that publication, so
@@ -120,7 +120,7 @@ impl<K: Keyed> SolveResult<K> {
     }
 }
 
-pub trait Solve<Ans: LookupAnswer>: Keyed {
+pub(crate) trait Solve<Ans: LookupAnswer>: Keyed {
     /// Solve the binding.
     /// Note that the key (`Self`) is not provided, as the result of a binding should
     /// not depend on the key it was bound to.

@@ -68,7 +68,7 @@ use crate::error::context::TypeCheckKind;
 /// Which constructor-copy builtin `call_dataclasses_replace` is serving. Chosen by the caller so the
 /// method itself doesn't re-derive dispatch from boolean flags.
 #[derive(Clone, Copy)]
-pub enum ReplaceKind {
+pub(crate) enum ReplaceKind {
     /// `dataclasses.replace` / `copy.replace`: accepts any dataclass.
     Replace,
     /// `attrs.evolve`: requires an attrs class; keys by constructor alias, init-only.
@@ -87,7 +87,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Returns the names of `cls`'s dataclass fields, ordered as they appear in the synthesized
     /// `__init__`. The order is built by merging the fields that `cls` inherits through
     /// `bases_with_metadata` with the fields that `cls` defines in its own body.
-    pub fn get_dataclass_fields(
+    pub(crate) fn get_dataclass_fields(
         &self,
         cls: &Class,
         bases_with_metadata: &[(Class, &ClassMetadata)],
@@ -135,7 +135,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         all_fields
     }
 
-    pub fn get_dataclass_synthesized_fields(
+    pub(crate) fn get_dataclass_synthesized_fields(
         &self,
         cls: &Class,
         errors: &ErrorCollector,
@@ -513,7 +513,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn call_dataclasses_replace(
+    pub(crate) fn call_dataclasses_replace(
         &self,
         kind: ReplaceKind,
         replace_ty: &Type,
@@ -626,7 +626,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         self.unions(rets)
     }
 
-    pub fn call_dataclasses_asdict(
+    pub(crate) fn call_dataclasses_asdict(
         &self,
         asdict_ty: &Type,
         args: &[CallArg],
@@ -754,7 +754,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Validate that frozen and non-frozen dataclasses are not mixed in an inheritance chain.
     /// A `dataclass_transform` root is neither frozen nor non-frozen, so it is skipped.
-    pub fn validate_frozen_dataclass_inheritance(
+    pub(crate) fn validate_frozen_dataclass_inheritance(
         &self,
         cls: &Class,
         dataclass_metadata: &DataclassMetadata,
@@ -798,7 +798,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn validate_post_init(
+    pub(crate) fn validate_post_init(
         &self,
         cls: &Class,
         dataclass_metadata: &DataclassMetadata,
@@ -824,7 +824,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         });
     }
 
-    pub fn dataclass_field_keywords(
+    pub(crate) fn dataclass_field_keywords(
         &self,
         func: &Type,
         field_name: &Name,
@@ -1181,7 +1181,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         ))
     }
 
-    pub fn compute_kw_only_fields_by_class(&self, cls: &Class) -> SmallMap<Class, SmallSet<Name>> {
+    pub(crate) fn compute_kw_only_fields_by_class(
+        &self,
+        cls: &Class,
+    ) -> SmallMap<Class, SmallSet<Name>> {
         let is_kw_only_marker =
             |ty: &Type| matches!(ty, Type::ClassType(cls) if cls.is(KnownClass::DataclassesKwOnly));
 
@@ -1222,7 +1225,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         result
     }
 
-    pub fn iter_fields(
+    pub(crate) fn iter_fields(
         &self,
         cls: &Class,
         dataclass: &DataclassMetadata,

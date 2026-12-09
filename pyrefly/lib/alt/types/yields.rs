@@ -17,27 +17,27 @@ use pyrefly_util::display::DisplayWith;
 use pyrefly_util::display::DisplayWithCtx;
 
 #[derive(Clone, Debug, Visit, VisitMut, TypeEq, Eq, PartialEq)]
-pub struct YieldResult {
-    pub yield_ty: Type,
-    pub send_ty: Type,
+pub(crate) struct YieldResult {
+    pub(crate) yield_ty: Type,
+    pub(crate) send_ty: Type,
 }
 
 #[derive(Clone, Debug, Visit, VisitMut, TypeEq, Eq, PartialEq)]
-pub struct YieldFromResult {
-    pub yield_ty: Type,
-    pub send_ty: Type,
-    pub return_ty: Type,
+pub(crate) struct YieldFromResult {
+    pub(crate) yield_ty: Type,
+    pub(crate) send_ty: Type,
+    pub(crate) return_ty: Type,
 }
 
 impl YieldResult {
-    pub fn recursive(heap: &TypeHeap) -> Self {
+    pub(crate) fn recursive(heap: &TypeHeap) -> Self {
         YieldResult {
             yield_ty: heap.mk_any_implicit(),
             send_ty: heap.mk_any_implicit(),
         }
     }
 
-    pub fn any_error(heap: &TypeHeap) -> Self {
+    pub(crate) fn any_error(heap: &TypeHeap) -> Self {
         YieldResult {
             yield_ty: heap.mk_any_error(),
             send_ty: heap.mk_any_error(),
@@ -46,7 +46,7 @@ impl YieldResult {
 }
 
 impl YieldFromResult {
-    pub fn recursive(heap: &TypeHeap) -> Self {
+    pub(crate) fn recursive(heap: &TypeHeap) -> Self {
         YieldFromResult {
             yield_ty: heap.mk_any_implicit(),
             send_ty: heap.mk_any_implicit(),
@@ -54,7 +54,7 @@ impl YieldFromResult {
         }
     }
 
-    pub fn any_error(heap: &TypeHeap) -> Self {
+    pub(crate) fn any_error(heap: &TypeHeap) -> Self {
         YieldFromResult {
             yield_ty: heap.mk_any_error(),
             send_ty: heap.mk_any_error(),
@@ -62,7 +62,7 @@ impl YieldFromResult {
         }
     }
 
-    pub fn from_iterable(heap: &TypeHeap, yield_ty: Type) -> Self {
+    pub(crate) fn from_iterable(heap: &TypeHeap, yield_ty: Type) -> Self {
         YieldFromResult {
             yield_ty,
             send_ty: heap.mk_any_implicit(),
@@ -70,7 +70,7 @@ impl YieldFromResult {
         }
     }
 
-    pub fn from_generator(generator: (Type, Type, Type)) -> Self {
+    pub(crate) fn from_generator(generator: (Type, Type, Type)) -> Self {
         let (yield_ty, send_ty, return_ty) = generator;
         YieldFromResult {
             yield_ty,

@@ -44,15 +44,15 @@ pub(crate) fn collect_django_queryset_only(body: &[Stmt]) -> SmallMap<Name, bool
 
 /// Django-specific field information detected during binding phase.
 #[derive(Clone, Debug, Default)]
-pub struct DjangoFieldInfo {
+pub(crate) struct DjangoFieldInfo {
     /// The name of the field that has primary_key=True, if any.
-    pub primary_key_field: Option<Name>,
+    pub(crate) primary_key_field: Option<Name>,
     /// Names of ForeignKey and OneToOneField fields.
-    pub foreign_key_like_fields: Vec<Name>,
+    pub(crate) foreign_key_like_fields: Vec<Name>,
     /// Names of fields that may create reverse relationships.
-    pub relation_fields: Vec<Name>,
+    pub(crate) relation_fields: Vec<Name>,
     /// Names of fields with choices=...
-    pub fields_with_choices: Vec<Name>,
+    pub(crate) fields_with_choices: Vec<Name>,
 }
 
 impl<'a> BindingsBuilder<'a> {

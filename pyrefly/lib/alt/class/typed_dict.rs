@@ -82,13 +82,13 @@ const OPTIONAL_KEYS: Name = Name::new_static("__optional_keys__");
 /// parameter type rather than a `Type` variant, so the two only have to be distinguished here,
 /// where a solver is already in hand.
 #[derive(Clone, Copy)]
-pub enum TypedDictHint<'a> {
+pub(crate) enum TypedDictHint<'a> {
     Declared(&'a ClassType),
     Anonymous(&'a AnonymousTypedDictInner),
 }
 
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
-    pub fn check_dict_items_against_typed_dict(
+    pub(crate) fn check_dict_items_against_typed_dict(
         &self,
         dict_items: &Vec<&DictItem>,
         typed_dict: TypedDictHint,
@@ -297,7 +297,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// its `ClassMetadata`. Only call this where the TypedDict distinction actually matters;
     /// asking for every class would reintroduce the eager metadata demand that representing
     /// TypedDicts as `ClassType` removed.
-    pub fn is_typed_dict(&self, ty: &Type) -> bool {
+    pub(crate) fn is_typed_dict(&self, ty: &Type) -> bool {
         match ty {
             Type::ClassType(ct) => self.is_typed_dict_class(ct.class_object()),
             Type::AnonymousTypedDict(_) | Type::PartialTypedDict(_) => true,
@@ -305,7 +305,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn is_typed_dict_class(&self, cls: &Class) -> bool {
+    pub(crate) fn is_typed_dict_class(&self, cls: &Class) -> bool {
         self.get_metadata_for_class(cls).is_typed_dict()
     }
 
@@ -329,7 +329,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         extra_items
     }
 
-    pub fn typed_dict_extra_items(&self, typed_dict: &ClassType) -> ExtraItems {
+    pub(crate) fn typed_dict_extra_items(&self, typed_dict: &ClassType) -> ExtraItems {
         let mut extra_items = self.typed_dict_extra_items_for_cls(typed_dict.class_object());
         if let ExtraItems::Extra(extra) = &mut extra_items {
             typed_dict.targs().substitute_into_mut(&mut extra.ty);
@@ -355,7 +355,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         Some(typed_dict_field)
     }
 
-    pub fn typed_dict_fields(&self, typed_dict: &ClassType) -> SmallMap<Name, TypedDictField> {
+    pub(crate) fn typed_dict_fields(
+        &self,
+        typed_dict: &ClassType,
+    ) -> SmallMap<Name, TypedDictField> {
         let class = typed_dict.class_object();
         let metadata = self.get_metadata_for_class(class);
         match metadata.typed_dict_metadata() {
@@ -376,7 +379,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Whether each field of `typed_dict` is required, keyed by field name. Unlike
     /// `typed_dict_fields`, this does not instantiate any field types.
-    pub fn typed_dict_field_requiredness(&self, typed_dict: &ClassType) -> SmallMap<Name, bool> {
+    pub(crate) fn typed_dict_field_requiredness(
+        &self,
+        typed_dict: &ClassType,
+    ) -> SmallMap<Name, bool> {
         let class = typed_dict.class_object();
         match self.get_metadata_for_class(class).typed_dict_metadata() {
             None => SmallMap::new(),
@@ -393,7 +399,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn typed_dict_field(&self, typed_dict: &ClassType, name: &Name) -> Option<TypedDictField> {
+    pub(crate) fn typed_dict_field(
+        &self,
+        typed_dict: &ClassType,
+        name: &Name,
+    ) -> Option<TypedDictField> {
         self.get_metadata_for_class(typed_dict.class_object())
             .typed_dict_metadata()
             .and_then(|typed_dict_metadata| {
@@ -863,7 +873,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         )))
     }
 
-    pub fn get_typed_dict_value_type(&self, typed_dict: &ClassType) -> Type {
+    pub(crate) fn get_typed_dict_value_type(&self, typed_dict: &ClassType) -> Type {
         let cls = typed_dict.class_object();
         if let Some(metadata) = self.get_metadata_for_class(cls).typed_dict_metadata() {
             let value_type = self.get_typed_dict_value_type_from_fields(cls, &metadata.fields);
@@ -879,7 +889,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// its field types, so the check reduces to whether each field's type is consistent with
     /// that union. A heterogeneous dict literal is therefore not assignable to any single
     /// `dict[str, VT]`.
-    pub fn get_anonymous_typed_dict_value_type_as_builtins_dict(
+    pub(crate) fn get_anonymous_typed_dict_value_type_as_builtins_dict(
         &self,
         typed_dict: &AnonymousTypedDictInner,
     ) -> Option<Type> {
@@ -892,7 +902,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// If the TypedDict is assignable to `dict[str, VT]`, return `VT`.
-    pub fn get_typed_dict_value_type_as_builtins_dict(
+    pub(crate) fn get_typed_dict_value_type_as_builtins_dict(
         &self,
         typed_dict: &ClassType,
     ) -> Option<Type> {
@@ -1015,7 +1025,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         )))
     }
 
-    pub fn get_typed_dict_synthesized_fields(&self, cls: &Class) -> Option<ClassSynthesizedFields> {
+    pub(crate) fn get_typed_dict_synthesized_fields(
+        &self,
+        cls: &Class,
+    ) -> Option<ClassSynthesizedFields> {
         let metadata = self.get_metadata_for_class(cls);
         let td = metadata.typed_dict_metadata()?;
         let keys_type = self.heap.mk_class_type(
@@ -1046,7 +1059,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         Some(ClassSynthesizedFields::new(fields))
     }
 
-    pub fn typed_dict_kw_param_info(&self, typed_dict: &ClassType) -> Vec<(Name, Type, Required)> {
+    pub(crate) fn typed_dict_kw_param_info(
+        &self,
+        typed_dict: &ClassType,
+    ) -> Vec<(Name, Type, Required)> {
         self.typed_dict_fields(typed_dict)
             .iter()
             .map(|(name, field)| {
@@ -1063,7 +1079,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             .collect()
     }
 
-    pub fn calculate_typed_dict_field(
+    pub(crate) fn calculate_typed_dict_field(
         &self,
         metadata: &ClassMetadata,
         name: &Name,

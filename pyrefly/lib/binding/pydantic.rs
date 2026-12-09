@@ -57,14 +57,14 @@ pub(crate) const GET_PYDANTIC_CORE_SCHEMA: Name = Name::new_static("__get_pydant
 const ALIAS_GENERATOR: Name = Name::new_static("alias_generator");
 
 #[derive(Debug, Clone, PartialEq, Eq, TypeEq, VisitMut)]
-pub enum PydanticAliasGenerator {
+pub(crate) enum PydanticAliasGenerator {
     ToCamel,
     ToPascal,
     ToSnake,
 }
 
 impl PydanticAliasGenerator {
-    pub fn from_special_export(export: SpecialExport) -> Option<Self> {
+    pub(crate) fn from_special_export(export: SpecialExport) -> Option<Self> {
         match export {
             SpecialExport::PydanticToCamel => Some(Self::ToCamel),
             SpecialExport::PydanticToPascal => Some(Self::ToPascal),
@@ -73,7 +73,7 @@ impl PydanticAliasGenerator {
         }
     }
 
-    pub fn generate(&self, field_name: &str) -> String {
+    pub(crate) fn generate(&self, field_name: &str) -> String {
         match self {
             Self::ToCamel => Self::to_camel(field_name),
             Self::ToPascal => Self::to_pascal(field_name),
@@ -211,17 +211,17 @@ impl<'a> Iterator for PydanticConfigExprIter<'a> {
 /// configuration options from the `ConfigDict`. In the answers phase, this will be merged with
 /// configuration options from the class keywords to produce a full Pydantic model configuration.
 #[derive(Debug, Clone, Default)]
-pub struct PydanticConfigDict {
-    pub frozen: Option<bool>,
-    pub extra: Option<bool>,
-    pub strict: Option<bool>,
-    pub validate_by_name: Option<bool>,
-    pub validate_by_alias: Option<bool>,
+pub(crate) struct PydanticConfigDict {
+    pub(crate) frozen: Option<bool>,
+    pub(crate) extra: Option<bool>,
+    pub(crate) strict: Option<bool>,
+    pub(crate) validate_by_name: Option<bool>,
+    pub(crate) validate_by_alias: Option<bool>,
     /// Deprecated compatibility option normalized during class metadata construction.
-    pub populate_by_name: Option<bool>,
-    pub from_attributes: Option<bool>,
-    pub alias_generator: Option<PydanticAliasGenerator>,
-    pub validation_uncertain: bool,
+    pub(crate) populate_by_name: Option<bool>,
+    pub(crate) from_attributes: Option<bool>,
+    pub(crate) alias_generator: Option<PydanticAliasGenerator>,
+    pub(crate) validation_uncertain: bool,
 }
 
 impl<'a> BindingsBuilder<'a> {

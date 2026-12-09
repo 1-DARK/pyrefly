@@ -134,7 +134,7 @@ use crate::solver::solver::SubsetError;
 use crate::solver::solver::VarRecurser;
 use crate::solver::type_order::TypeOrder;
 
-pub struct TypeCheckOptions<'a, 'subset> {
+pub(crate) struct TypeCheckOptions<'a, 'subset> {
     errors: &'a ErrorCollector,
     context: &'a dyn Fn() -> TypeCheckContext,
     call_context: TypeCheckCallContext<'a, 'subset>,
@@ -147,7 +147,10 @@ enum TypeCheckCallContext<'a, 'subset> {
 }
 
 impl<'a, 'subset> TypeCheckOptions<'a, 'subset> {
-    pub fn new(errors: &'a ErrorCollector, context: &'a dyn Fn() -> TypeCheckContext) -> Self {
+    pub(crate) fn new(
+        errors: &'a ErrorCollector,
+        context: &'a dyn Fn() -> TypeCheckContext,
+    ) -> Self {
         Self {
             errors,
             context,
@@ -155,7 +158,7 @@ impl<'a, 'subset> TypeCheckOptions<'a, 'subset> {
         }
     }
 
-    pub fn with_call_context(mut self, call_context: &'a CallContext<'subset>) -> Self {
+    pub(crate) fn with_call_context(mut self, call_context: &'a CallContext<'subset>) -> Self {
         self.call_context = TypeCheckCallContext::Call(call_context);
         self
     }
@@ -166,7 +169,7 @@ impl<'a, 'subset> TypeCheckOptions<'a, 'subset> {
 /// The full handle distinguishes open buffers, disk files, and copies checked
 /// in different Python environments. Each copy has its own solver variables.
 #[derive(Clone, Dupe, Debug, PartialEq, Eq, Hash)]
-pub struct CalcId(pub Handle, pub AnyIdx);
+pub(crate) struct CalcId(pub(crate) Handle, pub(crate) AnyIdx);
 
 /// Orders by index, then by handle, which is the same in every run.
 impl Ord for CalcId {
@@ -188,7 +191,7 @@ impl CalcId {
     /// a distinguishable index within that module. CalcIds with different
     /// (module_name, idx) pairs will compare as not equal.
     #[cfg(test)]
-    pub fn for_test(module_name: &str, idx: usize) -> Self {
+    pub(crate) fn for_test(module_name: &str, idx: usize) -> Self {
         let path = ModulePath::filesystem(PathBuf::from(format!("/test/{module_name}.py")));
         let handle = Handle::new(ModuleName::from_str(module_name), path, SysInfo::default());
         CalcId(handle, AnyIdx::Key(Idx::new(idx)))
@@ -271,7 +274,7 @@ pub(crate) enum AnswerProvider {
 /// Cross-module answer providers are also retained for the scope lifetime. The
 /// transaction owns every referenced module allocation, so its `ArcId` remains
 /// unique while it is used as the cache key.
-pub struct AnswerScope {
+pub(crate) struct AnswerScope {
     generations: AppendOnlyVec<Rc<AnswerGeneration>>,
     generation_indices: RefCell<SmallMap<usize, usize>>,
     module_providers: AppendOnlyVec<AnswerProvider>,
@@ -486,7 +489,7 @@ impl SccAnswers {
 /// The stack is per-thread; we create a new `AnswersSolver` every time
 /// we change modules when resolving exports, but the stack is passed
 /// down because sccs can cross module boundaries.
-pub struct CalcStack {
+pub(crate) struct CalcStack {
     stack: RefCell<Vec<CalcId>>,
     scc_stack: RefCell<Vec<Scc>>,
     /// Reverse lookup of `stack`, to enable O(1) access for a given CalcId.
@@ -550,7 +553,7 @@ impl CalcStack {
         self.scc_local_reads.set(self.scc_local_reads.get() + 1);
     }
 
-    pub fn scc_local_reads(&self) -> u64 {
+    pub(crate) fn scc_local_reads(&self) -> u64 {
         self.scc_local_reads.get()
     }
 
@@ -739,12 +742,12 @@ impl CalcStack {
             .or_insert_with(|| Vec1::new(position));
     }
 
-    pub fn peek(&self) -> Option<CalcId> {
+    pub(crate) fn peek(&self) -> Option<CalcId> {
         self.stack.borrow().last().cloned()
     }
 
     /// Whether `calc` is on the stack or a member of an SCC being solved.
-    pub fn is_active(&self, calc: &CalcId) -> bool {
+    pub(crate) fn is_active(&self, calc: &CalcId) -> bool {
         self.position_of.borrow().contains_key(calc)
             || self
                 .scc_stack
@@ -753,16 +756,16 @@ impl CalcStack {
                 .any(|scc| scc.node_state.contains_key(calc))
     }
 
-    pub fn into_vec(&self) -> Vec<CalcId> {
+    pub(crate) fn into_vec(&self) -> Vec<CalcId> {
         self.stack.borrow().clone()
     }
 
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.stack.borrow().is_empty()
     }
 
     /// Return the current stack depth (number of entries on the stack).
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.stack.borrow().len()
     }
 
@@ -773,7 +776,7 @@ impl CalcStack {
     /// - if there is a cycle, `Some(vec![(m0, i0), (m2, i2)...])`
     ///   where the order of (module, idx) pairs is recency (so starting with current
     ///   module and idx, and ending with the oldest).
-    pub fn current_cycle(&self) -> Option<Vec1<CalcId>> {
+    pub(crate) fn current_cycle(&self) -> Option<Vec1<CalcId>> {
         let stack = self.stack.borrow();
         let current = stack.last()?;
         let positions = self.position_of.borrow();
@@ -1245,7 +1248,7 @@ impl CalcStack {
     ///
     /// Within a warm iteration of an SCC, a member that was widened once stays
     /// widened until the SCC restarts cold, so the widening is monotonic.
-    pub fn widen_inferred_return(&self, exceeds_limit: bool) -> bool {
+    pub(crate) fn widen_inferred_return(&self, exceeds_limit: bool) -> bool {
         let mut scc_stack = self.scc_stack.borrow_mut();
         let Some(top_scc) = scc_stack.last_mut() else {
             return exceeds_limit;
@@ -1452,25 +1455,25 @@ enum BindingAction<'answer> {
 #[derive(Debug)]
 struct SccIterationState {
     /// Current iteration number (starts at 1).
-    pub iteration: u32,
+    pub(crate) iteration: u32,
     /// Current and previous answer generations. `NeedsDemotion` means SCC
     /// membership expanded and the iteration must restart cold after active
     /// calls unwind.
     answers: SccAnswers,
     /// Whether any answer changed compared to the previous generation during
     /// this iteration. When `false` after iteration >= 2, the SCC has converged.
-    pub has_changed: bool,
+    pub(crate) has_changed: bool,
     /// Members whose cycle was broken by returning a previous-iteration answer
     /// (i.e., hit `InProgressWithPreviousAnswer`). These are the actual recursion
     /// break points; other non-converging members are downstream consequences.
     /// Used to limit non-convergence error reporting to only the break points.
-    pub recursion_breaks: BTreeSet<CalcId>,
+    pub(crate) recursion_breaks: BTreeSet<CalcId>,
     /// Members whose inferred return type exceeded the union width limit and
     /// was widened to `Any` during a warm iteration. They stay widened until
     /// the next cold start. Otherwise the widened answer could narrow the union
     /// again in the next iteration, so the answers would alternate and never
     /// converge.
-    pub widened_returns: BTreeSet<CalcId>,
+    pub(crate) widened_returns: BTreeSet<CalcId>,
 }
 
 // `SccNodeState` is used by both Phase 0 discovery and iterative fixpoint solving.
@@ -1928,7 +1931,7 @@ impl Drop for LambdaBindingContext<'_> {
 /// We'll create a new `AnswersSolver` will change every time we switch modules,
 /// which happens as we resolve types of imported names, but when this happens
 /// we always pass the current `ThreadState`.
-pub struct ThreadState {
+pub(crate) struct ThreadState {
     stack: CalcStack,
     /// For debugging only: thread-global that allows us to control debug logging across components.
     debug: RefCell<bool>,
@@ -1974,7 +1977,7 @@ pub struct ThreadState {
 }
 
 impl ThreadState {
-    pub fn new(recursion_limit_config: Option<RecursionLimitConfig>) -> Self {
+    pub(crate) fn new(recursion_limit_config: Option<RecursionLimitConfig>) -> Self {
         Self {
             stack: CalcStack::new(),
             debug: RefCell::new(false),
@@ -2124,7 +2127,7 @@ fn check_demotion_limit(demotions: u32, scc_identity: &CalcId) {
 /// transaction epoch and is shortened to `'answer`, while provisional answers
 /// retained by the `AnswerScope` last exactly this long. Taking the shorter of
 /// the two lets one lifetime describe a borrow of either.
-pub struct AnswersSolver<'ctx, 'answer, Ans: LookupAnswer> {
+pub(crate) struct AnswersSolver<'ctx, 'answer, Ans: LookupAnswer> {
     answers: &'ctx Ans,
     current: &'answer Arc<Answers>,
     thread_state: &'answer ThreadState,
@@ -2136,11 +2139,11 @@ pub struct AnswersSolver<'ctx, 'answer, Ans: LookupAnswer> {
     // boundaries. Answers code should generally use the error collector passed
     // along the call stack instead.
     base_errors: &'ctx ErrorCollector,
-    pub exports: &'ctx dyn LookupExport,
-    pub uniques: &'ctx UniqueFactory,
-    pub recurser: &'ctx VarRecurser,
-    pub stdlib: &'ctx Stdlib,
-    pub heap: &'ctx TypeHeap,
+    pub(crate) exports: &'ctx dyn LookupExport,
+    pub(crate) uniques: &'ctx UniqueFactory,
+    pub(crate) recurser: &'ctx VarRecurser,
+    pub(crate) stdlib: &'ctx Stdlib,
+    pub(crate) heap: &'ctx TypeHeap,
 }
 
 impl<Ans: LookupAnswer> TypeEnv for AnswersSolver<'_, '_, Ans> {
@@ -2265,7 +2268,7 @@ impl<Ans: LookupAnswer> TypeEnv for AnswersSolver<'_, '_, Ans> {
 
 /// Proof that this SCC owns the pending result slot for this calculation.
 /// Dropping the proof rolls back the reservation if it is still pending.
-pub struct ReservedSlot<'a, 'ctx, 'answer, Ans: LookupAnswer> {
+pub(crate) struct ReservedSlot<'a, 'ctx, 'answer, Ans: LookupAnswer> {
     solver: &'a AnswersSolver<'ctx, 'answer, Ans>,
     calc_id: CalcId,
     /// Retains cross-module Answers if the module transitions to Solutions and
@@ -2398,25 +2401,25 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Is the debug flag set? Intended to support print debugging.
-    pub fn is_debug(&self) -> bool {
+    pub(crate) fn is_debug(&self) -> bool {
         *self.thread_state.debug.borrow()
     }
 
     /// Set the debug flag. Intended to support print debugging.
     #[allow(dead_code)]
-    pub fn set_debug(&self, value: bool) {
+    pub(crate) fn set_debug(&self, value: bool) {
         *self.thread_state.debug.borrow_mut() = value;
     }
 
-    pub fn current(&self) -> &'answer Answers {
+    pub(crate) fn current(&self) -> &'answer Answers {
         self.current
     }
 
-    pub fn bindings(&self) -> &'answer Bindings {
+    pub(crate) fn bindings(&self) -> &'answer Bindings {
         self.current.bindings()
     }
 
-    pub fn base_errors(&self) -> &ErrorCollector {
+    pub(crate) fn base_errors(&self) -> &ErrorCollector {
         self.base_errors
     }
 
@@ -2424,7 +2427,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         self.answers.needs_ignored_diagnostics() || self.current().overload_check_required()
     }
 
-    pub fn module(&self) -> &Module {
+    pub(crate) fn module(&self) -> &Module {
         self.bindings().module()
     }
 
@@ -2438,7 +2441,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Returns `None` if the `ClassDefId` is stale, e.g. because its module was rebuilt without
     /// that class. A class of this module can be stale too, when it comes from a mutually
     /// recursive module whose answers predate this module's rebuild.
-    pub fn get_class_fields(&self, cls: &Class) -> Option<&ClassFields> {
+    pub(crate) fn get_class_fields(&self, cls: &Class) -> Option<&ClassFields> {
         if cls.module_key().exact() == self.module().key().exact() {
             return self.bindings().get_class_fields(cls.index());
         }
@@ -2449,7 +2452,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ///
     /// For cross-module classes, delegates to `LookupAnswer::get_synthesized_field`, which
     /// registers a dependency on just this field.
-    pub fn get_synthesized_field_from_current_class_only(
+    pub(crate) fn get_synthesized_field_from_current_class_only(
         &self,
         cls: &Class,
         name: &Name,
@@ -2651,7 +2654,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             })
     }
 
-    pub fn stack(&self) -> &CalcStack {
+    pub(crate) fn stack(&self) -> &CalcStack {
         &self.thread_state.stack
     }
 
@@ -2659,7 +2662,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         !self.stack().sccs_is_empty()
     }
 
-    pub fn django_reverse_relations(&self, cls: &Class) -> Option<ClassSynthesizedFields> {
+    pub(crate) fn django_reverse_relations(&self, cls: &Class) -> Option<ClassSynthesizedFields> {
         let current = self
             .answers
             .get(
@@ -2822,23 +2825,23 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         self.thread_state.recursion_limit_config
     }
 
-    pub fn for_display(&self, t: Type) -> Type {
+    pub(crate) fn for_display(&self, t: Type) -> Type {
         self.solver().for_display(t, self)
     }
 
     /// Render a type for an error message, after `for_display` resolves its variables and
     /// simplifies it.
-    pub fn display(&self, t: Type) -> impl Display + '_ {
+    pub(crate) fn display(&self, t: Type) -> impl Display + '_ {
         let t = self.for_display(t);
         let env: &dyn TypeEnv = self;
         Fmt(move |f| write!(f, "{}", t.display_with(env)))
     }
 
-    pub fn type_order(&self) -> TypeOrder<'_, Ans> {
+    pub(crate) fn type_order(&self) -> TypeOrder<'_, Ans> {
         TypeOrder::new(self)
     }
 
-    pub fn validate_final_thread_state(&self) {
+    pub(crate) fn validate_final_thread_state(&self) {
         assert!(
             self.thread_state.stack.is_empty(),
             "The calculation stack should be empty in the final thread state"
@@ -2849,7 +2852,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         );
     }
 
-    pub fn get_idx<K: Solve<Ans>>(&self, idx: Idx<K>) -> &'answer K::Answer
+    pub(crate) fn get_idx<K: Solve<Ans>>(&self, idx: Idx<K>) -> &'answer K::Answer
     where
         AnswerTable: TableKeyed<K, Value = AnswerEntry<K>>,
         BindingTable: TableKeyed<K, Value = BindingEntry<K>>,
@@ -3839,7 +3842,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn get_from_export(&self, module: LookupModule, k: &KeyExport) -> &'answer Type {
+    pub(crate) fn get_from_export(&self, module: LookupModule, k: &KeyExport) -> &'answer Type {
         self.get_from_module(module, k).unwrap_or_else(|| {
             panic!(
                 "We should have checked Exports before calling this, {} {k:?}",
@@ -3848,14 +3851,18 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         })
     }
 
-    pub fn try_get_from_export(&self, module: ModuleName, attr: Name) -> Option<&'answer Type> {
+    pub(crate) fn try_get_from_export(
+        &self,
+        module: ModuleName,
+        attr: Name,
+    ) -> Option<&'answer Type> {
         self.exports
             .export_exists(module, &attr)
             .then(|| self.get_from_export(LookupModule::Import(module), &KeyExport(attr)))
     }
 
     /// Might return None if the class is no longer present on the underlying module.
-    pub fn get_from_class<K: Solve<Ans> + Exported>(
+    pub(crate) fn get_from_class<K: Solve<Ans> + Exported>(
         &self,
         cls: &Class,
         k: &K,
@@ -3873,7 +3880,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// A `Ref` borrows from answer storage and a `Value` borrows from `data`,
     /// so the result is bounded by those two rather than by the borrow of
     /// `self`.
-    pub fn get_type_alias<'b>(&self, data: &'b TypeAliasData) -> Cow<'b, TypeAlias>
+    pub(crate) fn get_type_alias<'b>(&self, data: &'b TypeAliasData) -> Cow<'b, TypeAlias>
     where
         'answer: 'b,
     {
@@ -3898,7 +3905,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn get<K: Solve<Ans>>(&self, k: &K) -> &'answer K::Answer
+    pub(crate) fn get<K: Solve<Ans>>(&self, k: &K) -> &'answer K::Answer
     where
         AnswerTable: TableKeyed<K, Value = AnswerEntry<K>>,
         BindingTable: TableKeyed<K, Value = BindingEntry<K>>,
@@ -3907,7 +3914,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         self.get_hashed(Hashed::new(k))
     }
 
-    pub fn get_hashed<K: Solve<Ans>>(&self, k: Hashed<&K>) -> &'answer K::Answer
+    pub(crate) fn get_hashed<K: Solve<Ans>>(&self, k: Hashed<&K>) -> &'answer K::Answer
     where
         AnswerTable: TableKeyed<K, Value = AnswerEntry<K>>,
         BindingTable: TableKeyed<K, Value = BindingEntry<K>>,
@@ -3916,7 +3923,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         self.get_idx(self.bindings().key_to_idx_hashed(k))
     }
 
-    pub fn get_hashed_opt<K: Solve<Ans>>(&self, k: Hashed<&K>) -> Option<&'answer K::Answer>
+    pub(crate) fn get_hashed_opt<K: Solve<Ans>>(&self, k: Hashed<&K>) -> Option<&'answer K::Answer>
     where
         AnswerTable: TableKeyed<K, Value = AnswerEntry<K>>,
         BindingTable: TableKeyed<K, Value = BindingEntry<K>>,
@@ -3925,22 +3932,22 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         Some(self.get_idx(self.bindings().key_to_idx_hashed_opt(k)?))
     }
 
-    pub fn create_recursive(&self, binding: &Binding) -> Var {
+    pub(crate) fn create_recursive(&self, binding: &Binding) -> Var {
         let _ = binding; // Used only during phase 0 discovery, whose results are discarded.
         self.solver().fresh_recursive(self.uniques)
     }
 
-    pub fn recurse<'a>(&'a self, var: Var) -> Option<Guard<'a, Var>> {
+    pub(crate) fn recurse<'a>(&'a self, var: Var) -> Option<Guard<'a, Var>> {
         self.solver().recurse(var, self.recurser)
     }
 
-    pub fn record_recursive(&self, ty: Type, recursive: Var) -> Type {
+    pub(crate) fn record_recursive(&self, ty: Type, recursive: Var) -> Type {
         self.solver().record_recursive(recursive, ty, self)
     }
 
     /// Check if `got` matches `want`, returning `want` if the check fails.
     /// Convenience wrapper around `check_type_with_options`.
-    pub fn check_and_return_type(
+    pub(crate) fn check_and_return_type(
         &self,
         got: Type,
         want: &Type,
@@ -3959,7 +3966,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Check if `got` matches `want`. Convenience wrapper around `check_type_with_options`.
-    pub fn check_type(
+    pub(crate) fn check_type(
         &self,
         got: &Type,
         want: &Type,
@@ -3972,7 +3979,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Check `got` against `want` as an argument outside a call boundary.
-    pub fn check_type_as_call_argument(
+    pub(crate) fn check_type_as_call_argument(
         &self,
         got: &Type,
         want: &Type,
@@ -3994,7 +4001,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Check if `got` matches `want`. Returns the error on an unsuccessful match.
-    pub fn check_type_with_options(
+    pub(crate) fn check_type_with_options(
         &self,
         got: &Type,
         want: &Type,
@@ -4184,7 +4191,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub fn distribute_over_union(&self, ty: &Type, mut f: impl FnMut(&Type) -> Type) -> Type {
+    pub(crate) fn distribute_over_union(
+        &self,
+        ty: &Type,
+        mut f: impl FnMut(&Type) -> Type,
+    ) -> Type {
         let mut res = Vec::new();
         self.map_over_union(ty, |ty| {
             res.push(f(ty));
@@ -4192,7 +4203,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         self.unions(res)
     }
 
-    pub fn map_over_union(&self, ty: &Type, f: impl FnMut(&Type)) {
+    pub(crate) fn map_over_union(&self, ty: &Type, f: impl FnMut(&Type)) {
         struct Data<'ctx, 'answer, 'solver, Ans: LookupAnswer, F: FnMut(&Type)> {
             /// The `self` of `AnswersSolver`
             me: &'solver AnswersSolver<'ctx, 'answer, Ans>,
@@ -4241,16 +4252,16 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         .go(ty, false)
     }
 
-    pub fn unions(&self, xs: Vec<Type>) -> Type {
+    pub(crate) fn unions(&self, xs: Vec<Type>) -> Type {
         self.solver().unions(xs, self.type_order())
     }
 
-    pub fn union(&self, x: Type, y: Type) -> Type {
+    pub(crate) fn union(&self, x: Type, y: Type) -> Type {
         self.unions(vec![x, y])
     }
 
     /// Adds an error and returns Type::Any(Error)
-    pub fn error(
+    pub(crate) fn error(
         &self,
         errors: &ErrorCollector,
         range: TextRange,
@@ -4264,7 +4275,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Reports a value whose type is an error `Any`, which comes from an error such as an
     /// unresolved import or name. `subject` describes the value, e.g. "The type of `x`".
     /// `range` highlights the value or target; `explanation_range` contains its possible causes.
-    pub fn error_unknown_from_error(
+    pub(crate) fn error_unknown_from_error(
         &self,
         errors: &ErrorCollector,
         range: TextRange,
@@ -4283,7 +4294,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Reports a value whose type is an explicit `Any`. `subject` describes the value, e.g.
     /// "The type of `x`".
-    pub fn error_explicit_any_use(
+    pub(crate) fn error_explicit_any_use(
         &self,
         errors: &ErrorCollector,
         range: TextRange,
@@ -4299,7 +4310,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Adds an error with the given context and returns Type::Any(Error)
-    pub fn error_with_context(
+    pub(crate) fn error_with_context(
         &self,
         errors: &ErrorCollector,
         range: TextRange,
@@ -4336,19 +4347,19 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Create a new error collector. Useful when a caller wants to decide whether or not to report
     /// errors from an operation.
-    pub fn error_collector(&self) -> ErrorCollector {
+    pub(crate) fn error_collector(&self) -> ErrorCollector {
         ErrorCollector::new(self.module().dupe(), ErrorStyle::Delayed)
     }
 
     /// Create an error collector that simply swallows errors. Useful when a caller wants to try an
     /// operation that may error but never report errors from it.
-    pub fn error_swallower(&self) -> ErrorCollector {
+    pub(crate) fn error_swallower(&self) -> ErrorCollector {
         ErrorCollector::new(self.module().dupe(), ErrorStyle::Never)
     }
 
     /// Add an `implicit-any-type-argument` error for a generic entity used
     /// without explicit type arguments.
-    pub fn add_implicit_any_error(
+    pub(crate) fn add_implicit_any_error(
         errors: &ErrorCollector,
         range: TextRange,
         generic_entity: String,

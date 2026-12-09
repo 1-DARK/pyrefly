@@ -176,7 +176,7 @@ type OverloadBranchesByArgument = SmallMap<ArgumentKey, Vec<OverloadBranch>>;
 /// The solutions a call boundary settled on: one row per consistent combination of overload
 /// branches. Handed to the return boundary, which instantiates the return type once per row.
 #[derive(Clone, Debug, Default)]
-pub struct OverloadTable {
+pub(crate) struct OverloadTable {
     rows: Vec<OverloadRow>,
     /// Whether the branches this table keeps apart are told apart only by a var the call solved
     /// to a gradual type. Then which branch applies is not merely unknown but unknowable.
@@ -189,7 +189,7 @@ enum OverloadRowsBuild {
 }
 
 impl OverloadTable {
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.rows.is_empty()
     }
 
@@ -392,10 +392,10 @@ impl<'e> DisplayWith<dyn TypeEnv + 'e> for Variable {
 /// Vars that later share union-find roots; they do not exclusively own roots.
 #[derive(Debug)]
 #[must_use = "Quantified vars must be finalized. Pass to finish_quantified."]
-pub struct QuantifiedHandle(Vec<Var>);
+pub(crate) struct QuantifiedHandle(Vec<Var>);
 
 impl QuantifiedHandle {
-    pub fn empty() -> Self {
+    pub(crate) fn empty() -> Self {
         Self(Vec::new())
     }
 
@@ -404,7 +404,7 @@ impl QuantifiedHandle {
     }
 
     /// Split the handle into (vars in ty, vars not in ty)
-    pub fn partition_by(self, ty: &Type) -> (Self, Self) {
+    pub(crate) fn partition_by(self, ty: &Type) -> (Self, Self) {
         let vars_in_ty = ty.collect_maybe_placeholder_vars();
         let (left, right) = self.0.into_iter().partition(|var| vars_in_ty.contains(var));
         (QuantifiedHandle(left), QuantifiedHandle(right))
@@ -535,10 +535,10 @@ impl Variables {
 
 /// A recurser for Vars which is aware of unification.
 /// Prefer this over Recurser<Var> and use Solver::recurse.
-pub struct VarRecurser(Recurser<Var>);
+pub(crate) struct VarRecurser(Recurser<Var>);
 
 impl VarRecurser {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self(Recurser::new())
     }
 
@@ -548,7 +548,7 @@ impl VarRecurser {
 }
 
 #[derive(Debug)]
-pub enum PinError {
+pub(crate) enum PinError {
     ImplicitPartialContained(TextRange),
     UnfinishedQuantified(Quantified),
 }
@@ -557,7 +557,7 @@ pub enum PinError {
 /// IMPORTANT: this struct is deliberately opaque.
 /// Var state should not be exposed outside this file.
 #[derive(Default)]
-pub struct VarSnapshot(Vec<(Var, VarState)>);
+pub(crate) struct VarSnapshot(Vec<(Var, VarState)>);
 
 struct VarState {
     node: VariableNode,
@@ -566,15 +566,15 @@ struct VarState {
 }
 
 #[derive(Debug, Clone, Copy, Default)]
-pub struct SolverConfig {
-    pub class_decorator_behavior: ClassDecoratorBehavior,
-    pub infer_with_first_use: bool,
-    pub tensor_shapes: bool,
-    pub strict_callable_subtyping: bool,
-    pub strict_partial_subtyping: bool,
-    pub legacy_overload_expansion: bool,
-    pub legacy_generator_send_type: bool,
-    pub reveal_type_qualified_names: bool,
+pub(crate) struct SolverConfig {
+    pub(crate) class_decorator_behavior: ClassDecoratorBehavior,
+    pub(crate) infer_with_first_use: bool,
+    pub(crate) tensor_shapes: bool,
+    pub(crate) strict_callable_subtyping: bool,
+    pub(crate) strict_partial_subtyping: bool,
+    pub(crate) legacy_overload_expansion: bool,
+    pub(crate) legacy_generator_send_type: bool,
+    pub(crate) reveal_type_qualified_names: bool,
 }
 
 /// Solve the restrictions and defaults of `qs` now. Solving one may need this solver's
@@ -620,7 +620,7 @@ fn unsolved_quantified_type(q: &Quantified, ignore_default: bool, env: &dyn Type
 }
 
 #[derive(Debug)]
-pub struct Solver {
+pub(crate) struct Solver {
     /// On cache lines of its own, like every lock that solves write: solves on many threads
     /// write the lock word, and a write invalidates the whole cache line for the threads reading
     /// the fields next to it.
@@ -633,8 +633,8 @@ pub struct Solver {
     /// Cross-call cache for TypedDict subset results.
     /// Like protocol_cache, only caches Var-free types.
     typed_dict_cache: CachePadded<Mutex<HashMap<(ClassType, ClassType), Result<(), SubsetError>>>>,
-    pub heap: TypeHeap,
-    pub config: SolverConfig,
+    pub(crate) heap: TypeHeap,
+    pub(crate) config: SolverConfig,
 }
 
 impl<'e> DisplayWith<dyn TypeEnv + 'e> for Solver {
@@ -672,7 +672,7 @@ enum NewBound {
 }
 
 /// Result of `with_snapshot`, which performs an `is_subset_eq` call with var snapshotting.
-pub enum SubsetWithSnapshotResult {
+pub(crate) enum SubsetWithSnapshotResult {
     /// `is_subset_eq` call was successful.
     Ok,
     /// `is_subset_eq` call failed.
@@ -680,14 +680,14 @@ pub enum SubsetWithSnapshotResult {
 }
 
 impl SubsetWithSnapshotResult {
-    pub fn is_ok(&self) -> bool {
+    pub(crate) fn is_ok(&self) -> bool {
         matches!(self, SubsetWithSnapshotResult::Ok)
     }
 }
 
 impl Solver {
     /// Create a new solver.
-    pub fn new(config: SolverConfig) -> Self {
+    pub(crate) fn new(config: SolverConfig) -> Self {
         Self {
             variables: Default::default(),
             instantiation_errors: Default::default(),
@@ -698,12 +698,20 @@ impl Solver {
         }
     }
 
-    pub fn recurse<'a>(&self, var: Var, recurser: &'a VarRecurser) -> Option<Guard<'a, Var>> {
+    pub(crate) fn recurse<'a>(
+        &self,
+        var: Var,
+        recurser: &'a VarRecurser,
+    ) -> Option<Guard<'a, Var>> {
         self.variables.lock().recurse(var, recurser)
     }
 
     /// Look up a cached protocol conformance result.
-    pub fn check_protocol_cache(&self, got: &Type, want: &Type) -> Option<Result<(), SubsetError>> {
+    pub(crate) fn check_protocol_cache(
+        &self,
+        got: &Type,
+        want: &Type,
+    ) -> Option<Result<(), SubsetError>> {
         self.protocol_cache
             .lock()
             .get(&(got.clone(), want.clone()))
@@ -711,19 +719,24 @@ impl Solver {
     }
 
     #[cfg(test)]
-    pub fn protocol_cache_len(&self) -> usize {
+    pub(crate) fn protocol_cache_len(&self) -> usize {
         self.protocol_cache.lock().len()
     }
 
     /// Store a protocol conformance result. The result must not depend on provisional
     /// SCC-local answers.
-    pub fn store_protocol_cache(&self, got: &Type, want: &Type, result: &Result<(), SubsetError>) {
+    pub(crate) fn store_protocol_cache(
+        &self,
+        got: &Type,
+        want: &Type,
+        result: &Result<(), SubsetError>,
+    ) {
         self.protocol_cache
             .lock()
             .insert((got.clone(), want.clone()), result.clone());
     }
 
-    pub fn check_typed_dict_cache(
+    pub(crate) fn check_typed_dict_cache(
         &self,
         got: &ClassType,
         want: &ClassType,
@@ -734,7 +747,7 @@ impl Solver {
             .cloned()
     }
 
-    pub fn store_typed_dict_cache<Ans: LookupAnswer>(
+    pub(crate) fn store_typed_dict_cache<Ans: LookupAnswer>(
         &self,
         got: &ClassType,
         want: &ClassType,
@@ -752,7 +765,7 @@ impl Solver {
     }
 
     /// Force all non-recursive Vars in `vars`.
-    pub fn pin_placeholder_type(
+    pub(crate) fn pin_placeholder_type(
         &self,
         var: Var,
         pin_partial_types: bool,
@@ -806,7 +819,7 @@ impl Solver {
     /// Answers may retain `Type::Var` indirections, but after this returns every reachable
     /// variable has a stable answer and can be read safely from another calculation.
     #[cfg(test)]
-    pub fn sanitize_type_vars(
+    pub(crate) fn sanitize_type_vars(
         &self,
         ty: &Type,
         pin_partial_types: bool,
@@ -815,7 +828,7 @@ impl Solver {
         self.sanitize_vars(ty.collect_all_vars(), pin_partial_types, env)
     }
 
-    pub fn sanitize_vars(
+    pub(crate) fn sanitize_vars(
         &self,
         mut pending: Vec<Var>,
         pin_partial_types: bool,
@@ -853,7 +866,7 @@ impl Solver {
     /// pinned by `pin_placeholder_type` with `pin_partial_types=true`.
     /// This excludes Quantified (which represents an error case, not a normal partial type)
     /// and focuses on the types created specifically for first-use inference.
-    pub fn var_is_partial(&self, var: Var) -> bool {
+    pub(crate) fn var_is_partial(&self, var: Var) -> bool {
         let variables = self.variables.lock();
         let variable = variables.get(var);
         matches!(
@@ -863,7 +876,7 @@ impl Solver {
     }
 
     /// Returns true if the given type is a Var that points to a partial variable.
-    pub fn is_partial(&self, ty: &Type) -> bool {
+    pub(crate) fn is_partial(&self, ty: &Type) -> bool {
         if let Type::Var(v) = ty {
             self.var_is_partial(*v)
         } else {
@@ -932,7 +945,7 @@ impl Solver {
     }
 
     /// Snapshot the current state of the given vars so they can be restored later.
-    pub fn snapshot_exact_vars(&self, vars: &[Var]) -> VarSnapshot {
+    pub(crate) fn snapshot_exact_vars(&self, vars: &[Var]) -> VarSnapshot {
         if vars.is_empty() {
             return VarSnapshot(Vec::new()); // avoid acquiring locks
         }
@@ -1073,7 +1086,7 @@ impl Solver {
     }
 
     /// Restore vars to a previously saved snapshot.
-    pub fn restore_vars(&self, snapshot: VarSnapshot) {
+    pub(crate) fn restore_vars(&self, snapshot: VarSnapshot) {
         if snapshot.0.is_empty() {
             return; // avoid acquiring locks
         }
@@ -1104,7 +1117,7 @@ impl Solver {
     ///
     /// This rolls back var state only. Callers that also hold subset-checking state should use
     /// `Subset::with_snapshot`.
-    pub fn with_snapshot(
+    pub(crate) fn with_snapshot(
         &self,
         vars: &[Var],
         f: impl FnOnce() -> Result<(), SubsetError>,
@@ -1133,7 +1146,7 @@ impl Solver {
     // `type[T]`) before bare vars (e.g. `T`), so that more specific patterns are
     // tried first. This prevents cases like `T | type[T]` from incorrectly matching
     // bare `T` when `type[T]` would produce a better (bound-satisfying) solution.
-    pub fn partial_sort_by_vars<'a>(
+    pub(crate) fn partial_sort_by_vars<'a>(
         &self,
         ts: &'a [Type],
     ) -> impl Iterator<Item = (&'a Type, Vec<Var>)> {
@@ -1229,7 +1242,11 @@ impl Solver {
     }
 
     /// Finish the type returned from a function call.
-    pub fn for_return_boundary(&self, mut t: Type, env: &dyn TypeEnv) -> (Type, Vec<ShapeError>) {
+    pub(crate) fn for_return_boundary(
+        &self,
+        mut t: Type,
+        env: &dyn TypeEnv,
+    ) -> (Type, Vec<ShapeError>) {
         self.resolve_vars(&mut t, VarExpansionPolicy::Expand, &VarRecurser::new(), env);
         t = t.finalize_exposed_free_quantifieds(env);
         let type_level_dsl_errors = t.finalize_type_level_dsl_at_boundary(env);
@@ -1243,13 +1260,13 @@ impl Solver {
     /// Variables that have not yet been bound will remain as Var.
     ///
     /// In addition, if the type exceeds a large depth, it will be replaced with `Any`.
-    pub fn expand(&self, mut t: Type, env: &dyn TypeEnv) -> Type {
+    pub(crate) fn expand(&self, mut t: Type, env: &dyn TypeEnv) -> Type {
         self.expand_mut(&mut t, env);
         t
     }
 
     /// Like `expand`, but when you have a `&mut`.
-    pub fn expand_mut(&self, t: &mut Type, env: &dyn TypeEnv) {
+    pub(crate) fn expand_mut(&self, t: &mut Type, env: &dyn TypeEnv) {
         self.resolve_vars(t, VarExpansionPolicy::Expand, &VarRecurser::new(), env);
         // After we substitute bound variables, we may be able to simplify some types
         self.simplify_mut(t, env);
@@ -1362,7 +1379,7 @@ impl Solver {
     }
 
     /// Expand `Variable::Unwrap` to its answer or its lower bounds accumulated so far.
-    pub fn expand_unwrap(&self, v: Var, env: &dyn TypeEnv) -> Type {
+    pub(crate) fn expand_unwrap(&self, v: Var, env: &dyn TypeEnv) -> Type {
         let variables = self.variables.lock();
         match &*variables.get(v) {
             Variable::Answer { ty, .. } => ty.clone(),
@@ -1378,7 +1395,7 @@ impl Solver {
     /// Public wrapper to expand a dimension type by resolving bound Vars and
     /// canonicalizing the resulting symbolic dimension expression.
     /// Used by subset checking before comparing dimension expressions.
-    pub fn expand_with_bounds(&self, dim_ty: &mut Type, env: &dyn TypeEnv) {
+    pub(crate) fn expand_with_bounds(&self, dim_ty: &mut Type, env: &dyn TypeEnv) {
         self.resolve_vars(
             dim_ty,
             VarExpansionPolicy::ExpandWithBounds,
@@ -1391,7 +1408,7 @@ impl Solver {
     /// Given a `Var`, ensures that the solver has an answer for it (or inserts Any if not already),
     /// and returns that answer. Note that if the `Var` is already bound to something that contains a
     /// `Var` (including itself), then we will return the answer.
-    pub fn force_var(&self, v: Var, env: &dyn TypeEnv) -> Type {
+    pub(crate) fn force_var(&self, v: Var, env: &dyn TypeEnv) -> Type {
         let lock = self.variables.lock();
         let mut e = lock.get_mut(v);
         match &mut *e {
@@ -1419,7 +1436,7 @@ impl Solver {
     }
 
     /// A version of `force` that works in-place on a `Type`.
-    pub fn force_mut(&self, t: &mut Type, env: &dyn TypeEnv) {
+    pub(crate) fn force_mut(&self, t: &mut Type, env: &dyn TypeEnv) {
         self.resolve_vars(t, VarExpansionPolicy::Force, &VarRecurser::new(), env);
         // After forcing, we might be able to simplify some unions
         self.simplify_mut(t, env);
@@ -1576,7 +1593,7 @@ impl Solver {
     /// Guarantees there will be no `Var` in the result.
     ///
     /// In addition, if the type exceeds a large depth, it will be replaced with `Any`.
-    pub fn force(&self, mut t: Type, env: &dyn TypeEnv) -> Type {
+    pub(crate) fn force(&self, mut t: Type, env: &dyn TypeEnv) -> Type {
         self.force_mut(&mut t, env);
         t
     }
@@ -1584,7 +1601,7 @@ impl Solver {
     /// Generate a fresh variable based on code that is unspecified inside a container,
     /// e.g. `[]` with an unknown type of element.
     /// The `range` parameter is the location of the empty container literal.
-    pub fn fresh_partial_contained(&self, uniques: &UniqueFactory, range: TextRange) -> Var {
+    pub(crate) fn fresh_partial_contained(&self, uniques: &UniqueFactory, range: TextRange) -> Var {
         let v = Var::new(uniques);
         self.variables
             .lock()
@@ -1595,7 +1612,7 @@ impl Solver {
     // Generate a fresh variable used to decompose a type, e.g. getting T from Awaitable[T]
     // Also used for lambda parameters, where the var is created during bindings, but solved during
     // the answers phase by contextually typing against an annotation.
-    pub fn fresh_unwrap(&self, uniques: &UniqueFactory) -> Var {
+    pub(crate) fn fresh_unwrap(&self, uniques: &UniqueFactory) -> Var {
         let v = Var::new(uniques);
         self.variables
             .lock()
@@ -1637,7 +1654,7 @@ impl Solver {
     }
 
     /// Generate fresh variables and substitute them in replacing a `Forall`.
-    pub fn fresh_quantified(
+    pub(crate) fn fresh_quantified(
         &self,
         params: &TParams,
         t: Type,
@@ -1649,7 +1666,7 @@ impl Solver {
 
     /// Like `fresh_quantified`, but a variable left unsolved becomes the gradual form of its
     /// parameter rather than its default.
-    pub fn fresh_quantified_ignoring_defaults(
+    pub(crate) fn fresh_quantified_ignoring_defaults(
         &self,
         params: &TParams,
         t: Type,
@@ -1686,7 +1703,7 @@ impl Solver {
     ///
     /// Returns a callable with the first parameter removed, substituted with
     /// instantiations provided by applying the first argument.
-    pub fn instantiate_callable_self(
+    pub(crate) fn instantiate_callable_self(
         &self,
         tparams: &TParams,
         self_obj: &Type,
@@ -1732,13 +1749,13 @@ impl Solver {
         callable
     }
 
-    pub fn has_instantiation_errors(&self, vs: &QuantifiedHandle) -> bool {
+    pub(crate) fn has_instantiation_errors(&self, vs: &QuantifiedHandle) -> bool {
         let lock = self.instantiation_errors.read();
         vs.0.iter().any(|v| lock.contains_key(v))
     }
 
     /// Have these vars picked up any new instantiation errors since they were snapshotted?
-    pub fn has_new_instantiation_errors(&self, snapshot: &VarSnapshot) -> bool {
+    pub(crate) fn has_new_instantiation_errors(&self, snapshot: &VarSnapshot) -> bool {
         let lock = self.instantiation_errors.read();
         snapshot
             .0
@@ -1940,7 +1957,7 @@ impl Solver {
         res
     }
 
-    pub fn add_lower_bound(
+    pub(crate) fn add_lower_bound(
         &self,
         v: Var,
         bound: Type,
@@ -1950,7 +1967,7 @@ impl Solver {
         self.add_var_bound(v, bound, false, is_subset, env)
     }
 
-    pub fn add_upper_bound(
+    pub(crate) fn add_upper_bound(
         &self,
         v: Var,
         bound: Type,
@@ -2399,7 +2416,7 @@ impl Solver {
     /// empty-container partial type and may be pinned by first use.
     /// If `infer_with_first_use` is false, unresolved `T` is replaced with
     /// gradual (`Any`-like) fallback.
-    pub fn finish_quantified(
+    pub(crate) fn finish_quantified(
         &self,
         vs: QuantifiedHandle,
         infer_with_first_use: bool,
@@ -2705,7 +2722,7 @@ impl Solver {
     /// Given targs which contain quantified (as come from `instantiate`), replace the quantifieds
     /// with fresh vars. We can avoid substitution because tparams can not appear in the bounds of
     /// another tparam. tparams can appear in the default, but those are not in quantified form yet.
-    pub fn freshen_class_targs(
+    pub(crate) fn freshen_class_targs(
         &self,
         targs: &mut TArgs,
         uniques: &UniqueFactory,
@@ -2746,7 +2763,7 @@ impl Solver {
     /// Solve each fresh var created in freshen_class_targs. If we still have a Var, we do not
     /// yet have an instantiation, but one might come later. E.g., __new__ did not provide an
     /// instantiation, but __init__ will.
-    pub fn generalize_class_targs(
+    pub(crate) fn generalize_class_targs(
         &self,
         targs: &mut TArgs,
         vars_with_overload_branches: &SmallSet<Var>,
@@ -2762,7 +2779,7 @@ impl Solver {
     /// argument, which would silently suppress the parameter's restriction. Keeping that solution
     /// is what the expected type is for, so the answer records the parameter it instantiates and
     /// argument matching checks the restriction against each argument instead.
-    pub fn generalize_class_targs_for_constructor_hint(
+    pub(crate) fn generalize_class_targs_for_constructor_hint(
         &self,
         targs: &mut TArgs,
         vars_with_overload_branches: &SmallSet<Var>,
@@ -2776,7 +2793,10 @@ impl Solver {
     ///
     /// `targs` must not have been expanded yet, because expansion replaces each answer's var with
     /// its type and leaves nothing to take from.
-    pub fn take_restricted_answer_errors(&self, targs: &TArgs) -> Vec<TypeVarSpecializationError> {
+    pub(crate) fn take_restricted_answer_errors(
+        &self,
+        targs: &TArgs,
+    ) -> Vec<TypeVarSpecializationError> {
         let lock = self.variables.lock();
         targs
             .as_slice()
@@ -2843,7 +2863,7 @@ impl Solver {
     /// Finalize the tparam instantiations. Any targs which don't yet have an instantiation
     /// will resolve to their default, if one exists. Otherwise, create a "partial" var and
     /// try to find an instantiation at the first use, like finish_quantified.
-    pub fn finish_class_targs(
+    pub(crate) fn finish_class_targs(
         &self,
         targs: &mut TArgs,
         uniques: &UniqueFactory,
@@ -2875,13 +2895,13 @@ impl Solver {
     }
 
     /// Generate a fresh variable used to tie recursive bindings.
-    pub fn fresh_recursive(&self, uniques: &UniqueFactory) -> Var {
+    pub(crate) fn fresh_recursive(&self, uniques: &UniqueFactory) -> Var {
         let v = Var::new(uniques);
         self.variables.lock().insert_fresh(v, Variable::Recursive);
         v
     }
 
-    pub fn for_display(&self, t: Type, env: &dyn TypeEnv) -> Type {
+    pub(crate) fn for_display(&self, t: Type, env: &dyn TypeEnv) -> Type {
         let mut t = t;
         self.resolve_vars(
             &mut t,
@@ -2895,7 +2915,7 @@ impl Solver {
 
     /// Generate an error message that `got <: want` failed.
     /// Returns a builder so the caller can chain additional decorations before emitting.
-    pub fn error_builder<'a>(
+    pub(crate) fn error_builder<'a>(
         &self,
         env: &dyn TypeEnv,
         got: &Type,
@@ -2931,7 +2951,7 @@ impl Solver {
     }
 
     /// Union a list of types together. In the process may cause some variables to be forced.
-    pub fn unions<Ans: LookupAnswer>(
+    pub(crate) fn unions<Ans: LookupAnswer>(
         &self,
         mut branches: Vec<Type>,
         type_order: TypeOrder<Ans>,
@@ -2975,7 +2995,7 @@ impl Solver {
     }
 
     /// Record a variable that is used recursively.
-    pub fn record_recursive(&self, var: Var, ty: Type, env: &dyn TypeEnv) -> Type {
+    pub(crate) fn record_recursive(&self, var: Var, ty: Type, env: &dyn TypeEnv) -> Type {
         fn expand(
             t: Type,
             variables: &Variables,
@@ -3038,7 +3058,7 @@ impl Solver {
     ///
     /// If `call_context` is provided, the subset check runs with that context
     /// active (e.g. to record an argument's branches during call analysis).
-    pub fn is_subset_eq<'subset, Ans: LookupAnswer>(
+    pub(crate) fn is_subset_eq<'subset, Ans: LookupAnswer>(
         &self,
         got: &Type,
         want: &Type,
@@ -3049,7 +3069,7 @@ impl Solver {
         subset.with_active_call_context(call_context.cloned(), |me| me.is_subset_eq(got, want))
     }
 
-    pub fn is_consistent<Ans: LookupAnswer>(
+    pub(crate) fn is_consistent<Ans: LookupAnswer>(
         &self,
         got: &Type,
         want: &Type,
@@ -3059,7 +3079,7 @@ impl Solver {
         subset.is_consistent(got, want)
     }
 
-    pub fn is_equivalent<Ans: LookupAnswer>(
+    pub(crate) fn is_equivalent<Ans: LookupAnswer>(
         &self,
         got: &Type,
         want: &Type,
@@ -3114,9 +3134,9 @@ impl Solver {
 }
 
 #[derive(Debug, Clone)]
-pub struct TypeVarSpecializationError {
+pub(crate) struct TypeVarSpecializationError {
     kind: TypeVarSpecializationErrorKind,
-    pub argument: Option<ArgumentKey>,
+    pub(crate) argument: Option<ArgumentKey>,
 }
 
 #[derive(Debug, Clone)]
@@ -3152,7 +3172,7 @@ impl TypeVarSpecializationError {
         Self { kind, argument }
     }
 
-    pub fn error_kind(&self) -> ErrorKind {
+    pub(crate) fn error_kind(&self) -> ErrorKind {
         use TypeVarSpecializationErrorKind::*;
         match self.kind {
             BadShapeExtensionSpecialization { .. }
@@ -3163,7 +3183,7 @@ impl TypeVarSpecializationError {
         }
     }
 
-    pub fn to_error_msg<Ans: LookupAnswer>(self, ans: &AnswersSolver<Ans>) -> String {
+    pub(crate) fn to_error_msg<Ans: LookupAnswer>(self, ans: &AnswersSolver<Ans>) -> String {
         use TypeVarSpecializationErrorKind::*;
         match self.kind {
             BadShapeExtensionSpecialization {
@@ -3216,7 +3236,7 @@ impl TypeVarSpecializationError {
 }
 
 #[derive(Debug, Clone)]
-pub enum TypedDictSubsetError {
+pub(crate) enum TypedDictSubsetError {
     /// TypedDict `got` is missing a field that `want` requires
     MissingField { got: Name, want: Name, field: Name },
     /// TypedDict field in `got` is ReadOnly but `want` requires read-write
@@ -3287,7 +3307,7 @@ impl TypedDictSubsetError {
 }
 
 #[derive(Debug, Clone)]
-pub enum OpenTypedDictSubsetError {
+pub(crate) enum OpenTypedDictSubsetError {
     /// `got` is missing a field in `want`
     MissingField { got: Name, want: Name, field: Name },
     /// `got` may contain unknown fields contradicting the `extra_items` type in `want`
@@ -3342,7 +3362,7 @@ pub(crate) enum OverloadInputOverlap {
 
 /// The part of a callable signature that made a callable subset check fail.
 #[derive(Debug, Clone)]
-pub enum CallableSubsetError {
+pub(crate) enum CallableSubsetError {
     Params(ParamsSubsetError),
     /// The parameters are compatible, but the return types are not.
     Return(SubsetError),
@@ -3355,16 +3375,16 @@ pub enum CallableSubsetError {
 /// corresponds to the failure, and both are `None` when the failure cannot be attributed to
 /// individual parameters (for example, for a `ParamSpec`).
 #[derive(Debug, Clone)]
-pub struct ParamsSubsetError {
-    pub got_index: Option<usize>,
-    pub want_index: Option<usize>,
-    pub error: SubsetError,
+pub(crate) struct ParamsSubsetError {
+    pub(crate) got_index: Option<usize>,
+    pub(crate) want_index: Option<usize>,
+    pub(crate) error: SubsetError,
 }
 
 impl ParamsSubsetError {
     /// A failure that is not attributed to individual parameters, boxed as parameter list
     /// checks return it.
-    pub fn unattributed(error: SubsetError) -> Box<Self> {
+    pub(crate) fn unattributed(error: SubsetError) -> Box<Self> {
         Box::new(Self {
             got_index: None,
             want_index: None,
@@ -3375,7 +3395,7 @@ impl ParamsSubsetError {
 
 /// If a got <: want check fails, the failure reason
 #[derive(Debug, Clone)]
-pub enum SubsetError {
+pub(crate) enum SubsetError {
     /// A callable subset check failed in the given part of the signature.
     Callable(Box<CallableSubsetError>),
     /// The name of a positional parameter differs between `got` and `want`.
@@ -3383,6 +3403,10 @@ pub enum SubsetError {
     /// `got` does not accept positional parameters that `want` allows callers to pass.
     CallableMissingPositionalParameters(Vec<Type>),
     /// Instantiations for quantified vars are incompatible with bounds
+    #[expect(
+        dead_code,
+        reason = "The payload is not reported yet; see the TODO in `SubsetError::to_error_msg`"
+    )]
     TypeVarSpecialization(Vec1<TypeVarSpecializationError>),
     /// `got` is missing an attribute that the Protocol `want` requires
     /// The first element is the name of the protocol, the second is the name of the attribute
@@ -3409,7 +3433,7 @@ pub enum SubsetError {
 
 impl SubsetError {
     /// The underlying failure, looking through the callable signature parts that wrap it.
-    pub fn cause(&self) -> &SubsetError {
+    pub(crate) fn cause(&self) -> &SubsetError {
         match self {
             SubsetError::Callable(err) => match &**err {
                 CallableSubsetError::Params(ParamsSubsetError { error, .. })
@@ -3434,7 +3458,7 @@ impl SubsetError {
         }
     }
 
-    pub fn to_error_msg(self, env: &dyn TypeEnv) -> Option<String> {
+    pub(crate) fn to_error_msg(self, env: &dyn TypeEnv) -> Option<String> {
         match self {
             SubsetError::Callable(err) => match *err {
                 CallableSubsetError::Params(ParamsSubsetError { error, .. })
@@ -3515,7 +3539,7 @@ pub(crate) enum SubsetCacheEntry {
 /// `NotAnalyzingACall` is required because `is_subset_eq` is also called in
 /// contexts that are unrelated to callable argument-vs-parameter checks.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Default)]
-pub enum ArgumentSide {
+pub(crate) enum ArgumentSide {
     Got,
     Want,
     #[default]
@@ -3525,7 +3549,7 @@ pub enum ArgumentSide {
 /// Which argument of the call being checked is in hand. Positional arguments are numbered with
 /// the `self` argument (if any) first, and keyword arguments are numbered separately.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
-pub enum ArgumentKey {
+pub(crate) enum ArgumentKey {
     Positional(usize),
     Keyword(usize),
 }
@@ -3556,7 +3580,7 @@ pub(crate) enum SubsetCacheContext {
 // - The `target_vars` are the vars this argument could fill in: those of the
 //   parameter it is matched against, plus its own.
 #[derive(Clone, Debug)]
-pub struct MatchedArgument {
+pub(crate) struct MatchedArgument {
     argument: ArgumentKey,
     target_vars: SmallSet<Var>,
     argument_side: ArgumentSide,
@@ -3564,7 +3588,7 @@ pub struct MatchedArgument {
 
 impl MatchedArgument {
     /// Build the match context for a `Forall` argument during subset checking.
-    pub fn for_forall(
+    pub(crate) fn for_forall(
         argument: ArgumentKey,
         vars: &QuantifiedHandle,
         want: &Type,
@@ -3581,7 +3605,7 @@ impl MatchedArgument {
     }
 
     /// Build the match context for an overloaded argument during subset checking.
-    pub fn for_overload(
+    pub(crate) fn for_overload(
         argument: ArgumentKey,
         eligible_vars: &[Var],
         argument_side: ArgumentSide,
@@ -3693,7 +3717,7 @@ impl Drop for CallBoundary {
 
 /// Recursive subset-checking context. Boundary ownership remains with `CallBoundary`.
 #[derive(Clone, Debug, Default)]
-pub struct CallContext<'subset> {
+pub(crate) struct CallContext<'subset> {
     matched_argument: Option<MatchedArgument>,
     argument_side: ArgumentSide,
     /// Which argument of the call is being checked, when one is.
@@ -3704,11 +3728,11 @@ pub struct CallContext<'subset> {
 }
 
 impl<'subset> CallContext<'subset> {
-    pub fn outside() -> Self {
+    pub(crate) fn outside() -> Self {
         Self::default()
     }
 
-    pub fn with_argument(mut self, argument: ArgumentKey) -> Self {
+    pub(crate) fn with_argument(mut self, argument: ArgumentKey) -> Self {
         self.argument = Some(argument);
         self
     }
@@ -3718,7 +3742,7 @@ impl<'subset> CallContext<'subset> {
     }
 
     /// Context for checking a call argument without a call boundary.
-    pub fn for_argument_outside_call() -> Self {
+    pub(crate) fn for_argument_outside_call() -> Self {
         Self::outside().with_argument_side(ArgumentSide::Got)
     }
 
@@ -3734,7 +3758,7 @@ impl<'subset> CallContext<'subset> {
         }
     }
 
-    pub fn with_argument_side(mut self, argument_side: ArgumentSide) -> Self {
+    pub(crate) fn with_argument_side(mut self, argument_side: ArgumentSide) -> Self {
         self.argument_side = argument_side;
         self
     }
@@ -3770,7 +3794,7 @@ impl<'subset> CallContext<'subset> {
         self.shape_extension_binding_source == Some(var)
     }
 
-    pub fn with_outside_context(mut self) -> Self {
+    pub(crate) fn with_outside_context(mut self) -> Self {
         // Recording requires a non-default argument side, so this stops it while keeping the
         // boundary's already-recorded branches.
         self.matched_argument = Default::default();
@@ -3781,16 +3805,16 @@ impl<'subset> CallContext<'subset> {
         self
     }
 
-    pub fn with_matched_argument(mut self, argument: MatchedArgument) -> Self {
+    pub(crate) fn with_matched_argument(mut self, argument: MatchedArgument) -> Self {
         self.matched_argument = Some(argument);
         self
     }
 
-    pub fn matched_argument(&self) -> Option<&MatchedArgument> {
+    pub(crate) fn matched_argument(&self) -> Option<&MatchedArgument> {
         self.matched_argument.as_ref()
     }
 
-    pub fn take_matched_argument(&mut self) -> Option<MatchedArgument> {
+    pub(crate) fn take_matched_argument(&mut self) -> Option<MatchedArgument> {
         self.matched_argument.take()
     }
 
@@ -3911,7 +3935,7 @@ impl<'subset> CallContext<'subset> {
 /// Should only be used within `crate::subset`, which implements part of it.
 pub(crate) struct Subset<'solver, 'subset, Ans: LookupAnswer> {
     pub(crate) solver: &'solver Solver,
-    pub type_order: TypeOrder<'solver, Ans>,
+    pub(crate) type_order: TypeOrder<'solver, Ans>,
     gas: Gas,
     /// Invariant: there is a single active call context for a subset query.
     /// Nested work is recursive subset checking inside the same call, not a
@@ -3936,17 +3960,17 @@ pub(crate) struct Subset<'solver, 'subset, Ans: LookupAnswer> {
     /// must be discarded. Only entries added during the failing computation are
     /// removed; entries from earlier (independent) computations are preserved.
     /// This works because `SmallMap` preserves insertion order.
-    pub subset_cache: SmallMap<(Type, Type, SubsetCacheContext), SubsetCacheEntry>,
+    pub(crate) subset_cache: SmallMap<(Type, Type, SubsetCacheContext), SubsetCacheEntry>,
     /// Class-level recursive assumptions for protocol checks.
     /// When checking `got <: protocol` where got's type arguments contain Vars
     /// (indicating we're in a recursive pattern), we track (got_class, protocol_class)
     /// pairs to detect cycles. This enables coinductive reasoning for recursive protocols
     /// like Functor/Maybe without falsely assuming success for unrelated protocol checks.
-    pub class_protocol_assumptions: SmallSet<(Class, Class)>,
+    pub(crate) class_protocol_assumptions: SmallSet<(Class, Class)>,
     /// Tracks whether a coinductive assumption (InProgress → Ok) was used during
     /// the current computation. Used to avoid caching protocol results in the
     /// persistent cross-call cache when they depend on coinductive assumptions.
-    pub coinductive_assumptions_used: bool,
+    pub(crate) coinductive_assumptions_used: bool,
 }
 
 struct SubsetStateSnapshot {

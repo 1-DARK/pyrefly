@@ -91,7 +91,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// `nn.Module.register_parameter` calls in a constructor. A rejected registration value
     /// falls back to the corresponding method parameter type instead of defining an attribute
     /// with a type the method does not accept.
-    pub fn get_nn_module_synthesized_fields(
+    pub(crate) fn get_nn_module_synthesized_fields(
         &self,
         cls: &Class,
         registrations: &NNModuleRegistrations,
@@ -156,7 +156,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// x: Tensor[4, 3, 32, 32] = ...
     /// y = seq(x)  # Tensor[4, 64, 32, 32] — shape preserved through chain
     /// ```
-    pub fn try_nn_sequential_chain_forward(
+    pub(crate) fn try_nn_sequential_chain_forward(
         &self,
         cls: &ClassType,
         input_ty: Type,
@@ -227,7 +227,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ///
     /// Returns `Some(ClassAttribute)` if the attribute is found in the TypedDict,
     /// `None` to fall back to normal attribute lookup.
-    pub fn try_nn_module_dict_attr(
+    pub(crate) fn try_nn_module_dict_attr(
         &self,
         class: &ClassType,
         attr_name: &Name,
@@ -279,7 +279,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// ```
     ///
     /// Falls back to `__getitem__` for non-literal keys or when no TypedDict type argument.
-    pub fn try_nn_module_dict_index(
+    pub(crate) fn try_nn_module_dict_index(
         &self,
         cls: &ClassType,
         base: &Type,

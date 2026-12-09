@@ -45,7 +45,7 @@ use crate::binding::shape_comments::TypeComponentStep;
 use crate::export::special::SpecialExport;
 
 #[derive(Clone, Debug)]
-pub enum TypeParameterBound {
+pub(crate) enum TypeParameterBound {
     Ordinary(Expr),
     ShapeFlag {
         domain: Option<Expr>,
@@ -58,12 +58,12 @@ pub enum TypeParameterBound {
 impl TypeParameterBound {
     /// Selects value-expression inference while syntax is being bound. The resolved restriction
     /// exposes the same policy later, after the bound has become a semantic `Restriction`.
-    pub fn infer_default_as_value(&self) -> bool {
+    pub(crate) fn infer_default_as_value(&self) -> bool {
         matches!(self, Self::ShapeFlag { .. } | Self::ShapeIndex)
     }
 
     /// The kind of restriction that this bound evaluates to.
-    pub fn restriction_kind(&self) -> RestrictionKind {
+    pub(crate) fn restriction_kind(&self) -> RestrictionKind {
         match self {
             Self::Ordinary(_) => RestrictionKind::Ordinary,
             Self::ShapeFlag { .. } => RestrictionKind::Flag,
@@ -158,9 +158,9 @@ pub(crate) enum ShapeCommentMode {
 /// A bound comment transformation, keyed by the written type it applies to.
 #[derive(Clone, Debug)]
 pub(crate) struct BoundShapeComment {
-    pub payload: Expr,
-    pub range: TextRange,
-    pub mode: ShapeCommentMode,
+    pub(crate) payload: Expr,
+    pub(crate) range: TextRange,
+    pub(crate) mode: ShapeCommentMode,
 }
 
 /// Shape declarations and class boundaries, used to resolve shape expressions.
@@ -256,7 +256,7 @@ impl ShapeDeclarations {
 }
 
 pub(crate) struct ShapeFunctionMetadata {
-    pub type_shape_dsl_def: Option<Arc<ParsedTypeShapeDslFunction>>,
+    pub(crate) type_shape_dsl_def: Option<Arc<ParsedTypeShapeDslFunction>>,
 }
 
 impl BindingsBuilder<'_> {

@@ -30,7 +30,7 @@ use crate::binding::binding::AnnotationTarget;
 /// Note: Types stored in the ErrorContext should be processed through `AnswersSolver::for_display`
 /// otherwise printed type representations may be non-deterministic due to unsolved vars
 #[derive(Clone, Debug)]
-pub enum ErrorContext {
+pub(crate) enum ErrorContext {
     /// with x: ...
     BadContextManager(Type),
     /// Unary operation like `+x`
@@ -61,7 +61,7 @@ pub enum ErrorContext {
 
 impl ErrorContext {
     /// Return secondary annotations that label relevant spans with type information.
-    pub fn annotations(&self, env: &dyn TypeEnv) -> Vec<(TextRange, String)> {
+    pub(crate) fn annotations(&self, env: &dyn TypeEnv) -> Vec<(TextRange, String)> {
         match self {
             Self::BinaryOp(_op, left, right, left_range, right_range) => {
                 let ctx = TypeDisplayContext::new(env, &[left, right]);
@@ -87,7 +87,7 @@ impl ErrorContext {
         }
     }
 
-    pub fn as_error_kind(&self) -> ErrorKind {
+    pub(crate) fn as_error_kind(&self) -> ErrorKind {
         match self {
             Self::BadContextManager(..) => ErrorKind::BadContextManager,
             Self::UnaryOp(..) => ErrorKind::UnsupportedOperation,
@@ -115,17 +115,17 @@ impl ErrorContext {
 /// the mismatch is in the `other` parameter of `C.__lt__`, and an
 /// ErrorContext::BinaryOp, recording that the type mismatch occurs in the context of a `<` comparison.
 #[derive(Debug)]
-pub struct TypeCheckContext {
-    pub kind: TypeCheckKind,
-    pub context: Option<ErrorContext>,
+pub(crate) struct TypeCheckContext {
+    pub(crate) kind: TypeCheckKind,
+    pub(crate) context: Option<ErrorContext>,
     /// Additional explanation specific to the expression being checked.
-    pub detail: Option<String>,
+    pub(crate) detail: Option<String>,
     /// Optional secondary annotations to attach to the error.
-    pub annotations: Vec<(TextRange, String)>,
+    pub(crate) annotations: Vec<(TextRange, String)>,
 }
 
 impl TypeCheckContext {
-    pub fn of_kind(kind: TypeCheckKind) -> Self {
+    pub(crate) fn of_kind(kind: TypeCheckKind) -> Self {
         Self {
             kind,
             context: None,
@@ -134,18 +134,18 @@ impl TypeCheckContext {
         }
     }
 
-    pub fn with_context(mut self, context: Option<ErrorContext>) -> Self {
+    pub(crate) fn with_context(mut self, context: Option<ErrorContext>) -> Self {
         self.context = context;
         self
     }
 
-    pub fn with_annotations(mut self, annotations: Vec<(TextRange, String)>) -> Self {
+    pub(crate) fn with_annotations(mut self, annotations: Vec<(TextRange, String)>) -> Self {
         self.annotations = annotations;
         self
     }
 
     /// Add a single annotation at the given range, if present.
-    pub fn with_annotation(self, range: Option<TextRange>, label: String) -> Self {
+    pub(crate) fn with_annotation(self, range: Option<TextRange>, label: String) -> Self {
         match range {
             Some(r) => self.with_annotations(vec![(r, label)]),
             None => self,
@@ -154,7 +154,7 @@ impl TypeCheckContext {
 }
 
 #[derive(Debug)]
-pub enum TypeCheckKind {
+pub(crate) enum TypeCheckKind {
     /// Check on a magic method that is expected to return a particular type; e.g., a context
     /// manager's `__exit__` method must return `bool | None`.
     MagicMethodReturn(Type, Name),
@@ -231,7 +231,7 @@ pub enum TypeCheckKind {
 }
 
 impl TypeCheckKind {
-    pub fn from_annotation_target(target: &AnnotationTarget) -> Self {
+    pub(crate) fn from_annotation_target(target: &AnnotationTarget) -> Self {
         match target {
             AnnotationTarget::Param(name)
             | AnnotationTarget::ArgsParam(name)
@@ -243,7 +243,7 @@ impl TypeCheckKind {
         }
     }
 
-    pub fn as_error_kind(&self) -> ErrorKind {
+    pub(crate) fn as_error_kind(&self) -> ErrorKind {
         match self {
             Self::MagicMethodReturn(..) => ErrorKind::BadReturn,
             Self::AugmentedAssignment => ErrorKind::BadAssignment,

@@ -44,7 +44,7 @@ use crate::binding::binding::KeyClassField;
 use crate::error::collector::ErrorCollector;
 
 #[derive(Debug, Clone, PartialEq, Eq, TypeEq, Default, Visit, VisitMut)]
-pub struct VarianceMap(SmallMap<Name, Variance>);
+pub(crate) struct VarianceMap(SmallMap<Name, Variance>);
 
 static EMPTY_VARIANCE_MAP: VarianceMap = VarianceMap(SmallMap::new());
 
@@ -59,11 +59,11 @@ impl<'e> DisplayWith<dyn TypeEnv + 'e> for VarianceMap {
 }
 
 impl VarianceMap {
-    pub fn empty() -> &'static Self {
+    pub(crate) fn empty() -> &'static Self {
         &EMPTY_VARIANCE_MAP
     }
 
-    pub fn get(&self, parameter: &Name) -> Variance {
+    pub(crate) fn get(&self, parameter: &Name) -> Variance {
         self.0
             .get(parameter)
             .copied()
@@ -919,7 +919,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Fully specified classes do not need to visit their fields or bases.
-    pub fn compute_variance(&self, class: &Class) -> VarianceMap {
+    pub(crate) fn compute_variance(&self, class: &Class) -> VarianceMap {
         let tparams = self.get_class_tparams(class).map(|p| &**p);
         let initial = initial_inference_map(tparams);
         let env = if initial.is_empty() {

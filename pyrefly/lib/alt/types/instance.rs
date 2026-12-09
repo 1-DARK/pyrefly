@@ -36,9 +36,9 @@ pub(crate) enum InstanceKind<'a> {
 /// Wrapper to hold a specialized instance of a class , unifying ClassType and TypedDict.
 #[derive(Debug)]
 pub(crate) struct Instance<'a> {
-    pub kind: InstanceKind<'a>,
-    pub class: &'a Class,
-    pub targs: &'a TArgs,
+    pub(crate) kind: InstanceKind<'a>,
+    pub(crate) class: &'a Class,
+    pub(crate) targs: &'a TArgs,
 }
 
 impl<'a> Instance<'a> {
