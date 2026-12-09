@@ -37,6 +37,7 @@ use pyrefly_graph::calculation::Calculation;
 #[cfg(test)]
 use pyrefly_graph::calculation::ProposalResult;
 use pyrefly_graph::index::Idx;
+use pyrefly_python::module::Module;
 use pyrefly_python::module_key::ExactModuleKey;
 use pyrefly_python::module_key::ModuleKey;
 use pyrefly_python::module_name::ModuleName;
@@ -127,7 +128,6 @@ use crate::error::context::TypeCheckKind;
 use crate::error::error::ErrorQuickFix;
 use crate::error::style::ErrorStyle;
 use crate::export::exports::LookupExport;
-use crate::module::module_info::ModuleInfo;
 use crate::solver::solver::CallContext;
 use crate::solver::solver::PinError;
 use crate::solver::solver::SubsetError;
@@ -2424,7 +2424,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         self.answers.needs_ignored_diagnostics() || self.current().overload_check_required()
     }
 
-    pub fn module(&self) -> &ModuleInfo {
+    pub fn module(&self) -> &Module {
         self.bindings().module()
     }
 

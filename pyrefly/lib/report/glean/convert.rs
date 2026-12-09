@@ -21,6 +21,7 @@ use pyrefly_config::module_names::ModuleNames;
 use pyrefly_python::ast::Ast;
 use pyrefly_python::docstring::Docstring;
 use pyrefly_python::dunder;
+use pyrefly_python::module::Module;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModulePath;
 use pyrefly_python::module_path::ModulePathDetails;
@@ -58,7 +59,6 @@ use starlark_map::small_set::SmallSet;
 use thin_vec::ThinVec;
 use vec1::Vec1;
 
-use crate::module::module_info::ModuleInfo;
 use crate::module::typeshed::typeshed;
 use crate::report::glean::facts::*;
 use crate::report::glean::schema::*;
@@ -177,7 +177,7 @@ fn to_span(range: TextRange) -> src::ByteSpan {
 }
 
 /// Create a Glean file fact from module info.
-fn file_fact(module_info: &ModuleInfo) -> src::File {
+fn file_fact(module_info: &Module) -> src::File {
     src::File::new(file_key(module_info.path().as_path()))
 }
 
@@ -293,7 +293,7 @@ fn path_module_name(path: &str) -> ModuleName {
 /// - a stub bundled with Pyrefly. A bundled stdlib stub instead takes the path of the stdlib
 ///   source it describes under `stdlib_root`, e.g. `logging/__init__.pyi` becomes
 ///   `<stdlib_root>/logging/__init__.py`, where the stdlib's own declarations are indexed.
-fn definition_file_fact(module_info: &ModuleInfo, stdlib_root: Option<&str>) -> Option<src::File> {
+fn definition_file_fact(module_info: &Module, stdlib_root: Option<&str>) -> Option<src::File> {
     match module_info.path().details() {
         ModulePathDetails::FileSystem(_) | ModulePathDetails::Memory(_) => {
             let file = file_fact(module_info);
@@ -475,7 +475,7 @@ struct NodeContext {
 struct GleanState<'a> {
     transaction: &'a Transaction<'a>,
     handle: &'a Handle,
-    module: ModuleInfo,
+    module: Module,
     /// The module name written to Glean for this file (see `GleanNaming::emitted_module_name`).
     /// Pyrefly itself keeps using `module.name()` to resolve imports, so the two differ, for
     /// example, for files in Buck targets with a `base_module`.
@@ -808,7 +808,7 @@ impl GleanState<'_> {
     fn get_definition_location(
         &self,
         def_range: TextRange,
-        module: &ModuleInfo,
+        module: &Module,
         base_type: Option<&Type>,
         additional_definitions: Vec<DefinitionLocation>,
     ) -> Vec<DefinitionLocation> {
@@ -2264,8 +2264,8 @@ mod tests {
 
     use super::*;
 
-    fn module_at(path: &str) -> ModuleInfo {
-        ModuleInfo::new(
+    fn module_at(path: &str) -> Module {
+        Module::new(
             ModuleName::from_str("m"),
             ModulePath::filesystem(PathBuf::from(path)),
             Arc::new(String::new()),
@@ -2327,8 +2327,8 @@ mod tests {
         );
     }
 
-    fn module_with_path(path: ModulePath) -> ModuleInfo {
-        ModuleInfo::new(ModuleName::from_str("m"), path, Arc::new(String::new()))
+    fn module_with_path(path: ModulePath) -> Module {
+        Module::new(ModuleName::from_str("m"), path, Arc::new(String::new()))
     }
 
     #[test]

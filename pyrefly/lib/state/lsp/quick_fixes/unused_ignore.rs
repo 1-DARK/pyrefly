@@ -11,12 +11,11 @@ use pyrefly_python::module::Module;
 use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
 
-use crate::ModuleInfo;
 use crate::error::error::Error;
 use crate::error::error::ErrorQuickFix;
 
 pub(crate) fn remove_unused_ignore_code_action(
-    module_info: &ModuleInfo,
+    module_info: &Module,
     error: &Error,
 ) -> Option<(String, Module, TextRange, String)> {
     if module_info.is_notebook() || module_info.is_generated() {

@@ -19,7 +19,6 @@ use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
 
-use crate::module::module_info::ModuleInfo;
 use crate::state::ide::import_regular_import_edit;
 use crate::state::ide::insert_from_import_edit;
 use crate::state::ide::insert_import_edit;
@@ -37,7 +36,7 @@ use crate::test::util::mk_multi_file_state;
 use crate::test::util::mk_multi_file_state_assert_no_errors;
 use crate::test::util::mk_multi_file_state_with_env;
 
-fn apply_patch(info: &ModuleInfo, range: TextRange, patch: String) -> (String, String) {
+fn apply_patch(info: &Module, range: TextRange, patch: String) -> (String, String) {
     let before = info.contents().as_str().to_owned();
     let after = [
         &before[0..range.start().to_usize()],
@@ -91,7 +90,7 @@ fn get_test_report_with_error_count(state: &State, handle: &Handle, position: Te
 }
 
 fn apply_refactor_edits_for_module(
-    module: &ModuleInfo,
+    module: &Module,
     edits: &[(Module, TextRange, String)],
 ) -> String {
     let mut relevant_edits: Vec<(TextRange, String)> = edits
@@ -163,11 +162,7 @@ fn find_nth_range(source: &str, needle: &str, occurrence: usize) -> TextRange {
 
 fn compute_extract_actions(
     code: &str,
-) -> (
-    ModuleInfo,
-    Vec<Vec<(Module, TextRange, String)>>,
-    Vec<String>,
-) {
+) -> (Module, Vec<Vec<(Module, TextRange, String)>>, Vec<String>) {
     let pytest_stub = r#"
 def fixture(*args, **kwargs):
     ...
@@ -197,11 +192,7 @@ fn apply_first_extract_action(code: &str) -> Option<String> {
 
 fn compute_extract_variable_actions(
     code: &str,
-) -> (
-    ModuleInfo,
-    Vec<Vec<(Module, TextRange, String)>>,
-    Vec<String>,
-) {
+) -> (Module, Vec<Vec<(Module, TextRange, String)>>, Vec<String>) {
     let (handles, state) =
         mk_multi_file_state_assert_no_errors(&[("main", code)], Require::Everything);
     let handle = handles.get("main").unwrap();
@@ -226,11 +217,7 @@ fn apply_first_extract_variable_action(code: &str) -> Option<String> {
 fn compute_invert_boolean_actions(
     code: &str,
     selection: TextRange,
-) -> (
-    ModuleInfo,
-    Vec<Vec<(Module, TextRange, String)>>,
-    Vec<String>,
-) {
+) -> (Module, Vec<Vec<(Module, TextRange, String)>>, Vec<String>) {
     let (handles, state) =
         mk_multi_file_state_assert_no_errors(&[("main", code)], Require::Everything);
     let handle = handles.get("main").unwrap();
@@ -263,11 +250,7 @@ fn assert_no_invert_boolean_action(code: &str, selection: TextRange) {
 fn compute_invert_boolean_actions_allow_errors(
     code: &str,
     selection: TextRange,
-) -> (
-    ModuleInfo,
-    Vec<Vec<(Module, TextRange, String)>>,
-    Vec<String>,
-) {
+) -> (Module, Vec<Vec<(Module, TextRange, String)>>, Vec<String>) {
     let (handles, state) = mk_multi_file_state(&[("main", code)], Require::Everything, false);
     let handle = handles.get("main").unwrap();
     let transaction = state.transaction();
@@ -284,11 +267,7 @@ fn compute_invert_boolean_actions_allow_errors(
 fn compute_convert_dict_actions(
     code: &str,
     selection: TextRange,
-) -> (
-    ModuleInfo,
-    Vec<Vec<(Module, TextRange, String)>>,
-    Vec<String>,
-) {
+) -> (Module, Vec<Vec<(Module, TextRange, String)>>, Vec<String>) {
     let (handles, state) =
         mk_multi_file_state_assert_no_errors(&[("main", code)], Require::Everything);
     let handle = handles.get("main").unwrap();
@@ -404,11 +383,7 @@ fn apply_first_safe_delete_action_multi(
 
 fn compute_introduce_parameter_actions(
     code: &str,
-) -> (
-    ModuleInfo,
-    Vec<Vec<(Module, TextRange, String)>>,
-    Vec<String>,
-) {
+) -> (Module, Vec<Vec<(Module, TextRange, String)>>, Vec<String>) {
     let (handles, state) =
         mk_multi_file_state_assert_no_errors(&[("main", code)], Require::Everything);
     let handle = handles.get("main").unwrap();
@@ -441,11 +416,7 @@ fn assert_no_introduce_parameter_action(code: &str) {
 
 fn compute_change_signature_actions(
     code: &str,
-) -> (
-    ModuleInfo,
-    Vec<Vec<(Module, TextRange, String)>>,
-    Vec<String>,
-) {
+) -> (Module, Vec<Vec<(Module, TextRange, String)>>, Vec<String>) {
     let (handles, state) =
         mk_multi_file_state_assert_no_errors(&[("main", code)], Require::Everything);
     let handle = handles.get("main").unwrap();
@@ -505,11 +476,7 @@ fn compute_move_actions(
         &Handle,
         TextRange,
     ) -> Option<Vec<LocalRefactorCodeAction>>,
-) -> (
-    ModuleInfo,
-    Vec<Vec<(Module, TextRange, String)>>,
-    Vec<String>,
-) {
+) -> (Module, Vec<Vec<(Module, TextRange, String)>>, Vec<String>) {
     let (handles, state) =
         mk_multi_file_state_assert_no_errors(&[("main", code)], Require::Everything);
     let handle = handles.get("main").unwrap();
@@ -527,10 +494,10 @@ fn compute_module_member_move_actions(
     module_name: &'static str,
     selection: TextRange,
 ) -> (
-    ModuleInfo,
+    Module,
     Vec<Vec<(Module, TextRange, String)>>,
     Vec<String>,
-    HashMap<String, ModuleInfo>,
+    HashMap<String, Module>,
 ) {
     let (handles, state) =
         mk_multi_file_state_assert_no_errors(code_by_module, Require::Everything);
@@ -550,10 +517,10 @@ fn compute_module_member_move_actions_from_state(
     module_name: &'static str,
     selection: TextRange,
 ) -> (
-    ModuleInfo,
+    Module,
     Vec<Vec<(Module, TextRange, String)>>,
     Vec<String>,
-    HashMap<String, ModuleInfo>,
+    HashMap<String, Module>,
 ) {
     let handle = handles.get(module_name).unwrap();
     let transaction = state.transaction();
@@ -578,11 +545,7 @@ fn compute_module_member_move_actions_from_state(
 fn compute_make_top_level_actions(
     code: &str,
     selection: TextRange,
-) -> (
-    ModuleInfo,
-    Vec<Vec<(Module, TextRange, String)>>,
-    Vec<String>,
-) {
+) -> (Module, Vec<Vec<(Module, TextRange, String)>>, Vec<String>) {
     let (handles, state) =
         mk_multi_file_state_assert_no_errors(&[("main", code)], Require::Everything);
     let handle = handles.get("main").unwrap();
@@ -601,11 +564,7 @@ fn compute_convert_star_import_actions(
     code_by_module: &[(&'static str, &str)],
     module_name: &'static str,
     selection: TextRange,
-) -> (
-    ModuleInfo,
-    Vec<Vec<(Module, TextRange, String)>>,
-    Vec<String>,
-) {
+) -> (Module, Vec<Vec<(Module, TextRange, String)>>, Vec<String>) {
     let (handles, state) =
         mk_multi_file_state_assert_no_errors(code_by_module, Require::Everything);
     let handle = handles.get(module_name).unwrap();
@@ -622,11 +581,7 @@ fn compute_convert_star_import_actions(
 
 fn compute_pull_up_actions(
     code: &str,
-) -> (
-    ModuleInfo,
-    Vec<Vec<(Module, TextRange, String)>>,
-    Vec<String>,
-) {
+) -> (Module, Vec<Vec<(Module, TextRange, String)>>, Vec<String>) {
     let selection = find_marked_range_with(code, "# MOVE-START", "# MOVE-END");
     compute_move_actions(code, selection, |transaction, handle, selection| {
         transaction.pull_members_up_code_actions(handle, selection)
@@ -635,11 +590,7 @@ fn compute_pull_up_actions(
 
 fn compute_push_down_actions(
     code: &str,
-) -> (
-    ModuleInfo,
-    Vec<Vec<(Module, TextRange, String)>>,
-    Vec<String>,
-) {
+) -> (Module, Vec<Vec<(Module, TextRange, String)>>, Vec<String>) {
     let selection = find_marked_range_with(code, "# MOVE-START", "# MOVE-END");
     compute_move_actions(code, selection, |transaction, handle, selection| {
         transaction.push_members_down_code_actions(handle, selection)
@@ -648,11 +599,7 @@ fn compute_push_down_actions(
 
 fn compute_extract_superclass_actions(
     code: &str,
-) -> (
-    ModuleInfo,
-    Vec<Vec<(Module, TextRange, String)>>,
-    Vec<String>,
-) {
+) -> (Module, Vec<Vec<(Module, TextRange, String)>>, Vec<String>) {
     let selection = find_marked_range_with(code, "# SUPER-START", "# SUPER-END");
     compute_move_actions(code, selection, |transaction, handle, selection| {
         transaction.extract_superclass_code_actions(handle, selection)
@@ -662,11 +609,7 @@ fn compute_extract_superclass_actions(
 fn compute_implement_abstract_actions(
     code: &str,
     assert_zero_errors: bool,
-) -> (
-    ModuleInfo,
-    Vec<Vec<(Module, TextRange, String)>>,
-    Vec<String>,
-) {
+) -> (Module, Vec<Vec<(Module, TextRange, String)>>, Vec<String>) {
     let (handles, state) =
         mk_multi_file_state(&[("main", code)], Require::Everything, assert_zero_errors);
     let handle = handles.get("main").unwrap();
@@ -7264,7 +7207,6 @@ mod extract_field_tests {
     use pretty_assertions::assert_eq;
 
     use super::Module;
-    use super::ModuleInfo;
     use super::Require;
     use super::TextRange;
     use super::apply_refactor_edits_for_module;
@@ -7273,11 +7215,7 @@ mod extract_field_tests {
 
     fn compute_extract_field_actions(
         code: &str,
-    ) -> (
-        ModuleInfo,
-        Vec<Vec<(Module, TextRange, String)>>,
-        Vec<String>,
-    ) {
+    ) -> (Module, Vec<Vec<(Module, TextRange, String)>>, Vec<String>) {
         let (handles, state) =
             mk_multi_file_state_assert_no_errors(&[("main", code)], Require::Everything);
         let handle = handles.get("main").unwrap();
@@ -8411,9 +8349,7 @@ def test_uses_frame(frame):
 
 /// Returns the edits of the "Add `@override` decorator" quick fix for the method
 /// at the last `def foo` in `code`, or `None` if the fix is not offered.
-fn add_override_quickfix_edits(
-    code: &str,
-) -> Option<(ModuleInfo, Vec<(Module, TextRange, String)>)> {
+fn add_override_quickfix_edits(code: &str) -> Option<(Module, Vec<(Module, TextRange, String)>)> {
     let mut env = TestEnv::new();
     env.add("main", code);
     let (state, handle_for_module) = env.enable_missing_override_decorator_error().to_state();

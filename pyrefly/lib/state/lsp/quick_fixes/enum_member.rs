@@ -13,12 +13,11 @@ use ruff_python_ast::ModModule;
 use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
 
-use crate::ModuleInfo;
 use crate::error::error::Error;
 use crate::error::error::ErrorQuickFix;
 
 pub(crate) fn replace_with_enum_member_code_action(
-    module_info: &ModuleInfo,
+    module_info: &Module,
     ast: &ModModule,
     error: &Error,
 ) -> Option<(String, Module, TextRange, String)> {

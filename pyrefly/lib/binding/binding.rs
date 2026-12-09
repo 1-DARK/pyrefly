@@ -18,6 +18,7 @@ use pyrefly_derive::VisitMut;
 use pyrefly_graph::index::Idx;
 use pyrefly_python::docstring::DocRanges;
 use pyrefly_python::dunder;
+use pyrefly_python::module::Module;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::nesting_context::NestingContext;
 use pyrefly_python::short_identifier::ShortIdentifier;
@@ -113,7 +114,6 @@ use crate::binding::scope::is_constant_name;
 use crate::binding::shape_type::TypeParameterBound;
 use crate::binding::table::TableKeyed;
 use crate::export::special::SpecialExport;
-use crate::module::module_info::ModuleInfo;
 use crate::state::state::ClassRead;
 use crate::state::state::ClassReadLog;
 use crate::state::state::ModuleChanges;
@@ -448,7 +448,7 @@ pub enum AnyExportedKey {
 /// Any key that sets `EXPORTED` to `true` should not include positions
 /// Incremental updates depend on knowing when a file's exports changed, which uses equality between exported keys
 /// Moving code around should not cause all dependencies to be re-checked
-pub trait Keyed: Hash + Eq + Clone + DisplayWith<ModuleInfo> + Debug + 'static {
+pub trait Keyed: Hash + Eq + Clone + DisplayWith<Module> + Debug + 'static {
     const EXPORTED: bool = false;
     type Value: Debug + DisplayWith<Bindings>;
     type Answer: Clone
@@ -874,8 +874,8 @@ pub enum NarrowUseLocation {
     End(TextRange),
 }
 
-impl DisplayWith<ModuleInfo> for NarrowUseLocation {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>, ctx: &ModuleInfo) -> fmt::Result {
+impl DisplayWith<Module> for NarrowUseLocation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, ctx: &Module) -> fmt::Result {
         match self {
             Self::Span(r) => write!(f, "{}", ctx.display(r)),
             Self::Start(r) => write!(f, "Start({})", ctx.display(r)),
@@ -1046,12 +1046,12 @@ impl Ranged for Key {
 }
 
 /// Displays an identifier in a key with its range.
-fn short(ctx: &ModuleInfo, x: ShortIdentifier) -> String {
+fn short(ctx: &Module, x: ShortIdentifier) -> String {
     format!("{} {}", ctx.display(&x), ctx.display(&x.range()))
 }
 
-impl DisplayWith<ModuleInfo> for Key {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>, ctx: &ModuleInfo) -> fmt::Result {
+impl DisplayWith<Module> for Key {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, ctx: &Module) -> fmt::Result {
         match self {
             Self::Import(x) => write!(f, "Key::Import({} {})", x.0, ctx.display(&x.1)),
             Self::ModuleAlias(x) => write!(f, "Key::ModuleAlias({} {})", x.0, ctx.display(&x.1)),
@@ -1185,8 +1185,8 @@ impl Ranged for KeyExpect {
     }
 }
 
-impl DisplayWith<ModuleInfo> for KeyExpect {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>, ctx: &ModuleInfo) -> fmt::Result {
+impl DisplayWith<Module> for KeyExpect {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, ctx: &Module) -> fmt::Result {
         let (name, range) = match self {
             KeyExpect::TypeCheckExpr(r) => ("TypeCheckExpr", r),
             KeyExpect::TypeCheckBaseClassExpr(r) => ("TypeCheckBaseClassExpr", r),
@@ -1214,8 +1214,8 @@ impl DisplayWith<ModuleInfo> for KeyExpect {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct KeyTypeAlias(pub TypeAliasIndex);
 
-impl DisplayWith<ModuleInfo> for KeyTypeAlias {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &ModuleInfo) -> fmt::Result {
+impl DisplayWith<Module> for KeyTypeAlias {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &Module) -> fmt::Result {
         write!(f, "KeyTypeAlias({})", self.0)
     }
 }
@@ -1224,8 +1224,8 @@ impl DisplayWith<ModuleInfo> for KeyTypeAlias {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct KeyTParamRestriction(pub DeclarationId);
 
-impl DisplayWith<ModuleInfo> for KeyTParamRestriction {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &ModuleInfo) -> fmt::Result {
+impl DisplayWith<Module> for KeyTParamRestriction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &Module) -> fmt::Result {
         write!(f, "KeyTParamRestriction({})", self.0)
     }
 }
@@ -1234,8 +1234,8 @@ impl DisplayWith<ModuleInfo> for KeyTParamRestriction {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct KeyTParamDefault(pub DeclarationId);
 
-impl DisplayWith<ModuleInfo> for KeyTParamDefault {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &ModuleInfo) -> fmt::Result {
+impl DisplayWith<Module> for KeyTParamDefault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &Module) -> fmt::Result {
         write!(f, "KeyTParamDefault({})", self.0)
     }
 }
@@ -1244,8 +1244,8 @@ impl DisplayWith<ModuleInfo> for KeyTParamDefault {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct KeyTParamVariance(pub DeclarationId);
 
-impl DisplayWith<ModuleInfo> for KeyTParamVariance {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &ModuleInfo) -> fmt::Result {
+impl DisplayWith<Module> for KeyTParamVariance {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &Module) -> fmt::Result {
         write!(f, "KeyTParamVariance({})", self.0)
     }
 }
@@ -1273,8 +1273,8 @@ impl DisplayWith<Bindings> for BindingTParamVariance {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct KeySentinelName(pub DeclarationId);
 
-impl DisplayWith<ModuleInfo> for KeySentinelName {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &ModuleInfo) -> fmt::Result {
+impl DisplayWith<Module> for KeySentinelName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &Module) -> fmt::Result {
         write!(f, "KeySentinelName({})", self.0)
     }
 }
@@ -1844,8 +1844,8 @@ where
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct KeyExport(pub Name);
 
-impl DisplayWith<ModuleInfo> for KeyExport {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>, _: &ModuleInfo) -> fmt::Result {
+impl DisplayWith<Module> for KeyExport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, _: &Module) -> fmt::Result {
         write!(f, "KeyExport({})", self.0)
     }
 }
@@ -1859,8 +1859,8 @@ impl Ranged for KeyDecorator {
     }
 }
 
-impl DisplayWith<ModuleInfo> for KeyDecorator {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>, ctx: &ModuleInfo) -> fmt::Result {
+impl DisplayWith<Module> for KeyDecorator {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, ctx: &Module) -> fmt::Result {
         write!(f, "KeyDecorator({})", ctx.display(&self.0))
     }
 }
@@ -1874,8 +1874,8 @@ impl Ranged for KeyDecoratedFunction {
     }
 }
 
-impl DisplayWith<ModuleInfo> for KeyDecoratedFunction {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>, ctx: &ModuleInfo) -> fmt::Result {
+impl DisplayWith<Module> for KeyDecoratedFunction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, ctx: &Module) -> fmt::Result {
         write!(
             f,
             "KeyDecoratedFunction({} {})",
@@ -1894,8 +1894,8 @@ impl Ranged for KeyUndecoratedFunction {
     }
 }
 
-impl DisplayWith<ModuleInfo> for KeyUndecoratedFunction {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>, ctx: &ModuleInfo) -> fmt::Result {
+impl DisplayWith<Module> for KeyUndecoratedFunction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, ctx: &Module) -> fmt::Result {
         write!(
             f,
             "KeyUndecoratedFunction({} {})",
@@ -1915,8 +1915,8 @@ impl Ranged for KeyClass {
     }
 }
 
-impl DisplayWith<ModuleInfo> for KeyClass {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>, ctx: &ModuleInfo) -> fmt::Result {
+impl DisplayWith<Module> for KeyClass {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, ctx: &Module) -> fmt::Result {
         write!(
             f,
             "KeyClass({} {})",
@@ -1930,8 +1930,8 @@ impl DisplayWith<ModuleInfo> for KeyClass {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct KeyTParams(pub ClassDefId);
 
-impl DisplayWith<ModuleInfo> for KeyTParams {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>, _: &ModuleInfo) -> fmt::Result {
+impl DisplayWith<Module> for KeyTParams {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, _: &Module) -> fmt::Result {
         write!(f, "KeyTParams({})", self.0)
     }
 }
@@ -1940,8 +1940,8 @@ impl DisplayWith<ModuleInfo> for KeyTParams {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct KeyClassBaseType(pub ClassDefId);
 
-impl DisplayWith<ModuleInfo> for KeyClassBaseType {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>, _: &ModuleInfo) -> fmt::Result {
+impl DisplayWith<Module> for KeyClassBaseType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, _: &Module) -> fmt::Result {
         write!(f, "KeyClassBaseType({})", self.0)
     }
 }
@@ -1950,8 +1950,8 @@ impl DisplayWith<ModuleInfo> for KeyClassBaseType {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct KeyClassField(pub ClassDefId, pub Name);
 
-impl DisplayWith<ModuleInfo> for KeyClassField {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &ModuleInfo) -> fmt::Result {
+impl DisplayWith<Module> for KeyClassField {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &Module) -> fmt::Result {
         write!(f, "KeyClassField(class{}, {})", self.0, self.1)
     }
 }
@@ -1962,8 +1962,8 @@ impl DisplayWith<ModuleInfo> for KeyClassField {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct KeyClassSynthesizedFields(pub ClassDefId);
 
-impl DisplayWith<ModuleInfo> for KeyClassSynthesizedFields {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &ModuleInfo) -> fmt::Result {
+impl DisplayWith<Module> for KeyClassSynthesizedFields {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &Module) -> fmt::Result {
         write!(f, "KeyClassSynthesizedFields(class{})", self.0)
     }
 }
@@ -1972,8 +1972,8 @@ impl DisplayWith<ModuleInfo> for KeyClassSynthesizedFields {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct KeyVariance(pub ClassDefId);
 
-impl DisplayWith<ModuleInfo> for KeyVariance {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &ModuleInfo) -> fmt::Result {
+impl DisplayWith<Module> for KeyVariance {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &Module) -> fmt::Result {
         write!(f, "KeyVariance(class{})", self.0)
     }
 }
@@ -1982,8 +1982,8 @@ impl DisplayWith<ModuleInfo> for KeyVariance {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct KeyClassChecks(pub ClassDefId);
 
-impl DisplayWith<ModuleInfo> for KeyClassChecks {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &ModuleInfo) -> fmt::Result {
+impl DisplayWith<Module> for KeyClassChecks {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &Module) -> fmt::Result {
         write!(f, "KeyClassChecks(class{})", self.0)
     }
 }
@@ -2009,8 +2009,8 @@ impl Ranged for KeyAnnotation {
     }
 }
 
-impl DisplayWith<ModuleInfo> for KeyAnnotation {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>, ctx: &ModuleInfo) -> fmt::Result {
+impl DisplayWith<Module> for KeyAnnotation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, ctx: &Module) -> fmt::Result {
         match self {
             Self::Annotation(x) => write!(f, "KeyAnnotation::Annotation({})", short(ctx, *x)),
             Self::ReturnAnnotation(x) => {
@@ -2028,8 +2028,8 @@ impl DisplayWith<ModuleInfo> for KeyAnnotation {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct KeyClassMetadata(pub ClassDefId);
 
-impl DisplayWith<ModuleInfo> for KeyClassMetadata {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &ModuleInfo) -> fmt::Result {
+impl DisplayWith<Module> for KeyClassMetadata {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &Module) -> fmt::Result {
         write!(f, "KeyClassMetadata(class{})", self.0)
     }
 }
@@ -2044,8 +2044,8 @@ impl Ranged for KeyDjangoRelations {
     }
 }
 
-impl DisplayWith<ModuleInfo> for KeyDjangoRelations {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &ModuleInfo) -> fmt::Result {
+impl DisplayWith<Module> for KeyDjangoRelations {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &Module) -> fmt::Result {
         write!(f, "KeyDjangoRelations")
     }
 }
@@ -2054,8 +2054,8 @@ impl DisplayWith<ModuleInfo> for KeyDjangoRelations {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct KeyClassDeprecation(pub ClassDefId);
 
-impl DisplayWith<ModuleInfo> for KeyClassDeprecation {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &ModuleInfo) -> fmt::Result {
+impl DisplayWith<Module> for KeyClassDeprecation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &Module) -> fmt::Result {
         write!(f, "KeyClassDeprecation(class{})", self.0)
     }
 }
@@ -2065,8 +2065,8 @@ impl DisplayWith<ModuleInfo> for KeyClassDeprecation {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct KeyClassMro(pub ClassDefId);
 
-impl DisplayWith<ModuleInfo> for KeyClassMro {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &ModuleInfo) -> fmt::Result {
+impl DisplayWith<Module> for KeyClassMro {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &Module) -> fmt::Result {
         write!(f, "KeyClassMro(class{})", self.0)
     }
 }
@@ -2078,8 +2078,8 @@ impl DisplayWith<ModuleInfo> for KeyClassMro {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct KeyClassDisjointBase(pub ClassDefId);
 
-impl DisplayWith<ModuleInfo> for KeyClassDisjointBase {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &ModuleInfo) -> fmt::Result {
+impl DisplayWith<Module> for KeyClassDisjointBase {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &Module) -> fmt::Result {
         write!(f, "KeyClassDisjointBase(class{})", self.0)
     }
 }
@@ -2087,8 +2087,8 @@ impl DisplayWith<ModuleInfo> for KeyClassDisjointBase {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct KeyAbstractClassCheck(pub ClassDefId);
 
-impl DisplayWith<ModuleInfo> for KeyAbstractClassCheck {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &ModuleInfo) -> fmt::Result {
+impl DisplayWith<Module> for KeyAbstractClassCheck {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &Module) -> fmt::Result {
         write!(f, "KeyAbstractClassCheck(class{})", self.0)
     }
 }
@@ -2102,8 +2102,8 @@ impl Ranged for KeyLegacyTypeParam {
     }
 }
 
-impl DisplayWith<ModuleInfo> for KeyLegacyTypeParam {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>, ctx: &ModuleInfo) -> fmt::Result {
+impl DisplayWith<Module> for KeyLegacyTypeParam {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, ctx: &Module) -> fmt::Result {
         write!(
             f,
             "KeyLegacyTypeParam({} {})",
@@ -2122,8 +2122,8 @@ impl Ranged for KeyYield {
     }
 }
 
-impl DisplayWith<ModuleInfo> for KeyYield {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>, ctx: &ModuleInfo) -> fmt::Result {
+impl DisplayWith<Module> for KeyYield {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, ctx: &Module) -> fmt::Result {
         write!(f, "KeyYield({})", ctx.display(&self.0))
     }
 }
@@ -2137,8 +2137,8 @@ impl Ranged for KeyYieldFrom {
     }
 }
 
-impl DisplayWith<ModuleInfo> for KeyYieldFrom {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>, ctx: &ModuleInfo) -> fmt::Result {
+impl DisplayWith<Module> for KeyYieldFrom {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, ctx: &Module) -> fmt::Result {
         write!(f, "KeyYieldFrom({})", ctx.display(&self.0),)
     }
 }

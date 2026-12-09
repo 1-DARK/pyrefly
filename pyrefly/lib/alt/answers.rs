@@ -32,6 +32,7 @@ use pyrefly_build::handle::Handle;
 use pyrefly_config::base::RecursionLimitConfig;
 use pyrefly_config::error::ErrorDisplayConfig;
 use pyrefly_graph::index::Idx;
+use pyrefly_python::module::Module;
 use pyrefly_python::module_key::ModuleKey;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModulePath;
@@ -94,7 +95,6 @@ use crate::error::collector::ErrorCollector;
 use crate::error::collector::ModuleDiagnostics;
 use crate::error::style::ErrorStyle;
 use crate::export::exports::LookupExport;
-use crate::module::module_info::ModuleInfo;
 use crate::report::cinderx::CinderxSolutions;
 use crate::report::pysa::PysaSolutions;
 use crate::solver::solver::Solver;
@@ -1039,7 +1039,7 @@ impl SolutionsData {
 
 #[derive(Debug, Clone)]
 pub struct Solutions {
-    module_info: ModuleInfo,
+    module_info: Module,
     parse_errors: ModuleDiagnostics,
     binding_errors: ModuleDiagnostics,
     solve_errors: ModuleDiagnostics,
@@ -1061,7 +1061,7 @@ impl<'e> DisplayWith<dyn TypeEnv + 'e> for Solutions {
             _entry: &SolutionsEntry<K>,
             solutions: &Solutions,
             f: &mut fmt::Formatter<'_>,
-            ctx: &ModuleInfo,
+            ctx: &Module,
             env: &dyn TypeEnv,
         ) -> fmt::Result
         where
@@ -1081,7 +1081,7 @@ impl<'e> DisplayWith<dyn TypeEnv + 'e> for Solutions {
 }
 
 pub struct SolutionsDifference<'a> {
-    key: (&'a dyn DisplayWith<ModuleInfo>, &'a dyn Debug),
+    key: (&'a dyn DisplayWith<Module>, &'a dyn Debug),
     lhs: Option<(&'a dyn for<'e> DisplayWith<dyn TypeEnv + 'e>, &'a dyn Debug)>,
     rhs: Option<(&'a dyn for<'e> DisplayWith<dyn TypeEnv + 'e>, &'a dyn Debug)>,
 }
@@ -1107,11 +1107,11 @@ impl<'e> DisplayWith<dyn TypeEnv + 'e> for SolutionsDifference<'_> {
                 }
             };
 
-        // The key has type DisplayWith<ModuleInfo>.
-        // We don't know if the key originates on the LHS or RHS, so we don't know which is the appropriate ModuleInfo.
+        // The key has type DisplayWith<Module>.
+        // We don't know if the key originates on the LHS or RHS, so we don't know which is the appropriate Module.
         // However, we do know it is exported, and exported things can't rely on locations, so regardless
-        // of the ModuleInfo, it should display the same. Therefore, we fake one up.
-        let fake_module_info = ModuleInfo::new(
+        // of the Module, it should display the same. Therefore, we fake one up.
+        let fake_module_info = Module::new(
             ModuleName::from_str("Fake.Module.For.SolutionsDifference.Display"),
             ModulePath::memory(PathBuf::new()),
             Default::default(),
@@ -2335,8 +2335,8 @@ mod tests {
 
     use super::*;
 
-    fn test_module() -> ModuleInfo {
-        ModuleInfo::new(
+    fn test_module() -> Module {
+        Module::new(
             ModuleName::from_name(&Name::new_static("main")),
             ModulePath::filesystem(PathBuf::from("main.py")),
             Arc::new("contents".to_owned()),
@@ -2344,7 +2344,7 @@ mod tests {
     }
 
     /// A collector holding one error per offset in `starts`.
-    fn errors_at(module: &ModuleInfo, starts: &[u32]) -> ErrorCollector {
+    fn errors_at(module: &Module, starts: &[u32]) -> ErrorCollector {
         let errors = ErrorCollector::new(module.dupe(), ErrorStyle::Delayed);
         for &start in starts {
             errors
@@ -2546,7 +2546,7 @@ mod tests {
     /// caller has already reserved, and return once its compare-and-swap has
     /// failed against that reservation.
     fn spawn_writer(
-        module: &ModuleInfo,
+        module: &Module,
         destination: &Arc<ErrorCollector>,
         slot: &Arc<AnswerSlot<i32>>,
     ) -> thread::JoinHandle<(i32, bool)> {

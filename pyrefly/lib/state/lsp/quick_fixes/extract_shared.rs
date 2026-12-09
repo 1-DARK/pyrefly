@@ -34,7 +34,6 @@ use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
 use vec1::Vec1;
 
-use crate::ModuleInfo;
 use crate::state::ide::prepare_import_insertion;
 use crate::state::lsp::FindDefinitionItemWithDocstring;
 use crate::state::lsp::FindPreference;
@@ -424,7 +423,7 @@ pub(crate) fn find_function_context(
 pub(crate) fn build_callsite_edits(
     transaction: &Transaction<'_>,
     handle: &Handle,
-    module_info: &ModuleInfo,
+    module_info: &Module,
     function_def: &StmtFunctionDef,
     mut rewrite: impl FnMut(&ExprCall, &str) -> Option<(TextRange, String)>,
 ) -> Option<Vec<(Module, TextRange, String)>> {
@@ -752,7 +751,7 @@ pub(crate) fn find_local_definition(
     transaction: &Transaction<'_>,
     handle: &Handle,
     position: TextSize,
-    module_info: &ModuleInfo,
+    module_info: &Module,
     kind_filter: impl Fn(Option<SymbolKind>) -> bool,
 ) -> Option<FindDefinitionItemWithDocstring> {
     transaction

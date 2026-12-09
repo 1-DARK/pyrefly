@@ -15,7 +15,6 @@ use ruff_python_ast::ModModule;
 use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
 
-use crate::ModuleInfo;
 use crate::error::error::Error;
 use crate::error::error::ErrorQuickFix;
 use crate::state::lsp::quick_fixes::extract_shared::find_enclosing_statement_range;
@@ -24,7 +23,7 @@ use crate::state::lsp::quick_fixes::extract_shared::reference_in_disallowed_scop
 
 /// Insert an assertion before a standalone statement that uses an optional name.
 pub(crate) fn assert_not_none_code_action(
-    module_info: &ModuleInfo,
+    module_info: &Module,
     ast: &ModModule,
     error: &Error,
 ) -> Option<(String, Module, TextRange, String)> {

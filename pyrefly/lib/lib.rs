@@ -34,7 +34,6 @@ mod annotation;
 mod binding;
 #[cfg(not(target_arch = "wasm32"))]
 mod commands;
-mod compat;
 pub mod embed;
 mod error;
 mod export;
@@ -58,7 +57,8 @@ mod test;
 #[cfg(any(not(target_arch = "wasm32"), target_os = "wasi"))]
 mod tsp;
 
-use compat::*;
+// `#[derive(TypeEq)]` generates `crate::equality` paths.
+use pyrefly_types::equality;
 pub use pyrefly_util::version::VERSION;
 
 /// This interface is NOT stable and should not be relied upon.

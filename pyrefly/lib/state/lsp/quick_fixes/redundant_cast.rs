@@ -14,7 +14,6 @@ use ruff_python_ast::ModModule;
 use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
 
-use crate::ModuleInfo;
 use crate::state::lsp::quick_fixes::extract_shared::wrap_if_needed;
 
 fn find_enclosing_call(ast: &ModModule, selection: TextRange) -> Option<ExprCall> {
@@ -29,7 +28,7 @@ fn find_enclosing_call(ast: &ModModule, selection: TextRange) -> Option<ExprCall
 }
 
 fn redundant_cast_replacement(
-    module_info: &ModuleInfo,
+    module_info: &Module,
     call: &ExprCall,
     parent: Option<AnyNodeRef>,
 ) -> Option<String> {
@@ -82,7 +81,7 @@ fn redundant_cast_replacement(
 }
 
 pub(crate) fn redundant_cast_code_action(
-    module_info: &ModuleInfo,
+    module_info: &Module,
     ast: &ModModule,
     error_range: TextRange,
 ) -> Option<(String, Module, TextRange, String)> {

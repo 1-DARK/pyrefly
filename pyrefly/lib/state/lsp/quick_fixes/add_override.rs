@@ -12,7 +12,6 @@ use ruff_python_ast::Stmt;
 use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
 
-use crate::ModuleInfo;
 use crate::state::lsp::quick_fixes::extract_shared::find_enclosing_function;
 use crate::state::lsp::quick_fixes::extract_shared::function_has_decorator;
 use crate::state::lsp::quick_fixes::extract_shared::line_indent_and_start;
@@ -29,7 +28,7 @@ use crate::state::lsp::quick_fixes::extract_shared::line_indent_and_start;
 /// (see `override_in_scope`) when `override` is not already in scope, so the two
 /// edits apply together as a single quick fix.
 pub(crate) fn add_override_code_action(
-    module_info: &ModuleInfo,
+    module_info: &Module,
     ast: &ModModule,
     error_range: TextRange,
 ) -> Option<(String, Module, TextRange, String)> {

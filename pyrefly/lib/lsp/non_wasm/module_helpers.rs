@@ -14,6 +14,7 @@ use dupe::Dupe as _;
 use lsp_types::Location;
 use lsp_types::Uri;
 use pyrefly_build::handle::Handle;
+use pyrefly_python::module::Module;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_name::ModuleNameWithKind;
 use pyrefly_python::module_path::ModulePath;
@@ -21,7 +22,6 @@ use pyrefly_python::module_path::ModulePathDetails;
 use pyrefly_util::absolutize::Absolutize as _;
 
 use crate::lsp::module_helpers::to_real_path;
-use crate::module::module_info::ModuleInfo;
 use crate::state::state::State;
 
 /// Callback type for remapping paths before converting to URIs.
@@ -40,11 +40,11 @@ pub(crate) fn path_to_uri(path: &Path, remapper: Option<&PathRemapper>) -> Optio
     Some(Uri::from_file_path(abs_path).unwrap())
 }
 
-/// Convert ModuleInfo to URI with optional path remapping.
+/// Convert Module to URI with optional path remapping.
 /// When a path remapper is provided, the path is transformed before
 /// being converted to a URI.
 pub(crate) fn module_info_to_uri(
-    module_info: &ModuleInfo,
+    module_info: &Module,
     remapper: Option<&PathRemapper>,
 ) -> Option<Uri> {
     path_to_uri(&to_real_path(module_info.path())?, remapper)

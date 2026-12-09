@@ -10,6 +10,7 @@ use std::mem;
 
 use pyrefly_graph::index::Idx;
 use pyrefly_python::ast::Ast;
+use pyrefly_python::module::Module;
 use pyrefly_python::short_identifier::ShortIdentifier;
 use pyrefly_types::facet::UnresolvedFacetChain;
 use pyrefly_types::facet::UnresolvedFacetKind;
@@ -50,7 +51,6 @@ use crate::binding::bindings::BindingsBuilder;
 use crate::binding::polars::PolarsMutationKind;
 use crate::binding::scope::FlowIdx;
 use crate::export::special::SpecialExport;
-use crate::module::module_info::ModuleInfo;
 
 assert_words!(AtomicNarrowOp, 9);
 assert_words!(NarrowOp, 11);
@@ -204,8 +204,8 @@ impl NarrowOp {
     }
 }
 
-impl DisplayWith<ModuleInfo> for AtomicNarrowOp {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>, ctx: &ModuleInfo) -> fmt::Result {
+impl DisplayWith<Module> for AtomicNarrowOp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, ctx: &Module) -> fmt::Result {
         match self {
             AtomicNarrowOp::Is(expr) => write!(f, "Is({})", expr.display_with(ctx)),
             AtomicNarrowOp::IsNot(expr) => write!(f, "IsNot({})", expr.display_with(ctx)),
@@ -318,8 +318,8 @@ impl DisplayWith<ModuleInfo> for AtomicNarrowOp {
     }
 }
 
-impl DisplayWith<ModuleInfo> for NarrowOp {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>, ctx: &ModuleInfo) -> fmt::Result {
+impl DisplayWith<Module> for NarrowOp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, ctx: &Module) -> fmt::Result {
         match self {
             Self::Atomic(prop, op) => match prop {
                 None => write!(f, "{}", op.display_with(ctx)),

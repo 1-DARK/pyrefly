@@ -14,11 +14,10 @@ use ruff_python_ast::ModModule;
 use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
 
-use crate::ModuleInfo;
 use crate::state::lsp::quick_fixes::extract_shared::wrap_if_needed;
 
 pub(crate) fn unnecessary_type_conversion_code_action(
-    module_info: &ModuleInfo,
+    module_info: &Module,
     ast: &ModModule,
     error_range: TextRange,
 ) -> Option<(String, Module, TextRange, String)> {

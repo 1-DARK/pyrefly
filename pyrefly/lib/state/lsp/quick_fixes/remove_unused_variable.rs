@@ -19,7 +19,6 @@ use ruff_python_ast::visitor::walk_stmt;
 use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
 
-use crate::ModuleInfo;
 use crate::state::lsp::quick_fixes::extract_shared::find_enclosing_function;
 use crate::state::lsp::quick_fixes::extract_shared::line_indent_and_start;
 use crate::state::lsp::quick_fixes::extract_shared::needs_pass_after_removal;
@@ -27,7 +26,7 @@ use crate::state::lsp::quick_fixes::extract_shared::statement_removal_range;
 
 /// Removes an isolated assignment only when its value and binding can be discarded.
 pub(crate) fn remove_unused_variable_code_action(
-    module_info: &ModuleInfo,
+    module_info: &Module,
     ast: &ModModule,
     unused_name: &str,
     unused_range: TextRange,

@@ -23,6 +23,7 @@ use pyrefly_graph::index::Index;
 use pyrefly_graph::index_map::IndexMap;
 use pyrefly_python::ast::Ast;
 use pyrefly_python::dunder;
+use pyrefly_python::module::Module;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::nesting_context::NestingContext;
 use pyrefly_python::qname::QName;
@@ -160,7 +161,6 @@ use crate::export::definitions::MutableCaptureKind;
 use crate::export::exports::Exports;
 use crate::export::exports::LookupExport;
 use crate::export::special::SpecialExport;
-use crate::module::module_info::ModuleInfo;
 use crate::module::ruff_syntax;
 use crate::solver::solver::Solver;
 use crate::state::errors::ModuleRanges;
@@ -442,7 +442,7 @@ pub struct SlotEntry {
 
 #[derive(Debug)]
 pub struct Bindings {
-    module_info: ModuleInfo,
+    module_info: Module,
     parse_errors: ModuleDiagnostics,
     binding_errors: ModuleDiagnostics,
     sys_info: SysInfo,
@@ -560,7 +560,7 @@ struct DeferredBoundName {
 pub(crate) struct BindingsBuilder<'a> {
     /// The names the loops being bound mention (see `LoopMentions`).
     pub(crate) loop_mentions: LoopMentions,
-    pub module_info: ModuleInfo,
+    pub module_info: Module,
     /// Ranges of `Annotated` metadata, inside which bindings only report name resolution errors.
     pub(crate) annotated_metadata_ranges: Vec<TextRange>,
     /// Ranges of the types that were read from docstrings.
@@ -678,7 +678,7 @@ impl Bindings {
         self.module().display(self.idx_to_key(idx))
     }
 
-    pub fn module(&self) -> &ModuleInfo {
+    pub fn module(&self) -> &Module {
         &self.module_info
     }
 
@@ -1111,7 +1111,7 @@ impl Bindings {
 
     pub fn new(
         x: ModModule,
-        module_info: ModuleInfo,
+        module_info: Module,
         parse_errors: ModuleDiagnostics,
         module_ranges: Option<Arc<ModuleRanges>>,
         exports: &Exports,

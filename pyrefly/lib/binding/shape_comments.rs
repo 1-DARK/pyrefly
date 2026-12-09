@@ -36,6 +36,7 @@
 
 use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_python::ast::Ast;
+use pyrefly_python::module::Module;
 use pyrefly_util::lined_buffer::LineNumber;
 use ruff_python_ast::Decorator;
 use ruff_python_ast::Expr;
@@ -52,7 +53,6 @@ use ruff_text_size::TextSize;
 use starlark_map::small_map::SmallMap;
 
 use crate::error::collector::ErrorCollector;
-use crate::module::module_info::ModuleInfo;
 use crate::module::parse::expression_depth_error;
 
 const HEADER: &str = "enable-shape-type-comments";
@@ -126,7 +126,7 @@ enum Owner {
 }
 
 impl ShapeComments {
-    pub(crate) fn new(module: &ModModule, info: &ModuleInfo, errors: &ErrorCollector) -> Self {
+    pub(crate) fn new(module: &ModModule, info: &Module, errors: &ErrorCollector) -> Self {
         let mut comments = Self::default();
         let contents = info.contents().as_str();
         let header_end = module
@@ -356,7 +356,7 @@ fn assignment(text: &str) -> Option<&str> {
 
 /// Records, for each line with a shape comment, what could own that comment.
 struct Claims<'a> {
-    info: &'a ModuleInfo,
+    info: &'a Module,
     /// Shape comments in source order. The lexer emits at most one comment per line.
     directives: SmallMap<LineNumber, (TextRange, Directive)>,
     owners: SmallMap<LineNumber, Vec<Owner>>,

@@ -11,14 +11,13 @@ use pyrefly_util::lined_buffer::LineNumber;
 use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
 
-use crate::ModuleInfo;
 use crate::error::error::Error;
 use crate::error::suppress::merge_error_codes;
 use crate::error::suppress::parse_ignore_comment_at;
 use crate::error::suppress::replace_ignore_comment_at;
 
 pub(crate) fn add_pyrefly_ignore_code_action(
-    module_info: &ModuleInfo,
+    module_info: &Module,
     error: &Error,
 ) -> Option<(String, Module, TextRange, String)> {
     if !should_offer_pyrefly_ignore(module_info, error) {
@@ -63,16 +62,13 @@ pub(crate) fn add_pyrefly_ignore_code_action(
     Some((title, module_info.dupe(), insert_range, insert_text))
 }
 
-fn should_offer_pyrefly_ignore(module_info: &ModuleInfo, error: &Error) -> bool {
+fn should_offer_pyrefly_ignore(module_info: &Module, error: &Error) -> bool {
     !module_info.is_notebook()
         && !module_info.is_generated()
         && error.error_kind().is_suppressable()
 }
 
-fn get_line_text_and_range(
-    module_info: &ModuleInfo,
-    line: LineNumber,
-) -> Option<(TextRange, &str)> {
+fn get_line_text_and_range(module_info: &Module, line: LineNumber) -> Option<(TextRange, &str)> {
     let line_index = line.to_zero_indexed() as usize;
     if line_index >= module_info.lined_buffer().line_count() {
         return None;

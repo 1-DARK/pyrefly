@@ -91,7 +91,6 @@ use crate::binding::binding::KeyDecoratedFunction;
 use crate::binding::binding::KeyTParams;
 use crate::binding::bindings::Bindings;
 use crate::error::error::ErrorRenderer;
-use crate::module::module_info::ModuleInfo;
 use crate::state::load::FileContents;
 use crate::state::lsp::DefinitionMetadata;
 use crate::state::lsp::FindPreference;
@@ -233,10 +232,10 @@ pub enum TypeShapeTrait {
 }
 
 /// Thin wrapper around `LinedBuffer::python_ast_range_for_expr` that accepts
-/// a `ModuleInfo` for convenience. Callers with direct access to a
+/// a `Module` for convenience. Callers with direct access to a
 /// `LinedBuffer` can call the method directly.
 fn python_ast_range_for_expr(
-    module_info: &ModuleInfo,
+    module_info: &Module,
     original_range: TextRange,
     expr: &Expr,
     parent_expr: Option<&Expr>,
@@ -574,11 +573,7 @@ impl<'a> CalleesWithLocation<'a> {
 
         if let Some(target_location) = location {
             // Helper function to convert line/column to TextSize
-            fn line_col_to_text_size(
-                module_info: &ModuleInfo,
-                line: LineNumber,
-                col: u32,
-            ) -> TextSize {
+            fn line_col_to_text_size(module_info: &Module, line: LineNumber, col: u32) -> TextSize {
                 module_info.lined_buffer().line_index().offset(
                     SourceLocation {
                         line: OneIndexed::new(line.get() as usize).unwrap(),
@@ -1477,7 +1472,7 @@ impl Query {
             e: &Expr,
             parent: Option<&Expr>,
             range: TextRange,
-            module_info: &ModuleInfo,
+            module_info: &Module,
             res: &mut Vec<(PythonASTRange, T)>,
             transform: &F,
             type_shape_context: &TypeShapeContext,
@@ -1515,7 +1510,7 @@ impl Query {
         fn f<T, F>(
             x: &Expr,
             parent: Option<&Expr>,
-            module_info: &ModuleInfo,
+            module_info: &Module,
             answers: &Answers,
             res: &mut Vec<(PythonASTRange, T)>,
             transform: &F,

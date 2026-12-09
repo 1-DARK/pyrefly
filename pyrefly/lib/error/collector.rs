@@ -18,6 +18,7 @@ use pyrefly_python::ignore::MalformedReason;
 use pyrefly_python::ignore::Suppression;
 use pyrefly_python::ignore::SuppressionEffect;
 use pyrefly_python::ignore::Tool;
+use pyrefly_python::module::Module;
 use pyrefly_types::env::TypeEnv;
 use pyrefly_util::lined_buffer::LineNumber;
 use pyrefly_util::lock::Mutex;
@@ -32,7 +33,6 @@ use crate::error::error::Error;
 use crate::error::error::ErrorQuickFix;
 use crate::error::error::ReportedError;
 use crate::error::style::ErrorStyle;
-use crate::module::module_info::ModuleInfo;
 use crate::state::errors::find_containing_range;
 
 #[derive(Debug, Default)]
@@ -379,13 +379,13 @@ impl BorrowedCollectedErrors<'_> {
 ///   not copy errors from borrowed collectors.
 #[derive(Debug)]
 pub struct ErrorCollector {
-    module_info: ModuleInfo,
+    module_info: Module,
     style: ErrorStyle,
     errors: Mutex<ModuleErrors>,
 }
 
 impl ErrorCollector {
-    pub fn new(module_info: ModuleInfo, style: ErrorStyle) -> Self {
+    pub fn new(module_info: Module, style: ErrorStyle) -> Self {
         Self {
             module_info,
             style,
@@ -492,7 +492,7 @@ impl ErrorCollector {
             .emit();
     }
 
-    pub fn module(&self) -> &ModuleInfo {
+    pub fn module(&self) -> &Module {
         &self.module_info
     }
 
@@ -673,7 +673,7 @@ impl ErrorCollector {
     /// one can explain an `unknown-from-error` error in another. Each category of
     /// `result` receives the module's diagnostics sorted by range.
     pub(crate) fn collect_snapshots_into<'a>(
-        module_info: &ModuleInfo,
+        module_info: &Module,
         snapshots: &[&'a ModuleDiagnostics],
         error_config: &ErrorConfig,
         fstring_ranges: &[(LineNumber, LineNumber)],
@@ -699,7 +699,7 @@ impl ErrorCollector {
 
     /// Classify `errors`, which must be sorted by range.
     fn collect_sorted<'a>(
-        module_info: &ModuleInfo,
+        module_info: &Module,
         errors: &[&'a Error],
         error_config: &ErrorConfig,
         fstring_ranges: &[(LineNumber, LineNumber)],
@@ -996,7 +996,7 @@ mod tests {
 
     #[test]
     fn test_unknown_from_error_explanation_order() {
-        let module = ModuleInfo::new(
+        let module = Module::new(
             ModuleName::from_str("main"),
             ModulePath::filesystem(PathBuf::from("main.py")),
             Arc::new(" ".repeat(40)),
@@ -1047,7 +1047,7 @@ mod tests {
 
     #[test]
     fn test_contextual_diagnostic_agreement() {
-        let module = ModuleInfo::new(
+        let module = Module::new(
             ModuleName::from_str("main"),
             ModulePath::filesystem(PathBuf::from("main.py")),
             Arc::new("0123456789".to_owned()),
@@ -1108,7 +1108,7 @@ mod tests {
 
     #[test]
     fn test_error_builder_merges_details_and_metadata() {
-        let mi = ModuleInfo::new(
+        let mi = Module::new(
             ModuleName::from_name(&Name::new_static("main")),
             ModulePath::filesystem(Path::new("main.py").to_owned()),
             Arc::new("contents".to_owned()),
@@ -1142,7 +1142,7 @@ mod tests {
 
     #[test]
     fn test_error_collector() {
-        let mi = ModuleInfo::new(
+        let mi = Module::new(
             ModuleName::from_name(&Name::new_static("main")),
             ModulePath::filesystem(Path::new("main.py").to_owned()),
             Arc::new("contents".to_owned()),
@@ -1194,7 +1194,7 @@ mod tests {
 
     #[test]
     fn test_error_collector_extend_if() {
-        let mi = ModuleInfo::new(
+        let mi = Module::new(
             ModuleName::from_name(&Name::new_static("main")),
             ModulePath::filesystem(Path::new("main.py").to_owned()),
             Arc::new("contents".to_owned()),
@@ -1227,7 +1227,7 @@ mod tests {
 
     #[test]
     fn test_error_collector_take() {
-        let mi = ModuleInfo::new(
+        let mi = Module::new(
             ModuleName::from_name(&Name::new_static("main")),
             ModulePath::filesystem(Path::new("main.py").to_owned()),
             Arc::new("contents".to_owned()),
@@ -1257,7 +1257,7 @@ mod tests {
 
     #[test]
     fn test_error_collector_with_disabled_errors() {
-        let mi = ModuleInfo::new(
+        let mi = Module::new(
             ModuleName::from_name(&Name::new_static("main")),
             ModulePath::filesystem(Path::new("main.py").to_owned()),
             Arc::new("contents".to_owned()),
@@ -1314,7 +1314,7 @@ mod tests {
 
     #[test]
     fn test_error_collector_keeps_hints_apart() {
-        let mi = ModuleInfo::new(
+        let mi = Module::new(
             ModuleName::from_name(&Name::new_static("main")),
             ModulePath::filesystem(Path::new("main.py").to_owned()),
             Arc::new("contents".to_owned()),
@@ -1349,7 +1349,7 @@ mod tests {
 
     #[test]
     fn test_error_collector_generated_code() {
-        let mi = ModuleInfo::new(
+        let mi = Module::new(
             ModuleName::from_name(&Name::new_static("main")),
             ModulePath::filesystem(Path::new("main.py").to_owned()),
             Arc::new(format!("# {}{}\ncontents", "@", "generated")),
@@ -1391,7 +1391,7 @@ mod tests {
 
     #[test]
     fn test_errors_not_sorted() {
-        let mi = ModuleInfo::new(
+        let mi = Module::new(
             ModuleName::from_name(&Name::new_static("main")),
             ModulePath::filesystem(PathBuf::from("main.py")),
             Arc::new("test".to_owned()),

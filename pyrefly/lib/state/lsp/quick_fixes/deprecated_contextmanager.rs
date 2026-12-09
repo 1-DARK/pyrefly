@@ -29,7 +29,6 @@ use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
 
-use crate::ModuleInfo;
 use crate::error::error::ContextManagerKind;
 use crate::error::error::Error;
 use crate::error::error::ErrorQuickFix;
@@ -44,7 +43,7 @@ use crate::state::lsp::quick_fixes::extract_shared::unique_name;
 pub(crate) fn replace_return_code_action(
     transaction: &Transaction<'_>,
     handle: &Handle,
-    module_info: &ModuleInfo,
+    module_info: &Module,
     ast: &ModModule,
     error: &Error,
 ) -> Option<(String, Vec<(Module, TextRange, String)>)> {

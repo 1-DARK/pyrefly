@@ -15,6 +15,7 @@ use pyrefly_python::ast::Ast;
 use pyrefly_python::docstring::DocRanges;
 use pyrefly_python::docstring::Docstring;
 use pyrefly_python::dunder;
+use pyrefly_python::module::Module;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::symbol_kind::SymbolKind;
 use pyrefly_python::sys_info::SysInfo;
@@ -33,7 +34,6 @@ use crate::export::definitions::DunderAllKind;
 use crate::export::doc_ranges::visit_trailing_docstring;
 use crate::export::special::SpecialExport;
 use crate::export::symbols::FlatSymbols;
-use crate::module::module_info::ModuleInfo;
 use crate::state::loader::FindingOrError;
 use crate::state::pytest::PytestFixtureDefinition;
 use crate::state::pytest::collect_pytest_fixture_definitions;
@@ -176,12 +176,7 @@ impl Display for Exports {
 impl Exports {
     /// When `build_symbols` is true, retain the flat table of supported source
     /// declarations used by IDE symbol features; exports are always built.
-    pub fn new(
-        x: &[Stmt],
-        module_info: &ModuleInfo,
-        sys_info: SysInfo,
-        build_symbols: bool,
-    ) -> Self {
+    pub fn new(x: &[Stmt], module_info: &Module, sys_info: SysInfo, build_symbols: bool) -> Self {
         let mut definitions = Definitions::new(
             x,
             module_info.name(),
@@ -839,7 +834,7 @@ mod tests {
         } else {
             "foo.py"
         }));
-        let module_info = ModuleInfo::new(
+        let module_info = Module::new(
             ModuleName::from_str("foo"),
             path,
             Arc::new(contents.to_owned()),
@@ -855,7 +850,7 @@ mod tests {
     #[test]
     fn test_build_symbols_gate() {
         let ast = Ast::parse("class C:\n  def method(self): pass\n", PySourceType::Python).0;
-        let module_info = ModuleInfo::new(
+        let module_info = Module::new(
             ModuleName::from_str("foo"),
             ModulePath::filesystem(PathBuf::from("foo.py")),
             Arc::new("class C:\n  def method(self): pass\n".to_owned()),

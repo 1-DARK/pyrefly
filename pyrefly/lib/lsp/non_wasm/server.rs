@@ -238,6 +238,7 @@ use pyrefly_config::error_kind::Severity;
 use pyrefly_python::PYTHON_EXTENSIONS;
 use pyrefly_python::ast::Ast;
 use pyrefly_python::folding::FoldKind;
+use pyrefly_python::module::Module;
 use pyrefly_python::module::TextRangeWithModule;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_name::ModuleNameWithKind;
@@ -292,7 +293,6 @@ use tracing::warn;
 use uuid::Uuid;
 use vec1::Vec1;
 
-use crate::ModuleInfo;
 use crate::alt::types::class_metadata::ClassMro;
 use crate::binding::binding::KeyClassMro;
 use crate::commands::config_finder::ConfigConfigurerWrapper;
@@ -5278,7 +5278,7 @@ impl Server {
                     ..
                 } = definition;
                 // find_global_implementations_from_definition returns Vec<TextRangeWithModule>
-                // but we need to return Vec<(ModuleInfo, Vec<TextRange>)> to match the helper's
+                // but we need to return Vec<(Module, Vec<TextRange>)> to match the helper's
                 // expected format. Group implementations by module while preserving order.
                 let implementations = transaction.find_global_implementations_from_definition(
                     *handle.sys_info(),
@@ -5286,7 +5286,7 @@ impl Server {
                 )?;
 
                 // Group consecutive implementations by module, preserving the sorted order
-                let mut grouped: Vec<(ModuleInfo, Vec<TextRange>)> = Vec::new();
+                let mut grouped: Vec<(Module, Vec<TextRange>)> = Vec::new();
                 for impl_with_module in implementations {
                     if let Some((last_module, ranges)) = grouped.last_mut()
                         && last_module.path() == impl_with_module.module.path()
@@ -5298,7 +5298,7 @@ impl Server {
                 }
                 Ok(grouped)
             },
-            move |results: Vec<(ModuleInfo, Vec<TextRange>)>| {
+            move |results: Vec<(Module, Vec<TextRange>)>| {
                 let mut lsp_targets = Vec::new();
                 for (info, ranges) in results {
                     if let Some(mut uri) = module_info_to_uri(&info, path_remapper.as_ref()) {
@@ -5999,7 +5999,7 @@ impl Server {
                     .unwrap_or_default();
                 Ok((local_results?, external_results))
             },
-            move |results: (Vec<(ModuleInfo, Vec<TextRange>)>, Vec<(Uri, Vec<Range>)>)| {
+            move |results: (Vec<(Module, Vec<TextRange>)>, Vec<(Uri, Vec<Range>)>)| {
                 let (local_results, external_results) = results;
 
                 let mut locations: SmallMap<Uri, Vec<Range>> = SmallMap::new();
@@ -7195,19 +7195,14 @@ impl Server {
     pub(crate) fn from_lsp_position(
         &self,
         uri: &Uri,
-        module: &ModuleInfo,
+        module: &Module,
         position: Position,
     ) -> TextSize {
         let notebook_cell = self.maybe_get_code_cell_index(uri);
         module.from_lsp_position(position, notebook_cell)
     }
 
-    pub(crate) fn from_lsp_range(
-        &self,
-        uri: &Uri,
-        module: &ModuleInfo,
-        position: Range,
-    ) -> TextRange {
+    pub(crate) fn from_lsp_range(&self, uri: &Uri, module: &Module, position: Range) -> TextRange {
         let notebook_cell = self.maybe_get_code_cell_index(uri);
         module.from_lsp_range(position, notebook_cell)
     }

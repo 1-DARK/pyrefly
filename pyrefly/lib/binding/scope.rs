@@ -16,6 +16,7 @@ use parse_display::Display;
 use pyrefly_graph::index::Idx;
 use pyrefly_python::ast::Ast;
 use pyrefly_python::dunder;
+use pyrefly_python::module::Module;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::nesting_context::NestingContext;
 use pyrefly_python::short_identifier::ShortIdentifier;
@@ -93,7 +94,6 @@ use crate::export::definitions::Definitions;
 use crate::export::definitions::MutableCaptureKind;
 use crate::export::exports::LookupExport;
 use crate::export::special::SpecialExport;
-use crate::module::module_info::ModuleInfo;
 
 /// The result of looking up a name in the current scope stack for a read
 /// operation.
@@ -536,7 +536,7 @@ impl Static {
     fn stmts(
         &mut self,
         x: &[Stmt],
-        module_info: &ModuleInfo,
+        module_info: &Module,
         top_level: bool,
         lookup: &dyn LookupExport,
         sys_info: SysInfo,
@@ -2547,7 +2547,7 @@ impl Scopes {
     pub(crate) fn init_current_static(
         &mut self,
         x: &[Stmt],
-        module_info: &ModuleInfo,
+        module_info: &Module,
         top_level: bool,
         lookup: &dyn LookupExport,
         sys_info: SysInfo,

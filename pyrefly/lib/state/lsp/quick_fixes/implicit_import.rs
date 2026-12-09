@@ -18,7 +18,6 @@ use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
 use starlark_map::Hashed;
 
-use crate::ModuleInfo;
 use crate::binding::binding::Binding;
 use crate::binding::binding::Key;
 use crate::state::lsp::Transaction;
@@ -27,7 +26,7 @@ use crate::state::lsp::Transaction;
 pub(crate) fn import_module_code_action(
     transaction: &Transaction<'_>,
     handle: &Handle,
-    module_info: &ModuleInfo,
+    module_info: &Module,
     ast: &ModModule,
     error_range: TextRange,
     module: ModuleName,

@@ -16,6 +16,7 @@ use std::sync::Arc;
 use dupe::Dupe;
 use pyrefly_build::handle::Handle;
 use pyrefly_python::ast::Ast;
+use pyrefly_python::module::Module;
 use pyrefly_python::short_identifier::ShortIdentifier;
 use pyrefly_types::callable::Param;
 use pyrefly_types::callable::Params;
@@ -45,7 +46,6 @@ use starlark_map::Hashed;
 use crate::alt::answers::Answers;
 use crate::binding::binding::Key;
 use crate::binding::binding::KeyClassField;
-use crate::module::module_info::ModuleInfo;
 use crate::report::cinderx::convert::type_to_structured;
 use crate::report::cinderx::types::LocatedType;
 use crate::report::cinderx::types::TypeTable;
@@ -435,7 +435,7 @@ fn has_facet_narrow_in_chain(type_info: &TypeInfo, chain: &[FacetKind]) -> bool 
 /// (type table, located types, pending classes) to avoid threading many
 /// arguments through every recursive call.
 struct ExpressionCollector<'a> {
-    module_info: &'a ModuleInfo,
+    module_info: &'a Module,
     answers: &'a Answers,
     transaction: &'a Transaction<'a>,
     type_env: &'a TransactionTypeEnv<'a>,

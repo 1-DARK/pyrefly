@@ -9,10 +9,10 @@ use std::sync::LazyLock;
 
 use itertools::Itertools;
 use pyrefly_config::error_kind::ErrorKind;
+use pyrefly_python::module::Module;
 use regex::Regex;
 
 use crate::error::error::Error;
-use crate::module::module_info::ModuleInfo;
 
 static REVEAL_TYPE_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)^revealed type: (.*)$").expect("invalid regex"));
@@ -31,7 +31,7 @@ struct PendingExpectation {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Expectation {
-    module: ModuleInfo,
+    module: Module,
     /// Expected errors: the error message on this line must contain this substring.
     error: Vec<(usize, String)>,
     /// Negative assertions: the error message on this line must NOT contain this substring.
@@ -101,7 +101,7 @@ impl Expectation {
         }
     }
 
-    pub(crate) fn parse(module: ModuleInfo, s: &str) -> Self {
+    pub(crate) fn parse(module: Module, s: &str) -> Self {
         let mut res = Self {
             module,
             error: Vec::new(),

@@ -85,7 +85,6 @@ use starlark_map::small_map::SmallMap;
 use vec1::Vec1;
 use vec1::vec1;
 
-use crate::ModuleInfo;
 use crate::alt::answers::Index;
 use crate::alt::answers::IndexedAttributeReference;
 use crate::alt::answers_solver::AnswersSolver;
@@ -3332,7 +3331,7 @@ impl<'a> Transaction<'a> {
         identifier: &Identifier,
         callee_kind: &CalleeKind,
         preference: FindPreference,
-        get_ast: impl Fn(&ModuleInfo) -> Arc<ModModule>,
+        get_ast: impl Fn(&Module) -> Arc<ModModule>,
     ) -> Vec<FindDefinitionItem> {
         // NOTE(grievejia): There might be a better way to compute this that doesn't require 2 containing node
         // traversal, once we gain access to the callee function def from callee_kind directly.
@@ -3388,7 +3387,7 @@ impl<'a> Transaction<'a> {
     pub(crate) fn get_ast_or_parse_module(
         &self,
         handle: &Handle,
-        module: &ModuleInfo,
+        module: &Module,
     ) -> Arc<ModModule> {
         let module_handle = handle.for_module(module.name(), module.path().dupe());
         self.get_ast(&module_handle)
@@ -4800,7 +4799,7 @@ impl<'a> Transaction<'a> {
         context: &MoveModuleMemberContext,
         target_handle: &Handle,
         import_format: ImportFormat,
-    ) -> Option<Vec1<(ModuleInfo, TextRange, String)>> {
+    ) -> Option<Vec1<(Module, TextRange, String)>> {
         quick_fixes::move_module::build_module_member_move_edits(
             self,
             handle,
@@ -5640,7 +5639,7 @@ impl<'a> Transaction<'a> {
     fn keyword_argument_references_from_parameter_definition(
         &self,
         handle: &Handle,
-        definition_module: &ModuleInfo,
+        definition_module: &Module,
         definition_range: TextRange,
         expected_name: &Name,
     ) -> Vec<TextRange> {

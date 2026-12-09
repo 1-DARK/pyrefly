@@ -36,6 +36,7 @@ use dupe::OptionDupedExt;
 use pyrefly_build::handle::Handle;
 use pyrefly_config::config::ConfigFile;
 use pyrefly_config::error_kind::ErrorKind;
+use pyrefly_python::module::Module;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModulePath;
 use pyrefly_python::module_path::ModulePathDetails;
@@ -54,7 +55,6 @@ use ruff_text_size::TextRange;
 use crate::error::collector::ErrorCollector;
 use crate::error::collector::ModuleDiagnostics;
 use crate::error::style::ErrorStyle;
-use crate::module::module_info::ModuleInfo;
 use crate::module::parse::module_parse;
 use crate::state::load::Load;
 use crate::state::state::Transaction;
@@ -335,9 +335,9 @@ fn shortest_cycle(
 }
 
 /// The modules that the import statements of `ast` name, in source order.
-fn import_targets(ast: &ModModule, module_info: &ModuleInfo) -> Arc<[ImportTarget]> {
+fn import_targets(ast: &ModModule, module_info: &Module) -> Arc<[ImportTarget]> {
     struct ImportTargets<'a> {
-        module_info: &'a ModuleInfo,
+        module_info: &'a Module,
         targets: Vec<ImportTarget>,
     }
 

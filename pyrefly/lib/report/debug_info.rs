@@ -29,7 +29,6 @@ use crate::binding::bindings::BindingEntry;
 use crate::binding::bindings::BindingTable;
 use crate::binding::table::TableKeyed;
 use crate::error::collector::CollectedErrors;
-use crate::module::module_info::ModuleInfo;
 use crate::state::state::Transaction;
 use crate::table_for_each;
 
@@ -95,12 +94,12 @@ struct Error {
 
 impl DebugInfo {
     pub(crate) fn new(
-        modules: &[(&ModuleInfo, &Answers, &dyn TypeEnv)],
+        modules: &[(&pyrefly_python::module::Module, &Answers, &dyn TypeEnv)],
         errors: &CollectedErrors,
     ) -> Self {
         fn f<K: Keyed>(
             _t: &AnswerEntry<K>,
-            module_info: &ModuleInfo,
+            module_info: &pyrefly_python::module::Module,
             answers: &Answers,
             env: &dyn TypeEnv,
             res: &mut Vec<Binding>,
