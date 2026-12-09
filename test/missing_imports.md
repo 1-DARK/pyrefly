@@ -10,6 +10,13 @@ $ mkdir $TMPDIR/missing_most && cd $TMPDIR/missing_most && \
 > $PYREFLY check --output-format=omit-errors
  INFO Checking project configured at `*/missing_most/pyrefly.toml` (glob)
  INFO 11 errors
+10 of 11 errors are unresolved imports, so Pyrefly is probably not using your project's Python environment.
+  Configuration at `*/missing_most/pyrefly.toml` (glob)
+    Using interpreter: <interpreter query skipped>
+    Resolving imports from:
+      Import root (inferred from project layout): "*/missing_most" (glob)
+Set `search-path`, `site-packages-path`, or `python-interpreter-path` to fix this: https://pyrefly.org/en/docs/import-resolution/
+Run `pyrefly dump-config` with the same arguments to see where each file resolves imports from.
 [1]
 ```
 

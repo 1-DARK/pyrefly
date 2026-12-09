@@ -1581,6 +1581,48 @@ fn write_unconfigured_upsell<W: Write>(
     Ok(())
 }
 
+/// URL referenced from the unresolved-imports hint.
+const IMPORT_RESOLUTION_DOCS_URL: &str = "https://pyrefly.org/en/docs/import-resolution/";
+
+/// The fewest unresolved imports that show the hint, so that a project with a few
+/// missing dependencies is not told that its environment is wrong.
+const MISSING_IMPORT_HINT_MIN: usize = 10;
+
+/// Write the hint shown when unresolved imports are at least half of the errors,
+/// which usually means that Pyrefly is not using the project's Python environment.
+/// `configs` are the configurations of the files with unresolved imports.
+fn write_missing_import_hint<W: Write>(
+    missing_imports: usize,
+    errors: &str,
+    configs: &SmallSet<ArcId<ConfigFile>>,
+    out: &mut W,
+) -> io::Result<()> {
+    writeln!(
+        out,
+        "{} of {errors} are unresolved imports, so Pyrefly is probably not using your project's Python environment.",
+        number_thousands(missing_imports),
+    )?;
+    for config in configs {
+        writeln!(out, "  {}", config.source)?;
+        writeln!(out, "    Using interpreter: {}", config.interpreters)?;
+        writeln!(out, "    Resolving imports from:")?;
+        for path_part in config.structured_import_lookup_path(None) {
+            if !path_part.is_empty() {
+                writeln!(out, "      {path_part}")?;
+            }
+        }
+    }
+    writeln!(
+        out,
+        "Set `search-path`, `site-packages-path`, or `python-interpreter-path` to fix this: {IMPORT_RESOLUTION_DOCS_URL}"
+    )?;
+    writeln!(
+        out,
+        "Run `pyrefly dump-config` with the same arguments to see where each file resolves imports from."
+    )?;
+    Ok(())
+}
+
 /// A checker that preserves type-checking state across caller-supplied filesystem events.
 pub struct IncrementalChecker {
     require_levels: RequireLevels,
@@ -2704,6 +2746,32 @@ impl CheckArgs {
                 info!("{}", parts[0]);
             } else {
                 info!("{} ({})", parts[0], parts[1..].join(", "));
+            }
+
+            let missing_imports: Vec<&ModulePath> = output_errors
+                .iter()
+                .filter(|e| {
+                    e.severity() >= min_severity
+                        && e.error().error_kind() == ErrorKind::MissingImport
+                })
+                .map(|e| e.error().path())
+                .collect();
+            if missing_imports.len() >= MISSING_IMPORT_HINT_MIN
+                && missing_imports.len() * 2 >= diagnostics_count
+            {
+                let missing_import_paths: HashSet<&ModulePath> =
+                    missing_imports.iter().copied().collect();
+                let configs: SmallSet<ArcId<ConfigFile>> = handles
+                    .iter()
+                    .filter(|h| missing_import_paths.contains(h.path()))
+                    .filter_map(|h| transaction.get_config(h))
+                    .collect();
+                let _ = write_missing_import_hint(
+                    missing_imports.len(),
+                    &count(diagnostics_count, label),
+                    &configs,
+                    &mut std::io::stderr(),
+                );
             }
         }
         if self.output.summary == Summary::Full {
