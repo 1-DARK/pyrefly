@@ -92,6 +92,7 @@ export class OverrideCodeLensProvider implements vscode.CodeLensProvider {
     lenses: vscode.CodeLens[];
   }>();
   private readonly retries = new Map<string, number>();
+  private readonly documentChangeSubscription: vscode.Disposable;
   private refreshTimer: ReturnType<typeof setTimeout> | undefined;
   private refreshSubscription: vscode.Disposable | undefined;
 
@@ -99,7 +100,37 @@ export class OverrideCodeLensProvider implements vscode.CodeLensProvider {
 
   public readonly onDidChangeCodeLenses = this.onDidChangeEmitter.event;
 
-  public constructor(private readonly getClient: () => LanguageClient) {}
+  public constructor(private readonly getClient: () => LanguageClient) {
+    this.documentChangeSubscription = vscode.workspace.onDidChangeTextDocument(event => {
+      const cached = this.cachedLenses.get(event.document);
+      if (cached === undefined) {
+        return;
+      }
+      // Each change uses positions from before the edit. Apply later changes first.
+      let lenses = cached.lenses;
+      const changes = [...event.contentChanges].sort((a, b) => b.rangeOffset - a.rangeOffset);
+      for (const change of changes) {
+        const lines = change.text.split(/\r\n|\r|\n/);
+        const lineDelta = lines.length - 1 - (change.range.end.line - change.range.start.line);
+        const characterDelta = (lines.length === 1 ? change.range.start.character : 0)
+          + lines[lines.length - 1].length - change.range.end.character;
+        lenses = lenses.flatMap(lens => {
+          if (change.range.end.isBeforeOrEqual(lens.range.start)) {
+            const translate = (position: vscode.Position) => position.translate(
+              lineDelta, position.line === change.range.end.line ? characterDelta : 0,
+            );
+            return [new vscode.CodeLens(
+              new vscode.Range(translate(lens.range.start), translate(lens.range.end)),
+              lens.command,
+            )];
+          }
+          // An edit inside the method name makes the cached lens unsafe to reuse.
+          return lens.range.end.isBeforeOrEqual(change.range.start) ? [lens] : [];
+        });
+      }
+      this.cachedLenses.set(event.document, {version: event.document.version, lenses});
+    });
+  }
 
   public connectClient(client: LanguageClient): void {
     this.refreshSubscription?.dispose();
@@ -132,6 +163,7 @@ export class OverrideCodeLensProvider implements vscode.CodeLensProvider {
       request.dispose();
     }
     this.requests.clear();
+    this.documentChangeSubscription.dispose();
     this.cachedLenses = new WeakMap();
     this.retries.clear();
     this.refreshSubscription?.dispose();

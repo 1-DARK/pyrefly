@@ -36,6 +36,19 @@ suite('OverrideCodeLensProvider', () => {
     );
   }
 
+  async function updateContent(next: string): Promise<void> {
+    const changed = new Promise<void>(resolve => {
+      const subscription = vscode.workspace.onDidChangeTextDocument(event => {
+        if (event.document === document) {
+          subscription.dispose(); resolve();
+        }
+      });
+    });
+    content = next;
+    contentChanged.fire(document.uri);
+    await changed;
+  }
+
   setup(async () => {
     symbols = [];
     requests = [];
@@ -248,7 +261,7 @@ suite('OverrideCodeLensProvider', () => {
     }
   });
 
-  test('discards cached lenses after the document changes', async () => {
+  test('retains cached lenses after an unrelated edit and server cancellation', async () => {
     const cls = symbol('Child', vscode.SymbolKind.Class, 0);
     cls.children = [symbol('f', vscode.SymbolKind.Method, 1)];
     symbols = [cls];
@@ -261,19 +274,98 @@ suite('OverrideCodeLensProvider', () => {
       const lenses = await provider.provideCodeLenses(document, token.token);
       assert.strictEqual(lenses.length, 1);
       const version = document.version;
-      const changed = new Promise<void>(resolve => {
-        const subscription = vscode.workspace.onDidChangeTextDocument(event => {
-          if (event.document === document) {
-            subscription.dispose(); resolve();
-          }
-        });
-      });
-      content += '\n';
-      contentChanged.fire(document.uri);
-      await changed;
+      await updateContent(content + '\n');
       assert.notStrictEqual(document.version, version);
       respond = async () => { throw new ResponseError(LSPErrorCodes.ServerCancelled, 'Rechecking'); };
-      assert.deepStrictEqual(await provider.provideCodeLenses(document, token.token), []);
+      assert.deepStrictEqual(await provider.provideCodeLenses(document, token.token), lenses);
+    } finally {
+      token.dispose();
+    }
+  });
+
+  test('moves cached lenses through multiple edits before a method', async () => {
+    await updateContent('class C:\n    def f(self):\n        pass\n');
+    const cls = symbol('C', vscode.SymbolKind.Class, 0);
+    const method = symbol('f', vscode.SymbolKind.Method, 1);
+    method.selectionRange = new vscode.Range(1, 8, 1, 9);
+    cls.children = [method];
+    symbols = [cls];
+    respond = async () => [{
+      parents: [Object.assign(new vscode.Location(
+        vscode.Uri.parse('file:///base.py'), new vscode.Range(0, 0, 0, 1),
+      ), {name: 'Base.f'})],
+      implementations: [],
+    }];
+    const token = new vscode.CancellationTokenSource();
+    try {
+      const lenses = await provider.provideCodeLenses(document, token.token);
+      assert.strictEqual(lenses.length, 1);
+      respond = async () => { throw new ResponseError(LSPErrorCodes.ServerCancelled, 'Rechecking'); };
+      await updateContent('# heading\r\nclass C:\n      def f(self):\n        pass\n');
+      let cached = await provider.provideCodeLenses(document, token.token);
+      assert.strictEqual(cached.length, 1);
+      assert.deepStrictEqual(cached[0].range, new vscode.Range(2, 10, 2, 11));
+      assert.deepStrictEqual(cached[0].command, lenses[0].command);
+
+      await updateContent('class C:\n    def f(self):\n        pass\n');
+      cached = await provider.provideCodeLenses(document, token.token);
+      assert.deepStrictEqual(cached, lenses);
+    } finally {
+      token.dispose();
+    }
+  });
+
+  test('discards a renamed method lens and retains an unaffected method lens', async () => {
+    await updateContent('class C:\n    def f(self): pass\n    def g(self): pass\n');
+    const cls = symbol('C', vscode.SymbolKind.Class, 0);
+    cls.children = [1, 2].map(line => {
+      const method = symbol(line === 1 ? 'f' : 'g', vscode.SymbolKind.Method, line);
+      method.selectionRange = new vscode.Range(line, 8, line, 9);
+      return method;
+    });
+    symbols = [cls];
+    respond = async batch => batch.ranges.map(() => ({
+      parents: [new vscode.Location(document.uri, new vscode.Range(0, 0, 0, 1))],
+      implementations: [],
+    }));
+    const token = new vscode.CancellationTokenSource();
+    try {
+      const lenses = await provider.provideCodeLenses(document, token.token);
+      assert.strictEqual(lenses.length, 2);
+      await updateContent(content.replace('def f(', 'def renamed('));
+      respond = async () => { throw new ResponseError(LSPErrorCodes.ContentModified, 'Rechecking'); };
+      assert.deepStrictEqual(await provider.provideCodeLenses(document, token.token), [lenses[1]]);
+    } finally {
+      token.dispose();
+    }
+  });
+
+  test('returns updated cached ranges when an edit cancels a pending batch', async () => {
+    await updateContent('class C:\n    def f(self): pass\n');
+    const cls = symbol('C', vscode.SymbolKind.Class, 0);
+    cls.children = [symbol('f', vscode.SymbolKind.Method, 1)];
+    symbols = [cls];
+    respond = async () => [{
+      parents: [new vscode.Location(document.uri, new vscode.Range(0, 0, 0, 1))],
+      implementations: [],
+    }];
+    const token = new vscode.CancellationTokenSource();
+    try {
+      const lenses = await provider.provideCodeLenses(document, token.token);
+      assert.strictEqual(lenses.length, 1);
+      let started!: () => void;
+      const entered = new Promise<void>(resolve => { started = resolve; });
+      respond = async (_, requestToken) => {
+        started();
+        return new Promise(resolve => requestToken.onCancellationRequested(() => resolve([])));
+      };
+      const pending = provider.provideCodeLenses(document, token.token);
+      await entered;
+      await updateContent('# heading\n' + content);
+      provider.refresh();
+      assert.deepStrictEqual(await pending, [new vscode.CodeLens(
+        new vscode.Range(2, 0, 2, 1), lenses[0].command,
+      )]);
     } finally {
       token.dispose();
     }
