@@ -1123,6 +1123,36 @@ fn insertable_hint(files: &[(&'static str, &str)]) -> (String, String) {
 }
 
 #[test]
+fn test_insertable_hint_imports_project_relative_module_relatively() {
+    let files = [
+        ("<project>.tests.lib", LIB.1),
+        (
+            "<project>.tests.main",
+            r#"
+from .lib import make
+
+value = make()
+"#,
+        ),
+    ];
+    let (handles, state) = mk_multi_file_state_assert_no_errors(&files, Require::Exports);
+    let hints = state
+        .transaction()
+        .inlay_hints(
+            handles.get("<project>.tests.main").unwrap(),
+            Default::default(),
+            Default::default(),
+        )
+        .unwrap();
+    let edits = hints
+        .iter()
+        .find_map(|hint| hint.edits.as_ref())
+        .expect("expected an insertable hint");
+    assert_eq!(edits.annotation, ": Value");
+    assert_eq!(edits.imports[0].1, "from .lib import Value\n");
+}
+
+#[test]
 fn test_insertable_hint_prefers_from_import() {
     let (annotation, imports) = insertable_hint(&[
         LIB,

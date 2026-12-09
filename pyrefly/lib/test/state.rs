@@ -605,6 +605,32 @@ fn test_relative_import_resolves_outside_import_root_with_fallback_search_path()
     );
 }
 
+/// A package outside the import root that is also installed on the site package path. The
+/// absolute import finds the installed copy, so both imports should name the same class.
+#[test]
+fn test_relative_import_outside_import_root_of_installed_package() {
+    let errors = project_errors(
+        &[
+            (
+                "pyproject.toml",
+                "[tool.pyrefly]\nsite-package-path = [\"site\"]\n",
+            ),
+            ("src/mypkg/__init__.py", ""),
+            ("pkg/__init__.py", ""),
+            ("pkg/a.py", "class C: ...\n"),
+            (
+                "pkg/b.py",
+                "from .a import C\nfrom pkg.a import C as C2\ndef f(x: C2) -> None: ...\nf(C())\n",
+            ),
+            ("site/pkg/__init__.py", ""),
+            ("site/pkg/a.py", "class C: ...\n"),
+        ],
+        &["pkg/b.py"],
+    );
+
+    assert_eq!(errors, ["pkg/b.py:1: Cannot find module `a`"]);
+}
+
 #[derive(Debug)]
 struct MutableShapeExtensionsSourceDb {
     sys_info: SysInfo,

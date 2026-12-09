@@ -34,6 +34,10 @@ use crate::dunder;
 
 static MODULE_NAME_INTERNER: Interner<String> = Interner::new();
 
+/// The first component of a [`ModuleName::project_relative`] name. It is not an identifier, so
+/// no import statement can spell it.
+const PROJECT_ROOT: &str = "<project>";
+
 /// The name of a python module. Examples: `foo.bar.baz`, `.foo.bar`.
 #[derive(Clone, Dupe, Copy, Hash, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ModuleName(Intern<String>);
@@ -286,6 +290,28 @@ impl ModuleName {
         Self::from_str("__unknown__")
     }
 
+    /// The name of a file under the config root but outside every import root, given its name
+    /// relative to the config root. For example, `tests/sub/test_a.py` is named
+    /// `<project>.tests.sub.test_a`. No import statement can spell this name, so the modules it
+    /// names are reachable only through relative imports from files named the same way.
+    pub fn project_relative(name: ModuleName) -> Self {
+        if name.as_str().is_empty() {
+            Self::from_str(PROJECT_ROOT)
+        } else {
+            Self::from_string(format!("{PROJECT_ROOT}.{name}"))
+        }
+    }
+
+    /// The name relative to the config root of a [`ModuleName::project_relative`] name. A bare
+    /// `<project>`, which `from . import x` produces in a file directly in the config root, is
+    /// the empty name, the same as for a file directly in an import root.
+    pub fn strip_project_root(self) -> Option<Self> {
+        match self.as_str().strip_prefix(PROJECT_ROOT)? {
+            "" => Some(Self::from_str("")),
+            rest => rest.strip_prefix('.').map(Self::from_str),
+        }
+    }
+
     pub fn from_str(x: &str) -> Self {
         ModuleName(MODULE_NAME_INTERNER.intern(StrRef(x)))
     }
@@ -405,6 +431,10 @@ impl ModuleName {
         }
         for _ in 0..dots {
             components.pop()?;
+        }
+        // A relative import can't climb above the config root.
+        if components.is_empty() && self.strip_project_root().is_some() {
+            return None;
         }
         if let Some(suffix) = suffix {
             components.push(suffix.clone());
@@ -600,6 +630,49 @@ mod tests {
         assert_eq!(
             ModuleName::from_str("a").first_component(),
             Name::new_static("a")
+        );
+    }
+
+    #[test]
+    fn test_relative_import_stays_under_project_root() {
+        let base = ModuleName::project_relative(ModuleName::from_str("tests.sub.test_a"));
+        let helpers = Name::new_static("helpers");
+        assert_eq!(
+            base.new_maybe_relative(false, 1, Some(&helpers)),
+            Some(ModuleName::from_str("<project>.tests.sub.helpers"))
+        );
+        assert_eq!(
+            base.new_maybe_relative(false, 3, Some(&helpers)),
+            Some(ModuleName::from_str("<project>.helpers")),
+            "three dots reach the config root"
+        );
+        assert_eq!(
+            base.new_maybe_relative(false, 4, Some(&helpers)),
+            None,
+            "four dots would climb above the config root"
+        );
+        assert_eq!(
+            base.new_maybe_relative(false, 3, None),
+            Some(ModuleName::from_str("<project>"))
+        );
+        assert_eq!(
+            base.strip_project_root(),
+            Some(ModuleName::from_str("tests.sub.test_a"))
+        );
+        assert_eq!(
+            ModuleName::from_str("<project>").strip_project_root(),
+            Some(ModuleName::from_str(""))
+        );
+        assert_eq!(
+            ModuleName::from_str("tests.sub.test_a").strip_project_root(),
+            None
+        );
+        // A config-root `__init__.py` has the empty name relative to the config root.
+        let root_init = ModuleName::project_relative(ModuleName::from_str(""));
+        assert_eq!(root_init, ModuleName::from_str("<project>"));
+        assert_eq!(
+            root_init.new_maybe_relative(true, 1, Some(&helpers)),
+            Some(ModuleName::from_str("<project>.helpers"))
         );
     }
 

@@ -235,9 +235,9 @@ impl GleanNaming {
     /// The module name written to Glean for a module that Pyrefly resolves as `resolved`, given
     /// its source file, if it is a source file of the repository:
     /// - the file's entry in `module_names`, if it has one;
-    /// - otherwise, if `resolved` is unknown, a mapped name, or a stdlib name, the name made
-    ///   from the file's path. Pyrefly can name a file that no import root
-    ///   covers after its file name alone, so a vendored copy `vendor/cpython/Lib/typing.py`
+    /// - otherwise, if `resolved` is unknown, relative to the config root, a mapped name, or a
+    ///   stdlib name, the name made from the file's path. Pyrefly can name a file that no
+    ///   import root covers after its file name alone, so a vendored copy `vendor/cpython/Lib/typing.py`
     ///   resolves as `typing`. Its declaration of `typing.Optional` would then match every
     ///   reference to the stdlib's `typing.Optional`, so it is named `vendor.cpython.Lib.typing`
     ///   instead. The stdlib sources under `stdlib_root` keep their names, and so does the
@@ -257,7 +257,7 @@ impl GleanNaming {
         if let Some(name) = module_names.and_then(|names| names.module_of_file(&file.key)) {
             return name;
         }
-        if resolved == ModuleName::unknown() {
+        if resolved == ModuleName::unknown() || resolved.strip_project_root().is_some() {
             return path_module_name(&file.key);
         }
         let is_stdlib_source = self
@@ -2501,6 +2501,14 @@ mod tests {
             emitted(Some("arvr/vendor/b.py"), "__unknown__"),
             "arvr.vendor.b",
             "Unknown modules in different files have different names"
+        );
+        assert_eq!(
+            emitted(
+                Some("arvr/tools/tests/helpers.py"),
+                "<project>.tests.helpers"
+            ),
+            "arvr.tools.tests.helpers",
+            "A module named relative to its config root uses its source path"
         );
         assert_eq!(
             GleanNaming::default()

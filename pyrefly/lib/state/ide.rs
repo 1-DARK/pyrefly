@@ -328,12 +328,14 @@ pub(crate) fn import_module_name(
     handle_to_import_from: &Handle,
     import_format: ImportFormat,
 ) -> ModuleName {
-    let use_absolute_import = match import_format {
-        ImportFormat::Absolute => true,
-        ImportFormat::Relative => {
-            handle_require_absolute_import(config_finder, handle_to_import_from)
-        }
-    };
+    // A module whose name no import statement can spell is only reachable by a relative import.
+    let use_absolute_import = handle_to_import_from.module().is_importable()
+        && match import_format {
+            ImportFormat::Absolute => true,
+            ImportFormat::Relative => {
+                handle_require_absolute_import(config_finder, handle_to_import_from)
+            }
+        };
     if use_absolute_import {
         handle_to_import_from.module()
     } else if let Some(relative_module) = ModuleName::relative_module_name_between(

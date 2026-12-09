@@ -747,6 +747,15 @@ pub(crate) fn find_import_with_mode(
         && config.replace_imports_with_any(origin, module)
     {
         FindingOrError::Error(FindError::Ignored)
+    } else if let Some(path_from_root) = module.strip_project_root()
+        && let Some(root) = config.source.root_from_file()
+        && let Some(path) = find_module(
+            path_from_root,
+            [root.to_path_buf()].iter(),
+            options.module_options(style_filter, include_shape_stubs, &mut namespaces_found),
+        )
+    {
+        path
     } else if let Some(build_system) = config.build_system.as_ref()
         && let Some(path) = find_module(
             module,
@@ -3027,6 +3036,44 @@ mod tests {
         };
         config.configure();
         config
+    }
+
+    #[test]
+    fn test_project_relative_name_resolves_under_config_root() {
+        let tempdir = tempfile::tempdir().unwrap();
+        let root = tempdir.path();
+        TestPath::setup_test_directory(
+            root,
+            vec![TestPath::dir(
+                "tests",
+                vec![TestPath::dir("sub", vec![TestPath::file("helpers.py")])],
+            )],
+        );
+        let config = get_config(ConfigSource::File(root.join("pyrefly.toml")));
+        let dir_cache = DirEntryCache::new();
+        let find = |module| {
+            find_import(
+                &config,
+                ModuleName::from_str(module),
+                FindImportOptions::new(&dir_cache),
+            )
+            .finding()
+        };
+
+        assert_eq!(
+            find("<project>.tests.sub.helpers"),
+            Some(ModulePath::filesystem(root.join("tests/sub/helpers.py")))
+        );
+        assert_eq!(
+            find("<project>"),
+            Some(ModulePath::namespace(root.to_path_buf())),
+            "a bare `<project>` is the config root"
+        );
+        assert_eq!(
+            find("tests.sub.helpers"),
+            None,
+            "the config root is not an import root"
+        );
     }
 
     #[test]
