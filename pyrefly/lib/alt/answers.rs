@@ -15,6 +15,7 @@ use std::marker::PhantomData;
 use std::ops::ControlFlow;
 use std::ops::Deref;
 use std::ops::DerefMut;
+#[cfg(test)]
 use std::path::PathBuf;
 use std::ptr;
 use std::sync::Arc;
@@ -1080,12 +1081,14 @@ impl<'e> DisplayWith<dyn TypeEnv + 'e> for Solutions {
     }
 }
 
+#[cfg(test)]
 pub struct SolutionsDifference<'a> {
     key: (&'a dyn DisplayWith<Module>, &'a dyn Debug),
     lhs: Option<(&'a dyn for<'e> DisplayWith<dyn TypeEnv + 'e>, &'a dyn Debug)>,
     rhs: Option<(&'a dyn for<'e> DisplayWith<dyn TypeEnv + 'e>, &'a dyn Debug)>,
 }
 
+#[cfg(test)]
 impl Debug for SolutionsDifference<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SolutionsDifference")
@@ -1096,6 +1099,7 @@ impl Debug for SolutionsDifference<'_> {
     }
 }
 
+#[cfg(test)]
 impl<'e> DisplayWith<dyn TypeEnv + 'e> for SolutionsDifference<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>, env: &(dyn TypeEnv + 'e)) -> fmt::Result {
         let missing =
@@ -1204,6 +1208,7 @@ impl Solutions {
 
     /// Helper to create a difference for a key only in rhs.
     #[inline]
+    #[cfg(test)]
     fn make_only_in_rhs<'a, K: Keyed>(k: &'a K, v: &'a K::Answer) -> SolutionsDifference<'a> {
         SolutionsDifference {
             key: (k, k),
@@ -1214,6 +1219,7 @@ impl Solutions {
 
     /// Helper to create a difference for a key only in lhs.
     #[inline]
+    #[cfg(test)]
     fn make_only_in_lhs<'a, K: Keyed>(k: &'a K, v: &'a K::Answer) -> SolutionsDifference<'a> {
         SolutionsDifference {
             key: (k, k),
@@ -1224,6 +1230,7 @@ impl Solutions {
 
     /// Helper to create a difference for differing values.
     #[inline]
+    #[cfg(test)]
     fn make_value_differs<'a, K: Keyed>(
         k: &'a K,
         v1: &'a K::Answer,
@@ -1237,6 +1244,7 @@ impl Solutions {
     }
 
     /// Find the first key that differs between two solutions, with the two values.
+    #[cfg(test)]
     pub fn first_difference<'a>(&'a self, other: &'a Self) -> Option<SolutionsDifference<'a>> {
         fn f<'a, K: Keyed>(
             x: &'a SolutionsEntry<K>,
@@ -1520,9 +1528,9 @@ pub trait LookupAnswer: Sized {
     /// Look up the definition data of a class of another module: its row in the module's
     /// binding metadata, or the module's placeholder row if the `ClassDefId` is stale.
     ///
-    /// Implementations must register a dependency on the class's definition facts
-    /// (`ModuleDep::ClassDef`), and must return the same row for a class every time, so that an
-    /// order computed from rows stays consistent while one solver uses it.
+    /// Implementations must register a dependency on the class's definition facts, and must
+    /// return the same row for a class every time, so that an order computed from rows stays
+    /// consistent while one solver uses it.
     fn get_class_def(&self, cls: &Class) -> &ClassDef;
 
     /// Look up the synthesized field `name` of a class of another module.

@@ -144,6 +144,7 @@ impl TestSubscriber {
 
     /// For each handle, return a pair of (the number of times each handle started, the final load state).
     /// Panics if any handle was started but not finished.
+    #[cfg(test)]
     pub fn finish(self) -> SmallMap<Handle, (usize, Option<Arc<Load>>)> {
         mem::take(&mut *self.0.lock())
             .into_iter()

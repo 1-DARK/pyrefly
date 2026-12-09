@@ -1376,6 +1376,7 @@ impl Query {
         })
     }
 
+    #[cfg(test)]
     pub fn get_type_table_in_file_with_timing(
         &self,
         name: ModuleName,

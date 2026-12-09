@@ -740,6 +740,7 @@ impl Error {
     }
 
     /// Create a diagnostic suitable for use in LSP, or `None` for an ignored error.
+    #[cfg(test)]
     pub fn to_diagnostic(&self) -> Option<Diagnostic> {
         self.to_diagnostic_with_severity(self.severity)
     }

@@ -177,6 +177,7 @@ use crate::state::module::ModuleState;
 use crate::state::module::ModuleStateMut;
 use crate::state::module::ModuleStateReader;
 use crate::state::require::Require;
+#[cfg(test)]
 use crate::state::require::RequireLevels;
 use crate::state::steps::Context;
 use crate::state::steps::ParsedModule;
@@ -519,8 +520,6 @@ impl ClassRead {
     fn of_dep(dep: &ModuleDep) -> Option<Self> {
         match dep {
             ModuleDep::Key(key) => Self::of_key(key),
-            ModuleDep::Class(c) => Some(Self::kinds(*c, ClassReads::ROW)),
-            ModuleDep::ClassDef(c) => Some(Self::kinds(*c, ClassReads::DEF)),
             ModuleDep::SynthesizedField(c, name) => Some(Self::field(*c, name)),
             _ => None,
         }
@@ -560,8 +559,7 @@ pub struct ModuleChanges(pub ModuleDeps);
 // A single dependency, passed during lookup. Can be merged into ModuleDeps.
 //
 // The metadata-flavored lookups (`is_special_export`, `reexport_source`,
-// `get_deprecated`, `is_final`, `docstring_range`,
-// `is_submodule_imported_implicitly`) all record "depends on the
+// `get_deprecated`, `is_final`, `is_submodule_imported_implicitly`) all record "depends on the
 // metadata of this name" and funnel into the same `ModuleDeps` slot.
 // They're kept distinct so the demand tree can label each lookup
 // precisely; the shared funneling lives in `ModuleDeps::add_dep`.
@@ -575,10 +573,6 @@ pub enum ModuleDep {
     /// `LookupExport::export_exists` — depends on whether a name is
     /// exported, not on its type.
     NameExists(Name),
-    /// Depend on metadata (deprecation, docstring, etc.) of an exported
-    /// name. The metadata-flavored `LookupExport` variants below all
-    /// funnel here.
-    NameMetadata(Name),
     /// `LookupExport::is_special_export`.
     IsSpecialExport(Name),
     /// `LookupExport::reexport_source`.
@@ -591,8 +585,6 @@ pub enum ModuleDep {
     GetDeprecated(Name),
     /// `LookupExport::export_origin`.
     ExportOrigin(Name),
-    /// `LookupExport::docstring_range`.
-    DocstringRange(Name),
     /// `LookupExport::is_submodule_imported_implicitly`.
     IsSubmoduleImportedImplicitly(Name),
     /// `LookupExport::get_wildcard` — depends on the wildcard export set.
@@ -601,10 +593,6 @@ pub enum ModuleDep {
     /// existence-level only; used by call sites that want every export
     /// without establishing per-name dependencies.
     EveryExportUntracked,
-    /// Depend on the fields that a class declares, from its row in `BindingsMetadata`.
-    Class(ClassDefId),
-    /// Depend on a class's definition facts, from its row in `BindingsMetadata`.
-    ClassDef(ClassDefId),
     /// Depend on one synthesized field of a class, which attribute lookup reads by name, rather
     /// than on all the synthesized fields of the class.
     SynthesizedField(ClassDefId, Name),
@@ -750,30 +738,23 @@ impl ModuleDeps {
             ModuleDep::NameExists(name) => {
                 self.names.entry(name).or_default();
             }
-            ModuleDep::NameMetadata(name)
-            | ModuleDep::IsSpecialExport(name)
+            ModuleDep::IsSpecialExport(name)
             | ModuleDep::ReexportSource(name)
             | ModuleDep::IsImplicitReexport(name)
             | ModuleDep::PrivateExport(name)
             | ModuleDep::GetDeprecated(name)
             | ModuleDep::ExportOrigin(name)
-            | ModuleDep::DocstringRange(name)
             | ModuleDep::IsSubmoduleImportedImplicitly(name) => {
                 self.names.entry(name).or_default().metadata = true;
             }
             ModuleDep::Wildcard => {
                 self.wildcard = true;
             }
-            ModuleDep::Class(_) | ModuleDep::ClassDef(_) | ModuleDep::SynthesizedField(..) => {
+            ModuleDep::SynthesizedField(..) => {
                 let read = ClassRead::of_dep(&dep).expect("a dependency on a class");
                 self.classes.insert(read);
             }
         }
-    }
-
-    pub fn with_dep(mut self, dep: ModuleDep) -> Self {
-        self.add_dep(dep);
-        self
     }
 
     /// Merge another `ModuleDeps` into this one, mutating in place.
@@ -864,19 +845,15 @@ impl ModuleDep {
             ModuleDep::Exists => "module_exists",
             ModuleDep::Key(_) => "key",
             ModuleDep::NameExists(_) => "export_exists",
-            ModuleDep::NameMetadata(_) => "name_metadata",
             ModuleDep::IsSpecialExport(_) => "is_special_export",
             ModuleDep::ReexportSource(_) => "reexport_source",
             ModuleDep::IsImplicitReexport(_) => "is_implicit_reexport",
             ModuleDep::PrivateExport(_) => "private_export",
             ModuleDep::GetDeprecated(_) => "get_deprecated",
             ModuleDep::ExportOrigin(_) => "export_origin",
-            ModuleDep::DocstringRange(_) => "docstring_range",
             ModuleDep::IsSubmoduleImportedImplicitly(_) => "is_submodule_imported_implicitly",
             ModuleDep::Wildcard => "get_wildcard",
             ModuleDep::EveryExportUntracked => "get_every_export_untracked",
-            ModuleDep::Class(_) => "class",
-            ModuleDep::ClassDef(_) => "class_def",
             ModuleDep::SynthesizedField(..) => "synthesized_field",
         }
     }
@@ -1346,12 +1323,14 @@ impl<'a> Transaction<'a> {
     }
 
     /// Whether the stdlib computation was entirely cached (no work done).
+    #[cfg(test)]
     pub fn compute_stdlib_cached(&self) -> bool {
         self.stats.lock().compute_stdlib_cached
     }
 
     /// Time spent in the parallel pre-warming phase of `compute_stdlib`.
     /// Returns `Duration::ZERO` when the stdlib was cached (no pre-warming needed).
+    #[cfg(test)]
     pub fn compute_stdlib_prewarm_time(&self) -> Duration {
         self.stats.lock().compute_stdlib_prewarm_time
     }
@@ -3142,6 +3121,7 @@ impl<'a> Transaction<'a> {
 
     /// Request underlying ignored diagnostics before checking, for explicit raw inspection.
     /// Cached results may omit them; only checked modules with disabled overlap policy rebuild.
+    #[cfg(test)]
     pub fn require_ignored_diagnostics(&mut self) {
         if !self.data.needs_ignored_diagnostics {
             self.data.needs_ignored_diagnostics = true;
@@ -3744,9 +3724,9 @@ impl ModuleRows {
 /// What a class read uses from the class's row, which decides the dependency it records.
 #[derive(Clone, Copy)]
 enum ClassRowRead {
-    /// The fields that the class declares (`ModuleDep::Class`).
+    /// The fields that the class declares.
     Fields = 1,
-    /// The class's definition facts (`ModuleDep::ClassDef`).
+    /// The class's definition facts.
     Definition = 2,
 }
 
@@ -4268,17 +4248,6 @@ impl<'a> LookupExport for TransactionHandle<'a> {
         }
     }
 
-    fn docstring_range(&self, module: ModuleName, name: &Name) -> Option<TextRange> {
-        self.with_exports(
-            module,
-            |exports, lookup| match exports.exports(lookup).get(name)? {
-                ExportLocation::ThisModule(Export { doc_ranges, .. }) => doc_ranges.docstring(),
-                _ => None,
-            },
-            ModuleDep::DocstringRange(name.clone()),
-        )?
-    }
-
     fn export_origin(&self, mut module: ModuleName, name: &Name) -> ExportOrigin {
         let mut seen = HashSet::new();
         let mut name = name.clone();
@@ -4661,10 +4630,12 @@ pub struct State {
 /// it returns comes from one snapshot and can be borrowed rather than cloned.
 /// For the same reason, a caller must not take another lock on the state, such
 /// as by opening a `Transaction`, while a reader is alive.
+#[cfg(test)]
 pub struct StateReader<'a> {
     readable: RwLockReadGuard<'a, StateData>,
 }
 
+#[cfg(test)]
 impl StateReader<'_> {
     /// The solutions for a module, or `None` if the state has no such module or
     /// has not solved it.
@@ -4703,6 +4674,7 @@ impl State {
 
     /// Open a read view of the committed state. See `StateReader` for the
     /// locking this implies.
+    #[cfg(test)]
     pub fn reader(&self) -> StateReader<'_> {
         StateReader {
             readable: self.state.read(),
@@ -5066,6 +5038,7 @@ impl State {
         result
     }
 
+    #[cfg(test)]
     pub fn run(
         &self,
         handles: &[Handle],

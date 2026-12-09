@@ -805,6 +805,7 @@ impl Solver {
     ///
     /// Answers may retain `Type::Var` indirections, but after this returns every reachable
     /// variable has a stable answer and can be read safely from another calculation.
+    #[cfg(test)]
     pub fn sanitize_type_vars(
         &self,
         ty: &Type,
@@ -3395,10 +3396,6 @@ pub enum SubsetError {
     OpenTypedDict(Box<OpenTypedDictSubsetError>),
     /// Tensor shape check failed
     Shape(ShapeError),
-    /// An invariant was violated - used for cases that should be unreachable when - if there is ever a bug - we
-    /// would prefer to not panic and get a text location for reproducing rather than just a crash report.
-    /// Note: always use `ErrorCollector::internal_error` to log internal errors.
-    InternalError(String),
     /// Protocol class names cannot be assigned to `type[P]` when `P` is a protocol
     TypeOfProtocolNeedsConcreteClass(Name),
     /// A `type` cannot accept special forms like `Callable`
@@ -3485,7 +3482,6 @@ impl SubsetError {
             SubsetError::TypedDict(err) => Some(err.to_error_msg(env)),
             SubsetError::OpenTypedDict(err) => Some(err.to_error_msg(env)),
             SubsetError::Shape(err) => Some(err.display_with(env).to_string()),
-            SubsetError::InternalError(msg) => Some(format!("Pyrefly internal error: {msg}")),
             SubsetError::TypeOfProtocolNeedsConcreteClass(want) => Some(format!(
                 "Only concrete classes may be assigned to `type[{want}]` because `{want}` is a protocol"
             )),
@@ -3792,10 +3788,6 @@ impl<'subset> CallContext<'subset> {
 
     pub fn matched_argument(&self) -> Option<&MatchedArgument> {
         self.matched_argument.as_ref()
-    }
-
-    pub fn matched_argument_mut(&mut self) -> Option<&mut MatchedArgument> {
-        self.matched_argument.as_mut()
     }
 
     pub fn take_matched_argument(&mut self) -> Option<MatchedArgument> {

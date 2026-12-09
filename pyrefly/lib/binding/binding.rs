@@ -152,7 +152,7 @@ assert_words!(BindingExpect, 8);
 assert_words!(BindingTypeAlias, 6);
 assert_words!(BindingAnnotation, 11);
 assert_words!(BindingClass, 10);
-assert_words!(BindingTParams, 10);
+assert_words!(BindingTParams, 9);
 assert_words!(BindingClassBaseType, 3);
 assert_words!(BindingClassMetadata, 11);
 assert_words!(BindingDjangoRelations, 2);
@@ -2354,7 +2354,6 @@ pub enum ReturnTypeKind {
     /// the implementation are modeled as separate expectation bindings.
     ShouldTrustAnnotation {
         annotation: Idx<KeyAnnotation>,
-        range: TextRange,
         is_generator: bool,
     },
     /// We don't have an explicit return annotation, and we should just act as if the return is annotated as `Any`
@@ -2378,14 +2377,6 @@ impl ReturnTypeKind {
             Self::ShouldTrustAnnotation { .. } => true,
             Self::ShouldReturnAny { .. } => false,
             Self::ShouldInferType { .. } => false,
-        }
-    }
-
-    pub fn should_infer_return(&self) -> bool {
-        match self {
-            Self::ShouldTrustAnnotation { .. } => false,
-            Self::ShouldReturnAny { .. } => false,
-            Self::ShouldInferType { .. } => true,
         }
     }
 }
@@ -2467,10 +2458,6 @@ pub struct TypeParameter {
     pub name: Name,
     pub identity: QuantifiedIdentity,
     pub kind: QuantifiedKind,
-    /// The keys that evaluate this parameter's bound and default. `None` means the
-    /// declaration wrote neither, so there is nothing to evaluate and no key was allocated.
-    pub restriction: Option<Idx<KeyTParamRestriction>>,
-    pub default: Option<Idx<KeyTParamDefault>>,
     pub owner: Option<Name>,
 }
 
@@ -3710,8 +3697,6 @@ impl DisplayWith<Bindings> for BindingClass {
 /// Binding for a class.
 #[derive(Clone, Debug)]
 pub struct BindingTParams {
-    /// The class whose type parameters these are.
-    pub class_idx: Idx<KeyClass>,
     pub name: Identifier,
     pub scoped_type_params: Option<Box<TypeParams>>,
     pub generic_bases: Box<[BaseClassGeneric]>,

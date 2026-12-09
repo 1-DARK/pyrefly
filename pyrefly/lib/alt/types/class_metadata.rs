@@ -719,10 +719,6 @@ impl DataclassMetadata {
             .filter(move |n| !self.pseudo_field_names.contains(*n))
     }
 
-    pub fn is_instance_field(&self, name: &Name) -> bool {
-        self.fields.contains_key(name) && !self.pseudo_field_names.contains(name)
-    }
-
     /// Whether a model validator, or a field validator with unknown targets, can replace the raw
     /// input of every field.
     pub fn pydantic_validator_replaces_all_input(&self) -> bool {
@@ -769,10 +765,6 @@ impl DjangoReverseRelationIndex {
 
     pub fn get(&self, cls: &Class) -> Option<&ClassSynthesizedFields> {
         self.0.get(cls)
-    }
-
-    pub fn iter(&self) -> impl ExactSizeIterator<Item = (&Class, &ClassSynthesizedFields)> {
-        self.0.iter()
     }
 }
 

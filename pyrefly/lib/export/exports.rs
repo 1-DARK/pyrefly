@@ -80,9 +80,6 @@ pub trait LookupExport {
     /// Check if an export is a special export. Records a dependency on `name` from `module` regardless of if it exists.
     fn is_special_export(&self, module: ModuleName, name: &Name) -> Option<SpecialExport>;
 
-    /// Get the docstring range for an export. Records a dependency on `name` from `module` regardless of if it exists.
-    fn docstring_range(&self, module: ModuleName, name: &Name) -> Option<TextRange>;
-
     /// Get where an export originates. Records a dependency on `name` from `module` regardless of if it exists.
     fn export_origin(&self, module: ModuleName, name: &Name) -> ExportOrigin;
 }
@@ -802,10 +799,6 @@ mod tests {
 
         fn private_export(&self, module: ModuleName, name: &Name) -> Option<ExportLocation> {
             self.get(&module)?.private_export(name, self)
-        }
-
-        fn docstring_range(&self, _module: ModuleName, _name: &Name) -> Option<TextRange> {
-            None
         }
 
         fn is_special_export(&self, _module: ModuleName, _name: &Name) -> Option<SpecialExport> {

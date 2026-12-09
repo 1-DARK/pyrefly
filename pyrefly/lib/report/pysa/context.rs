@@ -226,7 +226,6 @@ impl<'a> PysaResolver<'a> {
 /// information we will need about a module.
 #[derive(Clone, Dupe)]
 pub struct ModuleAnswersContext {
-    pub handle: Handle,
     pub module_id: ModuleId,
     pub module_info: Module,
     pub stdlib: Arc<Stdlib>,
@@ -288,7 +287,6 @@ impl ModuleAnswersContext {
             .expect("module info should be available for handle");
         let module_id = module_ids.get_from_handle(&handle);
         ModuleAnswersContext {
-            handle,
             module_id,
             module_info,
             stdlib,

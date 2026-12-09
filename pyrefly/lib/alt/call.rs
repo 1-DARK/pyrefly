@@ -271,13 +271,6 @@ pub enum CallTargetLookup {
 }
 
 impl CallTargetLookup {
-    pub fn is_error(&self) -> bool {
-        match self {
-            CallTargetLookup::Ok(..) => false,
-            CallTargetLookup::Error(..) | CallTargetLookup::CircularCall(..) => true,
-        }
-    }
-
     fn with_error_type(self, ty: impl FnOnce(Type) -> Type) -> Self {
         match self {
             Self::Error(rejected, targets) => Self::Error(ty(rejected), targets),

@@ -90,6 +90,7 @@ pub struct InferFlags {
 }
 
 impl InferFlags {
+    #[cfg(test)]
     pub fn default() -> Self {
         Self {
             containers: Some(false),

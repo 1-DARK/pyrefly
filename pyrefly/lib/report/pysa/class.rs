@@ -106,11 +106,6 @@ impl ClassFieldId {
         ClassFieldId((base + index) as u32)
     }
 
-    #[cfg(test)]
-    pub fn from_int(id: u32) -> ClassFieldId {
-        ClassFieldId(id)
-    }
-
     pub fn to_int(self) -> u32 {
         self.0
     }

@@ -36,7 +36,6 @@ use ruff_python_ast::Identifier;
 use ruff_python_ast::Stmt;
 use ruff_python_ast::StmtReturn;
 use ruff_python_ast::name::Name;
-use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
 use starlark_map::Hashed;
@@ -4845,27 +4844,6 @@ impl ScopeTrace {
         position: TextSize,
     ) -> Option<TextRange> {
         self.0.first_definition_range(name, position)
-    }
-
-    pub(crate) fn definition_at_position<'a>(
-        &self,
-        table: &'a BindingTable,
-        position: TextSize,
-    ) -> Option<&'a Key> {
-        let mut definition = None;
-        self.0
-            .visit_available_definitions(table, position, &mut |idx| {
-                let key = table.types.0.idx_to_key(idx);
-                match key {
-                    Key::Definition(short_identifier)
-                        if short_identifier.range().contains_inclusive(position) =>
-                    {
-                        definition = Some(key);
-                    }
-                    _ => {}
-                }
-            });
-        definition
     }
 }
 

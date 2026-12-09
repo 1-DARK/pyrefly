@@ -1069,17 +1069,15 @@ impl<'a> BindingsBuilder<'a> {
                     );
                     ReturnTypeKind::ShouldTrustAnnotation {
                         annotation,
-                        range,
                         is_generator,
                     }
                 }
                 // We have an explicit return annotation on a stub function, so we just trust it, ignoring the implicit return.
-                (Some((range, annotation)), Some(_), true)
+                (Some((_, annotation)), Some(_), true)
                 // We have an explicit return annotation and no implicit return.
-                | (Some((range, annotation)), None, _) => {
+                | (Some((_, annotation)), None, _) => {
                     ReturnTypeKind::ShouldTrustAnnotation {
                         annotation,
-                        range,
                         is_generator,
                     }
                 }

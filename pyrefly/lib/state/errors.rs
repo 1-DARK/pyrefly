@@ -594,6 +594,7 @@ impl Errors {
     ///
     /// Paths recorded in a baseline resolve relative to its config's source root, falling
     /// back to the baseline file's own directory.
+    #[cfg(test)]
     pub fn collect_lsp_errors_with_baselines(&self) -> (Vec<Error>, Vec<Error>) {
         let mut unused = Vec::new();
         let (normal, baselined) = self.collect_lsp_error_refs_with_baselines(&mut unused);
@@ -748,6 +749,7 @@ impl Errors {
             .collect()
     }
 
+    #[cfg(test)]
     pub fn collect_display_errors(&self) -> Vec<Error> {
         let errors = self.collect_errors();
         Self::merge_display_errors(errors.ordinary, errors.directives)
@@ -759,16 +761,6 @@ impl Errors {
         let mut ordinary = collected.ordinary;
         ordinary.extend(unused.ordinary);
         Self::merge_display_errors(ordinary, collected.directives)
-    }
-
-    pub fn collect_ignores(&self) -> SmallMap<&ModulePath, &Ignore> {
-        let mut ignore_collection: SmallMap<&ModulePath, &Ignore> = SmallMap::new();
-        for LoadErrors { load, .. } in &self.loads {
-            let module_path = load.module_info.path();
-            let ignores = load.module_info.ignore();
-            ignore_collection.insert(module_path, ignores);
-        }
-        ignore_collection
     }
 
     /// Collects errors for unused ignore comments.

@@ -946,14 +946,6 @@ impl Bindings {
             })
     }
 
-    pub fn definition_at_position(&self, position: TextSize) -> Option<&Key> {
-        if let Some(trace) = &self.scope_trace {
-            trace.definition_at_position(&self.table, position)
-        } else {
-            None
-        }
-    }
-
     pub fn dunder_slots_entries(&self) -> &[SlotEntry] {
         &self.dunder_slots_entries
     }
@@ -3313,7 +3305,7 @@ impl<'a> BindingsBuilder<'a> {
                     },
                 )
             });
-            let default = default.map(|default| {
+            if let Some(default) = default {
                 self.insert_binding(
                     KeyTParamDefault(decl.id),
                     BindingTParamDefault {
@@ -3325,8 +3317,8 @@ impl<'a> BindingsBuilder<'a> {
                         pep695_anchor: Some(anchor),
                         range: name.range,
                     },
-                )
-            });
+                );
+            }
             let identity = QuantifiedIdentity::new(
                 self.module_info.key(),
                 anchor,
@@ -3338,8 +3330,6 @@ impl<'a> BindingsBuilder<'a> {
                     name: name.id.clone(),
                     identity,
                     kind,
-                    default,
-                    restriction,
                     owner: display_owner.clone(),
                 })),
                 FlowStyle::Other,

@@ -648,6 +648,7 @@ impl ErrorCollector {
         effect
     }
 
+    #[cfg(test)]
     pub fn collect_into(
         &self,
         error_config: &ErrorConfig,
@@ -780,6 +781,7 @@ impl ErrorCollector {
         }
     }
 
+    #[cfg(test)]
     pub fn collect(&self, error_config: &ErrorConfig) -> CollectedErrors {
         let mut result = CollectedErrors::default();
         self.collect_into(error_config, &[], &[], &mut result);

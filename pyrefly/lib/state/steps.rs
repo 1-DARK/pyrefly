@@ -623,7 +623,6 @@ impl Step {
     ) -> Arc<Solutions> {
         let pysa_context = ctx.pysa_context.as_ref().map(|pysa_context| {
             crate::report::pysa::context::ModuleAnswersContext {
-                handle: pysa_context.handle.dupe(),
                 module_id: pysa_context.module_ids.get_from_handle(pysa_context.handle),
                 module_info: load.module_info.dupe(),
                 stdlib: pysa_context.stdlib.dupe(),

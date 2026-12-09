@@ -68,17 +68,8 @@ pub struct InitArgs {
 }
 
 impl InitArgs {
+    #[cfg(test)]
     pub fn new(path: PathBuf) -> Self {
-        Self {
-            path,
-            non_interactive: false,
-            migrate_from: MigrationSource::Auto,
-            dry_run: false,
-            print_config: false,
-        }
-    }
-
-    pub fn new_migration(path: PathBuf) -> Self {
         Self {
             path,
             non_interactive: false,
