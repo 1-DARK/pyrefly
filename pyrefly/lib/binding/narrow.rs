@@ -7,6 +7,7 @@
 
 use std::fmt;
 use std::mem;
+use std::mem::Discriminant;
 
 use pyrefly_graph::index::Idx;
 use pyrefly_python::ast::Ast;
@@ -862,34 +863,47 @@ impl NarrowOp {
 pub(crate) struct NarrowOps(pub(crate) SmallMap<Name, (NarrowOp, TextRange)>);
 
 impl AtomicNarrowOp {
-    /// Whether both ops are the same truthiness test or the same comparison against a
-    /// literal, so that they agree while the tested name is not reassigned.
-    pub(crate) fn is_same_value_test(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::IsTruthy, Self::IsTruthy) | (Self::IsFalsy, Self::IsFalsy) => true,
-            (Self::Is(x), Self::Is(y))
-            | (Self::IsNot(x), Self::IsNot(y))
-            | (Self::Eq(x), Self::Eq(y))
-            | (Self::NotEq(x), Self::NotEq(y))
-            | (Self::Gt(x), Self::Gt(y))
-            | (Self::Gte(x), Self::Gte(y))
-            | (Self::Lt(x), Self::Lt(y))
-            | (Self::Lte(x), Self::Lte(y))
-            | (Self::NotGt(x), Self::NotGt(y))
-            | (Self::NotGte(x), Self::NotGte(y))
-            | (Self::NotLt(x), Self::NotLt(y))
-            | (Self::NotLte(x), Self::NotLte(y)) => {
-                matches!(
+    /// A key that two ops share exactly when they are the same truthiness test or the same
+    /// comparison against a literal, so that they agree while the tested name is not
+    /// reassigned. Other ops have no key.
+    pub(crate) fn value_test_key(
+        &self,
+    ) -> Option<(Discriminant<Self>, Option<ComparableExpr<'_>>)> {
+        let literal = match self {
+            Self::IsTruthy | Self::IsFalsy => None,
+            Self::Is(x)
+            | Self::IsNot(x)
+            | Self::Eq(x)
+            | Self::NotEq(x)
+            | Self::Gt(x)
+            | Self::Gte(x)
+            | Self::Lt(x)
+            | Self::Lte(x)
+            | Self::NotGt(x)
+            | Self::NotGte(x)
+            | Self::NotLt(x)
+            | Self::NotLte(x)
+                if matches!(
                     x,
                     Expr::NoneLiteral(_)
                         | Expr::BooleanLiteral(_)
                         | Expr::NumberLiteral(_)
                         | Expr::StringLiteral(_)
                         | Expr::BytesLiteral(_)
-                ) && ComparableExpr::from(x) == ComparableExpr::from(y)
+                ) =>
+            {
+                Some(ComparableExpr::from(x))
             }
-            _ => false,
-        }
+            _ => return None,
+        };
+        Some((mem::discriminant(self), literal))
+    }
+
+    /// Whether both ops are the same truthiness test or the same comparison against a
+    /// literal, so that they agree while the tested name is not reassigned.
+    pub(crate) fn is_same_value_test(&self, other: &Self) -> bool {
+        self.value_test_key()
+            .is_some_and(|key| other.value_test_key() == Some(key))
     }
 }
 

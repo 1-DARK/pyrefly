@@ -8,6 +8,7 @@
 use std::cmp::max;
 use std::fmt::Debug;
 use std::mem;
+use std::mem::Discriminant;
 use std::slice;
 
 use itertools::Either;
@@ -35,6 +36,7 @@ use ruff_python_ast::ExprYieldFrom;
 use ruff_python_ast::Identifier;
 use ruff_python_ast::Stmt;
 use ruff_python_ast::StmtReturn;
+use ruff_python_ast::comparable::ComparableExpr;
 use ruff_python_ast::name::Name;
 use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
@@ -808,12 +810,30 @@ pub(crate) struct GuardedInitialization {
 /// Compares facts regardless of whether they are active.
 impl PartialEq for GuardedInitialization {
     fn eq(&self, other: &Self) -> bool {
-        self.guard == other.guard
-            && self.guard_value == other.guard_value
-            && self.name == other.name
-            && self.test.is_same_value_test(&other.test)
+        self.key() == other.key()
     }
 }
+
+impl GuardedInitialization {
+    /// What identifies the fact, regardless of whether it is active.
+    fn key(&self) -> GuardedInitializationKey<'_> {
+        (
+            &self.guard,
+            self.guard_value,
+            &self.name,
+            self.test
+                .value_test_key()
+                .expect("a guarded initialization's test is a value test"),
+        )
+    }
+}
+
+type GuardedInitializationKey<'a> = (
+    &'a Name,
+    FlowIdx,
+    &'a Name,
+    (Discriminant<AtomicNarrowOp>, Option<ComparableExpr<'a>>),
+);
 
 /// The most recent value for a name. Used in several cases:
 /// - Actual runtime assignments
@@ -5497,16 +5517,21 @@ impl<'a> BindingsBuilder<'a> {
         {
             guarded_initializations = first.guarded_initializations.clone();
             for flow in rest {
+                if guarded_initializations.is_empty() {
+                    break;
+                }
                 // Keep facts on every path, active only if they are active on every path.
+                let active_by_fact: SmallMap<_, bool> = flow
+                    .guarded_initializations
+                    .iter()
+                    .map(|other| (other.key(), other.active))
+                    .collect();
                 guarded_initializations.retain_mut(|fact| {
-                    let other = flow
-                        .guarded_initializations
-                        .iter()
-                        .find(|other| *other == fact);
-                    if let Some(other) = other {
-                        fact.active &= other.active;
-                    }
-                    other.is_some()
+                    let Some(&other_active) = active_by_fact.get(&fact.key()) else {
+                        return false;
+                    };
+                    fact.active &= other_active;
+                    true
                 });
             }
         }

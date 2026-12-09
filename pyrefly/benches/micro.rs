@@ -575,6 +575,39 @@ fn smoke(c: &mut Criterion) {
     measure(c, "smoke", "x: int = 1".to_owned(), 0);
 }
 
+/// A function that initializes `count` names, each under its own test of one guard, as in
+/// `if mode == 3: w3 = 3`. Every such test adds a fact that a later merge carries. With
+/// `reads`, each name is then read under the same test, which the facts prove initialized.
+fn guarded_initializations(count: usize, reads: bool) -> String {
+    let writes = joined(count, "\n", |i| {
+        format!("    if mode == {i}:\n        w{i} = {i}")
+    });
+    let reads = if reads {
+        joined(count, "\n", |i| {
+            format!("    if mode == {i}:\n        print(w{i})")
+        })
+    } else {
+        String::new()
+    };
+    format!("def handle(mode: int) -> None:\n{writes}\n{reads}")
+}
+
+/// Merges must not get slower as a function accumulates guarded initializations.
+fn guarded_initialization(c: &mut Criterion) {
+    let mut group = c.benchmark_group("guarded_initialization");
+    for (name, source) in [
+        ("writes_750", guarded_initializations(750, false)),
+        ("writes_and_reads_460", guarded_initializations(460, true)),
+    ] {
+        let code = Arc::new(FileContents::from_source(source));
+        assert_eq!(check_module(code.dupe(), "bench", BENCH_FILE), 0, "{name}");
+        group.bench_function(name, |b| {
+            b.iter(|| check_module(code.dupe(), "bench", BENCH_FILE))
+        });
+    }
+    group.finish();
+}
+
 fn enum_members(c: &mut Criterion) {
     measure(c, "enum_member_reads_512", enum_member_reads(512), 0);
 }
@@ -1303,6 +1336,7 @@ criterion_group!(
     benches,
     attribute_initialization,
     smoke,
+    guarded_initialization,
     enum_members,
     enum_value_access,
     enum_exhaustiveness,
