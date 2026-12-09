@@ -7,6 +7,7 @@
 
 use std::fs;
 use std::ops::Range;
+use std::path::Path;
 use std::sync::Arc;
 
 use dupe::Dupe;
@@ -14,6 +15,7 @@ use itertools::Itertools;
 use pretty_assertions::assert_eq;
 use pyrefly_build::handle::Handle;
 use pyrefly_python::module::TextRangeWithModule;
+use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModulePath;
 use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
@@ -246,6 +248,117 @@ fn overridden_method_references_from_unsaved_file() {
             .any(|(module, ranges)| module.path().as_path() == usage_path && !ranges.is_empty()),
         "{references:?}"
     );
+}
+
+/// Renames `name` from each whole-word occurrence of it in `files`, as `textDocument/rename`
+/// does, and groups the occurrences by the edits that they make. Each file is a path relative to
+/// the import root and its code. As in the editor, the file of the occurrence is checked and the
+/// other files are only indexed. An occurrence is marked if prepare rename does not offer its
+/// range, and a group shows each line that its rename changes.
+fn rename_from_each_occurrence(files: &[(&str, &str)], name: &str) -> String {
+    let root = TempDir::new().unwrap();
+    let mut env = TestEnv::new()
+        .with_default_require_level(Require::Indexing)
+        .with_run_require(Require::Indexing);
+    let mut handles = Vec::new();
+    for (file, _) in files {
+        let path = root.path().join(file);
+        let module = file.split_once('.').unwrap().0.replace('/', ".");
+        let module = module.strip_suffix(".__init__").unwrap_or(&module);
+        handles.push(Handle::new(
+            ModuleName::from_str(module),
+            ModulePath::filesystem(path.clone()),
+            env.sys_info(),
+        ));
+        env.add_real_path(module, path);
+    }
+    for (file, code) in files {
+        let path = root.path().join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, code).unwrap();
+    }
+    let (state, _) = env.to_state();
+    let relative_path = |path: &Path| {
+        path.strip_prefix(root.path())
+            .unwrap()
+            .components()
+            .map(|component| component.as_os_str().to_str().unwrap())
+            .join("/")
+    };
+    let is_word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    let mut groups: Vec<(String, Vec<String>)> = Vec::new();
+    for ((file, code), handle) in files.iter().zip(&handles) {
+        let mut transaction = state.transaction();
+        transaction.run(&[handle.dupe()], Require::Everything, None);
+        for (position, _) in code.match_indices(name) {
+            if is_word(code[..position].chars().next_back())
+                || is_word(code[position + name.len()..].chars().next())
+            {
+                continue;
+            }
+            let line = code[..position].matches('\n').count() + 1;
+            let column = position - code[..position].rfind('\n').map_or(0, |i| i + 1) + 1;
+            let range = TextRange::at(
+                TextSize::try_from(position).unwrap(),
+                TextSize::try_from(name.len()).unwrap(),
+            );
+            let occurrence = if transaction.prepare_rename(handle, range.start()) == Some(range) {
+                format!("{file}:{line}:{column}")
+            } else {
+                format!("{file}:{line}:{column} (prepare rename refused)")
+            };
+            let definitions = transaction.find_definition(
+                handle,
+                range.start(),
+                FindPreference {
+                    import_behavior: ImportBehavior::StopAtRenamedImports,
+                    resolve_call_dunders: false,
+                    ..Default::default()
+                },
+            );
+            let edits = match definitions {
+                Err(_) => "No definition\n".to_owned(),
+                Ok(definitions) => {
+                    let definition = definitions.first();
+                    transaction
+                        .find_global_references_from_definition(
+                            *handle.sys_info(),
+                            definition.metadata.clone(),
+                            TextRangeWithModule::new(
+                                definition.module.clone(),
+                                definition.definition_range,
+                            ),
+                            ReferenceOptions::textual_only(true),
+                        )
+                        .unwrap()
+                        .into_iter()
+                        .map(|(module, ranges)| {
+                            let path = relative_path(module.path().as_path());
+                            let mut code = module.contents().as_str().to_owned();
+                            for range in ranges.into_iter().rev() {
+                                code.replace_range(Range::<usize>::from(range), "renamed");
+                            }
+                            code.lines()
+                                .zip(module.contents().lines())
+                                .enumerate()
+                                .filter(|(_, (renamed, original))| renamed != original)
+                                .map(|(i, (renamed, _))| format!("{path}:{}: {renamed}\n", i + 1))
+                                .collect::<String>()
+                        })
+                        .sorted()
+                        .collect::<String>()
+                }
+            };
+            match groups.iter_mut().find(|(group, _)| *group == edits) {
+                Some((_, occurrences)) => occurrences.push(occurrence),
+                None => groups.push((edits, vec![occurrence])),
+            }
+        }
+    }
+    groups
+        .into_iter()
+        .map(|(edits, occurrences)| format!("From {}:\n{edits}", occurrences.join(", ")))
+        .join("\n")
 }
 
 /// Applies the reference edits used by rename to a source file, its stub, and a consumer.
@@ -1198,70 +1311,62 @@ fn test_rename_reassigned_class_field() {
     }
 }
 
+// Bug: from the original name in `from lib import value as alias`, rename renames the alias.
 #[test]
 fn test_rename_reassigned_export() {
-    for source in [
-        "value = 1\nvalue = 2\n",
-        "flag = True\nif flag:\n    value = 1\nelse:\n    value = 2\n",
-    ] {
-        for consumer in [
-            "from lib import value\nprint(value)\n",
-            "from lib import value as alias\nprint(alias)\n",
-            "import lib\nprint(lib.value)\n",
-        ] {
-            let mut env = TestEnv::new().with_default_require_level(Require::Everything);
-            env.add("lib", source);
-            env.add("consumer", consumer);
-            let (state, handle) = env.to_state();
-            let lib_handle = handle("lib");
-            let consumer_handle = handle("consumer");
-            let mut transaction = state.transaction();
-            transaction.run(
-                &[lib_handle.dupe(), consumer_handle.dupe()],
-                Require::Everything,
-                None,
-            );
-            for (position, _) in source.match_indices("value") {
-                let definition = transaction
-                    .find_definition(
-                        &lib_handle,
-                        TextSize::try_from(position).unwrap(),
-                        FindPreference::default(),
-                    )
-                    .unwrap()
-                    .first()
-                    .clone();
-                let references = transaction
-                    .find_global_references_from_definition(
-                        *lib_handle.sys_info(),
-                        definition.metadata,
-                        TextRangeWithModule::new(definition.module, definition.definition_range),
-                        ReferenceOptions::textual_only(true),
-                    )
-                    .unwrap();
-                let mut renamed_lib = source.to_owned();
-                let mut renamed_consumer = consumer.to_owned();
-                for (module, ranges) in references {
-                    let text = if module.path() == lib_handle.path() {
-                        &mut renamed_lib
-                    } else {
-                        assert_eq!(module.path(), consumer_handle.path());
-                        &mut renamed_consumer
-                    };
-                    for range in ranges.into_iter().rev() {
-                        text.replace_range(Range::<usize>::from(range), "renamed");
-                    }
-                }
-                assert_eq!(
-                    (
-                        source.replace("value", "renamed"),
-                        consumer.replace("value", "renamed")
-                    ),
-                    (renamed_lib, renamed_consumer)
-                );
-            }
-        }
-    }
+    let consumers = [
+        ("a.py", "from lib import value\nprint(value)\n"),
+        ("b.py", "from lib import value as alias\nprint(alias)\n"),
+        ("c.py", "import lib\nprint(lib.value)\n"),
+    ];
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                [("lib.py", "value = 1\nvalue = 2\n")].as_slice(),
+                &consumers
+            ]
+            .concat(),
+            "value"
+        ),
+        r#"From lib.py:1:1, lib.py:2:1, a.py:1:17, a.py:2:7, c.py:2:11:
+a.py:1: from lib import renamed
+a.py:2: print(renamed)
+b.py:1: from lib import renamed as alias
+c.py:2: print(lib.renamed)
+lib.py:1: renamed = 1
+lib.py:2: renamed = 2
+
+From b.py:1:17:
+b.py:1: from lib import value as renamed
+b.py:2: print(renamed)
+"#,
+    );
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                [(
+                    "lib.py",
+                    "flag = True\nif flag:\n    value = 1\nelse:\n    value = 2\n"
+                )]
+                .as_slice(),
+                &consumers
+            ]
+            .concat(),
+            "value"
+        ),
+        r#"From lib.py:3:5, lib.py:5:5, a.py:1:17, a.py:2:7, c.py:2:11:
+a.py:1: from lib import renamed
+a.py:2: print(renamed)
+b.py:1: from lib import renamed as alias
+c.py:2: print(lib.renamed)
+lib.py:3:     renamed = 1
+lib.py:5:     renamed = 2
+
+From b.py:1:17:
+b.py:1: from lib import value as renamed
+b.py:2: print(renamed)
+"#,
+    );
 }
 
 #[test]
