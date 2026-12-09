@@ -3872,11 +3872,20 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 ),
             )
         } else {
-            // Python mangles a private name using the innermost enclosing class.
+            // Python mangles a private name using the innermost enclosing class, after stripping
+            // leading underscores from the class name. The access is allowed when the first class
+            // in the innermost class's MRO that defines the name strips to the same name.
             if let Some(owner) = owners.first()
                 && self
-                    .get_class_fields(owner)
-                    .is_some_and(|f| f.contains(&expect.attr.id))
+                    .get_class_member_with_defining_class(owner, &expect.attr.id)
+                    .is_some_and(|member| {
+                        member
+                            .defining_class
+                            .name(self)
+                            .as_str()
+                            .trim_start_matches('_')
+                            == owner.name(self).as_str().trim_start_matches('_')
+                    })
                 && self.is_subset_eq(
                     &value_type,
                     &self.union(

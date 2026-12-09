@@ -3566,7 +3566,6 @@ class B(A):
 // `Base` and `Base2` read the attribute their base stored. A name made only of underscores
 // doesn't mangle at all, so `__` reads `_`'s `__y`, while `Sub_` reads `_Sub___y`.
 testcase!(
-    bug = "`Base`, `Base2` and `__` read the attribute their base defines, so shouldn't error",
     test_private_attribute_class_names_differing_by_leading_underscores,
     r#"
 class _Base:
@@ -3575,7 +3574,7 @@ class _Base:
 
 class Base(_Base):
     def get(self) -> int:
-        return self.__value  # E: Private attribute `__value` cannot be accessed outside of its defining class
+        return self.__value
 
 class Other(_Base):
     def get(self) -> int:
@@ -3586,7 +3585,7 @@ class __Base2:
 
 class Base2(__Base2):
     def get(self) -> int:
-        return self.__x  # E: Private attribute `__x` cannot be accessed outside of its defining class
+        return self.__x
 
 class _:
     __y: int = 0
@@ -3597,7 +3596,7 @@ class Sub_(_):
 
 class __(_):
     def get(self) -> int:
-        return self.__y  # E: Private attribute `__y` cannot be accessed outside of its defining class
+        return self.__y
 "#,
 );
 
