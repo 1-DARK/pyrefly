@@ -1380,3 +1380,22 @@ def f(cs: list[int]) -> None:
     );
     crate::test::util::testcase_for_macro(TestEnv::new(), &code, file!(), line!())
 }
+
+// The merge after a loop joins narrows of the value at the loop's head, not of the value the
+// name had entering the loop, so it keeps what the loop assigned.
+testcase!(
+    test_loop_exit_narrows_loop_head_value,
+    r#"
+from typing import Literal, assert_type
+
+def condition() -> bool: ...
+
+def f(a: int | str) -> None:
+    x = a
+    while x != 0:
+        if condition():
+            break
+        x = b"bytes"
+    assert_type(x, int | str | Literal[b"bytes"])
+    "#,
+);

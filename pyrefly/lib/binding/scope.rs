@@ -5351,6 +5351,10 @@ impl<'a> BindingsBuilder<'a> {
         label: Option<LabelId>,
     ) -> FlowInfo {
         let base_idx = merge_item.base.as_ref().map(|base| base.idx());
+        let base_value = merge_item
+            .base
+            .as_ref()
+            .and_then(|base| Some(base.value.as_ref()?.idx));
         let mut merge_branches = merge_item.branches;
         // Track if base has a value for this name (for LoopDefinitelyRuns init check)
         let base_has_value = merge_item.base.as_ref().is_some_and(|b| b.value.is_some());
@@ -5575,18 +5579,26 @@ impl<'a> BindingsBuilder<'a> {
             // for a loop), then the phi should be treated as a narrow, not a
             // value, and the value should continue to point at upstream.
             1 => {
+                let value = *value_idxs.first().unwrap();
+                // The branches narrow their shared value, which need not be the base's: every
+                // path out of a loop carries the value at the loop's head, while the merge's base
+                // is the flow entering the loop.
+                let narrowed = match (base_idx, base_value) {
+                    (Some(_), base_value) if base_value != Some(value) => Some(value),
+                    _ => base_idx,
+                };
                 let merged_idx = self.merge_idxs(
                     name,
                     branch_idxs,
                     phi_key,
                     loop_phi,
-                    base_idx.map_or(JoinStyle::SimpleMerge, JoinStyle::NarrowOf),
+                    narrowed.map_or(JoinStyle::SimpleMerge, JoinStyle::NarrowOf),
                     branch_infos.clone(),
                     label,
                 );
                 FlowInfo {
                     value: Some(FlowValue {
-                        idx: *value_idxs.first().unwrap(),
+                        idx: value,
                         style: compute_final_style(styles),
                     }),
                     narrow: Some(FlowNarrow { idx: merged_idx }),
