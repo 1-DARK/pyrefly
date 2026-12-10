@@ -2699,7 +2699,15 @@ impl<'a> Transaction<'a> {
         preference: FindPreference,
     ) -> Result<Option<FindDefinitionItemWithDocstring>, EmptyResponseReason> {
         let def_key = Key::Definition(ShortIdentifier::new(name));
-        let Some((
+        self.find_export_for_key(handle, &def_key, preference)?
+            .map(|export| self.name_definition_item(export, name))
+            .transpose()
+    }
+
+    /// The definition of `name` at `export`, in the module of its handle.
+    fn name_definition_item(
+        &self,
+        (
             handle,
             Export {
                 location,
@@ -2707,20 +2715,19 @@ impl<'a> Transaction<'a> {
                 doc_ranges,
                 ..
             },
-        )) = self.find_export_for_key(handle, &def_key, preference)?
-        else {
-            return Ok(None);
-        };
+        ): (Handle, Export),
+        name: &Identifier,
+    ) -> Result<FindDefinitionItemWithDocstring, EmptyResponseReason> {
         let module_info = self
             .get_module_info(&handle)
             .ok_or(EmptyResponseReason::ModuleInfoNotFound)?;
-        Ok(Some(FindDefinitionItemWithDocstring {
+        Ok(FindDefinitionItemWithDocstring {
             metadata: DefinitionMetadata::VariableOrAttribute(symbol_kind),
             definition_range: location,
             module: module_info,
             doc_ranges,
             display_name: Some(name.id.to_string()),
-        }))
+        })
     }
 
     pub(crate) fn find_definition_for_name_use(
@@ -3652,14 +3659,27 @@ impl<'a> Transaction<'a> {
                         name_after_import,
                     },
             }) => {
-                match self.find_definition_for_name_def(handle, &name_after_import, preference)? {
+                let definition = if identifier.range == name_after_import.range {
+                    self.find_definition_for_name_def(handle, &identifier, preference)?
+                } else {
+                    let import = IntermediateDefinition::NamedImport(
+                        identifier.range,
+                        resolve_relative_module_name(handle, module_name, dots),
+                        identifier.id.clone(),
+                        None,
+                    );
+                    self.resolve_intermediate_definition(handle, import, preference)
+                        .map(|export| self.name_definition_item(export, &identifier))
+                        .transpose()?
+                };
+                match definition {
                     Some(item) => self.remap_find_definition_non_python_import_file(
                         item,
                         handle,
                         preference,
                         module_name,
                         dots,
-                        name_after_import,
+                        &identifier,
                     ),
                     None => Err(EmptyResponseReason::DefinitionNotFound {
                         name: identifier.id.to_string(),

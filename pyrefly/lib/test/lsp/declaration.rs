@@ -158,8 +158,7 @@ Declaration Result:
     );
 }
 
-// Bug: on `mid.g`, go-to-declaration goes through the renamed re-export to `lib.f`. On `f` in the
-// import, it goes to the alias `g`.
+// Bug: on `mid.g`, go-to-declaration goes through the renamed re-export to `lib.f`.
 #[test]
 fn goto_declaration_through_renamed_reexport() {
     let code_lib = r#"
@@ -194,7 +193,7 @@ Declaration Result:
                     ^
 Declaration Result:
 2 | from lib import f as g
-                         ^
+                    ^
 
 
 # lib.py

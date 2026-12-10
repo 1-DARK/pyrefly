@@ -255,7 +255,7 @@ impl Transaction<'_> {
         preference: FindPreference,
         module_name: ModuleName,
         dots: u32,
-        name_after_import: Identifier,
+        imported_name: &Identifier,
     ) -> Result<Vec1<FindDefinitionItemWithDocstring>, EmptyResponseReason> {
         let config_has_extra_extensions = self.config_has_extra_extensions(handle);
         // Do we want to get as close to the definition as possible?
@@ -266,7 +266,7 @@ impl Transaction<'_> {
             ImportBehavior::JumpThroughEverything,
         );
         // Is the thing we found the import statement?
-        let found_item_is_import = item.definition_range == name_after_import.range;
+        let found_item_is_import = item.definition_range == imported_name.range;
 
         let is_eligible_for_fallback =
             config_has_extra_extensions && jump_through_everything && found_item_is_import;
@@ -277,7 +277,7 @@ impl Transaction<'_> {
         if let Ok(Some(module_item)) = self.find_symbol_in_non_python_module(
             handle,
             resolved_module_name,
-            name_after_import.id.as_str(),
+            imported_name.id.as_str(),
             preference,
         ) {
             if module_item.is_python_module() {
