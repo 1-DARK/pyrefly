@@ -1471,6 +1471,53 @@ type RecursiveTypeAlias7 = RecursiveTypeAlias6  # E: cyclic self-reference in `R
 );
 
 testcase!(
+    test_shared_tuple_alias_consumers,
+    TestEnv::new().enable_overlapping_overload_error(),
+    r#"
+from typing import Annotated, assert_type, overload, reveal_type
+
+# Each edge of Pair is a forward reference; independently declared shapes agree.
+type Pair = tuple[Leaf, Leaf]
+type Leaf = tuple[int]
+type Tree = tuple[Pair, Pair]
+type Other = tuple[tuple[tuple[int], tuple[int]], Pair]
+type Wrong = tuple[Pair, tuple[Leaf, tuple[str]]]
+type Tagged[T] = Annotated[tuple[Tree, T], "metadata"]
+type Unpacked = tuple[*Pair, str]
+
+def accepts(tree: Tree, tagged: Tagged[str], unpacked: Unpacked) -> Other:
+    reveal_type(type(tree[0]))  # E: revealed type: type[tuple]
+    left, right = tree
+    assert_type(left, Pair)
+    assert_type(right[1][0], int)
+    assert_type(tagged[1], str)
+    assert_type(unpacked[1], Leaf)
+    wrong: Wrong = tree  # E: not assignable
+    return tree
+
+@overload
+def shadow(value: Other) -> int: ...
+@overload
+def shadow(value: Tree) -> str: ...  # E: shadowed by overload 1
+def shadow(value: Tree) -> int | str:
+    return 0
+    "#,
+);
+
+testcase!(
+    test_shared_tuple_alias_reaches_cycles,
+    r#"
+type Good = int | list[Good]
+type Pair = tuple[Good, Good]
+good: Pair = ([1, [2]], 3)
+
+type Bad = Next  # E: cyclic self-reference in `Bad`
+type Next = tuple[int, Bad]  # E: cyclic self-reference in `Next`
+type ReachesBad = Bad  # E: cyclic self-reference in `ReachesBad`
+    "#,
+);
+
+testcase!(
     test_type_statement_redeclaration_conformance,
     r#"
 type BadTypeAlias14 = int
