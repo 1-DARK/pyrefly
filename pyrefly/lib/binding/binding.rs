@@ -2582,10 +2582,10 @@ pub(crate) enum FirstUse {
 /// A phi node for a name defined above a loop that the loop may reassign.
 #[derive(Clone, Debug)]
 pub(crate) struct LoopPhi {
-    /// The type from above the loop, which the solver starts from when the phi is part of a
-    /// cycle.
+    /// The type from above the loop.
     pub(crate) prior: Idx<Key>,
-    /// The value entering the loop, one of `branches`.
+    /// The value entering the loop, one of `branches`, which the solver starts from when the
+    /// phi is part of a cycle.
     pub(crate) entering: Idx<Key>,
     /// The values that reach the loop's head: the one entering it and those its back edges
     /// carry.

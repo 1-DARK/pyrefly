@@ -3149,7 +3149,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Called when the current CalcId is a member of the top SCC's iteration
     /// state. Unlike the legacy path, this:
     /// - During cold-start iteration 1, bypasses `LoopPhi` bindings by
-    ///   resolving only the prior/default index. This prevents LoopPhi from
+    ///   resolving only the value entering the loop. This prevents LoopPhi from
     ///   creating its own recursive placeholder, which would conflict with
     ///   the iterative placeholder system.
     /// - Uses `error_swallower()` during cold-start (iteration 1) because
@@ -3177,8 +3177,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // LoopPhi cold-start bypass: during iteration 1, LoopPhi's normal
         // solve path would resolve loop-body branches, hit cycle breaks, and
         // create a recursive placeholder. That conflicts with the iterative
-        // placeholder system. Instead, resolve only the prior/default value
-        // (the value from before the loop body) and use it as the answer.
+        // placeholder system. Instead, resolve only the value entering the
+        // loop, one of the phi's branches, and use it as the answer: the
+        // iterations then start from part of the fixpoint. In this iteration,
+        // the value entering a nested loop is the enclosing loop's phi,
+        // bypassed in the same way, or a value bound earlier in the flow, so
+        // resolving it does not reach a back edge.
         // On warm-start iterations (>= 2), LoopPhi goes through the normal
         // path and gets the previous iteration's answer via the iterative
         // bypass, which converges correctly.
@@ -3191,13 +3195,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             // requires the concrete type to resolve the binding table lookup.
             let key_binding = self.bindings().get::<Key>(*key_idx);
             if let Binding::LoopPhi(phi) = key_binding {
-                // Resolve the prior/default index (value from above the loop).
-                // Uses get_idx::<Key> explicitly since prior_idx is Idx<Key>.
-                let prior_answer = self.get_idx::<Key>(phi.prior);
+                // Uses get_idx::<Key> explicitly since `phi.entering` is Idx<Key>.
+                let entering_answer = self.get_idx::<Key>(phi.entering);
 
                 // Deep-force to resolve all type variables, matching the
                 // invariant that all iterative answers are deep-forced.
-                let mut forced = prior_answer.clone();
+                let mut forced = entering_answer.clone();
                 forced.visit_mut(&mut |x| self.current.solver().force_mut(x, self));
                 let answer = AnswerBox::new(forced);
 

@@ -650,6 +650,43 @@ assert_type(f(True, True), int)
 "#,
 );
 
+// The phi of an inner loop starts from the value entering that loop, not from the name's value
+// above the outer loop, which the outer loop's body overwrites.
+testcase!(
+    test_inner_loop_starts_from_value_entering_it,
+    r#"
+from typing import assert_type
+
+def f(xs: list[int], ys: list[str]) -> None:
+    n = 0
+    for x in xs:
+        n = "a"
+        for y in ys:
+            n = n + y
+        assert_type(n, str)
+"#,
+);
+
+// The value entering the outermost of several nested loops reaches the innermost one in the
+// solver's first iteration, so the depth of the nesting does not cost iterations.
+testcase!(
+    test_deeply_nested_loops_converge,
+    r#"
+from typing import Callable, assert_type
+
+def f(grid: list[list[list[list[int]]]], step: Callable[[int], bool]) -> None:
+    changed = True
+    while changed:
+        changed = False
+        for cube in grid:
+            for plane in cube:
+                for row in plane:
+                    for cell in row:
+                        changed = step(cell) or changed
+        assert_type(changed, bool)
+"#,
+);
+
 testcase!(
     test_augassign_in_loop_simple,
     r#"
