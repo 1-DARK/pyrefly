@@ -65,6 +65,9 @@ use crate::binding::binding::KeyDecoratedFunction;
 use crate::binding::binding::KeyVariance;
 use crate::binding::binding::KeyYield;
 use crate::binding::binding::KeyYieldFrom;
+use crate::binding::binding::Label;
+use crate::binding::binding::LabelId;
+use crate::binding::binding::LabelPath;
 use crate::binding::binding::MethodSelfKind;
 use crate::binding::binding::MethodThatSetsAttr;
 use crate::binding::binding::NNModuleRegistration;
@@ -2039,6 +2042,9 @@ pub(crate) struct Scopes {
     loop_heads: Vec<LoopHead>,
     /// The head of the loop being torn down, for the merge at its head.
     closing_loop_head: Option<LoopHeadId>,
+    /// The module's labels so far, by `LabelId` (see `BindingsBuilder::new_label`); they move to
+    /// the bindings when binding ends.
+    labels: Vec<Label>,
 }
 
 impl Scopes {
@@ -2054,7 +2060,13 @@ impl Scopes {
             unset_nodes: UnsetNodes::default(),
             loop_heads: Vec::new(),
             closing_loop_head: None,
+            labels: Vec::new(),
         }
+    }
+
+    /// The module's labels, for the bindings.
+    pub(crate) fn take_labels(&mut self) -> Vec<Label> {
+        mem::take(&mut self.labels)
     }
 
     fn current(&self) -> &Scope {
@@ -4967,6 +4979,8 @@ struct MergeBranchEntry {
     /// The `last_stmt_expr` of the flow this branch came from, if any.
     /// Used for type-based termination checking at solve time.
     termination_key: Option<Idx<Key>>,
+    /// The branch's path in the merge's label.
+    path: u32,
 }
 
 struct MergeItem {
@@ -5000,6 +5014,13 @@ impl PhiKey {
 }
 
 impl<'a> BindingsBuilder<'a> {
+    /// A label with its paths' termination keys, at least one of which is present.
+    fn new_label(&mut self, paths: Box<[Option<Idx<Key>>]>) -> LabelId {
+        let labels = &mut self.scopes.labels;
+        labels.push(Label { paths });
+        LabelId::new(labels.len() - 1)
+    }
+
     /// Whether a name's value in a flow is the binding `idx`.
     pub(crate) fn flow_idx_is(&self, name: &Name, flow_idx: FlowIdx, idx: Idx<Key>) -> bool {
         match flow_idx {
@@ -5121,6 +5142,9 @@ impl<'a> BindingsBuilder<'a> {
             Key::SuppressionNarrow(range),
             Binding::SuppressedException(Box::new(suppression)),
         );
+        // The join's label: the path after the body always reaches it, and the path from the
+        // `with` statement's entry does when the context manager may suppress an exception.
+        let label = Some(self.new_label(Box::new([None, Some(suppresses)])));
         for (name, before, after, value) in candidates {
             // Only this boundary creates ordinary name Phi keys at the with-statement range.
             // Nested if/try/loop merges use their own distinct statement ranges.
@@ -5136,10 +5160,8 @@ impl<'a> BindingsBuilder<'a> {
                 },
                 None,
                 JoinStyle::NarrowOf(FlowIdx::Key(value)),
-                vec![
-                    (FlowIdx::Key(after), None),
-                    (FlowIdx::Key(before), Some(suppresses)),
-                ],
+                vec![(FlowIdx::Key(after), None), (FlowIdx::Key(before), Some(1))],
+                label,
             );
             let merged = self.flow_idx_key(&name, merged);
             self.scopes
@@ -5148,7 +5170,7 @@ impl<'a> BindingsBuilder<'a> {
     }
 
     /// The idx holding the merged type, given the idxs of the branch types and, for each branch,
-    /// its idx and termination key.
+    /// its idx and its path in the merge's label `label`.
     fn merge_idxs(
         &mut self,
         name: &Name,
@@ -5156,7 +5178,8 @@ impl<'a> BindingsBuilder<'a> {
         phi_key: PhiKey,
         loop_prior: Option<FlowIdx>,
         join_style: JoinStyle<FlowIdx>,
-        branch_infos: Vec<(FlowIdx, Option<Idx<Key>>)>,
+        branch_infos: Vec<(FlowIdx, Option<u32>)>,
+        label: Option<LabelId>,
     ) -> FlowIdx {
         if branch_idxs.len() == 1 {
             // We hit this case if any of these are true:
@@ -5191,9 +5214,12 @@ impl<'a> BindingsBuilder<'a> {
                     join_style.map(|idx| self.flow_idx_key(name, *idx)),
                     branch_infos
                         .into_iter()
-                        .map(|(idx, termination_key)| BranchInfo {
+                        .map(|(idx, path)| BranchInfo {
                             value_key: self.flow_idx_key(name, idx),
-                            termination_key,
+                            reach: path.map(|path| LabelPath {
+                                label: label.expect("a path with a termination key has a label"),
+                                path,
+                            }),
                         })
                         .collect(),
                 ),
@@ -5221,6 +5247,7 @@ impl<'a> BindingsBuilder<'a> {
         phi_key: PhiKey,
         merge_style: MergeStyle,
         n_branches: usize,
+        label: Option<LabelId>,
     ) -> FlowInfo {
         let base_idx = merge_item.base.as_ref().map(|base| base.idx());
         let mut merge_branches = merge_item.branches;
@@ -5233,9 +5260,12 @@ impl<'a> BindingsBuilder<'a> {
             && let Some(base) = merge_item.base
         {
             let loop_prior = base.loop_prior;
+            // The path entering the loop has no termination key, so its number is never read.
+            let path = merge_branches.len() as u32;
             merge_branches.push(MergeBranchEntry {
                 flow_info: Some(base),
                 termination_key: None,
+                path,
             });
             (Some(loop_prior), true)
         } else {
@@ -5321,7 +5351,10 @@ impl<'a> BindingsBuilder<'a> {
             // termination key, which potentially causes us to ignore it in the Phi based
             // on Never/NoReturn type information.
             if !phi_key.is_phi(branch_idx) {
-                branch_infos.push((branch_idx, merge_branch.termination_key));
+                branch_infos.push((
+                    branch_idx,
+                    merge_branch.termination_key.map(|_| merge_branch.path),
+                ));
             }
 
             if let Some(v) = flow_info.value {
@@ -5426,6 +5459,7 @@ impl<'a> BindingsBuilder<'a> {
                     loop_prior,
                     base_idx.map_or(JoinStyle::SimpleMerge, JoinStyle::NarrowOf),
                     branch_infos.clone(),
+                    label,
                 );
                 FlowInfo {
                     value: None,
@@ -5445,6 +5479,7 @@ impl<'a> BindingsBuilder<'a> {
                     loop_prior,
                     base_idx.map_or(JoinStyle::SimpleMerge, JoinStyle::NarrowOf),
                     branch_infos.clone(),
+                    label,
                 );
                 FlowInfo {
                     value: Some(FlowValue {
@@ -5467,6 +5502,7 @@ impl<'a> BindingsBuilder<'a> {
                     loop_prior,
                     base_idx.map_or(JoinStyle::SimpleMerge, JoinStyle::ReassignmentOf),
                     branch_infos,
+                    label,
                 );
                 FlowInfo {
                     value: Some(FlowValue {
@@ -5560,6 +5596,17 @@ impl<'a> BindingsBuilder<'a> {
         // Collect all termination keys from flows (for building dense MergeItems)
         let all_termination_keys: Vec<Option<Idx<Key>>> =
             flows.iter().map(|f| f.last_stmt_expr).collect();
+        // The merge's label, through which every phi at the merge finds the termination keys of
+        // its branches' paths. A loop's last path is the one entering it. A merge none of whose
+        // paths has a termination key needs no label, since every path reaches it.
+        let label = all_termination_keys.iter().any(Option::is_some).then(|| {
+            let paths = all_termination_keys
+                .iter()
+                .copied()
+                .chain(merge_style.is_loop().then_some(None))
+                .collect();
+            self.new_label(paths)
+        });
 
         let first_last_func_def = flows.first().and_then(|f| f.last_func_def.clone());
         let last_func_def = if flows.iter().all(|f| f.last_func_def == first_last_func_def) {
@@ -5587,11 +5634,16 @@ impl<'a> BindingsBuilder<'a> {
                     } else {
                         // Each key is also its own termination key, so the join drops every
                         // branch that solves to `Never` and is `Never` only if all of them are.
+                        let label = self.new_label(keys.iter().map(|key| Some(*key)).collect());
                         let branches = keys
                             .into_iter()
-                            .map(|key| BranchInfo {
+                            .enumerate()
+                            .map(|(path, key)| BranchInfo {
                                 value_key: key,
-                                termination_key: Some(key),
+                                reach: Some(LabelPath {
+                                    label,
+                                    path: path as u32,
+                                }),
                             })
                             .collect();
                         self.insert_binding(
@@ -5668,6 +5720,7 @@ impl<'a> BindingsBuilder<'a> {
                 .map(|(i, flow_info_map)| MergeBranchEntry {
                     flow_info: flow_info_map.get(&name).cloned(),
                     termination_key: all_termination_keys[i],
+                    path: i as u32,
                 })
                 .collect();
             merge_items.insert(
@@ -5699,8 +5752,14 @@ impl<'a> BindingsBuilder<'a> {
                 promised,
                 loop_head,
             };
-            let flow_info =
-                self.merged_flow_info(name.key(), merge_item, phi_key, merge_style, n_branches);
+            let flow_info = self.merged_flow_info(
+                name.key(),
+                merge_item,
+                phi_key,
+                merge_style,
+                n_branches,
+                label,
+            );
             merged_flow_infos.insert_hashed(name, flow_info);
         }
 

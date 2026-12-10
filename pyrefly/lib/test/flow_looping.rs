@@ -1259,3 +1259,43 @@ def f(xs: list[int], c: bool) -> int:
     return 0
 "#,
 );
+
+// A merge with more than 64 paths inside a cycle. `ident(u)` reads `u`'s loop phi, which reads
+// `z`'s phi at the merge of the `if` chain. `w`'s phi joins the `else` path, the merge's 71st,
+// whose termination key `ident(v)` reads `v`'s loop phi, which reads `w`'s phi again. `z`'s phi
+// has no branch on the paths without `z`, so it reads none of their termination keys.
+#[test]
+fn test_label_with_many_paths_in_a_cycle() -> anyhow::Result<()> {
+    let arms: String = (2..70)
+        .map(|i| format!("        elif c == {i}:\n            ident(v)\n"))
+        .collect();
+    let code = format!(
+        r#"
+from typing import TypeVar, assert_type
+T = TypeVar("T")
+def ident(x: T) -> T:
+    return x
+def f(cs: list[int]) -> None:
+    u = len(cs)
+    v = len(cs)
+    for c in cs:
+        ident(u)
+        if c == 0:
+            z = c
+            w = c
+            print(c)
+        elif c == 1:
+            z = c
+            w = c + 1
+            print(c)
+{arms}        else:
+            w = c + 70
+            ident(v)
+        u = z  # E: `z` may be uninitialized
+        v = w  # E: `w` may be uninitialized
+    assert_type(u, int)
+    assert_type(v, int)
+"#
+    );
+    crate::test::util::testcase_for_macro(TestEnv::new(), &code, file!(), line!())
+}

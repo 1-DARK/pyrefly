@@ -9,6 +9,7 @@ use std::fmt;
 use std::fmt::Debug;
 use std::fmt::Display;
 use std::hash::Hash;
+use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use dupe::Dupe;
@@ -2132,6 +2133,39 @@ impl DisplayWith<Module> for KeyYield {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct KeyYieldFrom(pub(crate) TextRange);
 
+/// A point where paths of a scope's flow join, by its number among the module's labels (see
+/// `Bindings::label`). The number is stored plus one, so that a phi branch's `Option<LabelPath>`
+/// takes no more room than a `LabelPath`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct LabelId(NonZeroU32);
+
+impl LabelId {
+    pub(crate) fn new(index: usize) -> Self {
+        Self(NonZeroU32::MIN.saturating_add(index as u32))
+    }
+
+    pub(crate) fn index(self) -> usize {
+        self.0.get() as usize - 1
+    }
+}
+
+/// A merge of a scope's flow with a termination key on at least one path: for each path, the
+/// termination key that decides whether the path reaches the merge (a path without one always
+/// does). A path reaches the merge unless its key is `Never` (see
+/// `AnswersSolver::label_path_reaches`), which is a function of the keys' answers, so a label
+/// has no answer of its own.
+#[derive(Clone, Debug)]
+pub(crate) struct Label {
+    pub(crate) paths: Box<[Option<Idx<Key>>]>,
+}
+
+/// A path of a label, which decides whether a phi branch reaches the phi.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LabelPath {
+    pub(crate) label: LabelId,
+    pub(crate) path: u32,
+}
+
 impl Ranged for KeyYieldFrom {
     fn range(&self) -> TextRange {
         self.0
@@ -2488,9 +2522,10 @@ pub(crate) enum FirstUse {
 pub(crate) struct BranchInfo {
     /// The type key from this branch.
     pub(crate) value_key: Idx<Key>,
-    /// The branch's termination key, if any: it solves to `Never` when control cannot leave
-    /// the branch normally, in which case the branch is left out of the join.
-    pub(crate) termination_key: Option<Idx<Key>>,
+    /// The path of the merge's label the branch arrives by, if the branch may not reach the
+    /// merge: the path's termination key solves to `Never` when control cannot leave the branch
+    /// normally, in which case the branch is left out of the join.
+    pub(crate) reach: Option<LabelPath>,
 }
 
 #[derive(Clone, Debug)]
@@ -2919,7 +2954,8 @@ pub(crate) enum Binding {
     /// the partial-type / first-use machinery.
     ForwardToFirstUse(Idx<Key>),
     /// A phi node, representing the union of several alternative keys.
-    /// Each BranchInfo contains the value key and optional termination key from one branch.
+    /// Each BranchInfo contains the value key and, if it may not reach the merge, the label path
+    /// from one branch.
     Phi(JoinStyle<Idx<Key>>, Box<[BranchInfo]>),
     /// A phi node for a name that was defined above a loop. This can involve recursion
     /// due to reassingment in the loop, so we provide a prior idx of the type from above

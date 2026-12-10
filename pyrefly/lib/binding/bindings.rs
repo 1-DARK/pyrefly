@@ -112,6 +112,8 @@ use crate::binding::binding::KeyUndecoratedFunction;
 use crate::binding::binding::KeyYield;
 use crate::binding::binding::KeyYieldFrom;
 use crate::binding::binding::Keyed;
+use crate::binding::binding::Label;
+use crate::binding::binding::LabelId;
 use crate::binding::binding::LambdaKind;
 use crate::binding::binding::LambdaParamId;
 use crate::binding::binding::LastPath;
@@ -473,6 +475,8 @@ pub(crate) struct Bindings {
     /// The merges that paths on which a name is unset pass through, read by deferred
     /// initialization checks.
     unset_nodes: UnsetNodes,
+    /// The module's labels, by `LabelId`.
+    labels: Box<[Label]>,
     /// Names that a function or class body declares `global`, and so may rebind or delete.
     global_declarations: SmallSet<Name>,
     /// See `Bindings::environment_definitions`.
@@ -906,6 +910,10 @@ impl Bindings {
         &self.unset_nodes
     }
 
+    pub(crate) fn label(&self, label: LabelId) -> &Label {
+        &self.labels[label.index()]
+    }
+
     /// Names that a function or class body declares `global`, and so may rebind or delete.
     pub(crate) fn global_declarations(&self) -> &SmallSet<Name> {
         &self.global_declarations
@@ -1246,6 +1254,7 @@ impl Bindings {
 
         let unused_imports = builder.scopes.collect_module_unused_imports();
         builder.record_unused_imports(unused_imports);
+        let labels = builder.scopes.take_labels().into_boxed_slice();
         let (scope_trace, unset_nodes) = builder.scopes.finish();
 
         let exported = exports.exports(lookup);
@@ -1331,6 +1340,7 @@ impl Bindings {
             },
             module_deletes,
             unset_nodes,
+            labels,
             global_declarations: builder.global_declarations,
             environment_definitions: builder.environment_definitions,
             environment_names: builder.environment_names,
@@ -1417,7 +1427,7 @@ impl BindingTable {
         let phi_idx = self.types.0.insert(Key::Anywhere(Box::new((name, range))));
         let new_branch = BranchInfo {
             value_key: idx,
-            termination_key: None,
+            reach: None,
         };
         match self.types.1.insert_if_missing(phi_idx, || {
             Binding::Phi(JoinStyle::SimpleMerge, Box::new([]))

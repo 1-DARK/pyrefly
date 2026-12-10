@@ -178,6 +178,7 @@ use crate::binding::binding::KeyTParams;
 use crate::binding::binding::KeyTypeAlias;
 use crate::binding::binding::KeyUndecoratedFunction;
 use crate::binding::binding::Keyed;
+use crate::binding::binding::LabelPath;
 use crate::binding::binding::LastPath;
 use crate::binding::binding::LastStmt;
 use crate::binding::binding::LegacyTypeParamSource;
@@ -7095,6 +7096,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     // Helper functions for binding_to_type_info
     // -------------------------------------------------------------------------
 
+    /// Whether a path reaches its label: unless its termination key is `Never`.
+    #[inline]
+    fn label_path_reaches(&self, path: LabelPath) -> bool {
+        self.bindings().label(path.label).paths[path.path as usize]
+            .is_none_or(|key| !self.get_idx(key).ty().is_never())
+    }
+
     /// Handle `Binding::Phi` in binding_to_type_info - join multiple branches.
     /// The `#[inline(never)]` annotation is intentional to reduce stack frame size.
     #[inline(never)]
@@ -7119,9 +7127,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// The answers of the branches that a `Phi` joins, each with its branch. A single branch is
-    /// always joined. Otherwise a branch is left out when its termination key solves to `Never`
-    /// (such as a `NoReturn` call), or when it is an `@overload` signature other than the one
-    /// that accumulates all of them.
+    /// always joined. Otherwise a branch is left out when its path of the merge's label does not
+    /// reach the merge (its termination key solves to `Never`, such as after a `NoReturn` call),
+    /// or when it is an `@overload` signature other than the one that accumulates all of them.
+    ///
+    /// Each branch's value, and then the termination key of its path, are solved branch by branch
+    /// in order. The label's other paths are those on which the name is unset: they carry no value
+    /// to join, so their keys are left alone.
     pub(crate) fn phi_branch_answers<'b>(
         &'b self,
         branches: &'b [BranchInfo],
@@ -7131,8 +7143,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             let answer = self.get_idx(branch.value_key);
             let joined = !filtered
                 || (branch
-                    .termination_key
-                    .is_none_or(|key| !self.get_idx(key).ty().is_never())
+                    .reach
+                    .is_none_or(|path| self.label_path_reaches(path))
                     && (matches!(answer.ty(), Type::Overload(_)) || !answer.ty().is_overload()));
             joined.then_some((branch, answer))
         })
