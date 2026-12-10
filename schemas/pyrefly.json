@@ -274,6 +274,10 @@
           "type": "boolean",
           "default": false
         },
+        "django-settings-module": {
+          "description": "Django settings module used to resolve AUTH_USER_MODEL for HttpRequest.user and get_user_model().",
+          "type": "string"
+        },
         "django-model-modules": {
           "description": "Modules that contain Django model definitions. Pyrefly loads these modules to discover cross-module reverse relationships.",
           "type": "array",

@@ -962,6 +962,10 @@ pub struct ConfigFile {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub django_model_modules: Vec<ModuleName>,
 
+    /// Django settings module used to resolve AUTH_USER_MODEL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub django_settings_module: Option<ModuleName>,
+
     /// Runtime-only metadata. Populated by `resolve_unconfigured_config`
     /// when this `ConfigFile` was synthesized rather than loaded from a
     /// `pyrefly.toml` / `[tool.pyrefly]` section, and by the `--preset`
@@ -1030,6 +1034,7 @@ impl Default for ConfigFile {
             skip_lsp_config_indexing: false,
             extra_file_extensions: Vec::new(),
             django_model_modules: Vec::new(),
+            django_settings_module: None,
             synthesized_preset_reason: None,
             extended_config_paths: Vec::new(),
         }
@@ -3308,6 +3313,7 @@ mod tests {
                 skip_lsp_config_indexing: false,
                 extra_file_extensions: Vec::new(),
                 django_model_modules: Vec::new(),
+                django_settings_module: None,
                 synthesized_preset_reason: None,
                 extended_config_paths: Vec::new(),
             }
@@ -3659,6 +3665,7 @@ mod tests {
             skip_lsp_config_indexing: false,
             extra_file_extensions: Vec::new(),
             django_model_modules: Vec::new(),
+            django_settings_module: None,
             synthesized_preset_reason: None,
             extended_config_paths: Vec::new(),
         };
@@ -3747,6 +3754,7 @@ mod tests {
             skip_lsp_config_indexing: false,
             extra_file_extensions: Vec::new(),
             django_model_modules: Vec::new(),
+            django_settings_module: None,
             synthesized_preset_reason: None,
             extended_config_paths: Vec::new(),
         };
@@ -5140,7 +5148,7 @@ output-format = "omit-errors"
             fs::write(
                 &path,
                 format!(
-                    "{prefix}django-model-modules = [\"authors.models\", \"app.books.models\"]"
+                    "{prefix}django-model-modules = [\"authors.models\", \"app.books.models\"]\ndjango-settings-module = \"project.settings\""
                 ),
             )
             .unwrap();
@@ -5152,6 +5160,10 @@ output-format = "omit-errors"
                     .iter()
                     .map(ConfigError::get_message)
                     .collect::<Vec<_>>()
+            );
+            assert_eq!(
+                config.django_settings_module,
+                Some(ModuleName::from_str("project.settings")),
             );
             assert_eq!(
                 config.django_model_modules,

@@ -336,6 +336,7 @@ pub(crate) struct TestEnv {
     extra_file_extensions: Vec<String>,
     replace_imports_with_any: Vec<String>,
     django_model_modules: Vec<ModuleName>,
+    django_settings_module: Option<ModuleName>,
     /// The `Require` level passed to `run()` in `to_state()`. Controls whether
     /// IDE features (indexing, hover) are enabled. Defaults to `Require::Everything`.
     run_require: Require,
@@ -436,6 +437,7 @@ impl TestEnv {
             extra_file_extensions: Vec::new(),
             replace_imports_with_any: Vec::new(),
             django_model_modules: Vec::new(),
+            django_settings_module: None,
             run_require: Require::Everything,
             thread_count: TEST_THREAD_COUNT,
         }
@@ -946,6 +948,11 @@ impl TestEnv {
         self
     }
 
+    pub(crate) fn with_django_settings_module(mut self, module: &str) -> Self {
+        self.django_settings_module = Some(ModuleName::from_str(module));
+        self
+    }
+
     pub(crate) fn with_django_model_modules(mut self, modules: &[&str]) -> Self {
         self.django_model_modules = modules.iter().map(|x| ModuleName::from_str(x)).collect();
         self
@@ -1257,6 +1264,7 @@ impl TestEnv {
         }
         config.extra_file_extensions = self.extra_file_extensions.clone();
         config.django_model_modules = self.django_model_modules.clone();
+        config.django_settings_module = self.django_settings_module;
         let mut sourcedb = MapDatabase::new(config.get_sys_info());
         for (name, path, _) in self.modules.iter() {
             sourcedb.insert(*name, path.dupe());

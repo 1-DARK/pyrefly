@@ -1065,6 +1065,27 @@ at the cost of some language server features that rely on a full project index.
 
 <Since version="1.6.0">
 
+### `django-settings-module`
+
+Specifies the Django settings module. Pyrefly reads its `AUTH_USER_MODEL` to type
+`HttpRequest.user` and `get_user_model()`.
+
+```toml
+django-settings-module = "myproject.settings"
+```
+
+`AUTH_USER_MODEL = "accounts.User"` resolves to `accounts.models.User`. For nested
+apps, include the model module in `django-model-modules`. Custom `AppConfig.label`
+values and dynamically computed settings are not supported.
+
+- Type: module name
+- Default: unset
+- Flag equivalent: none
+
+</Since>
+
+<Since version="1.6.0">
+
 ### `django-model-modules`
 
 Lists modules that declare Django models. Pyrefly uses these modules to discover reverse

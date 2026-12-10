@@ -893,6 +893,8 @@ struct ModuleData {
     tensor_shapes: Option<bool>,
     /// The Django model module list read during solving, tracked as a find-only dependency.
     django_model_modules: Option<Vec<ModuleName>>,
+    /// The settings module read during solving. The outer option tracks whether it was read.
+    django_settings_module: Option<Option<ModuleName>>,
 }
 
 #[derive(Debug)]
@@ -927,6 +929,8 @@ struct ModuleDataMut {
     tensor_shapes: RwLock<Option<bool>>,
     /// `None` means this module has not read the Django model module list during solving.
     django_model_modules: RwLock<Option<Vec<ModuleName>>>,
+    /// The settings module read during solving. The outer option tracks whether it was read.
+    django_settings_module: RwLock<Option<Option<ModuleName>>>,
 }
 
 impl ModuleData {
@@ -944,6 +948,7 @@ impl ModuleData {
             rdeps: Mutex::new(self.rdeps.dupe()),
             tensor_shapes: RwLock::new(self.tensor_shapes),
             django_model_modules: RwLock::new(self.django_model_modules.clone()),
+            django_settings_module: RwLock::new(self.django_settings_module),
         }
     }
 }
@@ -960,6 +965,7 @@ impl ModuleDataMut {
             rdeps: Default::default(),
             tensor_shapes: RwLock::new(None),
             django_model_modules: RwLock::new(None),
+            django_settings_module: RwLock::new(None),
         }
     }
 
@@ -975,6 +981,7 @@ impl ModuleDataMut {
             rdeps,
             tensor_shapes,
             django_model_modules,
+            django_settings_module,
         } = self;
         ModuleData {
             handle,
@@ -985,6 +992,7 @@ impl ModuleDataMut {
             rdeps: rdeps.into_inner(),
             tensor_shapes: tensor_shapes.into_inner(),
             django_model_modules: django_model_modules.into_inner(),
+            django_settings_module: django_settings_module.into_inner(),
         }
     }
 
@@ -1870,6 +1878,7 @@ impl<'a> Transaction<'a> {
             let _imports = mem::take(&mut *imports_lock);
             let deps = mem::take(&mut *deps_lock);
             *module_data.django_model_modules.write() = None;
+            *module_data.django_settings_module.write() = None;
             guard.rebuild(clear_ast, self.data.now, &mut module_data.old.lock());
             for dep_handle in deps.keys() {
                 let mut rdeps = self.get_module(dep_handle).rdeps.lock();
@@ -1984,6 +1993,15 @@ impl<'a> Transaction<'a> {
                     .read()
                     .as_ref()
                     .is_some_and(|previous| *previous != config.django_model_modules);
+            }
+
+            if !is_dirty {
+                is_dirty = module_data
+                    .django_settings_module
+                    .read()
+                    .is_some_and(|previous| {
+                        previous != module_data.config.read().django_settings_module
+                    });
             }
 
             // Re-check the find-only `tensor_shapes` dependency: whether
@@ -4364,6 +4382,12 @@ impl<'a> LookupAnswer for TransactionHandle<'a> {
                     .map(|module_data| ModuleKey::new(module, module_data.handle.path()))
             })
             .collect()
+    }
+
+    fn django_settings_module(&self) -> Option<ModuleName> {
+        let module = self.module_data.config.read().django_settings_module;
+        *self.module_data.django_settings_module.write() = Some(module);
+        module
     }
 
     fn error_display_config(&self) -> Arc<ErrorDisplayConfig> {

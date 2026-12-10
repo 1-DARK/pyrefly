@@ -149,11 +149,12 @@ enum SqlNullRule {
     Default,
 }
 
-/// A call whose result type the Django hooks compute from its argument types.
+/// A call whose result type the Django hooks specialize.
 #[derive(Clone, Copy)]
 pub(crate) enum DjangoCall {
     Annotate,
     Aggregate,
+    GetUserModel,
     Expression(ExpressionTypeRule),
 }
 
@@ -204,8 +205,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         })
     }
 
-    fn django_query_call(&self, metadata: &FuncMetadata) -> Option<DjangoCall> {
+    fn django_function_call(&self, metadata: &FuncMetadata) -> Option<DjangoCall> {
         let symbol = metadata.kind.to_func_symbol(self)?;
+        if symbol.cls.is_none()
+            && symbol.module.name().as_str() == "django.contrib.auth"
+            && symbol.name.as_str() == "get_user_model"
+        {
+            return Some(DjangoCall::GetUserModel);
+        }
         let cls = symbol.cls.as_ref()?;
         if cls.is(KnownClass::DjangoQuerySet) || cls.is(KnownClass::DjangoManager) {
             if symbol.name == ANNOTATE {
@@ -224,7 +231,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     pub(crate) fn django_call(&self, callee: &Type) -> Option<DjangoCall> {
         if let Some(call) = callee
             .toplevel_func_metadata()
-            .and_then(|metadata| self.django_query_call(metadata))
+            .and_then(|metadata| self.django_function_call(metadata))
         {
             return Some(call);
         }
@@ -233,6 +240,45 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         };
         let (rule, _) = self.django_expression_rule(cls.class_object())?;
         Some(DjangoCall::Expression(rule))
+    }
+
+    /// Resolve a literal AUTH_USER_MODEL without importing Django at runtime.
+    pub(crate) fn django_user_model(&self) -> Option<Class> {
+        let (settings, model_modules) = self.django_auth_config()?;
+        self.exports.module_exists(settings).finding()?;
+        let (app_label, model_name) =
+            match self.try_get_from_export(settings, Name::new_static("AUTH_USER_MODEL")) {
+                Some(Type::Literal(lit)) => {
+                    let Lit::Str(value) = &lit.value else {
+                        return None;
+                    };
+                    value.split_once('.')?
+                }
+                None => ("auth", "User"),
+                _ => return None,
+            };
+        if !is_python_identifier(app_label) || !is_python_identifier(model_name) {
+            return None;
+        }
+        let module = if app_label == "auth" {
+            ModuleName::from_str("django.contrib.auth.models")
+        } else {
+            ModuleName::from_str(&format!("{app_label}.models"))
+        };
+        let modules = iter::once(module).chain(model_modules.into_iter().filter_map(|module| {
+            let name = module.name();
+            let app = name.as_str().strip_suffix(".models")?.rsplit('.').next()?;
+            (app == app_label).then_some(name)
+        }));
+        for module in modules {
+            if let Some(Type::ClassDef(cls)) =
+                self.try_get_from_export(module, Name::new(model_name))
+                && self.get_metadata_for_class(cls).is_django_model()
+            {
+                return Some(*cls);
+            }
+        }
+        None
     }
 
     /// Resolve aggregate values with the same expression rules as model annotations.
@@ -1280,6 +1326,24 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         cls: &ClassType,
         name: &Name,
     ) -> Option<ClassAttribute> {
+        if name.as_str() == "user"
+            && let Some(member) =
+                self.get_class_member_with_defining_class(cls.class_object(), name)
+            && member.defining_class.is(KnownClass::DjangoHttpRequest)
+        {
+            let mut attribute =
+                self.as_instance_attribute(name, member.value.as_ref(), &Instance::of_class(cls));
+            if let ClassAttribute::ReadWrite { read_type, .. } = &mut attribute
+                && let Some(user) = self.django_user_model()
+                && let Some(Type::ClassDef(anonymous)) = self.try_get_from_export(
+                    ModuleName::from_str("django.contrib.auth.models"),
+                    Name::new_static("AnonymousUser"),
+                )
+            {
+                *read_type = self.union(self.instantiate(&user), self.instantiate(anonymous));
+                return Some(attribute);
+            }
+        }
         match cls.django_specialization()? {
             DjangoSpecialization::Expression { .. } => None,
             DjangoSpecialization::Field {

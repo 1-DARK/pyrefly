@@ -8,6 +8,7 @@
 #![cfg(test)]
 mod aggregate;
 mod annotate;
+mod auth;
 mod auto_generated_fields;
 mod config;
 mod enums;

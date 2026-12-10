@@ -1460,6 +1460,9 @@ pub(crate) trait LookupAnswer: Sized {
     /// Return the configured Django model modules that can currently be resolved.
     fn django_model_modules(&self) -> Vec<ModuleKey>;
 
+    /// Return the configured Django settings module and track configuration changes.
+    fn django_settings_module(&self) -> Option<ModuleName>;
+
     /// Resolved diagnostic policy of the module being solved, not its importer.
     fn error_display_config(&self) -> Arc<ErrorDisplayConfig>;
 

@@ -4102,6 +4102,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         };
 
         let result = match django_call {
+            Some(DjangoCall::GetUserModel) => self
+                .django_user_model()
+                .map(|cls| self.heap.mk_class_def(cls))
+                .unwrap_or(result),
             Some(DjangoCall::Expression(rule)) => {
                 self.apply_django_expression_call(result, rule, &args, &kws, errors)
             }
