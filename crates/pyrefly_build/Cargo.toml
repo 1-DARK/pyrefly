@@ -10,7 +10,7 @@ repository = "https://github.com/pyrefly-org/pyrefly"
 license = "MIT"
 
 [dependencies]
-anyhow = "1.0.104"
+anyhow = "1.0.105"
 derive_more = { version = "2.1.1", features = ["full"] }
 dupe = "0.9.1"
 itertools = "0.15.0"
