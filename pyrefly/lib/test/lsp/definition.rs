@@ -1688,7 +1688,6 @@ Definition Result:
     );
 }
 
-// Bug: the keyword in `case Foo(x=0)` goes to itself, not to the attribute `Foo.x`.
 #[test]
 fn pattern_match_test() {
     let code = r#"
@@ -1714,8 +1713,8 @@ def test(o: Any) -> None:
 8 |     case Foo(x=0): pass
                  ^
 Definition Result:
-8 |     case Foo(x=0): pass
-                 ^
+4 |   x: int
+      ^
 
 10 |     case [*args]: pass
                 ^

@@ -691,9 +691,6 @@ pub(crate) enum PatternMatchParameterKind {
     // Name defined using `as`
     // ex: `x` in `case ... as x: ...`, or `x` in `case x: ...`
     AsName,
-    // Name defined using keyword argument pattern
-    // ex: `x` in `case Foo(x=1): ...`
-    KeywordArgName,
     // Name defined using `*` pattern
     // ex: `x` in `case [*x]: ...`
     StarName,
@@ -772,6 +769,9 @@ pub(crate) enum IdentifierContext {
     /// An identifier appeared in a `global` or `nonlocal` statement.
     /// ex: `x` in `global x` or `nonlocal x`.
     MutableCapture,
+    /// An identifier appeared as the attribute name of a keyword in a class pattern.
+    /// ex: `x` in `case Foo(x=1): ...`, which looks up attribute `x` on the matched subject.
+    ClassPatternKeyword,
 }
 
 impl IdentifierContext {
@@ -941,7 +941,7 @@ impl IdentifierWithContext {
     fn from_pattern_match_keyword(id: &Identifier) -> Self {
         Self {
             identifier: id.clone(),
-            context: IdentifierContext::PatternMatch(PatternMatchParameterKind::KeywordArgName),
+            context: IdentifierContext::ClassPatternKeyword,
         }
     }
 
@@ -1580,6 +1580,9 @@ impl<'a> Transaction<'a> {
             }
             IdentifierContext::MutableCapture => {
                 ResolutionKind::Key(Key::MutableCapture(ShortIdentifier::new(identifier)))
+            }
+            IdentifierContext::ClassPatternKeyword => {
+                ResolutionKind::Key(Key::Anon(identifier.range))
             }
             // A keyword name resolves to the matched parameter's declaration when
             // possible; otherwise it falls back to the selected call signature.
@@ -3860,6 +3863,33 @@ impl<'a> Transaction<'a> {
                     identifier.id(),
                     preference,
                 )?)
+            }
+            Some(IdentifierWithContext {
+                identifier,
+                context: IdentifierContext::ClassPatternKeyword,
+            }) => {
+                let answers = self
+                    .get_answers(handle)
+                    .ok_or(EmptyResponseReason::AnswersNotFound)?;
+                let bindings = answers.bindings();
+                let key = Key::Anon(identifier.range);
+                if bindings.is_valid_key(&key)
+                    && let Binding::PatternMatchClassKeyword(pattern) =
+                        bindings.get(bindings.key_to_idx(&key))
+                    && let Some(subject_type) = answers.get_type_at(pattern.2)
+                {
+                    self.find_attribute_definition_for_base_type(
+                        handle,
+                        preference,
+                        subject_type,
+                        identifier.id(),
+                    )
+                } else {
+                    Err(EmptyResponseReason::DefinitionNotFound {
+                        name: identifier.id.to_string(),
+                        context: DefinitionContext::Attribute,
+                    })
+                }
             }
             Some(IdentifierWithContext {
                 identifier,

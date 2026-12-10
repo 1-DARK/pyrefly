@@ -8169,6 +8169,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 // TODO: check that value matches class
                 // TODO: check against duplicate keys (optional)
                 let binding = self.get_idx(x.2);
+                self.record_attribute_definition_index(
+                    binding.ty(),
+                    &x.1.id,
+                    x.1.range,
+                    AttributeReferenceKind::KeywordArgument,
+                );
                 self.attr_infer(binding, &x.1.id, x.1.range, errors, None)
                     .into_ty()
             }

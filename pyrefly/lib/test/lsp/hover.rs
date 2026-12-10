@@ -6077,7 +6077,6 @@ connect(timeout=1)
     );
 }
 
-// Bug: hover on a class pattern keyword shows nothing, not the attribute `A.x`.
 #[test]
 fn hover_class_pattern_keyword() {
     let code = r#"
@@ -6090,14 +6089,5 @@ def f(v: object) -> None:
             pass
 "#;
     let report = get_batched_lsp_operations_report(&[("main", code)], get_test_report);
-    assert_eq!(
-        r#"
-# main.py
-6 |         case A(x=1):
-                   ^
-None
-"#
-        .trim(),
-        report.trim(),
-    );
+    assert!(report.contains("(attribute) x: int"), "got: {report}");
 }

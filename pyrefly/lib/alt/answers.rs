@@ -133,7 +133,8 @@ pub struct Index {
     pub constructor_references: SmallMap<ModulePath, Vec<IndexedAttributeReference>>,
     /// String literals that name attributes, including attributes declared in this module.
     pub(crate) string_literal_references: SmallMap<ModulePath, Vec<IndexedAttributeReference>>,
-    /// Constructor keywords that refer to class fields, including fields defined in this module.
+    /// Constructor and class pattern keywords that refer to attributes, including attributes
+    /// defined in this module.
     pub(crate) keyword_argument_references: SmallMap<ModulePath, Vec<IndexedAttributeReference>>,
     /// A map from (child method range) to a list of parent method definitions (ModulePath, parent method).
     /// This is used to find reimplementations when doing find-references on parent methods.
@@ -186,7 +187,9 @@ pub(crate) enum AttributeReferenceKind {
     /// A string literal that names the attribute: an entry in the owning class's `__slots__`
     /// binding, or a key of a TypedDict whose field the attribute is.
     StringLiteral,
-    /// A keyword argument to a synthesized `__init__` or `__new__` that refers to a class field.
+    /// A keyword that names an attribute without spelling `x.attr`: a keyword argument to a
+    /// synthesized `__init__` or `__new__` that refers to a class field, or a keyword in a class
+    /// pattern, as in `case Foo(attr=1)`.
     KeywordArgument,
 }
 

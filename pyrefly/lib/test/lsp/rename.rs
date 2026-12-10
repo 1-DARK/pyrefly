@@ -2216,8 +2216,6 @@ No definition
     );
 }
 
-// Bug: a class pattern keyword is not resolved as a lookup of the attribute, so renaming the
-// attribute skips `case A(x=1)`, and renaming from the keyword renames only the keyword.
 #[test]
 fn test_rename_attribute_updates_class_pattern_keywords() {
     assert_eq!(
@@ -2234,10 +2232,8 @@ fn test_rename_attribute_updates_class_pattern_keywords() {
             ],
             "x"
         ),
-        r#"From lib.py:4:5:
+        r#"From lib.py:4:5, main.py:4:16:
 lib.py:4:     renamed: int
-
-From main.py:4:16:
 main.py:4:         case A(renamed=1):
 "#,
     );
@@ -2249,10 +2245,8 @@ main.py:4:         case A(renamed=1):
             )],
             "x"
         ),
-        r#"From main.py:2:5:
+        r#"From main.py:2:5, main.py:5:16:
 main.py:2:     renamed: int = 0
-
-From main.py:5:16:
 main.py:5:         case A(renamed=1):
 "#,
     );
@@ -2352,8 +2346,7 @@ main.py:5: A(renamed=1)
     );
 }
 
-// Bug: renaming `A.x` skips `case A(x=1)`, and renaming from the keyword renames only the keyword.
-// `B.x` must keep its name.
+/// The subject narrows to `A`, so `B.x` keeps its name.
 #[test]
 fn test_rename_attribute_updates_class_pattern_keywords_of_one_class() {
     assert_eq!(
@@ -2364,20 +2357,16 @@ fn test_rename_attribute_updates_class_pattern_keywords_of_one_class() {
             )],
             "x"
         ),
-        r#"From main.py:2:5:
+        r#"From main.py:2:5, main.py:7:16:
 main.py:2:     renamed: int = 0
+main.py:7:         case A(renamed=1):
 
 From main.py:4:5:
 main.py:4:     renamed: int = 0
-
-From main.py:7:16:
-main.py:7:         case A(renamed=1):
 "#,
     );
 }
 
-// Bug: renaming `Base.x` skips `case A(x=1)`, and renaming from the keyword renames only the
-// keyword.
 #[test]
 fn test_rename_inherited_attribute_updates_class_pattern_keywords() {
     assert_eq!(
@@ -2394,10 +2383,8 @@ fn test_rename_inherited_attribute_updates_class_pattern_keywords() {
             ],
             "x"
         ),
-        r#"From lib.py:2:5:
+        r#"From lib.py:2:5, main.py:4:16:
 lib.py:2:     renamed: int = 0
-
-From main.py:4:16:
 main.py:4:         case A(renamed=1):
 "#,
     );
