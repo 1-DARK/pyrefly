@@ -2054,9 +2054,6 @@ main.py:2: f({"renamed": "s"})
     );
 }
 
-// Bug: a constructor call keyword does not resolve to the parameter of the `__init__` or
-// `__new__` that the call invokes. Rename from the keyword skips the keyword itself, and if the
-// parameter is not in the class's own `__init__`, it renames the class instead.
 #[test]
 fn test_rename_constructor_parameter_updates_keyword_arguments() {
     assert_eq!(
@@ -2070,12 +2067,9 @@ fn test_rename_constructor_parameter_updates_keyword_arguments() {
             ],
             "x"
         ),
-        r#"From lib.py:2:24:
+        r#"From lib.py:2:24, main.py:2:3:
 lib.py:2:     def __init__(self, renamed: int) -> None: ...
 main.py:2: A(renamed=1)
-
-From main.py:2:3:
-lib.py:2:     def __init__(self, renamed: int) -> None: ...
 "#,
     );
     assert_eq!(
@@ -2089,13 +2083,9 @@ lib.py:2:     def __init__(self, renamed: int) -> None: ...
             ],
             "x"
         ),
-        r#"From lib.py:2:22:
+        r#"From lib.py:2:22, main.py:2:3:
 lib.py:2:     def __new__(cls, renamed: int):
-
-From main.py:2:3:
-lib.py:1: class renamed:
-main.py:1: from lib import renamed
-main.py:2: renamed(x=1)
+main.py:2: A(renamed=1)
 "#,
     );
     assert_eq!(
@@ -2109,13 +2099,9 @@ main.py:2: renamed(x=1)
             ],
             "x"
         ),
-        r#"From lib.py:2:24:
+        r#"From lib.py:2:24, main.py:2:3:
 lib.py:2:     def __init__(self, renamed: int) -> None: ...
-
-From main.py:2:3:
-lib.py:3: class renamed(Base): ...
-main.py:1: from lib import renamed
-main.py:2: renamed(x=1)
+main.py:2: A(renamed=1)
 "#,
     );
     assert_eq!(
@@ -2145,18 +2131,13 @@ main.py:4:         super().__init__(renamed=1)
             )],
             "x"
         ),
-        r#"From main.py:2:24:
+        r#"From main.py:2:24, main.py:3:3:
 main.py:2:     def __init__(self, renamed: int) -> None: ...
 main.py:3: A(renamed=1)
-
-From main.py:3:3:
-main.py:2:     def __init__(self, renamed: int) -> None: ...
 "#,
     );
 }
 
-// Bug: the keyword lookup reads only the body of the called class, so a keyword that sets an
-// inherited field resolves to the class, and renaming from it renames the class.
 #[test]
 fn test_rename_inherited_field_updates_keyword_arguments() {
     assert_eq!(
@@ -2170,14 +2151,9 @@ fn test_rename_inherited_field_updates_keyword_arguments() {
             ],
             "x"
         ),
-        r#"From lib.py:4:5:
+        r#"From lib.py:4:5, main.py:2:3:
 lib.py:4:     renamed: int
 main.py:2: A(renamed=1)
-
-From main.py:2:3:
-lib.py:6: class renamed(Base):
-main.py:1: from lib import renamed
-main.py:2: renamed(x=1)
 "#,
     );
     assert_eq!(
@@ -2191,14 +2167,9 @@ main.py:2: renamed(x=1)
             ],
             "x"
         ),
-        r#"From lib.py:3:5, main.py:2:8:
+        r#"From lib.py:3:5, main.py:2:3, main.py:2:8:
 lib.py:3:     renamed: int
 main.py:2: A(renamed=1).renamed
-
-From main.py:2:3:
-lib.py:4: class renamed(Base): ...
-main.py:1: from lib import renamed
-main.py:2: renamed(x=1).x
 "#,
     );
     assert_eq!(
@@ -2209,20 +2180,14 @@ main.py:2: renamed(x=1).x
             )],
             "x"
         ),
-        r#"From main.py:4:5:
+        r#"From main.py:4:5, main.py:6:3:
 main.py:4:     renamed: int
 main.py:6: A(renamed=1)
-
-From main.py:6:3:
-main.py:5: class renamed(Base): ...
-main.py:6: renamed(x=1)
 "#,
     );
 }
 
 /// A keyword that only `**kwargs` accepts names no declaration.
-// Bug: from `x=`, rename renames the class attribute but not the keyword itself. From `y=`, it
-// renames the function.
 #[test]
 fn test_rename_keyword_without_parameter() {
     assert_eq!(
@@ -2233,8 +2198,11 @@ fn test_rename_keyword_without_parameter() {
             )],
             "x"
         ),
-        r#"From main.py:2:5, main.py:4:3:
+        r#"From main.py:2:5:
 main.py:2:     renamed: int = 0
+
+From main.py:4:3 (prepare rename refused):
+No definition
 "#,
     );
     assert_eq!(
@@ -2242,9 +2210,8 @@ main.py:2:     renamed: int = 0
             &[("main.py", "def f(**kwargs: int) -> None: ...\nf(y=1)\n")],
             "y"
         ),
-        r#"From main.py:2:3:
-main.py:1: def renamed(**kwargs: int) -> None: ...
-main.py:2: renamed(y=1)
+        r#"From main.py:2:3 (prepare rename refused):
+No definition
 "#,
     );
 }
@@ -2311,20 +2278,21 @@ main.py:2: f(renamed=1)
     );
 }
 
-// Bug: `object.__init__` takes no keyword, so `x=` names nothing. Rename from `x=` renames the
-// class attribute but not the keyword.
+/// `object.__init__` takes no keyword, so `x=` names nothing.
 #[test]
 fn test_rename_keyword_to_object_constructor() {
     assert_eq!(
         rename_from_each_occurrence(&[("main.py", "class A:\n    x: int = 0\nA(x=1)\n")], "x"),
-        r#"From main.py:2:5, main.py:3:3:
+        r#"From main.py:2:5:
 main.py:2:     renamed: int = 0
+
+From main.py:3:3 (prepare rename refused):
+No definition
 "#,
     );
 }
 
-// Bug: the synthesized `__init__` leaves out a field with `init=False`, so `x=` names nothing.
-// Rename from `x=` renames the field but not the keyword.
+/// The synthesized `__init__` leaves out a field with `init=False`, so `x=` names nothing.
 #[test]
 fn test_rename_keyword_to_dataclass_field_without_init() {
     assert_eq!(
@@ -2335,13 +2303,15 @@ fn test_rename_keyword_to_dataclass_field_without_init() {
             )],
             "x"
         ),
-        r#"From main.py:4:5, main.py:5:3:
+        r#"From main.py:4:5:
 main.py:4:     renamed: int = field(init=False)
+
+From main.py:5:3 (prepare rename refused):
+No definition
 "#,
     );
 }
 
-// Bug: the keyword resolves to the called instance, not to the `__call__` parameter.
 #[test]
 fn test_rename_call_parameter_updates_instance_keyword_arguments() {
     assert_eq!(
@@ -2352,18 +2322,15 @@ fn test_rename_call_parameter_updates_instance_keyword_arguments() {
             )],
             "x"
         ),
-        r#"From main.py:2:24:
+        r#"From main.py:2:24, main.py:4:3:
 main.py:2:     def __call__(self, renamed: int) -> None: ...
-
-From main.py:4:3:
-main.py:3: renamed = C()
-main.py:4: renamed(x=1)
+main.py:4: c(renamed=1)
 "#,
     );
 }
 
-// Bug: the call passes `x` to both `__new__` and `__init__`, but the keyword resolves only to the
-// `__init__` parameter, so rename from the `__new__` parameter skips `A(x=1)`.
+// Bug: the call passes `x` to both `__new__` and `__init__`, so rename must rename both
+// parameters. Rename from one parameter renames the keyword but not the other parameter.
 #[test]
 fn test_rename_keyword_to_new_and_init() {
     assert_eq!(
@@ -2376,13 +2343,11 @@ fn test_rename_keyword_to_new_and_init() {
         ),
         r#"From main.py:2:22:
 main.py:2:     def __new__(cls, renamed: int):
-
-From main.py:4:24:
-main.py:4:     def __init__(self, renamed: int) -> None: ...
 main.py:5: A(renamed=1)
 
-From main.py:5:3:
+From main.py:4:24, main.py:5:3:
 main.py:4:     def __init__(self, renamed: int) -> None: ...
+main.py:5: A(renamed=1)
 "#,
     );
 }
@@ -2434,6 +2399,35 @@ lib.py:2:     renamed: int = 0
 
 From main.py:4:16:
 main.py:4:         case A(renamed=1):
+"#,
+    );
+}
+
+/// A keyword names a parameter of what the call invokes, also when that is declared in another
+/// module than the callee: the `__call__` of the wrapper that a decorator returns.
+#[test]
+fn test_rename_parameter_of_decorated_function_with_wrapper_parameter() {
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                (
+                    "other.py",
+                    "class Wrapper:\n    def __call__(self, x: int) -> None: ...\n"
+                ),
+                (
+                    "lib.py",
+                    "from typing import Callable\nfrom other import Wrapper\ndef deco(f: Callable[..., object]) -> Wrapper: ...\n@deco\ndef f(x: int) -> None: ...\n"
+                ),
+                ("main.py", "from lib import f\nf(x=1)\n"),
+            ],
+            "x"
+        ),
+        r#"From other.py:2:24, main.py:2:3:
+main.py:2: f(renamed=1)
+other.py:2:     def __call__(self, renamed: int) -> None: ...
+
+From lib.py:5:7:
+lib.py:5: def f(renamed: int) -> None: ...
 "#,
     );
 }

@@ -1844,9 +1844,7 @@ Definition Result:
 
 11 |   baz(x=0)
            ^
-Definition Result:
-4 | def baz(x: int, /) -> None: pass
-        ^^^
+Definition Result: None
 "#
         .trim(),
         report.trim(),
@@ -1880,15 +1878,14 @@ Definition Result:
 
 11 |     a.bar(x=1)
                ^
-Definition Result:
-5 |     def bar(self) -> None:
-            ^^^
+Definition Result: None
 "#
         .trim(),
         report.trim(),
     );
 }
 
+/// `Foo` has no synthesized constructor, and `object.__init__` takes no keyword.
 #[test]
 fn keyword_argument_test_class_field() {
     let code = r#"
@@ -1905,9 +1902,7 @@ def test() -> None:
 # main.py
 6 |     Foo(x=1)
             ^
-Definition Result:
-3 |     x: int
-        ^
+Definition Result: None
 "#
         .trim(),
         report.trim(),

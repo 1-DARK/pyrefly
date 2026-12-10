@@ -72,8 +72,6 @@ use ruff_python_ast::ExprStringLiteral;
 use ruff_python_ast::Identifier;
 use ruff_python_ast::Keyword;
 use ruff_python_ast::ModModule;
-use ruff_python_ast::Stmt;
-use ruff_python_ast::StmtClassDef;
 use ruff_python_ast::StmtImportFrom;
 use ruff_python_ast::UnaryOp;
 use ruff_python_ast::name::Name;
@@ -123,7 +121,6 @@ use crate::state::ide::import_regular_import_edit;
 use crate::state::ide::insert_import_edit;
 use crate::state::lsp_attributes::AttributeContext;
 use crate::state::lsp_attributes::definition_from_ast;
-use crate::state::lsp_attributes::expr_matches_name;
 use crate::state::require::Require;
 use crate::state::state::CancellableTransaction;
 use crate::state::state::Transaction;
@@ -1542,74 +1539,6 @@ impl<'a> Transaction<'a> {
         }
     }
 
-    fn refine_keyword_argument_definition_for_class(
-        &self,
-        class_def: &StmtClassDef,
-        param_name: &Identifier,
-    ) -> Option<(TextRange, DefinitionMetadata)> {
-        let param_id = param_name.id();
-
-        // Prefer class field annotations/assignments when present.
-        for stmt in &class_def.body {
-            match stmt {
-                Stmt::AnnAssign(assign) if expr_matches_name(assign.target.as_ref(), param_id) => {
-                    return Some((assign.target.range(), DefinitionMetadata::Attribute));
-                }
-                Stmt::Assign(assign) => {
-                    if let Some(target) = assign
-                        .targets
-                        .iter()
-                        .find(|target| expr_matches_name(target, param_id))
-                    {
-                        return Some((target.range(), DefinitionMetadata::Attribute));
-                    }
-                }
-                _ => {}
-            }
-        }
-
-        // Fall back to __init__ parameters if no class field matches.
-        for stmt in &class_def.body {
-            if let Stmt::FunctionDef(function_def) = stmt
-                && function_def.name.id == dunder::INIT
-            {
-                for regular_param in function_def.parameters.args.iter() {
-                    if regular_param.name().id() == param_id {
-                        return Some((
-                            regular_param.name().range(),
-                            DefinitionMetadata::Variable(Some(SymbolKind::Variable)),
-                        ));
-                    }
-                }
-                for kwonly_param in function_def.parameters.kwonlyargs.iter() {
-                    if kwonly_param.name().id() == param_id {
-                        return Some((
-                            kwonly_param.name().range(),
-                            DefinitionMetadata::Variable(Some(SymbolKind::Variable)),
-                        ));
-                    }
-                }
-            }
-        }
-
-        None
-    }
-
-    fn refine_keyword_argument_definition_for_callee(
-        &self,
-        ast: &ModModule,
-        callee_range: TextRange,
-        param_name: &Identifier,
-    ) -> Option<(TextRange, DefinitionMetadata)> {
-        let covering_nodes = Ast::locate_node(ast, callee_range.start());
-        match (covering_nodes.first(), covering_nodes.get(1)) {
-            (Some(AnyNodeRef::Identifier(_)), Some(AnyNodeRef::StmtClassDef(class_def))) => {
-                self.refine_keyword_argument_definition_for_class(class_def, param_name)
-            }
-            _ => None,
-        }
-    }
-
     fn get_type_at_impl(&self, handle: &Handle, position: TextSize) -> Option<Type> {
         self.get_type_at_impl_with_options(handle, position, true)
     }
@@ -1662,8 +1591,7 @@ impl<'a> Transaction<'a> {
         }
     }
 
-    /// The parameter declaration a keyword-argument name resolves to, if it
-    /// matches a parameter of the callee.
+    /// The declaration that a keyword-argument name resolves to, if any.
     fn keyword_argument_resolution(
         &self,
         handle: &Handle,
@@ -1677,20 +1605,14 @@ impl<'a> Transaction<'a> {
             FindPreference::default(),
         )
         .first()
-        .and_then(|item| {
-            let code_at_range = item.module.code_at(item.definition_range);
-            // If refinement failed, definition_range points to the callee itself,
-            // not a matching parameter.
-            if code_at_range != identifier.id.as_str() {
-                return None;
-            }
+        .map(|item| {
             let definition_handle =
                 handle.for_module(item.module.name(), item.module.path().dupe());
-            let id = Identifier::new(Name::new(code_at_range), item.definition_range);
-            Some(ResolutionKind::KeywordParameter(
+            let id = Identifier::new(identifier.id.clone(), item.definition_range);
+            ResolutionKind::KeywordParameter(
                 definition_handle,
                 Key::Definition(ShortIdentifier::new(&id)),
-            ))
+            )
         })
     }
 
@@ -3411,7 +3333,15 @@ impl<'a> Transaction<'a> {
         )
     }
 
-    /// Like `find_definition_for_keyword_argument`, but gets the callee module's AST from `get_ast`.
+    /// Like `find_definition_for_keyword_argument`, but gets a declaration's module AST from
+    /// `get_ast`.
+    ///
+    /// A keyword names a parameter of what the call invokes: the `__init__` or `__new__` of a
+    /// class, or the `__call__` of an instance. If none of them takes the keyword, as with the
+    /// `__call__(*args, **kwargs)` of a decorator wrapper, the keyword names a parameter of the
+    /// callee's own declaration. A class whose `__init__` or `__new__` in the MRO is synthesized
+    /// takes its fields instead, which an attribute lookup finds through the MRO. A keyword that
+    /// no declaration takes, such as one that only `**kwargs` accepts, names nothing.
     pub(crate) fn find_definition_for_keyword_argument_with_ast(
         &self,
         handle: &Handle,
@@ -3420,53 +3350,91 @@ impl<'a> Transaction<'a> {
         preference: FindPreference,
         get_ast: impl Fn(&Module) -> Arc<ModModule>,
     ) -> Vec<FindDefinitionItem> {
-        // NOTE(grievejia): There might be a better way to compute this that doesn't require 2 containing node
-        // traversal, once we gain access to the callee function def from callee_kind directly.
-        let callee_locations = self.get_callee_location(handle, callee_kind, preference);
-        if callee_locations.is_empty() {
-            return vec![];
-        }
-
-        // Group all locations by their containing module, so later we could avoid reparsing
-        // the same module multiple times.
-        let location_count = callee_locations.len();
-        let mut modules_to_ranges: SmallMap<Module, Vec<TextRange>> =
-            SmallMap::with_capacity(location_count);
-        for TextRangeWithModule { module, range } in callee_locations.into_iter() {
-            modules_to_ranges.entry(module).or_default().push(range)
-        }
-
-        let mut results: Vec<FindDefinitionItem> = Vec::with_capacity(location_count);
-        for (module_info, ranges) in modules_to_ranges.into_iter() {
-            let ast = get_ast(&module_info);
-
-            for range in ranges.into_iter() {
-                let (metadata, definition_range) = if let Some((definition_range, metadata)) = self
-                    .refine_keyword_argument_definition_for_callee(ast.as_ref(), range, identifier)
-                {
-                    (metadata, definition_range)
-                } else if let Some(param_range) =
-                    self.refine_param_location_for_callee(ast.as_ref(), range, identifier)
-                {
-                    (
-                        DefinitionMetadata::Variable(Some(SymbolKind::Parameter)),
-                        param_range,
-                    )
-                } else {
-                    // TODO(grievejia): Should we filter out unrefinable ranges here?
-                    (
-                        DefinitionMetadata::Variable(Some(SymbolKind::Variable)),
-                        range,
-                    )
-                };
-                results.push(FindDefinitionItem {
-                    metadata,
-                    definition_range,
-                    module: module_info.dupe(),
+        let callee_range = match callee_kind {
+            CalleeKind::Function(name) => name.range,
+            CalleeKind::Method(base_range, name) => base_range.cover(name.range),
+            CalleeKind::Unknown => return Vec::new(),
+        };
+        let parameters = |targets: Vec<FindDefinitionItemWithDocstring>| {
+            targets
+                .into_iter()
+                .filter_map(|target| {
+                    let definition_range = self.refine_param_location_for_callee(
+                        get_ast(&target.module).as_ref(),
+                        target.definition_range,
+                        identifier,
+                    )?;
+                    Some(FindDefinitionItem {
+                        metadata: DefinitionMetadata::Variable(Some(SymbolKind::Parameter)),
+                        definition_range,
+                        module: target.module,
+                    })
                 })
-            }
+                .collect::<Vec<_>>()
+        };
+        let callee_type = self.get_type_trace(handle, callee_range);
+        let call_target_parameters = parameters(callee_type.clone().map_or_else(Vec::new, |ty| {
+            self.find_call_target_definitions(handle, preference, ty)
+        }));
+        if !call_target_parameters.is_empty() {
+            return call_target_parameters;
         }
-        results
+        if let Some(Type::ClassDef(cls)) = &callee_type
+            && self.synthesized_constructor_takes_field(handle, cls, identifier.id())
+        {
+            return self
+                .find_attribute_definition_for_base_type(
+                    handle,
+                    preference,
+                    Type::ClassDef(cls.dupe()),
+                    identifier.id(),
+                )
+                .map_or_else(
+                    |_| Vec::new(),
+                    |fields| {
+                        fields
+                            .into_iter()
+                            .map(|field| FindDefinitionItem {
+                                metadata: field.metadata,
+                                definition_range: field.definition_range,
+                                module: field.module,
+                            })
+                            .collect()
+                    },
+                );
+        }
+        parameters(match callee_kind {
+            CalleeKind::Function(name) => self
+                .find_definition_for_name_use(handle, name, preference)
+                .unwrap_or(None)
+                .into_iter()
+                .collect(),
+            CalleeKind::Method(base_range, name) => self
+                .find_definition_for_attribute(handle, *base_range, name.id(), preference)
+                .map_or_else(|_| Vec::new(), Vec1::into_vec),
+            CalleeKind::Unknown => unreachable!("an unknown callee returns early"),
+        })
+    }
+
+    /// Whether the `__init__` or `__new__` that the MRO of `cls` gives is synthesized, as for a
+    /// dataclass, a `NamedTuple`, or a TypedDict, and takes the field `name` as a keyword. The
+    /// type checker records each such keyword as a reference to the field.
+    fn synthesized_constructor_takes_field(
+        &self,
+        handle: &Handle,
+        cls: &Class,
+        name: &Name,
+    ) -> bool {
+        self.ad_hoc_solve(handle, "synthesized_constructor_takes_field", |solver| {
+            [dunder::INIT, dunder::NEW].iter().any(|dunder| {
+                solver.get_class_member(cls, dunder).is_some_and(|member| {
+                    matches!(
+                        member.ty().toplevel_func_metadata().map(|meta| &meta.kind),
+                        Some(FunctionKind::Synthesized(_))
+                    )
+                })
+            }) && solver.synthesized_constructor_takes_field(cls, name)
+        }) == Some(true)
     }
 
     /// Return the cached AST for a module, parsing its contents if unavailable.
@@ -3479,28 +3447,6 @@ impl<'a> Transaction<'a> {
         let module_handle = handle.for_module(module.name(), module.path().dupe());
         self.get_ast(&module_handle)
             .unwrap_or_else(|| Ast::parse(module.contents(), module.source_type()).0.into())
-    }
-
-    fn get_callee_location(
-        &self,
-        handle: &Handle,
-        callee_kind: &CalleeKind,
-        preference: FindPreference,
-    ) -> Vec<TextRangeWithModule> {
-        let defs = match callee_kind {
-            CalleeKind::Function(name) => self
-                .find_definition_for_name_use(handle, name, preference)
-                .unwrap_or(None)
-                .map_or(vec![], |item| vec![item]),
-            CalleeKind::Method(base_range, name) => self
-                .find_definition_for_attribute(handle, *base_range, name.id(), preference)
-                .map(Vec1::into_vec)
-                .unwrap_or_default(),
-            CalleeKind::Unknown => vec![],
-        };
-        defs.into_iter()
-            .map(|item| TextRangeWithModule::new(item.module, item.definition_range))
-            .collect()
     }
 
     fn setattr_name_literal_at(
@@ -5154,30 +5100,32 @@ impl<'a> Transaction<'a> {
             None
         };
 
-        let definitions = self
-            .find_definition(
-                handle,
-                position,
-                FindPreference {
-                    import_behavior: ImportBehavior::StopAtRenamedImports,
-                    resolve_call_dunders: false,
-                    ..Default::default()
-                },
-            )
-            .map(Vec1::into_vec)
-            .unwrap_or_default();
+        let definitions = match self.find_definition(
+            handle,
+            position,
+            FindPreference {
+                import_behavior: ImportBehavior::StopAtRenamedImports,
+                resolve_call_dunders: false,
+                ..Default::default()
+            },
+        ) {
+            Ok(definitions) => definitions.into_vec(),
+            // Answers can be evicted, as after the SCIP hook, and rename computes them again. A
+            // string is renamed only with answers, so `symbol_literal_range` is `None` here.
+            Err(EmptyResponseReason::AnswersNotFound) => Vec::new(),
+            // Rename makes no edits for a name with no definition.
+            Err(_) => return None,
+        };
 
         // Renaming a string rewrites its text, so each definition must spell that same text. A
         // field of a functional TypedDict is declared by a string literal, quotes included.
         if let Some(literal_range) = symbol_literal_range {
             let module = self.get_module_info(handle)?;
             let literal = module.code_at(literal_range);
-            if definitions.is_empty()
-                || definitions.iter().any(|definition| {
-                    definition.module.path().is_bundled()
-                        || definition.module.code_at(definition.definition_range) != literal
-                })
-            {
+            if definitions.iter().any(|definition| {
+                definition.module.path().is_bundled()
+                    || definition.module.code_at(definition.definition_range) != literal
+            }) {
                 return None;
             }
         }
