@@ -1485,14 +1485,17 @@ pub(crate) enum LoopExit {
 /// Flow snapshots for all possible exitpoints from a loop.
 #[derive(Clone, Debug)]
 struct Loop {
-    base: Flow,
+    /// The mark at the loop's start. The flow there is the flow entering the loop.
+    mark: Mark,
+    /// The facts of the path entering the loop.
+    base: PathFacts,
     /// The head every name entering the loop shares (see `FlowIdx::LoopHead`).
     head: LoopHeadId,
     range: TextRange,
     /// The targets of a `for` loop's header, which every iteration rebinds, so they need no
     /// loop-head phi.
     header_targets: SmallSet<Name>,
-    exits: Vec<(LoopExit, Flow)>,
+    exits: Vec<(LoopExit, Delta)>,
     /// What the loop's test wrote: every path out of a `while` loop that does not `break`
     /// leaves right after the test.
     test_writes: Vec<(NameId, FlowInfo)>,
@@ -3899,7 +3902,11 @@ impl Scopes {
             return false;
         };
         let finally_exits_depth = innermost.finally_exits_depth;
-        innermost.exits.push((exit, scope.flow.snapshot()));
+        let delta = Delta {
+            entries: scope.flow.snapshot_since(innermost.mark),
+            facts: scope.flow.facts.clone(),
+        };
+        innermost.exits.push((exit, delta));
         scope.record_finally_exit(finally_exits_depth, false);
         scope.flow.facts.has_terminated = true;
         scope.flow.facts.terminated_by_raise = false;
@@ -5174,14 +5181,15 @@ impl<'a> BindingsBuilder<'a> {
         }
     }
 
-    /// Replace the loop head `head` as a value or narrow in `flow` with the head's phi keys.
-    fn key_loop_head_values(&mut self, flow: &mut Flow, head: LoopHeadId) {
-        let ids: Vec<NameId> = flow.iter().map(|(id, _)| id).collect();
-        for id in ids {
+    /// Replace the loop head `head` as a value or narrow in a path's entries with the head's phi
+    /// keys.
+    fn key_head_values<'e>(
+        &mut self,
+        entries: impl Iterator<Item = (NameId, &'e mut FlowInfo)>,
+        head: LoopHeadId,
+    ) {
+        for (id, info) in entries {
             let name = self.scopes.current().flow.name(id).clone();
-            let info = flow
-                .get_mut(id)
-                .expect("the flow has an entry for the name");
             let idxs = info
                 .value
                 .iter_mut()
@@ -5693,6 +5701,7 @@ impl<'a> BindingsBuilder<'a> {
         branches: Vec<Delta>,
         range: TextRange,
         merge_style: MergeStyle,
+        closing: Option<&Loop>,
     ) {
         // Short circuit when there is only one flow. Note that we can never short
         // circuit for loops, because (a) we need to merge with the base flow, and
@@ -5881,6 +5890,7 @@ impl<'a> BindingsBuilder<'a> {
             merge_style,
             n_branches,
             label,
+            closing,
         );
 
         // The resulting flow has terminated only if all branches had terminated.
@@ -5907,6 +5917,7 @@ impl<'a> BindingsBuilder<'a> {
         merge_style: MergeStyle,
         n_branches: usize,
         label: Option<LabelId>,
+        closing: Option<&Loop>,
     ) {
         let n_flows = deltas.len();
         let (candidates, mut table) = self.scopes.current_mut().flow.merge_table(deltas, true);
@@ -5918,6 +5929,9 @@ impl<'a> BindingsBuilder<'a> {
         for (i, id) in candidates.into_iter().enumerate() {
             let entries = &mut table[i * n_flows..(i + 1) * n_flows];
             let v = self.scopes.current().flow_info_of(id).cloned();
+            // The merges of a loop being closed see the flow entering it as the loop does.
+            let entering = closing.and_then(|_| v.clone().map(Loop::entering));
+            let base = entering.as_ref().or(v.as_ref());
             let branches: Vec<MergeBranchEntry> = entries
                 .iter_mut()
                 .enumerate()
@@ -5934,7 +5948,7 @@ impl<'a> BindingsBuilder<'a> {
             // only what some branch changed. (A name that may be unset is merged anyway, since
             // the branches' termination keys can decide whether it is.)
             if !merge_style.is_loop()
-                && let Some(base) = &v
+                && let Some(base) = base
                 && base.is_settled()
                 && branches.iter().all(|branch| {
                     branch
@@ -5943,6 +5957,9 @@ impl<'a> BindingsBuilder<'a> {
                         .is_some_and(|info| info.is_unchanged_from(base))
                 })
             {
+                if entering.is_some() && !v.as_ref().is_some_and(|v| base.is_unchanged_from(v)) {
+                    self.scopes.current_mut().flow.write(id, Some(base.clone()));
+                }
                 continue;
             }
             let name = self.scopes.current().flow.name(id).clone();
@@ -5961,7 +5978,7 @@ impl<'a> BindingsBuilder<'a> {
             let merged = self.merged_flow_info(
                 &name,
                 MergeItem {
-                    base: v.clone(),
+                    base: base.cloned(),
                     branches,
                 },
                 phi_key,
@@ -5988,18 +6005,23 @@ impl<'a> BindingsBuilder<'a> {
         mentioned: &SmallSet<Name>,
     ) {
         let finally_depth = self.scopes.finally_depth();
-        let finally_exits_depth = self.scopes.current().finally_exits.len();
+        let head = self.scopes.new_loop_head(range);
         let scope = self.scopes.current_mut();
+        let finally_exits_depth = scope.finally_exits.len();
         scope.flow.facts.guarded_initializations.clear();
-        let mut base = scope.flow.snapshot();
-        for info in base.entries.iter_mut().flatten() {
-            *info = Loop::entering(info.clone());
-        }
+        let base = scope.flow.facts.clone();
         // Sequential facts do not establish invariants across loop backedges.
         scope.flow.facts.excluded_none_pairs = ExcludedNonePairs::default();
-        let mut loop_ = Loop {
+        let entering: Vec<(NameId, FlowInfo)> = scope
+            .flow
+            .ids()
+            .filter_map(|id| Some((id, scope.flow_info_of(id)?.clone())))
+            .collect();
+        let mark = scope.flow.mark();
+        scope.loops.push(Loop {
+            mark,
             base,
-            head: self.scopes.new_loop_head(range),
+            head,
             range,
             header_targets: loop_header_targets.clone(),
             exits: Vec::new(),
@@ -6009,21 +6031,17 @@ impl<'a> BindingsBuilder<'a> {
             finally_exits_depth,
             carried_phis: SmallSet::new(),
             carried_reads: SmallSet::new(),
-        };
-        let ids: Vec<NameId> = loop_.base.iter().map(|(id, _)| id).collect();
-        for id in ids {
+        });
+        let mut phis = SmallSet::new();
+        for (id, info) in entering {
             let name = &self.scopes.current().flow.name(id).clone();
-            let info = loop_
-                .base
-                .get(id)
-                .expect("the flow has an entry for the name");
             let keeps_entry = loop_header_targets.contains(name)
-                || is_stable_import(info, name, &self.scopes.current().stat, range);
+                || is_stable_import(&info, name, &self.scopes.current().stat, range);
             // The name's value is now the loop-head phi, bound when the loop ends. A name the loop
             // mentions gets its key now; any other name only if something uses its value, which
             // the loop's code can only do implicitly.
             let value = if !keeps_entry && mentioned.contains(name) {
-                let phi_idx = self.loop_head_phi(name, loop_.head);
+                let phi_idx = self.loop_head_phi(name, head);
                 // An enclosing loop's back edge also reaches this phi when it reaches the value
                 // entering this loop.
                 if let Some(FlowValue {
@@ -6031,26 +6049,34 @@ impl<'a> BindingsBuilder<'a> {
                     ..
                 }) = &info.value
                 {
-                    for enclosing in self.scopes.current_mut().loops.iter_mut() {
+                    let loops = &mut self.scopes.current_mut().loops;
+                    let (_, enclosing) = loops.split_last_mut().expect("the loop is open");
+                    for enclosing in enclosing {
                         if enclosing.carried_phis.contains(value) {
                             enclosing.carried_phis.insert(phi_idx);
                         }
                     }
                 }
-                loop_.carried_phis.insert(phi_idx);
+                phis.insert(phi_idx);
                 FlowIdx::Key(phi_idx)
             } else {
-                FlowIdx::LoopHead(loop_.head)
+                FlowIdx::LoopHead(head)
             };
-            let info = loop_
-                .base
-                .get(id)
-                .expect("the flow has an entry for the name")
-                .clone();
-            let entry = loop_.head_entry(info, name, &self.scopes.current().stat, value);
-            self.scopes.current_mut().flow.write(id, Some(entry));
+            let scope = self.scopes.current_mut();
+            let entry = scope.loops.last().expect("the loop is open").head_entry(
+                info,
+                name,
+                &scope.stat,
+                value,
+            );
+            scope.flow.write(id, Some(entry));
         }
-        self.scopes.current_mut().loops.push(loop_);
+        self.scopes
+            .current_mut()
+            .loops
+            .last_mut()
+            .expect("the loop is open")
+            .carried_phis = phis;
     }
 
     pub(crate) fn teardown_loop(
@@ -6063,35 +6089,37 @@ impl<'a> BindingsBuilder<'a> {
         loop_definitely_runs: bool,
     ) {
         let loop_raises = self.scopes.terminated_by_raise();
-        let mut finished_loop = self.scopes.finish_loop();
-        let test_writes = mem::take(&mut finished_loop.test_writes);
-        let (breaks, other_exits): (Vec<Flow>, Vec<Flow>) = finished_loop
-            .exits
+        let mut finished = self.scopes.finish_loop();
+        let test_writes = mem::take(&mut finished.test_writes);
+        let scope = self.scopes.current_mut();
+        let body = Delta {
+            entries: scope.flow.take_since(finished.mark),
+            facts: mem::take(&mut scope.flow.facts),
+        };
+        let (mut breaks, continues): (Vec<Delta>, Vec<Delta>) = mem::take(&mut finished.exits)
             .into_iter()
-            .partition_map(|(exit, flow)| match exit {
-                LoopExit::Break => Either::Left(flow),
-                LoopExit::Continue => Either::Right(flow),
+            .partition_map(|(exit, delta)| match exit {
+                LoopExit::Break => Either::Left(delta),
+                LoopExit::Continue => Either::Right(delta),
             });
         // A `break` leaves with the names' values at the head, which the merge at the head binds
         // only for the phis something has used; the others need theirs too. So does a flow that
         // left the loop for a `finally` body outside it.
-        let breaks: Vec<Flow> = breaks
-            .into_iter()
-            .map(|mut flow| {
-                self.key_loop_head_values(&mut flow, finished_loop.head);
-                flow
-            })
-            .collect();
+        for delta in &mut breaks {
+            let entries = delta
+                .entries
+                .iter_mut()
+                .filter_map(|(id, info)| Some((*id, info.as_mut()?)));
+            self.key_head_values(entries, finished.head);
+        }
         let mut finally_exits = mem::take(&mut self.scopes.current_mut().finally_exits);
-        for exit in finally_exits[..finished_loop.finally_exits_depth]
+        for exit in finally_exits[..finished.finally_exits_depth]
             .iter_mut()
             .flat_map(|exits| exits.exits.iter_mut())
         {
-            self.key_loop_head_values(&mut exit.flow, finished_loop.head);
+            self.key_head_values(exit.flow.iter_mut(), finished.head);
         }
         self.scopes.current_mut().finally_exits = finally_exits;
-        let has_breaks = !breaks.is_empty();
-        let base = finished_loop.base;
         // We associate a range to the non-`break` exits from the loop; it doesn't matter much what
         // it is as long as it's different from the loop's range.
         let other_range = TextRange::new(range.start(), range.start());
@@ -6101,16 +6129,18 @@ impl<'a> BindingsBuilder<'a> {
         } else {
             MergeStyle::Loop
         };
-        self.scopes.closing_loop_head = Some(finished_loop.head);
-        let flow = &mut self.scopes.current_mut().flow;
-        let body = flow.snapshot();
-        flow.write_entries(&base);
-        let paths = other_exits
-            .into_iter()
-            .chain([body])
-            .map(Flow::into_delta)
-            .collect();
-        self.merge_flow(base.facts.clone(), paths, range, merge_style);
+        if breaks.is_empty() {
+            self.scopes.current_mut().flow.release(finished.mark);
+        }
+        self.scopes.closing_loop_head = Some(finished.head);
+        let paths = continues.into_iter().chain([body]).collect();
+        self.merge_flow(
+            finished.base.clone(),
+            paths,
+            range,
+            merge_style,
+            Some(&finished),
+        );
         // When control falls off the end of a loop (either the `while` test fails or the loop
         // finishes), we're at the loopback flow after the test, which is negated.
         let scope = self.scopes.current_mut();
@@ -6126,27 +6156,30 @@ impl<'a> BindingsBuilder<'a> {
         // also know that breaks are the only way to exit, so we drop the current flow,
         // which is actually unreachable.
         //
-        if is_while_true && !has_breaks {
+        if is_while_true && breaks.is_empty() {
             self.scopes.mark_flow_termination(if loop_raises {
                 TerminationKind::Raise
             } else {
                 TerminationKind::Jump
             });
         }
-        if has_breaks {
-            // The `break` merge's base is the flow entering the loop.
+        if !breaks.is_empty() {
+            // The `break` merge's base is the flow entering the loop, at the loop's mark.
+            let scope = self.scopes.current_mut();
+            let fall_off = Delta {
+                entries: scope.flow.take_since(finished.mark),
+                facts: mem::take(&mut scope.flow.facts),
+            };
+            scope.flow.release(finished.mark);
             let mut paths = breaks;
-            let flow = &mut self.scopes.current_mut().flow;
-            let fall_off = flow.snapshot();
-            flow.write_entries(&base);
             let style = if is_while_true {
                 MergeStyle::Exclusive
             } else {
                 paths.push(fall_off);
                 MergeStyle::Inclusive
             };
-            let paths = paths.into_iter().map(Flow::into_delta).collect();
-            self.merge_flow(base.facts, paths, other_range, style);
+            let base = mem::take(&mut finished.base);
+            self.merge_flow(base, paths, other_range, style, Some(&finished));
         }
     }
 
@@ -6306,7 +6339,7 @@ impl<'a> BindingsBuilder<'a> {
                 facts: mem::take(&mut flow.facts),
             });
             flow.release(fork.mark);
-            self.merge_flow(fork.base, branches, fork.range, MergeStyle::Inclusive);
+            self.merge_flow(fork.base, branches, fork.range, MergeStyle::Inclusive, None);
         } else {
             let flow = &mut self.scopes.current_mut().flow;
             if fork.clauses {
@@ -6324,6 +6357,7 @@ impl<'a> BindingsBuilder<'a> {
                 } else {
                     MergeStyle::Exclusive
                 },
+                None,
             );
         }
     }
@@ -6382,7 +6416,7 @@ impl<'a> BindingsBuilder<'a> {
             };
         paths.push(normal.clone());
         let paths = paths.into_iter().map(Flow::into_delta).collect();
-        self.merge_flow(base.facts, paths, range, MergeStyle::Inclusive);
+        self.merge_flow(base.facts, paths, range, MergeStyle::Inclusive, None);
         Some(FinallyStart {
             normal,
             start: self.scopes.current().flow.snapshot(),

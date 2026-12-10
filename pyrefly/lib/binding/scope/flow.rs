@@ -6,7 +6,7 @@
  */
 
 //! A scope's flow state: every name's entry on the path being walked, in a dense array, and an
-//! undo log of the entries that writes replaced while a fork or a checkpoint is open.
+//! undo log of the entries that writes replaced while a fork, a loop or a checkpoint is open.
 //!
 //! Python's control flow is structured. A branch ends before the fork around it does, so every
 //! flow a fork's merge needs is the flow at the fork's start, which is an open mark on the current
@@ -57,7 +57,7 @@ struct Undo {
 }
 
 /// A point on the current path that a region returns to or compares against: the start of a fork,
-/// or a checkpoint.
+/// of a loop, or a checkpoint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Mark {
     log: usize,
@@ -116,8 +116,12 @@ impl Flow {
         self.entries.get(id.index())?.as_ref()
     }
 
-    pub(super) fn get_mut(&mut self, id: NameId) -> Option<&mut FlowInfo> {
-        self.entries.get_mut(id.index())?.as_mut()
+    /// The names with an entry, by id, and their entries, to change.
+    pub(super) fn iter_mut(&mut self) -> impl Iterator<Item = (NameId, &mut FlowInfo)> {
+        self.entries
+            .iter_mut()
+            .enumerate()
+            .filter_map(|(i, info)| Some((NameId(i as u32), info.as_mut()?)))
     }
 
     /// The names with an entry, by id, and their entries.
