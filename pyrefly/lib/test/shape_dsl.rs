@@ -6,6 +6,8 @@
  */
 
 use pyrefly_config::base::ClassDecoratorBehavior;
+use pyrefly_config::error_kind::ErrorKind;
+use pyrefly_config::error_kind::Severity;
 use pyrefly_python::symbol_kind::SymbolKind;
 use pyrefly_types::dimension::is_gradual_size;
 use pyrefly_types::function::FunctionKind;
@@ -1907,9 +1909,10 @@ def test_symbolic[N: IntVar, M: IntVar](x: Tensor[[N]], y: Tensor[[M]]) -> None:
 );
 
 testcase!(
-    bug = "Implicit rank promotion is not diagnosed",
     test_broadcast_rank_promotion,
-    shape_extensions_env_with_torch(),
+    shape_extensions_env_with_torch()
+        .with_error(ErrorKind::BroadcastRankPromotion, Severity::Error)
+        .with_error(ErrorKind::SuspiciousBroadcastRankPromotion, Severity::Warn),
     r#"
 from __future__ import annotations
 
@@ -1925,29 +1928,44 @@ class Array[Shape: IntTuple]:
     def __add__[Other: IntTuple](self, other: Array[Other], /) -> Array[broadcast(Shape, Other)]: ...
 
 def operators(column: Array[[5, 1]], vector: Array[[5]]) -> None:
-    assert_type(column + vector, Array[[5, 5]])
+    assert_type(column + vector, Array[[5, 5]])  # E: Broadcast implicitly promotes rank 1 to rank 2  # E: Broadcast skips a matching leading dimension
 
 def check[N: IntVar](
     column: Tensor[[N, 1]], row: Tensor[[1, N]], vector: Tensor[[N]],
     square: Tensor[[N, N]], scalar: Tensor[[]], unknown: Tensor[IntTuple],
 ) -> None:
-    assert_type(add(column, vector), Tensor[[N, N]])
-    assert_type(add(vector, column), Tensor[[N, N]])
-    assert_type(add(row, vector), Tensor[[1, N]])
-    assert_type(add(square, vector), Tensor[[N, N]])
+    assert_type(add(column, vector), Tensor[[N, N]])  # E: Broadcast implicitly promotes rank 1 to rank 2  # E: Broadcast skips a matching leading dimension
+    assert_type(add(vector, column), Tensor[[N, N]])  # E: Broadcast implicitly promotes rank 1 to rank 2  # E: Broadcast skips a matching leading dimension
+    assert_type(add(row, vector), Tensor[[1, N]])  # E: Broadcast implicitly promotes rank 1 to rank 2
+    assert_type(add(square, vector), Tensor[[N, N]])  # E: Broadcast implicitly promotes rank 1 to rank 2  # E: Broadcast skips a matching leading dimension
     assert_type(add(column, row), Tensor[[N, N]])
     assert_type(add(vector, scalar), Tensor[[N]])
     assert_type(add(vector, unknown), Tensor[IntTuple])
-    assert_type(add_three(column, row, vector), Tensor[[N, N]])
+    assert_type(add_three(column, row, vector), Tensor[[N, N]])  # E: Broadcast implicitly promotes rank 1 to rank 2  # E: Broadcast skips a matching leading dimension
 
 def batches(
     a: Tensor[[5, 1, 2, 3]], b: Tensor[[5, 3, 4]], plain: Tensor[[3, 4]],
     wide: Tensor[[3, 2, 4]], bad: Tensor[[1, 2, 3]], vector: Tensor[[4, 3]],
 ) -> None:
-    assert_type(matmul(a, b), Tensor[[5, 5, 2, 4]])
+    assert_type(matmul(a, b), Tensor[[5, 5, 2, 4]])  # E: Broadcast implicitly promotes rank 1 to rank 2  # E: Broadcast skips a matching leading dimension
     assert_type(matmul(a, plain), Tensor[[5, 1, 2, 4]])
     matmul(a, bad)  # E: core dimension 'k' has conflicting extents
     add(wide, vector)  # E: Cannot broadcast dimension
+"#,
+);
+
+testcase!(
+    test_broadcast_rank_promotion_ignored_by_default,
+    shape_extensions_env_with_torch(),
+    r#"
+from shape_extensions import IntTuple, broadcast
+from torch import Tensor
+from typing import assert_type
+
+def add[A: IntTuple, B: IntTuple](a: Tensor[A], b: Tensor[B]) -> Tensor[broadcast(A, B)]: ...
+
+def check(column: Tensor[[5, 1]], vector: Tensor[[5]]) -> None:
+    assert_type(add(column, vector), Tensor[[5, 5]])
 "#,
 );
 

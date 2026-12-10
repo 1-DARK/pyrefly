@@ -677,6 +677,27 @@ def two_elems() -> tuple:
 a, b, c = two_elems()
 ```
 
+<Since version="1.6.0">
+
+## broadcast-rank-promotion
+
+Default severity: `ignore`
+
+Reports a successful broadcast that implicitly prepends singleton axes to a non-scalar operand. This check applies when the shape stubs model broadcasting and the operand ranks are known. For generalized ufuncs, it compares the nonzero ranks of the broadcasted batch axes, not the core axes.
+
+```python
+import numpy as np
+
+matrix = np.zeros((4, 3))
+vector = np.zeros(3)
+matrix + vector           # Implicitly promotes (3,) to (1, 3)
+matrix + vector[None, :]  # Same result, with an explicit singleton axis
+```
+
+Set `broadcast-rank-promotion = "error"` (or `"warn"`) under `[errors]` to enable it.
+
+</Since>
+
 <Since version="1.3.0">
 
 ## column-schema-mismatch
@@ -2648,6 +2669,28 @@ def takes_items(xs: Iterable[str]) -> None:
 
 takes_items("hello")  # Passing `str` treats it as an iterable of characters
 ```
+
+</Since>
+
+<Since version="1.6.0">
+
+## suspicious-broadcast-rank-promotion
+
+Default severity: `ignore`
+
+Reports rank promotion when a dimension of the shorter operand could have matched a leading axis that broadcasting skipped. Equal literal sizes or equal symbolic dimensions can count as a match. The diagnostic can also catch ambiguous alignments when the output shape is unchanged, such as adding a length-5 vector to a 5-by-5 matrix.
+
+```python
+import numpy as np
+
+column = np.zeros((5, 1))
+vector = np.zeros(5)
+column + vector           # (5, 5): the vector aligns with the singleton axis
+column + vector[:, None]  # (5, 1): the two size-5 axes align
+vector[None, :] + vector  # (1, 5): the two size-5 axes already align
+```
+
+Set `suspicious-broadcast-rank-promotion = "warn"` under `[errors]` to enable this check without flagging ordinary rank promotion.
 
 </Since>
 

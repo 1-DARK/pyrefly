@@ -196,6 +196,8 @@ pub enum ErrorKind {
     /// An error caused by unpacking.
     /// e.g. attempting to unpack an iterable into the wrong number of variables.
     BadUnpacking,
+    /// Broadcasting implicitly prepends singleton axes to an array of known rank.
+    BroadcastRankPromotion,
     /// A Polars DataFrame's data columns do not match the column set declared by its `schema=`.
     ColumnSchemaMismatch,
     /// A Polars DataFrame column literal has an element that does not fit the column's first-element dtype.
@@ -499,6 +501,8 @@ pub enum ErrorKind {
     RevealType,
     /// Passing a string to something that expects an iterable of strings.
     StringAsIterable,
+    /// A rank-promoting broadcast skips a leading axis that could have matched.
+    SuspiciousBroadcastRankPromotion,
     /// The checker could not expand or compare a type alias within its work limit.
     TypeAliasTooComplex,
     /// DEPRECATED: use [ImplicitAnyAttribute] (`implicit-any-attribute`) instead.
@@ -722,6 +726,7 @@ impl ErrorKind {
             ErrorKind::AttributeAssignOnNever => Severity::Warn,
             ErrorKind::BadDescriptorInheritance => Severity::Warn,
             ErrorKind::BadOverrideDescriptor => Severity::Ignore,
+            ErrorKind::BroadcastRankPromotion => Severity::Ignore,
             ErrorKind::CoverageMissing => Severity::Warn,
             ErrorKind::CoveragePartial => Severity::Warn,
             ErrorKind::Deprecated => Severity::Warn,
@@ -786,6 +791,7 @@ impl ErrorKind {
             ErrorKind::RedundantTypeCheck => Severity::Ignore,
             ErrorKind::RevealType => Severity::Info,
             ErrorKind::StringAsIterable => Severity::Ignore,
+            ErrorKind::SuspiciousBroadcastRankPromotion => Severity::Ignore,
             ErrorKind::UnannotatedAttribute => Severity::Ignore,
             ErrorKind::UnannotatedParameter => Severity::Ignore,
             ErrorKind::UnannotatedPublicReturn => Severity::Ignore,
@@ -875,6 +881,7 @@ impl ErrorKind {
                     | ErrorKind::InvalidIgnoreComment
                     | ErrorKind::OverlappingOverload
                     | ErrorKind::RedundantCast
+                    | ErrorKind::SuspiciousBroadcastRankPromotion
                     | ErrorKind::UnnecessaryTypeConversion
                     | ErrorKind::UnusedImport
                     | ErrorKind::UnusedParameter

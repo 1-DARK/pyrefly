@@ -47,6 +47,7 @@ use pyrefly_types::simplify::unions;
 use pyrefly_types::simplify::unions_with_literals;
 use pyrefly_types::special_form::SpecialForm;
 use pyrefly_types::tuple::Tuple;
+use pyrefly_types::type_level_dsl::ShapeDslDiagnostic;
 use pyrefly_types::type_var::Restriction;
 use pyrefly_types::type_var::ShapeExtensionRestriction;
 use pyrefly_types::types::AnyStyle;
@@ -1246,13 +1247,13 @@ impl Solver {
         &self,
         mut t: Type,
         env: &dyn TypeEnv,
-    ) -> (Type, Vec<ShapeError>) {
+    ) -> (Type, Vec<ShapeDslDiagnostic>) {
         self.resolve_vars(&mut t, VarExpansionPolicy::Expand, &VarRecurser::new(), env);
         t = t.finalize_exposed_free_quantifieds(env);
-        let type_level_dsl_errors = t.finalize_type_level_dsl_at_boundary(env);
+        let shape_diagnostics = t.finalize_type_level_dsl_at_boundary(env);
         self.erase_unsolved_variables(&mut t, env);
         self.simplify_mut(&mut t, env);
-        (t, type_level_dsl_errors)
+        (t, shape_diagnostics)
     }
 
     /// Expand a type. All variables that have been bound will be replaced with non-Var types,

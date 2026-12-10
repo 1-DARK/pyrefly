@@ -34,6 +34,8 @@ use pyrefly_types::literal::Lit;
 use pyrefly_types::module::ModuleType;
 use pyrefly_types::quantified::Quantified;
 use pyrefly_types::special_form::SpecialForm;
+use pyrefly_types::type_level_dsl::BroadcastRankPromotion;
+use pyrefly_types::type_level_dsl::ShapeDslDiagnostic;
 use pyrefly_types::type_var::Restriction;
 use pyrefly_types::types::AnyStyle;
 use pyrefly_types::types::BoundMethod;
@@ -77,7 +79,6 @@ use crate::alt::callable::CallKeyword;
 use crate::alt::callable::CallValue;
 use crate::alt::callable::CallWithTypes;
 use crate::alt::callable::ConstructorArguments;
-use crate::alt::callable::ReturnTypeResolutionError;
 use crate::alt::class::class_field::ClassAttribute;
 use crate::alt::class::class_field::DescriptorBase;
 use crate::alt::class::dataclass::ReplaceKind;
@@ -1450,32 +1451,71 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     pub(crate) fn add_return_type_resolution_errors(
         &self,
-        errors_to_add: impl IntoIterator<Item = ReturnTypeResolutionError>,
+        errors_to_add: impl IntoIterator<Item = ShapeDslDiagnostic>,
         range: TextRange,
         errors: &ErrorCollector,
         context: Option<&dyn Fn() -> ErrorContext>,
     ) {
-        for error in errors_to_add.into_iter().unique() {
-            match error {
-                ReturnTypeResolutionError::TypeLevelDsl(ShapeError::BadIndex { message }) => self
-                    .error_with_context(
+        for diagnostic in errors_to_add.into_iter().unique() {
+            match diagnostic {
+                ShapeDslDiagnostic::Invalid(ShapeError::BadIndex { message }) => {
+                    self.error_with_context(
                         errors,
                         range,
                         ErrorKind::BadIndex,
                         message.display_with(self).to_string(),
                         context,
-                    ),
-                ReturnTypeResolutionError::TypeLevelDsl(error) => self.error_with_context(
-                    errors,
+                    );
+                }
+                ShapeDslDiagnostic::Invalid(error) => {
+                    self.error_with_context(
+                        errors,
+                        range,
+                        ErrorKind::UnsupportedOperation,
+                        format!(
+                            "Cannot evaluate type-level shape DSL call: {}",
+                            error.display_with(self)
+                        ),
+                        context,
+                    );
+                }
+                ShapeDslDiagnostic::RankPromotion(promotion) => {
+                    self.report_rank_promotion(promotion, range, errors);
+                }
+            }
+        }
+    }
+
+    pub(super) fn report_rank_promotion(
+        &self,
+        promotion: BroadcastRankPromotion,
+        range: TextRange,
+        errors: &ErrorCollector,
+    ) {
+        let BroadcastRankPromotion {
+            min_rank,
+            max_rank,
+            has_displaced_match,
+        } = promotion;
+        errors
+            .error_builder(
+                range,
+                ErrorKind::BroadcastRankPromotion,
+                format!("Broadcast implicitly promotes rank {min_rank} to rank {max_rank}"),
+            )
+            .emit();
+        if has_displaced_match {
+            errors
+                .error_builder(
                     range,
-                    ErrorKind::UnsupportedOperation,
-                    format!(
-                        "Cannot evaluate type-level shape DSL call: {}",
-                        error.display_with(self)
-                    ),
-                    context,
-                ),
-            };
+                    ErrorKind::SuspiciousBroadcastRankPromotion,
+                    concat!(
+                        "Broadcast skips a matching leading dimension; ",
+                        "insert a singleton axis explicitly to choose the alignment"
+                    )
+                    .to_owned(),
+                )
+                .emit();
         }
     }
 

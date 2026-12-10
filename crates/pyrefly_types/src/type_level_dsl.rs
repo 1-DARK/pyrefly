@@ -69,6 +69,7 @@ use crate::env::TypeEnv;
 use crate::equality::TypeEq as TypeEqTrait;
 use crate::equality::TypeEqCtx;
 use crate::function::FuncDefId;
+pub use crate::gufunc::BroadcastRankPromotion;
 use crate::gufunc::GufuncClassification;
 use crate::gufunc::evaluate_gufunc;
 use crate::gufunc::parse_gufunc_signature;
@@ -512,7 +513,7 @@ impl ResolvedTypeShapeDslProgram {
         &self,
         id: ResolvedTypeShapeDslNodeId,
         args: &[Type],
-        budget: &mut DslEvaluationBudget,
+        eval: &mut DslEvaluation<'_>,
         env: &dyn TypeEnv,
     ) -> DslOutcome {
         let node = self.node(id);
@@ -532,7 +533,7 @@ impl ResolvedTypeShapeDslProgram {
             .zip(node.parameter_domains())
             .map(|(argument, domain)| lower_parameter(argument, *domain, env))
             .collect::<Vec<_>>();
-        self.evaluate_lowered(id, slots, budget, env)
+        self.evaluate_lowered(id, slots, eval, env)
     }
 }
 
@@ -583,10 +584,18 @@ impl ResolvedTypeShapeDslFunction {
         self.program.root()
     }
 
-    fn evaluate(&self, args: &[Type], env: &dyn TypeEnv) -> DslOutcome {
-        let mut budget = DslEvaluationBudget::new();
+    fn evaluate(
+        &self,
+        args: &[Type],
+        env: &dyn TypeEnv,
+        diagnostics: Option<&mut Vec<ShapeDslDiagnostic>>,
+    ) -> DslOutcome {
+        let mut eval = DslEvaluation {
+            remaining_generator_steps: MAX_GENERATOR_STEPS,
+            diagnostics,
+        };
         self.program
-            .evaluate(ResolvedTypeShapeDslNodeId::ROOT, args, &mut budget, env)
+            .evaluate(ResolvedTypeShapeDslNodeId::ROOT, args, &mut eval, env)
     }
 
     pub fn name(&self) -> &Name {
@@ -1471,18 +1480,20 @@ const FLAG_REPRESENTABLE: u8 = FLAG_NARROWABLE | FLAG_BOOL | FLAG_STRING;
 const FLAG_NOT_NONE: u8 = FLAG_REPRESENTABLE & !FLAG_NONE;
 const MAX_GENERATOR_STEPS: usize = 4096;
 
-/// Bounds the total generator iterations performed by one public DSL evaluation.
-struct DslEvaluationBudget {
-    remaining_generator_steps: usize,
+/// A diagnostic from forcing a shape DSL application.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum ShapeDslDiagnostic {
+    Invalid(ShapeError),
+    RankPromotion(BroadcastRankPromotion),
 }
 
-impl DslEvaluationBudget {
-    fn new() -> Self {
-        Self {
-            remaining_generator_steps: MAX_GENERATOR_STEPS,
-        }
-    }
+struct DslEvaluation<'a> {
+    remaining_generator_steps: usize,
+    /// Absent during type-only evaluation, such as checking generic bounds.
+    diagnostics: Option<&'a mut Vec<ShapeDslDiagnostic>>,
+}
 
+impl DslEvaluation<'_> {
     fn consume_generator_step(&mut self) -> bool {
         let Some(remaining) = self.remaining_generator_steps.checked_sub(1) else {
             return false;
@@ -6593,6 +6604,14 @@ impl TypeLevelDslCall {
 
     /// Evaluates the call, reporting incompatible concrete shapes.
     pub fn evaluate(&self, env: &dyn TypeEnv) -> Result<Type, ShapeError> {
+        self.evaluate_with_diagnostics(env, None)
+    }
+
+    pub(crate) fn evaluate_with_diagnostics(
+        &self,
+        env: &dyn TypeEnv,
+        diagnostics: Option<&mut Vec<ShapeDslDiagnostic>>,
+    ) -> Result<Type, ShapeError> {
         let project = |outcome| match outcome {
             DslOutcome::Value(DslValue::Unknown) => Ok(self.fallback()),
             DslOutcome::Value(value) => Ok(value.into_type()),
@@ -6610,7 +6629,7 @@ impl TypeLevelDslCall {
                 index_shape_from_type(&shape, index, env).map(|shape| shape.to_shape_arg_type())
             }
             TypeLevelDslFunction::UserDefined(function) => {
-                project(function.evaluate(&self.args, env))
+                project(function.evaluate(&self.args, env, diagnostics))
             }
             TypeLevelDslFunction::MapIntTuples(map) => map.evaluate(env),
         }
@@ -6622,7 +6641,7 @@ impl ResolvedTypeShapeDslProgram {
         &self,
         node_id: ResolvedTypeShapeDslNodeId,
         mut slots: Vec<DslValue>,
-        budget: &mut DslEvaluationBudget,
+        eval: &mut DslEvaluation<'_>,
         env: &dyn TypeEnv,
     ) -> DslOutcome {
         let node = self.node(node_id);
@@ -6640,7 +6659,7 @@ impl ResolvedTypeShapeDslProgram {
             node_id,
             function_body_without_docstring(&node.definition.parsed.definition.body),
             &mut environment,
-            budget,
+            eval,
             env,
         ) {
             DslControlFlow::Return(result) => result,
@@ -6655,7 +6674,7 @@ impl ResolvedTypeShapeDslProgram {
         node_id: ResolvedTypeShapeDslNodeId,
         suite: &[Stmt],
         environment: &mut DslEnvironment,
-        budget: &mut DslEvaluationBudget,
+        eval: &mut DslEvaluation<'_>,
         env: &dyn TypeEnv,
     ) -> DslControlFlow {
         let node = self.node(node_id);
@@ -6670,7 +6689,7 @@ impl ResolvedTypeShapeDslProgram {
                         .get(assign.range)
                         .map(|assignment| assignment.slot)
                         .expect("validated assignment must have indexed-storage metadata");
-                    match definition.evaluate_expression(&assign.value, environment, budget, env) {
+                    match definition.evaluate_expression(&assign.value, environment, eval, env) {
                         DslOutcome::Value(value) => environment.assign(slot, value),
                         DslOutcome::ExplicitGradual => {
                             unreachable!("validated assignment expression cannot return gradual")
@@ -6726,7 +6745,7 @@ impl ResolvedTypeShapeDslProgram {
                                 .value
                                 .as_deref()
                                 .expect("validated expression return has a value");
-                            definition.evaluate_expression(expression, environment, budget, env)
+                            definition.evaluate_expression(expression, environment, eval, env)
                         }
                         TypeShapeDslReturnKind::Invalid => {
                             let Some(Expr::Call(call)) = return_stmt.value.as_deref() else {
@@ -6756,12 +6775,12 @@ impl ResolvedTypeShapeDslProgram {
                                 .iter()
                                 .map(|argument| environment.value(argument.slot).clone())
                                 .collect();
-                            self.evaluate_lowered(target, arguments, budget, env)
+                            self.evaluate_lowered(target, arguments, eval, env)
                         }
                     });
                 }
                 Stmt::If(if_stmt) => {
-                    match self.evaluate_if(node_id, if_stmt, environment, budget, env) {
+                    match self.evaluate_if(node_id, if_stmt, environment, eval, env) {
                         DslControlFlow::Continue => {}
                         result @ DslControlFlow::Return(_) => return result,
                     }
@@ -6779,14 +6798,14 @@ impl ResolvedTypeShapeDslProgram {
         node_id: ResolvedTypeShapeDslNodeId,
         if_stmt: &StmtIf,
         environment: &mut DslEnvironment,
-        budget: &mut DslEvaluationBudget,
+        eval: &mut DslEvaluation<'_>,
         env: &dyn TypeEnv,
     ) -> DslControlFlow {
         let definition = &self.node(node_id).definition;
-        match definition.evaluate_condition(&if_stmt.test, environment, budget, env) {
+        match definition.evaluate_condition(&if_stmt.test, environment, eval, env) {
             Err(error) => return DslControlFlow::Return(DslOutcome::Invalid(error)),
             Ok(DslCondition::True) => {
-                return self.evaluate_suite(node_id, &if_stmt.body, environment, budget, env);
+                return self.evaluate_suite(node_id, &if_stmt.body, environment, eval, env);
             }
             Ok(DslCondition::False) => {}
             Ok(DslCondition::Unknown | DslCondition::UnknownWithPossibleError) => {
@@ -6795,16 +6814,10 @@ impl ResolvedTypeShapeDslProgram {
         }
         for clause in &if_stmt.elif_else_clauses {
             match &clause.test {
-                Some(test) => match definition.evaluate_condition(test, environment, budget, env) {
+                Some(test) => match definition.evaluate_condition(test, environment, eval, env) {
                     Err(error) => return DslControlFlow::Return(DslOutcome::Invalid(error)),
                     Ok(DslCondition::True) => {
-                        return self.evaluate_suite(
-                            node_id,
-                            &clause.body,
-                            environment,
-                            budget,
-                            env,
-                        );
+                        return self.evaluate_suite(node_id, &clause.body, environment, eval, env);
                     }
                     Ok(DslCondition::False) => {}
                     Ok(DslCondition::Unknown | DslCondition::UnknownWithPossibleError) => {
@@ -6812,7 +6825,7 @@ impl ResolvedTypeShapeDslProgram {
                     }
                 },
                 None => {
-                    return self.evaluate_suite(node_id, &clause.body, environment, budget, env);
+                    return self.evaluate_suite(node_id, &clause.body, environment, eval, env);
                 }
             }
         }
@@ -6834,11 +6847,11 @@ impl StructurallyValidatedTypeShapeDslFunction {
         &self,
         source: &Expr,
         environment: &DslEnvironment,
-        budget: &mut DslEvaluationBudget,
+        eval: &mut DslEvaluation<'_>,
         env: &dyn TypeEnv,
     ) -> Result<EvaluatedGeneratorItems, ShapeError> {
-        let source = self.evaluate_expression(source, environment, budget, env);
-        let item_limit = budget.remaining_generator_steps;
+        let source = self.evaluate_expression(source, environment, eval, env);
+        let item_limit = eval.remaining_generator_steps;
         Ok(match source {
             DslOutcome::Value(DslValue::Shape(shape)) => match shape.view() {
                 IntTupleView::Concrete(dimensions) => {
@@ -6927,7 +6940,7 @@ impl StructurallyValidatedTypeShapeDslFunction {
         binders: usize,
         environment: &DslEnvironment,
         result: GeneratorResultKind,
-        budget: &mut DslEvaluationBudget,
+        eval: &mut DslEvaluation<'_>,
         env: &dyn TypeEnv,
     ) -> DslOutcome {
         let [comprehension] = generator.generators.as_slice() else {
@@ -6967,7 +6980,7 @@ impl StructurallyValidatedTypeShapeDslFunction {
         }
         let mut sources = Vec::with_capacity(source_expressions.len());
         for source in source_expressions {
-            match self.evaluate_generator_items(source, environment, budget, env) {
+            match self.evaluate_generator_items(source, environment, eval, env) {
                 Ok(items) => sources.push(items),
                 Err(error) => return DslOutcome::Invalid(error),
             }
@@ -7002,7 +7015,7 @@ impl StructurallyValidatedTypeShapeDslFunction {
                 &source_members,
                 environment,
                 result,
-                budget,
+                eval,
                 env,
             );
         }
@@ -7033,7 +7046,7 @@ impl StructurallyValidatedTypeShapeDslFunction {
         let mut unknown_cardinality = false;
         let mut iteration = environment.clone();
         for index in 0..length {
-            if !budget.consume_generator_step() {
+            if !eval.consume_generator_step() {
                 return match result {
                     GeneratorResultKind::IntTuples => DslOutcome::Value(DslValue::IntTuples(
                         DslIntTuples::Unbounded(IntTuple::shapeless()),
@@ -7053,7 +7066,7 @@ impl StructurallyValidatedTypeShapeDslFunction {
                 );
             }
             if let Some(filter) = comprehension.ifs.first() {
-                match self.evaluate_condition(filter, &iteration, budget, env) {
+                match self.evaluate_condition(filter, &iteration, eval, env) {
                     Err(error) => return DslOutcome::Invalid(error),
                     Ok(DslCondition::False) => continue,
                     Ok(DslCondition::Unknown | DslCondition::UnknownWithPossibleError) => {
@@ -7062,7 +7075,7 @@ impl StructurallyValidatedTypeShapeDslFunction {
                             shapes.push(self.evaluate_uncertain_int_tuples_generator_member(
                                 &generator.elt,
                                 &iteration,
-                                budget,
+                                eval,
                                 env,
                             ));
                         }
@@ -7073,7 +7086,7 @@ impl StructurallyValidatedTypeShapeDslFunction {
             }
             match (
                 result,
-                self.evaluate_expression(&generator.elt, &iteration, budget, env),
+                self.evaluate_expression(&generator.elt, &iteration, eval, env),
             ) {
                 (_, invalid @ DslOutcome::Invalid(_)) => return invalid,
                 (
@@ -7150,7 +7163,7 @@ impl StructurallyValidatedTypeShapeDslFunction {
         source_members: &[DslValue],
         environment: &DslEnvironment,
         result: GeneratorResultKind,
-        budget: &mut DslEvaluationBudget,
+        eval: &mut DslEvaluation<'_>,
         env: &dyn TypeEnv,
     ) -> DslOutcome {
         if result != GeneratorResultKind::IntTuples {
@@ -7163,7 +7176,7 @@ impl StructurallyValidatedTypeShapeDslFunction {
         let member = self.evaluate_uncertain_int_tuples_generator_member(
             &generator.elt,
             &iteration,
-            budget,
+            eval,
             env,
         );
         DslOutcome::Value(DslValue::IntTuples(DslIntTuples::Unbounded(member)))
@@ -7178,10 +7191,14 @@ impl StructurallyValidatedTypeShapeDslFunction {
         &self,
         element: &Expr,
         environment: &DslEnvironment,
-        budget: &mut DslEvaluationBudget,
+        eval: &mut DslEvaluation<'_>,
         env: &dyn TypeEnv,
     ) -> IntTuple {
-        match self.evaluate_expression(element, environment, budget, env) {
+        // A representative item need not execute in any particular instantiation.
+        let diagnostics = eval.diagnostics.take();
+        let outcome = self.evaluate_expression(element, environment, eval, env);
+        eval.diagnostics = diagnostics;
+        match outcome {
             DslOutcome::Value(DslValue::Shape(shape)) => shape,
             DslOutcome::Value(DslValue::Unknown) | DslOutcome::Invalid(_) => IntTuple::shapeless(),
             DslOutcome::ExplicitGradual => {
@@ -7197,7 +7214,7 @@ impl StructurallyValidatedTypeShapeDslFunction {
         &self,
         expression: &Expr,
         environment: &DslEnvironment,
-        budget: &mut DslEvaluationBudget,
+        eval: &mut DslEvaluation<'_>,
         env: &dyn TypeEnv,
     ) -> DslOutcome {
         match self.expression_kind(expression) {
@@ -7250,7 +7267,7 @@ impl StructurallyValidatedTypeShapeDslFunction {
                 let Expr::Slice(slice) = subscript.slice.as_ref() else {
                     unreachable!("validated IntTuple slice has slice syntax")
                 };
-                let shape = self.evaluate_expression(&subscript.value, environment, budget, env);
+                let shape = self.evaluate_expression(&subscript.value, environment, eval, env);
                 let mut evaluate_bound = |bound: Option<&Expr>| {
                     bound.map_or(DslOutcome::Value(DslValue::FlagNone), |bound| {
                         match integer_literal(bound) {
@@ -7262,7 +7279,7 @@ impl StructurallyValidatedTypeShapeDslFunction {
                                 }))
                             }
                             IntegerLiteral::NotLiteral | IntegerLiteral::Value(_) => {
-                                self.evaluate_expression(bound, environment, budget, env)
+                                self.evaluate_expression(bound, environment, eval, env)
                             }
                         }
                     })
@@ -7314,9 +7331,9 @@ impl StructurallyValidatedTypeShapeDslFunction {
                     unreachable!("validated IntTuple concat is a call")
                 };
                 let left =
-                    self.evaluate_expression(&call.arguments.args[0], environment, budget, env);
+                    self.evaluate_expression(&call.arguments.args[0], environment, eval, env);
                 let right =
-                    self.evaluate_expression(&call.arguments.args[1], environment, budget, env);
+                    self.evaluate_expression(&call.arguments.args[1], environment, eval, env);
                 match (left, right) {
                     (DslOutcome::Invalid(error), _) | (_, DslOutcome::Invalid(error)) => {
                         DslOutcome::Invalid(error)
@@ -7340,22 +7357,19 @@ impl StructurallyValidatedTypeShapeDslFunction {
                 let Expr::Call(call) = expression else {
                     unreachable!("validated einsum expression is a call")
                 };
-                let spec = match self.evaluate_expression(
-                    &call.arguments.args[0],
-                    environment,
-                    budget,
-                    env,
-                ) {
-                    DslOutcome::Value(DslValue::FlagString(spec)) => Some(spec),
-                    DslOutcome::Value(DslValue::FlagNone | DslValue::Unknown) => None,
-                    invalid @ DslOutcome::Invalid(_) => return invalid,
-                    DslOutcome::ExplicitGradual => {
-                        unreachable!("validated value expression cannot return gradual")
-                    }
-                    DslOutcome::Value(_) => {
-                        unreachable!("validated einsum equation is a string Flag")
-                    }
-                };
+                let spec =
+                    match self.evaluate_expression(&call.arguments.args[0], environment, eval, env)
+                    {
+                        DslOutcome::Value(DslValue::FlagString(spec)) => Some(spec),
+                        DslOutcome::Value(DslValue::FlagNone | DslValue::Unknown) => None,
+                        invalid @ DslOutcome::Invalid(_) => return invalid,
+                        DslOutcome::ExplicitGradual => {
+                            unreachable!("validated value expression cannot return gradual")
+                        }
+                        DslOutcome::Value(_) => {
+                            unreachable!("validated einsum equation is a string Flag")
+                        }
+                    };
                 let operands = match environment.value(shapes) {
                     DslValue::IntTuples(DslIntTuples::Fixed(operands)) => Some(operands.as_slice()),
                     DslValue::IntTuples(DslIntTuples::Unbounded(_)) | DslValue::Unknown => None,
@@ -7405,22 +7419,19 @@ impl StructurallyValidatedTypeShapeDslFunction {
                 let Expr::Call(call) = expression else {
                     unreachable!("validated einops pattern expression is a call")
                 };
-                let spec = match self.evaluate_expression(
-                    &call.arguments.args[0],
-                    environment,
-                    budget,
-                    env,
-                ) {
-                    DslOutcome::Value(DslValue::FlagString(spec)) => Some(spec),
-                    DslOutcome::Value(DslValue::FlagNone | DslValue::Unknown) => None,
-                    invalid @ DslOutcome::Invalid(_) => return invalid,
-                    DslOutcome::ExplicitGradual => {
-                        unreachable!("validated value expression cannot return gradual")
-                    }
-                    DslOutcome::Value(_) => {
-                        unreachable!("validated einops pattern is a string Flag")
-                    }
-                };
+                let spec =
+                    match self.evaluate_expression(&call.arguments.args[0], environment, eval, env)
+                    {
+                        DslOutcome::Value(DslValue::FlagString(spec)) => Some(spec),
+                        DslOutcome::Value(DslValue::FlagNone | DslValue::Unknown) => None,
+                        invalid @ DslOutcome::Invalid(_) => return invalid,
+                        DslOutcome::ExplicitGradual => {
+                            unreachable!("validated value expression cannot return gradual")
+                        }
+                        DslOutcome::Value(_) => {
+                            unreachable!("validated einops pattern is a string Flag")
+                        }
+                    };
                 let (operation, axes) = match operation {
                     TypeShapeDslExpressionKind::Rearrange { axes, .. } => {
                         (EinopsPatternOperation::Rearrange, axes)
@@ -7444,22 +7455,21 @@ impl StructurallyValidatedTypeShapeDslFunction {
                     },
                     None => None,
                 };
-                let input = match self.evaluate_expression(
-                    &call.arguments.args[1],
-                    environment,
-                    budget,
-                    env,
-                ) {
-                    DslOutcome::Value(DslValue::Shape(shape)) => Some(shape),
-                    DslOutcome::Value(DslValue::Unknown) => None,
-                    invalid @ DslOutcome::Invalid(_) => return invalid,
-                    DslOutcome::ExplicitGradual => {
-                        unreachable!("validated shape expression cannot return explicit gradual")
-                    }
-                    DslOutcome::Value(_) => {
-                        unreachable!("validated einops input is an IntTuple")
-                    }
-                };
+                let input =
+                    match self.evaluate_expression(&call.arguments.args[1], environment, eval, env)
+                    {
+                        DslOutcome::Value(DslValue::Shape(shape)) => Some(shape),
+                        DslOutcome::Value(DslValue::Unknown) => None,
+                        invalid @ DslOutcome::Invalid(_) => return invalid,
+                        DslOutcome::ExplicitGradual => {
+                            unreachable!(
+                                "validated shape expression cannot return explicit gradual"
+                            )
+                        }
+                        DslOutcome::Value(_) => {
+                            unreachable!("validated einops input is an IntTuple")
+                        }
+                    };
                 let Some((pattern, input)) = pattern.zip(input) else {
                     return DslOutcome::Value(DslValue::Unknown);
                 };
@@ -7483,7 +7493,7 @@ impl StructurallyValidatedTypeShapeDslFunction {
                     unreachable!("validated axis reduction expression is a call")
                 };
                 let args = &call.arguments.args;
-                let shape = match self.evaluate_expression(&args[0], environment, budget, env) {
+                let shape = match self.evaluate_expression(&args[0], environment, eval, env) {
                     DslOutcome::Value(DslValue::Shape(shape)) => shape,
                     DslOutcome::Value(DslValue::Unknown) => {
                         return DslOutcome::Value(DslValue::Unknown);
@@ -7511,7 +7521,7 @@ impl StructurallyValidatedTypeShapeDslFunction {
                 for (option, argument) in options.iter_mut().zip(&args[2..]) {
                     *option = match argument {
                         Expr::BooleanLiteral(literal) => literal.value,
-                        _ => match self.evaluate_condition(argument, environment, budget, env) {
+                        _ => match self.evaluate_condition(argument, environment, eval, env) {
                             Ok(DslCondition::True) => true,
                             Ok(DslCondition::False) => false,
                             Ok(DslCondition::Unknown | DslCondition::UnknownWithPossibleError) => {
@@ -7547,22 +7557,19 @@ impl StructurallyValidatedTypeShapeDslFunction {
                 let Expr::Call(call) = expression else {
                     unreachable!("validated gufunc broadcast expression is a call")
                 };
-                let spec = match self.evaluate_expression(
-                    &call.arguments.args[0],
-                    environment,
-                    budget,
-                    env,
-                ) {
-                    DslOutcome::Value(DslValue::FlagString(spec)) => Some(spec),
-                    DslOutcome::Value(DslValue::FlagNone | DslValue::Unknown) => None,
-                    invalid @ DslOutcome::Invalid(_) => return invalid,
-                    DslOutcome::ExplicitGradual => {
-                        unreachable!("validated value expression cannot return gradual")
-                    }
-                    DslOutcome::Value(_) => {
-                        unreachable!("validated gufunc signature is a string Flag")
-                    }
-                };
+                let spec =
+                    match self.evaluate_expression(&call.arguments.args[0], environment, eval, env)
+                    {
+                        DslOutcome::Value(DslValue::FlagString(spec)) => Some(spec),
+                        DslOutcome::Value(DslValue::FlagNone | DslValue::Unknown) => None,
+                        invalid @ DslOutcome::Invalid(_) => return invalid,
+                        DslOutcome::ExplicitGradual => {
+                            unreachable!("validated value expression cannot return gradual")
+                        }
+                        DslOutcome::Value(_) => {
+                            unreachable!("validated gufunc signature is a string Flag")
+                        }
+                    };
                 let signature = match spec {
                     Some(spec) => match parse_gufunc_signature(&spec) {
                         GufuncClassification::Supported(signature) => Some(signature),
@@ -7583,8 +7590,15 @@ impl StructurallyValidatedTypeShapeDslFunction {
                 let Some((signature, operands)) = signature.zip(operands) else {
                     return DslOutcome::Value(DslValue::Unknown);
                 };
-                match evaluate_gufunc(&signature, operands, env) {
-                    Ok(shape) => DslOutcome::Value(DslValue::Shape(shape)),
+                match evaluate_gufunc(&signature, operands, eval.diagnostics.is_some(), env) {
+                    Ok((shape, promotion)) => {
+                        if let Some(diagnostics) = &mut eval.diagnostics
+                            && let Some(promotion) = promotion
+                        {
+                            diagnostics.push(ShapeDslDiagnostic::RankPromotion(promotion));
+                        }
+                        DslOutcome::Value(DslValue::Shape(shape))
+                    }
                     Err(error) => DslOutcome::Invalid(error),
                 }
             }
@@ -7606,7 +7620,7 @@ impl StructurallyValidatedTypeShapeDslFunction {
                         }
                     }
                     IntegerLiteral::NotLiteral | IntegerLiteral::Value(_) => {
-                        match self.evaluate_expression(&subscript.slice, environment, budget, env) {
+                        match self.evaluate_expression(&subscript.slice, environment, eval, env) {
                             DslOutcome::Value(DslValue::FlagInt(index)) => index,
                             DslOutcome::Value(DslValue::Unknown) => {
                                 return DslOutcome::Value(DslValue::Unknown);
@@ -7683,7 +7697,7 @@ impl StructurallyValidatedTypeShapeDslFunction {
                         }
                     }
                     IntegerLiteral::NotLiteral | IntegerLiteral::Value(_) => {
-                        match self.evaluate_expression(&subscript.slice, environment, budget, env) {
+                        match self.evaluate_expression(&subscript.slice, environment, eval, env) {
                             DslOutcome::Value(DslValue::FlagInt(index)) => index,
                             DslOutcome::Value(DslValue::Unknown | DslValue::GradualInt) => {
                                 return DslOutcome::Value(DslValue::Unknown);
@@ -7727,7 +7741,7 @@ impl StructurallyValidatedTypeShapeDslFunction {
                 };
                 let mut dimensions = Vec::with_capacity(tuple.elts.len());
                 for element in &tuple.elts {
-                    match self.evaluate_expression(element, environment, budget, env) {
+                    match self.evaluate_expression(element, environment, eval, env) {
                         DslOutcome::Value(DslValue::Dimension(dimension)) => {
                             dimensions.push(dimension)
                         }
@@ -7747,7 +7761,7 @@ impl StructurallyValidatedTypeShapeDslFunction {
                 let Expr::Call(call) = expression else {
                     unreachable!("validated IntTuple constructor expression is a call")
                 };
-                match self.evaluate_expression(&call.arguments.args[0], environment, budget, env) {
+                match self.evaluate_expression(&call.arguments.args[0], environment, eval, env) {
                     DslOutcome::Value(DslValue::DimensionTuple(dimensions)) => {
                         DslOutcome::Value(DslValue::Shape(IntTuple::new(dimensions, env)))
                     }
@@ -7769,7 +7783,7 @@ impl StructurallyValidatedTypeShapeDslFunction {
                     return self.evaluate_expression(
                         &call.arguments.args[0],
                         environment,
-                        budget,
+                        eval,
                         env,
                     );
                 }
@@ -7778,7 +7792,7 @@ impl StructurallyValidatedTypeShapeDslFunction {
                 };
                 let mut shapes = Vec::with_capacity(tuple.elts.len());
                 for element in &tuple.elts {
-                    match self.evaluate_expression(element, environment, budget, env) {
+                    match self.evaluate_expression(element, environment, eval, env) {
                         DslOutcome::Value(DslValue::Shape(shape)) => shapes.push(shape),
                         DslOutcome::Value(DslValue::Unknown) => shapes.push(IntTuple::shapeless()),
                         DslOutcome::ExplicitGradual => {
@@ -7796,7 +7810,7 @@ impl StructurallyValidatedTypeShapeDslFunction {
                 let Expr::Call(call) = expression else {
                     unreachable!("validated IntTuple product expression is a call")
                 };
-                match self.evaluate_expression(&call.arguments.args[0], environment, budget, env) {
+                match self.evaluate_expression(&call.arguments.args[0], environment, eval, env) {
                     DslOutcome::Value(DslValue::Shape(shape)) => {
                         DslOutcome::Value(DslValue::Dimension(shape.product(env)))
                     }
@@ -7814,7 +7828,7 @@ impl StructurallyValidatedTypeShapeDslFunction {
                 let Expr::Call(call) = expression else {
                     unreachable!("validated IntTuple sum expression is a call")
                 };
-                match self.evaluate_expression(&call.arguments.args[0], environment, budget, env) {
+                match self.evaluate_expression(&call.arguments.args[0], environment, eval, env) {
                     DslOutcome::Value(DslValue::Shape(shape)) => match shape.sum(env) {
                         Int::Int => DslOutcome::Value(DslValue::Unknown),
                         sum => DslOutcome::Value(DslValue::Dimension(sum)),
@@ -7910,7 +7924,7 @@ impl StructurallyValidatedTypeShapeDslFunction {
                 let mut values = Vec::with_capacity(tuple.elts.len());
                 let mut unknown = false;
                 for element in &tuple.elts {
-                    match self.evaluate_expression(element, environment, budget, env) {
+                    match self.evaluate_expression(element, environment, eval, env) {
                         DslOutcome::Value(DslValue::FlagInt(value)) => values.push(value),
                         DslOutcome::Value(DslValue::GradualInt | DslValue::Unknown) => {
                             unknown = true
@@ -7938,7 +7952,7 @@ impl StructurallyValidatedTypeShapeDslFunction {
                 for argument in &call.arguments.args {
                     match (
                         domain,
-                        self.evaluate_expression(argument, environment, budget, env),
+                        self.evaluate_expression(argument, environment, eval, env),
                     ) {
                         (DslIntegerDomain::Flag, DslOutcome::Value(DslValue::FlagInt(value)))
                         | (
@@ -7986,7 +8000,7 @@ impl StructurallyValidatedTypeShapeDslFunction {
                 let Expr::Call(call) = expression else {
                     unreachable!("validated Flag sequence length expression is a call")
                 };
-                match self.evaluate_expression(&call.arguments.args[0], environment, budget, env) {
+                match self.evaluate_expression(&call.arguments.args[0], environment, eval, env) {
                     DslOutcome::Value(DslValue::FlagSequence(sequence)) => sequence
                         .len()
                         .map_or(DslOutcome::Value(DslValue::Unknown), |length| {
@@ -8009,9 +8023,9 @@ impl StructurallyValidatedTypeShapeDslFunction {
                 let Expr::Attribute(attribute) = &*call.func else {
                     unreachable!("validated count expression has an attribute callee")
                 };
-                let sequence = self.evaluate_expression(&attribute.value, environment, budget, env);
+                let sequence = self.evaluate_expression(&attribute.value, environment, eval, env);
                 let item =
-                    self.evaluate_expression(&call.arguments.args[0], environment, budget, env);
+                    self.evaluate_expression(&call.arguments.args[0], environment, eval, env);
                 match (sequence, item) {
                     (DslOutcome::Invalid(error), _) | (_, DslOutcome::Invalid(error)) => {
                         DslOutcome::Invalid(error)
@@ -8041,9 +8055,9 @@ impl StructurallyValidatedTypeShapeDslFunction {
                 let Expr::Attribute(attribute) = &*call.func else {
                     unreachable!("validated index expression has an attribute callee")
                 };
-                let sequence = self.evaluate_expression(&attribute.value, environment, budget, env);
+                let sequence = self.evaluate_expression(&attribute.value, environment, eval, env);
                 let item =
-                    self.evaluate_expression(&call.arguments.args[0], environment, budget, env);
+                    self.evaluate_expression(&call.arguments.args[0], environment, eval, env);
                 match (sequence, item) {
                     (DslOutcome::Invalid(error), _) | (_, DslOutcome::Invalid(error)) => {
                         DslOutcome::Invalid(error)
@@ -8079,11 +8093,11 @@ impl StructurallyValidatedTypeShapeDslFunction {
                 let Expr::BinOp(binop) = expression else {
                     unreachable!("validated Flag arithmetic expression is a binary operation")
                 };
-                let left = match self.evaluate_expression(&binop.left, environment, budget, env) {
+                let left = match self.evaluate_expression(&binop.left, environment, eval, env) {
                     DslOutcome::Invalid(error) => return DslOutcome::Invalid(error),
                     left => left,
                 };
-                let right = match self.evaluate_expression(&binop.right, environment, budget, env) {
+                let right = match self.evaluate_expression(&binop.right, environment, eval, env) {
                     DslOutcome::Invalid(error) => return DslOutcome::Invalid(error),
                     right => right,
                 };
@@ -8117,11 +8131,11 @@ impl StructurallyValidatedTypeShapeDslFunction {
                 let Expr::BinOp(binop) = expression else {
                     unreachable!("validated dimension arithmetic expression is a binary operation")
                 };
-                let left = match self.evaluate_expression(&binop.left, environment, budget, env) {
+                let left = match self.evaluate_expression(&binop.left, environment, eval, env) {
                     DslOutcome::Invalid(error) => return DslOutcome::Invalid(error),
                     left => left,
                 };
-                let right = match self.evaluate_expression(&binop.right, environment, budget, env) {
+                let right = match self.evaluate_expression(&binop.right, environment, eval, env) {
                     DslOutcome::Invalid(error) => return DslOutcome::Invalid(error),
                     right => right,
                 };
@@ -8132,7 +8146,7 @@ impl StructurallyValidatedTypeShapeDslFunction {
                     unreachable!("validated `abs` expression is a call")
                 };
                 let operand =
-                    self.evaluate_expression(&call.arguments.args[0], environment, budget, env);
+                    self.evaluate_expression(&call.arguments.args[0], environment, eval, env);
                 match (domain, operand) {
                     (_, invalid @ DslOutcome::Invalid(_)) => invalid,
                     (DslIntegerDomain::Flag, DslOutcome::Value(DslValue::FlagInt(value))) => value
@@ -8173,13 +8187,13 @@ impl StructurallyValidatedTypeShapeDslFunction {
                 let Expr::If(if_expr) = expression else {
                     unreachable!("validated conditional expression is an if-expression")
                 };
-                match self.evaluate_condition(&if_expr.test, environment, budget, env) {
+                match self.evaluate_condition(&if_expr.test, environment, eval, env) {
                     Err(error) => DslOutcome::Invalid(error),
                     Ok(DslCondition::True) => {
-                        self.evaluate_expression(&if_expr.body, environment, budget, env)
+                        self.evaluate_expression(&if_expr.body, environment, eval, env)
                     }
                     Ok(DslCondition::False) => {
-                        self.evaluate_expression(&if_expr.orelse, environment, budget, env)
+                        self.evaluate_expression(&if_expr.orelse, environment, eval, env)
                     }
                     Ok(DslCondition::Unknown | DslCondition::UnknownWithPossibleError) => {
                         DslOutcome::Value(DslValue::Unknown)
@@ -8196,7 +8210,7 @@ impl StructurallyValidatedTypeShapeDslFunction {
                     binders,
                     environment,
                     GeneratorResultKind::Dimensions,
-                    budget,
+                    eval,
                     env,
                 )
             }
@@ -8213,7 +8227,7 @@ impl StructurallyValidatedTypeShapeDslFunction {
                     binders,
                     environment,
                     GeneratorResultKind::FlagValues,
-                    budget,
+                    eval,
                     env,
                 )
             }
@@ -8227,7 +8241,7 @@ impl StructurallyValidatedTypeShapeDslFunction {
                     binders,
                     environment,
                     GeneratorResultKind::IntTuples,
-                    budget,
+                    eval,
                     env,
                 )
             }
@@ -8239,14 +8253,14 @@ impl StructurallyValidatedTypeShapeDslFunction {
         generator: &ExprGenerator,
         binder: usize,
         environment: &DslEnvironment,
-        budget: &mut DslEvaluationBudget,
+        eval: &mut DslEvaluation<'_>,
         env: &dyn TypeEnv,
     ) -> Result<DslCondition, ShapeError> {
         let [comprehension] = generator.generators.as_slice() else {
             unreachable!("validated `any` generator has exactly one clause")
         };
         let (values, truncated) =
-            match self.evaluate_generator_items(&comprehension.iter, environment, budget, env)? {
+            match self.evaluate_generator_items(&comprehension.iter, environment, eval, env)? {
                 EvaluatedGeneratorItems::Known {
                     values, truncated, ..
                 } => (values, truncated),
@@ -8257,7 +8271,7 @@ impl StructurallyValidatedTypeShapeDslFunction {
         let mut possible_error = false;
         let mut iteration = environment.clone();
         for value in values {
-            if !budget.consume_generator_step() {
+            if !eval.consume_generator_step() {
                 return Ok(if possible_error {
                     DslCondition::UnknownWithPossibleError
                 } else {
@@ -8266,7 +8280,7 @@ impl StructurallyValidatedTypeShapeDslFunction {
             }
             iteration.assign(binder, value);
             if let Some(filter) = comprehension.ifs.first() {
-                let filter = match self.evaluate_condition(filter, &iteration, budget, env) {
+                let filter = match self.evaluate_condition(filter, &iteration, eval, env) {
                     Ok(filter) => filter,
                     Err(_) if saw_unknown || possible_error => {
                         return Ok(DslCondition::UnknownWithPossibleError);
@@ -8279,7 +8293,7 @@ impl StructurallyValidatedTypeShapeDslFunction {
                         saw_unknown = true;
                         // A concrete instantiation may include this item, so a guarded error must
                         // prevent a later item from making the reduction precisely true.
-                        match self.evaluate_condition(&generator.elt, &iteration, budget, env) {
+                        match self.evaluate_condition(&generator.elt, &iteration, eval, env) {
                             Err(_) | Ok(DslCondition::UnknownWithPossibleError) => {
                                 possible_error = true;
                             }
@@ -8294,7 +8308,7 @@ impl StructurallyValidatedTypeShapeDslFunction {
                     DslCondition::True => {}
                 }
             }
-            let condition = match self.evaluate_condition(&generator.elt, &iteration, budget, env) {
+            let condition = match self.evaluate_condition(&generator.elt, &iteration, eval, env) {
                 Ok(condition) => condition,
                 Err(_) if saw_unknown || possible_error => {
                     return Ok(DslCondition::UnknownWithPossibleError);
@@ -8370,14 +8384,14 @@ impl StructurallyValidatedTypeShapeDslFunction {
         &self,
         condition: &Expr,
         environment: &DslEnvironment,
-        budget: &mut DslEvaluationBudget,
+        eval: &mut DslEvaluation<'_>,
         env: &dyn TypeEnv,
     ) -> Result<DslCondition, ShapeError> {
         if let Expr::BoolOp(bool_op) = condition {
             let mut saw_unknown = false;
             let mut possible_error = false;
             for value in &bool_op.values {
-                let value = match self.evaluate_condition(value, environment, budget, env) {
+                let value = match self.evaluate_condition(value, environment, eval, env) {
                     Ok(value) => value,
                     // An unknown prefix may short-circuit before this operand for a concrete
                     // instantiation, so an error here is not deterministic.
@@ -8416,7 +8430,7 @@ impl StructurallyValidatedTypeShapeDslFunction {
             return Ok(Self::negate_condition(self.evaluate_condition(
                 &unary.operand,
                 environment,
-                budget,
+                eval,
                 env,
             )?));
         }
@@ -8434,7 +8448,7 @@ impl StructurallyValidatedTypeShapeDslFunction {
                 let Expr::Generator(generator) = &call.arguments.args[0] else {
                     unreachable!("validated `any` condition retains its generator")
                 };
-                return self.evaluate_any_generator(generator, binder, environment, budget, env);
+                return self.evaluate_any_generator(generator, binder, environment, eval, env);
             }
             TypeShapeDslConditionKind::BoolSlot { slot, .. } => match environment.value(slot) {
                 DslValue::FlagBool(true) => DslCondition::True,
@@ -8519,9 +8533,9 @@ impl StructurallyValidatedTypeShapeDslFunction {
                     unreachable!("validated Flag string equality is a comparison")
                 };
                 let left =
-                    self.evaluate_expression(compare.first_operand(), environment, budget, env);
+                    self.evaluate_expression(compare.first_operand(), environment, eval, env);
                 let right =
-                    self.evaluate_expression(compare.second_operand(), environment, budget, env);
+                    self.evaluate_expression(compare.second_operand(), environment, eval, env);
                 let equality = match (left, right) {
                     (
                         DslOutcome::Value(DslValue::FlagString(left)),
@@ -8562,9 +8576,9 @@ impl StructurallyValidatedTypeShapeDslFunction {
                     unreachable!("validated Flag comparison is a comparison")
                 };
                 let left =
-                    self.evaluate_expression(compare.first_operand(), environment, budget, env);
+                    self.evaluate_expression(compare.first_operand(), environment, eval, env);
                 let right =
-                    self.evaluate_expression(compare.second_operand(), environment, budget, env);
+                    self.evaluate_expression(compare.second_operand(), environment, eval, env);
                 match (left, right) {
                     (
                         DslOutcome::Value(DslValue::FlagInt(left)),
@@ -8591,9 +8605,9 @@ impl StructurallyValidatedTypeShapeDslFunction {
                     unreachable!("validated membership condition is a comparison")
                 };
                 let item =
-                    self.evaluate_expression(compare.first_operand(), environment, budget, env);
+                    self.evaluate_expression(compare.first_operand(), environment, eval, env);
                 let sequence =
-                    self.evaluate_expression(compare.second_operand(), environment, budget, env);
+                    self.evaluate_expression(compare.second_operand(), environment, eval, env);
                 match (item, sequence) {
                     (
                         DslOutcome::Value(DslValue::FlagInt(item)),
@@ -8621,9 +8635,9 @@ impl StructurallyValidatedTypeShapeDslFunction {
                     unreachable!("validated dimension comparison is a comparison")
                 };
                 let left =
-                    self.evaluate_expression(compare.first_operand(), environment, budget, env);
+                    self.evaluate_expression(compare.first_operand(), environment, eval, env);
                 let right =
-                    self.evaluate_expression(compare.second_operand(), environment, budget, env);
+                    self.evaluate_expression(compare.second_operand(), environment, eval, env);
                 match (left, right) {
                     (
                         DslOutcome::Value(DslValue::Dimension(left)),
@@ -8653,9 +8667,9 @@ impl StructurallyValidatedTypeShapeDslFunction {
                     unreachable!("validated integer comparison is a comparison")
                 };
                 let left =
-                    self.evaluate_expression(compare.first_operand(), environment, budget, env);
+                    self.evaluate_expression(compare.first_operand(), environment, eval, env);
                 let right =
-                    self.evaluate_expression(compare.second_operand(), environment, budget, env);
+                    self.evaluate_expression(compare.second_operand(), environment, eval, env);
                 match (left, right) {
                     (
                         DslOutcome::Value(DslValue::Dimension(Int::Literal(left))),

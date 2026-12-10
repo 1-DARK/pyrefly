@@ -505,12 +505,68 @@ fn broadcast_batches(batches: &[IntTuple], env: &dyn TypeEnv) -> Result<IntTuple
     })
 }
 
+/// A successful batch broadcast that implicitly padded one or more operands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct BroadcastRankPromotion {
+    pub min_rank: usize,
+    pub max_rank: usize,
+    pub has_displaced_match: bool,
+}
+
+fn broadcast_rank_promotion(batches: &[IntTuple]) -> Option<BroadcastRankPromotion> {
+    let (min_rank, max_rank) = batches
+        .iter()
+        .try_fold((usize::MAX, 0), |(min, max), batch| {
+            let rank = batch.as_concrete()?.len();
+            // Like JAX, leave scalar promotion out of this policy check.
+            Some(if rank == 0 {
+                (min, max)
+            } else {
+                (min.min(rank), max.max(rank))
+            })
+        })?;
+    if min_rank >= max_rank {
+        return None;
+    }
+
+    let has_displaced_match = batches.iter().any(|shorter| {
+        let shorter = shorter.as_concrete().expect("batch ranks are concrete");
+        batches.iter().any(|longer| {
+            let longer = longer.as_concrete().expect("batch ranks are concrete");
+            if longer.len() <= shorter.len() {
+                return false;
+            }
+            let mut prefix = &longer[..longer.len() - shorter.len()];
+            for dim in shorter {
+                if !matches!(dim, Int::Int | Int::Literal(1)) && prefix.contains(dim) {
+                    return true;
+                }
+                // Earlier axes must also fit before the displaced axis, without reordering.
+                // Leave as much room as possible by taking the first compatible axis.
+                let Some(i) = prefix.iter().position(|leading| {
+                    leading == dim || *leading == Int::Literal(1) || *dim == Int::Literal(1)
+                }) else {
+                    return false;
+                };
+                prefix = &prefix[i + 1..];
+            }
+            false
+        })
+    });
+    Some(BroadcastRankPromotion {
+        min_rank,
+        max_rank,
+        has_displaced_match,
+    })
+}
+
 /// Evaluate the output shape of a supported single-output gufunc signature.
 pub(crate) fn evaluate_gufunc(
     signature: &GufuncSignature,
     operands: &[IntTuple],
+    collect_rank_promotion: bool,
     env: &dyn TypeEnv,
-) -> Result<IntTuple, ShapeError> {
+) -> Result<(IntTuple, Option<BroadcastRankPromotion>), ShapeError> {
     if operands.len() != signature.inputs.len() {
         return Err(ShapeError::ShapeComputation {
             message: format!(
@@ -522,13 +578,21 @@ pub(crate) fn evaluate_gufunc(
         });
     }
 
+    let broadcast = |batches: &[IntTuple]| {
+        let shape = broadcast_batches(batches, env)?;
+        let promotion = collect_rank_promotion
+            .then(|| broadcast_rank_promotion(batches))
+            .flatten();
+        Ok((shape, promotion))
+    };
+
     // This is the historical broadcast operation and must retain its exact behavior for gradual
     // and variadic shapes as well as concrete ones.
     if signature.inputs.len() == 2
         && signature.inputs.iter().all(Vec::is_empty)
         && signature.output.is_empty()
     {
-        return broadcast_shapes(&operands[0], &operands[1], env);
+        return broadcast(operands);
     }
 
     let operands = operands
@@ -578,7 +642,8 @@ pub(crate) fn evaluate_gufunc(
         .iter()
         .map(|operand| operand.batch.clone())
         .collect::<Vec<_>>();
-    Ok(broadcast_batches(&batches, env)?.concat(&output_core, env))
+    let (batch_shape, promotion) = broadcast(&batches)?;
+    Ok((batch_shape.concat(&output_core, env), promotion))
 }
 
 #[cfg(test)]
@@ -598,6 +663,14 @@ mod tests {
     use crate::test_type_env::test_decl;
     use crate::type_var_tuple::TypeVarTuple;
     use crate::types::Type;
+
+    fn evaluate_gufunc(
+        signature: &GufuncSignature,
+        operands: &[IntTuple],
+        env: &dyn TypeEnv,
+    ) -> Result<IntTuple, ShapeError> {
+        super::evaluate_gufunc(signature, operands, false, env).map(|(shape, _)| shape)
+    }
 
     fn classify(spec: &str) -> String {
         match parse_gufunc_signature(spec) {

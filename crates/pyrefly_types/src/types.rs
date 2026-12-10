@@ -79,6 +79,7 @@ use crate::special_form::SpecialForm;
 use crate::stdlib::Stdlib;
 use crate::tuple::Tuple;
 use crate::type_alias::TypeAliasData;
+use crate::type_level_dsl::ShapeDslDiagnostic;
 use crate::type_level_dsl::TypeLevelDslCall;
 use crate::type_ord::TypeOrd;
 use crate::type_ord::TypeOrdCtx;
@@ -2136,13 +2137,17 @@ impl Type {
     pub fn finalize_type_level_dsl_at_boundary(
         &mut self,
         env: &dyn TypeEnv,
-    ) -> Vec<dimension::ShapeError> {
-        let mut errors = Vec::new();
+    ) -> Vec<ShapeDslDiagnostic> {
+        let mut diagnostics = Vec::new();
 
         // Nested applications are dependencies of the public application being forced here:
         // propagate the first invalid dependency upward so fallback is applied only at that
         // public result-schema boundary.
-        fn force_nested(ty: &mut Type, env: &dyn TypeEnv) -> Result<(), dimension::ShapeError> {
+        fn force_nested(
+            ty: &mut Type,
+            diagnostics: &mut Vec<ShapeDslDiagnostic>,
+            env: &dyn TypeEnv,
+        ) -> Result<(), dimension::ShapeError> {
             let Type::TypeLevelDslCall(call) = ty else {
                 match ty {
                     Type::Callable(_)
@@ -2154,7 +2159,7 @@ impl Type {
                         let mut error = None;
                         ty.recurse_mut(&mut |ty| {
                             if error.is_none() {
-                                error = force_nested(ty, env).err();
+                                error = force_nested(ty, diagnostics, env).err();
                             }
                         });
                         return match error {
@@ -2166,45 +2171,47 @@ impl Type {
             };
             fn force_call(
                 call: &mut TypeLevelDslCall,
+                diagnostics: &mut Vec<ShapeDslDiagnostic>,
                 env: &dyn TypeEnv,
             ) -> Result<Type, dimension::ShapeError> {
                 for arg in &mut call.args {
-                    force_nested(arg, env)?;
+                    force_nested(arg, diagnostics, env)?;
                 }
                 if let Some(source) = call.map_int_tuples_source_mut() {
-                    force_nested(source, env)?;
+                    force_nested(source, diagnostics, env)?;
                 }
                 call.normalize_value_arguments(env);
                 // Mapping can instantiate DSL calls from its lambda body, so the produced type
                 // must cross the same boundary as the source arguments.
-                let mut result = call.evaluate(env)?;
-                force_nested(&mut result, env)?;
+                let mut result = call.evaluate_with_diagnostics(env, Some(diagnostics))?;
+                force_nested(&mut result, diagnostics, env)?;
                 Ok(result)
             }
-            match force_call(call, env) {
+            let initial_diagnostics = diagnostics.len();
+            match force_call(call, diagnostics, env) {
                 Ok(result) => {
                     *ty = result;
                     Ok(())
                 }
                 Err(error) => {
-                    // Report only the original error if reducing a structured fallback also
-                    // encounters a failing nested call.
+                    // Report only the failure, not promotions in a failed call or its fallback.
                     let mut fallback = call.fallback();
-                    let _ = force_nested(&mut fallback, env);
+                    let _ = force_nested(&mut fallback, diagnostics, env);
+                    diagnostics.truncate(initial_diagnostics);
                     *ty = fallback;
                     Err(error)
                 }
             }
         }
 
-        fn collect_errors(
+        fn collect_diagnostics(
             ty: &mut Type,
-            errors: &mut Vec<dimension::ShapeError>,
+            diagnostics: &mut Vec<ShapeDslDiagnostic>,
             env: &dyn TypeEnv,
         ) {
             if matches!(ty, Type::TypeLevelDslCall(_)) {
-                if let Err(error) = force_nested(ty, env) {
-                    errors.push(error);
+                if let Err(error) = force_nested(ty, diagnostics, env) {
+                    diagnostics.push(ShapeDslDiagnostic::Invalid(error));
                 }
                 return;
             }
@@ -2214,11 +2221,11 @@ impl Type {
                 | Type::BoundMethod(_)
                 | Type::Overload(_)
                 | Type::Forall(_) => {}
-                _ => ty.recurse_mut(&mut |ty| collect_errors(ty, errors, env)),
+                _ => ty.recurse_mut(&mut |ty| collect_diagnostics(ty, diagnostics, env)),
             }
         }
-        collect_errors(self, &mut errors, env);
-        errors
+        collect_diagnostics(self, &mut diagnostics, env);
+        diagnostics
     }
 
     pub fn subst_self_special_form_mut(&mut self, self_type: &Type) {
@@ -3105,6 +3112,7 @@ mod tests {
     use crate::shaped_array::IntTuple;
     use crate::test_type_env::TestTypeEnv;
     use crate::test_type_env::test_module_key;
+    use crate::type_level_dsl::ShapeDslDiagnostic;
     use crate::type_level_dsl::TypeLevelDslCall;
     use crate::type_var::PreInferenceVariance;
     use crate::type_var::Restriction;
@@ -3248,7 +3256,10 @@ mod tests {
 
         let errors = result.finalize_type_level_dsl_at_boundary(&TestTypeEnv::new());
 
-        assert!(matches!(errors.as_slice(), [ShapeError::BadIndex { .. }]));
+        assert!(matches!(
+            errors.as_slice(),
+            [ShapeDslDiagnostic::Invalid(ShapeError::BadIndex { .. })]
+        ));
         assert_eq!(
             result,
             IntTuple::shapeless().to_shape_arg_type(),

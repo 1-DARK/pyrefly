@@ -34,7 +34,6 @@ use pyrefly_types::callable::Callable;
 use pyrefly_types::callable::Param;
 use pyrefly_types::callable::ParamOverlay;
 use pyrefly_types::callable::Params;
-use pyrefly_types::dimension::ShapeError;
 use pyrefly_types::display::TypeDisplayContext;
 use pyrefly_types::function::FuncMetadata;
 use pyrefly_types::function::Function;
@@ -44,6 +43,7 @@ use pyrefly_types::known_class::KnownClass;
 use pyrefly_types::literal::Lit;
 use pyrefly_types::quantified::Quantified;
 use pyrefly_types::tuple::Tuple;
+use pyrefly_types::type_level_dsl::ShapeDslDiagnostic;
 use pyrefly_types::type_output::DisplayOutput;
 use pyrefly_types::type_output::TypeOutput;
 use pyrefly_types::type_var::Restriction;
@@ -72,7 +72,6 @@ use crate::alt::callable::CallArg;
 use crate::alt::callable::CallKeyword;
 use crate::alt::callable::CallValue;
 use crate::alt::callable::CallWithTypes;
-use crate::alt::callable::ReturnTypeResolutionError;
 use crate::alt::callable::contains_argument_bindings;
 use crate::alt::expr::TypeOrExpr;
 use crate::alt::unwrap::HintRef;
@@ -100,7 +99,7 @@ struct CalledOverload<'f> {
     arg_errors: ErrorCollector,
     call_errors: ErrorCollector,
     specialization_errors: Vec<TypeVarSpecializationError>,
-    return_type_errors: Vec<ReturnTypeResolutionError>,
+    return_type_errors: Vec<ShapeDslDiagnostic>,
     defaults_used: SmallSet<Quantified>,
     /// Maps each argument's position to the parameter it was matched against.
     argmap: ArgMap,
@@ -304,11 +303,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         &self,
         overload_table: &OverloadTable,
         t: Type,
-    ) -> (Type, Vec<ShapeError>) {
+    ) -> (Type, Vec<ShapeDslDiagnostic>) {
         let per_row = self.solver().per_row(overload_table, || {
             self.solver().for_return_boundary(t.clone(), self)
         });
-        let type_level_dsl_errors = if per_row.len() == 1 {
+        let shape_diagnostics = if per_row.len() == 1 {
             per_row.first().1.clone()
         } else {
             Vec::new()
@@ -316,7 +315,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let per_row = per_row.mapped(|(result, _)| result);
         (
             self.combine_overload_results(per_row, overload_table),
-            type_level_dsl_errors,
+            shape_diagnostics,
         )
     }
 

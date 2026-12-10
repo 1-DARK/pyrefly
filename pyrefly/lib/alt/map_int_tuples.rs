@@ -23,6 +23,7 @@ use pyrefly_types::map_int_tuples::TypeLambda;
 use pyrefly_types::map_int_tuples::map_int_tuples_mapper_binder;
 use pyrefly_types::shaped_array::IntTuple;
 use pyrefly_types::tuple::Tuple;
+use pyrefly_types::type_level_dsl::ShapeDslDiagnostic;
 use pyrefly_types::type_level_dsl::TypeLevelDslCall;
 use pyrefly_types::types::TParams;
 use pyrefly_types::types::Type;
@@ -258,13 +259,20 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
         match call.evaluate(self) {
             Ok(mut mapped) => {
-                for error in mapped.finalize_type_level_dsl_at_boundary(self) {
-                    self.error(
-                        errors,
-                        mapper_range,
-                        ErrorKind::InvalidAnnotation,
-                        error.display_with(self).to_string(),
-                    );
+                for diagnostic in mapped.finalize_type_level_dsl_at_boundary(self) {
+                    match diagnostic {
+                        ShapeDslDiagnostic::Invalid(error) => {
+                            self.error(
+                                errors,
+                                mapper_range,
+                                ErrorKind::InvalidAnnotation,
+                                error.display_with(self).to_string(),
+                            );
+                        }
+                        ShapeDslDiagnostic::RankPromotion(promotion) => {
+                            self.report_rank_promotion(promotion, mapper_range, errors);
+                        }
+                    }
                 }
                 mapped
             }

@@ -19,7 +19,6 @@ use pyrefly_types::callable::ParamList;
 use pyrefly_types::callable::Params;
 use pyrefly_types::callable::Required;
 use pyrefly_types::dimension::Int;
-use pyrefly_types::dimension::ShapeError;
 use pyrefly_types::env::TypeEnv;
 use pyrefly_types::function::FunctionKind;
 use pyrefly_types::literal::Lit;
@@ -27,6 +26,7 @@ use pyrefly_types::literal::LitStyle;
 use pyrefly_types::quantified::Quantified;
 use pyrefly_types::simplify::simplify_tuples;
 use pyrefly_types::tuple::Tuple;
+use pyrefly_types::type_level_dsl::ShapeDslDiagnostic;
 use pyrefly_types::typed_dict::ANONYMOUS_TYPED_DICT;
 use pyrefly_types::typed_dict::ExtraItems;
 use pyrefly_types::types::AnyStyle;
@@ -458,17 +458,6 @@ pub(crate) enum AnyTypeSite {
     Argument,
     /// The value of an attribute without an annotation, which was inferred from the value.
     UnannotatedAttribute,
-}
-
-/// An error discovered while resolving or finalizing a call candidate's return type.
-///
-/// These errors do not make an otherwise valid candidate ineligible during overload or
-/// contextual-hint selection. Each candidate carries its own errors through selection, and only
-/// the selected candidate's errors are reported. Type-level DSL evaluation is currently the only
-/// fallible return-type operation, but other fallible return finalization belongs in this channel.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum ReturnTypeResolutionError {
-    TypeLevelDsl(ShapeError),
 }
 
 impl Ranged for CallArg<'_> {
@@ -2396,17 +2385,24 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             if let Type::Callable(callable) = &mut hint {
                 callable.params.visit_mut(&mut |ty| {
                     self.solver().expand_with_bounds(ty, self);
-                    for error in ty.finalize_type_level_dsl_at_boundary(self) {
-                        self.error_with_context(
-                            call_errors,
-                            range,
-                            ErrorKind::UnsupportedOperation,
-                            format!(
-                                "Cannot evaluate type-level shape DSL call: {}",
-                                error.display_with(self)
-                            ),
-                            context,
-                        );
+                    for diagnostic in ty.finalize_type_level_dsl_at_boundary(self) {
+                        match diagnostic {
+                            ShapeDslDiagnostic::Invalid(error) => {
+                                self.error_with_context(
+                                    call_errors,
+                                    range,
+                                    ErrorKind::UnsupportedOperation,
+                                    format!(
+                                        "Cannot evaluate type-level shape DSL call: {}",
+                                        error.display_with(self)
+                                    ),
+                                    context,
+                                );
+                            }
+                            ShapeDslDiagnostic::RankPromotion(promotion) => {
+                                self.report_rank_promotion(promotion, range, call_errors);
+                            }
+                        }
                     }
                 });
             }
@@ -2612,7 +2608,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ) -> (
         Type,
         Vec<TypeVarSpecializationError>,
-        Vec<ReturnTypeResolutionError>,
+        Vec<ShapeDslDiagnostic>,
         ArgMap,
         SmallSet<Quantified>,
         OverloadTable,
@@ -2662,7 +2658,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ) -> (
         Type,
         Vec<TypeVarSpecializationError>,
-        Vec<ReturnTypeResolutionError>,
+        Vec<ShapeDslDiagnostic>,
         ArgMap,
         SmallSet<Quantified>,
         OverloadTable,
@@ -2945,12 +2941,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let mut errors = finish_result.map_or_else(|e| e.to_vec(), |_| Vec::new());
         errors.extend(restriction_errors);
 
-        let (ret, type_level_dsl_errors) =
-            self.finish_return(&overload_table, callable.ret.clone());
-        let return_type_errors = type_level_dsl_errors
-            .into_iter()
-            .map(ReturnTypeResolutionError::TypeLevelDsl)
-            .collect();
+        let (ret, return_type_errors) = self.finish_return(&overload_table, callable.ret.clone());
 
         (
             ret,
