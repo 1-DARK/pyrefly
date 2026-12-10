@@ -3541,6 +3541,109 @@ from mymod.submod.deep import Bar
     );
 }
 
+// Bug: hover on a module that `mid` re-exports, such as `alias`, `lib` or `sub`, shows no
+// docstring.
+#[test]
+fn hover_on_import_aliases_shows_docstrings() {
+    let lib = r#""""Docstring of lib."""
+
+def f():
+    """Docstring of f."""
+"#;
+    let pkg_sub = r#""""Docstring of pkg.sub."""
+"#;
+    let mid = r#"
+from lib import f as g
+import lib as alias
+import lib
+import pkg.sub as sub
+"#;
+    let code = r#"
+from mid import g, alias, lib, sub
+import mid
+import lib as local_alias
+g()
+#^
+mid.g()
+#   ^
+local_alias.f()
+#^
+alias.f()
+#^
+lib.f()
+#^
+sub
+#^
+"#;
+    let report = get_batched_lsp_operations_report_allow_error(
+        &[
+            ("main", code),
+            ("mid", mid),
+            ("lib", lib),
+            ("pkg", ""),
+            ("pkg.sub", pkg_sub),
+        ],
+        get_test_report,
+    );
+    assert_eq!(
+        r#"# main.py
+5 | g()
+     ^
+```python
+(function) f: def f() -> None: ...
+```
+---
+Docstring of f.
+
+7 | mid.g()
+        ^
+```python
+(function) f: def f() -> None: ...
+```
+---
+Docstring of f.
+
+9 | local_alias.f()
+     ^
+```python
+(module) local_alias: Module[lib]
+```
+---
+Docstring of lib.
+
+11 | alias.f()
+      ^
+```python
+(module) alias: Module[lib]
+```
+
+13 | lib.f()
+      ^
+```python
+(module) lib: Module[lib]
+```
+
+15 | sub
+      ^
+```python
+(module) sub: Module[pkg.sub]
+```
+
+
+# mid.py
+
+# lib.py
+
+# pkg.py
+
+# pkg.sub.py
+
+"#
+        .trim(),
+        report.trim()
+    );
+}
+
 #[test]
 fn hover_on_constructor() {
     let code = r#"
