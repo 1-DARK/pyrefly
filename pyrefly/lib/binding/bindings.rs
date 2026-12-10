@@ -666,6 +666,9 @@ pub(crate) struct BindingsBuilder<'a> {
     /// For each `@overload` in a chain, keyed by its name, the first declaration of each
     /// parameter name in the chain up to it. Filled only with `linked_definitions`.
     overload_chain_parameters: SmallMap<TextRange, SmallMap<Name, TextRange>>,
+    /// For each class, the first declaration of each parameter name of the `__new__` and
+    /// `__init__` in its body, except the receiver. Filled only with `linked_definitions`.
+    constructor_parameters: SmallMap<Idx<KeyClass>, SmallMap<Name, TextRange>>,
     /// Class body ranges paired with class indices, populated as
     /// `class_def_inner` enters each class body. The solver uses this to
     /// recover the enclosing class for a given expression range without
@@ -845,7 +848,9 @@ impl Bindings {
     /// Occurrences of a name that stand for a definition of the name, each mapped to the range of
     /// that definition. The IDE treats them as one symbol, but the type checker does not. These
     /// are the parameters of each signature in an `@overload` chain, linked to the first
-    /// declaration of that parameter in the chain. Retained only for IDE operations.
+    /// declaration of that parameter in the chain, and the parameters of the `__new__` and
+    /// `__init__` in one class body, because a call to the class passes its arguments to both.
+    /// Retained only for IDE operations.
     pub(crate) fn linked_definitions(&self) -> &SmallMap<TextRange, TextRange> {
         &self.linked_definitions
     }
@@ -1267,6 +1272,7 @@ impl Bindings {
             setattr_name_literals: enable_trace.then(Vec::new),
             linked_definitions: enable_trace.then(SmallMap::new),
             overload_chain_parameters: SmallMap::new(),
+            constructor_parameters: SmallMap::new(),
             class_scopes: Vec::new(),
             call_base_classes: Vec::new(),
             class_field_definitions: SmallMap::new(),
@@ -1962,9 +1968,11 @@ impl<'a> BindingsBuilder<'a> {
     }
 
     /// Links each parameter of a function that continues an `@overload` chain to the first
-    /// declaration of that parameter in the chain. Only parameters that a caller can pass by
-    /// keyword are linked. `pred_idx` and `is_contiguous` come from `create_function_index`.
-    pub(crate) fn link_overload_parameters(
+    /// declaration of that parameter in the chain. A `__new__` or `__init__` in a class body
+    /// continues the chain of the other one, because a call to the class passes its arguments
+    /// to both. Only parameters that a caller can pass by keyword are linked. `pred_idx` and
+    /// `is_contiguous` come from `create_function_index`.
+    pub(crate) fn link_shared_parameters(
         &mut self,
         name: &Identifier,
         parameters: &Parameters,
@@ -1975,6 +1983,10 @@ impl<'a> BindingsBuilder<'a> {
         let Some(links) = &mut self.linked_definitions else {
             return;
         };
+        let constructor_class = self
+            .scopes
+            .current_class_key()
+            .filter(|_| name.id == dunder::NEW || name.id == dunder::INIT);
         // Only an `@overload` records its chain, so a predecessor with a chain is an overload.
         let mut chain = pred_idx
             .filter(|_| is_contiguous)
@@ -1982,6 +1994,7 @@ impl<'a> BindingsBuilder<'a> {
                 let pred_range = self.table.get::<Key>().0.idx_to_key(pred).range();
                 self.overload_chain_parameters.get(&pred_range)
             })
+            .or_else(|| self.constructor_parameters.get(&constructor_class?))
             .map_or_else(SmallMap::new, Clone::clone);
         for parameter in parameters.args.iter().chain(&parameters.kwonlyargs) {
             let parameter = parameter.name();
@@ -1991,6 +2004,18 @@ impl<'a> BindingsBuilder<'a> {
                 }
                 None => {
                     chain.insert(parameter.id.clone(), parameter.range);
+                }
+            }
+        }
+        if let Some(cls) = constructor_class {
+            let receiver = parameters
+                .iter_non_variadic_params()
+                .next()
+                .map(|parameter| &parameter.name().id);
+            let shared = self.constructor_parameters.entry(cls).or_default();
+            for (parameter, first) in &chain {
+                if Some(parameter) != receiver {
+                    shared.entry(parameter.clone()).or_insert(*first);
                 }
             }
         }

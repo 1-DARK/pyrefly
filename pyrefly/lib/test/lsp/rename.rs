@@ -2472,8 +2472,7 @@ main.py:4: c(renamed=1)
     );
 }
 
-// Bug: the call passes `x` to both `__new__` and `__init__`, so rename must rename both
-// parameters. Rename from one parameter renames the keyword but not the other parameter.
+/// The call passes `x` to both `__new__` and `__init__`, so rename renames both parameters.
 #[test]
 fn test_rename_keyword_to_new_and_init() {
     assert_eq!(
@@ -2484,11 +2483,8 @@ fn test_rename_keyword_to_new_and_init() {
             )],
             "x"
         ),
-        r#"From main.py:2:22:
+        r#"From main.py:2:22, main.py:4:24, main.py:5:3:
 main.py:2:     def __new__(cls, renamed: int):
-main.py:5: A(renamed=1)
-
-From main.py:4:24, main.py:5:3:
 main.py:4:     def __init__(self, renamed: int) -> None: ...
 main.py:5: A(renamed=1)
 "#,

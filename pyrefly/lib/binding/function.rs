@@ -1423,7 +1423,7 @@ impl<'a> BindingsBuilder<'a> {
 
         let receiver_uses = self.classmethod_receiver_uses(&x);
         let decorators = self.decorators(mem::take(&mut x.decorator_list), def_idx.usage());
-        self.link_overload_parameters(
+        self.link_shared_parameters(
             &func_name,
             &x.parameters,
             pred_idx,
