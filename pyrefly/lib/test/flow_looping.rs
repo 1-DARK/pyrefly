@@ -1496,3 +1496,36 @@ def unmentioned_in_nested_loops(xs: list[int]) -> None:
     assert_type(k, LiteralString)
 "#,
 );
+
+// A name the loop neither changes nor reads keeps its narrowed entry after the loop, and the next
+// loop starts its phi from that entry.
+testcase!(
+    test_name_untouched_by_loop_keeps_its_entry_after_loop,
+    r#"
+from typing import assert_type
+
+def foo(xs: list[int], c: int | None) -> None:
+    y = c
+    if y is None:
+        return
+    for _ in xs:
+        pass
+    assert_type(y, int)
+    for _ in xs:
+        assert_type(y, int | str)
+        y = repr(c)
+        assert_type(y, str)
+    assert_type(y, int | str)
+
+def bar(xs: list[int], ys: list[int], c: int | None) -> None:
+    y = c
+    for _ in ys:
+        if y is None:
+            continue
+        for _ in xs:
+            pass
+        assert_type(y, int)
+        y = None
+    assert_type(y, int | None)
+"#,
+);

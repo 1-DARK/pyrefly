@@ -923,21 +923,6 @@ impl FlowInfo {
         self == base
     }
 
-    /// Whether `initialized` is `Initialized`, without building the status.
-    fn is_settled(&self) -> bool {
-        self.value().is_none_or(|v| {
-            !matches!(
-                v.style,
-                FlowStyle::MaybeInitialized(_)
-                    | FlowStyle::Uninitialized
-                    | FlowStyle::ClassField {
-                        initial_value: None
-                    }
-                    | FlowStyle::PossiblyUninitialized
-            )
-        })
-    }
-
     fn initialized(&self) -> InitializationStatus {
         self.value()
             .map_or(InitializationStatus::Initialized, |v| match &v.style {
@@ -1515,6 +1500,8 @@ struct Loop {
     /// loop-head phi.
     header_targets: SmallSet<Name>,
     exits: Vec<(LoopExit, Delta)>,
+    /// The entries at the head of the names the loop mentions, by id.
+    head_entries: Vec<(NameId, FlowInfo)>,
     /// What the loop's test wrote: every path out of a `while` loop that does not `break`
     /// leaves right after the test.
     test_writes: Vec<(NameId, FlowInfo)>,
@@ -6115,10 +6102,10 @@ impl<'a> BindingsBuilder<'a> {
     }
 
     /// Write the merged entries of the names the paths `deltas` may disagree on into the current
-    /// flow, which is the flow at their mark: the names they wrote, or every name for the merges
-    /// that close a loop, which give every name an entry of its own. A path that did not write a
-    /// name holds the entry `unwritten` gives it. The phis find their paths' termination keys through the merge's
-    /// `label`.
+    /// flow, which is the flow at their mark: the names they wrote; for the merge at a loop's
+    /// head, also the names whose phi has a key; and for the merge of a loop's `break`s, every
+    /// name. A path that did not write a name holds the entry `unwritten` gives it. The phis find
+    /// their paths' termination keys through the merge's `label`.
     fn merge_names(
         &mut self,
         deltas: Vec<Vec<(NameId, Option<FlowInfo>)>>,
@@ -6131,56 +6118,50 @@ impl<'a> BindingsBuilder<'a> {
         closing: Option<&Loop>,
     ) {
         let n_flows = deltas.len();
-        let (candidates, mut table) = self
-            .scopes
-            .current_mut()
-            .flow
-            .merge_table(deltas, closing.is_some());
         let loop_head = if merge_style.is_loop() {
             self.scopes.closing_loop_head.take()
         } else {
             None
         };
-        let contained_in_loop = self.scopes.loop_depth() > 0;
-        // The names whose key at the closing loop's head something made: the merge at the head
-        // binds those keys.
-        let made: SmallSet<NameId> = match closing {
-            Some(closing) if merge_style.is_loop() => {
+        // The names whose phi at the closing loop's head has a key, which the merge there binds.
+        let made: Vec<NameId> = match loop_head {
+            Some(head) => {
                 let flow = &self.scopes.current().flow;
-                self.scopes.loop_heads[closing.head.0 as usize]
+                self.scopes.loop_heads[head.0 as usize]
                     .phis()
                     .keys()
                     .filter_map(|name| flow.id(Hashed::new(name)))
                     .collect()
             }
-            _ => SmallSet::new(),
+            None => Vec::new(),
         };
+        // A `break` leaves with the head's value of a name a back edge writes, so the merge of a
+        // loop's `break`s visits every name.
+        let all_names = closing.is_some() && !merge_style.is_loop();
+        let (candidates, mut table) = self
+            .scopes
+            .current_mut()
+            .flow
+            .merge_table(deltas, &made, all_names);
         for (i, id) in candidates.into_iter().enumerate() {
             let entries = &mut table[i * n_flows..(i + 1) * n_flows];
             let v = self.scopes.current().flow_info_of(id).map(Cow::into_owned);
-            // A name no path through the loop changed and whose phi nobody made: every path
-            // leaves it with its entry at the head, so the merge at the head records its value
-            // as a narrow of the entering one.
-            if merge_style.is_loop()
-                && entries.iter().all(Option::is_none)
-                && !made.contains(&id)
+            // A loop's merge leaves alone a name the loop leaves alone: one that every path
+            // through the loop leaves with its entry at the head. It keeps the entry it had
+            // entering the loop, and its phi, if it has a key, is that entry's value.
+            if let Some(head) = loop_head
+                && let Some(closing) = closing
                 && let Some(v) = &v
-                && v.is_settled()
+                && self.leaves_alone(closing, id, v, entries)
             {
-                let entering = Loop::entering(v.clone());
-                let idx = entering.idx();
-                let normalized = FlowInfo {
-                    value: v.value.clone(),
-                    narrow: Some(FlowNarrow { idx }),
-                    narrow_depth: 1,
-                    loop_prior: if contained_in_loop {
-                        entering.loop_prior
-                    } else {
-                        idx
-                    },
-                };
-                if !normalized.is_unchanged_from(v) {
-                    self.scopes.current_mut().flow.write(id, Some(normalized));
+                let name = self.scopes.current().flow.name(id).clone();
+                if let Some(phi) = self.scopes.loop_heads[head.0 as usize]
+                    .phis()
+                    .get(&name)
+                    .copied()
+                {
+                    let value = self.flow_idx_key(&name, v.idx());
+                    self.insert_binding_idx(phi, Binding::Forward(value));
                 }
                 continue;
             }
@@ -6200,11 +6181,9 @@ impl<'a> BindingsBuilder<'a> {
                 });
             }
             // A name every branch leaves as it was keeps its flow info: a branch merge changes
-            // only what some branch changed. (A name that may be unset is merged anyway, since
-            // the branches' termination keys can decide whether it is.)
+            // only what some branch changed, even for a name that may be unset.
             if !merge_style.is_loop()
                 && let Some(base) = base
-                && base.is_settled()
                 && branches.iter().all(|branch| {
                     branch
                         .flow_info
@@ -6247,6 +6226,37 @@ impl<'a> BindingsBuilder<'a> {
         }
     }
 
+    /// Whether every path through the loop `closing` leaves a name with its entry at the head,
+    /// given its entry `v` entering the loop and the paths' entries for it (`None` for a path
+    /// that did not write it, which leaves it at the head).
+    fn leaves_alone(
+        &self,
+        closing: &Loop,
+        id: NameId,
+        v: &FlowInfo,
+        entries: &[Option<Option<FlowInfo>>],
+    ) -> bool {
+        let scope = self.scopes.current();
+        let head = match closing
+            .head_entries
+            .binary_search_by_key(&id, |(head_id, _)| *head_id)
+        {
+            Ok(i) => Cow::Borrowed(&closing.head_entries[i].1),
+            Err(_) => Cow::Owned(closing.head_entry(
+                v.clone(),
+                scope.flow.name(id),
+                &scope.stat,
+                FlowIdx::LoopHead(closing.head),
+            )),
+        };
+        entries.iter().all(|entry| match entry {
+            None => true,
+            Some(info) => info
+                .as_ref()
+                .is_some_and(|info| info.is_unchanged_from(&head)),
+        })
+    }
+
     /// Set up a loop: open it at the current point of the flow, which becomes the flow entering
     /// it, and give the names the loop mentions their entries at its head, with their phi keys.
     /// Every other name reads its head entry through the loop (see `Scope::seen`) and gets its
@@ -6283,6 +6293,7 @@ impl<'a> BindingsBuilder<'a> {
             range,
             header_targets: loop_header_targets.clone(),
             exits: Vec::new(),
+            head_entries: Vec::new(),
             test_writes: Vec::new(),
             test_start: None,
             finally_depth,
@@ -6321,20 +6332,19 @@ impl<'a> BindingsBuilder<'a> {
                 FlowIdx::LoopHead(head)
             };
             let scope = self.scopes.current_mut();
-            let entry = scope.loops.last().expect("the loop is open").head_entry(
-                info,
-                name,
-                &scope.stat,
-                value,
-            );
+            let new_loop = scope.loops.last_mut().expect("the loop is open");
+            let entry = new_loop.head_entry(info, name, &scope.stat, value);
+            new_loop.head_entries.push((id, entry.clone()));
             scope.flow.write(id, Some(entry));
         }
-        self.scopes
+        let new_loop = self
+            .scopes
             .current_mut()
             .loops
             .last_mut()
-            .expect("the loop is open")
-            .carried_phis = phis;
+            .expect("the loop is open");
+        new_loop.carried_phis = phis;
+        new_loop.head_entries.sort_unstable_by_key(|(id, _)| *id);
     }
 
     pub(crate) fn teardown_loop(

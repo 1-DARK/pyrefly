@@ -289,11 +289,12 @@ impl ScopeFlow {
     }
 
     /// The names a merge of `deltas` visits, in id order, and each delta's entry for each of them
-    /// (`None` when the delta lacks the name), row by row: the names the deltas write, and every
-    /// name with an entry when `all`.
+    /// (`None` when the delta lacks the name), row by row: the names the deltas write, `extra`,
+    /// and every name with an entry when `all`.
     pub(super) fn merge_table(
         &mut self,
         deltas: Vec<Vec<(NameId, Option<FlowInfo>)>>,
+        extra: &[NameId],
         all: bool,
     ) -> (Vec<NameId>, Vec<Option<Option<FlowInfo>>>) {
         self.scratch.resize(self.slots.len(), u32::MAX);
@@ -308,6 +309,9 @@ impl ScopeFlow {
             for (id, _) in delta {
                 visit(&mut self.scratch, *id);
             }
+        }
+        for id in extra {
+            visit(&mut self.scratch, *id);
         }
         if all {
             for (i, slot) in self.slots.iter().enumerate() {
