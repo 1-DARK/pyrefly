@@ -6093,8 +6093,9 @@ impl<'a> BindingsBuilder<'a> {
     }
 
     /// Write the merged entries of the names the paths `deltas` may disagree on into the current
-    /// flow, which is the flow at their mark. A path that did not write a name holds the entry
-    /// `unwritten` gives it. The phis find their paths' termination keys through the merge's
+    /// flow, which is the flow at their mark: the names they wrote, or every name for the merges
+    /// that close a loop, which give every name an entry of its own. A path that did not write a
+    /// name holds the entry `unwritten` gives it. The phis find their paths' termination keys through the merge's
     /// `label`.
     fn merge_names(
         &mut self,
@@ -6130,6 +6131,9 @@ impl<'a> BindingsBuilder<'a> {
         };
         for (i, id) in candidates.into_iter().enumerate() {
             let entries = &mut table[i * n_flows..(i + 1) * n_flows];
+            if closing.is_none() && entries.iter().all(Option::is_none) {
+                continue;
+            }
             let v = self.scopes.current().flow_info_of(id).map(Cow::into_owned);
             // A name no path through the loop changed and whose phi nobody made: every path
             // leaves it with its entry at the head, so the merge at the head records its value

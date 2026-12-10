@@ -4861,7 +4861,7 @@ def f(flag: bool, values: list[int]) -> None:
         return
     else:
         fail()
-    print(x)  # E: This code is unreachable
+    print(x)  # E: This code is unreachable  # E: `x` may be uninitialized
 
 def returns() -> None:
     pass
