@@ -1254,6 +1254,168 @@ Rename locations:
     );
 }
 
+// Bug: an overload parameter must be renamed in every overload, the implementation and its body,
+// and keyword arguments, from any occurrence. Today each occurrence renames only the declaration
+// that its lookup reaches. A call from another module reaches the first overload. A function call
+// in its own module reaches the implementation, but a method call reaches the first overload.
+#[test]
+fn test_rename_overload_parameter() {
+    let function = r#"from typing import overload
+@overload
+def f(x: int) -> int: ...
+@overload
+def f(x: str) -> str: ...
+def f(x): return x
+f(x=1)
+"#;
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                ("lib.py", function),
+                ("main.py", "from lib import f\nf(x=1)\n")
+            ],
+            "x"
+        ),
+        r#"From lib.py:3:7, main.py:2:3:
+lib.py:3: def f(renamed: int) -> int: ...
+main.py:2: f(renamed=1)
+
+From lib.py:5:7:
+lib.py:5: def f(renamed: str) -> str: ...
+
+From lib.py:6:7, lib.py:6:18, lib.py:7:3:
+lib.py:6: def f(renamed): return renamed
+lib.py:7: f(renamed=1)
+"#,
+    );
+    let method = r#"from typing import overload
+class C:
+    @overload
+    def m(self, x: int) -> int: ...
+    @overload
+    def m(self, x: str) -> str: ...
+    def m(self, x): return x
+C().m(x=1)
+"#;
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                ("lib.py", method),
+                ("main.py", "from lib import C\nC().m(x=1)\n")
+            ],
+            "x"
+        ),
+        r#"From lib.py:4:17, lib.py:8:7, main.py:2:7:
+lib.py:4:     def m(self, renamed: int) -> int: ...
+lib.py:8: C().m(renamed=1)
+main.py:2: C().m(renamed=1)
+
+From lib.py:6:17:
+lib.py:6:     def m(self, renamed: str) -> str: ...
+
+From lib.py:7:17, lib.py:7:28:
+lib.py:7:     def m(self, renamed): return renamed
+"#,
+    );
+}
+
+// Bug: a parameter of an overload chain must be renamed in each signature that declares it, even
+// if the first overload does not declare it. The keyword in `main.py` reads only the first
+// overload, so it finds no definition.
+#[test]
+fn test_rename_overload_parameter_missing_from_first_overload() {
+    let function = r#"from typing import overload
+@overload
+def f() -> None: ...
+@overload
+def f(x: int) -> int: ...
+def f(x: int | None = None) -> int | None: return x
+"#;
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                ("lib.py", function),
+                ("main.py", "from lib import f\nf(x=1)\n")
+            ],
+            "x"
+        ),
+        r#"From lib.py:5:7:
+lib.py:5: def f(renamed: int) -> int: ...
+
+From lib.py:6:7, lib.py:6:51:
+lib.py:6: def f(renamed: int | None = None) -> int | None: return renamed
+
+From main.py:2:3 (prepare rename refused):
+No definition
+"#,
+    );
+}
+
+/// The handlers of a `singledispatch` function share a name but not an overload chain, so each
+/// keeps its own parameters.
+#[test]
+fn test_rename_singledispatch_handler_parameter() {
+    let code = r#"from functools import singledispatch
+@singledispatch
+def f(arg: object) -> None: ...
+@f.register
+def _(arg: int) -> None: ...
+@f.register
+def _(arg: str) -> None: ...
+"#;
+    assert_eq!(
+        rename_from_each_occurrence(&[("main.py", code)], "arg"),
+        r#"From main.py:3:7:
+main.py:3: def f(renamed: object) -> None: ...
+
+From main.py:5:7:
+main.py:5: def _(renamed: int) -> None: ...
+
+From main.py:7:7:
+main.py:7: def _(renamed: str) -> None: ...
+"#,
+    );
+}
+
+/// A property getter and its setter share a name but not an overload chain, so each keeps its
+/// own `self`.
+#[test]
+fn test_rename_property_accessor_parameter() {
+    let code = r#"class C:
+    @property
+    def x(self) -> int: return 0
+    @x.setter
+    def x(self, value: int) -> None: ...
+"#;
+    assert_eq!(
+        rename_from_each_occurrence(&[("main.py", code)], "self"),
+        r#"From main.py:3:11:
+main.py:3:     def x(renamed) -> int: return 0
+
+From main.py:5:11:
+main.py:5:     def x(renamed, value: int) -> None: ...
+"#,
+    );
+}
+
+/// A lambda parameter is not a parameter of the function that contains the lambda.
+#[test]
+fn test_rename_lambda_parameter_inside_function() {
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[("main.py", "def f(x):\n    g = lambda x: x\n    return x\n")],
+            "x"
+        ),
+        r#"From main.py:1:7, main.py:3:12:
+main.py:1: def f(renamed):
+main.py:3:     return renamed
+
+From main.py:2:16, main.py:2:19:
+main.py:2:     g = lambda renamed: renamed
+"#,
+    );
+}
+
 /// Find-references reports `Foo()` as a reference to `Foo.__init__`, but that range spells the
 /// class name. Rename must skip it, or renaming `__init__` would rewrite the constructor call.
 #[test]
