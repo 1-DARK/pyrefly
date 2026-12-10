@@ -1688,6 +1688,7 @@ Definition Result:
     );
 }
 
+// Bug: the keyword in `case Foo(x=0)` goes to itself, not to the attribute `Foo.x`.
 #[test]
 fn pattern_match_test() {
     let code = r#"
@@ -1698,7 +1699,7 @@ class Foo:
 def test(o: Any) -> None:
   match o:
     case Foo(x=0): pass
-# NOTE(grievejia): The keyword case doesn't work currently because of a visitor bug in Ruff
+#            ^
     case [*args]: pass
 #          ^
     case {**kwargs}: pass
@@ -1710,6 +1711,12 @@ def test(o: Any) -> None:
     assert_eq!(
         r#"
 # main.py
+8 |     case Foo(x=0): pass
+                 ^
+Definition Result:
+8 |     case Foo(x=0): pass
+                 ^
+
 10 |     case [*args]: pass
                 ^
 Definition Result:
