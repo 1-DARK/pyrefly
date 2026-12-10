@@ -493,7 +493,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 return get_type;
             }
         }
-        // Stubs whose type parameters have no defaults declare the read type here instead.
+        // django-stubs releases before 6.1.3 give `Field`'s type parameters no defaults and declare
+        // the read type here instead. Remove this fallback when pyrefly stops supporting them.
         self.get_class_member(field.class_object(), &DJANGO_PRIVATE_GET_TYPE)
             .map_or_else(|| self.heap.mk_any_implicit(), |member| member.ty())
     }
