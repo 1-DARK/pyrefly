@@ -5620,18 +5620,15 @@ impl<'a> BindingsBuilder<'a> {
         }
     }
 
+    /// Merge `branches` into the current flow, whose entries are the flow at the start of their
+    /// fork or loop: `base` holds that flow's facts.
     fn merge_flow(
         &mut self,
-        base: Flow,
+        base: PathFacts,
         mut branches: Vec<Flow>,
         range: TextRange,
         merge_style: MergeStyle,
     ) {
-        // Include the current flow in the merge if the merge style calls for it.
-        if merge_style.is_loop() || matches!(merge_style, MergeStyle::Inclusive) {
-            branches.push(mem::take(&mut self.scopes.current_mut().flow));
-        }
-
         // Short circuit when there is only one flow. Note that we can never short
         // circuit for loops, because (a) we need to merge with the base flow, and
         // (b) we have already promised the phi keys so we'll panic if we short-circuit.
@@ -5687,7 +5684,7 @@ impl<'a> BindingsBuilder<'a> {
         // path past it. `LoopDefinitelyRuns` means the body runs at least once, so it does
         // not.
         let all_are_unreachable = (!matches!(merge_style, MergeStyle::Loop)
-            || base.facts.is_definitely_unreachable)
+            || base.is_definitely_unreachable)
             && flows.iter().all(|f| f.facts.is_definitely_unreachable);
 
         // For a regular loop, we merge the base so there's one extra branch being merged.
@@ -5779,11 +5776,11 @@ impl<'a> BindingsBuilder<'a> {
         let attribute_flows = flows
             .iter()
             .filter(|flow| !flow.facts.is_definitely_unreachable)
-            .map(|flow| (flow, flow.facts.last_stmt_expr))
+            .map(|flow| (&flow.facts, flow.facts.last_stmt_expr))
             .chain(include_base.then_some((&base, None)));
         let mut attribute_names = SmallSet::new();
-        for (flow, _) in attribute_flows.clone() {
-            for name in flow.facts.instance_attribute_initialization.keys() {
+        for (facts, _) in attribute_flows.clone() {
+            for name in facts.instance_attribute_initialization.keys() {
                 attribute_names.insert(name.clone());
             }
         }
@@ -5791,9 +5788,9 @@ impl<'a> BindingsBuilder<'a> {
         for name in attribute_names {
             let initialized = InitializationStatus::merge(
                 &mut self.scopes.unset_nodes,
-                attribute_flows.clone().map(|(flow, termination_key)| {
+                attribute_flows.clone().map(|(facts, termination_key)| {
                     (
-                        flow.facts.instance_attribute_initialization.get(&name),
+                        facts.instance_attribute_initialization.get(&name),
                         termination_key,
                     )
                 }),
@@ -5804,7 +5801,7 @@ impl<'a> BindingsBuilder<'a> {
         // Collect all unique names from base + all flows. We need this before we construct merge items
         // so that we can accurately represent a flow in which some name doesn't appear.
         let mut all_names: SmallSet<Name> = SmallSet::new();
-        for name in base.info.keys() {
+        for name in self.scopes.current().flow.info.keys() {
             all_names.insert(name.clone());
         }
         for flow in flows.iter() {
@@ -5818,8 +5815,7 @@ impl<'a> BindingsBuilder<'a> {
                 .iter()
                 .map(|flow| &flow.facts.excluded_none_pairs)
                 .chain(
-                    matches!(merge_style, MergeStyle::Loop)
-                        .then_some(&base.facts.excluded_none_pairs),
+                    matches!(merge_style, MergeStyle::Loop).then_some(&base.excluded_none_pairs),
                 ),
         );
 
@@ -5827,7 +5823,7 @@ impl<'a> BindingsBuilder<'a> {
         let flow_infos: Vec<SmallMap<Name, FlowInfo>> = flows.into_iter().map(|f| f.info).collect();
         let mut merge_items: SmallMap<Name, MergeItem> = SmallMap::with_capacity(all_names.len());
         for name in all_names {
-            let base_info = base.info.get(&name).cloned();
+            let base_info = self.scopes.current().flow.info.get(&name).cloned();
             let branches: Vec<MergeBranchEntry> = flow_infos
                 .iter()
                 .enumerate()
@@ -5846,8 +5842,7 @@ impl<'a> BindingsBuilder<'a> {
             );
         }
 
-        // For each name and merge item, produce the merged FlowInfo for our new Flow
-        let mut merged_flow_infos = SmallMap::with_capacity(merge_items.len());
+        // For each name and merge item, write the merged FlowInfo into the current flow.
         let loop_head = if merge_style.is_loop() {
             self.scopes.closing_loop_head.take()
         } else {
@@ -5867,7 +5862,6 @@ impl<'a> BindingsBuilder<'a> {
                         .is_some_and(|info| info.is_unchanged_from(base))
                 })
             {
-                merged_flow_infos.insert_hashed(name, base.clone());
                 continue;
             }
             // Only a loop's head promises phi keys, so only the merge there can find one.
@@ -5882,7 +5876,8 @@ impl<'a> BindingsBuilder<'a> {
                 promised,
                 loop_head,
             };
-            let flow_info = self.merged_flow_info(
+            let v = merge_item.base.clone();
+            let merged = self.merged_flow_info(
                 name.key(),
                 merge_item,
                 phi_key,
@@ -5890,24 +5885,26 @@ impl<'a> BindingsBuilder<'a> {
                 n_branches,
                 label,
             );
-            merged_flow_infos.insert_hashed(name, flow_info);
+            if !v.is_some_and(|v| merged.is_unchanged_from(&v)) {
+                self.scopes
+                    .current_mut()
+                    .flow
+                    .info
+                    .insert_hashed(name, merged);
+            }
         }
 
         // The resulting flow has terminated only if all branches had terminated.
-        let flow = Flow {
-            info: merged_flow_infos,
-            facts: PathFacts {
-                excluded_none_pairs,
-                instance_attribute_initialization,
-                guarded_initializations,
-                has_terminated,
-                terminated_by_raise: has_terminated && any_terminated_by_raise,
-                is_definitely_unreachable: all_are_unreachable,
-                last_stmt_expr,
-                last_func_def,
-            },
+        self.scopes.current_mut().flow.facts = PathFacts {
+            excluded_none_pairs,
+            instance_attribute_initialization,
+            guarded_initializations,
+            has_terminated,
+            terminated_by_raise: has_terminated && any_terminated_by_raise,
+            is_definitely_unreachable: all_are_unreachable,
+            last_stmt_expr,
+            last_func_def,
         };
-        self.scopes.current_mut().flow = flow
     }
 
     /// Set up a loop: preserve the base flow and push the loop to the current scope's `loops`,
@@ -6017,6 +6014,10 @@ impl<'a> BindingsBuilder<'a> {
         } else {
             Some(finished_loop.base.clone())
         };
+        let Flow {
+            info: base_info,
+            facts: base_facts,
+        } = finished_loop.base;
         // We associate a range to the non-`break` exits from the loop; it doesn't matter much what
         // it is as long as it's different from the loop's range.
         let other_range = TextRange::new(range.start(), range.start());
@@ -6027,7 +6028,11 @@ impl<'a> BindingsBuilder<'a> {
             MergeStyle::Loop
         };
         self.scopes.closing_loop_head = Some(finished_loop.head);
-        self.merge_flow(finished_loop.base, other_exits, range, merge_style);
+        let mut paths = other_exits;
+        let flow = &mut self.scopes.current_mut().flow;
+        paths.push(mem::take(flow));
+        flow.info = base_info;
+        self.merge_flow(base_facts, paths, range, merge_style);
         // When control falls off the end of a loop (either the `while` test fails or the loop
         // finishes), we're at the loopback flow but the test (if there is one) is negated.
         self.bind_narrow_ops(&narrow_ops.negate(), NarrowUseLocation::Span(other_range));
@@ -6047,11 +6052,20 @@ impl<'a> BindingsBuilder<'a> {
             });
         }
         if let Some(base) = base_if_breaks {
-            if is_while_true {
-                self.merge_flow(base, breaks, other_range, MergeStyle::Exclusive)
+            // The `break` merge's base is the flow entering the loop.
+            let mut paths = breaks;
+            let flow = &mut self.scopes.current_mut().flow;
+            let fall_off = mem::replace(&mut flow.info, base.info);
+            let style = if is_while_true {
+                MergeStyle::Exclusive
             } else {
-                self.merge_flow(base, breaks, other_range, MergeStyle::Inclusive)
-            }
+                paths.push(Flow {
+                    info: fall_off,
+                    facts: mem::take(&mut flow.facts),
+                });
+                MergeStyle::Inclusive
+            };
+            self.merge_flow(base.facts, paths, other_range, style);
         }
     }
 
@@ -6132,21 +6146,33 @@ impl<'a> BindingsBuilder<'a> {
             !fork.branch_started,
             "A branch is started - did you forget to call `finish_branch`?"
         );
-        let branches = fork.branches;
+        let mut branches = fork.branches;
+        let Flow {
+            info: base_info,
+            facts: base_facts,
+        } = fork.base;
         if let Some(negated_prev_ops) = negated_prev_ops_if_nonexhaustive {
-            self.scopes.current_mut().flow = fork.base.clone();
+            // The fall-through path starts from the base.
+            self.scopes.current_mut().flow = Flow {
+                info: base_info.clone(),
+                facts: base_facts.clone(),
+            };
             self.bind_narrow_ops(
                 negated_prev_ops,
                 // Generate a range that is distinct from other use_ranges of the same narrow.
                 NarrowUseLocation::End(fork.range),
             );
+            let flow = &mut self.scopes.current_mut().flow;
             if let Some(key) = base_termination_key {
-                self.scopes.current_mut().flow.facts.last_stmt_expr = Some(key);
+                flow.facts.last_stmt_expr = Some(key);
             }
-            self.merge_flow(fork.base, branches, fork.range, MergeStyle::Inclusive);
+            branches.push(mem::take(flow));
+            flow.info = base_info;
+            self.merge_flow(base_facts, branches, fork.range, MergeStyle::Inclusive);
         } else {
+            self.scopes.current_mut().flow.info = base_info;
             self.merge_flow(
-                fork.base,
+                base_facts,
                 branches,
                 fork.range,
                 if is_bool_op {
@@ -6192,17 +6218,23 @@ impl<'a> BindingsBuilder<'a> {
         // The merge of the fork itself keys its phis by the whole range.
         let range = TextRange::empty(fork.range.start());
         self.finish_exhaustive_fork();
-        let normal = self.scopes.current().flow.clone();
+        // The merge's base is the flow at the start of the statement, and its paths are the
+        // exits and the flow that reached the end of the statement.
+        let flow = &mut self.scopes.current_mut().flow;
+        let normal = mem::take(flow);
+        flow.info = base.info;
         // The exits are needed again only to record them for an enclosing statement.
-        let (exit_flows, exits) = if self.scopes.current().finally_exits.is_empty() {
-            (
-                exits.into_iter().map(|exit| exit.flow).collect(),
-                Vec::new(),
-            )
-        } else {
-            (exits.iter().map(|exit| exit.flow.clone()).collect(), exits)
-        };
-        self.merge_flow(base, exit_flows, range, MergeStyle::Inclusive);
+        let (mut paths, exits): (Vec<Flow>, Vec<FinallyExit>) =
+            if self.scopes.current().finally_exits.is_empty() {
+                (
+                    exits.into_iter().map(|exit| exit.flow).collect(),
+                    Vec::new(),
+                )
+            } else {
+                (exits.iter().map(|exit| exit.flow.clone()).collect(), exits)
+            };
+        paths.push(normal.clone());
+        self.merge_flow(base.facts, paths, range, MergeStyle::Inclusive);
         Some(FinallyStart {
             normal,
             start: self.scopes.current().flow.clone(),
