@@ -499,6 +499,8 @@ pub enum ErrorKind {
     RevealType,
     /// Passing a string to something that expects an iterable of strings.
     StringAsIterable,
+    /// The checker could not expand or compare a type alias within its work limit.
+    TypeAliasTooComplex,
     /// DEPRECATED: use [ImplicitAnyAttribute] (`implicit-any-attribute`) instead.
     /// Kept so that existing `# pyrefly: ignore[unannotated-attribute]` comments
     /// and config entries continue to work. This variant is never emitted by

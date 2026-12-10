@@ -147,6 +147,7 @@
     "regex": ["legacy", "default", "strict", "all"],
     "reveal-type": ["basic", "legacy", "default", "strict", "all"],
     "string-as-iterable": ["all"],
+    "type-alias-too-complex": ["basic", "legacy", "default", "strict", "all"],
     "unannotated-attribute": ["all"],
     "unannotated-parameter": ["all"],
     "unannotated-protocol-member": ["legacy", "default", "strict", "all"],

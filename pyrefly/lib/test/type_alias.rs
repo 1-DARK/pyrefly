@@ -1518,6 +1518,28 @@ type ReachesBad = Bad  # E: cyclic self-reference in `ReachesBad`
 );
 
 testcase!(
+    bug = "One repeated tuple chain reports multiple overflow diagnostics",
+    test_shared_tuple_alias_limit_reports_uniform_cycle_tail_once,
+    r#"
+type Tree = int | list[Tree]
+value: Tree = [1, [2]]
+type U0 = tuple[Tree]
+type U1 = tuple[U0, U0]
+type U2 = tuple[U1, U1]
+type U3 = tuple[U2, U2]
+type U4 = tuple[U3, U3]
+type U5 = tuple[U4, U4]
+type U6 = tuple[U5, U5]
+type U7 = tuple[U6, U6]
+type U8 = tuple[U7, U7]
+type U9 = tuple[U8, U8]
+type U10 = tuple[U9, U9]  # E: Type alias `U10` exceeds the checker's expansion complexity limit
+type U11 = tuple[U10, U10]  # E: Type alias `U11` exceeds the checker's expansion complexity limit
+type U12 = tuple[U11, U11]  # E: Type alias `U12` exceeds the checker's expansion complexity limit
+    "#,
+);
+
+testcase!(
     test_type_statement_redeclaration_conformance,
     r#"
 type BadTypeAlias14 = int

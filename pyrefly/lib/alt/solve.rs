@@ -70,6 +70,7 @@ use pyrefly_types::types::Forallable;
 use pyrefly_types::types::OverloadType;
 use pyrefly_types::types::SuperObj;
 use pyrefly_types::types::SuperReceiver;
+use pyrefly_types::types::TArgs;
 use pyrefly_types::types::TParams;
 use pyrefly_types::types::TParamsSource;
 use pyrefly_types::types::Type;
@@ -95,7 +96,6 @@ use ruff_python_ast::UnaryOp;
 use ruff_python_ast::name::Name;
 use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
-use starlark_map::Hashed;
 use starlark_map::ordered_set::OrderedSet;
 use starlark_map::small_map::Entry;
 use starlark_map::small_map::SmallMap;
@@ -215,6 +215,122 @@ use crate::solver::solver::SubsetError;
 use crate::solver::solver::TypeVarSpecializationError;
 use crate::state::loader::FindError;
 use crate::state::loader::FindingOrError;
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AliasTooComplex;
+
+/// Shared by all copies made while expanding one declaration, not reset per dependency.
+pub(crate) struct AliasExpansionBudget {
+    remaining: usize,
+}
+
+impl AliasExpansionBudget {
+    pub(crate) const MAX_NODES: usize = 8_192;
+    pub(crate) const MAX_DEPTH: usize = 128;
+
+    pub(crate) fn new() -> Self {
+        Self {
+            remaining: Self::MAX_NODES,
+        }
+    }
+
+    fn spend(&mut self, nodes: usize) -> Result<(), AliasTooComplex> {
+        self.remaining = self.remaining.checked_sub(nodes).ok_or(AliasTooComplex)?;
+        Ok(())
+    }
+
+    fn check_depth(depth: usize) -> Result<(), AliasTooComplex> {
+        if depth > Self::MAX_DEPTH {
+            Err(AliasTooComplex)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Check the borrowed tree before cloning it or traversing it mutably. A mutable
+    /// traversal can also copy subtrees stored in shared class type arguments.
+    pub(crate) fn charge(&mut self, ty: &Type, depth: usize) -> Result<usize, AliasTooComplex> {
+        Self::check_depth(depth)?;
+        self.spend(1)?;
+        let mut deepest = depth;
+        let mut child = |child| {
+            deepest = deepest.max(self.charge(child, depth + 1)?);
+            Ok(())
+        };
+        match ty {
+            Type::Tuple(Tuple::Concrete(members)) => {
+                for member in members {
+                    child(member)?;
+                }
+            }
+            Type::Tuple(Tuple::Unpacked(members)) => {
+                let (prefix, middle, suffix) = members.parts();
+                for member in prefix.iter().chain(iter::once(middle)).chain(suffix) {
+                    child(member)?;
+                }
+            }
+            Type::ClassType(cls) | Type::SpecializedClassDef(cls) | Type::SelfType(cls)
+                if !cls.targs().has_instance_specialization() =>
+            {
+                for arg in cls.targs().as_slice() {
+                    child(arg)?;
+                }
+            }
+            Type::Union(union) => {
+                for member in &union.members {
+                    child(member)?;
+                }
+            }
+            Type::Annotated(inner, metadata) => {
+                child(inner)?;
+                // Metadata is included in a clone but not in the ordinary type visitor.
+                for item in metadata {
+                    child(item)?;
+                }
+            }
+            _ => {
+                let mut result = Ok(());
+                ty.recurse(&mut |ty| result = result.and_then(|()| child(ty)));
+                result?;
+            }
+        }
+        Ok(deepest)
+    }
+
+    /// `ty` must be an alias body, not a reference on which arguments should be stored.
+    pub(crate) fn substitute(
+        &mut self,
+        ty: &mut Type,
+        args: &TArgs,
+        depth: usize,
+    ) -> Result<(), AliasTooComplex> {
+        self.substitute_prefix(ty, args.tparams(), args.as_slice(), depth)
+    }
+
+    pub(crate) fn substitute_prefix(
+        &mut self,
+        ty: &mut Type,
+        params: &TParams,
+        args: &[Type],
+        depth: usize,
+    ) -> Result<(), AliasTooComplex> {
+        self.spend(args.len())?;
+        let substitutions: SmallMap<_, _> = params.iter().zip(args).collect();
+        if substitutions.is_empty() {
+            return Ok(());
+        }
+        // A mutable traversal may copy shared subtrees. Charge the traversal and
+        // use the deepest body node as a bound on every argument's insertion depth.
+        let deepest = self.charge(ty, depth)?;
+        let mut result = Ok(());
+        ty.subst_mut_fn(&mut |param| {
+            let arg = *substitutions.get(param)?;
+            result = result.and_then(|()| self.charge(arg, deepest).map(|_| ()));
+            result.is_ok().then(|| arg.clone())
+        });
+        result
+    }
+}
 
 /// Collects each legacy type parameter once, retaining its declaration range for ordering.
 /// The alias anchor keeps quantifications of the same variable in different aliases distinct.
@@ -1666,15 +1782,45 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         if !self.has_valid_annotation_syntax(expr, errors) {
             return TypeAlias::error(name.clone(), style);
         }
-        // Preserve annotation metadata and runtime alias information through alias chains.
-        let ty = if let Type::TypeAlias(alias) = &ty
-            && let value @ (Type::Annotated(..)
-            | Type::SpecializedClassDef(_)
-            | Type::LiteralAlias(_)) = self.get_type_alias(alias).as_type_ref().clone()
-        {
-            value
-        } else {
-            ty
+        // Inspect the unspecialized body. Ordinary references stay symbolic until
+        // expansion; merely testing for metadata must not instantiate a generic alias.
+        let prepared = (|| {
+            let mut budget = AliasExpansionBudget::new();
+            let ty = if let Type::TypeAlias(data) = &ty
+                && let Some(alias) = self.get_raw_type_alias(data)
+                && let value @ (Type::Annotated(..)
+                | Type::SpecializedClassDef(_)
+                | Type::LiteralAlias(_)) = alias.as_type_ref()
+            {
+                budget.charge(value, 0)?;
+                let mut value = value.clone();
+                if let TypeAliasData::Ref(r) = data.as_ref()
+                    && let Some(args) = &r.args
+                {
+                    budget.substitute(&mut value, args, 0)?;
+                }
+                value
+            } else {
+                ty
+            };
+            // `untype_opt` takes ownership, but the source type is still needed
+            // for an invalid-type-form diagnostic. Bound that copy and metadata.
+            budget.charge(&ty, 0)?;
+            if let Type::Annotated(_, metadata) = &ty {
+                for ty in metadata {
+                    budget.charge(ty, 1)?;
+                }
+            }
+            Ok(ty)
+        })();
+        let Ok::<_, AliasTooComplex>(ty) = prepared else {
+            self.error(
+                errors,
+                range,
+                ErrorKind::TypeAliasTooComplex,
+                format!("Type alias `{name}` exceeds the checker's expansion complexity limit"),
+            );
+            return TypeAlias::error(name.clone(), style);
         };
         let annotated_metadata = match &ty {
             Type::Annotated(_, metadata) => Some(metadata.clone()),
@@ -1834,18 +1980,34 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         if ta.as_type_ref().is_error() {
             return self.heap.mk_any_error();
         }
-
-        let mut ta = ta.into_owned();
-
-        // Step 1: Expand non-recursive UntypedAlias(Ref(...)) nodes by
-        // inlining the referenced alias's body. Only runs for binding-time
-        // aliases (current_index is Some); implicit legacy aliases detected
-        // at solve time skip expansion.
+        // Only binding-time aliases have raw local references to expand.
         let mut cyclic_names = SmallSet::new();
         cyclic_names.insert(name.clone());
-        if let Some(index) = current_index {
-            cyclic_names.extend(self.expand_type_alias_refs(ta.as_type_mut(), index));
-        }
+        let mut budget = AliasExpansionBudget::new();
+        let expansion = (|| {
+            budget.charge(ta.as_type_ref(), 0)?;
+            let mut ta = ta.into_owned();
+            if let Some(index) = current_index {
+                let mut visiting = SmallSet::new();
+                visiting.insert(index);
+                self.expand_type_alias_refs(
+                    ta.as_type_mut(),
+                    &mut visiting,
+                    &mut cyclic_names,
+                    &mut budget,
+                    0,
+                )?;
+            }
+            Ok(ta)
+        })();
+        let Ok::<_, AliasTooComplex>(mut ta) = expansion else {
+            return self.error(
+                errors,
+                range,
+                ErrorKind::TypeAliasTooComplex,
+                format!("Type alias `{name}` exceeds the checker's expansion complexity limit"),
+            );
+        };
 
         // Step 2: Check for cyclic self-references after expansion.
         // If a cycle is found, replace the body with an error type to prevent
@@ -1995,96 +2157,88 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             .collect()
     }
 
-    /// Expand non-recursive `UntypedAlias(Ref(...))` nodes in a type by
-    /// inlining the referenced alias's raw body from `KeyTypeAlias`.
-    /// Recursive references (detected via a visiting set) are left in place.
-    /// `current_index` is the alias being defined — pre-seeded in the
-    /// visiting set so self-references are immediately recognized as recursive.
-    /// Returns the names of aliases left in place as recursive references.
-    /// A cycle can be reachable from the alias being resolved without that
-    /// alias taking part in it (`type T1 = T2` where `type T2 = T2`), so those
-    /// names also count as self-references for `type_alias_has_cyclic_reference`.
+    /// Inline raw references, leaving only recursive or non-local references in place.
+    /// A cycle that is merely reachable can also cause an invalid alias.
     fn expand_type_alias_refs(
         &self,
         ty: &mut Type,
-        current_index: TypeAliasIndex,
-    ) -> SmallSet<Name> {
-        let mut visiting = SmallSet::new();
-        visiting.insert((self.module().name(), current_index));
-        let mut recursive_refs = SmallSet::new();
-        self.expand_type_alias_refs_inner(ty, &mut visiting, &mut recursive_refs);
-        recursive_refs
-    }
-
-    /// Inner recursive walker for `expand_type_alias_refs`. Matches
-    /// `UntypedAlias(Ref(...))` nodes for same-module aliases, looks up
-    /// the raw body from `KeyTypeAlias`, and inlines it. Cross-module
-    /// refs are left untouched (they resolve through the exports table).
-    fn expand_type_alias_refs_inner(
-        &self,
-        ty: &mut Type,
-        visiting: &mut SmallSet<(ModuleName, TypeAliasIndex)>,
+        visiting: &mut SmallSet<TypeAliasIndex>,
         recursive_refs: &mut SmallSet<Name>,
-    ) -> Option<Box<[Type]>> {
+        budget: &mut AliasExpansionBudget,
+        depth: usize,
+    ) -> Result<Option<Box<[Type]>>, AliasTooComplex> {
+        AliasExpansionBudget::check_depth(depth)?;
         match ty {
             Type::Annotated(inner, metadata) => {
                 if let Some(inner_metadata) =
-                    self.expand_type_alias_refs_inner(inner, visiting, recursive_refs)
+                    self.expand_type_alias_refs(inner, visiting, recursive_refs, budget, depth + 1)?
                 {
+                    budget.spend(inner_metadata.len() + metadata.len())?;
                     let mut merged = inner_metadata.into_vec();
                     merged.extend(std::mem::take(metadata).into_vec());
                     *metadata = merged.into_boxed_slice();
                 }
-                None
+                Ok(None)
             }
             Type::UntypedAlias(f)
                 if let TypeAliasData::Ref(r) = &**f
-                    && r.module_name == self.module().name() =>
+                    && r.module_key().exact() == self.module().key().exact() =>
             {
-                let key = (r.module_name, r.index);
-                if visiting.contains(&key) {
-                    // Recursive reference — leave as Ref for cycle detection,
-                    // and record the name so the caller treats it as a
-                    // self-reference even when the cycle does not include the
-                    // alias currently being resolved.
+                if !visiting.insert(r.index) {
                     recursive_refs.insert(r.name.clone());
-                    return None;
+                    return Ok(None);
                 }
-                let key_type_alias = KeyTypeAlias(r.index);
-                let idx = self
-                    .bindings()
-                    .key_to_idx_hashed_opt(Hashed::new(&key_type_alias))
-                    .expect("same-module TypeAliasRef must have a corresponding KeyTypeAlias");
-                let mut aliased = self.get_idx(idx).as_type();
-                // Keep the wrapper during expansion so nested Annotated metadata can be
-                // collected without resolving aliases earlier than the cycle check.
-                if !matches!(aliased, Type::Type(_) | Type::Annotated(..)) {
-                    return None;
-                }
-                visiting.insert(key);
-                self.expand_type_alias_refs_inner(&mut aliased, visiting, recursive_refs);
-                visiting.shift_remove(&key);
-                // Apply type arguments if the reference was parameterized.
+                let key = KeyTypeAlias(r.index);
+                let raw = self.get(&key);
+                let added_wrapper = match raw.as_type_ref() {
+                    Type::Type(_) | Type::Annotated(..) | Type::LiteralAlias(_) => 0,
+                    Type::SpecializedClassDef(_) => 1,
+                    _ => {
+                        visiting.shift_remove(&r.index);
+                        return Ok(None);
+                    }
+                };
+                budget.spend(added_wrapper)?;
+                budget.charge(raw.as_type_ref(), depth + 1 + added_wrapper)?;
+                let mut aliased = raw.as_type();
+                self.expand_type_alias_refs(
+                    &mut aliased,
+                    visiting,
+                    recursive_refs,
+                    budget,
+                    depth + 1,
+                )?;
+                visiting.shift_remove(&r.index);
                 if let Some(args) = &r.args {
-                    args.substitute_into_mut(&mut aliased);
+                    budget.substitute(&mut aliased, args, depth + 1)?;
                 }
                 match aliased {
                     Type::Type(inner) => {
                         *ty = *inner;
-                        None
+                        Ok(None)
                     }
                     Type::Annotated(inner, metadata) => {
                         *ty = *inner;
-                        Some(metadata)
+                        Ok(Some(metadata))
                     }
                     _ => unreachable!("validated alias body must have a type wrapper"),
                 }
             }
             _ => {
+                let mut result = Ok(());
                 ty.recurse_mut(&mut |child: &mut Type| {
-                    self.expand_type_alias_refs_inner(child, visiting, recursive_refs);
+                    result = result.and_then(|()| {
+                        self.expand_type_alias_refs(
+                            child,
+                            visiting,
+                            recursive_refs,
+                            budget,
+                            depth + 1,
+                        )
+                        .map(|_| ())
+                    });
                 });
-                None
+                result.map(|()| None)
             }
         }
     }

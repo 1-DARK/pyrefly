@@ -176,6 +176,7 @@ impl Preset {
                     (ErrorKind::NotAsync, Severity::Error),
                     (ErrorKind::ParseError, Severity::Error),
                     (ErrorKind::RevealType, Severity::Info),
+                    (ErrorKind::TypeAliasTooComplex, Severity::Error),
                     (ErrorKind::UnexpectedKeyword, Severity::Error),
                     (ErrorKind::UnexpectedPositionalArgument, Severity::Error),
                     (ErrorKind::UnknownName, Severity::Error),
