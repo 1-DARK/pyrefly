@@ -1539,6 +1539,65 @@ type U12 = tuple[U11, U11]
 );
 
 testcase!(
+    test_alias_specialization_limit_documentation_example,
+    r#"
+type Eight = tuple[int, int, int, int, int, int, int, int]
+type SixtyFour = tuple[Eight, Eight, Eight, Eight, Eight, Eight, Eight, Eight]
+type Wide = tuple[SixtyFour, SixtyFour, SixtyFour, SixtyFour, SixtyFour, SixtyFour, SixtyFour, SixtyFour]
+type Repeat[T] = tuple[T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T]
+
+x: Repeat[Wide]  # E: Type alias `Repeat` exceeds the checker's specialization complexity limit
+    "#,
+);
+
+testcase!(
+    test_alias_dependent_defaults_and_arity,
+    r#"
+from typing import assert_type
+
+type Alias[A = int, B = tuple[A, A], C = list[B]] = C
+
+class Ordinary[T = int, U = tuple[T, T]]:
+    value: U
+
+def uses(bare: Alias, prefix: Alias[str], explicit: Alias[str, bytes],
+         full: Alias[str, bytes, set[str]], ordinary: Ordinary[str]) -> None:
+    assert_type(bare, list[tuple[int, int]])
+    assert_type(prefix, list[tuple[str, str]])
+    assert_type(explicit, list[bytes])
+    assert_type(full, set[str])
+    assert_type(ordinary.value, tuple[str, str])
+
+type Required[A, B, C = tuple[A, B]] = C
+x: Required[int]  # E: Expected 3 type arguments for `Required`, got 1
+    "#,
+);
+
+testcase!(
+    test_alias_dependent_defaults_expansion_limit,
+    r#"
+type G[
+    T0 = int,
+    T1 = tuple[T0, T0],
+    T2 = tuple[T1, T1],
+    T3 = tuple[T2, T2],
+    T4 = tuple[T3, T3],
+    T5 = tuple[T4, T4],
+    T6 = tuple[T5, T5],
+    T7 = tuple[T6, T6],
+    T8 = tuple[T7, T7],
+    T9 = tuple[T8, T8],
+    T10 = tuple[T9, T9],
+    T11 = tuple[T10, T10],
+    T12 = tuple[T11, T11],
+] = T12
+
+type WithPrefix = G[int]  # E: Type alias `G` exceeds the checker's specialization complexity limit
+type Bare = G  # E: Type alias `G` exceeds the checker's specialization complexity limit
+    "#,
+);
+
+testcase!(
     test_type_statement_redeclaration_conformance,
     r#"
 type BadTypeAlias14 = int

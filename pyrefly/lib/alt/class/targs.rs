@@ -28,6 +28,7 @@ use pyrefly_types::quantified::QuantifiedKind;
 use pyrefly_types::quantified::QuantifiedOrigin;
 use pyrefly_types::quantified::TypeVarLike;
 use pyrefly_types::tuple::Tuple;
+use pyrefly_types::type_alias::TypeAliasData;
 use pyrefly_types::type_var::PreInferenceVariance;
 use pyrefly_types::type_var::Restriction;
 use pyrefly_types::types::Forall;
@@ -45,6 +46,8 @@ use ruff_text_size::TextRange;
 use crate::alt::answers::LookupAnswer;
 use crate::alt::answers_solver::AnswersSolver;
 use crate::alt::class::targs_cursor::TArgsCursor;
+use crate::alt::solve::AliasExpansionBudget;
+use crate::alt::solve::AliasTooComplex;
 use crate::error::collector::ErrorCollector;
 use crate::error::context::TypeCheckContext;
 use crate::error::context::TypeCheckKind;
@@ -171,15 +174,51 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         validate_restriction: bool,
         errors: &ErrorCollector,
     ) -> Type {
-        let targs = self.create_targs(
-            &forall.body.name(self),
+        let mut budget = AliasExpansionBudget::new();
+        let name = forall.body.name(self);
+        let Ok(targs) = self.try_create_targs(
+            &name,
             forall.tparams.dupe(),
             targs,
             range,
             validate_restriction,
             errors,
-        );
-        forall.apply_targs(targs)
+            matches!(forall.body, Forallable::TypeAlias(_)).then_some(&mut budget),
+        ) else {
+            return self.alias_specialization_limit(&name, range, errors);
+        };
+        self.apply_forall_targs(forall, targs, range, errors, &mut budget)
+    }
+
+    fn apply_forall_targs(
+        &self,
+        forall: Forall<Forallable>,
+        targs: TArgs,
+        range: TextRange,
+        errors: &ErrorCollector,
+        budget: &mut AliasExpansionBudget,
+    ) -> Type {
+        let Forallable::TypeAlias(TypeAliasData::Value(mut alias)) = forall.body else {
+            return forall.apply_targs(targs);
+        };
+        if budget.substitute(alias.as_type_mut(), &targs, 0).is_err() {
+            return self.alias_specialization_limit(&alias.name, range, errors);
+        }
+        Forallable::TypeAlias(TypeAliasData::Value(alias)).as_type()
+    }
+
+    fn alias_specialization_limit(
+        &self,
+        name: &Name,
+        range: TextRange,
+        errors: &ErrorCollector,
+    ) -> Type {
+        self.error(
+            errors,
+            range,
+            ErrorKind::TypeAliasTooComplex,
+            format!("Type alias `{name}` exceeds the checker's specialization complexity limit"),
+        )
     }
 
     pub(crate) fn specialize_forall(
@@ -266,7 +305,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let tparams = forall.tparams.dupe();
         let tparams_for_error = tparams.dupe();
         let alias_name = forall.body.name(self);
-        let targs = self.create_default_targs(
+        let mut budget = AliasExpansionBudget::new();
+        let Ok(targs) = self.try_create_default_targs(
             tparams,
             Some(&|tparam: &Quantified| {
                 Self::add_implicit_any_error(
@@ -276,8 +316,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     Some(tparam.name().as_str()),
                 );
             }),
-        );
-        forall.apply_targs(targs)
+            matches!(forall.body, Forallable::TypeAlias(_)).then_some(&mut budget),
+        ) else {
+            return self.alias_specialization_limit(&alias_name, range, errors);
+        };
+        self.apply_forall_targs(forall, targs, range, errors, &mut budget)
     }
 
     /// Version of `promote` that does not potentially raise errors.
@@ -430,8 +473,18 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         tparams: Arc<TParams>,
         on_fallback_to_gradual: Option<&dyn Fn(&Quantified)>,
     ) -> TArgs {
+        self.try_create_default_targs(tparams, on_fallback_to_gradual, None)
+            .expect("type argument defaults with no alias budget cannot exhaust it")
+    }
+
+    fn try_create_default_targs(
+        &self,
+        tparams: Arc<TParams>,
+        on_fallback_to_gradual: Option<&dyn Fn(&Quantified)>,
+        mut budget: Option<&mut AliasExpansionBudget>,
+    ) -> Result<TArgs, AliasTooComplex> {
         if tparams.is_empty() {
-            TArgs::default()
+            Ok(TArgs::default())
         } else {
             let tys = tparams
                 .iter()
@@ -449,10 +502,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     {
                         f(x);
                     }
-                    x.as_gradual_type(self)
+                    match budget.as_deref_mut() {
+                        Some(budget) => budget.gradual_default(x, self),
+                        None => Ok(x.as_gradual_type(self)),
+                    }
                 })
-                .collect();
-            TArgs::new(tparams, tys)
+                .collect::<Result<_, _>>()?;
+            Ok(TArgs::new(tparams, tys))
         }
     }
 
@@ -499,6 +555,28 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         validate_restriction: bool,
         errors: &ErrorCollector,
     ) -> TArgs {
+        self.try_create_targs(
+            name,
+            tparams,
+            targs,
+            range,
+            validate_restriction,
+            errors,
+            None,
+        )
+        .expect("type arguments with no alias budget cannot exhaust it")
+    }
+
+    fn try_create_targs(
+        &self,
+        name: &Name,
+        tparams: Arc<TParams>,
+        targs: Vec<Type>,
+        range: TextRange,
+        validate_restriction: bool,
+        errors: &ErrorCollector,
+        budget: Option<&mut AliasExpansionBudget>,
+    ) -> Result<TArgs, AliasTooComplex> {
         let nparams = tparams.len();
         let mut targs_cursor = TArgsCursor::new(targs);
         let mut checked_targs = Vec::new();
@@ -556,7 +634,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     targs_cursor.nargs(),
                     range,
                     errors,
-                );
+                    budget,
+                )?;
                 break;
             }
         }
@@ -573,7 +652,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 ),
             );
         }
-        TArgs::new(tparams, checked_targs)
+        Ok(TArgs::new(tparams, checked_targs))
     }
 
     fn create_next_typevartuple_arg(
@@ -857,7 +936,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         nargs: usize,
         range: TextRange,
         errors: &ErrorCollector,
-    ) {
+        mut budget: Option<&mut AliasExpansionBudget>,
+    ) -> Result<(), AliasTooComplex> {
         // Whether a parameter declares a default decides the arity, without computing the default,
         // which can be in progress when a default names its own class.
         let all_remaining_params_can_be_empty = tparams
@@ -884,15 +964,31 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             // to avoid cascading errors.
             let targ = if all_remaining_params_can_be_empty && x.is_type_var_tuple() {
                 self.heap.mk_concrete_tuple(Vec::new())
-            } else if let Some(default) =
-                tparams.default_in_scope(index, self, self.heap, &mut |_| {})
-            {
-                // A default may refer to the parameters declared before it.
-                Substitution::for_prefix(tparams, checked_targs).substitute_into(default)
             } else {
-                x.as_gradual_type(self)
+                // `default_in_scope` also copies the declared type when resolving
+                // legacy names. Inspect that borrowed declaration first.
+                if let Some(budget) = budget.as_deref_mut()
+                    && let Some(default) = x.default(self)
+                {
+                    budget.charge(default, 0)?;
+                }
+                match tparams.default_in_scope(index, self, self.heap, &mut |_| {}) {
+                    Some(mut default) => match budget.as_deref_mut() {
+                        Some(budget) => {
+                            budget.substitute_prefix(&mut default, tparams, checked_targs, 0)?;
+                            default
+                        }
+                        None => Substitution::for_prefix(tparams, checked_targs)
+                            .substitute_into(default),
+                    },
+                    None => match budget.as_deref_mut() {
+                        Some(budget) => budget.gradual_default(x, self)?,
+                        None => x.as_gradual_type(self),
+                    },
+                }
             };
             checked_targs.push(targ);
         }
+        Ok(())
     }
 }

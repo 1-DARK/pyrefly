@@ -336,6 +336,22 @@ impl AliasExpansionBudget {
         });
         result
     }
+
+    pub(crate) fn gradual_default(
+        &mut self,
+        param: &Quantified,
+        env: &dyn TypeEnv,
+    ) -> Result<Type, AliasTooComplex> {
+        param.try_as_gradual_type(env, &mut |default, depth| {
+            if let Some(default) = default {
+                self.charge(default, depth)
+            } else {
+                Self::check_depth(depth)?;
+                self.spend(1)?;
+                Ok(depth)
+            }
+        })
+    }
 }
 
 /// Collects each legacy type parameter once, retaining its declaration range for ordering.

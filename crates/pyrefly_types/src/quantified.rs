@@ -6,6 +6,7 @@
  */
 
 use std::cmp::Ordering;
+use std::convert::Infallible;
 use std::fmt;
 use std::fmt::Display;
 use std::hash::Hash;
@@ -765,10 +766,29 @@ impl Quantified {
         expanding: &mut Vec<TParamDecl>,
         env: &E,
     ) -> Type {
+        Self::try_gradual_type_of_default(kind, default, expanding, env, 0, &mut |_, depth| {
+            Ok::<_, Infallible>(depth)
+        })
+        .unwrap_or_else(|never| match never {})
+    }
+
+    fn try_gradual_type_of_default<E: TypeEnv + ?Sized, Limit>(
+        kind: QuantifiedKind,
+        default: Option<&Type>,
+        expanding: &mut Vec<TParamDecl>,
+        env: &E,
+        depth: usize,
+        before_copy: &mut impl FnMut(Option<&Type>, usize) -> Result<usize, Limit>,
+    ) -> Result<Type, Limit> {
+        let child_depth = before_copy(default, depth)? + 1;
         let Some(default) = default else {
-            return kind.empty_value();
+            return Ok(kind.empty_value());
         };
-        default.clone().transform(&mut |ty| {
+        let mut result = Ok(());
+        let ty = default.clone().transform(&mut |ty| {
+            if result.is_err() {
+                return;
+            }
             let (kind, decl) = match ty {
                 Type::TypeVar(t) => (QuantifiedKind::TypeVar, *t.decl()),
                 Type::TypeVarTuple(t) => (QuantifiedKind::TypeVarTuple, *t.decl()),
@@ -780,31 +800,73 @@ impl Quantified {
                     | QuantifiedOrigin::ScopedLegacy(decl)
                     | QuantifiedOrigin::InferredLegacy(decl) => (q.kind(), *decl),
                     _ => {
-                        *ty = q.as_gradual_type(env);
+                        match q.try_as_gradual_type_at_depth(env, child_depth, before_copy) {
+                            Ok(gradual) => *ty = gradual,
+                            Err(limit) => result = Err(limit),
+                        }
                         return;
                     }
                 },
                 _ => return,
             };
-            *ty = if expanding.contains(&decl) {
-                kind.empty_value()
+            let replacement = if expanding.contains(&decl) {
+                before_copy(None, child_depth).map(|_| kind.empty_value())
             } else {
                 expanding.push(decl);
-                let gradual =
-                    Self::gradual_type_of_default(kind, decl.default(env), expanding, env);
+                let gradual = Self::try_gradual_type_of_default(
+                    kind,
+                    decl.default(env),
+                    expanding,
+                    env,
+                    child_depth,
+                    before_copy,
+                );
                 expanding.pop();
                 gradual
             };
-        })
+            match replacement {
+                Ok(gradual) => *ty = gradual,
+                Err(limit) => result = Err(limit),
+            }
+        });
+        result.map(|()| ty)
     }
 
     pub fn as_gradual_type<E: TypeEnv + ?Sized>(&self, env: &E) -> Type {
+        self.try_as_gradual_type(env, &mut |_, depth| Ok::<_, Infallible>(depth))
+            .unwrap_or_else(|never| match never {})
+    }
+
+    /// Compute the ordinary gradual argument, giving the caller a chance to
+    /// bound every borrowed default before it is copied. `before_copy` returns
+    /// the deepest position in the copied default for checking nested defaults.
+    pub fn try_as_gradual_type<E: TypeEnv + ?Sized, Limit>(
+        &self,
+        env: &E,
+        before_copy: &mut impl FnMut(Option<&Type>, usize) -> Result<usize, Limit>,
+    ) -> Result<Type, Limit> {
+        self.try_as_gradual_type_at_depth(env, 0, before_copy)
+    }
+
+    fn try_as_gradual_type_at_depth<E: TypeEnv + ?Sized, Limit>(
+        &self,
+        env: &E,
+        depth: usize,
+        before_copy: &mut impl FnMut(Option<&Type>, usize) -> Result<usize, Limit>,
+    ) -> Result<Type, Limit> {
         let mut expanding = match &self.identity.origin {
             QuantifiedOrigin::Pep695(decl)
             | QuantifiedOrigin::ScopedLegacy(decl)
             | QuantifiedOrigin::InferredLegacy(decl) => vec![*decl],
             _ => Vec::new(),
         };
-        Self::gradual_type_of_default(self.kind(), self.default(env), &mut expanding, env)
+        Self::try_gradual_type_of_default(
+            self.kind(),
+            self.default(env),
+            &mut expanding,
+            env,
+            depth,
+            before_copy,
+        )
     }
 }
