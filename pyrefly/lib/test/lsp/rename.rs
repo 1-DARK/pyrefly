@@ -2055,8 +2055,8 @@ main.py:2: f({"renamed": "s"})
 }
 
 // Bug: a constructor call keyword does not resolve to the parameter of the `__init__` or
-// `__new__` that the call invokes, so rename skips `A(x=1)`. If the parameter is not in the
-// class's own `__init__`, renaming from the keyword renames the class instead.
+// `__new__` that the call invokes. Rename from the keyword skips the keyword itself, and if the
+// parameter is not in the class's own `__init__`, it renames the class instead.
 #[test]
 fn test_rename_constructor_parameter_updates_keyword_arguments() {
     assert_eq!(
@@ -2070,7 +2070,11 @@ fn test_rename_constructor_parameter_updates_keyword_arguments() {
             ],
             "x"
         ),
-        r#"From lib.py:2:24, main.py:2:3:
+        r#"From lib.py:2:24:
+lib.py:2:     def __init__(self, renamed: int) -> None: ...
+main.py:2: A(renamed=1)
+
+From main.py:2:3:
 lib.py:2:     def __init__(self, renamed: int) -> None: ...
 "#,
     );
@@ -2141,7 +2145,11 @@ main.py:4:         super().__init__(renamed=1)
             )],
             "x"
         ),
-        r#"From main.py:2:24, main.py:3:3:
+        r#"From main.py:2:24:
+main.py:2:     def __init__(self, renamed: int) -> None: ...
+main.py:3: A(renamed=1)
+
+From main.py:3:3:
 main.py:2:     def __init__(self, renamed: int) -> None: ...
 "#,
     );
@@ -2369,7 +2377,11 @@ fn test_rename_keyword_to_new_and_init() {
         r#"From main.py:2:22:
 main.py:2:     def __new__(cls, renamed: int):
 
-From main.py:4:24, main.py:5:3:
+From main.py:4:24:
+main.py:4:     def __init__(self, renamed: int) -> None: ...
+main.py:5: A(renamed=1)
+
+From main.py:5:3:
 main.py:4:     def __init__(self, renamed: int) -> None: ...
 "#,
     );

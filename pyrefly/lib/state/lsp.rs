@@ -5,6 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -5764,38 +5765,35 @@ impl<'a> Transaction<'a> {
         definition_range: TextRange,
         expected_name: &Name,
     ) -> Vec<TextRange> {
-        let keyword_args = self.collect_local_keyword_arguments_by_name(handle, expected_name);
-        if keyword_args.is_empty() {
+        let keywords = self.collect_local_keyword_arguments_by_name(handle, expected_name);
+        if keywords.is_empty() {
             return Vec::new();
         }
-
-        let definition_ast = self.get_ast_or_parse_module(handle, definition_module);
-
-        let mut references = Vec::new();
-        for (kw_identifier, callee_kind) in keyword_args {
-            let callee_locations =
-                self.get_callee_location(handle, &callee_kind, FindPreference::default());
-
-            for TextRangeWithModule {
-                module,
-                range: callee_def_range,
-            } in callee_locations
-            {
-                if module.path() == definition_module.path() {
-                    // Refine to get the actual parameter location.
-                    if let Some(param_range) = self.refine_param_location_for_callee(
-                        definition_ast.as_ref(),
-                        callee_def_range,
-                        &kw_identifier,
-                    ) && param_range == definition_range
-                    {
-                        references.push(kw_identifier.range);
-                    }
-                }
-            }
-        }
-
-        references
+        // Many keywords resolve through the same modules, so parse each module once.
+        let asts: RefCell<HashMap<ModulePath, Arc<ModModule>>> = RefCell::default();
+        keywords
+            .into_iter()
+            .filter(|(keyword, callee_kind)| {
+                self.find_definition_for_keyword_argument_with_ast(
+                    handle,
+                    keyword,
+                    callee_kind,
+                    FindPreference::default(),
+                    |module| {
+                        asts.borrow_mut()
+                            .entry(module.path().dupe())
+                            .or_insert_with(|| self.get_ast_or_parse_module(handle, module))
+                            .dupe()
+                    },
+                )
+                .iter()
+                .any(|definition| {
+                    definition.module.path() == definition_module.path()
+                        && definition.definition_range == definition_range
+                })
+            })
+            .map(|(keyword, _)| keyword.range)
+            .collect()
     }
 
     fn local_variable_references_from_local_definition(
