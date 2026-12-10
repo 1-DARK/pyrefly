@@ -130,8 +130,8 @@ pub struct Index {
     /// The call-site range spells the class name, not the definition's own name, so these are
     /// gated behind `ReferenceOptions::include_constructor_call_sites`.
     pub constructor_references: SmallMap<ModulePath, Vec<IndexedAttributeReference>>,
-    /// Literal slot occurrences, including attributes declared in this module.
-    pub(crate) slot_references: SmallMap<ModulePath, Vec<IndexedAttributeReference>>,
+    /// String literals that name attributes, including attributes declared in this module.
+    pub(crate) string_literal_references: SmallMap<ModulePath, Vec<IndexedAttributeReference>>,
     /// Constructor keywords that refer to class fields, including fields defined in this module.
     pub(crate) keyword_argument_references: SmallMap<ModulePath, Vec<IndexedAttributeReference>>,
     /// A map from (child method range) to a list of parent method definitions (ModulePath, parent method).
@@ -149,7 +149,7 @@ pub struct IndexedAttributeReference {
     /// The receiver's class, if the access may dispatch to an override of the attribute in a
     /// subclass of that class. This holds only for an access through a receiver whose class
     /// resolves the name to this attribute, and that is not statically bound as `super().f` and
-    /// `Base.f` are. Slot names, constructor keywords and constructor calls do not access the
+    /// `Base.f` are. String literals, constructor keywords and constructor calls do not access the
     /// attribute through a receiver.
     pub(crate) dispatch_receiver: Option<Class>,
 }
@@ -182,8 +182,9 @@ pub(crate) enum AttributeReferenceKind {
     /// constructor protocol, as in `Foo()` reaching `Foo.__init__`. Only class construction
     /// is recorded this way; calling an instance through its `__call__` is not.
     ConstructorCall,
-    /// A literal name in the owning class's `__slots__` binding.
-    Slot,
+    /// A string literal that names the attribute, such as an entry in the owning class's
+    /// `__slots__` binding.
+    StringLiteral,
     /// A keyword argument to a synthesized initializer that refers to a class field.
     KeywordArgument,
 }
@@ -1843,7 +1844,7 @@ impl Answers {
                         &answers_solver.instantiate(class),
                         &entry.name.id,
                         entry.name.range,
-                        AttributeReferenceKind::Slot,
+                        AttributeReferenceKind::StringLiteral,
                     );
                 }
             }
@@ -2291,7 +2292,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     } => {
                         let mut index = index.lock();
                         let references = match reference_kind {
-                            AttributeReferenceKind::Slot => &mut index.slot_references,
+                            AttributeReferenceKind::StringLiteral => {
+                                &mut index.string_literal_references
+                            }
                             AttributeReferenceKind::KeywordArgument => {
                                 &mut index.keyword_argument_references
                             }

@@ -5539,8 +5539,10 @@ impl<'a> Transaction<'a> {
                 .and_then(|solutions| solutions.get_index())
         {
             let index = index.lock();
-            for attribute_references in [&index.slot_references, &index.keyword_argument_references]
-            {
+            for attribute_references in [
+                &index.string_literal_references,
+                &index.keyword_argument_references,
+            ] {
                 references.extend(self.recorded_attribute_references(
                     handle,
                     attribute_references,
