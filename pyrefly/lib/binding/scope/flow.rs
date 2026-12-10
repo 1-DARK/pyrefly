@@ -8,12 +8,12 @@
 //! A scope's flow state: every name's entry on the path being walked, in a dense array, and an
 //! undo log of the entries that writes replaced while a fork, a loop or a checkpoint is open.
 //!
-//! Python's control flow is structured. A branch ends before the fork around it does, so every
-//! flow a fork's merge needs is the flow at the fork's start, which is an open mark on the current
-//! path, plus what each branch changed since. Both can be recovered from the array and the log:
-//! the entry a name had at a mark is the one its first write after the mark replaced. Marks are
-//! released in the order opposite to the one they were taken in, and a rollback only returns to
-//! the innermost open mark.
+//! Python's control flow is structured. A branch, a loop body or a `with` body ends before the
+//! region around it, and `break`, `continue`, `return` and `raise` only leave regions that are
+//! still open. So every flow a merge needs is the flow at an open mark on the current path plus
+//! what changed since, and both can be recovered from the array and the log: the entry a name had
+//! at a mark is the one its first write after the mark replaced. Marks are released in the order
+//! opposite to the one they were taken in, and a rollback only returns to the innermost open mark.
 
 use std::mem;
 
@@ -32,6 +32,12 @@ use crate::binding::scope::GuardedInitialization;
 /// A name's index in its scope's flow state, assigned when the scope first writes the name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) struct NameId(u32);
+
+impl Mark {
+    pub(super) fn time(self) -> u32 {
+        self.time
+    }
+}
 
 impl NameId {
     fn index(self) -> usize {
@@ -114,6 +120,9 @@ pub(super) struct ScopeFlow {
     time: u32,
     /// The open marks, innermost last. Writes are logged only while one is open.
     marks: Vec<Mark>,
+    /// The time of the innermost open loop's mark, or 0. An entry written at or before it is
+    /// read through the heads of the loops it entered.
+    loop_floor: u32,
     /// Scratch space for `merge_table`, by name: `u32::MAX` between uses.
     scratch: Vec<u32>,
     pub(super) facts: PathFacts,
@@ -151,9 +160,20 @@ impl ScopeFlow {
         (0..self.slots.len() as u32).map(NameId)
     }
 
-    /// A name's entry on the current path.
-    pub(super) fn get(&self, id: NameId) -> Option<&FlowInfo> {
-        self.slots[id.index()].info.as_ref()
+    /// A name's raw entry on the current path and the time it was written. Inside a loop, an
+    /// entry written before the loop started still needs the loop's head applied.
+    pub(super) fn get(&self, id: NameId) -> Option<(&FlowInfo, u32)> {
+        let slot = &self.slots[id.index()];
+        slot.info.as_ref().map(|info| (info, slot.stamp))
+    }
+
+    /// Whether an entry written at `stamp` predates the innermost open loop.
+    pub(super) fn is_stale(&self, stamp: u32) -> bool {
+        stamp <= self.loop_floor
+    }
+
+    pub(super) fn set_loop_floor(&mut self, floor: u32) {
+        self.loop_floor = floor;
     }
 
     fn put(&mut self, id: NameId, slot: Slot) -> Slot {
@@ -203,21 +223,21 @@ impl ScopeFlow {
         }
     }
 
-    /// A name's entry at `mark`, an open mark.
-    pub(super) fn get_at(&self, mark: Mark, id: NameId) -> Option<&FlowInfo> {
+    /// A name's raw entry at `mark`, an open mark, and the time it was written.
+    pub(super) fn get_at(&self, mark: Mark, id: NameId) -> Option<(&FlowInfo, u32)> {
         debug_assert!(self.marks.contains(&mark), "the mark is open");
         let current = &self.slots[id.index()];
-        if current.stamp <= mark.time {
-            return current.info.as_ref();
-        }
-        // The name was written since the mark, so its first write since then is in the log.
-        self.log[mark.log..]
-            .iter()
-            .find(|undo| undo.id == id)
-            .expect("a name written since an open mark has its first write in the log")
-            .old
-            .info
-            .as_ref()
+        let slot = if current.stamp <= mark.time {
+            current
+        } else {
+            // The name was written since the mark, so its first write since then is in the log.
+            &self.log[mark.log..]
+                .iter()
+                .find(|undo| undo.id == id)
+                .expect("a name written since an open mark has its first write in the log")
+                .old
+        };
+        slot.info.as_ref().map(|info| (info, slot.stamp))
     }
 
     /// The names written since `mark`, each once, in the order of their last writes.
@@ -229,15 +249,20 @@ impl ScopeFlow {
             .map(|undo| undo.id)
     }
 
-    /// The entry each name written since `mark` had at the mark, in the order of their first
-    /// writes. A name's first write since the mark is the one that replaced an entry written no
-    /// later than the mark.
-    pub(super) fn entries_at(&self, mark: Mark) -> Vec<(NameId, Option<&FlowInfo>)> {
+    /// The entry each name written since `mark` had at the mark, and when it was written, in the
+    /// order of their first writes. A name's first write since the mark is the one that replaced
+    /// an entry written no later than the mark.
+    pub(super) fn entries_at(&self, mark: Mark) -> Vec<(NameId, Option<(&FlowInfo, u32)>)> {
         debug_assert!(self.marks.contains(&mark), "the mark is open");
         self.log[mark.log..]
             .iter()
             .filter(|undo| undo.old.stamp <= mark.time)
-            .map(|undo| (undo.id, undo.old.info.as_ref()))
+            .map(|undo| {
+                (
+                    undo.id,
+                    undo.old.info.as_ref().map(|info| (info, undo.old.stamp)),
+                )
+            })
             .collect()
     }
 
@@ -309,7 +334,7 @@ impl ScopeFlow {
     }
 
     /// The entries of the names in this scope at its end, in the order the scope first wrote
-    /// them.
+    /// them. No loop is open then, so the raw entries are the names' entries.
     pub(super) fn final_entries(&self) -> impl Iterator<Item = (&Name, &FlowInfo)> {
         debug_assert!(
             self.marks.is_empty(),
@@ -321,12 +346,13 @@ impl ScopeFlow {
             .filter_map(|(name, slot)| Some((name, slot.info.as_ref()?)))
     }
 
-    /// A name's entry, for a reader at the end of the scope.
+    /// A name's raw entry, for a reader that knows no loop is open.
     pub(super) fn final_entry(&self, name: Hashed<&Name>) -> Option<&FlowInfo> {
         self.slots[self.id(name)?.index()].info.as_ref()
     }
 
-    /// Whether the current path has an entry for the name.
+    /// Whether the current path has an entry for the name. Applying loop heads never adds or
+    /// removes one.
     pub(super) fn contains(&self, name: Hashed<&Name>) -> bool {
         self.id(name)
             .is_some_and(|id| self.slots[id.index()].info.is_some())

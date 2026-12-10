@@ -1399,3 +1399,100 @@ def f(a: int | str) -> None:
     assert_type(x, int | str | Literal[b"bytes"])
     "#,
 );
+
+// A `return` from loops inside a `try` statement leaves with the values at the loops' heads, which
+// include what later iterations assign.
+testcase!(
+    test_finally_after_leaving_nested_loops_sees_later_iterations,
+    r#"
+from typing import assert_type
+
+def f(xs: list[int], c: bool) -> None:
+    y = len(xs)
+    z = len(xs)
+    try:
+        for x in xs:
+            for _ in xs:
+                if c:
+                    return
+            y = str(x)
+        z = str(c)
+    finally:
+        assert_type(y, int | str)
+        assert_type(z, int | str)
+"#,
+);
+
+// Walrus targets in an `elif` or a `while` test, joins against an earlier point of the flow (a
+// `with` that may suppress, an `assert` message), and names a loop never mentions, read on its
+// way out.
+testcase!(
+    test_flow_regions,
+    r#"
+from contextlib import suppress
+from typing import Literal, LiteralString, assert_type
+
+def c() -> bool: ...
+def g() -> int | None: ...
+def h() -> str: ...
+
+def walrus_in_elif(a: int) -> None:
+    if a == 0:
+        x = 1
+    elif (y := g()) is not None:
+        x = y
+    elif a == 2:
+        x = 3
+    else:
+        x = 4
+    assert_type(x, int)
+    print(y)  # E: `y` may be uninitialized
+
+def walrus_in_while_with_break() -> None:
+    n = 0
+    while (m := g()) is not None:
+        if c():
+            n = None
+            break
+        n = m
+    assert_type(m, int | None)
+    assert_type(n, int | None)
+
+def with_after_loop(xs: list[str]) -> None:
+    u = g()
+    for x in xs:
+        if u is None:
+            break
+    with suppress(ValueError):
+        if u is not None:
+            u = int(h())
+    assert_type(u, int | None)
+
+def assert_message_restores(a: int | None) -> None:
+    b = 0
+    assert a is not None, (b := "message")
+    assert_type(a, int)
+    assert_type(b, Literal[0])
+
+def comprehension_walrus_in_loop(xs: list[list[int]]) -> None:
+    last = 0
+    for row in xs:
+        if c():
+            _ = [last := v for v in row]
+        else:
+            continue
+    assert_type(last, int)
+
+def unmentioned_in_nested_loops(xs: list[int]) -> None:
+    import os
+    k = os.sep
+    for x in xs:
+        for y in xs:
+            if c():
+                break
+        else:
+            continue
+        break
+    assert_type(k, LiteralString)
+"#,
+);
