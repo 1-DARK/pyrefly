@@ -86,7 +86,7 @@ fn find_containing_function_for_call(
 
     for (i, node) in covering_nodes.iter().enumerate() {
         if let AnyNodeRef::StmtFunctionDef(func_def) = node {
-            if let Some(AnyNodeRef::StmtClassDef(class_def)) = covering_nodes.get(i + 1) {
+            if let Some(class_def) = Ast::enclosing_class(&covering_nodes[i + 1..]) {
                 let name = format!("{}.{}.{}", module_name, class_def.name.id, func_def.name.id);
                 return (
                     name,

@@ -1679,7 +1679,6 @@ Rename locations:
     );
 }
 
-// Bug: from `def meth`, rename treats the method as a plain function and misses `C().meth()`.
 #[test]
 fn test_rename_method_in_compound_statement_of_class_body() {
     let lib = r#"flag = bool()
@@ -1704,32 +1703,76 @@ E().meth()
     let main = "from lib import C, D, E\nC().meth()\nD().meth()\nE().meth()\n";
     assert_eq!(
         rename_from_each_occurrence(&[("lib.py", lib), ("main.py", main)], "meth"),
-        r#"From lib.py:4:13:
-lib.py:4:         def renamed(self): pass
-main.py:2: C().renamed()
-
-From lib.py:9:13:
-lib.py:9:         def renamed(self): pass
-main.py:3: D().renamed()
-
-From lib.py:13:17:
-lib.py:13:             def renamed(self): pass
-main.py:4: E().renamed()
-
-From lib.py:16:5, main.py:2:5:
+        r#"From lib.py:4:13, lib.py:16:5, main.py:2:5:
 lib.py:4:         def renamed(self): pass
 lib.py:16: C().renamed()
 main.py:2: C().renamed()
 
-From lib.py:17:5, main.py:3:5:
+From lib.py:9:13, lib.py:17:5, main.py:3:5:
 lib.py:9:         def renamed(self): pass
 lib.py:17: D().renamed()
 main.py:3: D().renamed()
 
-From lib.py:18:5, main.py:4:5:
+From lib.py:13:17, lib.py:18:5, main.py:4:5:
 lib.py:13:             def renamed(self): pass
 lib.py:18: E().renamed()
 main.py:4: E().renamed()
+"#,
+    );
+}
+
+#[test]
+fn test_rename_method_in_else_of_class_body() {
+    let lib = r#"flag = bool()
+class C:
+    if flag:
+        pass
+    else:
+        def meth(self): pass
+C().meth()
+"#;
+    let main = "from lib import C\nC().meth()\n";
+    assert_eq!(
+        rename_from_each_occurrence(&[("lib.py", lib), ("main.py", main)], "meth"),
+        r#"From lib.py:6:13, lib.py:7:5, main.py:2:5:
+lib.py:6:         def renamed(self): pass
+lib.py:7: C().renamed()
+main.py:2: C().renamed()
+"#,
+    );
+}
+
+// A function in a compound statement of a function body is local to that function, even when the
+// function is a method.
+#[test]
+fn test_rename_function_in_compound_statement_outside_class_body() {
+    let lib = r#"flag = bool()
+if flag:
+    def meth(): pass
+class C:
+    def outer(self):
+        if flag:
+            def meth(): pass
+            meth()
+    def meth(self): pass
+meth()
+C().meth()
+"#;
+    let main = "from lib import C\nC().meth()\n";
+    assert_eq!(
+        rename_from_each_occurrence(&[("lib.py", lib), ("main.py", main)], "meth"),
+        r#"From lib.py:3:9, lib.py:10:1:
+lib.py:3:     def renamed(): pass
+lib.py:10: renamed()
+
+From lib.py:7:17, lib.py:8:13:
+lib.py:7:             def renamed(): pass
+lib.py:8:             renamed()
+
+From lib.py:9:9, lib.py:11:5, main.py:2:5:
+lib.py:9:     def renamed(self): pass
+lib.py:11: C().renamed()
+main.py:2: C().renamed()
 "#,
     );
 }

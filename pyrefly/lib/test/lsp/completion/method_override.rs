@@ -626,3 +626,33 @@ class Child(Base):
     assert!(item.additional_text_edits.is_none());
     assert_eq!(result, code.replace("def met\n", "def method\n"));
 }
+
+#[test]
+fn method_under_if_in_class_body() {
+    let code = r#"flag = bool()
+class Base:
+    def method(self) -> int:
+        return 0
+
+class Child(Base):
+    if flag:
+        def met
+"#;
+    let (_, result) = complete(code, &[]);
+    assert_eq!(
+        result,
+        r#"from typing import override
+flag = bool()
+class Base:
+    def method(self) -> int:
+        return 0
+
+class Child(Base):
+    if flag:
+        @override
+        def method(self) -> 'int':
+            return super().method()
+"#
+    );
+    check_result(&result, &[]);
+}

@@ -35,6 +35,7 @@ use ruff_python_ast::PySourceType;
 use ruff_python_ast::PythonVersion as RuffPythonVersion;
 use ruff_python_ast::Singleton;
 use ruff_python_ast::Stmt;
+use ruff_python_ast::StmtClassDef;
 use ruff_python_ast::StmtIf;
 use ruff_python_ast::StringFlags;
 use ruff_python_ast::StringLiteral;
@@ -499,6 +500,21 @@ impl Ast {
         Ast::locate_node(module, target.start())
             .into_iter()
             .find(|node| node.range() != target && node.range().contains_range(target))
+    }
+
+    /// The class whose body is the scope of a statement, given the ancestors of the
+    /// statement from innermost to outermost, as `locate_node` orders them. Compound
+    /// statements such as `if` and `try` do not create scopes, so the scope is the
+    /// nearest enclosing function or class.
+    pub fn enclosing_class<'a>(ancestors: &[AnyNodeRef<'a>]) -> Option<&'a StmtClassDef> {
+        ancestors
+            .iter()
+            .find_map(|node| match node {
+                AnyNodeRef::StmtFunctionDef(_) => Some(None),
+                AnyNodeRef::StmtClassDef(class_def) => Some(Some(*class_def)),
+                _ => None,
+            })
+            .flatten()
     }
 
     /// Whether `node` must be wrapped in parentheses to preserve its meaning

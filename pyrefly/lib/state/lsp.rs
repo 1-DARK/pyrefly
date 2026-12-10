@@ -1393,12 +1393,9 @@ impl<'a> Transaction<'a> {
                     import_from,
                 ))
             }
-            (
-                Some(AnyNodeRef::Identifier(id)),
-                Some(AnyNodeRef::StmtFunctionDef(stmt)),
-                Some(AnyNodeRef::StmtClassDef(_)),
-                _,
-            ) => {
+            (Some(AnyNodeRef::Identifier(id)), Some(AnyNodeRef::StmtFunctionDef(stmt)), _, _)
+                if Ast::enclosing_class(&covering_nodes[2..]).is_some() =>
+            {
                 // def id(...): ...
                 Some(IdentifierWithContext::from_stmt_method_def(
                     id,

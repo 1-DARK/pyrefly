@@ -396,8 +396,8 @@ pub(crate) fn find_function_context(
         if let AnyNodeRef::StmtFunctionDef(function_def) = node
             && function_def.range().contains_range(selection)
         {
-            let method = match covering_nodes.get(idx + 1) {
-                Some(AnyNodeRef::StmtClassDef(class_def)) => Some(MethodContext {
+            let method = match Ast::enclosing_class(&covering_nodes[idx + 1..]) {
+                Some(class_def) => Some(MethodContext {
                     info: MethodInfo {
                         class_name: class_def.name.id.to_string(),
                         receiver_name: first_parameter_name(&function_def.parameters)?,
@@ -405,7 +405,7 @@ pub(crate) fn find_function_context(
                     is_staticmethod: function_has_decorator(function_def, "staticmethod"),
                     is_classmethod: function_has_decorator(function_def, "classmethod"),
                 }),
-                _ => None,
+                None => None,
             };
             return Some(FunctionContext {
                 function_def,

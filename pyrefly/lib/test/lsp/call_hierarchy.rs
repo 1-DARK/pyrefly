@@ -593,3 +593,20 @@ a.call_greet()
     assert!(report.contains("# main.py"));
     assert!(report.contains("Callee: main.other_function"));
 }
+
+#[test]
+fn find_callers_method_in_compound_statement_of_class_body_test() {
+    let code = r#"
+def greet():
+#   ^
+    pass
+
+flag = bool()
+class A:
+    if flag:
+        def caller(self):
+            greet()
+"#;
+    let report = get_batched_lsp_operations_report(&[("main", code)], get_callers_report);
+    assert!(report.contains("Caller: main.A.caller"), "{report}");
+}
