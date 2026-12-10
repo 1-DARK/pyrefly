@@ -734,7 +734,8 @@ fn propagate_new_flow_entries(source: &Flow, target: &mut Flow) {
 /// the flow graph shallow enough to avoid recursive explosions in the solver.
 ///
 /// When this limit is reached, lookups return the base value instead of the narrow
-/// chain, breaking the recursion. This is checked in `FlowInfo::idx()`.
+/// chain, breaking the recursion, and the next narrow narrows the value, starting a new
+/// chain. This is checked in `FlowInfo::capped_value()`.
 const MAX_FLOW_NARROW_DEPTH: usize = 100;
 
 /// Flow information about a name. At least one of `narrow` and `value` will always
@@ -907,7 +908,12 @@ impl FlowInfo {
             narrow: Some(FlowNarrow {
                 idx: FlowIdx::Key(idx),
             }),
-            narrow_depth: self.narrow_depth.saturating_add(1),
+            // Past the limit, `idx` is the value, so a narrow made from it starts a new chain.
+            narrow_depth: if self.capped_value().is_some() {
+                1
+            } else {
+                self.narrow_depth + 1
+            },
             loop_prior: if in_loop {
                 self.loop_prior
             } else {
@@ -916,13 +922,19 @@ impl FlowInfo {
         }
     }
 
+    /// The value, when the narrow chain is past the depth limit: lookups then see the value
+    /// instead of the chain, which breaks recursion in the solver.
+    fn capped_value(&self) -> Option<FlowIdx> {
+        if self.narrow_depth >= MAX_FLOW_NARROW_DEPTH {
+            self.value.as_ref().map(|value| value.idx)
+        } else {
+            None
+        }
+    }
+
     fn idx(&self) -> FlowIdx {
-        // When the narrow depth limit is exceeded, return the base value instead
-        // of the narrow chain to break recursion in the solver.
-        if self.narrow_depth >= MAX_FLOW_NARROW_DEPTH
-            && let Some(FlowValue { idx, .. }) = &self.value
-        {
-            return *idx;
+        if let Some(idx) = self.capped_value() {
+            return idx;
         }
         match (&self.narrow, &self.value) {
             (Some(FlowNarrow { idx, .. }), _) => *idx,
