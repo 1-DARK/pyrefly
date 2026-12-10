@@ -5,6 +5,8 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use std::mem;
+
 use dupe::Dupe;
 use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_graph::index::Idx;
@@ -1899,7 +1901,7 @@ impl<'a> BindingsBuilder<'a> {
                 let tests_link = self.declare_current_idx(Key::UsageLink(if_range));
                 let tests_usage = Usage::Condition(tests_link.idx());
                 self.ensure_expr(&mut x.test, &mut tests_usage.clone());
-                self.start_fork(if_range);
+                self.start_clauses_fork(if_range);
                 // Type narrowing operations that are carried over from one branch to the next. For example, in:
                 //   if x is None:
                 //     pass
@@ -1908,6 +1910,9 @@ impl<'a> BindingsBuilder<'a> {
                 // x is bound to Narrow(x, Is(None)) in the if branch, and the negation, Narrow(x, IsNot(None)),
                 // is carried over to the else branch.
                 let mut negated_prev_ops = NarrowOps::new();
+                // The negated narrows of the latest test, which hold on the path past its clause
+                // once they are bound there.
+                let mut latest_negated_ops = NarrowOps::new();
                 let mut branch_suites = Vec::new();
                 // The `BranchTest` of the latest clause bound so far, which decides whether
                 // control reaches the next clause.
@@ -1926,8 +1931,22 @@ impl<'a> BindingsBuilder<'a> {
                 let mut after_environment_test = false;
                 let mut branches = Ast::if_branches_owned(x);
                 while let Some((range, mut test, body)) = branches.next() {
+                    // A later clause's test runs on the path where every test before it was false,
+                    // and whatever it writes stays on that path.
+                    if !is_first_branch {
+                        self.bind_narrow_ops(
+                            &mem::take(&mut latest_negated_ops),
+                            NarrowUseLocation::Start(range),
+                        );
+                        let test_start = self.scopes.checkpoint();
+                        self.ensure_expr_opt(test.as_mut(), &mut tests_usage.clone());
+                        // The negations of the tests before this one narrow the values those
+                        // tests saw, so they do not hold for a name this test assigns.
+                        for name in self.scopes.assigned_since(test_start) {
+                            negated_prev_ops.0.shift_remove(&name);
+                        }
+                    }
                     self.start_branch();
-                    self.bind_narrow_ops(&negated_prev_ops, NarrowUseLocation::Start(range));
                     // If there is no test, it's an `else` clause and `this_branch_chosen` will be true.
                     let this_branch_chosen = match &test {
                         None => {
@@ -1936,18 +1955,6 @@ impl<'a> BindingsBuilder<'a> {
                         }
                         Some(x) => self.sys_info.evaluate_bool(x),
                     };
-                    // The first `if` test was already processed before the fork (above).
-                    // Only process elif/else tests here, inside the branch.
-                    if !is_first_branch {
-                        self.ensure_expr_opt(test.as_mut(), &mut tests_usage.clone());
-                        // Lift walrus-defined names from the elif condition into the
-                        // fork's base flow. The elif condition always executes when
-                        // control reaches past the preceding branch, so any walrus
-                        // bindings must be visible after the if/elif block.
-                        if test.is_some() {
-                            self.scopes.propagate_new_flow_entries_to_fork_base();
-                        }
-                    }
                     is_first_branch = false;
                     after_environment_test |=
                         test.as_ref().is_some_and(SysInfo::depends_on_sys_info);
@@ -2027,6 +2034,7 @@ impl<'a> BindingsBuilder<'a> {
                     previous_test = this_test.or(previous_test);
                     self.bind_narrow_ops(&new_narrow_ops, NarrowUseLocation::Span(range));
                     negated_prev_ops.and_all(new_narrow_ops.negate());
+                    latest_negated_ops = new_narrow_ops.negate();
                     let outer_environment_suite = self.environment_suite;
                     if after_environment_test {
                         self.environment_suite = Some(range);
@@ -2137,7 +2145,7 @@ impl<'a> BindingsBuilder<'a> {
                         )),
                         None => exhaustive_key,
                     };
-                    self.finish_non_exhaustive_fork(&negated_prev_ops, fall_through_key);
+                    self.finish_non_exhaustive_fork(&latest_negated_ops, fall_through_key);
                 }
                 self.scopes
                     .add_guarded_initializations(guarded_initializations);

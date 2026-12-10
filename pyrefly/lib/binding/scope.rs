@@ -1630,6 +1630,12 @@ struct Fork {
     base: Flow,
     /// The flow resulting from branches of the fork
     branches: Vec<Flow>,
+    /// Whether the fork's branches are the clauses of an `if` statement. Then the current flow
+    /// between clauses is the path on which every test so far was false: a clause starts where
+    /// its test was evaluated, on that path, and the path continues past it.
+    clauses: bool,
+    /// For a clause being bound, the path past it.
+    clause: Option<Flow>,
     /// Fork operations involve non type-safe invariants around calling `start_branch` that are
     /// used to minimize flow clones.
     ///
@@ -2172,6 +2178,19 @@ impl Scopes {
     /// Release a checkpoint without returning to it.
     pub(crate) fn release(&mut self, checkpoint: Checkpoint) {
         drop(checkpoint);
+    }
+
+    /// The names whose value changed since a checkpoint, which this releases: the names that
+    /// the code bound since then assigned, such as a walrus target in a test.
+    pub(crate) fn assigned_since(&mut self, checkpoint: Checkpoint) -> Vec<Name> {
+        let value = |info: Option<&FlowInfo>| info.and_then(|info| Some(info.value.as_ref()?.idx));
+        self.current()
+            .flow
+            .info
+            .iter()
+            .filter(|(name, info)| value(checkpoint.flow.info.get(*name)) != value(Some(info)))
+            .map(|(name, _)| name.clone())
+            .collect()
     }
 
     /// Returns names that are implicit captures in the current scope:
@@ -3267,14 +3286,16 @@ impl Scopes {
         if start < self.current().relations_start {
             return;
         }
-        self.current_mut()
+        let scope = self.current_mut();
+        let fork = scope
             .forks
             .last_mut()
-            .expect("a false branch test belongs to an active fork")
-            .base
-            .facts
-            .excluded_none_pairs
-            .insert(pair);
+            .expect("a false branch test belongs to an active fork");
+        if fork.clauses {
+            scope.flow.facts.excluded_none_pairs.insert(pair);
+        } else {
+            fork.base.facts.excluded_none_pairs.insert(pair);
+        }
     }
 
     /// Track the binding from assigning a name in the current flow. Here "define" means:
@@ -3401,16 +3422,21 @@ impl Scopes {
         Some(self.current().flow_value(Hashed::new(name))?.idx)
     }
 
-    /// Get the flow idx for `name` in the current fork's **base** flow (the flow captured
-    /// at `start_fork` time, before any branches were started).
+    /// Get the flow idx for `name` where the current fork's tests have all run: for the clauses
+    /// of an `if` statement, the current path, which continues past every test; for any other
+    /// fork, the flow at the fork's start.
     ///
-    /// This is used to look up names for exhaustiveness bindings, where the current flow
-    /// is empty (reset by `finish_branch`) but we need the correctly-narrowed type from
-    /// the enclosing context in which the if/elif statement appears.
+    /// This is used to look up names for exhaustiveness bindings, which narrow by the negations
+    /// of the fork's tests.
     ///
-    /// Returns `None` if there is no active fork or the name is not in the base flow.
+    /// Returns `None` if there is no active fork or the name has no entry there.
     pub(crate) fn current_fork_base_idx(&self, name: &Name) -> Option<FlowIdx> {
-        Some(self.current().forks.last()?.base.info.get(name)?.idx())
+        let scope = self.current();
+        let fork = scope.forks.last()?;
+        if fork.clauses {
+            return Some(scope.flow_info(Hashed::new(name))?.idx());
+        }
+        Some(fork.base.info.get(name)?.idx())
     }
 
     /// Record the names that the current branch initializes, given the narrows that decide
@@ -3489,23 +3515,6 @@ impl Scopes {
                 fact.active = true;
             }
         }
-    }
-
-    /// Copy walrus-defined names from the current branch flow into the fork's
-    /// base flow. Walrus names must be in the base flow so the merge can
-    /// distinguish paths where the walrus was vs. wasn't evaluated. This works
-    /// because branches started before the walrus don't inherit the new name.
-    ///
-    /// Also updates base entries that are uninitialized (e.g. `x: int` with no
-    /// assignment) when the branch has an initialized binding, so that the
-    /// merge does not falsely report "may be uninitialized".
-    pub(crate) fn propagate_new_flow_entries_to_fork_base(&mut self) {
-        let scope = self.current_mut();
-        let fork = scope
-            .forks
-            .last_mut()
-            .expect("propagate_new_flow_entries_to_fork_base called outside of a fork");
-        propagate_new_flow_entries(&scope.flow, &mut fork.base);
     }
 
     /// Copy walrus-defined names from the current flow into the innermost
@@ -6097,6 +6106,23 @@ impl<'a> BindingsBuilder<'a> {
         scope.forks.push(Fork {
             base,
             branches: Default::default(),
+            clauses: false,
+            clause: None,
+            branch_started: false,
+            range,
+        })
+    }
+
+    /// Start the fork of an `if` statement's clauses (see `Fork::clauses`). The current flow
+    /// stays the path on which every test so far was false.
+    pub(crate) fn start_clauses_fork(&mut self, range: TextRange) {
+        let scope = self.scopes.current_mut();
+        let base = scope.flow.clone();
+        scope.forks.push(Fork {
+            base,
+            branches: Default::default(),
+            clauses: true,
+            clause: None,
             branch_started: false,
             range,
         })
@@ -6108,6 +6134,12 @@ impl<'a> BindingsBuilder<'a> {
         let scope = self.scopes.current_mut();
         let fork = scope.forks.last_mut().unwrap();
         fork.branch_started = true;
+        if fork.clauses {
+            // The clause starts here, on the path past the clauses before it.
+            fork.clause = Some(scope.flow.clone());
+            scope.flow.facts.last_stmt_expr = None;
+            return;
+        }
         scope.flow = fork.base.clone();
         // Clear last_stmt_expr so this branch tracks only its own terminal statement
         scope.flow.facts.last_stmt_expr = None;
@@ -6121,7 +6153,7 @@ impl<'a> BindingsBuilder<'a> {
         let scope = self.scopes.current_mut();
         let fork = scope.forks.last_mut().unwrap();
         // Not needed but a ram optimization: frees the current flow which isn't needed.
-        scope.flow = Flow::default();
+        scope.flow = fork.clause.take().unwrap_or_default();
         fork.branch_started = false;
     }
 
@@ -6141,9 +6173,9 @@ impl<'a> BindingsBuilder<'a> {
             fork.branch_started,
             "No branch started - did you forget to call `start_branch`?"
         );
-        let mut flow = Flow::default();
-        mem::swap(&mut scope.flow, &mut flow);
-        fork.branches.push(flow);
+        // The path past a clause continues from where the clause started.
+        let past = fork.clause.take().unwrap_or_default();
+        fork.branches.push(mem::replace(&mut scope.flow, past));
         fork.branch_started = false;
     }
 
@@ -6164,11 +6196,13 @@ impl<'a> BindingsBuilder<'a> {
             facts: base_facts,
         } = fork.base;
         if let Some(negated_prev_ops) = negated_prev_ops_if_nonexhaustive {
-            // The fall-through path starts from the base.
-            self.scopes.current_mut().flow = Flow {
-                info: base_info.clone(),
-                facts: base_facts.clone(),
-            };
+            // The fall-through path is the path past the clauses, or starts from the base.
+            if !fork.clauses {
+                self.scopes.current_mut().flow = Flow {
+                    info: base_info.clone(),
+                    facts: base_facts.clone(),
+                };
+            }
             self.bind_narrow_ops(
                 negated_prev_ops,
                 // Generate a range that is distinct from other use_ranges of the same narrow.
