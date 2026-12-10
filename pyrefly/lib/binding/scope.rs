@@ -5,6 +5,8 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+mod flow;
+
 use std::cmp::max;
 use std::fmt::Debug;
 use std::mem;
@@ -92,6 +94,7 @@ use crate::binding::narrow::AtomicNarrowOp;
 use crate::binding::narrow::ExcludedNonePair;
 use crate::binding::narrow::ExcludedNonePairs;
 use crate::binding::narrow::NarrowOps;
+use crate::binding::scope::flow::PathFacts;
 use crate::export::definitions::Definition;
 use crate::export::definitions::DefinitionSites;
 use crate::export::definitions::DefinitionStyle;
@@ -677,34 +680,7 @@ impl TerminationKind {
 #[derive(Default, Clone, Debug)]
 pub(crate) struct Flow {
     info: SmallMap<Name, FlowInfo>,
-    /// Pairs for which the current flow excludes both values being `None`.
-    excluded_none_pairs: ExcludedNonePairs,
-    /// Attribute initialization has no type to merge and needs no Phi bindings.
-    /// An absent entry means the attribute is not initialized on this path.
-    instance_attribute_initialization: SmallMap<Name, InitializationStatus>,
-    /// Names that are initialized whenever a test of another name holds.
-    guarded_initializations: Vec<GuardedInitialization>,
-    // Have we seen control flow terminate?
-    //
-    // We continue to analyze the rest of the code after a flow terminates, but
-    // we don't include terminated flows when merging after loops and branches.
-    has_terminated: bool,
-    /// Whether any path that terminated this flow did so by raising. Only those can
-    /// be swallowed by an enclosing `with`. Meaningless unless `has_terminated`.
-    terminated_by_raise: bool,
-    // This flag is set in a subset of cases when has_terminated is set; it's more conservative so it can be used for error reporting.
-    // The key differences are as follows:
-    // - Static tests based on stuff like sys.version_info don't exclude branches at runtime, since the program may execute in different environments
-    // - With-blocks may swallow exceptions, so we cannot guarantee that future blocks are definitely unreachable
-    is_definitely_unreachable: bool,
-    /// A key that solves to `Never` when control cannot leave this flow normally, if any:
-    /// usually the last `Binding::StmtExpr`, which may be a `NoReturn` call, or a binding
-    /// wrapping it, such as the `Binding::BranchEnd` of an `if` suite that its test makes dead.
-    /// Used to check for type-based termination at solve time.
-    last_stmt_expr: Option<Idx<Key>>,
-    /// The name of the function defined by the immediately preceding statement in this flow,
-    /// and whether it was decorated with `@overload`.
-    last_func_def: Option<(Name, bool)>,
+    facts: PathFacts,
 }
 
 impl Flow {
@@ -716,10 +692,11 @@ impl Flow {
         style: FlowStyle,
         in_loop: bool,
     ) {
-        self.excluded_none_pairs.invalidate(name.key());
+        self.facts.excluded_none_pairs.invalidate(name.key());
         // Reassigning a guarded name keeps it initialized, so only a guard write invalidates.
         // An active fact stays true because its name is initialized on this path.
-        self.guarded_initializations
+        self.facts
+            .guarded_initializations
             .retain(|fact| fact.active || fact.guard != **name.key());
         match self.info.entry_hashed(name.cloned()) {
             Entry::Vacant(e) => {
@@ -768,8 +745,12 @@ fn propagate_new_flow_entries(source: &Flow, target: &mut Flow) {
             target.info.insert(name.clone(), info.clone());
         }
     }
-    target.excluded_none_pairs = ExcludedNonePairs::intersection(
-        [&target.excluded_none_pairs, &source.excluded_none_pairs].into_iter(),
+    target.facts.excluded_none_pairs = ExcludedNonePairs::intersection(
+        [
+            &target.facts.excluded_none_pairs,
+            &source.facts.excluded_none_pairs,
+        ]
+        .into_iter(),
     );
 }
 
@@ -1827,8 +1808,8 @@ impl Scope {
             return;
         };
         if stays_inside >= depth
-            || flow.has_terminated
-            || flow.is_definitely_unreachable
+            || flow.facts.has_terminated
+            || flow.facts.is_definitely_unreachable
             || is_raise
                 && (catching_depth > innermost.catching_depth || with_depth > innermost.with_depth)
         {
@@ -2348,7 +2329,7 @@ impl Scopes {
     /// Record a live statement that may raise in every active `with` body. An exception
     /// propagates through nested context managers until one of them suppresses it.
     pub(crate) fn record_may_raise_in_with(&mut self) {
-        if self.current().flow.has_terminated {
+        if self.current().flow.facts.has_terminated {
             return;
         }
         self.current_mut().with_may_raise.fill(true);
@@ -2542,11 +2523,11 @@ impl Scopes {
     }
 
     pub(crate) fn last_func_def(&self) -> Option<&(Name, bool)> {
-        self.current().flow.last_func_def.as_ref()
+        self.current().flow.facts.last_func_def.as_ref()
     }
 
     pub(crate) fn set_last_func_def(&mut self, val: Option<(Name, bool)>) {
-        self.current_mut().flow.last_func_def = val;
+        self.current_mut().flow.facts.last_func_def = val;
     }
 
     fn current_mut(&mut self) -> &mut Scope {
@@ -2755,8 +2736,8 @@ impl Scopes {
                     .instance_attributes
                     .into_iter()
                     .map(|(name, attribute)| {
-                        let final_flow = (!scope.flow.has_terminated
-                            && !scope.flow.is_definitely_unreachable)
+                        let final_flow = (!scope.flow.facts.has_terminated
+                            && !scope.flow.facts.is_definitely_unreachable)
                             .then_some(&scope.flow);
                         let initialized = InitializationStatus::merge(
                             &mut self.unset_nodes,
@@ -2764,8 +2745,8 @@ impl Scopes {
                                 .into_iter()
                                 .map(|flow| {
                                     (
-                                        flow.instance_attribute_initialization.get(&name),
-                                        flow.last_stmt_expr,
+                                        flow.facts.instance_attribute_initialization.get(&name),
+                                        flow.facts.last_stmt_expr,
                                     )
                                 })
                                 .chain([(
@@ -2944,6 +2925,7 @@ impl Scopes {
         if has_value && !in_nested_function {
             scope
                 .flow
+                .facts
                 .instance_attribute_initialization
                 .insert(name.id.clone(), InitializationStatus::Initialized);
         }
@@ -3022,7 +3004,7 @@ impl Scopes {
                     if method.self_name.as_ref().is_some_and(|self_name| {
                         matches!(&*x.value, Expr::Name(name) if name.id == self_name.id)
                     }) {
-                        scope.flow.instance_attribute_initialization.insert(
+                        scope.flow.facts.instance_attribute_initialization.insert(
                             x.attr.id.clone(),
                             InitializationStatus::Uninitialized,
                         );
@@ -3090,7 +3072,11 @@ impl Scopes {
         });
         method_scope.receiver_kind == MethodSelfKind::Instance
             && (in_nested_scope
-                || scope.flow.instance_attribute_initialization.get(&x.attr.id)
+                || scope
+                    .flow
+                    .facts
+                    .instance_attribute_initialization
+                    .get(&x.attr.id)
                     != Some(&InitializationStatus::Initialized))
             && self.scopes[..method_idx]
                 .iter()
@@ -3153,6 +3139,7 @@ impl Scopes {
     pub(crate) fn implied_none_narrows(&self, narrow_ops: &NarrowOps) -> NarrowOps {
         self.current()
             .flow
+            .facts
             .excluded_none_pairs
             .implied_narrows(narrow_ops)
     }
@@ -3160,8 +3147,8 @@ impl Scopes {
     /// Discard sequential relationships across paths with unknown intervening writes.
     pub(crate) fn clear_relational_facts(&mut self) {
         let flow = &mut self.current_mut().flow;
-        flow.excluded_none_pairs = ExcludedNonePairs::default();
-        flow.guarded_initializations.clear();
+        flow.facts.excluded_none_pairs = ExcludedNonePairs::default();
+        flow.facts.guarded_initializations.clear();
     }
 
     /// Record a false test's relationship for subsequent clauses and implicit fall-through.
@@ -3180,6 +3167,7 @@ impl Scopes {
             .last_mut()
             .expect("a false branch test belongs to an active fork")
             .base
+            .facts
             .excluded_none_pairs
             .insert(pair);
     }
@@ -3280,9 +3268,10 @@ impl Scopes {
     /// uninitialized local errors but keep using our best guess for the type.
     pub(crate) fn mark_as_deleted(&mut self, name: &Name) {
         let scope = self.current_mut();
-        scope.flow.excluded_none_pairs.invalidate(name);
+        scope.flow.facts.excluded_none_pairs.invalidate(name);
         scope
             .flow
+            .facts
             .guarded_initializations
             .retain(|fact| fact.name != *name && (fact.active || fact.guard != *name));
         if let Some(value) = scope.flow.get_value_mut(name) {
@@ -3343,7 +3332,7 @@ impl Scopes {
             .forks
             .last()
             .expect("guarded initialization requires an active fork");
-        if scope.flow.has_terminated || fork.range.start() < scope.relations_start {
+        if scope.flow.facts.has_terminated || fork.range.start() < scope.relations_start {
             return Vec::new();
         }
         let Some(base_value) = fork.base.get_value(guard) else {
@@ -3387,9 +3376,9 @@ impl Scopes {
             if flow
                 .get_value(&fact.guard)
                 .is_some_and(|value| value.idx == fact.guard_value)
-                && !flow.guarded_initializations.contains(&fact)
+                && !flow.facts.guarded_initializations.contains(&fact)
             {
-                flow.guarded_initializations.push(fact);
+                flow.facts.guarded_initializations.push(fact);
             }
         }
     }
@@ -3397,7 +3386,7 @@ impl Scopes {
     /// Activate the facts whose tests `narrow_ops` guarantee, without changing the values or
     /// flow styles of their names.
     pub(crate) fn apply_guarded_initializations(&mut self, narrow_ops: &NarrowOps) {
-        for fact in &mut self.current_mut().flow.guarded_initializations {
+        for fact in &mut self.current_mut().flow.facts.guarded_initializations {
             if let Some((op, _)) = narrow_ops.0.get(&fact.guard)
                 && op.implies(&fact.test)
             {
@@ -3782,9 +3771,9 @@ impl Scopes {
         let flow = mem::take(&mut scope.flow);
         scope.record_finally_exit(finally_exits_depth, false, &flow);
         scope.flow = flow;
-        scope.flow.has_terminated = true;
-        scope.flow.terminated_by_raise = false;
-        scope.flow.is_definitely_unreachable = true;
+        scope.flow.facts.has_terminated = true;
+        scope.flow.facts.terminated_by_raise = false;
+        scope.flow.facts.is_definitely_unreachable = true;
         true
     }
 
@@ -3798,15 +3787,15 @@ impl Scopes {
     }
     pub(crate) fn mark_flow_termination(&mut self, kind: TerminationKind) {
         let flow = &mut self.current_mut().flow;
-        flow.has_terminated = true;
-        flow.terminated_by_raise = kind.raises();
+        flow.facts.has_terminated = true;
+        flow.facts.terminated_by_raise = kind.raises();
         if !matches!(kind, TerminationKind::StaticTest) {
-            flow.is_definitely_unreachable = true;
+            flow.facts.is_definitely_unreachable = true;
         }
     }
 
     pub(crate) fn set_definitely_unreachable(&mut self, is_definitely_unreachable: bool) {
-        self.current_mut().flow.is_definitely_unreachable = is_definitely_unreachable;
+        self.current_mut().flow.facts.is_definitely_unreachable = is_definitely_unreachable;
     }
 
     /// Snapshot the current flow's termination state, leaving it unchanged. Pass the
@@ -3817,15 +3806,18 @@ impl Scopes {
     /// flow in a state that suppresses diagnostics meant for version-gated code.
     pub(crate) fn save_termination(&self) -> (bool, bool) {
         let flow = &self.current().flow;
-        (flow.has_terminated, flow.is_definitely_unreachable)
+        (
+            flow.facts.has_terminated,
+            flow.facts.is_definitely_unreachable,
+        )
     }
 
     /// [`Self::save_termination`], then mark the flow as not terminated.
     pub(crate) fn take_termination(&mut self) -> (bool, bool) {
         let saved = self.save_termination();
         let flow = &mut self.current_mut().flow;
-        flow.has_terminated = false;
-        flow.is_definitely_unreachable = false;
+        flow.facts.has_terminated = false;
+        flow.facts.is_definitely_unreachable = false;
         saved
     }
 
@@ -3834,13 +3826,13 @@ impl Scopes {
         (has_terminated, is_definitely_unreachable): (bool, bool),
     ) {
         let flow = &mut self.current_mut().flow;
-        flow.has_terminated = has_terminated;
-        flow.is_definitely_unreachable = is_definitely_unreachable;
+        flow.facts.has_terminated = has_terminated;
+        flow.facts.is_definitely_unreachable = is_definitely_unreachable;
     }
 
     /// Check if the current flow has definitely terminated (e.g., after a return, raise, break, or continue)
     pub(crate) fn is_definitely_unreachable(&self) -> bool {
-        self.current().flow.is_definitely_unreachable
+        self.current().flow.facts.is_definitely_unreachable
     }
 
     /// Check if the current flow is unreachable due to a statically-evaluated test
@@ -3848,7 +3840,8 @@ impl Scopes {
     /// `has_terminated` is true but `is_definitely_unreachable` is false because the
     /// code may be reachable in other environments.
     pub(crate) fn is_unreachable_from_static_test(&self) -> bool {
-        self.current().flow.has_terminated && !self.current().flow.is_definitely_unreachable
+        self.current().flow.facts.has_terminated
+            && !self.current().flow.facts.is_definitely_unreachable
     }
 
     /// Set or clear the last statement expression key for the current flow.
@@ -3859,21 +3852,21 @@ impl Scopes {
     /// Should be set to Some(key) for StmtExpr and for the `BranchEnd` of an `if` suite, and None
     /// for other statements.
     pub(crate) fn set_last_stmt_expr(&mut self, key: Option<Idx<Key>>) {
-        self.current_mut().flow.last_stmt_expr = key;
+        self.current_mut().flow.facts.last_stmt_expr = key;
     }
 
     pub(crate) fn last_stmt_expr(&self) -> Option<Idx<Key>> {
-        self.current().flow.last_stmt_expr
+        self.current().flow.facts.last_stmt_expr
     }
 
     pub(crate) fn has_terminated(&self) -> bool {
-        self.current().flow.has_terminated
+        self.current().flow.facts.has_terminated
     }
 
     /// Whether the current flow terminated by raising, as opposed to `return`/`break`/
     /// `continue`. Only a raise can be swallowed by an enclosing `with`.
     pub(crate) fn terminated_by_raise(&self) -> bool {
-        self.current().flow.terminated_by_raise
+        self.current().flow.facts.terminated_by_raise
     }
 
     /// Control flow leaving a `with` body may resume after the `with` if the context
@@ -3882,10 +3875,10 @@ impl Scopes {
     /// the solving stage.
     pub(crate) fn resume_after_with(&mut self, last_statement_key: Idx<Key>) {
         let flow = &mut self.current_mut().flow;
-        flow.has_terminated = false;
-        flow.terminated_by_raise = false;
-        flow.is_definitely_unreachable = false;
-        flow.last_stmt_expr = Some(last_statement_key);
+        flow.facts.has_terminated = false;
+        flow.facts.terminated_by_raise = false;
+        flow.facts.is_definitely_unreachable = false;
+        flow.facts.last_stmt_expr = Some(last_statement_key);
     }
 
     /// Whenever we enter the scope of a method *and* we see a matching
@@ -4000,7 +3993,11 @@ impl Scopes {
             unreachable!("only a method's `finally` body assigns attributes directly");
         };
         for (name, status) in before_try {
-            if scope.flow.instance_attribute_initialization.get(&name)
+            if scope
+                .flow
+                .facts
+                .instance_attribute_initialization
+                .get(&name)
                 != Some(&InitializationStatus::Initialized)
             {
                 continue;
@@ -4042,7 +4039,7 @@ impl Scopes {
                 }
                 ScopeKind::Method(method) => {
                     if !is_unreachable {
-                        let current = &scope.flow.instance_attribute_initialization;
+                        let current = &scope.flow.facts.instance_attribute_initialization;
                         let returns = &mut method.return_attribute_initialization;
                         // The status at this `return` of an attribute the flow has not assigned.
                         let missing =
@@ -4644,6 +4641,7 @@ impl Scopes {
                     let initialized = if flow_barrier == FlowBarrier::AllowFlowUnchecked
                         || scope
                             .flow
+                            .facts
                             .guarded_initializations
                             .iter()
                             .any(|fact| fact.active && fact.name == **name.key())
@@ -5550,12 +5548,15 @@ impl<'a> BindingsBuilder<'a> {
         // known to terminate), but if nothing is live we still need to fill in
         // the Phi keys and potentially analyze downstream code, so in that case
         // we'll use the terminated branches.
-        let (terminated_branches, live_branches): (Vec<_>, Vec<_>) =
-            branches.into_iter().partition(|flow| flow.has_terminated);
+        let (terminated_branches, live_branches): (Vec<_>, Vec<_>) = branches
+            .into_iter()
+            .partition(|flow| flow.facts.has_terminated);
         let has_terminated = live_branches.is_empty() && !merge_style.is_loop();
         // An enclosing `with` can only resume the merged flow if at least one of the
         // paths that terminated it raised.
-        let any_terminated_by_raise = terminated_branches.iter().any(|f| f.terminated_by_raise);
+        let any_terminated_by_raise = terminated_branches
+            .iter()
+            .any(|f| f.facts.terminated_by_raise);
         let flows = if has_terminated {
             terminated_branches
         } else {
@@ -5565,13 +5566,14 @@ impl<'a> BindingsBuilder<'a> {
         if !merge_style.is_loop()
             && let Some((first, rest)) = flows.split_first()
         {
-            guarded_initializations = first.guarded_initializations.clone();
+            guarded_initializations = first.facts.guarded_initializations.clone();
             for flow in rest {
                 if guarded_initializations.is_empty() {
                     break;
                 }
                 // Keep facts on every path, active only if they are active on every path.
                 let active_by_fact: SmallMap<_, bool> = flow
+                    .facts
                     .guarded_initializations
                     .iter()
                     .map(|other| (other.key(), other.active))
@@ -5589,8 +5591,8 @@ impl<'a> BindingsBuilder<'a> {
         // path past it. `LoopDefinitelyRuns` means the body runs at least once, so it does
         // not.
         let all_are_unreachable = (!matches!(merge_style, MergeStyle::Loop)
-            || base.is_definitely_unreachable)
-            && flows.iter().all(|f| f.is_definitely_unreachable);
+            || base.facts.is_definitely_unreachable)
+            && flows.iter().all(|f| f.facts.is_definitely_unreachable);
 
         // For a regular loop, we merge the base so there's one extra branch being merged.
         // For LoopDefinitelyRuns, we don't count the base as an extra branch because we
@@ -5604,7 +5606,7 @@ impl<'a> BindingsBuilder<'a> {
 
         // Collect all termination keys from flows (for building dense MergeItems)
         let all_termination_keys: Vec<Option<Idx<Key>>> =
-            flows.iter().map(|f| f.last_stmt_expr).collect();
+            flows.iter().map(|f| f.facts.last_stmt_expr).collect();
         // The merge's label, through which every phi at the merge finds the termination keys of
         // its branches' paths. A loop's last path is the one entering it. A merge none of whose
         // paths has a termination key needs no label, since every path reaches it.
@@ -5617,8 +5619,11 @@ impl<'a> BindingsBuilder<'a> {
             self.new_label(paths)
         });
 
-        let first_last_func_def = flows.first().and_then(|f| f.last_func_def.clone());
-        let last_func_def = if flows.iter().all(|f| f.last_func_def == first_last_func_def) {
+        let first_last_func_def = flows.first().and_then(|f| f.facts.last_func_def.clone());
+        let last_func_def = if flows
+            .iter()
+            .all(|f| f.facts.last_func_def == first_last_func_def)
+        {
             first_last_func_def
         } else {
             None
@@ -5677,12 +5682,12 @@ impl<'a> BindingsBuilder<'a> {
         // that always runs and always exits through `return`.
         let attribute_flows = flows
             .iter()
-            .filter(|flow| !flow.is_definitely_unreachable)
-            .map(|flow| (flow, flow.last_stmt_expr))
+            .filter(|flow| !flow.facts.is_definitely_unreachable)
+            .map(|flow| (flow, flow.facts.last_stmt_expr))
             .chain(include_base.then_some((&base, None)));
         let mut attribute_names = SmallSet::new();
         for (flow, _) in attribute_flows.clone() {
-            for name in flow.instance_attribute_initialization.keys() {
+            for name in flow.facts.instance_attribute_initialization.keys() {
                 attribute_names.insert(name.clone());
             }
         }
@@ -5692,7 +5697,7 @@ impl<'a> BindingsBuilder<'a> {
                 &mut self.scopes.unset_nodes,
                 attribute_flows.clone().map(|(flow, termination_key)| {
                     (
-                        flow.instance_attribute_initialization.get(&name),
+                        flow.facts.instance_attribute_initialization.get(&name),
                         termination_key,
                     )
                 }),
@@ -5713,9 +5718,13 @@ impl<'a> BindingsBuilder<'a> {
         }
 
         let excluded_none_pairs = ExcludedNonePairs::intersection(
-            flows.iter().map(|flow| &flow.excluded_none_pairs).chain(
-                matches!(merge_style, MergeStyle::Loop).then_some(&base.excluded_none_pairs),
-            ),
+            flows
+                .iter()
+                .map(|flow| &flow.facts.excluded_none_pairs)
+                .chain(
+                    matches!(merge_style, MergeStyle::Loop)
+                        .then_some(&base.facts.excluded_none_pairs),
+                ),
         );
 
         // Create a MergeItem for each flow being merged and each name appearing in any flow.
@@ -5775,14 +5784,16 @@ impl<'a> BindingsBuilder<'a> {
         // The resulting flow has terminated only if all branches had terminated.
         let flow = Flow {
             info: merged_flow_infos,
-            excluded_none_pairs,
-            instance_attribute_initialization,
-            guarded_initializations,
-            has_terminated,
-            terminated_by_raise: has_terminated && any_terminated_by_raise,
-            is_definitely_unreachable: all_are_unreachable,
-            last_stmt_expr,
-            last_func_def,
+            facts: PathFacts {
+                excluded_none_pairs,
+                instance_attribute_initialization,
+                guarded_initializations,
+                has_terminated,
+                terminated_by_raise: has_terminated && any_terminated_by_raise,
+                is_definitely_unreachable: all_are_unreachable,
+                last_stmt_expr,
+                last_func_def,
+            },
         };
         self.scopes.current_mut().flow = flow
     }
@@ -5796,10 +5807,10 @@ impl<'a> BindingsBuilder<'a> {
         mentioned: &SmallSet<Name>,
     ) -> (Flow, LoopHeadId, SmallSet<Idx<Key>>) {
         // Sequential facts do not establish invariants across loop backedges.
-        flow.excluded_none_pairs = ExcludedNonePairs::default();
+        flow.facts.excluded_none_pairs = ExcludedNonePairs::default();
         let head = self.scopes.new_loop_head(range);
         let mut phis = SmallSet::new();
-        flow.guarded_initializations.clear();
+        flow.facts.guarded_initializations.clear();
         for (name, info) in flow.info.iter_mut() {
             if exclude_names.contains(name) {
                 continue;
@@ -5886,7 +5897,7 @@ impl<'a> BindingsBuilder<'a> {
         let finally_depth = self.scopes.finally_depth();
         let finally_exits_depth = self.scopes.current().finally_exits.len();
         let mut base = mem::take(&mut self.scopes.current_mut().flow);
-        base.guarded_initializations.clear();
+        base.facts.guarded_initializations.clear();
         // The loop-head phi of a narrowed name starts from its narrow (see `insert_phi_keys`). This
         // applies to every narrowed entry by design, including names that get no loop-head phi.
         for info in base.info.values_mut() {
@@ -6018,7 +6029,7 @@ impl<'a> BindingsBuilder<'a> {
         fork.branch_started = true;
         scope.flow = fork.base.clone();
         // Clear last_stmt_expr so this branch tracks only its own terminal statement
-        scope.flow.last_stmt_expr = None;
+        scope.flow.facts.last_stmt_expr = None;
     }
 
     /// Abandon a branch we began without including it in the merge. Used for a few cases
@@ -6075,7 +6086,7 @@ impl<'a> BindingsBuilder<'a> {
                 NarrowUseLocation::End(fork.range),
             );
             if let Some(key) = base_termination_key {
-                self.scopes.current_mut().flow.last_stmt_expr = Some(key);
+                self.scopes.current_mut().flow.facts.last_stmt_expr = Some(key);
             }
             self.merge_flow(fork.base, branches, fork.range, MergeStyle::Inclusive);
         } else {
@@ -6176,7 +6187,7 @@ impl<'a> BindingsBuilder<'a> {
             })
             .map(|(name, end_info)| (name.clone(), end_info.clone()))
             .collect();
-        if !end.has_terminated && !end.is_definitely_unreachable {
+        if !end.facts.has_terminated && !end.facts.is_definitely_unreachable {
             let scope = self.scopes.current_mut();
             for FinallyExit {
                 stays_inside,
@@ -6212,24 +6223,26 @@ impl<'a> BindingsBuilder<'a> {
                 cleared.push((name, idx));
             }
         }
-        let mut instance_attribute_initialization = normal.instance_attribute_initialization;
-        for (name, status) in end.instance_attribute_initialization {
-            if start.instance_attribute_initialization.get(&name) != Some(&status) {
+        let mut instance_attribute_initialization = normal.facts.instance_attribute_initialization;
+        for (name, status) in end.facts.instance_attribute_initialization {
+            if start.facts.instance_attribute_initialization.get(&name) != Some(&status) {
                 instance_attribute_initialization.insert(name, status);
             }
         }
         self.scopes.current_mut().flow = Flow {
             info,
-            instance_attribute_initialization,
-            has_terminated: end.has_terminated || normal.has_terminated,
-            terminated_by_raise: if end.has_terminated {
-                end.terminated_by_raise
-            } else {
-                normal.terminated_by_raise
+            facts: PathFacts {
+                instance_attribute_initialization,
+                has_terminated: end.facts.has_terminated || normal.facts.has_terminated,
+                terminated_by_raise: if end.facts.has_terminated {
+                    end.facts.terminated_by_raise
+                } else {
+                    normal.facts.terminated_by_raise
+                },
+                is_definitely_unreachable: end.facts.is_definitely_unreachable
+                    || normal.facts.is_definitely_unreachable,
+                ..end.facts
             },
-            is_definitely_unreachable: end.is_definitely_unreachable
-                || normal.is_definitely_unreachable,
-            ..end
         };
         for (name, idx) in cleared {
             self.scopes.narrow_in_current_flow(Hashed::new(&name), idx);
