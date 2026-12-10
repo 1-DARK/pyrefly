@@ -2296,7 +2296,7 @@ x: int = "oops"  # pyrefly: ignore
         let no_strings = vec![];
 
         // A trailing backslash inside a comment should NOT trigger continuation.
-        let lines = vec!["x = 1  # comment \\", "y = 2"];
+        let lines = ["x = 1  # comment \\", "y = 2"];
         let code = lines.join("\n");
         let ranges = sorted_backslash_continuation_ranges(
             &PhysicalLines::new(&code),
@@ -2309,7 +2309,7 @@ x: int = "oops"  # pyrefly: ignore
         );
 
         // A real continuation should still be detected.
-        let lines = vec!["x = 1 + \\", "    2"];
+        let lines = ["x = 1 + \\", "    2"];
         let code = lines.join("\n");
         let ranges = sorted_backslash_continuation_ranges(
             &PhysicalLines::new(&code),
@@ -2329,7 +2329,7 @@ x: int = "oops"  # pyrefly: ignore
 
         // A backslash at end of line inside a triple-quoted string should
         // NOT be detected as a continuation.
-        let lines = vec![
+        let lines = [
             "x = \"\"\"\\", // line 0: start of triple-quoted string with \
             "hello\\",      // line 1: inside string with \
             "\"\"\"",       // line 2: end of string
