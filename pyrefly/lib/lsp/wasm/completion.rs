@@ -682,7 +682,7 @@ impl Transaction<'_> {
                 }
                 let ty = answers.get_type_at(idx);
                 let export_info =
-                    self.key_to_export_with_solver(&solver, handle, key, FindPreference::default());
+                    self.key_to_export_with_solver(&solver, handle, idx, FindPreference::default());
 
                 let kind = if let Some((_, ref export)) = export_info {
                     export

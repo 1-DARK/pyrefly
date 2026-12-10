@@ -10,6 +10,7 @@ use std::sync::LazyLock;
 use dupe::Dupe;
 use pyrefly_build::handle::Handle;
 use pyrefly_config::finder::ConfigFinder;
+use pyrefly_graph::index::Idx;
 use pyrefly_python::docstring::DocRanges;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModulePathDetails;
@@ -25,7 +26,6 @@ use ruff_python_ast::name::Name;
 use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
-use starlark_map::Hashed;
 use starlark_map::small_map::SmallMap;
 use starlark_map::smallmap;
 
@@ -69,30 +69,26 @@ pub(crate) struct ImportEdit {
     pub(crate) module_name: String,
 }
 
+/// The definition the key `idx` (a key of the main table, or a read's target) leads to.
 pub(crate) fn key_to_intermediate_definition(
     bindings: &Bindings,
-    key: &Key,
+    idx: Idx<Key>,
 ) -> Option<IntermediateDefinition> {
-    let def_key = find_definition_key_from(bindings, key)?;
+    let def_key = find_definition_key_from(bindings, idx)?;
     create_intermediate_definition_from(bindings, def_key)
 }
 
-/// If `key` is already a definition, return it.
+/// If the key `idx` is already a definition, return it.
 /// Otherwise, follow the use-def chain in bindings, and return non-None if we could reach a definition.
-pub(crate) fn find_definition_key_from<'a>(
-    bindings: &'a Bindings,
-    key: &'a Key,
-) -> Option<&'a Key> {
+pub(crate) fn find_definition_key_from(bindings: &Bindings, idx: Idx<Key>) -> Option<&Key> {
     let mut gas = KEY_TO_DEFINITION_INITIAL_GAS;
-    let mut current_idx = bindings.key_to_idx_hashed_opt(Hashed::new(key))?;
-    let base_key_of_assign_target = |expr: &Expr| {
-        if let Some((id, _)) = identifier_and_chain_for_expr(expr) {
-            Some(Key::BoundName(ShortIdentifier::new(&id)))
-        } else if let Some((id, _)) = identifier_and_chain_prefix_for_expr(expr) {
-            Some(Key::BoundName(ShortIdentifier::new(&id)))
-        } else {
-            None
-        }
+    let mut current_idx = idx;
+    // The read of the name an assignment to an attribute or item of it starts from.
+    let base_read_of_assign_target = |expr: &Expr| {
+        let id = identifier_and_chain_for_expr(expr)
+            .map(|(id, _)| id)
+            .or_else(|| identifier_and_chain_prefix_for_expr(expr).map(|(id, _)| id))?;
+        bindings.read_target(ShortIdentifier::new(&id))
     };
     while !gas.stop() {
         let current_key = bindings.idx_to_key(current_idx);
@@ -135,14 +131,14 @@ pub(crate) fn find_definition_key_from<'a>(
                 current_idx = bindings.get(*legacy_tparam).idx();
             }
             Binding::AssignToSubscript(x)
-                if let Some(key) = base_key_of_assign_target(&Expr::Subscript(x.0.clone())) =>
+                if let Some(idx) = base_read_of_assign_target(&Expr::Subscript(x.0.clone())) =>
             {
-                current_idx = bindings.key_to_idx(&key);
+                current_idx = idx;
             }
             Binding::AssignToAttribute(x)
-                if let Some(key) = base_key_of_assign_target(&Expr::Attribute(x.attr.clone())) =>
+                if let Some(idx) = base_read_of_assign_target(&Expr::Attribute(x.attr.clone())) =>
             {
-                current_idx = bindings.key_to_idx(&key);
+                current_idx = idx;
             }
             Binding::OuterClassTypeParameter(k, _) => {
                 current_idx = *k;

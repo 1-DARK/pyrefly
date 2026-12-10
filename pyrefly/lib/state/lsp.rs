@@ -23,6 +23,7 @@ use itertools::Itertools;
 use lsp_types::CompletionItem;
 use pyrefly_build::handle::Handle;
 use pyrefly_config::error_kind::ErrorKind;
+use pyrefly_graph::index::Idx;
 use pyrefly_python::ast::Ast;
 use pyrefly_python::deprecated_aliases::is_deprecated_stdlib_alias;
 use pyrefly_python::docstring::DocRanges;
@@ -806,8 +807,10 @@ pub(crate) struct IdentifierWithContext {
 
 /// How the identifier at a position resolves to a type.
 enum ResolutionKind {
-    /// Resolve through a binding key — a reference or a declaration.
+    /// Resolve through a binding key — a declaration.
     Key(Key),
+    /// Resolve through a read's target — a reference.
+    Read(ShortIdentifier),
     /// Prefer a keyword parameter's declaration type, falling back to the caller's signature.
     KeywordParameter(Handle, Key),
     /// A directly-constructed type with no binding key. Only module identifiers.
@@ -1320,7 +1323,9 @@ impl<'a> Transaction<'a> {
         let answers = self.get_answers(handle)?;
         let bindings = answers.bindings();
         any_name(&parsed, &|name| {
-            bindings.is_valid_key(&Key::BoundName(ShortIdentifier::expr_name(name)))
+            bindings
+                .read_target(ShortIdentifier::expr_name(name))
+                .is_some()
         })
         .then_some(parsed)
     }
@@ -1618,12 +1623,14 @@ impl<'a> Transaction<'a> {
         context: &IdentifierContext,
     ) -> ResolutionKind {
         match context {
-            IdentifierContext::Expr(expr_context) => ResolutionKind::Key(match expr_context {
-                ExprContext::Store => Key::Definition(ShortIdentifier::new(identifier)),
-                ExprContext::Load | ExprContext::Del | ExprContext::Invalid => {
-                    Key::BoundName(ShortIdentifier::new(identifier))
+            IdentifierContext::Expr(expr_context) => match expr_context {
+                ExprContext::Store => {
+                    ResolutionKind::Key(Key::Definition(ShortIdentifier::new(identifier)))
                 }
-            }),
+                ExprContext::Load | ExprContext::Del | ExprContext::Invalid => {
+                    ResolutionKind::Read(ShortIdentifier::new(identifier))
+                }
+            },
             // TODO: Handle relative import (via ModuleName::new_maybe_relative)
             IdentifierContext::ImportedModule { name, .. } => ResolutionKind::Type(Type::Module(
                 ModuleType::new(name.first_component(), OrderedSet::from_iter([*name])),
@@ -1753,13 +1760,14 @@ impl<'a> Transaction<'a> {
                 // Dependency answers may be evicted, but the caller can still retain its signature.
                 self.get_active_call_argument_type_for_surface(handle, identifier.range.start())
             }
-            ResolutionKind::Key(key) => {
+            ResolutionKind::Key(_) | ResolutionKind::Read(_) => {
                 let answers = self.get_answers(handle)?;
                 let bindings = answers.bindings();
-                if !bindings.is_valid_key(&key) {
-                    return None;
-                }
-                let idx = bindings.key_to_idx(&key);
+                let idx = match kind {
+                    ResolutionKind::Key(key) => bindings.key_to_idx_hashed_opt(Hashed::new(&key)),
+                    ResolutionKind::Read(read) => bindings.read_target(read),
+                    _ => unreachable!("matched above"),
+                }?;
                 let mut ty = if matches!(context, IdentifierContext::Expr(ExprContext::Store)) {
                     answers
                         .get_class_field_type_at_definition(idx)
@@ -1852,6 +1860,7 @@ impl<'a> Transaction<'a> {
             && matches!(
                 &kind,
                 ResolutionKind::Key(_)
+                    | ResolutionKind::Read(_)
                     | ResolutionKind::KeywordParameter(_, _)
                     | ResolutionKind::Type(_)
                     | ResolutionKind::ActiveCallArgument(_)
@@ -2447,14 +2456,16 @@ impl<'a> Transaction<'a> {
         Some((module, range, doc_ranges))
     }
 
+    /// The export the key `idx` of `handle`'s bindings (a key of the main table, or a read's
+    /// target) leads to.
     pub(crate) fn key_to_export(
         &self,
         handle: &Handle,
-        key: &Key,
+        idx: Idx<Key>,
         preference: FindPreference,
     ) -> Option<(Handle, Export)> {
         self.ad_hoc_solve(handle, "key_to_export", |solver| {
-            self.key_to_export_with_solver(&solver, handle, key, preference)
+            self.key_to_export_with_solver(&solver, handle, idx, preference)
         })
         .flatten()
     }
@@ -2591,12 +2602,12 @@ impl<'a> Transaction<'a> {
         &self,
         solver: &AnswersSolver<TransactionHandle<'_>>,
         handle: &Handle,
-        key: &Key,
+        idx: Idx<Key>,
         preference: FindPreference,
     ) -> Option<(Handle, Export)> {
         let answers = solver.current();
         let bindings = answers.bindings();
-        let def_key = find_definition_key_from(bindings, key)?;
+        let def_key = find_definition_key_from(bindings, idx)?;
         let intermediate_definition = create_intermediate_definition_from(bindings, def_key)?;
         let (definition_handle, mut export) =
             self.resolve_intermediate_definition(handle, intermediate_definition, preference)?;
@@ -2607,7 +2618,7 @@ impl<'a> Transaction<'a> {
             export.symbol_kind = Some(SymbolKind::Parameter);
         }
         if let Some(symbol_kind) = export.symbol_kind
-            && let Some(info) = answers.get_idx(bindings.key_to_idx(key))
+            && let Some(info) = answers.get_idx(idx)
         {
             let symbol_kind = match (symbol_kind, info.ty()) {
                 // A name bound to a bound method, like `choice = _inst.choice` in `random`, is
@@ -2680,14 +2691,34 @@ impl<'a> Transaction<'a> {
         key: &Key,
         preference: FindPreference,
     ) -> Result<Option<(Handle, Export)>, EmptyResponseReason> {
+        self.find_export_at(handle, preference, |bindings| {
+            bindings.key_to_idx_hashed_opt(Hashed::new(key))
+        })
+    }
+
+    fn find_export_for_read(
+        &self,
+        handle: &Handle,
+        read: ShortIdentifier,
+        preference: FindPreference,
+    ) -> Result<Option<(Handle, Export)>, EmptyResponseReason> {
+        self.find_export_at(handle, preference, |bindings| bindings.read_target(read))
+    }
+
+    /// The export of the key of `handle`'s bindings that `idx` finds, if it finds one.
+    fn find_export_at(
+        &self,
+        handle: &Handle,
+        preference: FindPreference,
+        idx: impl FnOnce(&Bindings) -> Option<Idx<Key>>,
+    ) -> Result<Option<(Handle, Export)>, EmptyResponseReason> {
         let answers = self
             .get_answers(handle)
             .ok_or(EmptyResponseReason::AnswersNotFound)?;
-        let bindings = answers.bindings();
-        if !bindings.is_valid_key(key) {
+        let Some(idx) = idx(answers.bindings()) else {
             return Ok(None);
-        }
-        Ok(self.key_to_export(handle, key, preference))
+        };
+        Ok(self.key_to_export(handle, idx, preference))
     }
 
     fn find_definition_for_name_def(
@@ -2734,7 +2765,6 @@ impl<'a> Transaction<'a> {
         name: &Identifier,
         preference: FindPreference,
     ) -> Result<Option<FindDefinitionItemWithDocstring>, EmptyResponseReason> {
-        let use_key = Key::BoundName(ShortIdentifier::new(name));
         let Some((
             handle,
             Export {
@@ -2743,7 +2773,7 @@ impl<'a> Transaction<'a> {
                 doc_ranges,
                 ..
             },
-        )) = self.find_export_for_key(handle, &use_key, preference)?
+        )) = self.find_export_for_read(handle, ShortIdentifier::new(name), preference)?
         else {
             return Ok(None);
         };
@@ -3570,17 +3600,13 @@ impl<'a> Transaction<'a> {
                             && let Some(AnyNodeRef::ExprCall(call)) = covering_nodes.get(1)
                             && call.func.range() == id.range
                             && let Some(answers) = self.get_answers(handle)
+                            && let Some(idx) =
+                                answers.bindings().read_target(ShortIdentifier::new(&id))
+                            && let Some(ty) = answers.get_type_at(idx)
                         {
-                            let bindings = answers.bindings();
-                            let key = Key::BoundName(ShortIdentifier::new(&id));
-                            if bindings.is_valid_key(&key)
-                                && let Some(ty) = answers.get_type_at(bindings.key_to_idx(&key))
-                            {
-                                let defs =
-                                    self.find_call_target_definitions(handle, preference, ty);
-                                if let Ok(defs) = Vec1::try_from_vec(defs) {
-                                    return Ok(defs);
-                                }
+                            let defs = self.find_call_target_definitions(handle, preference, ty);
+                            if let Ok(defs) = Vec1::try_from_vec(defs) {
+                                return Ok(defs);
                             }
                         }
                         // This is a usage of the variable
@@ -5758,9 +5784,21 @@ impl<'a> Transaction<'a> {
                     .then_some(entry.range)
                 }));
             }
+            let preference = FindPreference {
+                import_behavior: ImportBehavior::StopAtRenamedImports,
+                prefer_pyi: false,
+                ..Default::default()
+            };
             let is_valid_use = |x: &ExprName| {
                 x.id() == expected_name
-                    && is_valid_key(&Key::BoundName(ShortIdentifier::expr_name(x)))
+                    && self
+                        .find_export_for_read(handle, ShortIdentifier::expr_name(x), preference)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|(def_handle, export)| {
+                            def_handle.path() == handle.path()
+                                && definition_ranges.contains(&export.location)
+                        })
             };
             let module_info = self.get_module_info(handle);
             // Only strings that mention the name can hold a forward reference to it.

@@ -1854,7 +1854,7 @@ impl Answers {
             for entry in bindings.dunder_all_entries() {
                 if let Some(key) = bindings.dunder_all_binding(&entry.id)
                     && let Some(IntermediateDefinition::NamedImport(_, module, name, alias)) =
-                        key_to_intermediate_definition(bindings, key)
+                        key_to_intermediate_definition(bindings, bindings.key_to_idx(key))
                     && !matches!(alias, ImportAlias::Renamed(_))
                 {
                     index
@@ -1866,9 +1866,8 @@ impl Answers {
             }
             // Index bindings with external definitions.
             for idx in bindings.keys::<Key>() {
-                let key = bindings.idx_to_key(idx);
                 let (imported_module_name, imported_name) =
-                    match key_to_intermediate_definition(bindings, key) {
+                    match key_to_intermediate_definition(bindings, idx) {
                         None => continue,
                         Some(IntermediateDefinition::Local(_)) => continue,
                         Some(IntermediateDefinition::Module(..)) => continue,

@@ -55,6 +55,13 @@ use crate::binding::binding::Key;
 use crate::binding::scope::is_constant_name;
 use crate::state::lsp::exact_forward_ref;
 
+/// A name the semantic tokens resolve: through a key of the main binding table, or through the
+/// read of the name at that location.
+pub(crate) enum NameRef {
+    Key(Key),
+    Read(ShortIdentifier),
+}
+
 const SELF_PARAMETER_MODIFIER: SemanticTokenModifiers =
     SemanticTokenModifiers::Custom(Cow::Borrowed("selfParameter"));
 const CLS_PARAMETER_MODIFIER: SemanticTokenModifiers =
@@ -916,16 +923,21 @@ impl<'a> SemanticTokenBuilder<'a> {
             &ExprAttribute,
         )
             -> Option<(SemanticTokenTypes, Vec<SemanticTokenModifiers>)>,
-        get_name_kind: &dyn Fn(&Key) -> Option<(SemanticTokenTypes, Vec<SemanticTokenModifiers>)>,
+        get_name_kind: &dyn Fn(
+            &NameRef,
+        )
+            -> Option<(SemanticTokenTypes, Vec<SemanticTokenModifiers>)>,
     ) {
         match x {
             Expr::Name(name) => {
-                // Use ExprContext to pick the right key type:
+                // Use ExprContext to pick how to resolve the name:
                 // Store context -> Definition (name definition sites)
-                // Load/Del context -> BoundName (name usages/references)
+                // Load/Del context -> its read (name usages/references)
                 let key = match name.ctx {
-                    ExprContext::Store => Key::Definition(ShortIdentifier::expr_name(name)),
-                    _ => Key::BoundName(ShortIdentifier::expr_name(name)),
+                    ExprContext::Store => {
+                        NameRef::Key(Key::Definition(ShortIdentifier::expr_name(name)))
+                    }
+                    _ => NameRef::Read(ShortIdentifier::expr_name(name)),
                 };
                 if let Some((token_type, mut token_modifiers)) = get_name_kind(&key) {
                     if token_type == SemanticTokenTypes::Parameter {
@@ -1103,16 +1115,20 @@ impl<'a> SemanticTokenBuilder<'a> {
         &mut self,
         x: &Stmt,
         class_def: Option<&StmtClassDef>,
-        get_name_kind: &dyn Fn(&Key) -> Option<(SemanticTokenTypes, Vec<SemanticTokenModifiers>)>,
+        get_name_kind: &dyn Fn(
+            &NameRef,
+        )
+            -> Option<(SemanticTokenTypes, Vec<SemanticTokenModifiers>)>,
         module_exists: &dyn Fn(u32, &Name) -> bool,
         is_readonly_property: &dyn Fn(&StmtClassDef, &Name) -> bool,
     ) {
         match x {
             Stmt::ClassDef(class_def) => {
                 self.record_decorator_names(&class_def.decorator_list);
-                let (token_type, mut modifiers) =
-                    get_name_kind(&Key::Definition(ShortIdentifier::new(&class_def.name)))
-                        .unwrap_or((SemanticTokenTypes::Class, Vec::new()));
+                let (token_type, mut modifiers) = get_name_kind(&NameRef::Key(Key::Definition(
+                    ShortIdentifier::new(&class_def.name),
+                )))
+                .unwrap_or((SemanticTokenTypes::Class, Vec::new()));
                 // A `def` or `class` statement both declares and defines its name.
                 modifiers.push(SemanticTokenModifiers::Declaration);
                 modifiers.push(SemanticTokenModifiers::Definition);
@@ -1138,13 +1154,13 @@ impl<'a> SemanticTokenBuilder<'a> {
             }
             Stmt::FunctionDef(function_def) => {
                 self.record_decorator_names(&function_def.decorator_list);
-                let (token_type, mut modifiers) =
-                    match get_name_kind(&Key::Definition(ShortIdentifier::new(&function_def.name)))
-                    {
-                        Some(kind) => kind,
-                        None if class_def.is_some() => (SemanticTokenTypes::Method, Vec::new()),
-                        None => (SemanticTokenTypes::Function, Vec::new()),
-                    };
+                let (token_type, mut modifiers) = match get_name_kind(&NameRef::Key(
+                    Key::Definition(ShortIdentifier::new(&function_def.name)),
+                )) {
+                    Some(kind) => kind,
+                    None if class_def.is_some() => (SemanticTokenTypes::Method, Vec::new()),
+                    None => (SemanticTokenTypes::Function, Vec::new()),
+                };
                 maybe_add_magic_function_modifier(
                     function_def.name.as_str(),
                     &token_type,
@@ -1289,7 +1305,8 @@ impl<'a> SemanticTokenBuilder<'a> {
                     } else {
                         let import_key =
                             Key::Import(Box::new((Name::new(&alias.name.id), alias.name.range)));
-                        get_name_kind(&import_key).map_or(Vec::new(), |(_, modifiers)| modifiers)
+                        get_name_kind(&NameRef::Key(import_key))
+                            .map_or(Vec::new(), |(_, modifiers)| modifiers)
                     };
                     self.push_module_name(&alias.name, 0, &modifiers, module_exists);
                     // If there's an alias, also highlight that as NAMESPACE
@@ -1317,7 +1334,9 @@ impl<'a> SemanticTokenBuilder<'a> {
                     // Look up the symbol kind using the bound name's key
                     let bound_name = alias.asname.as_ref().unwrap_or(&alias.name);
                     let def_key = Key::Definition(ShortIdentifier::new(bound_name));
-                    if let Some((token_type, token_modifiers)) = get_name_kind(&def_key) {
+                    if let Some((token_type, token_modifiers)) =
+                        get_name_kind(&NameRef::Key(def_key))
+                    {
                         // If there's an alias, highlight the original name with the resolved type
                         if alias.asname.is_some() {
                             self.push_if_in_range(
@@ -1349,7 +1368,10 @@ impl<'a> SemanticTokenBuilder<'a> {
             &ExprAttribute,
         )
             -> Option<(SemanticTokenTypes, Vec<SemanticTokenModifiers>)>,
-        get_name_kind: &dyn Fn(&Key) -> Option<(SemanticTokenTypes, Vec<SemanticTokenModifiers>)>,
+        get_name_kind: &dyn Fn(
+            &NameRef,
+        )
+            -> Option<(SemanticTokenTypes, Vec<SemanticTokenModifiers>)>,
         module_exists: &dyn Fn(u32, &Name) -> bool,
         is_readonly_property: &dyn Fn(&StmtClassDef, &Name) -> bool,
     ) {

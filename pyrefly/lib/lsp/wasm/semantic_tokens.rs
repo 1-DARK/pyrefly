@@ -37,6 +37,7 @@ use crate::state::lsp::FindPreference;
 use crate::state::lsp::ImportBehavior;
 use crate::state::lsp::is_readonly_property;
 use crate::state::lsp::operator_calls;
+use crate::state::semantic_tokens::NameRef;
 use crate::state::semantic_tokens::SemanticTokenBuilder;
 use crate::state::semantic_tokens::SemanticTokensLegends;
 use crate::state::semantic_tokens::disabled_ranges_for_module;
@@ -326,19 +327,24 @@ impl Transaction<'_> {
                     }
                     Some((token_type, modifiers))
                 },
-                &|key: &Key| {
+                &|name: &NameRef| {
                     let find_preference = FindPreference {
                         import_behavior: ImportBehavior::StopAtRenamedImports,
                         fall_back_to_unresolved_import: false,
                         ..Default::default()
                     };
+                    let bindings = solver.bindings();
+                    let idx = match name {
+                        NameRef::Key(key) => bindings.key_to_idx_hashed_opt(Hashed::new(key))?,
+                        NameRef::Read(read) => bindings.read_target(*read)?,
+                    };
                     let (def_module, symbol_kind) = if let Some((def_handle, export)) =
-                        self.key_to_export_with_solver(&solver, handle, key, find_preference)
+                        self.key_to_export_with_solver(&solver, handle, idx, find_preference)
                     {
                         // An assignment to an implicit module global, like `__package__ = ...`,
                         // is still the global that the runtime provides.
-                        let def_module = match key {
-                            Key::Definition(id)
+                        let def_module = match name {
+                            NameRef::Key(Key::Definition(id))
                                 if solver.bindings().rebinds_implicit_global(
                                     &module_info.contents()[id.range()],
                                     id.range(),
@@ -350,22 +356,19 @@ impl Transaction<'_> {
                         };
                         (def_module, export.symbol_kind?)
                     } else if matches!(
-                        find_definition_key_from(solver.bindings(), key),
+                        find_definition_key_from(bindings, idx),
                         Some(Key::ImplicitGlobal(_))
                     ) {
                         // An implicit module global, such as `__name__`, has no definition. It is
                         // a constant, like the export of an implicit global, and the runtime
                         // provides it, like a name from `builtins`.
                         (ModuleName::builtins(), SymbolKind::Constant)
-                    } else if let Some(idx) =
-                        solver.bindings().key_to_idx_hashed_opt(Hashed::new(key))
-                        && matches!(
-                            solver.bindings().get(idx),
-                            Binding::LambdaParameter(..)
-                                | Binding::StaticLambdaParameter(_)
-                                | Binding::TypeLevelLambdaParameter(_)
-                        )
-                    {
+                    } else if matches!(
+                        bindings.get(idx),
+                        Binding::LambdaParameter(..)
+                            | Binding::StaticLambdaParameter(_)
+                            | Binding::TypeLevelLambdaParameter(_)
+                    ) {
                         // A read of a lambda parameter binds to a copy of the parameter's binding,
                         // which has no definition to follow.
                         (handle.module(), SymbolKind::Parameter)
@@ -375,9 +378,7 @@ impl Transaction<'_> {
                     let (token_type, mut modifiers) =
                         symbol_kind.to_lsp_semantic_token_type_with_modifiers();
                     maybe_add_default_library_modifier(def_module, &mut modifiers);
-                    if let Some(idx) = solver.bindings().key_to_idx_hashed_opt(Hashed::new(key))
-                        && let Some(info) = solver.current().get_idx(idx)
-                    {
+                    if let Some(info) = solver.current().get_idx(idx) {
                         add_function_modifiers(info.ty(), &mut modifiers);
                         // A decorator of unknown type, like an unresolved one, hides the `async` of
                         // the function it decorates, but the `def` statement still has it.

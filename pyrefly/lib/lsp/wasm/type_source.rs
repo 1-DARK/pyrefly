@@ -50,6 +50,7 @@ mod impl_ {
     use ruff_text_size::Ranged;
     use ruff_text_size::TextRange;
     use ruff_text_size::TextSize;
+    use starlark_map::Hashed;
     use starlark_map::small_set::SmallSet;
 
     use crate::binding::binding::Binding;
@@ -135,8 +136,8 @@ mod impl_ {
         }
     }
 
-    fn definition_short_identifier(bindings: &Bindings, key: &Key) -> Option<ShortIdentifier> {
-        let mut current = bindings.key_to_idx(key);
+    fn definition_short_identifier(bindings: &Bindings, idx: Idx<Key>) -> Option<ShortIdentifier> {
+        let mut current = idx;
         let mut seen = SmallSet::new();
         loop {
             if seen.contains(&current) {
@@ -166,10 +167,10 @@ mod impl_ {
     fn first_use_source_for_key(
         bindings: &Bindings,
         module: &Module,
-        key: &Key,
+        idx: Idx<Key>,
         hover_position: TextSize,
     ) -> Option<String> {
-        let def_identifier = definition_short_identifier(bindings, key)?;
+        let def_identifier = definition_short_identifier(bindings, idx)?;
         let key = Key::Definition(def_identifier);
         if !bindings.is_valid_key(&key) {
             return None;
@@ -212,13 +213,13 @@ mod impl_ {
             &identifier_with_context.context,
             IdentifierContext::Attribute { .. }
         );
-        let key = match &identifier_with_context.context {
+        let idx = match &identifier_with_context.context {
             IdentifierContext::Expr(expr_context) => match expr_context {
-                ExprContext::Store => {
-                    Key::Definition(ShortIdentifier::new(&identifier_with_context.identifier))
-                }
+                ExprContext::Store => bindings.key_to_idx_hashed_opt(Hashed::new(
+                    &Key::Definition(ShortIdentifier::new(&identifier_with_context.identifier)),
+                )),
                 ExprContext::Load | ExprContext::Del | ExprContext::Invalid => {
-                    Key::BoundName(ShortIdentifier::new(&identifier_with_context.identifier))
+                    bindings.read_target(ShortIdentifier::new(&identifier_with_context.identifier))
                 }
             },
             // Attribute hover should surface narrowing attached to the containing facet expression
@@ -227,13 +228,12 @@ mod impl_ {
                 base_identifier: Some(base_identifier),
                 expr_context: ExprContext::Load | ExprContext::Invalid,
                 ..
-            } => Key::BoundName(ShortIdentifier::new(base_identifier)),
+            } => bindings.read_target(ShortIdentifier::new(base_identifier)),
             _ => return Vec::new(),
         };
-        if !bindings.is_valid_key(&key) {
+        let Some(idx) = idx else {
             return Vec::new();
-        }
-        let idx = bindings.key_to_idx(&key);
+        };
         let mut sources = Vec::new();
         if let Some(narrow_source) = narrow_source_for_key(bindings, &module, idx) {
             sources.push(narrow_source);
@@ -241,8 +241,7 @@ mod impl_ {
         if is_attribute_hover {
             return sources;
         }
-        if let Some(first_use_source) = first_use_source_for_key(bindings, &module, &key, position)
-        {
+        if let Some(first_use_source) = first_use_source_for_key(bindings, &module, idx, position) {
             sources.push(first_use_source);
         }
         sources
