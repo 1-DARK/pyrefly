@@ -1254,10 +1254,8 @@ Rename locations:
     );
 }
 
-// Bug: an overload parameter must be renamed in every overload, the implementation and its body,
-// and keyword arguments, from any occurrence. Today each occurrence renames only the declaration
-// that its lookup reaches. A call from another module reaches the first overload. A function call
-// in its own module reaches the implementation, but a method call reaches the first overload.
+/// Rename of an overload parameter makes the same edits from every occurrence: the parameter in
+/// each overload, the implementation and its body, and keyword arguments in every module.
 #[test]
 fn test_rename_overload_parameter() {
     let function = r#"from typing import overload
@@ -1276,16 +1274,12 @@ f(x=1)
             ],
             "x"
         ),
-        r#"From lib.py:3:7, main.py:2:3:
+        r#"From lib.py:3:7, lib.py:5:7, lib.py:6:7, lib.py:6:18, lib.py:7:3, main.py:2:3:
 lib.py:3: def f(renamed: int) -> int: ...
-main.py:2: f(renamed=1)
-
-From lib.py:5:7:
 lib.py:5: def f(renamed: str) -> str: ...
-
-From lib.py:6:7, lib.py:6:18, lib.py:7:3:
 lib.py:6: def f(renamed): return renamed
 lib.py:7: f(renamed=1)
+main.py:2: f(renamed=1)
 "#,
     );
     let method = r#"from typing import overload
@@ -1305,23 +1299,18 @@ C().m(x=1)
             ],
             "x"
         ),
-        r#"From lib.py:4:17, lib.py:8:7, main.py:2:7:
+        r#"From lib.py:4:17, lib.py:6:17, lib.py:7:17, lib.py:7:28, lib.py:8:7, main.py:2:7:
 lib.py:4:     def m(self, renamed: int) -> int: ...
+lib.py:6:     def m(self, renamed: str) -> str: ...
+lib.py:7:     def m(self, renamed): return renamed
 lib.py:8: C().m(renamed=1)
 main.py:2: C().m(renamed=1)
-
-From lib.py:6:17:
-lib.py:6:     def m(self, renamed: str) -> str: ...
-
-From lib.py:7:17, lib.py:7:28:
-lib.py:7:     def m(self, renamed): return renamed
 "#,
     );
 }
 
-// Bug: a parameter of an overload chain must be renamed in each signature that declares it, even
-// if the first overload does not declare it. The keyword in `main.py` reads only the first
-// overload, so it finds no definition.
+// Bug: the keyword in `main.py` reads only the first overload, which does not declare `x`, so it
+// finds no definition.
 #[test]
 fn test_rename_overload_parameter_missing_from_first_overload() {
     let function = r#"from typing import overload
@@ -1339,10 +1328,8 @@ def f(x: int | None = None) -> int | None: return x
             ],
             "x"
         ),
-        r#"From lib.py:5:7:
+        r#"From lib.py:5:7, lib.py:6:7, lib.py:6:51:
 lib.py:5: def f(renamed: int) -> int: ...
-
-From lib.py:6:7, lib.py:6:51:
 lib.py:6: def f(renamed: int | None = None) -> int | None: return renamed
 
 From main.py:2:3 (prepare rename refused):

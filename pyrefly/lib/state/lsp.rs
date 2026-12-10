@@ -5423,22 +5423,75 @@ impl<'a> Transaction<'a> {
         handle: &Handle,
         definition_range: TextRange,
     ) -> Option<TextRange> {
-        let answers = self.get_answers(handle)?;
-        let bindings = answers.bindings();
-        let name = Name::new(bindings.module().code_at(definition_range));
-        let (canonical_range, branches) =
-            reference_assignment_group(bindings, &name, definition_range)?;
+        let (canonical_range, declarations) = self.declaration_group(handle, definition_range)?;
         // A static declaration need not be recorded in the assignment group, such as a
         // parameter bound before the body's static scope is initialized.
-        if !branches
-            .iter()
-            .any(|branch| bindings.idx_to_key(branch.value_key).range() == canonical_range)
-        {
+        if !declarations.contains(&canonical_range) {
             return None;
         }
         let key = Key::Definition(ShortIdentifier::from_text_range(canonical_range));
         self.local_definition_range(handle, &key)?;
         Some(canonical_range)
+    }
+
+    /// The declarations that are one symbol with the declaration at `range`, and the static one
+    /// among them, which other modules resolve to. These are the assignments to one name in its
+    /// scope, and the occurrences that the binder links to one of them, such as the parameter of
+    /// each signature in an `@overload` chain.
+    fn declaration_group(
+        &self,
+        handle: &Handle,
+        range: TextRange,
+    ) -> Option<(TextRange, Vec<TextRange>)> {
+        let answers = self.get_answers(handle)?;
+        let bindings = answers.bindings();
+        let module = bindings.module();
+        let links = bindings.linked_definitions();
+        let name = Name::new(module.code_at(range));
+        let assignments = |range: TextRange| {
+            let (static_range, branches) = reference_assignment_group(bindings, &name, range)?;
+            let ranges = branches
+                .iter()
+                .map(|branch| bindings.idx_to_key(branch.value_key))
+                .filter(|key| self.local_definition_range(handle, key).is_some())
+                .map(Ranged::range)
+                .filter(|range| module.code_at(*range) == name.as_str())
+                .collect::<Vec<_>>();
+            Some((static_range, ranges))
+        };
+        let mut declarations = vec![range];
+        let mut next = 0;
+        while let Some(&declaration) = declarations.get(next) {
+            next += 1;
+            let members = links
+                .get(&declaration)
+                .copied()
+                .into_iter()
+                .chain(
+                    links
+                        .iter()
+                        .filter(|(_, definition)| **definition == declaration)
+                        .map(|(occurrence, _)| *occurrence),
+                )
+                .chain(assignments(declaration).map_or_else(Vec::new, |(_, ranges)| ranges))
+                .collect::<Vec<_>>();
+            for member in members {
+                if !declarations.contains(&member) {
+                    declarations.push(member);
+                }
+            }
+        }
+        // Each link goes to a definition that has no link of its own, so a group has at most one
+        // link target.
+        let static_range = match declarations
+            .iter()
+            .find_map(|declaration| links.get(declaration))
+        {
+            Some(&definition) => assignments(definition).map_or(definition, |(range, _)| range),
+            None => assignments(range)?.0,
+        };
+        declarations.sort_by_key(|declaration| declaration.start());
+        Some((static_range, declarations))
     }
 
     /// The references in `handle` to the definition at `definition_range` in `module`. If
@@ -5747,6 +5800,13 @@ impl<'a> Transaction<'a> {
         if keywords.is_empty() {
             return Vec::new();
         }
+        let declarations = if handle.path() == definition_module.path()
+            && let Some((_, declarations)) = self.declaration_group(handle, definition_range)
+        {
+            declarations
+        } else {
+            vec![definition_range]
+        };
         // Many keywords resolve through the same modules, so parse each module once.
         let asts: RefCell<HashMap<ModulePath, Arc<ModModule>>> = RefCell::default();
         keywords
@@ -5767,7 +5827,7 @@ impl<'a> Transaction<'a> {
                 .iter()
                 .any(|definition| {
                     definition.module.path() == definition_module.path()
-                        && definition.definition_range == definition_range
+                        && declarations.contains(&definition.definition_range)
                 })
             })
             .map(|(keyword, _)| keyword.range)
@@ -5784,22 +5844,10 @@ impl<'a> Transaction<'a> {
         let mut references = Vec::new();
         if let Some(mod_module) = self.get_ast(handle) {
             let mut definition_ranges = HashSet::from([definition_range]);
-            if include_reassignments && let Some(answers) = self.get_answers(handle) {
-                let bindings = answers.bindings();
-                if let Some((_, branches)) =
-                    reference_assignment_group(bindings, expected_name, definition_range)
-                {
-                    definition_ranges.extend(
-                        branches
-                            .iter()
-                            .map(|branch| bindings.idx_to_key(branch.value_key))
-                            .filter(|key| self.local_definition_range(handle, key).is_some())
-                            .map(Ranged::range)
-                            .filter(|range| {
-                                bindings.module().code_at(*range) == expected_name.as_str()
-                            }),
-                    );
-                }
+            if include_reassignments
+                && let Some((_, declarations)) = self.declaration_group(handle, definition_range)
+            {
+                definition_ranges.extend(declarations);
             }
             references.extend(
                 definition_ranges

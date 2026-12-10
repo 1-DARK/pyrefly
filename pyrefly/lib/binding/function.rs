@@ -1423,6 +1423,13 @@ impl<'a> BindingsBuilder<'a> {
 
         let receiver_uses = self.classmethod_receiver_uses(&x);
         let decorators = self.decorators(mem::take(&mut x.decorator_list), def_idx.usage());
+        self.link_overload_parameters(
+            &func_name,
+            &x.parameters,
+            pred_idx,
+            is_contiguous,
+            decorators.is_overload,
+        );
         // A function can only be an abstract method if a decorator makes it one, if it continues
         // an overload chain, or if it is a protocol member.
         let may_be_abstract = !decorators.decorators.is_empty()

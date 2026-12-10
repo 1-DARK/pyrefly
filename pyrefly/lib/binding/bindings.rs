@@ -63,6 +63,7 @@ use ruff_python_ast::ExprName;
 use ruff_python_ast::Identifier;
 use ruff_python_ast::ModModule;
 use ruff_python_ast::Parameter;
+use ruff_python_ast::Parameters;
 use ruff_python_ast::Stmt;
 use ruff_python_ast::StmtClassDef;
 use ruff_python_ast::StmtFunctionDef;
@@ -526,6 +527,8 @@ pub(crate) struct Bindings {
     pytest_info: Option<PytestBindingInfo>,
     /// Literal setter names and their receiver ranges, retained only for IDE operations.
     setattr_name_literals: Vec<(Identifier, TextRange)>,
+    /// See `Bindings::linked_definitions`.
+    linked_definitions: SmallMap<TextRange, TextRange>,
     promote_ranges: SmallSet<TextRange>,
     /// See `Bindings::is_forward_ref`.
     forward_ref_ranges: SmallSet<TextRange>,
@@ -658,6 +661,11 @@ pub(crate) struct BindingsBuilder<'a> {
     next_lambda_param_id: u32,
     /// See `Bindings::setattr_name_literals`; batch checking does not retain these references.
     pub(crate) setattr_name_literals: Option<Vec<(Identifier, TextRange)>>,
+    /// See `Bindings::linked_definitions`; batch checking does not retain these links.
+    linked_definitions: Option<SmallMap<TextRange, TextRange>>,
+    /// For each `@overload` in a chain, keyed by its name, the first declaration of each
+    /// parameter name in the chain up to it. Filled only with `linked_definitions`.
+    overload_chain_parameters: SmallMap<TextRange, SmallMap<Name, TextRange>>,
     /// Class body ranges paired with class indices, populated as
     /// `class_def_inner` enters each class body. The solver uses this to
     /// recover the enclosing class for a given expression range without
@@ -832,6 +840,14 @@ impl Bindings {
 
     pub(crate) fn setattr_name_literals(&self) -> &[(Identifier, TextRange)] {
         &self.setattr_name_literals
+    }
+
+    /// Occurrences of a name that stand for a definition of the name, each mapped to the range of
+    /// that definition. The IDE treats them as one symbol, but the type checker does not. These
+    /// are the parameters of each signature in an `@overload` chain, linked to the first
+    /// declaration of that parameter in the chain. Retained only for IDE operations.
+    pub(crate) fn linked_definitions(&self) -> &SmallMap<TextRange, TextRange> {
+        &self.linked_definitions
     }
 
     pub(crate) fn pytest_info(&self) -> Option<&PytestBindingInfo> {
@@ -1249,6 +1265,8 @@ impl Bindings {
             owned_lambda_params: SmallMap::new(),
             next_lambda_param_id: 0,
             setattr_name_literals: enable_trace.then(Vec::new),
+            linked_definitions: enable_trace.then(SmallMap::new),
+            overload_chain_parameters: SmallMap::new(),
             class_scopes: Vec::new(),
             call_base_classes: Vec::new(),
             class_field_definitions: SmallMap::new(),
@@ -1414,6 +1432,7 @@ impl Bindings {
             unused_variables: builder.unused_variables,
             pytest_info: builder.pytest_info,
             setattr_name_literals: builder.setattr_name_literals.unwrap_or_default(),
+            linked_definitions: builder.linked_definitions.unwrap_or_default(),
             lambda_yield_keys: builder.lambda_yield_keys,
             owned_lambda_params: builder.owned_lambda_params,
             lambda_parameter_derived: OnceLock::new(),
@@ -1940,6 +1959,44 @@ impl<'a> BindingsBuilder<'a> {
                 .link_predecessor_function(pred_function_idx, function_idx);
         }
         (function_idx, pred_idx, is_contiguous)
+    }
+
+    /// Links each parameter of a function that continues an `@overload` chain to the first
+    /// declaration of that parameter in the chain. Only parameters that a caller can pass by
+    /// keyword are linked. `pred_idx` and `is_contiguous` come from `create_function_index`.
+    pub(crate) fn link_overload_parameters(
+        &mut self,
+        name: &Identifier,
+        parameters: &Parameters,
+        pred_idx: Option<Idx<Key>>,
+        is_contiguous: bool,
+        is_overload: bool,
+    ) {
+        let Some(links) = &mut self.linked_definitions else {
+            return;
+        };
+        // Only an `@overload` records its chain, so a predecessor with a chain is an overload.
+        let mut chain = pred_idx
+            .filter(|_| is_contiguous)
+            .and_then(|pred| {
+                let pred_range = self.table.get::<Key>().0.idx_to_key(pred).range();
+                self.overload_chain_parameters.get(&pred_range)
+            })
+            .map_or_else(SmallMap::new, Clone::clone);
+        for parameter in parameters.args.iter().chain(&parameters.kwonlyargs) {
+            let parameter = parameter.name();
+            match chain.get(&parameter.id) {
+                Some(first) => {
+                    links.insert(parameter.range, *first);
+                }
+                None => {
+                    chain.insert(parameter.id.clone(), parameter.range);
+                }
+            }
+        }
+        if is_overload {
+            self.overload_chain_parameters.insert(name.range, chain);
+        }
     }
 
     pub(crate) fn init_static_scope(&mut self, x: &[Stmt], top_level: bool) {
