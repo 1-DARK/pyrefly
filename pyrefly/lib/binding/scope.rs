@@ -1504,6 +1504,10 @@ struct Loop {
     base: Flow,
     /// The head every name entering the loop shares (see `FlowIdx::LoopHead`).
     head: LoopHeadId,
+    range: TextRange,
+    /// The targets of a `for` loop's header, which every iteration rebinds, so they need no
+    /// loop-head phi.
+    header_targets: SmallSet<Name>,
     exits: Vec<(LoopExit, Flow)>,
     /// For PEP 765: The depth of finally-blocks that this loop was created in
     finally_depth: usize,
@@ -1521,23 +1525,69 @@ struct Loop {
 }
 
 impl Loop {
-    pub(crate) fn new(
-        base: Flow,
-        head: LoopHeadId,
-        finally_depth: usize,
-        finally_exits_depth: usize,
-        carried_phis: SmallSet<Idx<Key>>,
-    ) -> Self {
-        Self {
-            base,
-            head,
-            exits: Default::default(),
-            finally_depth,
-            finally_exits_depth,
-            carried_phis,
-            carried_reads: SmallSet::new(),
+    /// A name's entry in the flow entering the loop, as the loop's merges see it: the loop-head
+    /// phi of a narrowed name starts from its narrow. This applies to every narrowed entry by
+    /// design, including names that get no loop-head phi.
+    fn entering(mut info: FlowInfo) -> FlowInfo {
+        if info.value.is_some()
+            && let Some(FlowNarrow { idx }) = &info.narrow
+        {
+            info.loop_prior = *idx;
         }
+        info
     }
+
+    /// A name's entry at the loop's head, given its entry entering the loop: `value`, which is the
+    /// loop-head phi, unless the name is a header target or an import no write in the loop
+    /// changes.
+    fn head_entry(&self, info: FlowInfo, name: &Name, stat: &Static, value: FlowIdx) -> FlowInfo {
+        let mut info = Self::entering(info);
+        if self.header_targets.contains(name) || is_stable_import(&info, name, stat, self.range) {
+            return info;
+        }
+        match &mut info.value {
+            Some(v) => {
+                v.idx = value;
+                // A narrow from before the loop holds only on the first iteration; the phi
+                // joins it, as the value entering the loop, with what the back edges carry.
+                info.narrow = None;
+                info.narrow_depth = 0;
+            }
+            None => {
+                // Because we don't yet know whether the name might be assigned, we have to
+                // treat the phi as a value rather than a narrow here.
+                info.value = Some(FlowValue {
+                    idx: value,
+                    style: FlowStyle::LoopRecursion,
+                });
+                info.narrow = None;
+                info.narrow_depth = 0;
+            }
+        }
+        info
+    }
+}
+
+/// Whether a name's entry is an import identity with no local write across the loop `range`,
+/// which needs no speculative value join at the loop's head.
+fn is_stable_import(info: &FlowInfo, name: &Name, stat: &Static, range: TextRange) -> bool {
+    info.value.as_ref().is_some_and(|value| {
+        matches!(
+            value.style,
+            FlowStyle::Import(..) | FlowStyle::ImportAs(_) | FlowStyle::MergeableImport(_)
+        ) && stat.0.get(name).is_none_or(|decl| {
+            let eligible = match decl.style {
+                StaticStyle::SingleDef(_) | StaticStyle::ImplicitBuiltinImport(_) => true,
+                // Wildcard symbols also have this static style, but their declaration
+                // ranges can collapse multiple imports. Only real module values qualify.
+                StaticStyle::MergeableImport => {
+                    matches!(value.style, FlowStyle::MergeableImport(_))
+                }
+                _ => false,
+            };
+            eligible && decl.last_range.end() <= range.start()
+        })
+    })
 }
 
 /// Represents forks in control flow that contain branches. Used to
@@ -5812,93 +5862,9 @@ impl<'a> BindingsBuilder<'a> {
         self.scopes.current_mut().flow = flow
     }
 
-    /// Helper for loops, inserts a phi key for every name in the given flow.
-    fn insert_phi_keys(
-        &mut self,
-        mut flow: Flow,
-        range: TextRange,
-        exclude_names: &SmallSet<Name>,
-        mentioned: &SmallSet<Name>,
-    ) -> (Flow, LoopHeadId, SmallSet<Idx<Key>>) {
-        // Sequential facts do not establish invariants across loop backedges.
-        flow.facts.excluded_none_pairs = ExcludedNonePairs::default();
-        let head = self.scopes.new_loop_head(range);
-        let mut phis = SmallSet::new();
-        flow.facts.guarded_initializations.clear();
-        for (name, info) in flow.info.iter_mut() {
-            if exclude_names.contains(name) {
-                continue;
-            }
-            // Import identities with no local writes across the loop need no speculative value
-            // join. Keep their available bindings; narrowing joins still happen at teardown.
-            let stable_import = info.value.as_ref().is_some_and(|value| {
-                matches!(
-                    value.style,
-                    FlowStyle::Import(..) | FlowStyle::ImportAs(_) | FlowStyle::MergeableImport(_)
-                ) && self.scopes.current().stat.0.get(name).is_none_or(|decl| {
-                    let eligible = match decl.style {
-                        StaticStyle::SingleDef(_) | StaticStyle::ImplicitBuiltinImport(_) => true,
-                        // Wildcard symbols also have this static style, but their declaration
-                        // ranges can collapse multiple imports. Only real module values qualify.
-                        StaticStyle::MergeableImport => {
-                            matches!(value.style, FlowStyle::MergeableImport(_))
-                        }
-                        _ => false,
-                    };
-                    eligible && decl.last_range.end() <= range.start()
-                })
-            });
-            if stable_import {
-                continue;
-            }
-            // The name's value is now the loop-head phi, bound when the loop ends. A name the loop
-            // mentions gets its key now; any other name only if something uses its value, which
-            // the loop's code can only do implicitly.
-            let phi = if mentioned.contains(name) {
-                let phi_idx = self.loop_head_phi(name, head);
-                // An enclosing loop's back edge also reaches this phi when it reaches the value
-                // entering this loop.
-                if let Some(FlowValue {
-                    idx: FlowIdx::Key(value),
-                    ..
-                }) = &info.value
-                {
-                    for enclosing in self.scopes.current_mut().loops.iter_mut() {
-                        if enclosing.carried_phis.contains(value) {
-                            enclosing.carried_phis.insert(phi_idx);
-                        }
-                    }
-                }
-                phis.insert(phi_idx);
-                FlowIdx::Key(phi_idx)
-            } else {
-                FlowIdx::LoopHead(head)
-            };
-            match &mut info.value {
-                Some(value) => {
-                    value.idx = phi;
-                    // A narrow from before the loop holds only on the first iteration; the phi
-                    // joins it, as the value entering the loop, with what the back edges carry.
-                    info.narrow = None;
-                    info.narrow_depth = 0;
-                }
-                None => {
-                    // Because we don't yet know whether the name might be assigned, we have to
-                    // treat the phi as a value rather than a narrow here.
-                    info.value = Some(FlowValue {
-                        idx: phi,
-                        style: FlowStyle::LoopRecursion,
-                    });
-                    info.narrow = None;
-                }
-            }
-        }
-        (flow, head, phis)
-    }
-
-    /// Set up a loop: preserve the base flow and push the loop to the current
-    /// scope's `loops`, set up loop phi keys, and bind any narrow ops from the
-    /// loop header.
+    /// Set up a loop: preserve the base flow and push the loop to the current scope's `loops`,
+    /// and give every name its entry at the loop's head. To account for possible assignments to
+    /// existing names in the loop, a name the loop mentions gets its phi key up front.
     ///
     /// Names in `loop_header_targets` will not get phi keys - this is used for loop
     /// variables that are unconditionally reassigned in `for` loop headers
@@ -5912,27 +5878,54 @@ impl<'a> BindingsBuilder<'a> {
         let finally_exits_depth = self.scopes.current().finally_exits.len();
         let mut base = mem::take(&mut self.scopes.current_mut().flow);
         base.facts.guarded_initializations.clear();
-        // The loop-head phi of a narrowed name starts from its narrow (see `insert_phi_keys`). This
-        // applies to every narrowed entry by design, including names that get no loop-head phi.
         for info in base.info.values_mut() {
-            if info.value.is_some()
-                && let Some(FlowNarrow { idx }) = &info.narrow
-            {
-                info.loop_prior = *idx;
-            }
+            *info = Loop::entering(info.clone());
         }
-        // To account for possible assignments to existing names in a loop, we
-        // speculatively insert phi keys upfront.
-        let (flow, head, phis) =
-            self.insert_phi_keys(base.clone(), range, loop_header_targets, mentioned);
-        self.scopes.current_mut().flow = flow;
-        self.scopes.current_mut().loops.push(Loop::new(
+        let mut flow = base.clone();
+        // Sequential facts do not establish invariants across loop backedges.
+        flow.facts.excluded_none_pairs = ExcludedNonePairs::default();
+        let mut loop_ = Loop {
             base,
-            head,
+            head: self.scopes.new_loop_head(range),
+            range,
+            header_targets: loop_header_targets.clone(),
+            exits: Vec::new(),
             finally_depth,
             finally_exits_depth,
-            phis,
-        ));
+            carried_phis: SmallSet::new(),
+            carried_reads: SmallSet::new(),
+        };
+        for (name, info) in flow.info.iter_mut() {
+            let keeps_entry = loop_header_targets.contains(name)
+                || is_stable_import(info, name, &self.scopes.current().stat, range);
+            // The name's value is now the loop-head phi, bound when the loop ends. A name the loop
+            // mentions gets its key now; any other name only if something uses its value, which
+            // the loop's code can only do implicitly.
+            let value = if !keeps_entry && mentioned.contains(name) {
+                let phi_idx = self.loop_head_phi(name, loop_.head);
+                // An enclosing loop's back edge also reaches this phi when it reaches the value
+                // entering this loop.
+                if let Some(FlowValue {
+                    idx: FlowIdx::Key(value),
+                    ..
+                }) = &info.value
+                {
+                    for enclosing in self.scopes.current_mut().loops.iter_mut() {
+                        if enclosing.carried_phis.contains(value) {
+                            enclosing.carried_phis.insert(phi_idx);
+                        }
+                    }
+                }
+                loop_.carried_phis.insert(phi_idx);
+                FlowIdx::Key(phi_idx)
+            } else {
+                FlowIdx::LoopHead(loop_.head)
+            };
+            *info = loop_.head_entry(info.clone(), name, &self.scopes.current().stat, value);
+        }
+        let scope = self.scopes.current_mut();
+        scope.flow = flow;
+        scope.loops.push(loop_);
     }
 
     pub(crate) fn teardown_loop(
