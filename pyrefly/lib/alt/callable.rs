@@ -83,27 +83,6 @@ use crate::solver::solver::TypeVarSpecializationError;
 
 const MIN_FLATTEN_CALL_DEPTH: u32 = 2;
 
-/// Replaces each dimension that applies arithmetic to a solver variable, such as `N + 1`, with the
-/// gradual size, or returns `None` if `ty` has no such dimension. These dimensions cannot bind the
-/// variable, so checking them before every argument has bounded it would depend on argument order.
-fn erase_dependent_dimensions(ty: &Type) -> Option<Type> {
-    let has_dependent = |ty: &Type| match ty {
-        Type::Int(dim) => dim.has_var_arithmetic(),
-        Type::IntTuple(shape) => shape.ints().any(Int::has_var_arithmetic),
-        _ => false,
-    };
-    ty.any(has_dependent).then(|| {
-        ty.clone().transform(&mut |ty| match ty {
-            Type::Int(dim) if dim.has_var_arithmetic() => *dim = Int::Int,
-            Type::IntTuple(shape) => shape
-                .ints_mut()
-                .filter(|dim| dim.has_var_arithmetic())
-                .for_each(|dim| *dim = Int::Int),
-            _ => {}
-        })
-    })
-}
-
 fn is_non_empty_container_literal(x: &Expr) -> bool {
     match x {
         Expr::Dict(x) => !x.items.is_empty(),
@@ -1348,9 +1327,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // Later arguments may provide the bounds needed to contextually type a lambda's parameters,
         // or the inputs of a type-level DSL call in a callback parameter's signature.
         let mut deferred_callbacks = Vec::new();
-        // Arguments checked against parameters with dependent dimensions erased, paired with the
-        // unerased parameter types to check once every argument has bounded the variables.
-        let mut deferred_dimension_checks = Vec::new();
 
         // Resolve a deferred ParamSpec Var into additional parameters.
         // Returns `Err(q)` when the Var resolved to a quantified ParamSpec `q`
@@ -1537,13 +1513,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             ));
                             arg_pre.mark_done();
                         } else {
-                            let erased =
-                                erase_dependent_dimensions(ty).map(|ty| type_owner.push(ty));
-                            let errors_before = call_errors.len();
                             let arg_ty = arg_pre.post_check(
                                 self,
                                 callable_name,
-                                erased.unwrap_or(ty),
+                                ty,
                                 name,
                                 false,
                                 is_self_arg,
@@ -1553,20 +1526,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                                 context,
                                 call_context,
                             );
-                            // A failed erased check already reports the argument, and the
-                            // unerased check would report it again.
-                            if erased.is_some()
-                                && call_errors.len() == errors_before
-                                && let Some(arg_ty) = &arg_ty
-                            {
-                                deferred_dimension_checks.push((
-                                    arg_ty.clone(),
-                                    ty,
-                                    name.cloned(),
-                                    arg.range(),
-                                    argument,
-                                ));
-                            }
                             // The single-argument iter overloads cannot express a disabled
                             // iteration slot. Validate the matched element before discarding
                             // splat types; the callable/sentinel overload is unaffected.
@@ -2218,15 +2177,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         })
                         .with_context(context.map(|ctx| ctx()))
                     };
-                    let erased = hint
+                    let (arg_ty, inferred_input) = if let Some(pattern) = hint
                         .as_ref()
-                        .filter(|_| has_matching_param)
-                        .and_then(|(_, ty)| erase_dependent_dimensions(ty))
-                        .map(|ty| type_owner.push(ty));
-                    let checked_hint = erased.or(hint.as_ref().map(|(_, ty)| *ty));
-                    let errors_before = call_errors.len();
-                    let (arg_ty, inferred_input) = if let Some(pattern) =
-                        checked_hint.and_then(map_int_tuples_parameter_pattern)
+                        .and_then(|(_, hint)| map_int_tuples_parameter_pattern(hint))
                     {
                         let argument = match kw.value.as_type_or_expr() {
                             TypeOrExpr::Expr(expr) => MapIntTuplesPatternArgument::Expr(expr),
@@ -2251,8 +2204,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                                 let (checked, inferred) = self
                                     .expr_with_argument_cache_and_inferred(
                                         x,
-                                        match checked_hint {
-                                            Some(ty) => ExprOptions::check(
+                                        match hint {
+                                            Some((_, ty)) => ExprOptions::check(
                                                 ty,
                                                 arg_errors,
                                                 call_errors,
@@ -2266,7 +2219,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                                 (checked.into_ty(), Some(inferred))
                             }
                             TypeOrExpr::Type(x, range) => {
-                                if let Some(hint) = checked_hint
+                                if let Some((_, hint)) = &hint
                                     && !hint.is_any()
                                 {
                                     self.check_type_with_options(
@@ -2282,19 +2235,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         }
                     };
                     self.error_any_type(AnyTypeSite::Argument, &arg_ty, kw.range, arg_errors);
-                    if erased.is_some()
-                        && call_errors.len() == errors_before
-                        && let Some((_, param_ty)) = &hint
-                        && let Some(inferred) = &inferred_input
-                    {
-                        deferred_dimension_checks.push((
-                            inferred.clone(),
-                            *param_ty,
-                            Some(id.id.clone()),
-                            kw.range,
-                            argument,
-                        ));
-                    }
                     if named_ints_capture.is_some()
                         && !has_matching_param
                         && let Some(value) = self.captured_named_int(&arg_ty)
@@ -2485,21 +2425,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             );
             // Replace the entry made when the callback was deferred, now that its type is known.
             argmap.insert(argument, param_ty.clone(), name.cloned(), arg_ty);
-        }
-        for (arg_ty, param_ty, name, range, argument) in deferred_dimension_checks {
-            self.check_type_with_options(
-                &arg_ty,
-                param_ty,
-                range,
-                TypeCheckOptions::new(call_errors, &|| {
-                    TypeCheckContext::of_kind(TypeCheckKind::CallArgument(
-                        name.clone(),
-                        callable_name.cloned(),
-                    ))
-                    .with_context(context.map(|ctx| ctx()))
-                })
-                .with_call_context(&call_context.clone().with_argument(argument)),
-            );
         }
         let num_extra_positional_args = extra_positional_args.len();
         if let Some(arg_range) = extra_arg_pos
@@ -2994,6 +2919,24 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             }
         };
         argmap.positional_offset = implicit_receiver_count;
+        // All arguments (including deferred callbacks) have now contributed their bounds.
+        // Validate only the dependent dimension comparisons from successful subset checks.
+        for check in call_boundary.take_deferred_int_checks() {
+            if let Some(error) = check.comparisons.iter().find_map(|(got, want)| {
+                self.solver()
+                    .check_deferred_int_comparison(got, want, self.type_order())
+                    .err()
+            }) {
+                self.report_type_error(
+                    &check.got,
+                    &check.want,
+                    call_errors,
+                    check.range,
+                    &|| check.context.clone(),
+                    error,
+                );
+            }
+        }
         if let Some(self_qs) = self_qs {
             call_boundary.defer_quantified(self_qs);
         }

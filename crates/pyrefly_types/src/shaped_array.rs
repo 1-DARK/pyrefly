@@ -170,26 +170,6 @@ impl IntTuple {
         is_shapeless(self)
     }
 
-    /// The dimensions of the shape, excluding an unpacked middle.
-    pub fn ints(&self) -> impl Iterator<Item = &Int> {
-        let (prefix, suffix): (&[Int], &[Int]) = match &self.0 {
-            IntTupleRepr::Concrete(dims) => (dims, &[]),
-            IntTupleRepr::Gradual => (&[], &[]),
-            IntTupleRepr::Unpacked { prefix, suffix, .. } => (prefix, suffix),
-        };
-        prefix.iter().chain(suffix)
-    }
-
-    /// The dimensions of the shape, excluding an unpacked middle.
-    pub fn ints_mut(&mut self) -> impl Iterator<Item = &mut Int> {
-        let (prefix, suffix): (&mut [Int], &mut [Int]) = match &mut self.0 {
-            IntTupleRepr::Concrete(dims) => (dims, &mut []),
-            IntTupleRepr::Gradual => (&mut [], &mut []),
-            IntTupleRepr::Unpacked { prefix, suffix, .. } => (prefix, suffix),
-        };
-        prefix.iter_mut().chain(suffix)
-    }
-
     pub fn view(&self) -> IntTupleView<'_> {
         match &self.0 {
             IntTupleRepr::Concrete(dims) => IntTupleView::Concrete(dims),

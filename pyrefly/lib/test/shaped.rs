@@ -1055,3 +1055,71 @@ def check(
     check_early(b=y, a=x, anchor=two)  # E: not assignable
 "#,
 );
+
+testcase!(
+    test_shaped_arithmetic_variadic_arguments,
+    shaped_env(),
+    r#"
+from typing import Literal, TypedDict
+from shape_extensions import Shaped, shape_vars
+
+class Box[S: tuple[int, ...]]: ...
+
+@shape_vars("N")
+def late(a: Box[Shaped[tuple[int], "[N]"]],
+         *b: Box[Shaped[tuple[int], "[N + 1]"]],
+         anchor: Box[Shaped[tuple[int], "[N]"]]) -> None: ...
+
+@shape_vars("N")
+def early(a: Box[Shaped[tuple[int], "[N]"]],
+          anchor: Box[Shaped[tuple[int], "[N]"]],
+          *b: Box[Shaped[tuple[int], "[N + 1]"]]) -> None: ...
+
+@shape_vars("N")
+def keywords(a: Box[Shaped[tuple[int], "[N]"]],
+             *, anchor: Box[Shaped[tuple[int], "[N]"]],
+             **b: Box[Shaped[tuple[int], "[N + 1]"]]) -> None: ...
+
+class UnknownKeyword(TypedDict):
+    b: Box[tuple[int]]
+
+def check(x: Box[tuple[int]], two: Box[tuple[Literal[2]]],
+          three: Box[tuple[Literal[3]]], unknown: UnknownKeyword) -> None:
+    late(x, x, anchor=two)  # E: not assignable
+    early(x, two, x)  # E: not assignable
+    late(x, *(x,), anchor=two)  # E: not assignable
+    late(x, three, anchor=two)
+    late(x, x, anchor=x)
+    keywords(x, b=x, anchor=two)  # E: not assignable
+    keywords(x, anchor=two, b=x)  # E: not assignable
+    keywords(x, **unknown, anchor=two)  # E: not assignable
+    keywords(x, b=three, anchor=two)
+    keywords(x, b=x, anchor=x)
+"#,
+);
+
+testcase!(
+    test_shaped_arithmetic_union_arguments,
+    shaped_env(),
+    r#"
+from typing import assert_type
+from shape_extensions import Int, IntVar
+
+def f[N: IntVar, M: IntVar](
+    n: Int[N], seed: Int[M], dep: Int[M + 1],
+    x: tuple[Int[N + 1], Int[M]] | tuple[Int[N + 2], Int[7]],
+) -> Int[M]: ...
+
+def bind_in_arm[N: IntVar](
+    x: tuple[Int[N + 1], Int[N], Int[1]] | tuple[Int[N + 2], Int[N], Int[1]],
+) -> Int[N]: ...
+
+def check(two: Int[2], i: int, three_seven: tuple[Int[3], Int[7]],
+          four_seven: tuple[Int[4], Int[7]], eight: Int[8],
+          four_two_one: tuple[Int[4], Int[2], Int[1]]) -> None:
+    f(two, i, i, three_seven)  # E: not assignable
+    assert_type(f(two, i, eight, three_seven), Int[7])
+    assert_type(f(two, i, i, four_seven), Int)
+    assert_type(bind_in_arm(four_two_one), Int[2])
+"#,
+);
