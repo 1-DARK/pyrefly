@@ -583,3 +583,59 @@ def check_poisson_and_binomial_symbolic_shapes[N: IntVar, M: IntVar](
     assert_type(rng.poisson(lam), np.ndarray[[N, M], np.dtype[np.int64]])
     assert_type(rng.binomial(10, 0.5, n), np.ndarray[[N], np.dtype[np.int64]])
     assert_type(rng.binomial(trials, p), np.ndarray[[N, M], np.dtype[np.int64]])
+
+
+def check_chisquare_and_standard_t_return_float_without_size() -> None:
+    rng = np.random.default_rng(0)
+    assert_type(rng.chisquare(3.0), float)
+    assert_type(rng.standard_t(3.0), float)
+
+
+def test_chisquare_and_standard_t_int_size() -> None:
+    rng = np.random.default_rng(0)
+    chisquare = rng.chisquare(3.0, 5)
+    assert_type(chisquare, np.ndarray[[5], np.dtype[np.float64]])
+    assert_shape(chisquare.shape, (5,))
+    standard_t = rng.standard_t(df=3.0, size=5)
+    assert_type(standard_t, np.ndarray[[5], np.dtype[np.float64]])
+    assert_shape(standard_t.shape, (5,))
+
+
+def test_chisquare_and_standard_t_tuple_size() -> None:
+    rng = np.random.default_rng(0)
+    chisquare = rng.chisquare(3.0, size=(2, 3))
+    assert_type(chisquare, np.ndarray[[2, 3], np.dtype[np.float64]])
+    assert_shape(chisquare.shape, (2, 3))
+    standard_t = rng.standard_t(3.0, (2, 3))
+    assert_type(standard_t, np.ndarray[[2, 3], np.dtype[np.float64]])
+    assert_shape(standard_t.shape, (2, 3))
+
+
+def test_chisquare_and_standard_t_array_df() -> None:
+    rng = np.random.default_rng(0)
+    chisquare = rng.chisquare(np.full((2, 3), 3.0))
+    assert_type(chisquare, np.ndarray[[2, 3], np.dtype[np.float64]])
+    assert_shape(chisquare.shape, (2, 3))
+    standard_t = rng.standard_t(np.full((2, 3), 3.0))
+    assert_type(standard_t, np.ndarray[[2, 3], np.dtype[np.float64]])
+    assert_shape(standard_t.shape, (2, 3))
+    assert_shape(rng.chisquare(np.full(3, 3.0), size=(2, 3)).shape, (2, 3))
+    assert_shape(rng.standard_t(np.full(3, 3.0), size=(2, 3)).shape, (2, 3))
+
+
+def test_chisquare_and_standard_t_list_size_and_df() -> None:
+    rng = np.random.default_rng(0)
+    assert_shape(rng.chisquare(3.0, [2, 3]).shape, IntTuple, runtime=(2, 3))
+    assert_shape(rng.standard_t(3.0, [2, 3]).shape, IntTuple, runtime=(2, 3))
+    assert_shape(rng.chisquare([3.0, 4.0]).shape, IntTuple, runtime=(2,))
+    assert_shape(rng.standard_t([3.0, 4.0]).shape, IntTuple, runtime=(2,))
+
+
+def check_chisquare_and_standard_t_symbolic_shapes[N: IntVar, M: IntVar](
+    n: Int[N], df: np.ndarray[[N, M]]
+) -> None:
+    rng = np.random.default_rng(0)
+    assert_type(rng.chisquare(3.0, n), np.ndarray[[N], np.dtype[np.float64]])
+    assert_type(rng.chisquare(df), np.ndarray[[N, M], np.dtype[np.float64]])
+    assert_type(rng.standard_t(3.0, (n, n)), np.ndarray[[N, N], np.dtype[np.float64]])
+    assert_type(rng.standard_t(df), np.ndarray[[N, M], np.dtype[np.float64]])

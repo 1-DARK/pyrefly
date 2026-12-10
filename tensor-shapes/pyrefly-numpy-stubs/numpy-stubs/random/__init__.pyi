@@ -799,6 +799,56 @@ class Generator(_NumpyGenerator):
         self, /, n: _ArrayLikeInt_co, p: _ArrayLikeFloat_co, size: None = None
     ) -> NDArray[int64] | Any: ...
     @overload
+    def chisquare(self, /, df: _FloatLike_co, size: None = None) -> float: ...
+    # With `size`, the result has exactly that shape, and NumPy raises if `df`
+    # does not broadcast to it.
+    @overload
+    def chisquare[N: IntVar](
+        self, /, df: _ArrayLikeFloat_co, size: Int[N]
+    ) -> ndarray[[N], dtype[float64]]: ...
+    @overload
+    def chisquare[Shape: IntTuple](
+        self, /, df: _ArrayLikeFloat_co, size: Shape
+    ) -> ndarray[Shape, dtype[float64]]: ...
+    # Without `size`, the result has the shape of `df`.
+    @overload
+    def chisquare[Shape: IntTuple](
+        self, /, df: ndarray[Shape], size: None = None
+    ) -> ndarray[Shape, dtype[float64]]: ...
+    @overload
+    def chisquare(self, /, df: _ArrayLikeFloat_co, size: _ShapeLike) -> _ArrayF64: ...
+    @overload
+    def chisquare(self, /, df: _NDArrayLikeFloat, size: None = None) -> _ArrayF64: ...
+    @overload
+    def chisquare(
+        self, /, df: _ArrayLikeFloat_co, size: None = None
+    ) -> _ArrayF64 | Any: ...
+    @overload
+    def standard_t(self, /, df: _FloatLike_co, size: None = None) -> float: ...
+    # With `size`, the result has exactly that shape, and NumPy raises if `df`
+    # does not broadcast to it.
+    @overload
+    def standard_t[N: IntVar](
+        self, /, df: _ArrayLikeFloat_co, size: Int[N]
+    ) -> ndarray[[N], dtype[float64]]: ...
+    @overload
+    def standard_t[Shape: IntTuple](
+        self, /, df: _ArrayLikeFloat_co, size: Shape
+    ) -> ndarray[Shape, dtype[float64]]: ...
+    # Without `size`, the result has the shape of `df`.
+    @overload
+    def standard_t[Shape: IntTuple](
+        self, /, df: ndarray[Shape], size: None = None
+    ) -> ndarray[Shape, dtype[float64]]: ...
+    @overload
+    def standard_t(self, /, df: _ArrayLikeFloat_co, size: _ShapeLike) -> _ArrayF64: ...
+    @overload
+    def standard_t(self, /, df: _NDArrayLikeFloat, size: None = None) -> _ArrayF64: ...
+    @overload
+    def standard_t(
+        self, /, df: _ArrayLikeFloat_co, size: None = None
+    ) -> _ArrayF64 | Any: ...
+    @overload
     def choice(
         self,
         /,
