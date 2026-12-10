@@ -99,26 +99,24 @@ mod impl_ {
         Some(truncated)
     }
 
-    fn narrow_source_for_key(
+    /// The narrows a read sees, earliest first: a test such as `a and b` narrows a name once per
+    /// operand, each narrow continuing the one before.
+    fn narrow_sources_for_key(
         bindings: &Bindings,
         module: &Module,
         start_idx: Idx<Key>,
-    ) -> Option<String> {
+    ) -> Vec<String> {
+        let mut sources = Vec::new();
         let mut current = start_idx;
         let mut seen = SmallSet::new();
-        loop {
-            if seen.contains(&current) {
-                return None;
-            }
-            seen.insert(current);
+        while seen.insert(current) {
             match bindings.get(current) {
                 Binding::Forward(next)
                 | Binding::PromoteForward(next)
                 | Binding::ForwardToFirstUse(next) => current = *next,
-                Binding::Narrow(_, op, _) => {
-                    let key = bindings.idx_to_key(current);
-                    let Key::Narrow(x) = key else {
-                        return None;
+                Binding::Narrow(prior, op, _) => {
+                    let Key::Narrow(x) = bindings.idx_to_key(current) else {
+                        break;
                     };
                     let (name, op_range, _) = x.as_ref();
                     let location = format_type_source_location(module, *op_range);
@@ -129,11 +127,14 @@ mod impl_ {
                     {
                         msg.push_str(&format!(": `{snippet}`"));
                     }
-                    return Some(msg);
+                    sources.push(msg);
+                    current = *prior;
                 }
-                _ => return None,
+                _ => break,
             }
         }
+        sources.reverse();
+        sources
     }
 
     fn definition_short_identifier(bindings: &Bindings, idx: Idx<Key>) -> Option<ShortIdentifier> {
@@ -234,10 +235,7 @@ mod impl_ {
         let Some(idx) = idx else {
             return Vec::new();
         };
-        let mut sources = Vec::new();
-        if let Some(narrow_source) = narrow_source_for_key(bindings, &module, idx) {
-            sources.push(narrow_source);
-        }
+        let mut sources = narrow_sources_for_key(bindings, &module, idx);
         if is_attribute_hover {
             return sources;
         }

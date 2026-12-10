@@ -1386,6 +1386,62 @@ def f(subject: object) -> None:
 }
 
 #[test]
+fn hover_lists_every_narrow_a_read_sees() {
+    // Each test narrows the name again, continuing the narrow before it, and the narrows from
+    // before a merge that leaves the name alone still hold after it.
+    let code = r#"
+def f(x: int | str | None, b: bool) -> None:
+    if x is not None:
+        if isinstance(x, int):
+            x
+#           ^
+    if x is None:
+        return
+    if b:
+        print(b)
+    if isinstance(x, str):
+        x
+#       ^
+"#;
+    let report = get_batched_lsp_operations_report(&[("main", code)], |state, handle, position| {
+        match get_hover(&state.transaction(), handle, position, false) {
+            Some(Hover {
+                contents: Contents::MarkupContent(markup),
+                ..
+            }) => markup.value,
+            _ => "None".to_owned(),
+        }
+    });
+    assert_eq!(
+        r#"
+# main.py
+5 |             x
+                ^
+```python
+(parameter) x: int
+```
+---
+**Type source**
+- Narrowed by condition at 3:17: `x is not None`
+- Narrowed by condition at 4:12: `isinstance(x, int)`
+
+
+12 |         x
+             ^
+```python
+(parameter) x: str
+```
+---
+**Type source**
+- Narrowed by condition at 7:13: `x is not None`
+- Narrowed by condition at 11:8: `isinstance(x, str)`
+"#
+        .trim(),
+        report.trim(),
+    );
+}
+
+#[test]
 fn hover_bare_capture_does_not_show_subject_narrow() {
     // A `PatternCapture` is a definition boundary: hovering the capture must not
     // attribute the matched *subject's* narrow to the capture name.
