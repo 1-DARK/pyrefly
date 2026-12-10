@@ -1978,3 +1978,80 @@ main.py:2: renamed.f()
 "#,
     );
 }
+
+// Bug: rename only rewrites the field declaration. It misses the string keys and the constructor
+// keyword, which then refer to a key that no longer exists. From the key in the dict display,
+// there is no definition, and prepare rename refuses every string key. The key of `b` is not a
+// TypedDict key, so rename must keep it.
+#[test]
+fn test_rename_typed_dict_field() {
+    let lib = "from typing import TypedDict\nclass A(TypedDict):\n    x: int\n";
+    let main = "from lib import A\na: A = {\"x\": 1}\na[\"x\"]\na[\"x\"] = 2\nA(x=1)\n";
+    assert_eq!(
+        rename_from_each_occurrence(&[("lib.py", lib), ("main.py", main)], "x"),
+        r#"From lib.py:3:5, main.py:3:4 (prepare rename refused), main.py:4:4 (prepare rename refused), main.py:5:3:
+lib.py:3:     renamed: int
+
+From main.py:2:10 (prepare rename refused):
+No definition
+"#,
+    );
+    let one_file =
+        format!("{lib}a: A = {{\"x\": 1}}\na[\"x\"]\na[\"x\"] = 2\nA(x=1)\nb = {{\"x\": 1}}\n");
+    assert_eq!(
+        rename_from_each_occurrence(&[("main.py", &one_file)], "x"),
+        r#"From main.py:3:5, main.py:5:4 (prepare rename refused), main.py:6:4 (prepare rename refused), main.py:7:3:
+main.py:3:     renamed: int
+
+From main.py:4:10 (prepare rename refused), main.py:8:7 (prepare rename refused):
+No definition
+"#,
+    );
+}
+
+/// A field of a functional TypedDict is declared by a quoted string, so renaming it from a key
+/// would replace the quotes in the declaration.
+#[test]
+fn test_prepare_rename_refuses_functional_typed_dict_key() {
+    let source = "from typing import TypedDict\nA = TypedDict(\"A\", {\"x\": int})\na: A = {\"x\": 1}\na[\"x\"]\n";
+    let (state, handle) = TestEnv::one("main", source).to_state();
+    let handle = handle("main");
+    let mut transaction = state.transaction();
+    transaction.run(&[handle.dupe()], Require::Everything, None);
+    for (position, _) in source.match_indices("\"x\"") {
+        let position = TextSize::try_from(position + 1).unwrap();
+        assert_eq!(transaction.prepare_rename(&handle, position), None);
+    }
+}
+
+/// The call selects the overload whose TypedDict accepts the dict display, so its key names only
+/// that TypedDict's field.
+// Bug: rename from `B.x` misses the key. From the key, there is no definition, and prepare rename
+// refuses it.
+#[test]
+fn test_rename_typed_dict_key_in_overloaded_call() {
+    let lib = r#"from typing import TypedDict, overload
+class A(TypedDict):
+    x: int
+class B(TypedDict):
+    x: str
+@overload
+def f(a: A) -> None: ...
+@overload
+def f(a: B) -> None: ...
+def f(a: A | B) -> None: ...
+"#;
+    let main = "from lib import f\nf({\"x\": \"s\"})\n";
+    assert_eq!(
+        rename_from_each_occurrence(&[("lib.py", lib), ("main.py", main)], "x"),
+        r#"From lib.py:3:5:
+lib.py:3:     renamed: int
+
+From lib.py:5:5:
+lib.py:5:     renamed: str
+
+From main.py:2:5 (prepare rename refused):
+No definition
+"#,
+    );
+}
