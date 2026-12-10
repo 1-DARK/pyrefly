@@ -1533,6 +1533,10 @@ struct Loop {
     /// Names read through a key in `carried_phis`. A plain assignment to one of them inside
     /// this loop may be read on the next iteration.
     carried_reads: SmallSet<Name>,
+    /// The names that the loop's body or one of its `continue`s writes, the paths back to its
+    /// head, set when the loop is torn down. The loop-head phi of any other name joins only its
+    /// entering entry, so a `break` that does not write such a name leaves with that entry.
+    back_edge_writes: SmallSet<NameId>,
 }
 
 impl Loop {
@@ -5249,7 +5253,9 @@ enum Unwritten {
     /// The name's entry at the head of the loop being closed: its `continue`s and the path
     /// through its body.
     AtHead,
-    /// The same, with the head's value replaced by its key: the loop's `break`s.
+    /// The same, with the head's value replaced by its key: the loop's `break`s. A name no back
+    /// edge writes is at the head as it entered the loop, so a `break` holds its entry at the
+    /// mark.
     AtHeadKeyed,
 }
 
@@ -5825,6 +5831,9 @@ impl<'a> BindingsBuilder<'a> {
             return Some(v.clone());
         }
         let closing = closing.expect("only the paths of a loop being closed start at its head");
+        if matches!(unwritten, Unwritten::AtHeadKeyed) && !closing.back_edge_writes.contains(&id) {
+            return Some(v.clone());
+        }
         let head = FlowIdx::LoopHead(closing.head);
         let (name, mut info) = {
             let scope = self.scopes.current();
@@ -5850,16 +5859,21 @@ impl<'a> BindingsBuilder<'a> {
     /// Make a merge's only path the current flow, which is the flow at the merge's mark.
     fn adopt(&mut self, delta: Delta, unwritten: Unwritten, closing: Option<&Loop>) {
         if !matches!(unwritten, Unwritten::AtMark) {
+            // Only a loop's only `break` gets here: the paths through a loop's body meet at its
+            // head, which always merges. Its entry for a name no back edge writes is the one at
+            // the mark, which the flow already holds.
+            let closing = closing.expect("only the paths of a loop being closed start at its head");
             let scope = self.scopes.current();
             let written: SmallSet<NameId> = delta.entries.iter().map(|(id, _)| *id).collect();
-            let unwritten_ids: Vec<NameId> = scope
-                .flow
-                .ids()
+            let unwritten_ids: Vec<NameId> = closing
+                .back_edge_writes
+                .iter()
+                .copied()
                 .filter(|id| !written.contains(id) && scope.flow.get(*id).is_some())
                 .collect();
             for id in unwritten_ids {
                 let v = self.scopes.current().flow_info_of(id).map(Cow::into_owned);
-                let info = self.unwritten_entry(id, v.as_ref(), unwritten, closing);
+                let info = self.unwritten_entry(id, v.as_ref(), unwritten, Some(closing));
                 if let (Some(v), Some(info)) = (&v, &info)
                     && info.is_unchanged_from(v)
                 {
@@ -6275,6 +6289,7 @@ impl<'a> BindingsBuilder<'a> {
             finally_exits_depth,
             carried_phis: SmallSet::new(),
             carried_reads: SmallSet::new(),
+            back_edge_writes: SmallSet::new(),
         });
         scope.set_loop_floor();
         let mut phis = SmallSet::new();
@@ -6345,9 +6360,14 @@ impl<'a> BindingsBuilder<'a> {
                 LoopExit::Break => Either::Left(delta),
                 LoopExit::Continue => Either::Right(delta),
             });
-        // A `break` leaves with the names' values at the head, which the merge at the head binds
-        // only for the phis something has used; the others need theirs too. So does a flow that
-        // left the loop for a `finally` body outside it.
+        finished.back_edge_writes = continues
+            .iter()
+            .chain([&body])
+            .flat_map(|delta| delta.entries.iter().map(|(id, _)| *id))
+            .collect();
+        // A `break` leaves with the head's values of the names a back edge writes, which the
+        // merge at the head binds only for the phis something has used; the others need theirs
+        // too. So does a flow that left the loop for a `finally` body outside it.
         if !breaks.is_empty() {
             self.make_break_keys(&finished, &mut breaks);
         }
@@ -6433,7 +6453,7 @@ impl<'a> BindingsBuilder<'a> {
 
     /// Make the head's key for every name a `break` leaves with the head's value, and put it in
     /// place of that value in the `break`s' deltas. A `break` that did not write a name leaves
-    /// with the name's head entry.
+    /// with the name's head entry, whose value is the head's only if a back edge writes the name.
     fn make_break_keys(&mut self, closing: &Loop, breaks: &mut [Delta]) {
         let head = FlowIdx::LoopHead(closing.head);
         let mut in_breaks: SmallMap<NameId, usize> = SmallMap::new();
@@ -6445,10 +6465,15 @@ impl<'a> BindingsBuilder<'a> {
         }
         let n_breaks = breaks.len();
         let scope = self.scopes.current();
-        let names: Vec<Name> = scope
-            .flow
-            .ids()
+        let mut ids: Vec<NameId> = closing
+            .back_edge_writes
+            .iter()
+            .copied()
             .filter(|id| in_breaks.get(id).is_none_or(|n| *n < n_breaks))
+            .collect();
+        ids.sort_unstable();
+        let names: Vec<Name> = ids
+            .into_iter()
             .filter_map(|id| {
                 let info = scope.flow_info_of(id)?.into_owned();
                 let name = scope.flow.name(id);

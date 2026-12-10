@@ -355,6 +355,57 @@ assert_type(x, list[int])
 "#,
 );
 
+// A loop that writes no name on its way back to its head leaves every name, on its `break`s
+// too, as it entered the loop, so the merges after it introduce nothing between `out` and its
+// first use.
+testcase!(
+    test_inference_when_first_use_comes_after_a_loop_with_a_break,
+    r#"
+from typing import assert_type
+def f(xs: list[list[int]], c: bool, ys: list[int]) -> None:
+    out = []
+    for x in xs:
+        if c:
+            for y in ys:
+                if y in x:
+                    break
+        out.append(len(x))
+    assert_type(out, list[int])
+"#,
+);
+
+testcase!(
+    test_inference_when_first_use_comes_after_loops_and_a_break,
+    r#"
+from typing import assert_type
+def f(xs: list[list[int]], seen: set[int], c: bool, ys: list[int]) -> None:
+    out = []
+    for x in xs:
+        for y in x:
+            seen.add(y)
+        if c:
+            for y in ys:
+                break
+        out.append(len(x))
+    assert_type(out, list[int])
+"#,
+);
+
+testcase!(
+    test_inference_when_first_use_comes_after_a_while_true_loop,
+    r#"
+from typing import assert_type
+def f(xs: list[int], c: bool) -> None:
+    out = []
+    for x in xs:
+        if c:
+            while True:
+                break
+        out.append(x)
+    assert_type(out, list[int])
+"#,
+);
+
 fn env_two_exported_pins() -> TestEnv {
     TestEnv::one(
         "two_exported_pins",
