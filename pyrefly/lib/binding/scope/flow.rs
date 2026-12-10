@@ -5,8 +5,11 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-//! A scope's flow state: every name's entry on the path being walked, in a dense array indexed by
-//! the name's id in the scope.
+//! A scope's flow state: every name's entry on the path being walked, in a dense array, and an
+//! undo log of the entries that writes replaced while a checkpoint is open. The entry a name had
+//! at a checkpoint is the one its first write after the checkpoint replaced. Checkpoints are
+//! released in the order opposite to the one they were taken in, and a rollback only returns to
+//! the innermost open one.
 
 use std::mem;
 
@@ -30,6 +33,28 @@ impl NameId {
     fn index(self) -> usize {
         self.0 as usize
     }
+}
+
+/// A name's entry on the current path.
+#[derive(Debug, Clone, Default)]
+struct Slot {
+    info: Option<FlowInfo>,
+    /// The time of the write that made the entry.
+    stamp: u32,
+}
+
+/// The entry a write replaced.
+#[derive(Debug, Clone)]
+struct Undo {
+    id: NameId,
+    old: Slot,
+}
+
+/// A point on the current path that a region returns to or compares against: a checkpoint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Mark {
+    log: usize,
+    time: u32,
 }
 
 /// The facts about a path that are not about a name.
@@ -65,6 +90,13 @@ pub(super) struct PathFacts {
     pub(super) last_func_def: Option<(Name, bool)>,
 }
 
+/// What a path changed since a mark: the final entries of the names it wrote, and its facts.
+#[derive(Debug, Clone)]
+pub(super) struct Delta {
+    pub(super) entries: Vec<(NameId, Option<FlowInfo>)>,
+    pub(super) facts: PathFacts,
+}
+
 /// A copy of a path: its names' entries, by id, and its facts.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Flow {
@@ -81,13 +113,6 @@ impl Flow {
         self.entries.get_mut(id.index())?.as_mut()
     }
 
-    pub(super) fn set(&mut self, id: NameId, info: FlowInfo) {
-        if self.entries.len() <= id.index() {
-            self.entries.resize(id.index() + 1, None);
-        }
-        self.entries[id.index()] = Some(info);
-    }
-
     /// The names with an entry, by id, and their entries.
     pub(super) fn iter(&self) -> impl Iterator<Item = (NameId, &FlowInfo)> {
         self.entries
@@ -95,13 +120,33 @@ impl Flow {
             .enumerate()
             .filter_map(|(i, info)| Some((NameId(i as u32), info.as_ref()?)))
     }
+
+    /// The path as a delta that writes every name the scope had when it was copied.
+    pub(super) fn into_delta(self) -> Delta {
+        Delta {
+            entries: self
+                .entries
+                .into_iter()
+                .enumerate()
+                .map(|(i, info)| (NameId(i as u32), info))
+                .collect(),
+            facts: self.facts,
+        }
+    }
 }
 
 /// The flow state of one scope (see the module documentation).
 #[derive(Debug, Clone, Default)]
 pub(super) struct ScopeFlow {
     names: SmallSet<Name>,
-    slots: Vec<Option<FlowInfo>>,
+    slots: Vec<Slot>,
+    log: Vec<Undo>,
+    /// The number of writes so far. Stamps and marks are times.
+    time: u32,
+    /// The open marks, innermost last. Writes are logged only while one is open.
+    marks: Vec<Mark>,
+    /// Scratch space for `merge_table`, by name: `u32::MAX` between uses.
+    scratch: Vec<u32>,
     pub(super) facts: PathFacts,
 }
 
@@ -123,6 +168,7 @@ impl ScopeFlow {
             return id;
         }
         self.names.insert_hashed_unique_unchecked(name.cloned());
+        self.slots.push(Slot::default());
         NameId((self.names.len() - 1) as u32)
     }
 
@@ -133,59 +179,167 @@ impl ScopeFlow {
     }
 
     pub(super) fn ids(&self) -> impl Iterator<Item = NameId> + use<> {
-        (0..self.names.len() as u32).map(NameId)
+        (0..self.slots.len() as u32).map(NameId)
     }
 
     /// A name's entry on the current path.
     pub(super) fn get(&self, id: NameId) -> Option<&FlowInfo> {
-        self.slots.get(id.index())?.as_ref()
+        self.slots[id.index()].info.as_ref()
+    }
+
+    fn put(&mut self, id: NameId, slot: Slot) -> Slot {
+        mem::replace(&mut self.slots[id.index()], slot)
     }
 
     pub(super) fn write(&mut self, id: NameId, info: Option<FlowInfo>) {
-        if self.slots.len() <= id.index() {
-            self.slots.resize(id.index() + 1, None);
+        self.time += 1;
+        let old = self.put(
+            id,
+            Slot {
+                info,
+                stamp: self.time,
+            },
+        );
+        if !self.marks.is_empty() {
+            self.log.push(Undo { id, old });
         }
-        self.slots[id.index()] = info;
+    }
+
+    pub(super) fn mark(&mut self) -> Mark {
+        let mark = Mark {
+            log: self.log.len(),
+            time: self.time,
+        };
+        self.marks.push(mark);
+        mark
+    }
+
+    pub(super) fn release(&mut self, mark: Mark) {
+        let released = self.marks.pop();
+        debug_assert_eq!(released, Some(mark), "marks are released innermost first");
+        if self.marks.is_empty() {
+            self.log.clear();
+        }
+    }
+
+    pub(super) fn has_open_marks(&self) -> bool {
+        !self.marks.is_empty()
+    }
+
+    /// Undo every write since `mark`, which must be the innermost open mark.
+    pub(super) fn roll_back(&mut self, mark: Mark) {
+        debug_assert_eq!(
+            self.marks.last(),
+            Some(&mark),
+            "a rollback returns to the innermost open mark"
+        );
+        while self.log.len() > mark.log {
+            let undo = self.log.pop().expect("the log is longer than the mark");
+            self.put(undo.id, undo.old);
+        }
+    }
+
+    /// The entry each name written since `mark` had at the mark, in the order of their first
+    /// writes. A name's first write since the mark is the one that replaced an entry written no
+    /// later than the mark.
+    pub(super) fn entries_at(&self, mark: Mark) -> Vec<(NameId, Option<&FlowInfo>)> {
+        debug_assert!(self.marks.contains(&mark), "the mark is open");
+        self.log[mark.log..]
+            .iter()
+            .filter(|undo| undo.old.stamp <= mark.time)
+            .map(|undo| (undo.id, undo.old.info.as_ref()))
+            .collect()
+    }
+
+    /// The names a merge of `deltas` visits, in id order, and each delta's entry for each of them
+    /// (`None` when the delta lacks the name), row by row: the names the deltas write, and every
+    /// name with an entry when `all`.
+    pub(super) fn merge_table(
+        &mut self,
+        deltas: Vec<Vec<(NameId, Option<FlowInfo>)>>,
+        all: bool,
+    ) -> (Vec<NameId>, Vec<Option<Option<FlowInfo>>>) {
+        self.scratch.resize(self.slots.len(), u32::MAX);
+        let mut ids = Vec::new();
+        let mut visit = |scratch: &mut Vec<u32>, id: NameId| {
+            if scratch[id.index()] == u32::MAX {
+                scratch[id.index()] = 0;
+                ids.push(id);
+            }
+        };
+        for delta in &deltas {
+            for (id, _) in delta {
+                visit(&mut self.scratch, *id);
+            }
+        }
+        if all {
+            for (i, slot) in self.slots.iter().enumerate() {
+                if slot.info.is_some() {
+                    visit(&mut self.scratch, NameId(i as u32));
+                }
+            }
+        }
+        ids.sort_unstable();
+        for (row, id) in ids.iter().enumerate() {
+            self.scratch[id.index()] = row as u32;
+        }
+        let width = deltas.len();
+        let mut table = vec![None; ids.len() * width];
+        for (column, delta) in deltas.into_iter().enumerate() {
+            for (id, info) in delta {
+                table[self.scratch[id.index()] as usize * width + column] = Some(info);
+            }
+        }
+        for id in &ids {
+            self.scratch[id.index()] = u32::MAX;
+        }
+        (ids, table)
+    }
+
+    /// Write the entries of `flow` that differ from the current path's.
+    pub(super) fn write_entries(&mut self, flow: &Flow) {
+        for i in 0..self.slots.len() {
+            let id = NameId(i as u32);
+            let target = flow.get(id);
+            let unchanged = match (self.slots[i].info.as_ref(), target) {
+                (Some(current), Some(target)) => current.is_unchanged_from(target),
+                (current, target) => current.is_none() && target.is_none(),
+            };
+            if !unchanged {
+                self.write(id, target.cloned());
+            }
+        }
     }
 
     /// A copy of the current path.
     pub(super) fn snapshot(&self) -> Flow {
         Flow {
-            entries: self.slots.clone(),
+            entries: self.slots.iter().map(|slot| slot.info.clone()).collect(),
             facts: self.facts.clone(),
         }
-    }
-
-    /// Take the current path, leaving it empty.
-    pub(super) fn take(&mut self) -> Flow {
-        Flow {
-            entries: mem::take(&mut self.slots),
-            facts: mem::take(&mut self.facts),
-        }
-    }
-
-    /// Make `flow` the current path.
-    pub(super) fn restore(&mut self, flow: Flow) {
-        self.slots = flow.entries;
-        self.facts = flow.facts;
     }
 
     /// The entries of the names in this scope at its end, in the order the scope first wrote
     /// them.
     pub(super) fn final_entries(&self) -> impl Iterator<Item = (&Name, &FlowInfo)> {
+        debug_assert!(
+            self.marks.is_empty(),
+            "no mark is open at the end of a scope"
+        );
         self.names
             .iter()
             .zip(&self.slots)
-            .filter_map(|(name, slot)| Some((name, slot.as_ref()?)))
+            .filter_map(|(name, slot)| Some((name, slot.info.as_ref()?)))
     }
 
     /// A name's entry, for a reader at the end of the scope.
     pub(super) fn final_entry(&self, name: Hashed<&Name>) -> Option<&FlowInfo> {
-        self.get(self.id(name)?)
+        self.slots[self.id(name)?.index()].info.as_ref()
     }
 
     /// Whether the current path has an entry for the name.
     pub(super) fn contains(&self, name: Hashed<&Name>) -> bool {
-        self.final_entry(name).is_some()
+        self.id(name)
+            .is_some_and(|id| self.slots[id.index()].info.is_some())
     }
 }
