@@ -3750,6 +3750,24 @@ def every_clause_returns(a: int) -> None:
     "#,
 );
 
+// A value a `while` test assigns is the starting guess of a later loop's phi.
+testcase!(
+    test_walrus_in_while_test_seeds_later_loop,
+    r#"
+from typing import assert_type
+
+def f() -> int: ...
+
+def g(xs: list[int]) -> None:
+    x = ""
+    while (x := f()) + 1:
+        pass
+    for i in xs:
+        x = x + i
+    assert_type(x, int)
+    "#,
+);
+
 // The walrus assignment holds on the path past the `elif` test, which is the only path that
 // reaches the `print`.
 testcase!(
@@ -3900,7 +3918,6 @@ def main() -> None:
 );
 
 testcase!(
-    bug = "walrus in while overwrites pre-bound type instead of narrowing; yields str | int",
     test_walrus_in_while_pre_bound_type_precision,
     r#"
 from typing import assert_type
@@ -3912,13 +3929,13 @@ def main() -> None:
     x = ""
     while (x := f_int()) > 0:
         break
-    assert_type(x, int)  # E: assert_type(Literal[''] | int, int) failed
+    assert_type(x, int)
     "#,
 );
 
-// A walrus in a later clause's test initializes a name that was declared or deleted before the
-// statement only on the paths that run the test: the path past the `elif` test but not the
-// clause before it.
+// A walrus in a later clause's test or in a loop's test initializes a name that was declared or
+// deleted before the statement only on the paths that run the test: the path past the `elif`
+// test but not the clause before it, and every path out of the loop.
 testcase!(
     test_walrus_in_test_initializes_unset_name_on_its_paths,
     r#"
@@ -3940,6 +3957,39 @@ def elif_deleted(a: int) -> None:
     elif (x := g()) > 0:
         pass
     print(x)  # E: `x` may be uninitialized
+
+def while_declared(c: bool) -> None:
+    x: int
+    while (x := g()) > 0:
+        if c:
+            break
+    print(x)
+
+def while_deleted() -> None:
+    x = 1
+    del x
+    while (x := g()) > 0:
+        pass
+    print(x)
+    "#,
+);
+
+// The path out of the loop is the test's false path, on which the walrus left a falsy value,
+// and a `break` leaves with the truthy one.
+testcase!(
+    test_walrus_in_while_exit_type,
+    r#"
+from typing import assert_type
+
+class Node:
+    next: "Node | None"
+
+def f(start: Node, done: bool) -> None:
+    node = start
+    while node := node.next:
+        if done:
+            break
+    assert_type(node, Node | None)
     "#,
 );
 

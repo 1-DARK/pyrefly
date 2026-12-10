@@ -1835,10 +1835,9 @@ impl<'a> BindingsBuilder<'a> {
                 // narrowing and type checking are aware that the test might be impacted by changes
                 // made in the loop (e.g. if we reassign the test variable).
                 // Typecheck the test condition during solving.
+                self.scopes.start_loop_test();
                 let test_link = self.bind_bool_condition(&mut x.test);
-                // The while condition always evaluates at least once, so walrus
-                // targets are guaranteed to be assigned after the loop.
-                self.scopes.propagate_new_flow_entries_to_loop_base();
+                self.scopes.record_loop_test();
                 let static_test = self.sys_info.evaluate_bool(&x.test);
                 let test_is_environment_independent = !SysInfo::depends_on_sys_info(&x.test);
                 let is_while_true = static_test == Some(true);

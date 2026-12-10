@@ -704,31 +704,6 @@ impl Flow {
     }
 }
 
-/// Copy new or newly-initialized entries from `source` into `target`.
-/// Entries absent from `target` are inserted; entries present but uninitialized
-/// are overwritten when `source` has an initialized binding. The `None` exclusions
-/// of `target` keep only those that `source` also has.
-fn propagate_new_flow_entries(source: &Flow, target: &mut Flow) {
-    for (name, info) in source.info.iter() {
-        if let Some(existing) = target.info.get(name) {
-            if existing.initialized() == InitializationStatus::Uninitialized
-                && info.initialized() != InitializationStatus::Uninitialized
-            {
-                target.info.insert(name.clone(), info.clone());
-            }
-        } else {
-            target.info.insert(name.clone(), info.clone());
-        }
-    }
-    target.facts.excluded_none_pairs = ExcludedNonePairs::intersection(
-        [
-            &target.facts.excluded_none_pairs,
-            &source.facts.excluded_none_pairs,
-        ]
-        .into_iter(),
-    );
-}
-
 /// Bound names can accumulate facet narrows from long assignment chains (e.g. huge
 /// literal dictionaries). Limiting how many consecutive narrows we remember keeps
 /// the flow graph shallow enough to avoid recursive explosions in the solver.
@@ -1541,6 +1516,11 @@ struct Loop {
     /// loop-head phi.
     header_targets: SmallSet<Name>,
     exits: Vec<(LoopExit, Flow)>,
+    /// What the loop's test wrote: every path out of a `while` loop that does not `break`
+    /// leaves right after the test.
+    test_writes: Vec<(Name, FlowInfo)>,
+    /// The entries at the start of the loop's test, while it is being bound.
+    test_start: Option<SmallMap<Name, FlowInfo>>,
     /// For PEP 765: The depth of finally-blocks that this loop was created in
     finally_depth: usize,
     /// How many of the scope's `finally_exits` this loop is inside. A `break` or `continue`
@@ -2032,6 +2012,25 @@ impl Scope {
                 Some(info) => info.updated_value(idx, style, in_loop),
             })
         });
+    }
+
+    /// Write again the entry of a name a loop's test assigned, which invalidates the facts about
+    /// the name again and gives the entry the loop prior, as `define_value` does here.
+    fn replay_write(&mut self, name: Name, mut info: FlowInfo) {
+        info.loop_prior = if self.loops.is_empty() {
+            info.idx()
+        } else {
+            self.flow
+                .info
+                .get(&name)
+                .map_or(info.loop_prior, |current| current.loop_prior)
+        };
+        self.flow.facts.excluded_none_pairs.invalidate(&name);
+        self.flow
+            .facts
+            .guarded_initializations
+            .retain(|fact| fact.active || fact.guard != name);
+        self.flow.info.insert(name, info);
     }
 }
 
@@ -3517,21 +3516,6 @@ impl Scopes {
         }
     }
 
-    /// Copy walrus-defined names from the current flow into the innermost
-    /// loop's base flow. The while-loop condition always evaluates at least
-    /// once, so any walrus target there is guaranteed to be assigned after the
-    /// loop. Without this propagation, `teardown_loop` sees the name only in
-    /// the loop flow and marks it `PossiblyUninitialized`.
-    pub(crate) fn propagate_new_flow_entries_to_loop_base(&mut self) {
-        let scope = self.current_mut();
-        let loop_ = scope
-            .loops
-            .last_mut()
-            .expect("propagate_new_flow_entries_to_loop_base called outside of a loop");
-        // Header writes also affect the path that skips the body entirely.
-        propagate_new_flow_entries(&scope.flow, &mut loop_.base);
-    }
-
     /// Return the current binding index and flow style for `name`, if it exists
     /// in any enclosing scope.
     pub(crate) fn binding_idx_for_name(&self, name: &Name) -> Option<(FlowIdx, FlowStyle)> {
@@ -3857,6 +3841,45 @@ impl Scopes {
                 }
             }
         }
+    }
+
+    /// Mark the start of the innermost loop's test.
+    pub(crate) fn start_loop_test(&mut self) {
+        let scope = self.current_mut();
+        let start = scope.flow.info.clone();
+        scope
+            .loops
+            .last_mut()
+            .expect("a loop test belongs to an open loop")
+            .test_start = Some(start);
+    }
+
+    /// Record the names the innermost loop's test assigned, with their entries after it, which
+    /// the path out of the loop replays. Only names whose value the test changed are replayed;
+    /// names the test only narrowed are not, since the path out narrows by the test's negation
+    /// instead.
+    pub(crate) fn record_loop_test(&mut self) {
+        let scope = self.current_mut();
+        let start = scope
+            .loops
+            .last_mut()
+            .expect("a loop test belongs to an open loop")
+            .test_start
+            .take()
+            .expect("the loop's test has started");
+        let value = |info: Option<&FlowInfo>| info.and_then(|info| Some(info.value.as_ref()?.idx));
+        let assigned = scope
+            .flow
+            .info
+            .iter()
+            .filter(|(name, info)| value(start.get(*name)) != value(Some(info)))
+            .map(|(name, info)| (name.clone(), info.clone()))
+            .collect();
+        scope
+            .loops
+            .last_mut()
+            .expect("a loop test belongs to an open loop")
+            .test_writes = assigned;
     }
 
     /// Add a loop exit point to the current innermost loop with the current flow.
@@ -5956,6 +5979,8 @@ impl<'a> BindingsBuilder<'a> {
             range,
             header_targets: loop_header_targets.clone(),
             exits: Vec::new(),
+            test_writes: Vec::new(),
+            test_start: None,
             finally_depth,
             finally_exits_depth,
             carried_phis: SmallSet::new(),
@@ -6004,7 +6029,8 @@ impl<'a> BindingsBuilder<'a> {
         loop_definitely_runs: bool,
     ) {
         let loop_raises = self.scopes.terminated_by_raise();
-        let finished_loop = self.scopes.finish_loop();
+        let mut finished_loop = self.scopes.finish_loop();
+        let test_writes = mem::take(&mut finished_loop.test_writes);
         let (breaks, other_exits): (Vec<Flow>, Vec<Flow>) = finished_loop
             .exits
             .into_iter()
@@ -6055,7 +6081,11 @@ impl<'a> BindingsBuilder<'a> {
         flow.info = base_info;
         self.merge_flow(base_facts, paths, range, merge_style);
         // When control falls off the end of a loop (either the `while` test fails or the loop
-        // finishes), we're at the loopback flow but the test (if there is one) is negated.
+        // finishes), we're at the loopback flow after the test, which is negated.
+        let scope = self.scopes.current_mut();
+        for (name, info) in test_writes {
+            scope.replay_write(name, info);
+        }
         self.bind_narrow_ops(&narrow_ops.negate(), NarrowUseLocation::Span(other_range));
         self.stmts(orelse, parent);
         // Exiting from a break skips past any `else`, so we merge them after, and the
