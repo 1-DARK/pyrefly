@@ -1567,6 +1567,196 @@ def f(has_weights: bool, arr_out: list[list[float]]) -> None:
     }
 }
 
+// Bug: rename should rename `helper` in both suites. The binder does not bind the inactive suite,
+// so renaming from it renames only the definition there, or nothing for an assignment, and
+// renaming from elsewhere misses it.
+#[test]
+fn test_rename_inactive_suite_definition() {
+    let consumer = "from lib import helper\nprint(helper)\n";
+    let lib = "import sys\nif sys.platform == \"win32\":\n    def helper(): pass\nelse:\n    def helper(): pass\nprint(helper)\n";
+    assert_eq!(
+        rename_from_each_occurrence(&[("lib.py", lib), ("main.py", consumer)], "helper"),
+        r#"From lib.py:3:9:
+lib.py:3:     def renamed(): pass
+
+From lib.py:5:9, lib.py:6:7, main.py:1:17, main.py:2:7:
+lib.py:5:     def renamed(): pass
+lib.py:6: print(renamed)
+main.py:1: from lib import renamed
+main.py:2: print(renamed)
+"#,
+    );
+    let lib = "import sys\nif sys.platform == \"win32\":\n    helper = 1\nelse:\n    helper = 2\nprint(helper)\n";
+    assert_eq!(
+        rename_from_each_occurrence(&[("lib.py", lib), ("main.py", consumer)], "helper"),
+        r#"From lib.py:3:5 (prepare rename refused):
+No definition
+
+From lib.py:5:5, lib.py:6:7, main.py:1:17, main.py:2:7:
+lib.py:5:     renamed = 2
+lib.py:6: print(renamed)
+main.py:1: from lib import renamed
+main.py:2: print(renamed)
+"#,
+    );
+    let lib = "import sys\nclass C:\n    if sys.platform == \"win32\":\n        helper = 1\n    else:\n        helper = 2\nprint(C.helper)\n";
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                ("lib.py", lib),
+                ("main.py", "from lib import C\nprint(C.helper)\n")
+            ],
+            "helper"
+        ),
+        r#"From lib.py:4:9 (prepare rename refused):
+No definition
+
+From lib.py:6:9, lib.py:7:9, main.py:2:9:
+lib.py:6:         renamed = 2
+lib.py:7: print(C.renamed)
+main.py:2: print(C.renamed)
+"#,
+    );
+    // A walrus target in a comprehension binds the name in the scope of the suite.
+    let lib = "import sys\nif sys.platform == \"win32\":\n    xs = [helper := x for x in []]\nelse:\n    helper = 2\nprint(helper)\n";
+    assert_eq!(
+        rename_from_each_occurrence(&[("lib.py", lib), ("main.py", consumer)], "helper"),
+        r#"From lib.py:3:11 (prepare rename refused):
+No definition
+
+From lib.py:5:5, lib.py:6:7, main.py:1:17, main.py:2:7:
+lib.py:5:     renamed = 2
+lib.py:6: print(renamed)
+main.py:1: from lib import renamed
+main.py:2: print(renamed)
+"#,
+    );
+}
+
+/// An inactive suite binds names in its own scope, not in nested scopes such as a comprehension,
+/// and also through imports, `except` clauses and match captures.
+// Bug: the names in the inactive suite are not renamed with the module's `helper`.
+#[test]
+fn test_rename_inactive_suite_respects_scope() {
+    let source = r#"import sys
+helper = 0
+def f():
+    if sys.platform == "win32":
+        helper = 1
+        print(helper)
+    else:
+        helper = 2
+    print(helper)
+if sys.platform == "win32":
+    from os import sep as helper
+    try:
+        pass
+    except Exception as helper:
+        pass
+    match 1:
+        case helper:
+            pass
+    xs = [helper for helper in []]
+print(helper)
+"#;
+    assert_eq!(
+        rename_from_each_occurrence(&[("main.py", source)], "helper"),
+        r#"From main.py:2:1, main.py:20:7:
+main.py:2: renamed = 0
+main.py:20: print(renamed)
+
+From main.py:5:9 (prepare rename refused), main.py:6:15 (prepare rename refused), main.py:11:27 (prepare rename refused), main.py:19:11 (prepare rename refused), main.py:19:22 (prepare rename refused):
+No definition
+
+From main.py:8:9, main.py:9:11:
+main.py:8:         renamed = 2
+main.py:9:     print(renamed)
+
+From main.py:14:25:
+main.py:14:     except Exception as renamed:
+
+From main.py:17:14:
+main.py:17:         case renamed:
+"#,
+    );
+}
+
+// Bug: an `else` suite after a branch whose test is statically true is inactive too, but it is not
+// renamed with the active suite.
+#[test]
+fn test_rename_inactive_suite_after_active_branch() {
+    let consumer = "from lib import helper\nprint(helper)\n";
+    let lib = "import sys\nif sys.platform != \"win32\":\n    def helper(): pass\nelse:\n    def helper(): pass\nprint(helper)\n";
+    assert_eq!(
+        rename_from_each_occurrence(&[("lib.py", lib), ("main.py", consumer)], "helper"),
+        r#"From lib.py:3:9, lib.py:6:7, main.py:1:17, main.py:2:7:
+lib.py:3:     def renamed(): pass
+lib.py:6: print(renamed)
+main.py:1: from lib import renamed
+main.py:2: print(renamed)
+
+From lib.py:5:9:
+lib.py:5:     def renamed(): pass
+"#,
+    );
+    let lib = "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    def helper() -> None: ...\nelse:\n    def helper(): pass\nprint(helper)\n";
+    assert_eq!(
+        rename_from_each_occurrence(&[("lib.py", lib), ("main.py", consumer)], "helper"),
+        r#"From lib.py:3:9, lib.py:6:7, main.py:1:17, main.py:2:7:
+lib.py:3:     def renamed() -> None: ...
+lib.py:6: print(renamed)
+main.py:1: from lib import renamed
+main.py:2: print(renamed)
+
+From lib.py:5:9:
+lib.py:5:     def renamed(): pass
+"#,
+    );
+}
+
+// Bug: the reads in the inactive suites find no definition, so rename skips them.
+/// An inactive suite reads names from enclosing scopes, and from the parts of a nested function,
+/// class or comprehension that run in its own scope.
+#[test]
+fn test_rename_inactive_suite_reads() {
+    let source = r#"import sys
+helper = 0
+def f():
+    if sys.platform == "win32":
+        print(helper)
+if sys.platform == "win32":
+    @helper
+    def g(x: helper = helper) -> helper: ...
+    class C(helper): ...
+    xs = [y for y in helper]
+"#;
+    assert_eq!(
+        rename_from_each_occurrence(&[("main.py", source)], "helper"),
+        r#"From main.py:2:1:
+main.py:2: renamed = 0
+
+From main.py:5:15 (prepare rename refused), main.py:7:6 (prepare rename refused), main.py:8:14 (prepare rename refused), main.py:8:23 (prepare rename refused), main.py:8:34 (prepare rename refused), main.py:9:13 (prepare rename refused), main.py:10:22 (prepare rename refused):
+No definition
+"#,
+    );
+}
+
+// Bug: the read of `x` in the inactive suite finds no definition, so rename skips it.
+#[test]
+fn test_rename_parameter_read_in_inactive_suite() {
+    let source = "import sys\ndef f(x):\n    if sys.platform == \"win32\":\n        print(x)\n    return x\n";
+    assert_eq!(
+        rename_from_each_occurrence(&[("main.py", source)], "x"),
+        r#"From main.py:2:7, main.py:5:12:
+main.py:2: def f(renamed):
+main.py:5:     return renamed
+
+From main.py:4:15 (prepare rename refused):
+No definition
+"#,
+    );
+}
+
 #[test]
 fn test_rename_reassigned_import_respects_definition() {
     for (import, renamed_import, name) in [
