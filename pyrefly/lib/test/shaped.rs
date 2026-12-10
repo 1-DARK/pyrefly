@@ -996,15 +996,62 @@ def same(a: Box[Shaped[tuple[int], "[N]"]], b: Box[Shaped[tuple[int], "[N]"]]) -
 @shape_vars("N")
 def adjacent(a: Box[Shaped[tuple[int], "[N]"]], b: Box[Shaped[tuple[int], "[N + 1]"]]) -> None: ...
 
+@shape_vars("N")
+def reversed_adjacent(b: Box[Shaped[tuple[int], "[N + 1]"]], a: Box[Shaped[tuple[int], "[N]"]]) -> None: ...
+
+@shape_vars("N")
+def check_late(
+    a: Box[Shaped[tuple[int], "[N]"]],
+    b: Box[Shaped[tuple[int], "[N + 1]"]],
+    anchor: Box[Shaped[tuple[int], "[N]"]],
+) -> None: ...
+
+@shape_vars("N")
+def check_early(
+    a: Box[Shaped[tuple[int], "[N]"]],
+    anchor: Box[Shaped[tuple[int], "[N]"]],
+    b: Box[Shaped[tuple[int], "[N + 1]"]],
+) -> None: ...
+
+@shape_vars("N")
+def pair(a: Box[Shaped[tuple[int, int], "[N, N + 1]"]]) -> None: ...
+
+@shape_vars("N")
+def reversed_pair(a: Box[Shaped[tuple[int, int], "[N + 1, N]"]]) -> None: ...
+
+@shape_vars("N")
+def anchored_pair(
+    a: Box[Shaped[tuple[int, int], "[N, N + 1]"]],
+    anchor: Box[Shaped[tuple[int], "[N]"]],
+) -> None: ...
+
 def check(
     x: Box[tuple[int]],
     y: Box[tuple[int]],
     two: Box[tuple[Literal[2]]],
     three: Box[tuple[Literal[3]]],
+    unknown_pair: Box[tuple[int, int]],
+    two_three: Box[tuple[Literal[2], Literal[3]]],
+    three_two: Box[tuple[Literal[3], Literal[2]]],
+    two_four: Box[tuple[Literal[2], Literal[4]]],
 ) -> None:
     same(x, y)
     adjacent(x, y)
     adjacent(two, three)
     adjacent(three, three)  # E: not assignable
+    reversed_adjacent(three, two)
+    reversed_adjacent(y, x)
+    reversed_adjacent(three, three)  # E: not assignable
+    check_late(x, y, two)  # E: not assignable
+    check_early(x, two, y)  # E: not assignable
+    pair(unknown_pair)
+    pair(two_three)
+    pair(two_four)  # E: not assignable
+    reversed_pair(three_two)
+    anchored_pair(unknown_pair, two)  # E: not assignable
+    anchored_pair(two_three, two)
+    adjacent(b=three, a=two)
+    adjacent(b=y, a=x)
+    check_early(b=y, a=x, anchor=two)  # E: not assignable
 "#,
 );

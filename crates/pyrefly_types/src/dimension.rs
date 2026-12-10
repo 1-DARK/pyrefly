@@ -158,6 +158,12 @@ impl Int {
         }
     }
 
+    /// Whether this dimension applies arithmetic to a solver variable, such as `N + 1`. Unlike
+    /// a bare variable, such a dimension cannot bind the variable.
+    pub fn has_var_arithmetic(&self) -> bool {
+        contains_var_in_int(self, false)
+    }
+
     fn from_type_or_legacy_symbolic(ty: Type, env: &dyn TypeEnv) -> Int {
         Self::from_type(&ty, env).unwrap_or_else(|| Self::Symbolic(Box::new(ty)))
     }
