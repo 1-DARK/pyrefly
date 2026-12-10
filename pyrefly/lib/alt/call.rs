@@ -2359,7 +2359,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ) -> CallOutcome {
         let metadata = call_target.function_metadata();
         if let Some(FunctionKind::Synthesized(symbol)) = metadata.map(|meta| &meta.kind)
-            && symbol.name == dunder::INIT
+            && (symbol.name == dunder::INIT || symbol.name == dunder::NEW)
             && let Some(cls) = &symbol.cls
         {
             for keyword in keywords {

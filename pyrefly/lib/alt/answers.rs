@@ -186,7 +186,7 @@ pub(crate) enum AttributeReferenceKind {
     /// A string literal that names the attribute: an entry in the owning class's `__slots__`
     /// binding, or a key of a TypedDict whose field the attribute is.
     StringLiteral,
-    /// A keyword argument to a synthesized initializer that refers to a class field.
+    /// A keyword argument to a synthesized `__init__` or `__new__` that refers to a class field.
     KeywordArgument,
 }
 
@@ -2269,6 +2269,26 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         });
     }
 
+    /// Whether a synthesized `__init__` or `__new__` of `cls` takes the field `name` as a keyword
+    /// of the same name. It takes every field, except a dataclass field that `__init__` leaves
+    /// out or renames.
+    pub(crate) fn synthesized_constructor_takes_field(&self, cls: &Class, name: &Name) -> bool {
+        let metadata = self.get_metadata_for_class(cls);
+        let Some(dataclass) = metadata.dataclass_metadata() else {
+            return true;
+        };
+        dataclass.fields.contains_key(name)
+            && matches!(
+                self.get_dataclass_member(cls, name),
+                DataclassMember::Field(_, flags) | DataclassMember::InitVar(_, flags)
+                    if flags.init_by_name && (flags.init || metadata.is_pydantic_model())
+            )
+            && !matches!(
+                self.attrs_init_param_name(cls, name, dataclass),
+                AttrsInitName::Renamed(_)
+            )
+    }
+
     pub(crate) fn record_attribute_definition_index(
         &self,
         base: &Type,
@@ -2282,23 +2302,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         if let Some(index) = &self.current().index {
             if let (AttributeReferenceKind::KeywordArgument, Type::ClassDef(cls)) =
                 (reference_kind, base)
+                && !self.synthesized_constructor_takes_field(cls, attribute_name)
             {
-                let metadata = self.get_metadata_for_class(cls);
-                let is_field_parameter = metadata.dataclass_metadata().is_some_and(|dataclass| {
-                    dataclass.fields.contains_key(attribute_name)
-                        && matches!(
-                            self.get_dataclass_member(cls, attribute_name),
-                            DataclassMember::Field(_, flags) | DataclassMember::InitVar(_, flags)
-                                if flags.init_by_name && (flags.init || metadata.is_pydantic_model())
-                        )
-                        && !matches!(
-                            self.attrs_init_param_name(cls, attribute_name, dataclass),
-                            AttrsInitName::Renamed(_)
-                        )
-                });
-                if !is_field_parameter {
-                    return;
-                }
+                return;
             }
             for (
                 AttrInfo {

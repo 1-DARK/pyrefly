@@ -1979,8 +1979,7 @@ main.py:2: renamed.f()
     );
 }
 
-// Bug: rename misses the constructor keyword, which then names a key that no longer exists. The
-// key of `b` is not a TypedDict key, so rename must keep it.
+// The key of `b` is not a TypedDict key, so rename keeps it.
 #[test]
 fn test_rename_typed_dict_field() {
     let lib = "from typing import TypedDict\nclass A(TypedDict):\n    x: int\n";
@@ -1992,6 +1991,7 @@ lib.py:3:     renamed: int
 main.py:2: a: A = {"renamed": 1}
 main.py:3: a["renamed"]
 main.py:4: a["renamed"] = 2
+main.py:5: A(renamed=1)
 "#,
     );
     let one_file =
@@ -2003,6 +2003,7 @@ main.py:3:     renamed: int
 main.py:4: a: A = {"renamed": 1}
 main.py:5: a["renamed"]
 main.py:6: a["renamed"] = 2
+main.py:7: A(renamed=1)
 
 From main.py:8:7 (prepare rename refused):
 No definition
@@ -2184,7 +2185,7 @@ main.py:2: renamed(x=1)
         ),
         r#"From lib.py:3:5, main.py:2:8:
 lib.py:3:     renamed: int
-main.py:2: A(x=1).renamed
+main.py:2: A(renamed=1).renamed
 
 From main.py:2:3:
 lib.py:4: class renamed(Base): ...
