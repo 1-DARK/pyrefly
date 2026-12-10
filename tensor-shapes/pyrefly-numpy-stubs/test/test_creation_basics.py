@@ -287,18 +287,13 @@ def test_diag_empty_sequence() -> None:
     result = np.diag(nested)
     assert_type(result, np.ndarray)
     assert_shape(result.shape, IntTuple, runtime=(0, 0))
-    assert_shape(np.diag([]).shape, IntTuple, runtime=(0, 0))
-    assert_shape(np.diag(()).shape, IntTuple, runtime=(0, 0))
+    assert_shape(np.diag([]).shape, (int, int), runtime=(0, 0))
+    assert_shape(np.diag(()).shape, (int, int), runtime=(0, 0))
 
 
 def test_diag_matrix_memoryview() -> None:
     v = memoryview(b"abcdef").cast("B", (2, 3))
-    result = np.diag(v)
-    if TYPE_CHECKING:
-        # The sequence overload incorrectly treats the buffer as a vector.
-        assert_shape(result.shape, (int, int))
-    else:
-        assert_shape(result.shape, (2,))
+    assert_shape(np.diag(v).shape, IntTuple, runtime=(2,))
 
 
 def test_diag_vector_default_and_offsets() -> None:

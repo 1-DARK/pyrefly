@@ -2218,12 +2218,17 @@ def diag[M: IntVar, N: IntVar, DType, K: Flag[int] = 0](
 def diag[S: _Shape, DType](
     v: ndarray[S, DType], k: int = 0
 ) -> ndarray[IntTuple, DType]: ...
+@overload
+def diag[T: _ScalarLike_co](
+    v: list[T] | tuple[T, ...] | range, k: int = 0
+) -> ndarray[[int, int]]: ...
 
-# An empty nested sequence coerces to a one-dimensional array.
+# A general sequence need not coerce to a vector: a memoryview can hold a
+# matrix, and an empty nested sequence coerces to a vector instead of a matrix.
 @overload
-def diag(v: Sequence[Sequence[_ScalarLike_co]], k: int = 0) -> ndarray: ...
-@overload
-def diag(v: Sequence[_ScalarLike_co], k: int = 0) -> ndarray[[int, int]]: ...
+def diag(
+    v: Sequence[_ScalarLike_co] | Sequence[Sequence[_ScalarLike_co]], k: int = 0
+) -> ndarray: ...
 @overload
 def arange[N: IntVar](
     stop: Int[N],
