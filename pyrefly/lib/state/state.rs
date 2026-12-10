@@ -4290,7 +4290,9 @@ impl<'a> LookupExport for TransactionHandle<'a> {
                             exports.environment_wildcard(lookup).contains(&name);
                         let step = match exports.exports(lookup).get(&name) {
                             // The name is the imported module itself, not a name inside it.
-                            _ if exports.imports_module(&name) => ExportStep::Resolved(None),
+                            _ if exports.imported_module(&name).is_some() => {
+                                ExportStep::Resolved(None)
+                            }
                             Some(ExportLocation::ThisModule(Export { is_final, .. })) => {
                                 ExportStep::Resolved(Some((
                                     *is_final,

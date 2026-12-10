@@ -3541,8 +3541,6 @@ from mymod.submod.deep import Bar
     );
 }
 
-// Bug: hover on a module that `mid` re-exports, such as `alias`, `lib` or `sub`, shows no
-// docstring.
 #[test]
 fn hover_on_import_aliases_shows_docstrings() {
     let lib = r#""""Docstring of lib."""
@@ -3616,18 +3614,24 @@ Docstring of lib.
 ```python
 (module) alias: Module[lib]
 ```
+---
+Docstring of lib.
 
 13 | lib.f()
       ^
 ```python
 (module) lib: Module[lib]
 ```
+---
+Docstring of lib.
 
 15 | sub
       ^
 ```python
 (module) sub: Module[pkg.sub]
 ```
+---
+Docstring of pkg.sub.
 
 
 # mid.py

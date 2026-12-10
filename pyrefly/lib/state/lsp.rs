@@ -2053,17 +2053,25 @@ impl<'a> Transaction<'a> {
                     return Some((hop_handle, name, export));
                 }
                 ExportLocation::OtherModule(module, aliased_name) => {
+                    // `import x` or `import x as name` in `m` binds `name` to the module `x`, and
+                    // `from . import x` in a package binds `x` to its submodule.
+                    let imported_module = self.get_exports_data(&hop_handle).imported_module(&name);
                     if let Some(aliased_name) = aliased_name {
                         name = aliased_name;
                     }
-                    if module == m && hop_handle.path().is_init() {
-                        let submodule = m.append(&name);
-                        let sub_handle =
-                            self.import_handle_with_preference(&hop_handle, submodule, preference)?;
-                        let doc_ranges =
-                            DocRanges::of_docstring(self.get_module_docstring_range(&sub_handle));
+                    if let Some(imported_module) = imported_module.or_else(|| {
+                        (module == m && hop_handle.path().is_init()).then(|| m.append(&name))
+                    }) {
+                        let module_handle = self.import_handle_with_preference(
+                            &hop_handle,
+                            imported_module,
+                            preference,
+                        )?;
+                        let doc_ranges = DocRanges::of_docstring(
+                            self.get_module_docstring_range(&module_handle),
+                        );
                         return Some((
-                            sub_handle,
+                            module_handle,
                             name,
                             Export {
                                 location: TextRange::default(),

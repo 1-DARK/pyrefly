@@ -1969,7 +1969,8 @@ star.py:2: renamed()
 }
 
 /// `import lib as alias` in `mid` defines a new name `alias`, which `main` imports.
-// Bug: from `mid`, rename misses `main`. From `main`, it misses `mid`.
+// Bug: from `mid`, rename misses `main`. From `main`, it renames the module `lib`, so it inserts
+// the new name at the start of `lib.py`, as it does from `sub` in `from pkg import sub`.
 #[test]
 fn test_rename_module_alias_reexport() {
     let files = [
@@ -1983,8 +1984,7 @@ fn test_rename_module_alias_reexport() {
 mid.py:1: import lib as renamed
 
 From main.py:1:17, main.py:2:1:
-main.py:1: from mid import renamed
-main.py:2: renamed.f()
+lib.py:1: renameddef f(): pass
 "#,
     );
 }

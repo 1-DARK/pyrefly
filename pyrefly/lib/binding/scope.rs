@@ -399,6 +399,7 @@ impl StaticStyle {
                 DefinitionStyle::ImportModule(..) => Self::MergeableImport,
                 DefinitionStyle::Unannotated(..)
                 | DefinitionStyle::ImportAs(..)
+                | DefinitionStyle::ImportModuleAs(..)
                 | DefinitionStyle::Import(..)
                 | DefinitionStyle::ImportAsEq(..)
                 | DefinitionStyle::ImportInvalidRelative => Self::SingleDef(None),

@@ -74,6 +74,8 @@ pub(crate) enum DefinitionStyle {
     /// Imported with an alias, e.g. `from x import y as z`
     /// Name is the previous name before the alias
     ImportAs(ModuleName, Name),
+    /// Imported directly with an alias, e.g. `import x.y as z` (which adds `z` for `x.y`)
+    ImportModuleAs(ModuleName),
     /// Imported with an alias, where the alias is identical, e.g. `from x import y as y`
     ImportAsEq(ModuleName),
     /// Imported from another module, e.g. `from x import y`
@@ -93,6 +95,7 @@ impl DefinitionStyle {
         matches!(
             self,
             DefinitionStyle::ImportAs(..)
+                | DefinitionStyle::ImportModuleAs(..)
                 | DefinitionStyle::ImportAsEq(..)
                 | DefinitionStyle::Import(..)
                 | DefinitionStyle::ImportModule(..)
@@ -154,6 +157,7 @@ impl DefinitionSites {
             DefinitionStyle::Annotated(..)
             | DefinitionStyle::Unannotated(..)
             | DefinitionStyle::ImportAs(..)
+            | DefinitionStyle::ImportModuleAs(..)
             | DefinitionStyle::ImportAsEq(..)
             | DefinitionStyle::Import(..)
             | DefinitionStyle::ImportModule(..) => Self::SomeValue,
@@ -580,11 +584,7 @@ impl DefinitionsBuilder {
             (DefinitionStyle::ImportModule(_), Some(member)) => {
                 (ModuleName::from_name(name), member)
             }
-            (DefinitionStyle::ImportAs(module, original), Some(member))
-                if ModuleName::from_name(original) == *module =>
-            {
-                (*module, member)
-            }
+            (DefinitionStyle::ImportModuleAs(module), Some(member)) => (*module, member),
             (DefinitionStyle::ImportAsEq(module), Some(member))
                 if ModuleName::from_name(name) == *module =>
             {
@@ -717,13 +717,10 @@ impl DefinitionsBuilder {
                             *module_name = base.append(&key);
                         }
                         DefinitionStyle::ImportAs(base, original) => {
-                            if ModuleName::from_name(original) == *base {
-                                // `import X as Y` — base is already the full module path
-                                *module_name = *base;
-                            } else {
-                                // `from X import Y as Z` — base is the source module
-                                *module_name = base.append(original);
-                            }
+                            *module_name = base.append(original);
+                        }
+                        DefinitionStyle::ImportModuleAs(module) => {
+                            *module_name = *module;
                         }
                         _ => {}
                     }
@@ -767,7 +764,7 @@ impl DefinitionsBuilder {
                                 if alias.id == a.name.id {
                                     DefinitionStyle::ImportAsEq(imported_module)
                                 } else {
-                                    DefinitionStyle::ImportAs(imported_module, a.name.id.clone())
+                                    DefinitionStyle::ImportModuleAs(imported_module)
                                 },
                             )
                         }

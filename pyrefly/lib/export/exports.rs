@@ -461,13 +461,13 @@ impl Exports {
             .is_some_and(|final_name| final_name.has_declared_type)
     }
 
-    /// Whether `name` is bound to a module by `import x`. An `import x as name` is recorded the
-    /// same way as `from x import x as name`, so it is followed like any other import.
-    pub(crate) fn imports_module(&self, name: &Name) -> bool {
-        self.definitions
-            .definitions
-            .get(name)
-            .is_some_and(|definition| matches!(definition.style, DefinitionStyle::ImportModule(_)))
+    /// The module that `import x`, `import x.y` or `import x as name` binds to `name`.
+    pub(crate) fn imported_module(&self, name: &Name) -> Option<ModuleName> {
+        match self.definitions.definitions.get(name)?.style {
+            DefinitionStyle::ImportModule(_) => Some(ModuleName::from_name(name)),
+            DefinitionStyle::ImportModuleAs(module) => Some(module),
+            _ => None,
+        }
     }
 
     /// The names that this module, or a star import of it, may bind differently under another
@@ -653,6 +653,11 @@ impl Exports {
                     DefinitionStyle::ImportAs(from, name) => {
                         ExportLocation::OtherModule(*from, Some(name.clone()))
                     }
+                    // Like `import x`, this leads to the name of the module inside the module.
+                    // Code that resolves the module itself uses `imported_module`.
+                    DefinitionStyle::ImportModuleAs(from) => {
+                        ExportLocation::OtherModule(*from, Some(Name::new(from.as_str())))
+                    }
                     DefinitionStyle::ImportAsEq(from)
                     | DefinitionStyle::Import(from)
                     | DefinitionStyle::ImportModule(from) => {
@@ -744,7 +749,7 @@ impl Exports {
                 DefinitionStyle::Import(from) | DefinitionStyle::ImportAs(from, _) => {
                     !(self.is_init && *from == self.module_name)
                 }
-                DefinitionStyle::ImportModule(_) => true,
+                DefinitionStyle::ImportModule(_) | DefinitionStyle::ImportModuleAs(_) => true,
                 _ => false,
             })
     }
