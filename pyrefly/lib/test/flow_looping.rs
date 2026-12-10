@@ -1171,6 +1171,71 @@ fn loop_head_phis(code: &str) -> Vec<String> {
     phis.into_iter().map(|(_, phi)| phi).collect()
 }
 
+// A read in a loop sees what earlier iterations assign, whether or not an unrelated branch merge
+// came before the loop.
+testcase!(
+    test_loop_read_after_unrelated_merge_sees_loop_phi,
+    r#"
+from typing import assert_type
+
+def foo(flag: bool, xs: list[int]) -> None:
+    x = None
+    if flag:
+        print("bar")
+    for i in xs:
+        assert_type(x, int | None)
+        x = i
+"#,
+);
+
+// A narrow from before a loop holds only on its first iteration.
+testcase!(
+    test_loop_head_drops_narrow_of_reassigned_name,
+    r#"
+from typing import Literal, assert_type
+
+def make() -> int | None: ...
+
+def foo(c: bool) -> None:
+    x = make()
+    if x is not None:
+        while c:
+            assert_type(x, int | Literal["foo"])
+            x = "foo"
+"#,
+);
+
+testcase!(
+    test_loop_read_of_name_narrowed_before_loop_sees_reassignment,
+    r#"
+from typing import assert_type
+
+def lookup(s: str) -> int | None: ...
+
+def foo(x: int | None, xs: list[str]) -> None:
+    if x is None:
+        return
+    for s in xs:
+        assert_type(x, int | None)
+        x = lookup(s)
+"#,
+);
+
+// The loop-head phi of a name narrowed inside an enclosing loop starts from the narrowed value.
+testcase!(
+    test_inner_loop_phi_starts_from_narrow_in_outer_loop,
+    r#"
+from typing import assert_type
+
+def foo(rows: list[list[str]], y: str | None) -> None:
+    for row in rows:
+        if y is not None:
+            for s in row:
+                assert_type(y, str)
+                y = y + s
+"#,
+);
+
 #[test]
 fn test_loop_head_phis_only_for_names_the_loop_uses() {
     // `unused` is neither read nor changed in the loop, so it gets no phi; `read` is read but not
@@ -1257,6 +1322,22 @@ def f(xs: list[int], c: bool) -> int:
     finally:
         assert_type(plain, int)
     return 0
+"#,
+);
+
+testcase!(
+    test_narrow_before_loop_only_read,
+    r#"
+from typing import assert_type
+def f(x: int | None, n: int) -> None:
+    assert x is not None
+    for _ in range(n):
+        assert_type(x, int)
+    assert_type(x, int)
+    while n:
+        assert_type(x, int)
+        n -= 1
+    assert_type(x, int)
 "#,
 );
 

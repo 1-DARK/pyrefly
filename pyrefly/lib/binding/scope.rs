@@ -5843,6 +5843,10 @@ impl<'a> BindingsBuilder<'a> {
             match &mut info.value {
                 Some(value) => {
                     value.idx = phi;
+                    // A narrow from before the loop holds only on the first iteration; the phi
+                    // joins it, as the value entering the loop, with what the back edges carry.
+                    info.narrow = None;
+                    info.narrow_depth = 0;
                 }
                 None => {
                     // Because we don't yet know whether the name might be assigned, we have to
@@ -5874,6 +5878,15 @@ impl<'a> BindingsBuilder<'a> {
         let finally_exits_depth = self.scopes.current().finally_exits.len();
         let mut base = mem::take(&mut self.scopes.current_mut().flow);
         base.guarded_initializations.clear();
+        // The loop-head phi of a narrowed name starts from its narrow (see `insert_phi_keys`). This
+        // applies to every narrowed entry by design, including names that get no loop-head phi.
+        for info in base.info.values_mut() {
+            if info.value.is_some()
+                && let Some(FlowNarrow { idx }) = &info.narrow
+            {
+                info.loop_prior = *idx;
+            }
+        }
         // To account for possible assignments to existing names in a loop, we
         // speculatively insert phi keys upfront.
         let (flow, head, phis) =
