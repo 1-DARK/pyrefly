@@ -98,7 +98,7 @@ ruff_source_file = "0.0.23"
 ruff_text_size = "0.0.23"
 scip = "0.10"
 serde = { version = "1.0.229", features = ["derive", "rc"] }
-serde_json = { version = "1.0.154", features = ["alloc", "float_roundtrip", "raw_value", "unbounded_depth"] }
+serde_json = { version = "1.0.157", features = ["alloc", "float_roundtrip", "raw_value", "unbounded_depth"] }
 serde_repr = "0.1.21"
 similar = { version = "3.2.1", features = ["bytes", "inline", "unicode"] }
 starlark_map = "0.14.2"
