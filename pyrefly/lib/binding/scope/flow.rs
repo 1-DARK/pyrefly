@@ -6,10 +6,14 @@
  */
 
 //! A scope's flow state: every name's entry on the path being walked, in a dense array, and an
-//! undo log of the entries that writes replaced while a checkpoint is open. The entry a name had
-//! at a checkpoint is the one its first write after the checkpoint replaced. Checkpoints are
+//! undo log of the entries that writes replaced while a fork or a checkpoint is open.
+//!
+//! Python's control flow is structured. A branch ends before the fork around it does, so every
+//! flow a fork's merge needs is the flow at the fork's start, which is an open mark on the current
+//! path, plus what each branch changed since. Both can be recovered from the array and the log:
+//! the entry a name had at a mark is the one its first write after the mark replaced. Marks are
 //! released in the order opposite to the one they were taken in, and a rollback only returns to
-//! the innermost open one.
+//! the innermost open mark.
 
 use std::mem;
 
@@ -47,10 +51,13 @@ struct Slot {
 #[derive(Debug, Clone)]
 struct Undo {
     id: NameId,
+    /// The time of the write.
+    time: u32,
     old: Slot,
 }
 
-/// A point on the current path that a region returns to or compares against: a checkpoint.
+/// A point on the current path that a region returns to or compares against: the start of a fork,
+/// or a checkpoint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Mark {
     log: usize,
@@ -193,15 +200,10 @@ impl ScopeFlow {
 
     pub(super) fn write(&mut self, id: NameId, info: Option<FlowInfo>) {
         self.time += 1;
-        let old = self.put(
-            id,
-            Slot {
-                info,
-                stamp: self.time,
-            },
-        );
+        let time = self.time;
+        let old = self.put(id, Slot { info, stamp: time });
         if !self.marks.is_empty() {
-            self.log.push(Undo { id, old });
+            self.log.push(Undo { id, time, old });
         }
     }
 
@@ -239,6 +241,32 @@ impl ScopeFlow {
         }
     }
 
+    /// A name's entry at `mark`, an open mark.
+    pub(super) fn get_at(&self, mark: Mark, id: NameId) -> Option<&FlowInfo> {
+        debug_assert!(self.marks.contains(&mark), "the mark is open");
+        let current = &self.slots[id.index()];
+        if current.stamp <= mark.time {
+            return current.info.as_ref();
+        }
+        // The name was written since the mark, so its first write since then is in the log.
+        self.log[mark.log..]
+            .iter()
+            .find(|undo| undo.id == id)
+            .expect("a name written since an open mark has its first write in the log")
+            .old
+            .info
+            .as_ref()
+    }
+
+    /// The names written since `mark`, each once, in the order of their last writes.
+    pub(super) fn written_since(&self, mark: Mark) -> impl Iterator<Item = NameId> + '_ {
+        debug_assert!(self.marks.contains(&mark), "the mark is open");
+        self.log[mark.log..]
+            .iter()
+            .filter(|undo| self.slots[undo.id.index()].stamp == undo.time)
+            .map(|undo| undo.id)
+    }
+
     /// The entry each name written since `mark` had at the mark, in the order of their first
     /// writes. A name's first write since the mark is the one that replaced an entry written no
     /// later than the mark.
@@ -249,6 +277,28 @@ impl ScopeFlow {
             .filter(|undo| undo.old.stamp <= mark.time)
             .map(|undo| (undo.id, undo.old.info.as_ref()))
             .collect()
+    }
+
+    /// The current entries of the names written since `mark`.
+    pub(super) fn snapshot_since(&self, mark: Mark) -> Vec<(NameId, Option<FlowInfo>)> {
+        self.written_since(mark)
+            .map(|id| (id, self.slots[id.index()].info.clone()))
+            .collect()
+    }
+
+    /// The current entries of the names written since `mark`, which must be the innermost open
+    /// mark, after which the writes are undone.
+    pub(super) fn take_since(&mut self, mark: Mark) -> Vec<(NameId, Option<FlowInfo>)> {
+        let ids: Vec<NameId> = self.written_since(mark).collect();
+        let entries = ids
+            .into_iter()
+            .map(|id| {
+                let stamp = self.slots[id.index()].stamp;
+                (id, self.put(id, Slot { info: None, stamp }).info)
+            })
+            .collect();
+        self.roll_back(mark);
+        entries
     }
 
     /// The names a merge of `deltas` visits, in id order, and each delta's entry for each of them
@@ -309,6 +359,13 @@ impl ScopeFlow {
                 self.write(id, target.cloned());
             }
         }
+    }
+
+    /// The entries at `mark`, an open mark.
+    pub(super) fn snapshot_at(&self, mark: Mark) -> Vec<Option<FlowInfo>> {
+        self.ids()
+            .map(|id| self.get_at(mark, id).cloned())
+            .collect()
     }
 
     /// A copy of the current path.

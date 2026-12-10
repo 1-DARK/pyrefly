@@ -1279,6 +1279,19 @@ fn long_function(names: usize, body: impl Iterator<Item = String>) -> String {
 fn flow_merges(c: &mut Criterion) {
     let cases = [
         (
+            "many_branches_2k",
+            long_function(
+                200,
+                (0..2000).map(|k| {
+                    format!(
+                        "    if c == {k}:\n        v{} = v{} + 1\n",
+                        k % 200,
+                        (k * 7) % 200
+                    )
+                }),
+            ),
+        ),
+        (
             "many_loops_2k",
             long_function(
                 100,
@@ -1289,6 +1302,15 @@ fn flow_merges(c: &mut Criterion) {
                         (k * 3) % 100
                     )
                 }),
+            ),
+        ),
+        // A branch that a test of a value guards, assigning many names.
+        (
+            "value_guarded_branch_5k",
+            long_function(
+                1,
+                iter::once("    if n is not None:\n".to_owned())
+                    .chain((0..5000).map(|k| format!("        w{k} = {k}\n"))),
             ),
         ),
         (

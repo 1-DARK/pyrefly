@@ -1583,16 +1583,18 @@ fn is_stable_import(info: &FlowInfo, name: &Name, stat: &Static, range: TextRang
 /// control how the final flow from merging branches behaves.
 #[derive(Clone, Debug)]
 struct Fork {
-    /// The Flow that was live at the top of the fork
-    base: Flow,
-    /// The flow resulting from branches of the fork
-    branches: Vec<Flow>,
+    /// The mark at the top of the fork. The flow there is the fork's base.
+    mark: Mark,
+    /// The facts of the base.
+    base: PathFacts,
+    /// What each finished branch changed since the mark.
+    branches: Vec<Delta>,
     /// Whether the fork's branches are the clauses of an `if` statement. Then the current flow
     /// between clauses is the path on which every test so far was false: a clause starts where
     /// its test was evaluated, on that path, and the path continues past it.
     clauses: bool,
-    /// For a clause being bound, the path past it.
-    clause: Option<Flow>,
+    /// For a clause being bound, the mark where it starts and the facts of the path past it.
+    clause: Option<(Mark, PathFacts)>,
     /// Fork operations involve non type-safe invariants around calling `start_branch` that are
     /// used to minimize flow clones.
     ///
@@ -3289,7 +3291,7 @@ impl Scopes {
         if fork.clauses {
             scope.flow.facts.excluded_none_pairs.insert(pair);
         } else {
-            fork.base.facts.excluded_none_pairs.insert(pair);
+            fork.base.excluded_none_pairs.insert(pair);
         }
     }
 
@@ -3432,7 +3434,7 @@ impl Scopes {
         if fork.clauses {
             return Some(scope.flow_info_of(id)?.idx());
         }
-        Some(fork.base.get(id)?.idx())
+        Some(scope.flow.get_at(fork.mark, id)?.idx())
     }
 
     /// Record the names that the current branch initializes, given the narrows that decide
@@ -3455,7 +3457,11 @@ impl Scopes {
         let Some(guard_id) = scope.flow.id(Hashed::new(guard)) else {
             return Vec::new();
         };
-        let Some(base_value) = fork.base.get(guard_id).and_then(|info| info.value()) else {
+        let Some(base_value) = scope
+            .flow
+            .get_at(fork.mark, guard_id)
+            .and_then(|info| info.value())
+        else {
             return Vec::new();
         };
         let current_value = scope.flow_info_of(guard_id).and_then(|info| info.value());
@@ -3463,15 +3469,15 @@ impl Scopes {
             return Vec::new();
         }
 
-        scope
-            .flow
-            .ids()
-            .filter_map(|id| {
+        // A name the branch did not write has its entry at the fork.
+        let mut written = scope.flow.entries_at(fork.mark);
+        written.sort_unstable_by_key(|(id, _)| *id);
+        written
+            .into_iter()
+            .filter_map(|(id, at_fork)| {
                 let info = scope.flow_info_of(id)?;
                 if info.initialized() == InitializationStatus::Initialized
-                    && !fork
-                        .base
-                        .get(id)
+                    && !at_fork
                         .is_some_and(|base| base.initialized() == InitializationStatus::Initialized)
                 {
                     Some(GuardedInitialization {
@@ -6154,9 +6160,11 @@ impl<'a> BindingsBuilder<'a> {
     /// analyzing a branch, callers must call `start_branch` before proceeding
     /// with analysis.
     pub(crate) fn start_fork(&mut self, range: TextRange) {
-        let scope = self.scopes.current_mut();
-        let base = scope.flow.snapshot();
-        scope.forks.push(Fork {
+        let flow = &mut self.scopes.current_mut().flow;
+        let base = mem::take(&mut flow.facts);
+        let mark = flow.mark();
+        self.scopes.current_mut().forks.push(Fork {
+            mark,
             base,
             branches: Default::default(),
             clauses: false,
@@ -6169,9 +6177,11 @@ impl<'a> BindingsBuilder<'a> {
     /// Start the fork of an `if` statement's clauses (see `Fork::clauses`). The current flow
     /// stays the path on which every test so far was false.
     pub(crate) fn start_clauses_fork(&mut self, range: TextRange) {
-        let scope = self.scopes.current_mut();
-        let base = scope.flow.snapshot();
-        scope.forks.push(Fork {
+        let flow = &mut self.scopes.current_mut().flow;
+        let base = flow.facts.clone();
+        let mark = flow.mark();
+        self.scopes.current_mut().forks.push(Fork {
+            mark,
             base,
             branches: Default::default(),
             clauses: true,
@@ -6189,11 +6199,15 @@ impl<'a> BindingsBuilder<'a> {
         fork.branch_started = true;
         if fork.clauses {
             // The clause starts here, on the path past the clauses before it.
-            fork.clause = Some(scope.flow.snapshot());
+            fork.clause = Some((scope.flow.mark(), scope.flow.facts.clone()));
             scope.flow.facts.last_stmt_expr = None;
             return;
         }
-        scope.flow.facts = fork.base.facts.clone();
+        debug_assert!(
+            scope.flow.written_since(fork.mark).next().is_none(),
+            "nothing writes the flow between a fork's branches"
+        );
+        scope.flow.facts = fork.base.clone();
         // Clear last_stmt_expr so this branch tracks only its own terminal statement
         scope.flow.facts.last_stmt_expr = None;
     }
@@ -6205,17 +6219,18 @@ impl<'a> BindingsBuilder<'a> {
     pub(crate) fn abandon_branch(&mut self) {
         let scope = self.scopes.current_mut();
         let fork = scope.forks.last_mut().unwrap();
-        if let Some(past) = fork.clause.take() {
-            scope.flow.write_entries(&past);
-            scope.flow.facts = past.facts;
+        if let Some((mark, facts)) = fork.clause.take() {
+            scope.flow.roll_back(mark);
+            scope.flow.release(mark);
+            scope.flow.facts = facts;
         } else {
-            scope.flow.write_entries(&fork.base);
+            scope.flow.roll_back(fork.mark);
             scope.flow.facts = PathFacts::default();
         }
         fork.branch_started = false;
     }
 
-    /// Finish a branch in the current fork: save the branch, and return the flow to `base`.
+    /// Finish a branch in the current fork: save what it changed, and return the flow to `base`.
     /// Panics if called when no fork is active.
     ///
     /// The end state of this is involves an empty flow not initialized for
@@ -6231,14 +6246,20 @@ impl<'a> BindingsBuilder<'a> {
             fork.branch_started,
             "No branch started - did you forget to call `start_branch`?"
         );
-        fork.branches.push(scope.flow.snapshot());
-        // The path past a clause continues from where the clause started.
-        if let Some(past) = fork.clause.take() {
-            scope.flow.write_entries(&past);
-            scope.flow.facts = past.facts;
+        if let Some((mark, facts)) = fork.clause.take() {
+            // The clause's path holds everything since the fork's mark; the path past the
+            // clause continues from where it started.
+            fork.branches.push(Delta {
+                entries: scope.flow.snapshot_since(fork.mark),
+                facts: mem::replace(&mut scope.flow.facts, facts),
+            });
+            scope.flow.roll_back(mark);
+            scope.flow.release(mark);
         } else {
-            scope.flow.write_entries(&fork.base);
-            scope.flow.facts = PathFacts::default();
+            fork.branches.push(Delta {
+                entries: scope.flow.take_since(fork.mark),
+                facts: mem::take(&mut scope.flow.facts),
+            });
         }
         fork.branch_started = false;
     }
@@ -6254,11 +6275,22 @@ impl<'a> BindingsBuilder<'a> {
             !fork.branch_started,
             "A branch is started - did you forget to call `finish_branch`?"
         );
+        debug_assert!(
+            fork.clauses
+                || self
+                    .scopes
+                    .current()
+                    .flow
+                    .written_since(fork.mark)
+                    .next()
+                    .is_none(),
+            "nothing writes the flow between a fork's branches"
+        );
         let mut branches = fork.branches;
         if let Some(negated_prev_ops) = negated_prev_ops_if_nonexhaustive {
-            // The fall-through path is the path past the clauses, or starts from the base.
+            // The fall-through is the path past the clauses, or the base.
             if !fork.clauses {
-                self.scopes.current_mut().flow.facts = fork.base.facts.clone();
+                self.scopes.current_mut().flow.facts = fork.base.clone();
             }
             self.bind_narrow_ops(
                 negated_prev_ops,
@@ -6269,18 +6301,22 @@ impl<'a> BindingsBuilder<'a> {
             if let Some(key) = base_termination_key {
                 flow.facts.last_stmt_expr = Some(key);
             }
-            branches.push(flow.snapshot());
-            flow.write_entries(&fork.base);
-            let branches = branches.into_iter().map(Flow::into_delta).collect();
-            self.merge_flow(fork.base.facts, branches, fork.range, MergeStyle::Inclusive);
+            branches.push(Delta {
+                entries: flow.take_since(fork.mark),
+                facts: mem::take(&mut flow.facts),
+            });
+            flow.release(fork.mark);
+            self.merge_flow(fork.base, branches, fork.range, MergeStyle::Inclusive);
         } else {
+            let flow = &mut self.scopes.current_mut().flow;
             if fork.clauses {
                 // No path continues past the last clause.
-                self.scopes.current_mut().flow.write_entries(&fork.base);
+                flow.roll_back(fork.mark);
+                flow.facts = fork.base.clone();
             }
-            let branches = branches.into_iter().map(Flow::into_delta).collect();
+            flow.release(fork.mark);
             self.merge_flow(
-                fork.base.facts,
+                fork.base,
                 branches,
                 fork.range,
                 if is_bool_op {
@@ -6322,7 +6358,10 @@ impl<'a> BindingsBuilder<'a> {
             .forks
             .last()
             .expect("the fork of the `try` statement is still open");
-        let base = fork.base.clone();
+        let base = Flow {
+            entries: self.scopes.current().flow.snapshot_at(fork.mark),
+            facts: fork.base.clone(),
+        };
         // The merge of the fork itself keys its phis by the whole range.
         let range = TextRange::empty(fork.range.start());
         self.finish_exhaustive_fork();
