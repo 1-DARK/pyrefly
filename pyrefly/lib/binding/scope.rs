@@ -95,7 +95,6 @@ use crate::binding::narrow::ExcludedNonePair;
 use crate::binding::narrow::ExcludedNonePairs;
 use crate::binding::narrow::NarrowOps;
 use crate::binding::scope::flow::Delta;
-use crate::binding::scope::flow::Flow;
 use crate::binding::scope::flow::Mark;
 use crate::binding::scope::flow::NameId;
 use crate::binding::scope::flow::PathFacts;
@@ -1614,13 +1613,16 @@ struct FinallyExit {
     stays_inside: usize,
     /// Whether the flow leaves through a `raise`, which an `except` clause can catch.
     is_raise: bool,
-    flow: Flow,
+    /// What the flow changed since the statement's mark.
+    delta: Delta,
 }
 
 /// A `try` statement with a `finally` body whose body, `else` clause or `except` clauses we're
 /// in.
 #[derive(Clone, Debug)]
 struct FinallyExits {
+    /// The mark at the start of the statement, which stays open until its `finally` body ends.
+    mark: Mark,
     /// How many `try` bodies with `except` clauses we were in when we entered the statement. A
     /// `raise` inside more of them than that is caught before it reaches the `finally` body.
     catching_depth: usize,
@@ -1631,13 +1633,17 @@ struct FinallyExits {
 }
 
 /// The flows at the start of a `finally` body whose `try` statement has flows that left it
-/// early. See [`Scopes::finish_finally`].
+/// early. See [`BindingsBuilder::finish_finally`].
 pub(crate) struct FinallyStart {
-    /// The flow that reached the end of the `try` statement.
-    normal: Flow,
-    /// The flow that the `finally` body starts from, which merges `normal` with the flows that
-    /// left the statement early.
-    start: Flow,
+    /// The mark at the start of the `try` statement.
+    mark: Mark,
+    /// The mark at the start of the `finally` body, whose flow merges the flow that reached the
+    /// end of the statement with the flows that left it early.
+    start: Mark,
+    /// The facts at the start of the `finally` body.
+    start_facts: PathFacts,
+    /// What the flow that reached the end of the statement changed since `mark`.
+    normal: Delta,
     /// The flows that left the statement early.
     exits: Vec<FinallyExit>,
 }
@@ -1837,7 +1843,10 @@ impl Scope {
         {
             return;
         }
-        let flow = self.flow.snapshot();
+        let delta = Delta {
+            entries: self.flow.snapshot_since(innermost.mark),
+            facts: facts.clone(),
+        };
         self.finally_exits
             .last_mut()
             .expect("the innermost statement is still open")
@@ -1845,7 +1854,7 @@ impl Scope {
             .push(FinallyExit {
                 stays_inside,
                 is_raise,
-                flow,
+                delta,
             });
     }
 
@@ -2485,7 +2494,9 @@ impl Scopes {
         let scope = self.current_mut();
         let catching_depth = scope.try_fallbacks.len();
         let with_depth = scope.with_may_raise.len();
+        let mark = scope.flow.mark();
         scope.finally_exits.push(FinallyExits {
+            mark,
             catching_depth,
             with_depth,
             exits: Vec::new(),
@@ -6117,7 +6128,12 @@ impl<'a> BindingsBuilder<'a> {
             .iter_mut()
             .flat_map(|exits| exits.exits.iter_mut())
         {
-            self.key_head_values(exit.flow.iter_mut(), finished.head);
+            let entries = exit
+                .delta
+                .entries
+                .iter_mut()
+                .filter_map(|(id, info)| Some((*id, info.as_mut()?)));
+            self.key_head_values(entries, finished.head);
         }
         self.scopes.current_mut().finally_exits = finally_exits;
         // We associate a range to the non-`break` exits from the loop; it doesn't matter much what
@@ -6375,15 +6391,15 @@ impl<'a> BindingsBuilder<'a> {
     /// flows that left the statement early into the result, because the `finally` body runs on
     /// them too. Return `None` if no flow left early.
     pub(crate) fn finish_try_fork_with_finally(&mut self) -> Option<FinallyStart> {
-        let exits = self
+        let FinallyExits { mark, exits, .. } = self
             .scopes
             .current_mut()
             .finally_exits
             .pop()
-            .expect("`finish_try_fork_with_finally` must match `enter_try_with_finally`")
-            .exits;
+            .expect("`finish_try_fork_with_finally` must match `enter_try_with_finally`");
         if exits.is_empty() {
             self.finish_exhaustive_fork();
+            self.scopes.current_mut().flow.release(mark);
             return None;
         }
         let fork = self
@@ -6392,34 +6408,35 @@ impl<'a> BindingsBuilder<'a> {
             .forks
             .last()
             .expect("the fork of the `try` statement is still open");
-        let base = Flow {
-            entries: self.scopes.current().flow.snapshot_at(fork.mark),
-            facts: fork.base.clone(),
-        };
+        let base = fork.base.clone();
         // The merge of the fork itself keys its phis by the whole range.
         let range = TextRange::empty(fork.range.start());
         self.finish_exhaustive_fork();
         // The merge's base is the flow at the start of the statement, and its paths are the
         // exits and the flow that reached the end of the statement.
         let flow = &mut self.scopes.current_mut().flow;
-        let normal = flow.snapshot();
-        flow.write_entries(&base);
+        let normal = Delta {
+            entries: flow.take_since(mark),
+            facts: mem::take(&mut flow.facts),
+        };
         // The exits are needed again only to record them for an enclosing statement.
-        let (mut paths, exits): (Vec<Flow>, Vec<FinallyExit>) =
+        let (mut paths, exits): (Vec<Delta>, Vec<FinallyExit>) =
             if self.scopes.current().finally_exits.is_empty() {
                 (
-                    exits.into_iter().map(|exit| exit.flow).collect(),
+                    exits.into_iter().map(|exit| exit.delta).collect(),
                     Vec::new(),
                 )
             } else {
-                (exits.iter().map(|exit| exit.flow.clone()).collect(), exits)
+                (exits.iter().map(|exit| exit.delta.clone()).collect(), exits)
             };
         paths.push(normal.clone());
-        let paths = paths.into_iter().map(Flow::into_delta).collect();
-        self.merge_flow(base.facts, paths, range, MergeStyle::Inclusive, None);
+        self.merge_flow(base, paths, range, MergeStyle::Inclusive, None);
+        let flow = &mut self.scopes.current_mut().flow;
         Some(FinallyStart {
+            mark,
+            start: flow.mark(),
+            start_facts: flow.facts.clone(),
             normal,
-            start: self.scopes.current().flow.snapshot(),
             exits,
         })
     }
@@ -6433,61 +6450,84 @@ impl<'a> BindingsBuilder<'a> {
     pub(crate) fn finish_finally(
         &mut self,
         FinallyStart {
-            normal,
+            mark,
             start,
+            start_facts,
+            normal,
             exits,
         }: FinallyStart,
         writes: &FinallyWrites,
         range: TextRange,
     ) {
-        let end = self.scopes.current().flow.snapshot();
-        let changed: Vec<(NameId, FlowInfo)> = {
-            let flow = &self.scopes.current().flow;
-            end.iter()
-                .filter(|(id, end_info)| {
-                    let name = flow.name(*id);
-                    let start_info = start.get(*id);
+        let end = mem::take(&mut self.scopes.current_mut().flow.facts);
+        // The names the `finally` body assigns whose value or narrow it changed, with their
+        // entries at its end. Only a name written since `start` can have changed.
+        let mut changed: Vec<(NameId, FlowInfo)> = {
+            let scope = self.scopes.current();
+            scope
+                .flow
+                .entries_at(start)
+                .into_iter()
+                .filter_map(|(id, start_info)| {
+                    let name = scope.flow.name(id);
+                    if !writes.names.contains(name) && !writes.facets.contains_key(name) {
+                        return None;
+                    }
+                    let end_info = scope.flow_info_of(id)?;
                     let start_value = start_info.and_then(|info| info.value.as_ref());
                     let start_narrow = start_info.and_then(|info| info.narrow.as_ref());
                     let end_value = end_info.value.as_ref();
-                    (writes.names.contains(name) || writes.facets.contains_key(name))
-                        && (start_value.map(|v| (v.idx, &v.style))
-                            != end_value.map(|v| (v.idx, &v.style))
-                            || start_narrow.map(|n| n.idx)
-                                != end_info.narrow.as_ref().map(|n| n.idx))
+                    (start_value.map(|v| (v.idx, &v.style)) != end_value.map(|v| (v.idx, &v.style))
+                        || start_narrow.map(|n| n.idx) != end_info.narrow.as_ref().map(|n| n.idx))
+                    .then(|| (id, end_info.clone()))
                 })
-                .map(|(id, end_info)| (id, end_info.clone()))
                 .collect()
         };
-        self.scopes.current_mut().flow.write_entries(&normal);
-        if !end.facts.has_terminated && !end.facts.is_definitely_unreachable {
+        changed.sort_unstable_by_key(|(id, _)| *id);
+        // Return to the flow at the start of the statement.
+        let flow = &mut self.scopes.current_mut().flow;
+        flow.roll_back(start);
+        flow.release(start);
+        flow.roll_back(mark);
+        if !end.has_terminated && !end.is_definitely_unreachable {
             for FinallyExit {
                 stays_inside,
                 is_raise,
-                flow,
+                delta,
             } in exits
             {
                 let checkpoint = self.scopes.checkpoint();
                 let scope = self.scopes.current_mut();
-                scope.flow.write_entries(&flow);
-                for (id, end_info) in &changed {
-                    scope.flow.write(*id, Some(end_info.clone()));
+                for (id, info) in delta.entries {
+                    scope.flow.write(id, info);
                 }
-                scope.flow.facts = flow.facts;
+                for (id, info) in &changed {
+                    scope.flow.write(*id, Some(info.clone()));
+                }
+                scope.flow.facts = delta.facts;
                 scope.record_finally_exit(stays_inside, is_raise);
                 self.scopes.restore(checkpoint);
             }
+        }
+        let flow = &mut self.scopes.current_mut().flow;
+        for (id, info) in normal.entries {
+            flow.write(id, info);
         }
         let mut cleared = Vec::new();
         for (id, end_info) in changed {
             let name = self.scopes.current().flow.name(id).clone();
             if writes.names.contains(&name) {
                 self.scopes.current_mut().flow.write(id, Some(end_info));
-            } else if let Some(normal_info) = normal.get(id) {
+            } else if let Some(normal_idx) = self
+                .scopes
+                .current()
+                .flow_info_of(id)
+                .map(|info| info.idx())
+            {
                 let attributes = writes.facets.get(&name).expect(
                     "a changed name that the `finally` body does not assign has facet writes",
                 );
-                let normal_idx = self.flow_idx_key(&name, normal_info.idx());
+                let normal_idx = self.flow_idx_key(&name, normal_idx);
                 let idx = self.insert_binding(
                     Key::FinallyFacets(Box::new((name.clone(), range))),
                     Binding::ClearFacets(Box::new((
@@ -6501,23 +6541,25 @@ impl<'a> BindingsBuilder<'a> {
             }
         }
         let mut instance_attribute_initialization = normal.facts.instance_attribute_initialization;
-        for (name, status) in end.facts.instance_attribute_initialization {
-            if start.facts.instance_attribute_initialization.get(&name) != Some(&status) {
+        for (name, status) in end.instance_attribute_initialization {
+            if start_facts.instance_attribute_initialization.get(&name) != Some(&status) {
                 instance_attribute_initialization.insert(name, status);
             }
         }
-        self.scopes.current_mut().flow.facts = PathFacts {
+        let flow = &mut self.scopes.current_mut().flow;
+        flow.facts = PathFacts {
             instance_attribute_initialization,
-            has_terminated: end.facts.has_terminated || normal.facts.has_terminated,
-            terminated_by_raise: if end.facts.has_terminated {
-                end.facts.terminated_by_raise
+            has_terminated: end.has_terminated || normal.facts.has_terminated,
+            terminated_by_raise: if end.has_terminated {
+                end.terminated_by_raise
             } else {
                 normal.facts.terminated_by_raise
             },
-            is_definitely_unreachable: end.facts.is_definitely_unreachable
+            is_definitely_unreachable: end.is_definitely_unreachable
                 || normal.facts.is_definitely_unreachable,
-            ..end.facts
+            ..end
         };
+        flow.release(mark);
         for (name, idx) in cleared {
             self.scopes.narrow_in_current_flow(Hashed::new(&name), idx);
         }

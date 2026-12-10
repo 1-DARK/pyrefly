@@ -104,48 +104,6 @@ pub(super) struct Delta {
     pub(super) facts: PathFacts,
 }
 
-/// A copy of a path: its names' entries, by id, and its facts.
-#[derive(Debug, Clone, Default)]
-pub(super) struct Flow {
-    pub(super) entries: Vec<Option<FlowInfo>>,
-    pub(super) facts: PathFacts,
-}
-
-impl Flow {
-    pub(super) fn get(&self, id: NameId) -> Option<&FlowInfo> {
-        self.entries.get(id.index())?.as_ref()
-    }
-
-    /// The names with an entry, by id, and their entries, to change.
-    pub(super) fn iter_mut(&mut self) -> impl Iterator<Item = (NameId, &mut FlowInfo)> {
-        self.entries
-            .iter_mut()
-            .enumerate()
-            .filter_map(|(i, info)| Some((NameId(i as u32), info.as_mut()?)))
-    }
-
-    /// The names with an entry, by id, and their entries.
-    pub(super) fn iter(&self) -> impl Iterator<Item = (NameId, &FlowInfo)> {
-        self.entries
-            .iter()
-            .enumerate()
-            .filter_map(|(i, info)| Some((NameId(i as u32), info.as_ref()?)))
-    }
-
-    /// The path as a delta that writes every name the scope had when it was copied.
-    pub(super) fn into_delta(self) -> Delta {
-        Delta {
-            entries: self
-                .entries
-                .into_iter()
-                .enumerate()
-                .map(|(i, info)| (NameId(i as u32), info))
-                .collect(),
-            facts: self.facts,
-        }
-    }
-}
-
 /// The flow state of one scope (see the module documentation).
 #[derive(Debug, Clone, Default)]
 pub(super) struct ScopeFlow {
@@ -348,36 +306,6 @@ impl ScopeFlow {
             self.scratch[id.index()] = u32::MAX;
         }
         (ids, table)
-    }
-
-    /// Write the entries of `flow` that differ from the current path's.
-    pub(super) fn write_entries(&mut self, flow: &Flow) {
-        for i in 0..self.slots.len() {
-            let id = NameId(i as u32);
-            let target = flow.get(id);
-            let unchanged = match (self.slots[i].info.as_ref(), target) {
-                (Some(current), Some(target)) => current.is_unchanged_from(target),
-                (current, target) => current.is_none() && target.is_none(),
-            };
-            if !unchanged {
-                self.write(id, target.cloned());
-            }
-        }
-    }
-
-    /// The entries at `mark`, an open mark.
-    pub(super) fn snapshot_at(&self, mark: Mark) -> Vec<Option<FlowInfo>> {
-        self.ids()
-            .map(|id| self.get_at(mark, id).cloned())
-            .collect()
-    }
-
-    /// A copy of the current path.
-    pub(super) fn snapshot(&self) -> Flow {
-        Flow {
-            entries: self.slots.iter().map(|slot| slot.info.clone()).collect(),
-            facts: self.facts.clone(),
-        }
     }
 
     /// The entries of the names in this scope at its end, in the order the scope first wrote

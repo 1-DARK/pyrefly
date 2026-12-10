@@ -1313,6 +1313,18 @@ fn flow_merges(c: &mut Criterion) {
                     .chain((0..5000).map(|k| format!("        w{k} = {k}\n"))),
             ),
         ),
+        // Early exits from a `try` statement, each of which its `finally` body runs on.
+        (
+            "returns_through_finally_1k",
+            long_function(
+                200,
+                iter::once("    try:\n".to_owned())
+                    .chain((0..1000).map(|k| {
+                        format!("        if c == {k}:\n            return v{}\n", k % 200)
+                    }))
+                    .chain(iter::once("    finally:\n        v0 = 0\n".to_owned())),
+            ),
+        ),
         (
             "nested_branches_and_loops_100",
             long_function(50, {
