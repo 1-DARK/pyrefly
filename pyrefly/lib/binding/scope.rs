@@ -684,48 +684,23 @@ pub(crate) struct Flow {
 }
 
 impl Flow {
-    /// Replace a value and invalidate all relationships that depend on its previous value.
-    fn define_value(
-        &mut self,
-        name: Hashed<&Name>,
-        idx: Idx<Key>,
-        style: FlowStyle,
-        in_loop: bool,
-    ) {
-        self.facts.excluded_none_pairs.invalidate(name.key());
-        // Reassigning a guarded name keeps it initialized, so only a guard write invalidates.
-        // An active fact stays true because its name is initialized on this path.
-        self.facts
-            .guarded_initializations
-            .retain(|fact| fact.active || fact.guard != **name.key());
-        match self.info.entry_hashed(name.cloned()) {
-            Entry::Vacant(e) => {
-                e.insert(FlowInfo::new_value(idx, style));
-            }
-            Entry::Occupied(mut e) => {
-                *e.get_mut() = e.get().updated_value(idx, style, in_loop);
-            }
-        }
+    fn reserve(&mut self, additional: usize) {
+        self.info.reserve(additional);
     }
 
-    fn get_info(&self, name: &Name) -> Option<&FlowInfo> {
-        self.info.get(name)
+    /// The entries of the names in this scope at its end.
+    fn final_entries(&self) -> impl Iterator<Item = (&Name, &FlowInfo)> {
+        self.info.iter()
     }
 
-    fn get_info_hashed(&self, name: Hashed<&Name>) -> Option<&FlowInfo> {
+    /// A name's entry, for a reader at the end of the scope.
+    fn final_entry(&self, name: Hashed<&Name>) -> Option<&FlowInfo> {
         self.info.get_hashed(name)
     }
 
-    fn get_value(&self, name: &Name) -> Option<&FlowValue> {
-        self.get_info(name)?.value()
-    }
-
-    fn get_value_hashed(&self, name: Hashed<&Name>) -> Option<&FlowValue> {
-        self.get_info_hashed(name)?.value()
-    }
-
-    fn get_value_mut(&mut self, name: &Name) -> Option<&mut FlowValue> {
-        self.info.get_mut(name)?.value_mut()
+    /// Whether the current path has an entry for the name.
+    fn contains(&self, name: Hashed<&Name>) -> bool {
+        self.info.contains_key_hashed(name)
     }
 }
 
@@ -958,10 +933,6 @@ impl FlowInfo {
 
     fn value(&self) -> Option<&FlowValue> {
         self.value.as_ref()
-    }
-
-    fn value_mut(&mut self) -> Option<&mut FlowValue> {
-        self.value.as_mut()
     }
 
     fn initialized(&self) -> InitializationStatus {
@@ -1897,7 +1868,7 @@ impl Scope {
         };
         parameters
             .keys()
-            .filter_map(|name| match self.flow.get_info(name)?.narrow {
+            .filter_map(|name| match self.flow_info(Hashed::new(name))?.narrow {
                 Some(FlowNarrow {
                     idx: FlowIdx::Key(idx),
                 }) => Some(idx),
@@ -1936,6 +1907,46 @@ impl Scope {
     }
 }
 
+impl Scope {
+    /// A name's entry on the current path.
+    fn flow_info(&self, name: Hashed<&Name>) -> Option<&FlowInfo> {
+        self.flow.info.get_hashed(name)
+    }
+
+    fn flow_value(&self, name: Hashed<&Name>) -> Option<&FlowValue> {
+        self.flow_info(name)?.value()
+    }
+
+    /// Write a name's entry, computed from its current one.
+    fn update_flow(
+        &mut self,
+        name: Hashed<&Name>,
+        update: impl FnOnce(Option<&FlowInfo>) -> Option<FlowInfo>,
+    ) {
+        if let Some(info) = update(self.flow_info(name)) {
+            self.flow.info.insert_hashed(name.cloned(), info);
+        }
+    }
+
+    /// Replace a value and invalidate all relationships that depend on its previous value.
+    fn define_value(&mut self, name: Hashed<&Name>, idx: Idx<Key>, style: FlowStyle) {
+        let in_loop = !self.loops.is_empty();
+        self.flow.facts.excluded_none_pairs.invalidate(name.key());
+        // Reassigning a guarded name keeps it initialized, so only a guard write invalidates.
+        // An active fact stays true because its name is initialized on this path.
+        self.flow
+            .facts
+            .guarded_initializations
+            .retain(|fact| fact.active || fact.guard != **name.key());
+        self.update_flow(name, |info| {
+            Some(match info {
+                None => FlowInfo::new_value(idx, style),
+                Some(info) => info.updated_value(idx, style, in_loop),
+            })
+        });
+    }
+}
+
 #[derive(Clone, Debug)]
 struct ScopeTreeNode {
     scope: Scope,
@@ -1964,7 +1975,7 @@ impl ScopeTreeNode {
             flow_barrier = max(flow_barrier, hit_barrier);
         }
         if flow_barrier < FlowBarrier::BlockFlow {
-            for info in self.scope.flow.info.values() {
+            for (_, info) in self.scope.flow.final_entries() {
                 if let Some(value) = info.value() {
                     visitor(value.idx.after_loops());
                 }
@@ -2136,7 +2147,7 @@ impl Scopes {
                 continue;
             }
             let is_module = matches!(scope.kind, ScopeKind::Module);
-            if let Some(flow_info) = scope.flow.get_info_hashed(name) {
+            if let Some(flow_info) = scope.flow_info(name) {
                 if Self::outer_capture_not_reassigned_after(scope, name, inner_fn_range) {
                     return OuterCaptureInfo {
                         // Don't propagate value bindings from module scope.
@@ -2510,7 +2521,7 @@ impl Scopes {
         &self,
         name: &Name,
     ) -> Option<(FlowIdx, Idx<KeyDecoratedFunction>, bool)> {
-        if let Some(value) = self.current().flow.get_value(name)
+        if let Some(value) = self.current().flow_value(Hashed::new(name))
             && let FlowStyle::FunctionDef {
                 function_idx: fidx,
                 is_overload,
@@ -2594,7 +2605,7 @@ impl Scopes {
             scope.relations_start =
                 last_finally_or_class.map_or(TextSize::new(0), |range| range.end());
             // Presize the flow, as its likely to need as much space as static.
-            scope.flow.info.reserve(scope.stat.0.len());
+            scope.flow.reserve(scope.stat.0.len());
         };
         if top_level {
             // In the top-level scope, `global` does nothing and `nonlocal` always fails, so we can
@@ -2822,7 +2833,7 @@ impl Scopes {
                 // Class bodies see local values, but enclosed functions skip the class namespace.
                 ScopeKind::Class(_)
                     if i + 1 == self.scopes.len()
-                        && scope.flow.info.get(receiver).is_some_and(|info| {
+                        && scope.flow_info(Hashed::new(receiver)).is_some_and(|info| {
                             info.value().is_some()
                                 && info.initialized() != InitializationStatus::Uninitialized
                         }) =>
@@ -3125,14 +3136,12 @@ impl Scopes {
     /// A caller of this function promises to create a binding for `idx`.
     pub(crate) fn narrow_in_current_flow(&mut self, name: Hashed<&Name>, idx: Idx<Key>) {
         let in_loop = self.loop_depth() != 0;
-        match self.current_mut().flow.info.entry_hashed(name.cloned()) {
-            Entry::Vacant(e) => {
-                e.insert(FlowInfo::new_narrow(idx));
-            }
-            Entry::Occupied(mut e) => {
-                *e.get_mut() = e.get().updated_narrow(idx, in_loop);
-            }
-        }
+        self.current_mut().update_flow(name, |info| {
+            Some(match info {
+                None => FlowInfo::new_narrow(idx),
+                Some(info) => info.updated_narrow(idx, in_loop),
+            })
+        });
     }
 
     /// Build additional operations from relationships valid at their creation sites.
@@ -3188,10 +3197,7 @@ impl Scopes {
         idx: Idx<Key>,
         style: FlowStyle,
     ) -> Option<NameWriteInfo> {
-        let in_loop = self.loop_depth() != 0;
-        self.current_mut()
-            .flow
-            .define_value(name, idx, style, in_loop);
+        self.current_mut().define_value(name, idx, style);
         let static_info = self.current().stat.0.get_hashed(name)?;
         Some(static_info.as_name_write_info())
     }
@@ -3232,7 +3238,7 @@ impl Scopes {
     }
 
     pub(crate) fn get_current_flow_idx(&self, name: &Name) -> Option<FlowIdx> {
-        self.current().flow.get_value(name).map(|v| v.idx)
+        self.current().flow_value(Hashed::new(name)).map(|v| v.idx)
     }
 
     /// PEP 572: walrus operators inside comprehensions bind to the enclosing
@@ -3247,11 +3253,7 @@ impl Scopes {
         let len = self.scopes.len();
         for i in (0..len - 1).rev() {
             if !matches!(self.scopes[i].scope.kind, ScopeKind::Comprehension) {
-                let in_loop = !self.scopes[i].scope.loops.is_empty();
-                self.scopes[i]
-                    .scope
-                    .flow
-                    .define_value(name, idx, style, in_loop);
+                self.scopes[i].scope.define_value(name, idx, style);
                 // The enclosing scope's static table can lack the name, for example in a
                 // lambda (its static table holds only its parameters) or a parameter
                 // default. Then there is no write info.
@@ -3274,20 +3276,17 @@ impl Scopes {
             .facts
             .guarded_initializations
             .retain(|fact| fact.name != *name && (fact.active || fact.guard != *name));
-        if let Some(value) = scope.flow.get_value_mut(name) {
-            value.style = FlowStyle::Uninitialized;
-        }
+        scope.update_flow(Hashed::new(name), |info| {
+            let mut info = info?.clone();
+            info.value.as_mut()?.style = FlowStyle::Uninitialized;
+            Some(info)
+        });
         scope.deleted_names.insert(name.clone());
     }
 
     fn get_flow_info(&self, name: &Name) -> Option<&FlowInfo> {
         let name = Hashed::new(name);
-        for scope in self.iter_rev() {
-            if let Some(flow) = scope.flow.get_info_hashed(name) {
-                return Some(flow);
-            }
-        }
-        None
+        self.iter_rev().find_map(|scope| scope.flow_info(name))
     }
 
     /// Get the flow style for `name` in the current scope.
@@ -3295,7 +3294,7 @@ impl Scopes {
     /// Returns `None` if there is no current flow (which may mean the
     /// name is uninitialized in the current scope, or is not in scope at all).
     pub(crate) fn current_flow_style(&self, name: &Name) -> Option<FlowStyle> {
-        Some(self.current().flow.get_info(name)?.value()?.style.clone())
+        Some(self.current().flow_value(Hashed::new(name))?.style.clone())
     }
 
     /// Get the flow idx for `name` in the current scope.
@@ -3303,7 +3302,7 @@ impl Scopes {
     /// Returns `None` if there is no current flow (which may mean the
     /// name is uninitialized in the current scope, or is not in scope at all).
     pub(crate) fn current_flow_idx(&self, name: &Name) -> Option<FlowIdx> {
-        Some(self.current().flow.get_info(name)?.value()?.idx)
+        Some(self.current().flow_value(Hashed::new(name))?.idx)
     }
 
     /// Get the flow idx for `name` in the current fork's **base** flow (the flow captured
@@ -3315,7 +3314,7 @@ impl Scopes {
     ///
     /// Returns `None` if there is no active fork or the name is not in the base flow.
     pub(crate) fn current_fork_base_idx(&self, name: &Name) -> Option<FlowIdx> {
-        Some(self.current().forks.last()?.base.get_info(name)?.idx())
+        Some(self.current().forks.last()?.base.info.get(name)?.idx())
     }
 
     /// Record the names that the current branch initializes, given the narrows that decide
@@ -3335,10 +3334,10 @@ impl Scopes {
         if scope.flow.facts.has_terminated || fork.range.start() < scope.relations_start {
             return Vec::new();
         }
-        let Some(base_value) = fork.base.get_value(guard) else {
+        let Some(base_value) = fork.base.info.get(guard).and_then(|info| info.value()) else {
             return Vec::new();
         };
-        let current_value = scope.flow.get_value(guard);
+        let current_value = scope.flow_value(Hashed::new(guard));
         if Some(base_value.idx) != current_value.map(|value| value.idx) {
             return Vec::new();
         }
@@ -3351,7 +3350,8 @@ impl Scopes {
                 if info.initialized() == InitializationStatus::Initialized
                     && !fork
                         .base
-                        .get_info(name)
+                        .info
+                        .get(name)
                         .is_some_and(|base| base.initialized() == InitializationStatus::Initialized)
                 {
                     Some(GuardedInitialization {
@@ -3370,15 +3370,15 @@ impl Scopes {
 
     /// Add initialization facts after merging the branches that established them.
     pub(crate) fn add_guarded_initializations(&mut self, facts: Vec<GuardedInitialization>) {
-        let flow = &mut self.current_mut().flow;
+        let scope = self.current_mut();
         for fact in facts {
             // A sibling branch can change the guard before control reaches the merge.
-            if flow
-                .get_value(&fact.guard)
+            if scope
+                .flow_value(Hashed::new(&fact.guard))
                 .is_some_and(|value| value.idx == fact.guard_value)
-                && !flow.facts.guarded_initializations.contains(&fact)
+                && !scope.flow.facts.guarded_initializations.contains(&fact)
             {
-                flow.facts.guarded_initializations.push(fact);
+                scope.flow.facts.guarded_initializations.push(fact);
             }
         }
     }
@@ -3444,8 +3444,7 @@ impl Scopes {
         assert!(matches!(module_scope.scope.kind, ScopeKind::Module));
         module_scope
             .scope
-            .flow
-            .get_value(name)
+            .flow_value(Hashed::new(name))
             .map(|value| value.idx)
             == Some(current_idx)
     }
@@ -3453,10 +3452,7 @@ impl Scopes {
     /// Look up the FlowStyle for `name`, skipping class body scopes
     pub(crate) fn flow_style_for_name(&self, name: &Name) -> Option<FlowStyle> {
         let hashed = Hashed::new(name);
-        self.visit_scopes(|view| {
-            let value = view.scope.flow.get_info_hashed(hashed)?.value()?;
-            Some(value.style.clone())
-        })
+        self.visit_scopes(|view| Some(view.scope.flow_value(hashed)?.style.clone()))
     }
 
     /// Look up either `name` or `base_name.name` in the current scope, assuming we are
@@ -4197,7 +4193,7 @@ impl Scopes {
                     // Mutable captures are not actually owned by the class scope, and do not become attributes.
                 } else if let Some(value) = class_body
                     .flow
-                    .get_info_hashed(name)
+                    .final_entry(name)
                     .and_then(|flow| flow.value())
                 {
                     let definition = match &value.style {
@@ -4478,7 +4474,7 @@ impl Scopes {
     /// the same root (like `import foo.bar; import foo.baz`) are that the sub-modules
     /// will be added as attributes of `foo`.
     pub(crate) fn existing_module_import_at(&self, module_name: &Name) -> Option<FlowIdx> {
-        match self.current().flow.get_value(module_name) {
+        match self.current().flow_value(Hashed::new(module_name)) {
             Some(value) if matches!(value.style, FlowStyle::MergeableImport(..)) => Some(value.idx),
             _ => None,
         }
@@ -4565,7 +4561,7 @@ impl Scopes {
                             static_info.char_mask,
                             lookup_depth,
                         ),
-                        || !flow_checked || scope.flow.get_info_hashed(name).is_some(),
+                        || !flow_checked || scope.flow.contains(name),
                     );
                 }
                 None::<()>
@@ -4634,7 +4630,7 @@ impl Scopes {
                     }
                 }
 
-                let flow_info = scope.flow.get_info_hashed(name);
+                let flow_info = scope.flow_info(name);
                 if let Some(flow_info) = flow_info
                     && flow_barrier < FlowBarrier::BlockFlow
                 {
@@ -4789,7 +4785,7 @@ impl Scopes {
         name: Hashed<&Name>,
         kind: MutableCaptureKind,
     ) -> Result<(Key, Option<ModuleName>), MutableCaptureError> {
-        if self.current().flow.get_info_hashed(name).is_some() {
+        if self.current().flow.contains(name) {
             return match kind {
                 MutableCaptureKind::Global => Err(MutableCaptureError::AssignedBeforeGlobal),
                 MutableCaptureKind::Nonlocal => Err(MutableCaptureError::AssignedBeforeNonlocal),
@@ -4848,7 +4844,7 @@ impl ScopeTrace {
                 continue;
             }
 
-            let exportable = match scope.flow.get_value_hashed(name) {
+            let exportable = match scope.flow.final_entry(name).and_then(|info| info.value()) {
                 Some(FlowValue { idx: key, .. }) => {
                     if let Some(ann) = static_info.annotation() {
                         Exportable::Initialized(key.after_loops(), Some(ann))
@@ -5106,7 +5102,7 @@ impl<'a> BindingsBuilder<'a> {
                 {
                     return None;
                 }
-                let after = self.scopes.current().flow.info.get(name)?;
+                let after = self.scopes.current().flow_info(Hashed::new(name))?;
                 let (before_value, after_value) = (before.value()?, after.value()?);
                 // A loop-head value is a phi, not a parameter or an assignment.
                 let (
