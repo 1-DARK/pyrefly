@@ -1026,6 +1026,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     TypeInfo::of_ty(self.heap.mk_type_of(ty))
                 } else {
                     let base = self.expr_infer_impl(&x.value, None, errors, type_form_context);
+                    self.record_typed_dict_key_index(base.ty(), &x.slice);
                     if let Type::Forall(forall) = base.ty()
                         && matches!(forall.body, Forallable::TypeAlias(_))
                     {
@@ -1499,7 +1500,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     )
                 }
             }
-            Expr::Dict(x) => self.dict_infer(&x.items, hint, x.range, errors, iteration_element),
+            Expr::Dict(x) => {
+                self.dict_infer(&x.items, true, hint, x.range, errors, iteration_element)
+            }
             Expr::Set(x) => self.infer_with_decomposed_hint(
                 hint,
                 |hint| self.decompose_set(hint),
@@ -1820,7 +1823,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         self.check_pytorch_redundant_to_call(callee.expr, &callee.ty, errors);
         self.check_sqlalchemy_keyword_call(callee.expr, errors);
         if let Some(d) = self.call_to_dict(&callee.ty, &callee.expr.arguments) {
-            self.dict_infer(&d, hint, callee.expr.range(), errors, None)
+            self.dict_infer(&d, false, hint, callee.expr.range(), errors, None)
         } else if let Some(ty) = ["get", "setdefault", "pop"].into_iter().find_map(|method| {
             self.anonymous_typed_dict_method_with_literal(
                 &callee.expr.func,
@@ -2494,9 +2497,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         })
     }
 
+    /// Infers a dict from `items`, which come from a dict display if `is_display` holds, and
+    /// otherwise from the keywords of a `dict(...)` call.
     fn dict_infer(
         &self,
         items: &[DictItem],
+        is_display: bool,
         hint: Option<HintRef>,
         range: TextRange,
         errors: &ErrorCollector,
@@ -2536,6 +2542,15 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     }
                 };
                 if use_hint {
+                    // A key names a field only if the dict passes the check. Overload resolution
+                    // checks an argument against each overload, and the keys of a failed check
+                    // must not become references. The keys of `dict(x=1)` are keyword names,
+                    // not string literals.
+                    if is_display && !check_errors.has_hard() {
+                        for key in items.iter().filter_map(|item| item.key.as_ref()) {
+                            self.record_typed_dict_key_index(hint_ty, key);
+                        }
+                    }
                     if let Some(hint_errors) = hint.errors() {
                         hint_errors.extend(check_errors);
                     }

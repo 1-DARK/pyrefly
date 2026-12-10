@@ -3191,26 +3191,34 @@ impl<'a> Transaction<'a> {
         Ok(Some(defs))
     }
 
-    /// Return the declared TypedDict and key when the cursor is on a string subscript.
-    fn typed_dict_key_at(
+    /// Return the declared TypedDict and the key when the cursor is on a string key of a
+    /// subscript or a dict display whose type is that TypedDict.
+    fn typed_dict_key_at<'n>(
         &self,
         handle: &Handle,
-        position: TextSize,
-        covering_nodes: &[AnyNodeRef],
-    ) -> Option<(ClassType, Name)> {
-        let subscript = covering_nodes.iter().find_map(|node| match node {
-            AnyNodeRef::ExprSubscript(subscript) => Some(subscript),
+        covering_nodes: &[AnyNodeRef<'n>],
+    ) -> Option<(ClassType, &'n ExprStringLiteral)> {
+        let (key, parent) = covering_nodes.windows(2).find_map(|nodes| match nodes {
+            [AnyNodeRef::ExprStringLiteral(key), parent] => Some((*key, *parent)),
             _ => None,
         })?;
-        let Expr::StringLiteral(key) = subscript.slice.as_ref() else {
-            return None;
+        let typed_dict_range = match parent {
+            AnyNodeRef::ExprSubscript(subscript) if subscript.slice.range() == key.range() => {
+                subscript.value.range()
+            }
+            AnyNodeRef::ExprDict(dict)
+                if dict.items.iter().any(|item| {
+                    item.key
+                        .as_ref()
+                        .is_some_and(|item_key| item_key.range() == key.range())
+                }) =>
+            {
+                dict.range()
+            }
+            _ => return None,
         };
-        if !key.range().contains(position) {
-            return None;
-        }
 
-        let name = Name::new(key.value.to_str());
-        let base_type = self.get_type_trace(handle, subscript.value.range())?;
+        let base_type = self.get_type_trace(handle, typed_dict_range)?;
         let (Type::ClassType(typed_dict) | Type::PartialTypedDict(typed_dict)) = &base_type else {
             return None;
         };
@@ -3220,7 +3228,7 @@ impl<'a> Transaction<'a> {
         {
             return None;
         }
-        Some((typed_dict.clone(), name))
+        Some((typed_dict.clone(), key))
     }
 
     /// Resolve a TypedDict key to its field declaration.
@@ -3958,9 +3966,8 @@ impl<'a> Transaction<'a> {
                         }),
                     };
                 }
-                if let Some((typed_dict, name)) =
-                    self.typed_dict_key_at(handle, position, &covering_nodes)
-                {
+                if let Some((typed_dict, key)) = self.typed_dict_key_at(handle, &covering_nodes) {
+                    let name = Name::new(key.value.to_str());
                     return match self.find_definition_for_typed_dict_key(handle, &typed_dict, &name)
                     {
                         Some(definition) => Ok(vec1![definition]),
@@ -5129,11 +5136,19 @@ impl<'a> Transaction<'a> {
                     return None;
                 }
             }
-            entry.map(|entry| entry.range).or_else(|| {
-                bindings
-                    .dunder_slots_entry_at(position)
-                    .map(|entry| entry.name.range)
-            })
+            entry
+                .map(|entry| entry.range)
+                .or_else(|| {
+                    bindings
+                        .dunder_slots_entry_at(position)
+                        .map(|entry| entry.name.range)
+                })
+                .or_else(|| {
+                    let ast = self.get_ast(handle)?;
+                    let (_, key) =
+                        self.typed_dict_key_at(handle, &Ast::locate_node(&ast, position))?;
+                    Some(key.as_single_part_string()?.content_range())
+                })
         } else {
             None
         };
@@ -5151,13 +5166,19 @@ impl<'a> Transaction<'a> {
             .map(Vec1::into_vec)
             .unwrap_or_default();
 
-        if symbol_literal_range.is_some()
-            && (definitions.is_empty()
-                || definitions
-                    .iter()
-                    .any(|definition| definition.module.path().is_bundled()))
-        {
-            return None;
+        // Renaming a string rewrites its text, so each definition must spell that same text. A
+        // field of a functional TypedDict is declared by a string literal, quotes included.
+        if let Some(literal_range) = symbol_literal_range {
+            let module = self.get_module_info(handle)?;
+            let literal = module.code_at(literal_range);
+            if definitions.is_empty()
+                || definitions.iter().any(|definition| {
+                    definition.module.path().is_bundled()
+                        || definition.module.code_at(definition.definition_range) != literal
+                })
+            {
+                return None;
+            }
         }
 
         for FindDefinitionItemWithDocstring {

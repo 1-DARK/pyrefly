@@ -7708,6 +7708,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         errors: &ErrorCollector,
     ) -> (Type, Type) {
         let base = self.expr_infer(&subscript.value, errors);
+        self.record_typed_dict_key_index(&base, &subscript.slice);
         let slice_ty = self.expr_infer(&subscript.slice, errors);
         let assigned_ty = self.distribute_over_union(&base, |base| {
             self.distribute_over_union(&slice_ty, |key| {
@@ -9157,6 +9158,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             }
             Expr::Subscript(x) => {
                 let base = self.expr_infer(&x.value, errors);
+                self.record_typed_dict_key_index(&base, &x.slice);
                 let slice_ty = self.expr_infer(&x.slice, errors);
                 self.map_over_union(&base, |base| {
                     self.map_over_union(&slice_ty, |key| match (base, key) {

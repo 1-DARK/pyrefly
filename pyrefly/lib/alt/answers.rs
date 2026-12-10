@@ -62,6 +62,7 @@ use pyrefly_util::display::DisplayWithCtx;
 use pyrefly_util::lock::Mutex;
 use pyrefly_util::uniques::UniqueFactory;
 use pyrefly_util::visit::VisitMut;
+use ruff_python_ast::Expr;
 use ruff_python_ast::name::Name;
 use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
@@ -182,8 +183,8 @@ pub(crate) enum AttributeReferenceKind {
     /// constructor protocol, as in `Foo()` reaching `Foo.__init__`. Only class construction
     /// is recorded this way; calling an instance through its `__call__` is not.
     ConstructorCall,
-    /// A string literal that names the attribute, such as an entry in the owning class's
-    /// `__slots__` binding.
+    /// A string literal that names the attribute: an entry in the owning class's `__slots__`
+    /// binding, or a key of a TypedDict whose field the attribute is.
     StringLiteral,
     /// A keyword argument to a synthesized initializer that refers to a class field.
     KeywordArgument,
@@ -2239,6 +2240,33 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 },
             );
         }
+    }
+
+    /// Records a string literal `key` of a subscript or a dict display, whose value has type `ty`,
+    /// as a reference to the field that it names in each declared TypedDict in `ty`.
+    pub(crate) fn record_typed_dict_key_index(&self, ty: &Type, key: &Expr) {
+        if self.current().index.is_none() {
+            return;
+        }
+        // The reference is the text inside the quotes, which only a single-part literal has.
+        let Expr::StringLiteral(key) = key else {
+            return;
+        };
+        let Some(key) = key.as_single_part_string() else {
+            return;
+        };
+        self.map_over_union(ty, |ty| {
+            if let Type::ClassType(cls) | Type::PartialTypedDict(cls) = ty
+                && self.is_typed_dict_class(cls.class_object())
+            {
+                self.record_attribute_definition_index(
+                    &Type::ClassDef(cls.class_object().dupe()),
+                    &Name::new(key.as_str()),
+                    key.content_range(),
+                    AttributeReferenceKind::StringLiteral,
+                );
+            }
+        });
     }
 
     pub(crate) fn record_attribute_definition_index(
