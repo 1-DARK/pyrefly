@@ -1024,6 +1024,7 @@ fn resolve_dunder_all(body: &[Stmt], module_info: &Module) -> Option<HashSet<Nam
         body,
         module_info.name(),
         module_info.path().is_init(),
+        true,
         SysInfo::default(),
     );
     if !matches!(defs.dunder_all.kind, DunderAllKind::Specified) {

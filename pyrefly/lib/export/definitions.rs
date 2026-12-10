@@ -370,6 +370,8 @@ impl DunderAllEntry {
 struct DefinitionsBuilder {
     module_name: ModuleName,
     is_init: bool,
+    /// Whether the statements are in a module's top-level scope, where `global` does nothing.
+    is_module_scope: bool,
     sys_info: SysInfo,
     inner: Definitions,
     in_main_guard: bool,
@@ -437,12 +439,14 @@ impl Definitions {
         x: &[Stmt],
         module_name: ModuleName,
         is_init: bool,
+        is_module_scope: bool,
         sys_info: SysInfo,
     ) -> Self {
         let mut builder = DefinitionsBuilder {
             module_name,
             sys_info,
             is_init,
+            is_module_scope,
             inner: Definitions::default(),
             in_main_guard: false,
             in_environment_branch: false,
@@ -853,6 +857,9 @@ impl DefinitionsBuilder {
                     );
                 }
             }
+            // `global` does nothing at module scope. Recording it would hide the real definitions
+            // of its names, because a mutable capture is the lowest style.
+            Stmt::Global(_) if self.is_module_scope => {}
             Stmt::Global(x) => {
                 for name in &x.names {
                     self.add_name(
@@ -1187,8 +1194,13 @@ impl DefinitionsBuilder {
                 // they define or star-import are chosen by the environment too.
                 for (range, _, body) in Ast::if_branches(x) {
                     if !walked.contains(&range) && chosen_by_environment(range) {
-                        let skipped =
-                            Definitions::new(body, self.module_name, self.is_init, sys_info);
+                        let skipped = Definitions::new(
+                            body,
+                            self.module_name,
+                            self.is_init,
+                            self.is_module_scope,
+                            sys_info,
+                        );
                         // The scan rules out nested suites by the configuration too, and
                         // records what they define.
                         self.inner.environment_names.extend(
@@ -1353,6 +1365,7 @@ mod tests {
             &Ast::parse(contents, PySourceType::Python).0.body,
             module_name,
             is_init,
+            true,
             SysInfo::default(),
         );
         res.dunder_all.entries.iter_mut().for_each(unrange);
@@ -1517,6 +1530,7 @@ def bar(x: str) -> str: ...
             &Ast::parse(source, PySourceType::Python).0.body,
             ModuleName::from_str("main"),
             false,
+            true,
             SysInfo::default(),
         );
         let entries = defs
@@ -1726,20 +1740,33 @@ del (y := {"x": 42})["x"]
 
     #[test]
     fn test_unused_mutable_captures() {
-        // These are illegal at the top-level, but they can occur in functions
-        // and the definitions extraction works the same way.
-        let defs = calculate_unranged_definitions(
-            r#"
-global x
-nonlocal y
-x = 5
-"#,
+        // The statements are in a function body, where `global` and `nonlocal` capture names
+        // from enclosing scopes.
+        let defs = Definitions::new(
+            &Ast::parse("global x\nnonlocal y\nx = 5\n", PySourceType::Python)
+                .0
+                .body,
             ModuleName::from_str("derp"),
             true,
+            false,
+            SysInfo::default(),
         );
         assert_definition_names(&defs, &["x", "y"]);
         let x = defs.definitions.get(&Name::new_static("x")).unwrap();
         assert!(!x.needs_anywhere);
+    }
+
+    #[test]
+    fn test_global_at_module_scope() {
+        let defs = calculate_unranged_definitions_with_defaults(
+            r#"
+global x, y
+def x(): ...
+"#,
+        );
+        assert_definition_names(&defs, &["x"]);
+        let x = defs.definitions.get(&Name::new_static("x")).unwrap();
+        assert_eq!(x.style, DefinitionStyle::Unannotated(SymbolKind::Function));
     }
 
     #[test]

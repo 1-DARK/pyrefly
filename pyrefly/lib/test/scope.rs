@@ -529,14 +529,6 @@ def lex():
 );
 
 testcase!(
-    test_global_not_found,
-    r#"
-x: str = ""
-global a  # E: Could not find name `a`
-"#,
-);
-
-testcase!(
     test_global_assign_without_module_definition,
     r#"
 def set_workload_id(value: str) -> None:
@@ -593,10 +585,23 @@ def f() -> None:
 );
 
 testcase!(
-    test_global_assign_at_module_top_level_still_errors,
+    test_global_at_module_scope,
     r#"
-global a  # E: Could not find name `a`
+from typing import assert_type, Literal
+global a, f, unbound
 a = 1
+def f() -> int: ...
+assert_type(a, Literal[1])
+assert_type(f(), int)
+print(unbound)  # E: Could not find name `unbound`
+"#,
+);
+
+testcase!(
+    test_global_at_module_scope_after_assignment,
+    r#"
+a = 1
+global a  # E: `a` was assigned in the current scope before the global declaration
 "#,
 );
 

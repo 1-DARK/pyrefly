@@ -2335,6 +2335,7 @@ impl<'a> BindingsBuilder<'a> {
                             &h.body,
                             self.module_info.name(),
                             self.module_info.path().is_init(),
+                            self.scopes.in_module_scope(),
                             self.sys_info.dupe(),
                         )
                         .definitions
@@ -2456,6 +2457,7 @@ impl<'a> BindingsBuilder<'a> {
                             &x.finalbody,
                             self.module_info.name(),
                             self.module_info.path().is_init(),
+                            self.scopes.in_module_scope(),
                             self.sys_info.dupe(),
                         )
                         .definitions

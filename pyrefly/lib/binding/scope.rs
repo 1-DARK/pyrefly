@@ -554,6 +554,7 @@ impl Static {
             x,
             module_info.name(),
             module_info.path().is_init(),
+            top_level,
             sys_info,
         );
         if top_level {
@@ -2163,6 +2164,10 @@ impl Scopes {
         OuterCaptureInfo::default()
     }
 
+    pub(crate) fn in_module_scope(&self) -> bool {
+        matches!(self.current().kind, ScopeKind::Module)
+    }
+
     pub(crate) fn in_class_body(&self) -> bool {
         match self.current().kind {
             ScopeKind::Class(_) => true,
@@ -2598,7 +2603,7 @@ impl Scopes {
             scope.flow.info.reserve(scope.stat.0.len());
         };
         if top_level {
-            // If we are in the top-level scope, all `global` / `nonlocal` directives fail, so we can
+            // In the top-level scope, `global` does nothing and `nonlocal` always fails, so we can
             // pass `None` to `initialize`
             let current = self.current_mut();
             initialize(current, None);

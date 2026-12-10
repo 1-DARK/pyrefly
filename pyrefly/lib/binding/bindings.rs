@@ -1765,6 +1765,7 @@ impl<'a> BindingsBuilder<'a> {
             body,
             self.module_info.name(),
             self.module_info.path().is_init(),
+            self.scopes.in_module_scope(),
             self.sys_info.dupe(),
         );
         // The scan rules out nested suites by the configuration too, and records what they define.
@@ -2365,10 +2366,9 @@ impl<'a> BindingsBuilder<'a> {
     }
 
     pub(crate) fn declare_mutable_capture(&mut self, name: &Identifier, kind: MutableCaptureKind) {
+        let in_module_scope = self.scopes.in_module_scope();
         // At module scope, `global` changes nothing.
-        if matches!(kind, MutableCaptureKind::Global)
-            && (self.scopes.in_class_body() || !self.scopes.in_module_or_class_top_level())
-        {
+        if matches!(kind, MutableCaptureKind::Global) && !in_module_scope {
             self.global_declarations.insert(name.id.clone());
         }
         // Record any errors finding the identity of the mutable capture, and get a binding
@@ -2384,10 +2384,16 @@ impl<'a> BindingsBuilder<'a> {
                 }
                 Binding::Forward(idx)
             }
+            // The module scope records no capture for `global`, so there is nothing to bind. An
+            // assignment before the declaration is still an error, as it is in CPython.
+            Err(MutableCaptureError::NotFound)
+                if matches!(kind, MutableCaptureKind::Global) && in_module_scope =>
+            {
+                return;
+            }
             Err(error) => {
                 let should_suppress = (matches!(kind, MutableCaptureKind::Nonlocal)
-                    && self.scopes.in_module_or_class_top_level()
-                    && !self.scopes.in_class_body())
+                    && in_module_scope)
                     || (matches!(kind, MutableCaptureKind::Global)
                         && matches!(error, MutableCaptureError::NotFound)
                         && self

@@ -366,6 +366,7 @@ impl InferArgs {
                 &ast.body,
                 handle.module(),
                 handle.path().is_init(),
+                true,
                 *handle.sys_info(),
             );
             let postponed = ast.body.iter().any(|stmt| {

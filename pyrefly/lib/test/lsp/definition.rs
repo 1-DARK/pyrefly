@@ -2224,6 +2224,64 @@ Definition Result:
 }
 
 #[test]
+fn module_level_global_import_test() {
+    let code_provider: &str = r#"
+def g():
+    pass"#;
+    let code_defines: &str = r#"
+global f
+def f():
+    pass"#;
+    let code_reexports: &str = r#"
+global g
+from .provider import g
+"#;
+    let code_test: &str = r#"
+from .defines import f
+from .reexports import g
+
+x = f()
+#   ^
+y = g()
+#   ^
+"#;
+    let report = get_batched_lsp_operations_report(
+        &[
+            ("main", code_test),
+            ("defines", code_defines),
+            ("reexports", code_reexports),
+            ("provider", code_provider),
+        ],
+        get_test_report,
+    );
+    assert_eq!(
+        r#"
+# main.py
+5 | x = f()
+        ^
+Definition Result:
+3 | def f():
+        ^
+
+7 | y = g()
+        ^
+Definition Result:
+2 | def g():
+        ^
+
+
+# defines.py
+
+# reexports.py
+
+# provider.py
+"#
+        .trim(),
+        report.trim()
+    );
+}
+
+#[test]
 fn unresolved_named_import_test() {
     let code: &str = r#"
 from .unresolved_import import f

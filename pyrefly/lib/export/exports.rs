@@ -183,6 +183,7 @@ impl Exports {
             x,
             module_info.name(),
             module_info.path().is_init(),
+            true,
             sys_info,
         );
         let mut declaration_docstrings = SmallMap::new();
@@ -630,7 +631,7 @@ impl Exports {
                     // The final location is this module in several edge cases that can occur analyzing invalid code:
                     // - An invalid import
                     // - A variable defined only by a `del` statement but never initialized
-                    // - A mutable capture at the top-level
+                    // - A `nonlocal` statement at the top-level
                     DefinitionStyle::ImportInvalidRelative
                     | DefinitionStyle::Delete
                     | DefinitionStyle::MutableCapture(..) => ExportLocation::ThisModule(Export {
