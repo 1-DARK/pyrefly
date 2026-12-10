@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any, assert_type, cast, TYPE_CHECKING
 
 import numpy as np
@@ -268,6 +269,26 @@ def test_eye_rectangular_shapes() -> None:
 
 def test_identity_square_shape() -> None:
     assert_shape(np.identity(5).shape, (5, 5))
+
+
+def test_diag_scalar_sequence() -> None:
+    result = np.diag([1.0, 2.0])
+    assert_shape(result.shape, (int, int), runtime=(2, 2))
+
+
+def test_diag_nested_sequence() -> None:
+    matrix = np.diag(((1, 2), (3, 4)), k=1)
+    assert_type(matrix, np.ndarray)
+    assert_shape(matrix.shape, IntTuple, runtime=(1,))
+
+
+def test_diag_empty_sequence() -> None:
+    nested: Sequence[Sequence[float]] = []
+    result = np.diag(nested)
+    assert_type(result, np.ndarray)
+    assert_shape(result.shape, IntTuple, runtime=(0, 0))
+    assert_shape(np.diag([]).shape, IntTuple, runtime=(0, 0))
+    assert_shape(np.diag(()).shape, IntTuple, runtime=(0, 0))
 
 
 def test_diag_vector_default_and_offsets() -> None:

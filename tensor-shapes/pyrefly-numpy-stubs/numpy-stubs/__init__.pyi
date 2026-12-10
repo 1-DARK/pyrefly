@@ -214,7 +214,7 @@ from numpy._shapes import (
     vecdot_shape,
     vecmat_shape,
 )
-from numpy._typing import _ArrayLikeInt_co, ArrayLike, DTypeLike
+from numpy._typing import _ArrayLikeInt_co, _ScalarLike_co, ArrayLike, DTypeLike
 from numpy._typing._extended_precision import (
     complex256 as complex256,
     float128 as float128,
@@ -2218,6 +2218,12 @@ def diag[M: IntVar, N: IntVar, DType, K: Flag[int] = 0](
 def diag[S: _Shape, DType](
     v: ndarray[S, DType], k: int = 0
 ) -> ndarray[IntTuple, DType]: ...
+
+# An empty nested sequence coerces to a one-dimensional array.
+@overload
+def diag(v: Sequence[Sequence[_ScalarLike_co]], k: int = 0) -> ndarray: ...
+@overload
+def diag(v: Sequence[_ScalarLike_co], k: int = 0) -> ndarray[[int, int]]: ...
 @overload
 def arange[N: IntVar](
     stop: Int[N],
