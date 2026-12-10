@@ -3184,7 +3184,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             if let Binding::LoopPhi(phi) = key_binding {
                 // Resolve the prior/default index (value from above the loop).
                 // Uses get_idx::<Key> explicitly since prior_idx is Idx<Key>.
-                let prior_answer = self.get_idx::<Key>(phi.0);
+                let prior_answer = self.get_idx::<Key>(phi.prior);
 
                 // Deep-force to resolve all type variables, matching the
                 // invariant that all iterative answers are deep-forced.

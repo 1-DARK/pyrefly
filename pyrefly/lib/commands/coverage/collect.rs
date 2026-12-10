@@ -560,9 +560,9 @@ fn parse_variables(
                 .iter()
                 .any(|b| involves_import_or_def(bindings, b.value_key, seen)),
             Binding::LoopPhi(phi) => {
-                involves_import_or_def(bindings, phi.0, seen)
+                involves_import_or_def(bindings, phi.prior, seen)
                     || phi
-                        .1
+                        .branches
                         .iter()
                         .any(|i| involves_import_or_def(bindings, *i, seen))
             }
@@ -1360,8 +1360,8 @@ fn cython_attr<'a>(bindings: &'a Bindings, expr: &'a Expr) -> Option<&'a str> {
                 continue;
             }
             (Binding::LoopPhi(phi), _) => {
-                pending.push(phi.0);
-                pending.extend(phi.1.iter().copied());
+                pending.push(phi.prior);
+                pending.extend(phi.branches.iter().copied());
                 continue;
             }
             // The path that the bound name refers to, e.g. `cython` for `import cython.parallel`.

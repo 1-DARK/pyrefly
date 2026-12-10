@@ -2916,9 +2916,8 @@ impl<'a> BindingsBuilder<'a> {
                         None
                     }
                     Some((_, Some(Binding::LoopPhi(phi)))) => {
-                        let (prior, branches) = &**phi;
-                        pending.push(*prior);
-                        pending.extend(branches.iter().copied());
+                        pending.push(phi.prior);
+                        pending.extend(phi.branches.iter().copied());
                         None
                     }
                     Some((_, Some(Binding::Narrow(narrowed, ..)))) => {

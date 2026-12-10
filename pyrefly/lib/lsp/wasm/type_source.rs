@@ -152,7 +152,7 @@ mod impl_ {
                 | Binding::PromoteForward(next)
                 | Binding::ForwardToFirstUse(next)
                 | Binding::Narrow(next, ..) => current = *next,
-                Binding::LoopPhi(phi) => current = phi.0,
+                Binding::LoopPhi(phi) => current = phi.entering,
                 // All branches of a Phi node originate from the same variable definition,
                 // so any branch will lead to the same Key::Definition. We follow the first.
                 Binding::Phi(_, branches) if !branches.is_empty() => {

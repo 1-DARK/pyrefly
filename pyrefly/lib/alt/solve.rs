@@ -7554,7 +7554,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Binding::Phi(join_style, branches) => {
                 self.binding_to_type_info_phi(join_style, branches)
             }
-            Binding::LoopPhi(phi) => self.binding_to_type_info_loop_phi(phi.0, &phi.1),
+            Binding::LoopPhi(phi) => self.binding_to_type_info_loop_phi(phi.prior, &phi.branches),
             Binding::NameAssign(x) => {
                 // Receiver-constrained class assignments behave like
                 // annotated names: the implicit class receiver pins the

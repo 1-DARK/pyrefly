@@ -1463,6 +1463,55 @@ Definition Result:
     );
 }
 
+// Go-to-definition on a read after a loop goes to the value entering the loop, whether or not a
+// branch merge comes between that value's assignment and the loop.
+#[test]
+fn loop_entering_value_test() {
+    let code = r#"
+def foo(xs: list[int], c: bool) -> None:
+    x = 0
+    for i in xs:
+        if c:
+            x = i
+        x = 1
+        if c and i:
+            for k in xs:
+                x += k
+            print(x)
+#                 ^
+
+def bar(xs: list[int], c: bool) -> None:
+    x = 0
+    for i in xs:
+        if c:
+            x = i
+        x = 1
+        for k in xs:
+            x += k
+        print(x)
+#             ^
+"#;
+    let report = get_batched_lsp_operations_report(&[("main", code)], get_test_report);
+    assert_eq!(
+        r#"
+# main.py
+11 |             print(x)
+                       ^
+Definition Result:
+7 |         x = 1
+            ^
+
+22 |         print(x)
+                   ^
+Definition Result:
+19 |         x = 1
+             ^
+"#
+        .trim(),
+        report.trim(),
+    );
+}
+
 #[test]
 fn narrow_test_consecutive() {
     let code = r#"

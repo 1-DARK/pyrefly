@@ -120,7 +120,7 @@ pub(crate) fn find_definition_key_from<'a>(
             | Binding::Narrow(k, _, _) => {
                 current_idx = *k;
             }
-            Binding::LoopPhi(phi) => current_idx = phi.0,
+            Binding::LoopPhi(phi) => current_idx = phi.entering,
             // A `Key::ModuleAlias` binding's `prev` leads back to the original
             // `import foo as x`, one link per submodule import. Each link points to an earlier
             // binding, so the chain can't loop and following it doesn't spend gas.

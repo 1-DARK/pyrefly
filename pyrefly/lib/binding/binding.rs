@@ -2517,6 +2517,19 @@ pub(crate) enum FirstUse {
     UsedBy(Idx<Key>),
 }
 
+/// A phi node for a name defined above a loop that the loop may reassign.
+#[derive(Clone, Debug)]
+pub(crate) struct LoopPhi {
+    /// The type from above the loop, which the solver starts from when the phi is part of a
+    /// cycle.
+    pub(crate) prior: Idx<Key>,
+    /// The value entering the loop, one of `branches`.
+    pub(crate) entering: Idx<Key>,
+    /// The values that reach the loop's head: the one entering it and those its back edges
+    /// carry.
+    pub(crate) branches: SmallSet<Idx<Key>>,
+}
+
 /// Information about a branch in a Phi node.
 #[derive(Clone, Debug)]
 pub(crate) struct BranchInfo {
@@ -2960,7 +2973,7 @@ pub(crate) enum Binding {
     /// A phi node for a name that was defined above a loop. This can involve recursion
     /// due to reassingment in the loop, so we provide a prior idx of the type from above
     /// the loop, which can be used if the resulting Var is forced.
-    LoopPhi(Box<(Idx<Key>, SmallSet<Idx<Key>>)>),
+    LoopPhi(Box<LoopPhi>),
     /// A narrowed type.
     Narrow(Idx<Key>, Box<NarrowOp>, NarrowUseLocation),
     /// An import of a module.
@@ -3263,12 +3276,11 @@ impl DisplayWith<Bindings> for Binding {
                 )
             }
             Self::LoopPhi(phi) => {
-                let (k, xs) = phi.as_ref();
                 write!(
                     f,
                     "LoopPhi({}, {})",
-                    ctx.display(*k),
-                    intersperse_iter("; ", || xs.iter().map(|x| ctx.display(*x)))
+                    ctx.display(phi.prior),
+                    intersperse_iter("; ", || phi.branches.iter().map(|x| ctx.display(*x)))
                 )
             }
             Self::Narrow(k, op, _) => {

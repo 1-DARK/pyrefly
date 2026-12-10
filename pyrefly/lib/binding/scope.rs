@@ -68,6 +68,7 @@ use crate::binding::binding::KeyYieldFrom;
 use crate::binding::binding::Label;
 use crate::binding::binding::LabelId;
 use crate::binding::binding::LabelPath;
+use crate::binding::binding::LoopPhi;
 use crate::binding::binding::MethodSelfKind;
 use crate::binding::binding::MethodThatSetsAttr;
 use crate::binding::binding::NNModuleRegistration;
@@ -5169,14 +5170,15 @@ impl<'a> BindingsBuilder<'a> {
         }
     }
 
-    /// The idx holding the merged type, given the idxs of the branch types and, for each branch,
-    /// its idx and its path in the merge's label `label`.
+    /// The idx holding the merged type, given the idxs of the branch types, for each branch, its
+    /// idx and its path in the merge's label `label`, and, for a loop's merge, the loop prior and
+    /// the value entering the loop.
     fn merge_idxs(
         &mut self,
         name: &Name,
         branch_idxs: SmallSet<FlowIdx>,
         phi_key: PhiKey,
-        loop_prior: Option<FlowIdx>,
+        loop_phi: Option<(FlowIdx, FlowIdx)>,
         join_style: JoinStyle<FlowIdx>,
         branch_infos: Vec<(FlowIdx, Option<u32>)>,
         label: Option<LabelId>,
@@ -5202,14 +5204,19 @@ impl<'a> BindingsBuilder<'a> {
                     self.idx_for_promise(Key::Phi(Box::new((name.clone(), phi_key.range))))
                 }
             };
-            let binding = match loop_prior {
-                Some(loop_prior) => Binding::LoopPhi(Box::new((
-                    self.flow_idx_key(name, loop_prior),
-                    branch_idxs
+            let binding = match loop_phi {
+                Some((prior, entering)) => {
+                    let prior = self.flow_idx_key(name, prior);
+                    let branches = branch_idxs
                         .into_iter()
                         .map(|idx| self.flow_idx_key(name, idx))
-                        .collect(),
-                ))),
+                        .collect();
+                    Binding::LoopPhi(Box::new(LoopPhi {
+                        prior,
+                        entering: self.flow_idx_key(name, entering),
+                        branches,
+                    }))
+                }
                 None => Binding::Phi(
                     join_style.map(|idx| self.flow_idx_key(name, *idx)),
                     branch_infos
@@ -5256,10 +5263,12 @@ impl<'a> BindingsBuilder<'a> {
         // If this is a loop, we want to use the current default in any phis we produce,
         // and the base flow is part of the merge for type inference purposes.
         // Track whether we added base so we can correctly count total branches later.
-        let (loop_prior, added_base_to_merge) = if merge_style.is_loop()
+        let (loop_phi, added_base_to_merge) = if merge_style.is_loop()
             && let Some(base) = merge_item.base
         {
-            let loop_prior = base.loop_prior;
+            // The phi starts from the base's loop prior, and the base holds the value entering
+            // the loop.
+            let loop_phi = (base.loop_prior, base.idx());
             // The path entering the loop has no termination key, so its number is never read.
             let path = merge_branches.len() as u32;
             merge_branches.push(MergeBranchEntry {
@@ -5267,13 +5276,13 @@ impl<'a> BindingsBuilder<'a> {
                 termination_key: None,
                 path,
             });
-            (Some(loop_prior), true)
+            (Some(loop_phi), true)
         } else {
             (None, false)
         };
         let contained_in_loop = self.scopes.loop_depth() > 0;
         let merged_loop_prior = |merged_idx| {
-            if contained_in_loop && let Some(prior) = loop_prior {
+            if contained_in_loop && let Some((prior, _)) = loop_phi {
                 prior
             } else {
                 merged_idx
@@ -5456,7 +5465,7 @@ impl<'a> BindingsBuilder<'a> {
                     name,
                     branch_idxs,
                     phi_key,
-                    loop_prior,
+                    loop_phi,
                     base_idx.map_or(JoinStyle::SimpleMerge, JoinStyle::NarrowOf),
                     branch_infos.clone(),
                     label,
@@ -5476,7 +5485,7 @@ impl<'a> BindingsBuilder<'a> {
                     name,
                     branch_idxs,
                     phi_key,
-                    loop_prior,
+                    loop_phi,
                     base_idx.map_or(JoinStyle::SimpleMerge, JoinStyle::NarrowOf),
                     branch_infos.clone(),
                     label,
@@ -5499,7 +5508,7 @@ impl<'a> BindingsBuilder<'a> {
                     name,
                     branch_idxs,
                     phi_key,
-                    loop_prior,
+                    loop_phi,
                     base_idx.map_or(JoinStyle::SimpleMerge, JoinStyle::ReassignmentOf),
                     branch_infos,
                     label,
