@@ -2426,6 +2426,176 @@ fn test_crash_on_cross_module_type_alias_ref() {
     transaction.run(&[handle], Require::Everything, None);
 }
 
+#[test]
+fn test_shared_tuple_alias_updates_importing_consumer() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path();
+    let provider = root.join("provider.py");
+    let consumer = root.join("consumer.py");
+    let source = |leaf| {
+        let mut source = format!("type T0 = tuple[{leaf}]\n");
+        for i in 1..=12 {
+            let child = i - 1;
+            source.push_str(&format!("type T{i} = tuple[T{child}, T{child}]\n"));
+        }
+        source
+    };
+    let indexes = "[0]".repeat(13);
+    fs::write(
+        &consumer,
+        format!("from provider import T12\ndef f(x: T12) -> None:\n    leaf: int = x{indexes}\n    print(leaf)\n"),
+    )
+    .unwrap();
+    fs::write(root.join("pyrefly.toml"), "skip-interpreter-query = true\n").unwrap();
+    fs::write(&provider, source("int")).unwrap();
+
+    let state = State::new(default_config_finder(None), TEST_THREAD_COUNT);
+    let handle = Handle::new(
+        ModuleName::from_str("consumer"),
+        ModulePath::filesystem(consumer),
+        SysInfo::new(PythonVersion::default(), PythonPlatform::linux()),
+    );
+    let check = |events| {
+        let mut transaction = state.new_committable_transaction(Require::Everything, None);
+        transaction.as_mut().invalidate_events(&events);
+        transaction
+            .as_mut()
+            .run(&[handle.dupe()], Require::Everything, None);
+        let errors = transaction
+            .as_mut()
+            .get_errors([&handle])
+            .collect_display_errors();
+        state.commit_transaction(transaction, None);
+        errors
+    };
+    assert!(check(CategorizedEvents::default()).is_empty());
+    fs::write(&provider, source("str")).unwrap();
+    let errors = check(CategorizedEvents {
+        modified: vec![provider],
+        ..Default::default()
+    });
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].error_kind(), ErrorKind::BadAssignment);
+}
+
+#[test]
+fn test_deep_linear_tuple_alias_subtyping() {
+    fn aliases(source: &mut String, prefix: &str, depth: usize, leaf: &str) {
+        source.push_str(&format!("type {prefix}0 = tuple[{leaf}]\n"));
+        for i in 1..=depth {
+            let child = i - 1;
+            source.push_str(&format!("type {prefix}{i} = tuple[{prefix}{child}]\n"));
+        }
+    }
+
+    let depth = 128;
+    for leaf in ["int", "object"] {
+        let mut source = String::new();
+        aliases(&mut source, "Got", depth, "int");
+        aliases(&mut source, "Want", depth, leaf);
+        source.push_str(&format!(
+            "def check(x: Got{depth}) -> Want{depth}:\n    return x\n"
+        ));
+        let env = TestEnv::one("main", &source);
+        let state = State::new(env.config_finder(), TEST_THREAD_COUNT);
+        let handle = Handle::new(
+            ModuleName::from_str("main"),
+            ModulePath::memory(PathBuf::from("main.py")),
+            env.sys_info(),
+        );
+        let mut transaction = state.new_transaction(Require::Everything, None);
+        transaction.set_memory(env.get_memory());
+        transaction.run(&[handle.dupe()], Require::Everything, None);
+        let errors = transaction.get_errors([&handle]).collect_display_errors();
+        assert!(errors.is_empty(), "leaf {leaf}: {errors:?}");
+    }
+}
+
+#[test]
+fn test_compact_tuple_alias_protocol_comparison() {
+    let mut source = String::from("from typing import Protocol\n");
+    for (name, depth) in [("T", 70), ("U", 67), ("W", 68)] {
+        source.push_str(&format!("type {name}0 = tuple[int]\n"));
+        for i in 1..=depth {
+            let child = i - 1;
+            source.push_str(&format!(
+                "type {name}{i} = tuple[{name}{child}, {name}{child}]\n"
+            ));
+        }
+    }
+    source.push_str(
+        r#"
+class P(Protocol):
+    def __getitem__(self, i: int, /) -> U67: ...
+type W69 = tuple[P, W68]
+type W70 = tuple[W69, W69]
+def check(x: T70) -> W70:
+    return x
+"#,
+    );
+    let errors = alias_comparison_errors(&source);
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+// Orthogonal groups make the two graphs visit every pair of their distinct leaf aliases.
+#[test]
+fn test_compact_tuple_alias_comparison_pair_budget() {
+    const WIDTH: usize = 14;
+    fn tuple(items: impl Iterator<Item = String>) -> String {
+        format!("tuple[{}]", items.collect::<Vec<_>>().join(", "))
+    }
+    fn grid(items: &[String], transpose: bool) -> String {
+        tuple(items.iter().map(|item| {
+            if transpose {
+                tuple(items.iter().cloned())
+            } else {
+                tuple(std::iter::repeat_n(item.clone(), WIDTH))
+            }
+        }))
+    }
+    let mut source = String::new();
+    for (name, transpose) in [("A", false), ("B", true)] {
+        let leaves = (0..WIDTH * WIDTH)
+            .map(|i| format!("{name}L{i}"))
+            .collect::<Vec<_>>();
+        for leaf in &leaves {
+            source.push_str(&format!("type {leaf} = tuple[int]\n"));
+        }
+        let groups = (0..WIDTH)
+            .map(|i| format!("{name}G{i}"))
+            .collect::<Vec<_>>();
+        for (group, leaves) in groups.iter().zip(leaves.chunks(WIDTH)) {
+            source.push_str(&format!("type {group} = {}\n", grid(leaves, transpose)));
+        }
+        source.push_str(&format!("type {name}Top = {}\n", grid(&groups, transpose)));
+        source.push_str(&format!("type {name}Root = tuple[{name}Top, {name}Top]\n"));
+    }
+    source.push_str("def check(x: ARoot) -> BRoot:\n    return x\n");
+    assert_eq!(
+        alias_comparison_errors(&source),
+        vec![ErrorKind::TypeAliasTooComplex]
+    );
+}
+
+fn alias_comparison_errors(source: &str) -> Vec<ErrorKind> {
+    let env = TestEnv::one("main", source);
+    let state = State::new(env.config_finder(), TEST_THREAD_COUNT);
+    let handle = Handle::new(
+        ModuleName::from_str("main"),
+        ModulePath::memory(PathBuf::from("main.py")),
+        env.sys_info(),
+    );
+    let mut transaction = state.new_transaction(Require::Everything, None);
+    transaction.set_memory(env.get_memory());
+    transaction.run(&[handle.dupe()], Require::Everything, None);
+    transaction
+        .get_errors([&handle])
+        .collect_display_errors()
+        .iter()
+        .map(|error| error.error_kind())
+        .collect()
+}
+
 /// A change to a file in a config's `extends` chain reloads the config, including when the file
 /// was missing when the config was first loaded.
 #[test]

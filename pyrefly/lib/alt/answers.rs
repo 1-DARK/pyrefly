@@ -460,10 +460,6 @@ pub(crate) struct Answers {
     /// On cache lines of its own, like the solver's locks.
     lambda_param_types: CachePadded<Mutex<SmallMap<LambdaParamId, Type>>>,
     /// Validated costs refer only to published raw rows in this exact module and answer epoch.
-    #[expect(
-        dead_code,
-        reason = "used when compact alias retention is activated in the next slice"
-    )]
     tuple_alias_costs: Mutex<SmallMap<TypeAliasIndex, TupleAliasCost>>,
 }
 
@@ -1621,18 +1617,10 @@ impl Answers {
         }
     }
 
-    #[expect(
-        dead_code,
-        reason = "used when compact alias retention is activated in the next slice"
-    )]
     pub(crate) fn tuple_alias_cost(&self, index: TypeAliasIndex) -> Option<TupleAliasCost> {
         self.tuple_alias_costs.lock().get(&index).copied()
     }
 
-    #[expect(
-        dead_code,
-        reason = "used when compact alias retention is activated in the next slice"
-    )]
     pub(crate) fn record_tuple_alias_cost(&self, index: TypeAliasIndex, cost: TupleAliasCost) {
         self.tuple_alias_costs.lock().insert(index, cost);
     }

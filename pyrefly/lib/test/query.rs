@@ -96,6 +96,40 @@ fn is_named_shape(shape: &Value, name: &str) -> bool {
 }
 
 #[test]
+fn test_type_table_indexes_shared_fixed_tuple_shape() {
+    let dir = TempDir::new().unwrap();
+    let file = dir.path().join("shape.py");
+    let mut code = String::from("type T0 = tuple[int]\n");
+    for i in 1..=12 {
+        let child = i - 1;
+        code.push_str(&format!("type T{i} = tuple[T{child}, T{child}]\n"));
+    }
+    code.push_str("def f(x: T12):\n    return x[0]\n");
+    fs_anyhow::write(&file, code).unwrap();
+    let query = create_query();
+    let module = ModuleName::from_str("shape");
+    let path = ModulePath::filesystem(file);
+    assert!(query.add_files(vec![(module, path.clone())]).is_empty());
+    let response = query
+        .get_type_table_in_file_with_timing(module, path)
+        .unwrap()
+        .0;
+    let table = indexed_shape_values(&response.type_table);
+    let find = |name, args: &[usize]| {
+        table
+            .iter()
+            .position(|shape| is_indexed_named_shape(shape, name, args))
+            .unwrap()
+    };
+    let int = find("builtins.int", &[]);
+    let mut tuple = find("typing.Tuple", &[int]);
+    for _ in 1..=12 {
+        tuple = find("typing.Tuple", &[tuple, tuple]);
+    }
+    assert!(response.types.iter().any(|ty| ty.type_index == tuple));
+}
+
+#[test]
 fn test_type_table_preserves_shaped_alias_metadata() {
     let tdir = TempDir::new().unwrap();
     let shape_extensions = tdir.path().join("shape_extensions.py");

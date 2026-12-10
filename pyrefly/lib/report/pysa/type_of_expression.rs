@@ -175,3 +175,78 @@ pub(crate) fn export_type_of_expressions(
         .map(|(id, builder)| (id, builder.build()))
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use dupe::Dupe;
+    use pretty_assertions::assert_eq;
+
+    use crate::report::pysa::context::ModuleAnswersContext;
+    use crate::report::pysa::context::ModuleContext;
+    use crate::report::pysa::context::PysaResolver;
+    use crate::report::pysa::module::ModuleIds;
+    use crate::report::pysa::type_of_expression::export_type_of_expressions;
+    use crate::report::pysa::types::ClassNamesFromType;
+    use crate::report::pysa::types::ScalarTypeProperties;
+    use crate::test::pysa::utils::create_location;
+    use crate::test::pysa::utils::create_state;
+    use crate::test::pysa::utils::get_function_ref;
+    use crate::test::pysa::utils::get_handle_for_module_name;
+
+    #[test]
+    fn test_pysa_classifies_compact_tuple_and_scalar_aliases() {
+        let state = create_state(
+            "source",
+            r#"
+type IntAlias = int
+type T0 = tuple[int]
+type T1 = tuple[T0, T0]
+type T2 = tuple[T1, T1]
+type T3 = tuple[T2, T2]
+type T4 = tuple[T3, T3]
+type T5 = tuple[T4, T4]
+type T6 = tuple[T5, T5]
+type T7 = tuple[T6, T6]
+type T8 = tuple[T7, T7]
+type T9 = tuple[T8, T8]
+type T10 = tuple[T9, T9]
+type T11 = tuple[T10, T10]
+type T12 = tuple[T11, T11]
+type Mixed = tuple[T12, IntAlias]
+
+def sink(x: object) -> None: pass
+def f(value: Mixed) -> None:
+    sink(value[0])
+    sink(value[1])
+"#,
+        );
+        let transaction = state.transaction();
+        let handles = transaction.handles();
+        let module_ids = ModuleIds::new(&handles);
+        let handle = get_handle_for_module_name("source", &transaction);
+        let resolver =
+            PysaResolver::new_for_test(&transaction, &module_ids, handle.dupe(), &handles);
+        let context = ModuleContext {
+            answers_context: ModuleAnswersContext::create(handle, &transaction, &module_ids),
+            resolver: &resolver,
+        };
+        let report = export_type_of_expressions(&context);
+        let check = get_function_ref("source", "f", &context);
+        let f = &report[&check.function_id];
+        let arg = |line| {
+            let id = f.locations[&create_location(line, 10, line, 18)];
+            &f.type_table[id.0 as usize]
+        };
+        let builtins = &context.answers_context.stdlib;
+        assert_eq!(
+            arg(20).class_names,
+            ClassNamesFromType::from_class(builtins.tuple_object(), &context)
+        );
+        assert_eq!(arg(20).scalar_type_properties, ScalarTypeProperties::none());
+        assert_eq!(
+            arg(21).class_names,
+            ClassNamesFromType::from_class(builtins.int().class_object(), &context)
+        );
+        assert_eq!(arg(21).scalar_type_properties, ScalarTypeProperties::int());
+    }
+}

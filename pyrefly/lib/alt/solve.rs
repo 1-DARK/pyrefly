@@ -2014,6 +2014,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             budget.charge(ta.as_type_ref(), 0)?;
             let mut ta = ta.into_owned();
             if let Some(index) = current_index {
+                if self.should_compact_tuple_alias(index) {
+                    mark_compact_tuple_refs(ta.as_type_mut());
+                    return Ok((ta, true));
+                }
                 let mut visiting = SmallSet::new();
                 visiting.insert(index);
                 self.expand_type_alias_refs(
@@ -2024,9 +2028,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     0,
                 )?;
             }
-            Ok(ta)
+            Ok((ta, false))
         })();
-        let Ok::<_, AliasTooComplex>(mut ta) = expansion else {
+        let Ok::<_, AliasTooComplex>((mut ta, validated_dag)) = expansion else {
             let (name, range) = current_index
                 .and_then(|index| self.repeated_tuple_limit_origin(index))
                 .unwrap_or((name, range));
@@ -2042,7 +2046,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // If a cycle is found, replace the body with an error type to prevent
         // infinite recursion when downstream operations (e.g. attribute lookup,
         // subset checks) try to resolve the alias.
-        if self.type_alias_has_cyclic_reference(&cyclic_names, &ta) {
+        if !validated_dag && self.type_alias_has_cyclic_reference(&cyclic_names, &ta) {
             return self.error(
                 errors,
                 range,
@@ -2257,13 +2261,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
         let mut nodes = AliasExpansionBudget::MAX_NODES - budget.remaining;
         let mut depth = budget.deepest;
-        for (_, arity, name, range) in chain.into_iter().rev() {
+        for (index, arity, name, range) in chain.into_iter().rev() {
             // The raw body contains a type wrapper, a fixed tuple, and one Ref per
             // member. Each Ref independently copies the same child expansion.
             nodes = 2 + arity + arity * nodes;
             depth += 3;
             if nodes > AliasExpansionBudget::MAX_NODES || depth > AliasExpansionBudget::MAX_DEPTH {
-                return Some((name, range));
+                return (!self.should_compact_tuple_alias(index)).then_some((name, range));
             }
         }
         None

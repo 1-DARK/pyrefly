@@ -27,10 +27,6 @@ use crate::binding::binding::KeyTypeAlias;
 
 const MAX_COMPACT_OUTPUT_STEPS: usize = 65_536;
 // The analyzer also combines eager costs at each reference and finishes each row.
-#[expect(
-    dead_code,
-    reason = "used when compact alias retention is activated in the next slice"
-)]
 const MAX_ANALYSIS_STEPS: usize = 2 * MAX_COMPACT_OUTPUT_STEPS;
 
 type TupleAliasKey = (ExactModuleKey, TypeAliasIndex);
@@ -179,10 +175,6 @@ impl CompactTupleIndex {
 /// Eager expansion cost of a validated, closed fixed-tuple graph, saturated just
 /// above the materialization limits. Saturation never skips validation of edges.
 #[derive(Clone, Copy, Debug)]
-#[expect(
-    dead_code,
-    reason = "used when compact alias retention is activated in the next slice"
-)]
 pub(crate) struct TupleAliasCost {
     nodes: usize,
     depth: usize,
@@ -190,10 +182,6 @@ pub(crate) struct TupleAliasCost {
     cold_output_lower_bound: usize,
 }
 
-#[expect(
-    dead_code,
-    reason = "used when compact alias retention is activated in the next slice"
-)]
 impl TupleAliasCost {
     const LEAF: Self = Self {
         nodes: 1,
@@ -233,10 +221,6 @@ pub(crate) fn mark_compact_tuple_refs(ty: &mut Type) {
     }
 }
 
-#[expect(
-    dead_code,
-    reason = "used when compact alias retention is activated in the next slice"
-)]
 impl<Ans: LookupAnswer> AnswersSolver<'_, '_, Ans> {
     pub(crate) fn tuple_alias_cost(&self, root: TypeAliasIndex) -> Option<TupleAliasCost> {
         enum Step<'a> {

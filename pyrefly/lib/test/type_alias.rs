@@ -1539,6 +1539,94 @@ type U12 = tuple[U11, U11]
 );
 
 testcase!(
+    test_shared_tuple_alias_limit_preserves_distinct_cycle_and_overflow_errors,
+    r#"
+type Self = Self  # E: Found cyclic self-reference in `Self`
+type Bad = Next  # E: Found cyclic self-reference in `Bad`
+type Next = tuple[int, Bad]  # E: Found cyclic self-reference in `Next`
+type Reaches = Bad  # E: Found cyclic self-reference in `Reaches`
+type U0 = tuple[Bad]
+type U1 = tuple[U0, U0]
+type U2 = tuple[U1, U1]
+type U3 = tuple[U2, U2]
+type U4 = tuple[U3, U3]
+type U5 = tuple[U4, U4]
+type U6 = tuple[U5, U5]
+type U7 = tuple[U6, U6]
+type U8 = tuple[U7, U7]
+type U9 = tuple[U8, U8]
+type U10 = tuple[U9, U9]  # E: Type alias `U10` exceeds the checker's expansion complexity limit
+type U11 = tuple[U10, U10]
+type U12 = tuple[U11, U11]
+type T0 = tuple[int]
+type T1 = tuple[T0, T0]
+type T2 = tuple[T1, T1]
+type T3 = tuple[T2, T2]
+type T4 = tuple[T3, T3]
+type T5 = tuple[T4, T4]
+type T6 = tuple[T5, T5]
+type T7 = tuple[T6, T6]
+type T8 = tuple[T7, T7]
+type T9 = tuple[T8, T8]
+type T10 = tuple[T9, T9]
+type T11 = tuple[T10, T10]
+type T12 = tuple[T11, T11]
+type Left = tuple[T12, Bad]  # E: Type alias `Left` exceeds the checker's expansion complexity limit
+type Right = tuple[Bad, T12]  # E: Type alias `Right` exceeds the checker's expansion complexity limit
+    "#,
+);
+
+testcase!(
+    test_shared_tuple_alias_rejects_deep_mismatched_leaf,
+    r#"
+type T0 = tuple[int]
+type T1 = tuple[T0, T0]
+type T2 = tuple[T1, T1]
+type T3 = tuple[T2, T2]
+type T4 = tuple[T3, T3]
+type T5 = tuple[T4, T4]
+type T6 = tuple[T5, T5]
+type T7 = tuple[T6, T6]
+type T8 = tuple[T7, T7]
+type T9 = tuple[T8, T8]
+type T10 = tuple[T9, T9]
+type T11 = tuple[T10, T10]
+type T12 = tuple[T11, T11]
+type Same0 = tuple[int]
+type Same1 = tuple[Same0, Same0]
+type Same2 = tuple[Same1, Same1]
+type Same3 = tuple[Same2, Same2]
+type Same4 = tuple[Same3, Same3]
+type Same5 = tuple[Same4, Same4]
+type Same6 = tuple[Same5, Same5]
+type Same7 = tuple[Same6, Same6]
+type Same8 = tuple[Same7, Same7]
+type Same9 = tuple[Same8, Same8]
+type Same10 = tuple[Same9, Same9]
+type Same11 = tuple[Same10, Same10]
+type Same12 = tuple[Same11, Same11]
+type U0 = tuple[str]
+type U1 = tuple[T0, U0]
+type U2 = tuple[T1, U1]
+type U3 = tuple[T2, U2]
+type U4 = tuple[T3, U3]
+type U5 = tuple[T4, U4]
+type U6 = tuple[T5, U5]
+type U7 = tuple[T6, U6]
+type U8 = tuple[T7, U7]
+type U9 = tuple[T8, U8]
+type U10 = tuple[T9, U9]
+type U11 = tuple[T10, U10]
+type U12 = tuple[T11, U11]
+def good(x:T12)->Same12:
+    return x
+
+def bad(x:T12)->U12:
+    return x  # E: Returned type
+    "#,
+);
+
+testcase!(
     test_alias_specialization_limit_documentation_example,
     r#"
 type Eight = tuple[int, int, int, int, int, int, int, int]
