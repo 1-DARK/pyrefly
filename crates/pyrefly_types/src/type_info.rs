@@ -173,7 +173,9 @@ impl TypeInfo {
     /// - At facet chains where all branches narrow, take a union of the narrowed types.
     /// - Drop narrowing for facet chains where at least one branch does not narrow
     ///
-    /// In the case where there are no branches, we get `Never` with no narrows.
+    /// A branch whose type is `Never` holds on no execution, so it takes no part in the join: it
+    /// would otherwise drop the facets that the other branches narrow. With no other branches, we
+    /// get `Never` with no narrows.
     pub fn join(
         mut branches: Vec<Self>,
         union_types: &impl Fn(Vec<Type>) -> Type,
@@ -181,6 +183,7 @@ impl TypeInfo {
         env: &dyn TypeEnv,
         join_style: JoinStyle<&TypeInfo>,
     ) -> Self {
+        branches.retain(|branch| !branch.ty.is_never());
         match branches.len() {
             0 => Self::of_ty(Type::never()),
             1 => branches.pop().unwrap(),

@@ -2632,18 +2632,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     type_info.clone()
                 }
             }
-            NarrowOp::Or(ops) => {
-                let mut branches = ops.map(|op| self.narrow(type_info, op, range, errors));
-                // Unreachable branches would otherwise erase facet narrows in the join.
-                branches.retain(|branch| !branch.ty().is_never());
-                TypeInfo::join(
-                    branches,
-                    &|tys| self.unions(tys),
-                    &|got, want| self.is_subset_eq(got, want),
-                    self,
-                    JoinStyle::NarrowOf(type_info),
-                )
-            }
+            NarrowOp::Or(ops) => TypeInfo::join(
+                ops.map(|op| self.narrow(type_info, op, range, errors)),
+                &|tys| self.unions(tys),
+                &|got, want| self.is_subset_eq(got, want),
+                self,
+                JoinStyle::NarrowOf(type_info),
+            ),
         }
     }
 

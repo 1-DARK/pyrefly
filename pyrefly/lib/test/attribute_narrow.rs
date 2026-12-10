@@ -1124,3 +1124,22 @@ def f(a: A) -> None:
         assert_type(a.y, int | None)
     "#,
 );
+
+// A path on which the name is `Never` holds on no execution, so the merge after it keeps the
+// facets that the other paths narrowed.
+testcase!(
+    test_merge_with_never_branch_keeps_facets,
+    r#"
+from typing import assert_type
+
+class C:
+    y: int | None
+
+def f(c: C) -> None:
+    if c.y is None:
+        return
+    if c is None:
+        pass
+    assert_type(c.y, int)
+"#,
+);
