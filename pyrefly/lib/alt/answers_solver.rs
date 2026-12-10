@@ -3875,6 +3875,19 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         self.get_from_module(LookupModule::Exact(cls.module_key()), k)
     }
 
+    /// Read an alias body without applying arguments to a reference.
+    pub(crate) fn get_raw_type_alias<'b>(&self, data: &'b TypeAliasData) -> Option<&'b TypeAlias>
+    where
+        'answer: 'b,
+    {
+        match data {
+            TypeAliasData::Ref(r) => {
+                self.get_from_module(LookupModule::Exact(r.module_key()), &KeyTypeAlias(r.index))
+            }
+            TypeAliasData::Value(ta) => Some(ta),
+        }
+    }
+
     /// Resolve a type alias, borrowing it when no substitution is needed.
     ///
     /// A `Ref` borrows from answer storage and a `Value` borrows from `data`,
@@ -3886,11 +3899,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     {
         match data {
             TypeAliasData::Ref(r) => {
-                let ta = self.get_from_module(
-                    LookupModule::Exact(ModuleKey::new(r.module_name, &r.module_path)),
-                    &KeyTypeAlias(r.index),
-                );
-                let Some(ta) = ta else {
+                let Some(ta) = self.get_raw_type_alias(data) else {
                     return Cow::Owned(TypeAlias::unknown(r.name.clone()));
                 };
                 if let Some(args) = &r.args {

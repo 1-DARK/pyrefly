@@ -269,7 +269,7 @@ impl TypeOrd for TypeAliasRef {
 
 impl TypeAliasRef {
     /// The key of the module that defines the alias.
-    pub(crate) fn module_key(&self) -> ModuleKey {
+    pub fn module_key(&self) -> ModuleKey {
         ModuleKey::new(self.module_name, &self.module_path)
     }
 }

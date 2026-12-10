@@ -5,6 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use std::borrow::Cow;
 use std::iter;
 use std::sync::Arc;
 
@@ -1824,15 +1825,17 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     fn wrap_type_alias(
         &self,
         name: &Name,
-        mut ta: TypeAlias,
+        ta: Cow<'_, TypeAlias>,
         params: &TypeAliasParams,
         current_index: Option<TypeAliasIndex>,
         range: TextRange,
         errors: &ErrorCollector,
     ) -> Type {
-        if ta.as_type().is_error() {
+        if ta.as_type_ref().is_error() {
             return self.heap.mk_any_error();
         }
+
+        let mut ta = ta.into_owned();
 
         // Step 1: Expand non-recursive UntypedAlias(Ref(...)) nodes by
         // inlining the referenced alias's body. Only runs for binding-time
@@ -5058,7 +5061,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             let ta = self.as_type_alias(name, TypeAliasStyle::LegacyImplicit, ty, expr, errors);
             self.wrap_type_alias(
                 name,
-                ta,
+                Cow::Owned(ta),
                 &TypeAliasParams::Legacy(legacy_tparams.clone()),
                 None,
                 expr.range(),
@@ -8035,7 +8038,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 let index = self.bindings().idx_to_key(x.key_type_alias).0;
                 self.wrap_type_alias(
                     &x.name,
-                    (*self.get_idx(x.key_type_alias)).clone(),
+                    Cow::Borrowed(self.get_idx(x.key_type_alias)),
                     &x.tparams,
                     Some(index),
                     x.range,

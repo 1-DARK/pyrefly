@@ -499,7 +499,7 @@ impl TArgs {
     }
 
     /// Whether the instance carries constraints beyond its nominal type arguments.
-    pub(crate) fn has_instance_specialization(&self) -> bool {
+    pub fn has_instance_specialization(&self) -> bool {
         self.0
             .as_ref()
             .is_some_and(|inner| inner.specialization.is_some())
