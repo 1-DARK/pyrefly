@@ -89,8 +89,8 @@ pyrefly_python = { path = "../crates/pyrefly_python" }
 pyrefly_tsp_types = { path = "../crates/pyrefly_tsp_types" }
 pyrefly_types = { path = "../crates/pyrefly_types" }
 pyrefly_util = { path = "../crates/pyrefly_util" }
-rayon = "1.11.0"
-regex = "1.13.1"
+rayon = "1.12.0"
+regex = "1.13.2"
 ruff_notebook = "0.0.23"
 ruff_python_ast = { version = "0.0.23", features = ["serde"] }
 ruff_python_parser = { version = "0.0.23", features = ["stacker"] }
@@ -108,7 +108,7 @@ thin-vec = "0.2.21"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["macros", "rt"] }
 toml = { version = "1.2.1", features = ["preserve_order"] }
-tracing = { version = "0.1.41", features = ["attributes", "valuable"] }
+tracing = { version = "0.1.44", features = ["attributes", "valuable"] }
 uuid = { version = "1.29.1", features = ["rng-getrandom", "v4"] }
 vec1 = { version = "1.12.1", features = ["serde"] }
 web-time = "1.1.0"
