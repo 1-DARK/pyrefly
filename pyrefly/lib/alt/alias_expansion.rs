@@ -13,10 +13,25 @@ use pyrefly_types::tuple::Tuple;
 use pyrefly_types::type_alias::TypeAliasData;
 use pyrefly_types::type_alias::TypeAliasIndex;
 use pyrefly_types::type_alias::TypeAliasRef;
+use pyrefly_types::type_alias::TypeAliasStyle;
 use pyrefly_types::types::Type;
+use starlark_map::Hashed;
+use starlark_map::small_map::SmallMap;
 use starlark_map::small_set::SmallSet;
 
+use crate::alt::answers::LookupAnswer;
+use crate::alt::answers_solver::AnswersSolver;
+use crate::alt::solve::AliasExpansionBudget;
+use crate::binding::binding::BindingTypeAlias;
+use crate::binding::binding::KeyTypeAlias;
+
 const MAX_COMPACT_OUTPUT_STEPS: usize = 65_536;
+// The analyzer also combines eager costs at each reference and finishes each row.
+#[expect(
+    dead_code,
+    reason = "used when compact alias retention is activated in the next slice"
+)]
+const MAX_ANALYSIS_STEPS: usize = 2 * MAX_COMPACT_OUTPUT_STEPS;
 
 type TupleAliasKey = (ExactModuleKey, TypeAliasIndex);
 
@@ -160,6 +175,46 @@ impl CompactTupleIndex {
         ))
     }
 }
+
+/// Eager expansion cost of a validated, closed fixed-tuple graph, saturated just
+/// above the materialization limits. Saturation never skips validation of edges.
+#[derive(Clone, Copy, Debug)]
+#[expect(
+    dead_code,
+    reason = "used when compact alias retention is activated in the next slice"
+)]
+pub(crate) struct TupleAliasCost {
+    nodes: usize,
+    depth: usize,
+    cold_output_upper_bound: usize,
+    cold_output_lower_bound: usize,
+}
+
+#[expect(
+    dead_code,
+    reason = "used when compact alias retention is activated in the next slice"
+)]
+impl TupleAliasCost {
+    const LEAF: Self = Self {
+        nodes: 1,
+        depth: 0,
+        cold_output_upper_bound: 0,
+        cold_output_lower_bound: 0,
+    };
+
+    fn add_child(&mut self, child: Self) {
+        self.nodes = (self.nodes + child.nodes).min(AliasExpansionBudget::MAX_NODES + 1);
+        self.depth = self
+            .depth
+            .max(child.depth + 1)
+            .min(AliasExpansionBudget::MAX_DEPTH + 1);
+    }
+
+    fn exceeds_eager_budget(self) -> bool {
+        self.nodes > AliasExpansionBudget::MAX_NODES || self.depth > AliasExpansionBudget::MAX_DEPTH
+    }
+}
+
 /// Mark only the borrowed boundaries; visiting a raw body never follows its edges.
 pub(crate) fn mark_compact_tuple_refs(ty: &mut Type) {
     match ty {
@@ -175,6 +230,178 @@ pub(crate) fn mark_compact_tuple_refs(ty: &mut Type) {
             }
         }
         _ => {}
+    }
+}
+
+#[expect(
+    dead_code,
+    reason = "used when compact alias retention is activated in the next slice"
+)]
+impl<Ans: LookupAnswer> AnswersSolver<'_, '_, Ans> {
+    pub(crate) fn tuple_alias_cost(&self, root: TypeAliasIndex) -> Option<TupleAliasCost> {
+        enum Step<'a> {
+            Alias(TypeAliasIndex),
+            Type(&'a Type),
+            Finish(usize, Option<TypeAliasIndex>),
+            FinishRef(TypeAliasIndex),
+        }
+
+        // Cost of walking the raw graph from a cold exporter, not the cost of reading
+        // this analyzer's cache. Every raw body pays for its own type nodes and edges,
+        // and each distinct dependency adds at most one exported body.
+        struct RawBodyCost {
+            local: usize,
+            children: SmallMap<TypeAliasIndex, TupleAliasCost>,
+        }
+        let mut bodies: Vec<RawBodyCost> = Vec::new();
+
+        // Work is measured in raw nodes and edges, rather than in their eager copies.
+        // An iterative walk lets a long but cheap chain reach the memoized tail.
+        let mut remaining = MAX_ANALYSIS_STEPS;
+        let mut pending = vec![Step::Alias(root)];
+        let mut costs = Vec::new();
+        let mut visiting = SmallSet::new();
+        let module = self.module().key().exact();
+        while let Some(step) = pending.pop() {
+            remaining = remaining.checked_sub(1)?;
+            match step {
+                Step::Alias(index) => {
+                    if self.has_active_scc() {
+                        return None;
+                    }
+                    if let Some(cost) = self.current().tuple_alias_cost(index) {
+                        costs.push(cost);
+                        continue;
+                    }
+                    if !visiting.insert(index) {
+                        return None;
+                    }
+                    let idx = self
+                        .bindings()
+                        .key_to_idx_hashed_opt(Hashed::new(&KeyTypeAlias(index)))?;
+                    if !matches!(
+                        self.bindings().get(idx),
+                        BindingTypeAlias::Scoped {
+                            has_type_params: false,
+                            ..
+                        }
+                    ) {
+                        return None;
+                    }
+                    tracing::trace!(target: "pyrefly::tuple_alias", ?index, "Analyze raw tuple alias");
+                    let (raw, published) = self.force_idx(idx);
+                    if !published || self.has_active_scc() || raw.style != TypeAliasStyle::Scoped {
+                        return None;
+                    }
+                    let Type::Type(body) = raw.as_type_ref() else {
+                        return None;
+                    };
+                    // A compact edge must also lead to a raw body that consumers can open cheaply.
+                    AliasExpansionBudget::new()
+                        .charge(raw.as_type_ref(), 0)
+                        .ok()?;
+                    if matches!(body.as_ref(), Type::UntypedAlias(_)) {
+                        return None;
+                    }
+                    // Alias lookup and Record frames in the exporter.
+                    bodies.push(RawBodyCost {
+                        local: 2,
+                        children: SmallMap::new(),
+                    });
+                    pending.push(Step::Finish(1, Some(index)));
+                    pending.push(Step::Type(body));
+                }
+                Step::Type(Type::Tuple(Tuple::Concrete(members))) => {
+                    // Reserve work before enqueueing a wide ring of children.
+                    remaining = remaining.checked_sub(members.len())?;
+                    // Body frame, Tuple frame, and scheduled members.
+                    bodies.last_mut()?.local += 2 + members.len();
+                    pending.push(Step::Finish(members.len(), None));
+                    pending.extend(members.iter().rev().map(Step::Type));
+                }
+                Step::Type(Type::UntypedAlias(data))
+                    if let TypeAliasData::Ref(r) = data.as_ref()
+                        && r.args.is_none()
+                        && r.module_key().exact() == module =>
+                {
+                    // Body frame and the edge's Alias lookup frame.
+                    bodies.last_mut()?.local += 2;
+                    pending.push(Step::FinishRef(r.index));
+                    pending.push(Step::Alias(r.index));
+                }
+                Step::Type(ty) if is_fixed_tuple_leaf(ty) => {
+                    bodies.last_mut()?.local += 1;
+                    costs.push(TupleAliasCost::LEAF);
+                }
+                Step::Type(_) => return None,
+                Step::FinishRef(index) => {
+                    let child = costs.pop()?;
+                    bodies.last_mut()?.children.insert(index, child);
+                    let mut cost = TupleAliasCost::LEAF;
+                    cost.add_child(child);
+                    costs.push(cost);
+                }
+                Step::Finish(n, alias) => {
+                    let mut cost = TupleAliasCost::LEAF;
+                    for child in costs.drain(costs.len() - n..) {
+                        cost.add_child(child);
+                    }
+                    if let Some(index) = alias {
+                        let RawBodyCost { local, children } = bodies.pop()?;
+                        let mut upper = local;
+                        let mut lower = local;
+                        for child in children.values() {
+                            // The edge already includes the child's first lookup.
+                            upper = (upper + child.cold_output_upper_bound - 1)
+                                .min(MAX_COMPACT_OUTPUT_STEPS + 1);
+                            lower = lower
+                                .max(local + child.cold_output_lower_bound - 1)
+                                .min(MAX_COMPACT_OUTPUT_STEPS + 1);
+                        }
+                        cost.cold_output_upper_bound = upper;
+                        cost.cold_output_lower_bound = lower;
+                        visiting.shift_remove(&index);
+                        // All transitively inspected rows were published in this Answers table.
+                        // A partial or cyclic traversal never writes a row for that subgraph.
+                        self.current().record_tuple_alias_cost(index, cost);
+                    }
+                    costs.push(cost);
+                }
+            }
+        }
+        costs.pop()
+    }
+
+    /// An alias may spill only if even a cold consumer can walk its whole graph.
+    pub(crate) fn should_compact_tuple_alias(&self, root: TypeAliasIndex) -> bool {
+        let Some(mut cost) = self.tuple_alias_cost(root) else {
+            return false;
+        };
+        if !cost.exceeds_eager_budget() || cost.cold_output_lower_bound > MAX_COMPACT_OUTPUT_STEPS {
+            return false;
+        }
+        if cost.cold_output_upper_bound <= MAX_COMPACT_OUTPUT_STEPS {
+            return true;
+        }
+        // Distinct direct dependencies can share descendants. When the bounds
+        // disagree, certify the exact cold work using the consumer's own walk.
+        let raw = self.get(&KeyTypeAlias(root));
+        let alias = TypeAliasRef {
+            name: (*raw.name).clone(),
+            args: None,
+            compact_tuple: true,
+            module_name: self.module().name(),
+            module_path: self.module().path().clone(),
+            index: root,
+        };
+        if let Some((_, exact)) = CompactTupleIndex::default().emit_with_cost(self, &alias, |_| 0) {
+            cost.cold_output_lower_bound = exact;
+            cost.cold_output_upper_bound = exact;
+        } else {
+            cost.cold_output_lower_bound = MAX_COMPACT_OUTPUT_STEPS + 1;
+        }
+        self.current().record_tuple_alias_cost(root, cost);
+        cost.cold_output_upper_bound <= MAX_COMPACT_OUTPUT_STEPS
     }
 }
 

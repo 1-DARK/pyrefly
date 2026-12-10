@@ -69,6 +69,7 @@ use starlark_map::Hashed;
 use starlark_map::small_map::SmallMap;
 use vec1::Vec1;
 
+use crate::alt::alias_expansion::TupleAliasCost;
 use crate::alt::answers_solver::AnswerScope;
 use crate::alt::answers_solver::AnswersSolver;
 use crate::alt::answers_solver::CalcId;
@@ -458,6 +459,12 @@ pub(crate) struct Answers {
     /// lambda's owner, for reading by other solves. See `AnswersSolver::resolve_lambda_param_type`.
     /// On cache lines of its own, like the solver's locks.
     lambda_param_types: CachePadded<Mutex<SmallMap<LambdaParamId, Type>>>,
+    /// Validated costs refer only to published raw rows in this exact module and answer epoch.
+    #[expect(
+        dead_code,
+        reason = "used when compact alias retention is activated in the next slice"
+    )]
+    tuple_alias_costs: Mutex<SmallMap<TypeAliasIndex, TupleAliasCost>>,
 }
 
 const PUBLISH_TIMEOUT: Duration = Duration::from_secs(30);
@@ -1610,7 +1617,24 @@ impl Answers {
             index,
             trace,
             lambda_param_types: CachePadded::new(Mutex::new(SmallMap::new())),
+            tuple_alias_costs: Mutex::new(SmallMap::new()),
         }
+    }
+
+    #[expect(
+        dead_code,
+        reason = "used when compact alias retention is activated in the next slice"
+    )]
+    pub(crate) fn tuple_alias_cost(&self, index: TypeAliasIndex) -> Option<TupleAliasCost> {
+        self.tuple_alias_costs.lock().get(&index).copied()
+    }
+
+    #[expect(
+        dead_code,
+        reason = "used when compact alias retention is activated in the next slice"
+    )]
+    pub(crate) fn record_tuple_alias_cost(&self, index: TypeAliasIndex, cost: TupleAliasCost) {
+        self.tuple_alias_costs.lock().insert(index, cost);
     }
 
     pub(crate) fn publish_lambda_param_type(&self, id: LambdaParamId, ty: Type) {
