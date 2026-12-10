@@ -68,6 +68,7 @@ use pyrefly_types::sentinel::Sentinel;
 use pyrefly_types::stdlib::Stdlib;
 use pyrefly_types::type_alias::TypeAliasDef;
 use pyrefly_types::type_alias::TypeAliasIndex;
+use pyrefly_types::type_alias::TypeAliasRef;
 use pyrefly_types::type_var::PreInferenceVariance;
 use pyrefly_types::type_var::Restriction;
 use pyrefly_types::types::TParams;
@@ -138,6 +139,7 @@ use crate::binding::binding::KeyTParamDefault;
 use crate::binding::binding::KeyTParamRestriction;
 use crate::binding::binding::KeyTParamVariance;
 use crate::binding::binding::KeyTParams;
+use crate::binding::binding::KeyTypeAlias;
 use crate::binding::binding::KeyVariance;
 use crate::binding::binding::Keyed;
 use crate::binding::bindings::BindingEntry;
@@ -3594,6 +3596,18 @@ impl TypeEnv for TransactionTypeEnv<'_> {
     fn type_alias_def(&self, module: ModuleKey, index: TypeAliasIndex) -> &TypeAliasDef {
         self.metadata(&self.module_handle(module))
             .get_type_alias_or_placeholder(index)
+    }
+
+    fn raw_monomorphic_alias_body(&self, alias: &TypeAliasRef) -> Option<&Type> {
+        if alias.args.is_some() {
+            return None;
+        }
+        let raw =
+            self.lookup_in_declaring_module(alias.module_key(), &KeyTypeAlias(alias.index))?;
+        match raw.as_type_ref() {
+            Type::Type(body) => Some(body),
+            _ => None,
+        }
     }
 
     fn class_tparams<'b>(&'b self, cls: &'b Class) -> &'b TParams {
