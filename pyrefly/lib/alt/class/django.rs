@@ -255,7 +255,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
         let base = self
             .django_queryset_base(receiver)
-            .or_else(|| self.django_manager_base(receiver))?;
+            .or_else(|| self.django_known_base(receiver, KnownClass::DjangoBaseManager))?;
         let row = if base.is(KnownClass::DjangoQuerySet) {
             let [model, row] = base.targs().as_slice() else {
                 return None;
@@ -484,15 +484,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // Stub releases name and order a subclass's type parameters differently, but every
         // field is `Field[_ST, _GT]` at its root, so the read type is that base's second
         // argument.
-        let base = if field.is(KnownClass::DjangoField) {
-            Some(field.clone())
-        } else {
-            self.get_mro_for_class(field.class_object())
-                .ancestors(self.stdlib)
-                .find(|ancestor| ancestor.is(KnownClass::DjangoField))
-                .map(|ancestor| ancestor.substitute_with(&field.substitution(), self))
-        };
-        let Some(base) = base else {
+        let Some(base) = self.django_known_base(field, KnownClass::DjangoField) else {
             return self.heap.mk_any_implicit();
         };
         if let [_, get_type] = base.targs().as_slice() {
@@ -686,7 +678,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     return base.clone();
                 }
                 let related_manager = match base {
-                    Type::ClassType(cls) => self.django_manager_base(cls),
+                    Type::ClassType(cls) => {
+                        self.django_known_base(cls, KnownClass::DjangoBaseManager)
+                    }
                     _ => None,
                 };
                 let base = if let Some(manager) = &related_manager {
@@ -1245,13 +1239,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     fn django_queryset_base(&self, cls: &ClassType) -> Option<ClassType> {
         if let Some(DjangoSpecialization::EffectiveBase(base)) = cls.django_specialization() {
             Some(base.clone())
-        } else if cls.is(KnownClass::DjangoQuerySet) {
-            Some(cls.clone())
         } else {
-            self.get_mro_for_class(cls.class_object())
-                .ancestors(self.stdlib)
-                .find(|base| base.is(KnownClass::DjangoQuerySet))
-                .map(|base| base.substitute_with(&cls.substitution(), self))
+            self.django_known_base(cls, KnownClass::DjangoQuerySet)
         }
     }
 
@@ -1268,17 +1257,19 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Check manager replacements by nominal type, independently of their attribute names.
     pub(crate) fn is_django_manager_type(&self, ty: &Type) -> bool {
-        matches!(ty, Type::ClassType(cls) if self.django_manager_base(cls).is_some())
+        matches!(ty, Type::ClassType(cls)
+            if self.django_known_base(cls, KnownClass::DjangoBaseManager).is_some())
     }
 
-    /// Return the BaseManager type with substituted subclass arguments.
-    fn django_manager_base(&self, cls: &ClassType) -> Option<ClassType> {
+    /// Return `cls` or its ancestor that is the known Django class, with `cls`'s type arguments
+    /// substituted.
+    fn django_known_base(&self, cls: &ClassType, known: KnownClass) -> Option<ClassType> {
         iter::once(cls)
             .chain(
                 self.get_mro_for_class(cls.class_object())
                     .ancestors(self.stdlib),
             )
-            .find(|base| base.is(KnownClass::DjangoBaseManager))
+            .find(|base| base.is(known))
             .map(|base| base.substitute_with(&cls.substitution(), self))
     }
 
