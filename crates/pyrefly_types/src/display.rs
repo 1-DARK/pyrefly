@@ -3292,6 +3292,7 @@ pub(crate) mod tests {
         let tparams1 = fake_tparams(vec![fake_tparam(2, "T", QuantifiedKind::TypeVar)]);
         let alias1 = Type::UntypedAlias(Box::new(TypeAliasData::Ref(TypeAliasRef {
             name: Name::new_static("X"),
+            compact_tuple: false,
             args: Some(TArgs::new(tparams1, vec![Type::any_implicit()])),
             module_name: ModuleName::from_str("test"),
             module_path: ModulePath::memory(PathBuf::from("test.py")),
@@ -3304,6 +3305,7 @@ pub(crate) mod tests {
         ]);
         let alias2 = Type::UntypedAlias(Box::new(TypeAliasData::Ref(TypeAliasRef {
             name: Name::new_static("Y"),
+            compact_tuple: false,
             args: Some(TArgs::new(tparams2, vec![Type::any_implicit(), Type::None])),
             module_name: ModuleName::from_str("test"),
             module_path: ModulePath::memory(PathBuf::from("test.py")),

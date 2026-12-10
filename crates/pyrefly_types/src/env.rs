@@ -21,6 +21,7 @@ use crate::sentinel::Sentinel;
 use crate::stdlib::Stdlib;
 use crate::type_alias::TypeAliasDef;
 use crate::type_alias::TypeAliasIndex;
+use crate::type_alias::TypeAliasRef;
 use crate::type_var::PreInferenceVariance;
 use crate::type_var::Restriction;
 use crate::types::TParams;
@@ -48,6 +49,12 @@ pub trait TypeEnv {
     /// metadata. An id that the module no longer has, because the module was rebuilt without the
     /// alias, reads a placeholder row.
     fn type_alias_def(&self, module: ModuleKey, index: TypeAliasIndex) -> &TypeAliasDef;
+
+    /// Expose the raw, untyped body of a monomorphic alias to DAG-aware report consumers.
+    /// The body is borrowed and its alias edges are not recursively opened here.
+    fn raw_monomorphic_alias_body(&self, _alias: &TypeAliasRef) -> Option<&Type> {
+        None
+    }
 
     /// Binding-time data of a declaration: its row in the metadata of the current version of
     /// `module`. An id that the module no longer has, because the module was rebuilt without the

@@ -5,6 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+pub(crate) mod alias_expansion;
 pub(crate) mod answers;
 pub(crate) mod answers_solver;
 pub(crate) mod attr;

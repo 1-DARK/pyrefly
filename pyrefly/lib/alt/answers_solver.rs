@@ -65,6 +65,7 @@ use pyrefly_types::type_alias::TypeAlias;
 use pyrefly_types::type_alias::TypeAliasData;
 use pyrefly_types::type_alias::TypeAliasDef;
 use pyrefly_types::type_alias::TypeAliasIndex;
+use pyrefly_types::type_alias::TypeAliasRef;
 use pyrefly_types::type_info::TypeInfo;
 use pyrefly_types::type_var::PreInferenceVariance;
 use pyrefly_types::type_var::Restriction;
@@ -2149,6 +2150,20 @@ pub(crate) struct AnswersSolver<'ctx, 'answer, Ans: LookupAnswer> {
 impl<Ans: LookupAnswer> TypeEnv for AnswersSolver<'_, '_, Ans> {
     fn stdlib(&self) -> &Stdlib {
         self.stdlib
+    }
+
+    fn raw_monomorphic_alias_body(&self, alias: &TypeAliasRef) -> Option<&Type> {
+        if alias.args.is_some() {
+            return None;
+        }
+        let raw = self.get_from_module(
+            LookupModule::Exact(alias.module_key()),
+            &KeyTypeAlias(alias.index),
+        )?;
+        match raw.as_type_ref() {
+            Type::Type(body) => Some(body),
+            _ => None,
+        }
     }
 
     /// A class of this module reads its row from this module's bindings, which are fixed for the

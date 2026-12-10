@@ -173,10 +173,9 @@ impl TypeAliasIndex {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[derive(Visit, VisitMut, TypeEq, TypeOrd)]
 pub enum TypeAliasData {
-    /// A recursive reference to a type alias. E.g., when resolving `type X = int | list[X]`,
-    /// the `X` in `list[X]` is represented as a `Ref`. This does not store the actual value of the
-    /// alias (i.e., the type of the `int | list[X]` expression). The value has to be looked up
-    /// using the module and type alias index.
+    /// A reference to the raw alias body, identified by its module and index.
+    /// References survive expansion when recursive (e.g. `X` in `type X = int | list[X]`)
+    /// or when retaining a compact boundary in a validated fixed-tuple graph.
     Ref(TypeAliasRef),
     /// The value of a type alias - e.g., for `type X = int | list[X]`, this stores
     /// `type[int | list[X]]`.
@@ -249,6 +248,8 @@ pub struct TypeAliasRef {
     /// specialize this `Forall` with `[str, V]`, we end up with
     /// `Type::TypeAlias(TypeAliasData::Ref(name=X, args=[str, V]))`.
     pub args: Option<TArgs>,
+    /// A reference retained from a validated acyclic fixed-tuple graph.
+    pub compact_tuple: bool,
     pub module_name: ModuleName,
     pub module_path: ModulePath,
     pub index: TypeAliasIndex,
@@ -264,6 +265,7 @@ impl TypeOrd for TypeAliasRef {
             (other.module_key(), other.index),
         )
         .then_with(|| self.args.type_cmp(&other.args, ctx))
+        .then_with(|| self.compact_tuple.cmp(&other.compact_tuple))
     }
 }
 

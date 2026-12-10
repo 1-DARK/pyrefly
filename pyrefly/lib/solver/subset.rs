@@ -5,6 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::iter;
@@ -41,6 +42,7 @@ use pyrefly_types::shaped_array::tuple_carrier_to_shape;
 use pyrefly_types::special_form::SpecialForm;
 use pyrefly_types::tuple::Tuple;
 use pyrefly_types::type_alias::TypeAliasData;
+use pyrefly_types::type_alias::TypeAliasRef;
 use pyrefly_types::type_var::Restriction;
 use pyrefly_types::type_var::Variance;
 use pyrefly_types::typed_dict::ANONYMOUS_TYPED_DICT;
@@ -65,10 +67,13 @@ use ruff_text_size::TextRange;
 use starlark_map::small_map::SmallMap;
 use starlark_map::small_set::SmallSet;
 
+use crate::alt::alias_expansion::is_fixed_tuple_leaf;
+use crate::alt::alias_expansion::mark_compact_tuple_refs;
 use crate::alt::answers::LookupAnswer;
 use crate::alt::callable::CallArg;
 use crate::alt::callable::CallValue;
 use crate::alt::expr::TypeOrExpr;
+use crate::alt::solve::AliasExpansionBudget;
 use crate::alt::types::class_metadata::ProtocolMetadata;
 use crate::solver::shape::has_int_tuple_bound;
 use crate::solver::shape::type_as_intvar_solution;
@@ -1386,6 +1391,88 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
         )
     }
 
+    /// Compare compact, closed tuple graphs without spending solver stack depth on each
+    /// alias edge. A pair of borrowed bodies is visited once within this comparison;
+    /// no provisional result or solver assumption is stored in the shared subset cache.
+    fn is_subset_compact_tuple(
+        &mut self,
+        got: &Type,
+        want: &Type,
+    ) -> Option<Result<(), SubsetError>> {
+        fn alias_ref(ty: &Type) -> Option<&TypeAliasRef> {
+            match ty {
+                Type::UntypedAlias(data) if let TypeAliasData::Ref(r) = data.as_ref() => Some(r),
+                _ => None,
+            }
+        }
+        if !(alias_ref(got)?.compact_tuple && alias_ref(want)?.compact_tuple) {
+            return None;
+        }
+        const MAX_PENDING_PAIRS: usize = 32_768;
+        let order = self.type_order;
+        let mut remaining = MAX_PENDING_PAIRS;
+        let mut pending = vec![(got, want)];
+        let mut seen = SmallSet::new();
+        let mut leaves = Vec::new();
+        while let Some((mut got, mut want)) = pending.pop() {
+            if let Some(r) = alias_ref(got) {
+                got = order.raw_monomorphic_alias_body(r)?;
+            }
+            if let Some(r) = alias_ref(want) {
+                want = order.raw_monomorphic_alias_body(r)?;
+            }
+            if !seen.insert((ptr::from_ref(got), ptr::from_ref(want))) {
+                continue;
+            }
+            match (got, want) {
+                (Type::Tuple(Tuple::Concrete(got)), Type::Tuple(Tuple::Concrete(want))) => {
+                    if got.len() != want.len() {
+                        return Some(Err(SubsetError::Other));
+                    }
+                    let Some(left) = remaining.checked_sub(got.len()) else {
+                        return Some(Err(SubsetError::TypeAliasComparisonLimit));
+                    };
+                    remaining = left;
+                    pending.extend(got.iter().zip(want.iter()).rev());
+                }
+                // Use the regular relation for leaves and for tuple-versus-class checks.
+                // No unresolved inference variable is part of either graph.
+                (_, _)
+                    if [got, want].into_iter().all(|ty| {
+                        is_fixed_tuple_leaf(ty) || matches!(ty, Type::Tuple(Tuple::Concrete(_)))
+                    }) =>
+                {
+                    leaves.push((got, want));
+                }
+                _ => return None,
+            }
+        }
+        // A tuple paired with a nominal or protocol type must go through the
+        // usual relation. Restore the provenance of its edges before it leaves
+        // the borrowed walk, so types reached by __getitem__ are still compact.
+        fn prepare<'a>(
+            copies: &mut AliasExpansionBudget,
+            ty: &'a Type,
+        ) -> Result<Cow<'a, Type>, SubsetError> {
+            if matches!(ty, Type::Tuple(Tuple::Concrete(_))) {
+                copies
+                    .charge(ty, 0)
+                    .map_err(|_| SubsetError::TypeAliasComparisonLimit)?;
+                let mut shell = ty.clone();
+                mark_compact_tuple_refs(&mut shell);
+                Ok(Cow::Owned(shell))
+            } else {
+                Ok(Cow::Borrowed(ty))
+            }
+        }
+        let mut copies = AliasExpansionBudget::new();
+        Some(all(leaves.into_iter(), |(got, want)| {
+            let got = prepare(&mut copies, got)?;
+            let want = prepare(&mut copies, want)?;
+            self.is_subset_eq(&got, &want)
+        }))
+    }
+
     fn is_subset_tuple(&mut self, got: &Tuple, want: &Tuple) -> Result<(), SubsetError> {
         match (got, want) {
             (Tuple::Concrete(lelts), Tuple::Concrete(uelts)) => {
@@ -2562,6 +2649,11 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                         .as_value(self.type_order.stdlib()),
                     want,
                 )
+            }
+            (Type::UntypedAlias(_), Type::UntypedAlias(_))
+                if let Some(result) = self.is_subset_compact_tuple(got, want) =>
+            {
+                result
             }
             (Type::UntypedAlias(got_data), _) => {
                 self.is_subset_eq(&self.type_order.untype_alias(got_data), want)

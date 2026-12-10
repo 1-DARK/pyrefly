@@ -103,6 +103,7 @@ use starlark_map::small_map::SmallMap;
 use starlark_map::small_set::SmallSet;
 use vec1::Vec1;
 
+use crate::alt::alias_expansion::mark_compact_tuple_refs;
 use crate::alt::answers::AttributeReferenceKind;
 use crate::alt::answers::IndexedAttribute;
 use crate::alt::answers::LookupAnswer;
@@ -1919,8 +1920,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Type::Type(inner) => inner.as_ref(),
             _ => return false,
         };
-        let is_self_ref =
-            |ty: &Type| matches!(ty, Type::UntypedAlias(ta) if names.contains(ta.name()));
+        let is_self_ref = |ty: &Type| {
+            matches!(ty, Type::UntypedAlias(ta)
+                if !matches!(ta.as_ref(), TypeAliasData::Ref(r) if r.compact_tuple)
+                    && names.contains(ta.name()))
+        };
 
         fn collect_tuple_members(tuple: &Tuple) -> Vec<&Type> {
             match tuple {
@@ -8312,6 +8316,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 let index = self.bindings().idx_to_key(x.key_type_alias).0;
                 let r = TypeAliasRef {
                     name: x.name.clone(),
+                    compact_tuple: false,
                     args: None,
                     module_name: self.module().name(),
                     module_path: self.module().path().clone(),
@@ -8888,7 +8893,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     pub(crate) fn untype_alias(&self, ta: &TypeAliasData) -> Type {
-        let ty = self.get_type_alias(ta).as_type();
+        let mut ty = self.get_type_alias(ta).as_type();
+        if matches!(ta, TypeAliasData::Ref(r) if r.compact_tuple) {
+            mark_compact_tuple_refs(&mut ty);
+        }
         // We already validated the type when creating the type alias.
         self.untype(ty, TextRange::default(), &self.error_swallower())
     }
@@ -8920,6 +8928,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 self.unions(ts)
             }
             Type::TypeAlias(ta) => self.type_of(self.get_type_alias(&ta).as_type()),
+            Type::UntypedAlias(ta) if matches!(ta.as_ref(), TypeAliasData::Ref(r) if r.compact_tuple) => {
+                self.type_of(self.untype_alias(&ta))
+            }
             Type::CallWithMetadata(call) => self.type_of(call.return_ty),
             Type::Any(style) => self.heap.mk_type_of(style.propagate()),
             Type::ClassDef(cls) => self.heap.mk_type_of(

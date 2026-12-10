@@ -2929,6 +2929,13 @@ impl Solver {
             // Optimization: return early to avoid evaluating `tcc`.
             return errors.error_builder(loc, ErrorKind::InternalError, String::new());
         }
+        if matches!(subset_error.cause(), SubsetError::TypeAliasComparisonLimit) {
+            return errors.error_builder(
+                loc,
+                ErrorKind::TypeAliasTooComplex,
+                SubsetError::TYPE_ALIAS_COMPARISON_LIMIT_MESSAGE.to_owned(),
+            );
+        }
         let tcc = tcc();
         let msg = tcc.kind.format_error(
             env,
@@ -3427,11 +3434,16 @@ pub(crate) enum SubsetError {
     /// A function without **kwargs is not assignable to a function with Unpack-ed TypedDict **kwargs
     /// unless the TypedDict is closed.
     OpenTypedDictKwargs(Name),
+    /// The closed tuple alias comparison could not finish within its work limit.
+    TypeAliasComparisonLimit,
     // TODO(rechen): replace this with specific reasons
     Other,
 }
 
 impl SubsetError {
+    const TYPE_ALIAS_COMPARISON_LIMIT_MESSAGE: &str =
+        "Type alias comparison exceeds the checker's complexity limit";
+
     /// The underlying failure, looking through the callable signature parts that wrap it.
     pub(crate) fn cause(&self) -> &SubsetError {
         match self {
@@ -3516,6 +3528,9 @@ impl SubsetError {
             SubsetError::OpenTypedDictKwargs(td) => Some(format!(
                 "Callable without `**kwargs` cannot be assigned to callable with `**kwargs: Unpack[{td}]`, because `{td}` is not closed and may have additional unknown keys"
             )),
+            SubsetError::TypeAliasComparisonLimit => {
+                Some(Self::TYPE_ALIAS_COMPARISON_LIMIT_MESSAGE.to_owned())
+            }
             SubsetError::Other => None,
         }
     }

@@ -27,6 +27,7 @@ use pyrefly_types::type_alias::TypeAlias;
 use pyrefly_types::type_alias::TypeAliasData;
 use pyrefly_types::type_alias::TypeAliasDef;
 use pyrefly_types::type_alias::TypeAliasIndex;
+use pyrefly_types::type_alias::TypeAliasRef;
 use pyrefly_types::type_var::PreInferenceVariance;
 use pyrefly_types::type_var::Restriction;
 use pyrefly_types::typed_dict::ExtraItems;
@@ -66,6 +67,10 @@ pub(crate) struct TypeOrder<'solver, Ans: LookupAnswer>(
 impl<Ans: LookupAnswer> TypeEnv for TypeOrder<'_, Ans> {
     fn stdlib(&self) -> &Stdlib {
         self.0.stdlib
+    }
+
+    fn raw_monomorphic_alias_body(&self, alias: &TypeAliasRef) -> Option<&Type> {
+        self.0.raw_monomorphic_alias_body(alias)
     }
 
     fn class_def<'a>(&'a self, cls: &'a Class) -> &'a ClassDef {

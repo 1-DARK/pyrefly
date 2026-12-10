@@ -1986,6 +1986,7 @@ mod tests {
         let env = TestTypeEnv::new();
         let make_ref = || TypeAliasRef {
             name: Name::new_static("MyAlias"),
+            compact_tuple: false,
             args: None,
             module_name: ModuleName::from_str("mymod"),
             module_path: ModulePath::filesystem(PathBuf::from("/repo/mymod.py")),
