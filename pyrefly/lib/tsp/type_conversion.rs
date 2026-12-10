@@ -31,6 +31,7 @@
 //! All `Type` variants are explicitly handled; no types fall through to a
 //! generic `SynthesizedType` stub.
 
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicI32;
@@ -61,6 +62,7 @@ use pyrefly_tsp_types::SynthesizedDeclaration;
 use pyrefly_tsp_types::Type as TspType;
 use pyrefly_tsp_types::TypeFlags;
 use pyrefly_tsp_types::TypeKind;
+use pyrefly_tsp_types::TypeReferenceType;
 use pyrefly_tsp_types::UnionType;
 use pyrefly_types::callable::Callable;
 use pyrefly_types::callable::Params;
@@ -86,6 +88,8 @@ use pyrefly_types::types::Type as PyreflyType;
 use ruff_python_ast::name::Name;
 use ruff_text_size::TextRange;
 
+use crate::alt::alias_expansion::CompactTupleIndex;
+use crate::alt::alias_expansion::CompactTuplePart;
 use crate::lsp::module_helpers::to_real_path;
 use crate::state::state::Transaction;
 
@@ -229,6 +233,7 @@ fn convert_type_with_resolvers<'a>(
         resolve_module_path: module_path_resolver,
         resolve_export: export_location_resolver,
         stdlib,
+        compact_tuples: RefCell::new(CompactTspTuples::default()),
     }
     .convert(ty)
 }
@@ -305,6 +310,46 @@ struct TypeConverter<'a> {
     resolve_export: Option<&'a ExportLocationResolver<'a>>,
     /// Stdlib classes used to encode sentinel-like types; see [`StdlibClasses`].
     stdlib: StdlibClasses<'a>,
+    compact_tuples: RefCell<CompactTspTuples>,
+}
+
+type CompactTspSlot = (i32, TypeFlags, Option<TspClassType>);
+
+#[derive(Default)]
+struct CompactTspTuples {
+    index: CompactTupleIndex,
+    slots: Vec<CompactTspSlot>,
+}
+
+impl CompactTspTuples {
+    fn with_emit(
+        &mut self,
+        emit: impl FnOnce(&mut CompactTupleIndex, &mut Vec<CompactTspSlot>) -> Option<usize>,
+    ) -> Option<TspType> {
+        let original_len = self.slots.len();
+        if let Some(i) = emit(&mut self.index, &mut self.slots) {
+            Some(take_tsp_class_or_ref(&mut self.slots[i]))
+        } else {
+            // The walker rolled back its new keys. Discard only the slots that
+            // were not published; earlier successful slots already contain IDs.
+            self.slots.truncate(original_len);
+            None
+        }
+    }
+}
+
+fn take_tsp_class_or_ref(slot: &mut CompactTspSlot) -> TspType {
+    let (id, flags, ty) = slot;
+    match ty.take() {
+        Some(ty) => TspType::Class(ty),
+        None => TspType::Reference(TypeReferenceType {
+            id: next_id(),
+            kind: TypeKind::Typereference,
+            flags: *flags,
+            type_alias_info: None,
+            type_reference_id: *id,
+        }),
+    }
 }
 
 impl TypeConverter<'_> {
@@ -437,18 +482,7 @@ impl TypeConverter<'_> {
                         type_args
                     }
                 };
-                TspType::Class(TspClassType {
-                    declaration: Declaration::Regular(make_class_declaration(
-                        self.env,
-                        self.stdlib.tuple_class,
-                    )),
-                    flags: TypeFlags::INSTANCE,
-                    id: next_id(),
-                    kind: TypeKind::Class,
-                    literal_value: None,
-                    type_alias_info: None,
-                    type_args: Some(type_args),
-                })
+                TspType::Class(self.tuple_class(type_args))
             }
 
             // --- type[X] wrapper ---
@@ -645,8 +679,49 @@ impl TypeConverter<'_> {
     fn convert_type_alias_data(&self, ta: &TypeAliasData) -> TspType {
         match ta {
             TypeAliasData::Value(alias) => self.convert(&alias.as_type()),
+            TypeAliasData::Ref(r) if r.compact_tuple => self
+                .convert_compact_tuple(r)
+                .unwrap_or_else(|| self.alias_ref_class(r)),
             TypeAliasData::Ref(r) => self.alias_ref_class(r),
         }
+    }
+
+    fn tuple_class(&self, types: Vec<TspType>) -> TspClassType {
+        TspClassType {
+            declaration: Declaration::Regular(make_class_declaration(
+                self.env,
+                self.stdlib.tuple_class,
+            )),
+            flags: TypeFlags::INSTANCE,
+            id: next_id(),
+            kind: TypeKind::Class,
+            literal_value: None,
+            type_alias_info: None,
+            type_args: Some(types),
+        }
+    }
+
+    fn convert_compact_tuple(&self, alias: &TypeAliasRef) -> Option<TspType> {
+        self.compact_tuples.borrow_mut().with_emit(|index, slots| {
+            index.emit(self.env, alias, |part| {
+                let class = match part {
+                    CompactTuplePart::Tuple(args) => self.tuple_class(
+                        args.into_iter()
+                            .map(|i| take_tsp_class_or_ref(&mut slots[i]))
+                            .collect(),
+                    ),
+                    CompactTuplePart::Leaf(leaf) => {
+                        let TspType::Class(class) = self.convert(leaf) else {
+                            unreachable!("compact tuple leaves are represented by TSP class types")
+                        };
+                        class
+                    }
+                };
+                let index = slots.len();
+                slots.push((class.id, class.flags, Some(class)));
+                index
+            })
+        })
     }
 
     /// Build a TSP `ClassType` for a type-alias reference, resolving its
@@ -1230,6 +1305,26 @@ mod tests {
     use ruff_python_ast::Identifier;
 
     use super::*;
+
+    #[test]
+    fn failed_compact_tuple_conversion_preserves_published_type_ids() {
+        let mut cache = CompactTspTuples::default();
+        // This slot retains the ID after its class was written to the response.
+        cache.slots.push((37, TypeFlags::INSTANCE, None));
+        assert!(
+            cache
+                .with_emit(|_, slots| {
+                    slots.push((38, TypeFlags::INSTANCE, None));
+                    None
+                })
+                .is_none()
+        );
+        assert_eq!(cache.slots.len(), 1);
+        let Some(TspType::Reference(reference)) = cache.with_emit(|_, _| Some(0)) else {
+            panic!("expected a reference to the already-published type");
+        };
+        assert_eq!(reference.type_reference_id, 37);
+    }
 
     /// Build a `Quantified` (solver-internal TypeVar placeholder) anchored at
     /// `module`, whose origin `origin` gives a declaration in `module`. Used by

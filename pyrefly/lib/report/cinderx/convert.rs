@@ -21,6 +21,7 @@ use pyrefly_types::types::Union;
 use pyrefly_util::display::DisplayWithCtx;
 use pyrefly_util::display::Fmt;
 
+use crate::alt::alias_expansion::CompactTuplePart;
 use crate::report::cinderx::types::StructuredType;
 use crate::report::cinderx::types::TypeTable;
 use crate::report::cinderx::types::hash_bound_method;
@@ -317,6 +318,19 @@ pub(crate) fn type_to_structured(
         Type::TypeAlias(data) | Type::UntypedAlias(data) => match &**data {
             TypeAliasData::Value(ta) => {
                 type_to_structured(env, &ta.as_type(), table, pending_class_traits)
+            }
+            TypeAliasData::Ref(alias) if alias.compact_tuple => {
+                let mut memo = std::mem::take(&mut table.tuple_aliases);
+                let index = memo.emit(env, alias, |part| match part {
+                    CompactTuplePart::Tuple(args) => {
+                        insert_other_form_with_args("typing.Tuple", args, table)
+                    }
+                    CompactTuplePart::Leaf(leaf) => {
+                        type_to_structured(env, leaf, table, pending_class_traits)
+                    }
+                });
+                table.tuple_aliases = memo;
+                index.unwrap_or_else(|| insert_simple_other_form("typing.Any", table))
             }
             TypeAliasData::Ref(_) => {
                 // Recursive alias reference — fall back to Any

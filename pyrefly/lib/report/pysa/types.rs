@@ -10,7 +10,6 @@ use std::ops::Not;
 #[cfg(test)]
 use dupe::Dupe;
 use pyrefly_types::class::Class;
-#[cfg(test)]
 use pyrefly_types::class::ClassType;
 use pyrefly_types::display::TypeDisplayContext;
 use pyrefly_types::env::TypeEnv;
@@ -234,7 +233,40 @@ pub(crate) fn has_superclass(class: &Class, want: &Class, context: &ModuleContex
         .unwrap()
 }
 
+fn compact_alias_shape(ty: &Type, context: &ModuleContext) -> Option<Type> {
+    let Type::UntypedAlias(data) = ty else {
+        return None;
+    };
+    let TypeAliasData::Ref(alias) = data.as_ref() else {
+        return None;
+    };
+    if !alias.compact_tuple {
+        return None;
+    }
+    let body = context
+        .resolver
+        .type_env()
+        .raw_monomorphic_alias_body(alias)?;
+    // Pysa classifies a concrete tuple by its outer `tuple` class, never by
+    // its elements. Scalar flags only describe the outer type as well, so a
+    // compact tuple cannot inherit flags from a scalar leaf. Bare scalar
+    // aliases still use ordinary preprocessing, including literal promotion.
+    match body {
+        Type::Tuple(_) => Some(Type::ClassType(ClassType::new(
+            *context.answers_context.stdlib.tuple_object(),
+            Default::default(),
+        ))),
+        Type::ClassType(_) | Type::Literal(_) | Type::LiteralString(_) | Type::None => {
+            Some(preprocess_type(body, &context.answers_context))
+        }
+        _ => None,
+    }
+}
+
 fn is_scalar_type(get: &Type, want: &Class, context: &ModuleContext) -> bool {
+    if let Some(shape) = compact_alias_shape(get, context) {
+        return is_scalar_type(&shape, want, context);
+    }
     if let Some(inner) = strip_optional(get) {
         return is_scalar_type(inner, want, context);
     }
@@ -266,6 +298,9 @@ fn is_scalar_type(get: &Type, want: &Class, context: &ModuleContext) -> bool {
 }
 
 fn get_classes_of_type(type_: &Type, context: &ModuleContext) -> ClassNamesFromType {
+    if let Some(shape) = compact_alias_shape(type_, context) {
+        return get_classes_of_type(&shape, context);
+    }
     if let Some(inner) = strip_optional(type_) {
         return get_classes_of_type(inner, context).prepend_optional();
     }

@@ -22,6 +22,8 @@ use pyrefly_util::lined_buffer::PythonASTRange;
 use serde::Serialize;
 use xxhash_rust::xxh64::Xxh64;
 
+use crate::alt::alias_expansion::CompactTupleIndex;
+
 // ---------------------------------------------------------------------------
 // StructuredType: the four kinds of type entries
 // ---------------------------------------------------------------------------
@@ -142,6 +144,7 @@ pub(crate) struct LocatedType {
 /// Deduplication is by structural hash: if two types produce the same
 /// hash they share a single table slot.
 pub(crate) struct TypeTable {
+    pub(crate) tuple_aliases: CompactTupleIndex,
     /// The ordered list of unique entries.
     entries: Vec<TypeTableEntry>,
     /// Maps structural hash -> index in `entries` for O(1) dedup lookup.
@@ -151,6 +154,7 @@ pub(crate) struct TypeTable {
 impl TypeTable {
     pub(crate) fn new() -> Self {
         Self {
+            tuple_aliases: CompactTupleIndex::default(),
             entries: Vec::new(),
             seen: HashMap::new(),
         }
