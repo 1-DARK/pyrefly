@@ -1764,6 +1764,7 @@ impl<'a> BindingsBuilder<'a> {
                         name: name.id.clone(),
                         range: name.range,
                         expr: x.value,
+                        has_type_params: x.type_params.is_some(),
                     };
                     let idx_type_alias = self.insert_binding(key_type_alias, binding_type_alias);
                     let binding = Binding::TypeAlias(Box::new(TypeAliasBinding {

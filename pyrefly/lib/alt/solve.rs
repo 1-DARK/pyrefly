@@ -96,6 +96,7 @@ use ruff_python_ast::UnaryOp;
 use ruff_python_ast::name::Name;
 use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
+use starlark_map::Hashed;
 use starlark_map::ordered_set::OrderedSet;
 use starlark_map::small_map::Entry;
 use starlark_map::small_map::SmallMap;
@@ -222,6 +223,8 @@ pub(crate) struct AliasTooComplex;
 /// Shared by all copies made while expanding one declaration, not reset per dependency.
 pub(crate) struct AliasExpansionBudget {
     remaining: usize,
+    deepest: usize,
+    recursive_indices: SmallSet<TypeAliasIndex>,
 }
 
 impl AliasExpansionBudget {
@@ -231,6 +234,8 @@ impl AliasExpansionBudget {
     pub(crate) fn new() -> Self {
         Self {
             remaining: Self::MAX_NODES,
+            deepest: 0,
+            recursive_indices: SmallSet::new(),
         }
     }
 
@@ -251,6 +256,7 @@ impl AliasExpansionBudget {
     /// traversal can also copy subtrees stored in shared class type arguments.
     pub(crate) fn charge(&mut self, ty: &Type, depth: usize) -> Result<usize, AliasTooComplex> {
         Self::check_depth(depth)?;
+        self.deepest = self.deepest.max(depth);
         self.spend(1)?;
         let mut deepest = depth;
         let mut child = |child| {
@@ -2001,6 +2007,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Ok(ta)
         })();
         let Ok::<_, AliasTooComplex>(mut ta) = expansion else {
+            let (name, range) = current_index
+                .and_then(|index| self.repeated_tuple_limit_origin(index))
+                .unwrap_or((name, range));
             return self.error(
                 errors,
                 range,
@@ -2157,6 +2166,89 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             .collect()
     }
 
+    /// Identify the first overflowing declaration in a chain of repeated tuple
+    /// aliases. This is only evidence for deduplication, never for accepting a type.
+    /// If the tail has an edge back to any wrapper, its eager expansion depends on
+    /// the starting alias and we cannot attribute the errors to one declaration.
+    fn repeated_tuple_limit_origin(&self, root: TypeAliasIndex) -> Option<(&Name, TextRange)> {
+        let mut chain = Vec::new();
+        let mut visiting = SmallSet::new();
+        let mut index = root;
+        let mut remaining = AliasExpansionBudget::MAX_NODES;
+        let module = self.module().key().exact();
+        let terminal = loop {
+            if self.has_active_scc() || !visiting.insert(index) {
+                return None;
+            }
+            let idx = self
+                .bindings()
+                .key_to_idx_hashed_opt(Hashed::new(&KeyTypeAlias(index)))?;
+            let BindingTypeAlias::Scoped {
+                name,
+                expr,
+                has_type_params: false,
+                ..
+            } = self.bindings().get(idx)
+            else {
+                return None;
+            };
+            let (raw, published) = self.force_idx(idx);
+            if !published || self.has_active_scc() {
+                return None;
+            }
+            let ty = raw.as_type_ref();
+            let Type::Type(body) = ty else { return None };
+            let Type::Tuple(Tuple::Concrete(members)) = body.as_ref() else {
+                break ty;
+            };
+            let Some(Type::UntypedAlias(data)) = members.first() else {
+                break ty;
+            };
+            let TypeAliasData::Ref(child) = data.as_ref() else {
+                break ty;
+            };
+            if members.len() < 2 || child.args.is_some() || child.module_key().exact() != module {
+                break ty;
+            }
+            remaining = remaining.checked_sub(members.len())?;
+            if !members.iter().all(|member| {
+                matches!(member, Type::UntypedAlias(data)
+                if matches!(data.as_ref(), TypeAliasData::Ref(r) if r.args.is_none()
+                    && r.module_key().exact() == module && r.index == child.index))
+            }) {
+                break ty;
+            }
+            chain.push((index, members.len(), name, expr.range()));
+            index = child.index;
+        };
+        if chain.len() < 2 {
+            return None;
+        }
+        let mut budget = AliasExpansionBudget::new();
+        budget.charge(terminal, 0).ok()?;
+        let mut ty = terminal.clone();
+        self.expand_type_alias_refs(&mut ty, &mut visiting, &mut SmallSet::new(), &mut budget, 0)
+            .ok()?;
+        if chain
+            .iter()
+            .any(|(index, ..)| budget.recursive_indices.contains(index))
+        {
+            return None;
+        }
+        let mut nodes = AliasExpansionBudget::MAX_NODES - budget.remaining;
+        let mut depth = budget.deepest;
+        for (_, arity, name, range) in chain.into_iter().rev() {
+            // The raw body contains a type wrapper, a fixed tuple, and one Ref per
+            // member. Each Ref independently copies the same child expansion.
+            nodes = 2 + arity + arity * nodes;
+            depth += 3;
+            if nodes > AliasExpansionBudget::MAX_NODES || depth > AliasExpansionBudget::MAX_DEPTH {
+                return Some((name, range));
+            }
+        }
+        None
+    }
+
     /// Inline raw references, leaving only recursive or non-local references in place.
     /// A cycle that is merely reachable can also cause an invalid alias.
     fn expand_type_alias_refs(
@@ -2186,6 +2278,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             {
                 if !visiting.insert(r.index) {
                     recursive_refs.insert(r.name.clone());
+                    budget.recursive_indices.insert(r.index);
                     return Ok(None);
                 }
                 let key = KeyTypeAlias(r.index);

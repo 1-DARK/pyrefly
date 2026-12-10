@@ -1791,6 +1791,7 @@ pub(crate) enum BindingTypeAlias {
         name: Name,
         range: TextRange,
         expr: Box<Expr>,
+        has_type_params: bool,
     },
     /// Calls to TypeAliasType, like `X = TypeAliasType('X', list[int])`.
     TypeAliasType {
