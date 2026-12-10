@@ -3737,6 +3737,38 @@ def test(x: User | Admin):
 );
 
 testcase!(
+    test_discriminated_union_truthy_property,
+    r#"
+from typing import assert_type, Literal
+
+class User:
+    @property
+    def is_authenticated(self) -> Literal[True]:
+        return True
+
+class Anonymous:
+    @property
+    def is_authenticated(self) -> Literal[False]:
+        return False
+
+class Request:
+    user: User | Anonymous
+
+def check(request: Request, user: User | Anonymous) -> None:
+    if user.is_authenticated:
+        assert_type(user, User)
+    else:
+        assert_type(user, Anonymous)
+    if not request.user.is_authenticated:
+        assert_type(request.user, Anonymous)
+    else:
+        assert_type(request.user, User)
+    assert request.user.is_authenticated
+    assert_type(request.user, User)
+"#,
+);
+
+testcase!(
     test_discriminated_union_index,
     r#"
 from typing import assert_type, Literal
