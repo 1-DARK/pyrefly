@@ -157,3 +157,49 @@ Declaration Result:
         report.trim()
     );
 }
+
+// Bug: on `mid.g`, go-to-declaration goes through the renamed re-export to `lib.f`. On `f` in the
+// import, it goes to the alias `g`.
+#[test]
+fn goto_declaration_through_renamed_reexport() {
+    let code_lib = r#"
+def f():
+    pass
+"#;
+    let code_mid = r#"
+from lib import f as g
+#               ^
+"#;
+    let code_main = r#"
+import mid
+mid.g()
+#   ^
+"#;
+    let report = get_batched_lsp_operations_report(
+        &[("main", code_main), ("mid", code_mid), ("lib", code_lib)],
+        get_declaration_report,
+    );
+    assert_eq!(
+        r#"
+# main.py
+3 | mid.g()
+        ^
+Declaration Result:
+2 | def f():
+        ^
+
+
+# mid.py
+2 | from lib import f as g
+                    ^
+Declaration Result:
+2 | from lib import f as g
+                         ^
+
+
+# lib.py
+"#
+        .trim(),
+        report.trim()
+    );
+}
