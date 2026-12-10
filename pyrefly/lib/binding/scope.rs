@@ -2074,8 +2074,22 @@ impl Scopes {
         LoopHeadId((self.loop_heads.len() - 1) as u32)
     }
 
-    pub(crate) fn clone_current_flow(&self) -> Flow {
-        self.current().flow.clone()
+    /// Take a checkpoint of the current path, to restore or compare against. It must be
+    /// restored or released before any fork or loop started earlier ends.
+    pub(crate) fn checkpoint(&mut self) -> Checkpoint {
+        Checkpoint {
+            flow: self.current().flow.clone(),
+        }
+    }
+
+    /// Return the current path to a checkpoint, and release it.
+    pub(crate) fn restore(&mut self, checkpoint: Checkpoint) {
+        self.current_mut().flow = checkpoint.flow;
+    }
+
+    /// Release a checkpoint without returning to it.
+    pub(crate) fn release(&mut self, checkpoint: Checkpoint) {
+        drop(checkpoint);
     }
 
     /// Returns names that are implicit captures in the current scope:
@@ -3778,9 +3792,6 @@ impl Scopes {
         self.current_mut().loops.pop().unwrap()
     }
 
-    pub(crate) fn swap_current_flow_with(&mut self, flow: &mut Flow) {
-        mem::swap(&mut self.current_mut().flow, flow);
-    }
     pub(crate) fn mark_flow_termination(&mut self, kind: TerminationKind) {
         let flow = &mut self.current_mut().flow;
         flow.facts.has_terminated = true;
@@ -4985,6 +4996,12 @@ struct MergeItem {
     branches: Vec<MergeBranchEntry>,
 }
 
+/// The current path of the current scope at some point, to restore or compare against.
+#[must_use]
+pub(crate) struct Checkpoint {
+    flow: Flow,
+}
+
 /// The key a flow merge will bind, if it turns out to need a binding at all.
 ///
 /// A loop promises its phi keys up front (see `insert_phi_keys`) so that flows
@@ -5068,7 +5085,7 @@ impl<'a> BindingsBuilder<'a> {
     /// Assignments, facets, initialization, and continuation state are left untouched.
     pub(crate) fn merge_with_narrows(
         &mut self,
-        entry: Flow,
+        entry: &Checkpoint,
         excluded: &SmallSet<Name>,
         range: TextRange,
         suppression: SuppressedException,
@@ -5086,6 +5103,7 @@ impl<'a> BindingsBuilder<'a> {
             idx == value
         };
         let candidates: Vec<_> = entry
+            .flow
             .info
             .iter()
             .filter_map(|(name, before)| {

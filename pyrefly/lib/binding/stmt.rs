@@ -453,7 +453,7 @@ impl<'a> BindingsBuilder<'a> {
         let idx = self.insert_binding(KeyExpect::Bool(test.range()), BindingExpect::Assert(test));
         self.insert_binding_current(test_link, Binding::UsageLink(LinkedKey::Expect(idx)));
         if let Some(mut msg_expr) = msg {
-            let mut base = self.scopes.clone_current_flow();
+            let checkpoint = self.scopes.checkpoint();
             // Negate the narrowing of the test expression when typechecking
             // the error message, since we know the assertion was false
             let negated_narrow_ops = narrow_ops.negate();
@@ -468,7 +468,7 @@ impl<'a> BindingsBuilder<'a> {
                 BindingExpect::TypeCheckExpr(msg_expr),
             );
             self.insert_binding_current(msg, Binding::UsageLink(LinkedKey::Expect(idx)));
-            self.scopes.swap_current_flow_with(&mut base);
+            self.scopes.restore(checkpoint);
         };
         self.bind_narrow_ops(&narrow_ops, NarrowUseLocation::Span(assert_range));
         if let Some(false) = static_test {
@@ -2201,7 +2201,7 @@ impl<'a> BindingsBuilder<'a> {
                     if entry.is_none() {
                         // This manager cannot suppress its own failed entry; its as target
                         // exists on every continuation that this with can resume.
-                        entry = Some(self.scopes.clone_current_flow());
+                        entry = Some(self.scopes.checkpoint());
                     }
                 }
                 // Evaluating and entering these managers happens inside the extent of any
@@ -2244,21 +2244,25 @@ impl<'a> BindingsBuilder<'a> {
                 } else {
                     body.is_some()
                 };
-                if reachable
-                    && (self.scopes.terminated_by_raise() || body_may_raise || entering_may_raise)
-                    && !facet_roots.unknown
-                    && let Some(entry) = entry
-                {
-                    self.merge_with_narrows(
-                        entry,
-                        &facet_roots.names,
-                        with_range,
-                        SuppressedException {
-                            contexts: contexts.clone().into_boxed_slice(),
-                            kind,
-                            body: None,
-                        },
-                    );
+                if let Some(entry) = entry {
+                    if reachable
+                        && (self.scopes.terminated_by_raise()
+                            || body_may_raise
+                            || entering_may_raise)
+                        && !facet_roots.unknown
+                    {
+                        self.merge_with_narrows(
+                            &entry,
+                            &facet_roots.names,
+                            with_range,
+                            SuppressedException {
+                                contexts: contexts.clone().into_boxed_slice(),
+                                kind,
+                                body: None,
+                            },
+                        );
+                    }
+                    self.scopes.release(entry);
                 }
                 if reachable && suppressible {
                     let contexts = contexts.into_boxed_slice();
