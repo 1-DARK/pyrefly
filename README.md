@@ -20,7 +20,7 @@ semantic highlighting, and code completion.
   - [PyTorch](https://github.com/pytorch/pytorch)
   - [JAX](https://github.com/jax-ml/jax)
   - [NumPy](https://github.com/numpy/numpy)
-  - [SciPy](https://github.com/scipy/scipy)
+  - [SciPy](https://github.com/scipy/scipy) and [scipy-stubs](https://github.com/scipy/scipy-stubs)
   - [scikit-learn](https://github.com/scikit-learn/scikit-learn)
   - [Polars](https://github.com/pola-rs/polars)
   - [pandas-stubs](https://github.com/pandas-dev/pandas-stubs)
