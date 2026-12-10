@@ -791,7 +791,6 @@ impl ErrorKind {
             ErrorKind::RedundantTypeCheck => Severity::Ignore,
             ErrorKind::RevealType => Severity::Info,
             ErrorKind::StringAsIterable => Severity::Ignore,
-            ErrorKind::SuspiciousBroadcastRankPromotion => Severity::Ignore,
             ErrorKind::UnannotatedAttribute => Severity::Ignore,
             ErrorKind::UnannotatedParameter => Severity::Ignore,
             ErrorKind::UnannotatedPublicReturn => Severity::Ignore,

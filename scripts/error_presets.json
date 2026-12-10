@@ -148,7 +148,7 @@
     "regex": ["legacy", "default", "strict", "all"],
     "reveal-type": ["basic", "legacy", "default", "strict", "all"],
     "string-as-iterable": ["all"],
-    "suspicious-broadcast-rank-promotion": ["all"],
+    "suspicious-broadcast-rank-promotion": ["legacy", "default", "strict", "all"],
     "type-alias-too-complex": ["basic", "legacy", "default", "strict", "all"],
     "unannotated-attribute": ["all"],
     "unannotated-parameter": ["all"],

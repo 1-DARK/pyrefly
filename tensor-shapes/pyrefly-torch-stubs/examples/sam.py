@@ -926,7 +926,9 @@ class PromptEncoder[D: IntVar, ES: IntVar, MIC: IntVar](nn.Module):
         boxes = boxes + 0.5
         coords = boxes.reshape(-1, 2, 2)
         scale: Tensor[[2]] = torch.tensor(list(reversed(self.input_image_size))).float()
-        corner_embedding: Tensor = self.pe_layer._pe_encoding(coords / scale)
+        corner_embedding: Tensor = self.pe_layer._pe_encoding(
+            coords / scale[None, None, :]
+        )
         # Add corner type embeddings (top-left=idx 2, bottom-right=idx 3)
         corner_embedding[:, 0, :] += self.point_embeddings[2].weight
         corner_embedding[:, 1, :] += self.point_embeddings[3].weight

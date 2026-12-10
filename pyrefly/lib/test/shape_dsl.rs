@@ -1955,8 +1955,28 @@ def batches(
 );
 
 testcase!(
-    test_broadcast_rank_promotion_ignored_by_default,
+    test_suspicious_broadcast_rank_promotion_enabled_by_default,
     shape_extensions_env_with_torch(),
+    r#"
+from shape_extensions import IntTuple, broadcast
+from torch import Tensor
+from typing import assert_type
+
+def add[A: IntTuple, B: IntTuple](a: Tensor[A], b: Tensor[B]) -> Tensor[broadcast(A, B)]: ...
+
+def check(column: Tensor[[5, 1]], vector: Tensor[[5]], row: Tensor[[1, 5]]) -> None:
+    assert_type(add(column, vector), Tensor[[5, 5]])  # E: Broadcast skips a matching leading dimension
+    assert_type(add(row, vector), Tensor[[1, 5]])
+    assert_type(add(column, row), Tensor[[5, 5]])
+"#,
+);
+
+testcase!(
+    test_suspicious_broadcast_rank_promotion_can_be_ignored,
+    shape_extensions_env_with_torch().with_error(
+        ErrorKind::SuspiciousBroadcastRankPromotion,
+        Severity::Ignore
+    ),
     r#"
 from shape_extensions import IntTuple, broadcast
 from torch import Tensor
