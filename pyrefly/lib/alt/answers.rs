@@ -83,6 +83,7 @@ use crate::alt::class::class_field::DataclassMember;
 use crate::alt::traits::Solve;
 use crate::binding::binding::AnyIdx;
 use crate::binding::binding::Exported;
+use crate::binding::binding::ImportAlias;
 use crate::binding::binding::Key;
 use crate::binding::binding::KeyAnnotation;
 use crate::binding::binding::Keyed;
@@ -1852,8 +1853,9 @@ impl Answers {
             // Retain export occurrences so unopened reverse dependencies need no AST or answers.
             for entry in bindings.dunder_all_entries() {
                 if let Some(key) = bindings.dunder_all_binding(&entry.id)
-                    && let Some(IntermediateDefinition::NamedImport(_, module, name, None)) =
+                    && let Some(IntermediateDefinition::NamedImport(_, module, name, alias)) =
                         key_to_intermediate_definition(bindings, key)
+                    && !matches!(alias, ImportAlias::Renamed(_))
                 {
                     index
                         .externally_defined_variable_references
@@ -1874,18 +1876,20 @@ impl Answers {
                             _import_key,
                             module_name,
                             name,
-                            original_name_range,
+                            alias,
                         )) => {
-                            if let Some(original_name_range) = original_name_range {
+                            if let Some(original_name_range) = alias.original_name_range() {
                                 index
                                     .renamed_imports
-                                    .entry((module_name, name))
+                                    .entry((module_name, name.clone()))
                                     .or_default()
                                     .push(original_name_range);
-                                continue;
-                            } else {
-                                (module_name, name)
                             }
+                            // The uses of `y` in `from m import x as y` do not refer to `m.x`.
+                            if matches!(alias, ImportAlias::Renamed(_)) {
+                                continue;
+                            }
+                            (module_name, name)
                         }
                     };
 

@@ -2697,6 +2697,28 @@ pub(crate) struct TypeLevelLambdaParameter {
     pub(crate) identifier: Identifier,
 }
 
+/// How `from m import x` names `x` in the importing module.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ImportAlias {
+    /// `from m import x`.
+    NoAlias,
+    /// `from m import x as x`, an explicit re-export that does not rename `x`. Holds the range of
+    /// the first `x`.
+    SameName(TextRange),
+    /// `from m import x as y`. Holds the range of `x`.
+    Renamed(TextRange),
+}
+
+impl ImportAlias {
+    /// The range of the original name `x` in `from m import x as ...`.
+    pub(crate) fn original_name_range(self) -> Option<TextRange> {
+        match self {
+            Self::NoAlias => None,
+            Self::SameName(range) | Self::Renamed(range) => Some(range),
+        }
+    }
+}
+
 /// Data for `Binding::Import`. Carries the `(module, name)` of an imported
 /// symbol, plus metadata for downstream consumers.
 #[derive(Clone, Debug)]
@@ -2705,10 +2727,8 @@ pub(crate) struct ImportBinding {
     pub(crate) module: ModuleName,
     /// The name being imported.
     pub(crate) name: Name,
-    /// The original name's location for renamed imports. For example, in
-    /// `from foo import bar as baz`, this is the range of `bar`. `None`
-    /// for non-renamed imports.
-    pub(crate) original_name_range: Option<TextRange>,
+    /// Whether the import has an `as` clause, and whether it renames the name.
+    pub(crate) alias: ImportAlias,
     /// `Some(range)` for user-written explicit `from X import Y` forms,
     /// where a deprecation warning should fire at solve time, attached
     /// to `range`. `None` for implicit synthetic imports (builtins
@@ -3152,7 +3172,7 @@ impl DisplayWith<Bindings> for Binding {
                     "Import({}, {}, {:?}, check_dep={:?}, fallback={})",
                     x.module,
                     x.name,
-                    x.original_name_range,
+                    x.alias,
                     x.check_deprecated,
                     x.fallback.is_some()
                 )

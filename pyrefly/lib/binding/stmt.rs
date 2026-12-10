@@ -76,6 +76,7 @@ use crate::binding::binding::ExhaustiveBinding;
 use crate::binding::binding::ExhaustivenessKind;
 use crate::binding::binding::ExprOrBinding;
 use crate::binding::binding::GateCondition;
+use crate::binding::binding::ImportAlias;
 use crate::binding::binding::ImportBinding;
 use crate::binding::binding::ImportFallback;
 use crate::binding::binding::IsAsync;
@@ -511,7 +512,7 @@ impl<'a> BindingsBuilder<'a> {
                             Binding::Import(Box::new(ImportBinding {
                                 module: m,
                                 name: name.into_key().clone(),
-                                original_name_range: None,
+                                alias: ImportAlias::NoAlias,
                                 check_deprecated: None,
                                 fallback: None,
                             }))
@@ -561,7 +562,7 @@ impl<'a> BindingsBuilder<'a> {
                         Binding::Import(Box::new(ImportBinding {
                             module: m,
                             name: name.clone(),
-                            original_name_range: None,
+                            alias: ImportAlias::NoAlias,
                             check_deprecated: Some(range),
                             fallback: Some(self.import_fallback(range, &name, false)),
                         }))
@@ -1316,7 +1317,7 @@ impl<'a> BindingsBuilder<'a> {
                     Binding::Import(Box::new(ImportBinding {
                         module,
                         name: forward,
-                        original_name_range: None,
+                        alias: ImportAlias::NoAlias,
                         check_deprecated: None,
                         fallback: None,
                     }))
@@ -2898,7 +2899,7 @@ impl<'a> BindingsBuilder<'a> {
                         Binding::Import(Box::new(ImportBinding {
                             module: m,
                             name: name.into_key().clone(),
-                            original_name_range: None,
+                            alias: ImportAlias::NoAlias,
                             check_deprecated: None,
                             fallback: None,
                         }))
@@ -2928,17 +2929,16 @@ impl<'a> BindingsBuilder<'a> {
             } else {
                 // `from X import Y as Y` is an explicit re-export per Python typing spec.
                 // Check this before consuming x.asname.
-                let is_reexport = x.asname.as_ref().is_some_and(|a| a.id == x.name.id);
-                let original_name_range = if x.asname.is_some() {
-                    Some(x.name.range)
-                } else {
-                    None
+                let alias = match &x.asname {
+                    None => ImportAlias::NoAlias,
+                    Some(asname) if asname.id == x.name.id => ImportAlias::SameName(x.name.range),
+                    Some(_) => ImportAlias::Renamed(x.name.range),
                 };
                 let asname = x.asname.unwrap_or_else(|| x.name.clone());
                 let val = Binding::Import(Box::new(ImportBinding {
                     module: m,
                     name: x.name.id.clone(),
-                    original_name_range,
+                    alias,
                     check_deprecated: Some(x.range),
                     fallback: Some(self.import_fallback(x.range, &asname.id, is_relative_import)),
                 }));
@@ -2950,7 +2950,7 @@ impl<'a> BindingsBuilder<'a> {
                     if x.name.id.as_str() == "annotations" {
                         self.scopes.set_has_future_annotations();
                     }
-                } else if is_reexport {
+                } else if matches!(alias, ImportAlias::SameName(_)) {
                     self.scopes.register_reexport_import(&asname);
                 } else {
                     self.scopes.register_import(&asname);

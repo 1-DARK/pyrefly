@@ -94,6 +94,7 @@ use crate::binding::binding::ExhaustivenessKind;
 use crate::binding::binding::FirstUse;
 use crate::binding::binding::FunctionParameter;
 use crate::binding::binding::GateCondition;
+use crate::binding::binding::ImportAlias;
 use crate::binding::binding::ImportBinding;
 use crate::binding::binding::Key;
 use crate::binding::binding::KeyAnnotation;
@@ -1672,7 +1673,7 @@ impl<'a> BindingsBuilder<'a> {
                 Binding::Import(Box::new(ImportBinding {
                     module,
                     name: name.clone(),
-                    original_name_range: None,
+                    alias: ImportAlias::NoAlias,
                     check_deprecated: None,
                     fallback: None,
                 })),

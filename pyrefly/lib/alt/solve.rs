@@ -6903,7 +6903,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             if has_declaration {
                 self.error(
                     errors,
-                    x.original_name_range.unwrap_or(range),
+                    x.alias.original_name_range().unwrap_or(range),
                     ErrorKind::ProtectedAccess,
                     format!(
                         "Private name `{name}` is used outside of the module where it is defined"

@@ -1828,8 +1828,6 @@ mid.py:1: from lib import renamed as g
 
 /// A same-name alias, as in the stub re-export idiom `from .impl import f as f`, does not rename
 /// anything, so it is the same symbol as `impl.f`.
-// Bug: from the original name, the definition, and the consumers, rename does not rename the
-// alias. From the alias, it renames only the alias.
 #[test]
 fn test_rename_same_name_import_alias() {
     assert_eq!(
@@ -1841,14 +1839,11 @@ fn test_rename_same_name_import_alias() {
             ],
             "f"
         ),
-        r#"From pkg/__init__.pyi:1:19, pkg/impl.py:1:5, main.py:1:17, main.py:2:1:
+        r#"From pkg/__init__.pyi:1:19, pkg/__init__.pyi:1:24, pkg/impl.py:1:5, main.py:1:17, main.py:2:1:
 main.py:1: from pkg import renamed
 main.py:2: renamed()
-pkg/__init__.pyi:1: from .impl import renamed as f
+pkg/__init__.pyi:1: from .impl import renamed as renamed
 pkg/impl.py:1: def renamed(): pass
-
-From pkg/__init__.pyi:1:24:
-pkg/__init__.pyi:1: from .impl import f as renamed
 "#,
     );
     assert_eq!(
@@ -1859,12 +1854,9 @@ pkg/__init__.pyi:1: from .impl import f as renamed
             ],
             "f"
         ),
-        r#"From lib.py:1:5, main.py:1:17:
+        r#"From lib.py:1:5, main.py:1:17, main.py:1:22, main.py:2:1:
 lib.py:1: def renamed(): pass
-main.py:1: from lib import renamed as f
-
-From main.py:1:22, main.py:2:1:
-main.py:1: from lib import f as renamed
+main.py:1: from lib import renamed as renamed
 main.py:2: renamed()
 "#,
     );
@@ -1920,8 +1912,6 @@ mid2.py:1: from mid import renamed as h
 }
 
 /// A same-name alias is the imported symbol, so `__all__` names it with the symbol.
-// Bug: from the original name, the definition, and the consumers, rename leaves `as f` and
-// `__all__`. From the alias or `__all__`, it renames only those two.
 #[test]
 fn test_rename_same_name_import_alias_in_dunder_all() {
     let files = [
@@ -1934,15 +1924,12 @@ fn test_rename_same_name_import_alias_in_dunder_all() {
     ];
     assert_eq!(
         rename_from_each_occurrence(&files, "f"),
-        r#"From pkg/__init__.py:1:19, pkg/impl.py:1:5, main.py:1:17, main.py:2:1:
+        r#"From pkg/__init__.py:1:19, pkg/__init__.py:1:24, pkg/__init__.py:2:13, pkg/impl.py:1:5, main.py:1:17, main.py:2:1:
 main.py:1: from pkg import renamed
 main.py:2: renamed()
-pkg/__init__.py:1: from .impl import renamed as f
-pkg/impl.py:1: def renamed(): pass
-
-From pkg/__init__.py:1:24, pkg/__init__.py:2:13:
-pkg/__init__.py:1: from .impl import f as renamed
+pkg/__init__.py:1: from .impl import renamed as renamed
 pkg/__init__.py:2: __all__ = ["renamed"]
+pkg/impl.py:1: def renamed(): pass
 "#,
     );
 }

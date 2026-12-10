@@ -33,6 +33,7 @@ use crate::binding::binding::Binding;
 use crate::binding::binding::BindingAnnotation;
 use crate::binding::binding::BindingClass;
 use crate::binding::binding::ClassBinding;
+use crate::binding::binding::ImportAlias;
 use crate::binding::binding::Key;
 use crate::binding::bindings::Bindings;
 use crate::binding::narrow::identifier_and_chain_for_expr;
@@ -46,7 +47,7 @@ const KEY_TO_DEFINITION_INITIAL_GAS: Gas = Gas::new(100);
 
 pub(crate) enum IntermediateDefinition {
     Local(Export),
-    NamedImport(TextRange, ModuleName, Name, Option<TextRange>),
+    NamedImport(TextRange, ModuleName, Name, ImportAlias),
     /// The flag records whether the module was bound to an explicit alias.
     Module(TextRange, ModuleName, bool),
 }
@@ -177,7 +178,7 @@ pub(crate) fn create_intermediate_definition_from(
                     def_key.range(),
                     x.module,
                     x.name.clone(),
-                    x.original_name_range,
+                    x.alias,
                 ));
             }
             Binding::Module(x) => {

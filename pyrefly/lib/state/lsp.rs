@@ -94,6 +94,7 @@ use crate::alt::call::CallTargetLookup;
 use crate::alt::class::class_field::ClassField;
 use crate::binding::binding::Binding;
 use crate::binding::binding::BranchInfo;
+use crate::binding::binding::ImportAlias;
 use crate::binding::binding::Key;
 use crate::binding::binding::KeyAnnotation;
 use crate::binding::binding::KeyExport;
@@ -2158,12 +2159,7 @@ impl<'a> Transaction<'a> {
                 }
                 Some((handle.dupe(), export))
             }
-            IntermediateDefinition::NamedImport(
-                import_key,
-                module_name,
-                name,
-                original_name_range,
-            ) => {
+            IntermediateDefinition::NamedImport(import_key, module_name, name, alias) => {
                 let Some((def_handle, _, export)) =
                     self.resolve_named_import(handle, module_name, name.clone(), preference)
                 else {
@@ -2193,7 +2189,9 @@ impl<'a> Transaction<'a> {
                 };
                 let should_stop_at_import = match preference.import_behavior {
                     ImportBehavior::StopAtEverything => true,
-                    ImportBehavior::StopAtRenamedImports => original_name_range.is_some(),
+                    ImportBehavior::StopAtRenamedImports => {
+                        matches!(alias, ImportAlias::Renamed(_))
+                    }
                     ImportBehavior::JumpThroughEverything => false,
                 };
                 if should_stop_at_import {
@@ -3666,7 +3664,7 @@ impl<'a> Transaction<'a> {
                         identifier.range,
                         resolve_relative_module_name(handle, module_name, dots),
                         identifier.id.clone(),
-                        None,
+                        ImportAlias::NoAlias,
                     );
                     self.resolve_intermediate_definition(handle, import, preference)
                         .map(|export| self.name_definition_item(export, &identifier))
