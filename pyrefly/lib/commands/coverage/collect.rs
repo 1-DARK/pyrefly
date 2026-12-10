@@ -492,8 +492,7 @@ fn parse_variables(
 
         let bindings = answers.bindings();
         let bound_type = |name: &ExprName| {
-            let key = Key::BoundName(ShortIdentifier::expr_name(name));
-            answers.get_idx(bindings.key_to_idx_hashed_opt(Hashed::new(&key))?)
+            answers.get_idx(bindings.read_target(ShortIdentifier::expr_name(name))?)
         };
         let callee_names = |cls: &ClassType| match call.func.as_ref() {
             // Resolving the name covers aliases like `from pathlib import Path as P`, and rules
@@ -1336,8 +1335,7 @@ fn cython_attr<'a>(bindings: &'a Bindings, expr: &'a Expr) -> Option<&'a str> {
         _ => return None,
     };
     let cython = ModuleName::from_str("cython");
-    let key = Key::BoundName(ShortIdentifier::expr_name(name));
-    let mut pending = vec![bindings.key_to_idx_hashed_opt(Hashed::new(&key))?];
+    let mut pending = vec![bindings.read_target(ShortIdentifier::expr_name(name))?];
     let mut seen = SmallSet::new();
     let mut resolved = None;
     while let Some(idx) = pending.pop() {

@@ -39,7 +39,6 @@ use serde_json::to_string;
 
 use crate::alt::answers_solver::AnswersSolver;
 use crate::alt::polars_specials::polars_function_treats_strings_as_columns;
-use crate::binding::binding::Key;
 use crate::binding::narrow::int_from_slice;
 use crate::lsp::wasm::completion::RankedCompletion;
 use crate::state::lsp::TransactionHandle;
@@ -113,16 +112,7 @@ impl<'a> Transaction<'a> {
         let short_id = ShortIdentifier::expr_name(name);
         let answers = self.get_answers(handle)?;
         let bindings = answers.bindings();
-        let bound_key = Key::BoundName(short_id);
-        if bindings.is_valid_key(&bound_key) {
-            return answers.get_type_at(bindings.key_to_idx(&bound_key));
-        }
-        let def_key = Key::Definition(short_id);
-        if bindings.is_valid_key(&def_key) {
-            answers.get_type_at(bindings.key_to_idx(&def_key))
-        } else {
-            None
-        }
+        answers.get_type_at(bindings.name_idx(short_id)?)
     }
 
     /// Uses the expression's recorded context, its direct assignment or call argument, then its actual type.
@@ -1030,19 +1020,7 @@ impl<'a> Transaction<'a> {
 
             if let Some((identifier, facets)) = base_info {
                 let short_id = ShortIdentifier::new(&identifier);
-                let idx_opt = {
-                    let bound_key = Key::BoundName(short_id);
-                    if bindings.is_valid_key(&bound_key) {
-                        Some(bindings.key_to_idx(&bound_key))
-                    } else {
-                        let def_key = Key::Definition(short_id);
-                        if bindings.is_valid_key(&def_key) {
-                            Some(bindings.key_to_idx(&def_key))
-                        } else {
-                            None
-                        }
-                    }
-                };
+                let idx_opt = bindings.name_idx(short_id);
 
                 if let Some(idx) = idx_opt {
                     let facets_clone = facets.clone();

@@ -1648,10 +1648,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         errors: &ErrorCollector,
     ) -> Type {
         match expr {
-            BaseClassExpr::Name(x) => self
-                .get(&Key::BoundName(ShortIdentifier::expr_name(x)))
-                .ty()
-                .clone(),
+            BaseClassExpr::Name(x) => self.get_read(ShortIdentifier::expr_name(x)).ty().clone(),
             BaseClassExpr::Attribute { value, attr, range } => {
                 let base = self.base_class_expr_infer_for_metadata(value, errors);
                 self.attr_infer_for_type(&base, &attr.id, *range, errors, None)

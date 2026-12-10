@@ -20,7 +20,6 @@ use pyrefly_types::types::Type;
 use ruff_python_ast::Expr;
 use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
-use starlark_map::Hashed;
 
 use crate::binding::binding::Binding;
 use crate::binding::binding::Key;
@@ -50,8 +49,7 @@ fn unambiguous_reference(transaction: &Transaction<'_>, handle: &Handle, referen
         return false;
     };
     let bindings = answers.bindings();
-    let key = Key::BoundName(ShortIdentifier::expr_name(name));
-    let Some(mut index) = bindings.key_to_idx_hashed_opt(Hashed::new(&key)) else {
+    let Some(mut index) = bindings.read_target(ShortIdentifier::expr_name(name)) else {
         return false;
     };
     for _ in 0..100 {

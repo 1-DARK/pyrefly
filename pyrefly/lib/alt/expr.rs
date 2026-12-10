@@ -1094,9 +1094,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         if Ast::is_synthesized_empty_name(x) {
             TypeInfo::of_ty(self.heap.mk_any_error())
         } else {
-            let mut result = self
-                .get(&Key::BoundName(ShortIdentifier::expr_name(x)))
-                .clone();
+            let mut result = self.get_read(ShortIdentifier::expr_name(x)).clone();
             // See `Bindings::class_scope_fallback`. A module is not a type form, but a
             // type expression may access its attributes, so it needs no fallback.
             if type_form_context.is_some()

@@ -60,7 +60,6 @@ use ruff_python_ast::Decorator;
 use ruff_python_ast::Expr;
 use ruff_python_ast::ExprAttribute;
 use ruff_python_ast::ExprCall;
-use ruff_python_ast::ExprName;
 use ruff_python_ast::Identifier;
 use ruff_python_ast::ModModule;
 use ruff_python_ast::PySourceType;
@@ -89,7 +88,6 @@ use crate::binding::binding::KeyClassField;
 use crate::binding::binding::KeyClassSynthesizedFields;
 use crate::binding::binding::KeyDecoratedFunction;
 use crate::binding::binding::KeyTParams;
-use crate::binding::bindings::Bindings;
 use crate::error::error::ErrorRenderer;
 use crate::state::load::FileContents;
 use crate::state::lsp::DefinitionMetadata;
@@ -416,17 +414,12 @@ impl<'a> CalleesWithLocation<'a> {
             let Expr::Name(name) = func else {
                 return None;
             };
-            let bindings = self.answers.bindings();
-            let bound = Key::BoundName(ShortIdentifier::expr_name(name));
-            let key = if bindings.is_valid_key(&bound) {
-                bound
-            } else {
-                Key::Definition(ShortIdentifier::expr_name(name))
-            };
-            bindings
-                .is_valid_key(&key)
-                .then(|| self.answers.get_type_at(bindings.key_to_idx(&key)))
-                .flatten()
+            let idx = self
+                .answers
+                .bindings()
+                .name_idx(ShortIdentifier::expr_name(name))?;
+            self.answers
+                .get_type_at(idx)
                 .filter(|ty| matches!(ty, Type::ClassDef(_)))
         })
     }
@@ -1496,18 +1489,6 @@ impl Query {
                 timing.located_count += 1;
             }
         }
-        fn try_find_key_for_name(name: &ExprName, bindings: &Bindings) -> Option<Key> {
-            let key = Key::BoundName(ShortIdentifier::expr_name(name));
-            if bindings.is_valid_key(&key) {
-                Some(key)
-            } else if let key = Key::Definition(ShortIdentifier::expr_name(name))
-                && bindings.is_valid_key(&key)
-            {
-                Some(key)
-            } else {
-                None
-            }
-        }
         fn f<T, F>(
             x: &Expr,
             parent: Option<&Expr>,
@@ -1524,8 +1505,8 @@ impl Query {
             let bindings = answers.bindings();
             let range = x.range();
             if let Expr::Name(name) = x
-                && let Some(key) = try_find_key_for_name(name, bindings)
-                && let Some(ty) = answers.get_type_at(bindings.key_to_idx(&key))
+                && let Some(idx) = bindings.name_idx(ShortIdentifier::expr_name(name))
+                && let Some(ty) = answers.get_type_at(idx)
             {
                 add_type(
                     &ty,

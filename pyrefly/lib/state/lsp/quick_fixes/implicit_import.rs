@@ -16,7 +16,6 @@ use ruff_python_ast::AnyNodeRef;
 use ruff_python_ast::ModModule;
 use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
-use starlark_map::Hashed;
 
 use crate::binding::binding::Binding;
 use crate::binding::binding::Key;
@@ -42,8 +41,7 @@ pub(crate) fn import_module_code_action(
     }
     let answers = transaction.get_answers(handle)?;
     let bindings = answers.bindings();
-    let use_key = Key::BoundName(ShortIdentifier::expr_name(receiver));
-    let mut idx = bindings.key_to_idx_hashed_opt(Hashed::new(&use_key))?;
+    let mut idx = bindings.read_target(ShortIdentifier::expr_name(receiver))?;
     let mut gas = Gas::new(100);
     let import_range = loop {
         if gas.stop() {

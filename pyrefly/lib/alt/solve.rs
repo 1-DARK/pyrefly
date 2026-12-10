@@ -3477,7 +3477,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     pub(crate) fn binding_before_narrowing(&self, name: &ExprName) -> Idx<Key> {
         let mut idx = self
             .bindings()
-            .key_to_idx(&Key::BoundName(ShortIdentifier::expr_name(name)));
+            .read_target(ShortIdentifier::expr_name(name))
+            .expect("a name read in a solved binding has a read");
         while let Binding::Forward(next)
         | Binding::ForwardToFirstUse(next)
         | Binding::PromoteForward(next)
@@ -7230,9 +7231,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             // Note that the value we are doing `self.get` on is the same one we did in infer_expr, which is a bit sad.
             // But avoiding the duplicate get/clone would require us to duplicate some of infer_expr here, which might
             // fall out of sync.
-            let mut type_info = self
-                .get(&Key::BoundName(ShortIdentifier::new(&identifier)))
-                .clone();
+            let mut type_info = self.get_read(ShortIdentifier::new(&identifier)).clone();
             type_info.update_for_assignment(chain.facets(), res.narrowed);
             type_info
         } else if let Some((identifier, unresolved_facets)) =
@@ -7249,9 +7248,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     break;
                 }
             }
-            let mut type_info = self
-                .get(&Key::BoundName(ShortIdentifier::new(&identifier)))
-                .clone();
+            let mut type_info = self.get_read(ShortIdentifier::new(&identifier)).clone();
             type_info.invalidate_all_indexes_for_assignment(&facets);
             type_info
         } else {
@@ -7291,9 +7288,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             identifier_and_chain_for_expr(&Expr::Subscript(subscript.clone()))
             && let Some(chain) = self.resolve_facet_chain(unresolved_chain)
         {
-            let mut type_info = self
-                .get(&Key::BoundName(ShortIdentifier::new(&identifier)))
-                .clone();
+            let mut type_info = self.get_read(ShortIdentifier::new(&identifier)).clone();
             type_info.update_for_assignment(chain.facets(), narrowed);
             type_info
         } else if let Some((identifier, unresolved_facets)) =
@@ -7310,9 +7305,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     break;
                 }
             }
-            let mut type_info = self
-                .get(&Key::BoundName(ShortIdentifier::new(&identifier)))
-                .clone();
+            let mut type_info = self.get_read(ShortIdentifier::new(&identifier)).clone();
             type_info.invalidate_all_indexes_for_assignment(&facets);
             type_info
         } else {
@@ -7404,9 +7397,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         } else {
             return TypeInfo::of_ty(self.heap.mk_any_implicit());
         };
-        let mut type_info = self
-            .get(&Key::BoundName(ShortIdentifier::new(&identifier)))
-            .clone();
+        let mut type_info = self.get_read(ShortIdentifier::new(&identifier)).clone();
         match update {
             DeleteFacetUpdate::Clear(facets) => type_info.update_for_assignment(&facets, None),
             DeleteFacetUpdate::InvalidateIndexes(facets) => {

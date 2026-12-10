@@ -43,6 +43,7 @@ use pyrefly_python::module_key::ModuleKey;
 use pyrefly_python::module_name::ModuleName;
 #[cfg(test)]
 use pyrefly_python::module_path::ModulePath;
+use pyrefly_python::short_identifier::ShortIdentifier;
 #[cfg(test)]
 use pyrefly_python::sys_info::SysInfo;
 use pyrefly_types::class::Class;
@@ -3945,6 +3946,18 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         SolutionsTable: TableKeyed<K, Value = SolutionsEntry<K>>,
     {
         self.get_idx(self.bindings().key_to_idx_hashed(k))
+    }
+
+    /// The type of the read of a name at `read`: the answer of its target (`Bindings::read`).
+    pub(crate) fn get_read(&self, read: ShortIdentifier) -> &'answer TypeInfo {
+        let target = self.bindings().read_target(read).unwrap_or_else(|| {
+            panic!(
+                "Internal error: read not found, module `{}`, path `{}`, read {read:?}",
+                self.module().name(),
+                self.module().path(),
+            )
+        });
+        self.get_idx(target)
     }
 
     pub(crate) fn get_hashed_opt<K: Solve<Ans>>(&self, k: Hashed<&K>) -> Option<&'answer K::Answer>

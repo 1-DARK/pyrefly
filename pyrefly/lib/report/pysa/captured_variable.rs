@@ -178,8 +178,8 @@ struct CapturedVariableVisitor<'a> {
 }
 
 impl<'a> CapturedVariableVisitor<'a> {
-    fn check_capture(&mut self, key: Key, name: &Name) {
-        if let Some(definition) = self.get_definition_from_usage(key)
+    fn check_capture(&mut self, definition: Option<FunctionRef>, name: &Name) {
+        if let Some(definition) = definition
             && let Some(current_function) = &self.current_exported_function
             && definition != *current_function
             && !matches!(definition.function_id, FunctionId::ClassTopLevel { .. })
@@ -196,12 +196,27 @@ impl<'a> CapturedVariableVisitor<'a> {
         }
     }
 
+    /// The function defining what the read of a name at `read` reads.
+    fn get_definition_from_read(&self, read: ShortIdentifier) -> Option<FunctionRef> {
+        let idx = self
+            .module_context
+            .answers_context
+            .bindings()
+            .read_target(read)?;
+        self.get_definition_from_forward(idx)
+    }
+
+    /// The function defining what the key `key` forwards to.
     fn get_definition_from_usage(&self, key: Key) -> Option<FunctionRef> {
         let idx = self
             .module_context
             .answers_context
             .bindings()
             .key_to_idx_hashed_opt(Hashed::new(&key))?;
+        self.get_definition_from_forward(idx)
+    }
+
+    fn get_definition_from_forward(&self, idx: Idx<Key>) -> Option<FunctionRef> {
         let binding = self.module_context.answers_context.bindings().get(idx);
         match binding {
             Binding::Forward(definition_idx)
@@ -282,7 +297,10 @@ impl<'a> AstScopedVisitor for CapturedVariableVisitor<'a> {
 
         match expr {
             Expr::Name(x) => {
-                self.check_capture(Key::BoundName(ShortIdentifier::expr_name(x)), x.id());
+                self.check_capture(
+                    self.get_definition_from_read(ShortIdentifier::expr_name(x)),
+                    x.id(),
+                );
             }
             _ => (),
         }
@@ -297,7 +315,9 @@ impl<'a> AstScopedVisitor for CapturedVariableVisitor<'a> {
             Stmt::Nonlocal(nonlocal) => {
                 for identifier in &nonlocal.names {
                     self.check_capture(
-                        Key::MutableCapture(ShortIdentifier::new(identifier)),
+                        self.get_definition_from_usage(Key::MutableCapture(ShortIdentifier::new(
+                            identifier,
+                        ))),
                         identifier.id(),
                     );
                 }
@@ -305,7 +325,9 @@ impl<'a> AstScopedVisitor for CapturedVariableVisitor<'a> {
             Stmt::Global(global) => {
                 for identifier in &global.names {
                     self.check_capture(
-                        Key::MutableCapture(ShortIdentifier::new(identifier)),
+                        self.get_definition_from_usage(Key::MutableCapture(ShortIdentifier::new(
+                            identifier,
+                        ))),
                         identifier.id(),
                     );
                 }

@@ -61,7 +61,6 @@ use ruff_python_ast::ExprStringLiteral;
 use ruff_python_ast::name::Name;
 use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
-use starlark_map::Hashed;
 
 use crate::alt::answers::LookupAnswer;
 use crate::alt::answers_solver::AnswersSolver;
@@ -281,8 +280,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     fn binding_origin_for_name(&self, name: &ruff_python_ast::ExprName) -> Option<&Binding> {
-        let key = Key::BoundName(ShortIdentifier::expr_name(name));
-        let idx = self.bindings().key_to_idx_hashed_opt(Hashed::new(&key))?;
+        let idx = self
+            .bindings()
+            .read_target(ShortIdentifier::expr_name(name))?;
         Some(self.binding_origin(idx))
     }
 

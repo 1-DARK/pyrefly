@@ -15,6 +15,7 @@ use std::sync::Arc;
 
 use dupe::Dupe;
 use pyrefly_build::handle::Handle;
+use pyrefly_graph::index::Idx;
 use pyrefly_python::ast::Ast;
 use pyrefly_python::module::Module;
 use pyrefly_python::short_identifier::ShortIdentifier;
@@ -210,21 +211,9 @@ impl<'a> StatementVisitor<'a> for ContextualTypeCollector<'a> {
         if let Stmt::Assign(assign) = stmt {
             for target in &assign.targets {
                 let target_type = match target {
-                    Expr::Name(name) => {
-                        let key = Key::BoundName(ShortIdentifier::expr_name(name));
-                        let valid_key = if bindings.is_valid_key(&key) {
-                            Some(key)
-                        } else {
-                            let key = Key::Definition(ShortIdentifier::expr_name(name));
-                            if bindings.is_valid_key(&key) {
-                                Some(key)
-                            } else {
-                                None
-                            }
-                        };
-                        valid_key
-                            .and_then(|key| self.answers.get_type_at(bindings.key_to_idx(&key)))
-                    }
+                    Expr::Name(name) => bindings
+                        .name_idx(ShortIdentifier::expr_name(name))
+                        .and_then(|idx| self.answers.get_type_at(idx)),
                     Expr::Attribute(attr) => {
                         lookup_attr_type(attr, self.answers, self.transaction, self.handle)
                     }
@@ -290,17 +279,9 @@ fn collect_call_contextual_types(
 
             // Look up the callee type.
             let callee_type = if let Expr::Name(name) = call.func.as_ref() {
-                let key = Key::BoundName(ShortIdentifier::expr_name(name));
-                if bindings.is_valid_key(&key) {
-                    answers.get_type_at(bindings.key_to_idx(&key))
-                } else {
-                    let key = Key::Definition(ShortIdentifier::expr_name(name));
-                    if bindings.is_valid_key(&key) {
-                        answers.get_type_at(bindings.key_to_idx(&key))
-                    } else {
-                        None
-                    }
-                }
+                bindings
+                    .name_idx(ShortIdentifier::expr_name(name))
+                    .and_then(|idx| answers.get_type_at(idx))
             } else {
                 answers.get_type_trace(call.func.range())
             };
@@ -447,21 +428,12 @@ struct ExpressionCollector<'a> {
 }
 
 impl<'a> ExpressionCollector<'a> {
-    /// Try to find a binding key for a name expression.
-    ///
-    /// Checks `BoundName` (use/load site) first, then `Definition`
-    /// (store site), returning `None` if neither exists in bindings.
-    fn try_find_key_for_name(&self, name: &ExprName) -> Option<Key> {
-        let bindings = self.answers.bindings();
-        let key = Key::BoundName(ShortIdentifier::expr_name(name));
-        if bindings.is_valid_key(&key) {
-            return Some(key);
-        }
-        let key = Key::Definition(ShortIdentifier::expr_name(name));
-        if bindings.is_valid_key(&key) {
-            return Some(key);
-        }
-        None
+    /// The binding key of a name expression: its read's target (use/load site), else its
+    /// definition (store site).
+    fn try_find_key_for_name(&self, name: &ExprName) -> Option<Idx<Key>> {
+        self.answers
+            .bindings()
+            .name_idx(ShortIdentifier::expr_name(name))
     }
 
     /// Look up the inferred type for an expression.
@@ -471,10 +443,8 @@ impl<'a> ExpressionCollector<'a> {
     /// which is populated during solving.
     fn lookup_type(&self, x: &Expr) -> Option<Type> {
         if let Expr::Name(name) = x
-            && let Some(key) = self.try_find_key_for_name(name)
-            && let Some(ty) = self
-                .answers
-                .get_type_at(self.answers.bindings().key_to_idx(&key))
+            && let Some(idx) = self.try_find_key_for_name(name)
+            && let Some(ty) = self.answers.get_type_at(idx)
         {
             return Some(ty);
         }
@@ -509,10 +479,8 @@ impl<'a> ExpressionCollector<'a> {
             // narrow appropriately.
             let (unnarrowed_type, is_narrowed_mismatch) = if let Some((name, chain)) =
                 extract_facet_chain(x)
-                && let Some(key) = self.try_find_key_for_name(name)
-                && let Some(type_info) = self
-                    .answers
-                    .get_idx(self.answers.bindings().key_to_idx(&key))
+                && let Some(idx) = self.try_find_key_for_name(name)
+                && let Some(type_info) = self.answers.get_idx(idx)
                 && type_info.has_facets()
                 && has_facet_narrow_in_chain(type_info, &chain)
             {

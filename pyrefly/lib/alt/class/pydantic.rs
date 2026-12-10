@@ -33,7 +33,6 @@ use ruff_python_ast::Keyword;
 use ruff_python_ast::name::Name;
 use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
-use starlark_map::Hashed;
 use starlark_map::small_map::SmallMap;
 use starlark_map::small_set::SmallSet;
 
@@ -336,8 +335,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let Expr::Name(name) = annotation else {
             return None;
         };
-        let key = Key::BoundName(ShortIdentifier::expr_name(name));
-        let mut idx = self.bindings().key_to_idx_hashed_opt(Hashed::new(&key))?;
+        let mut idx = self
+            .bindings()
+            .read_target(ShortIdentifier::expr_name(name))?;
         loop {
             if !seen.insert(idx) {
                 return None;
@@ -887,8 +887,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     || self.pydantic_unchecked_annotation(&binary.right, gas)
             }
             Expr::Name(name) => {
-                let key = Key::BoundName(ShortIdentifier::expr_name(name));
-                if let Some(mut idx) = self.bindings().key_to_idx_hashed_opt(Hashed::new(&key)) {
+                if let Some(mut idx) = self
+                    .bindings()
+                    .read_target(ShortIdentifier::expr_name(name))
+                {
                     loop {
                         if gas.stop() {
                             return true;

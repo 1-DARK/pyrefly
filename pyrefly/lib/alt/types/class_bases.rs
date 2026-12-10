@@ -38,7 +38,6 @@ use crate::alt::answers_solver::AnswersSolver;
 use crate::alt::solve::TypeFormContext;
 use crate::binding::base_class::BaseClass;
 use crate::binding::base_class::BaseClassExpr;
-use crate::binding::binding::Key;
 use crate::binding::binding::KeyTParams;
 use crate::error::collector::ErrorCollector;
 use crate::error::style::ErrorStyle;
@@ -269,11 +268,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         errors: &ErrorCollector,
     ) -> (TypeInfo, bool) {
         match expr {
-            BaseClassExpr::Name(x) => (
-                self.get(&Key::BoundName(ShortIdentifier::expr_name(x)))
-                    .clone(),
-                false,
-            ),
+            BaseClassExpr::Name(x) => (self.get_read(ShortIdentifier::expr_name(x)).clone(), false),
             BaseClassExpr::Attribute { value, attr, range } => {
                 let (base, has_strict) = self.base_class_expr_infer(value, false, errors);
                 (

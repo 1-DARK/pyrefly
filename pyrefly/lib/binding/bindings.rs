@@ -991,6 +991,20 @@ impl Bindings {
         self.table.get::<Key>().0.key_to_idx(k).is_some()
     }
 
+    /// The key whose answer is the type of the read of a name at `read`, if the binder recorded
+    /// one (it may not have within `if False:` or `if sys.version == 0:` style code). Every lookup
+    /// of a read goes through here.
+    pub(crate) fn read_target(&self, read: ShortIdentifier) -> Option<Idx<Key>> {
+        self.key_to_idx_hashed_opt(Hashed::new(&Key::BoundName(read)))
+    }
+
+    /// The key whose answer is the type of the name at `name`: its read's target, or for a name
+    /// that is not read there, its definition.
+    pub(crate) fn name_idx(&self, name: ShortIdentifier) -> Option<Idx<Key>> {
+        self.read_target(name)
+            .or_else(|| self.key_to_idx_hashed_opt(Hashed::new(&Key::Definition(name))))
+    }
+
     pub(crate) fn should_promote_at_range(&self, range: TextRange) -> bool {
         self.promote_ranges.contains(&range)
     }
