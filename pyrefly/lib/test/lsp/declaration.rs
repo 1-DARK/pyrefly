@@ -158,7 +158,6 @@ Declaration Result:
     );
 }
 
-// Bug: on `mid.g`, go-to-declaration goes through the renamed re-export to `lib.f`.
 #[test]
 fn goto_declaration_through_renamed_reexport() {
     let code_lib = r#"
@@ -184,8 +183,8 @@ mid.g()
 3 | mid.g()
         ^
 Declaration Result:
-2 | def f():
-        ^
+2 | from lib import f as g
+                         ^
 
 
 # mid.py

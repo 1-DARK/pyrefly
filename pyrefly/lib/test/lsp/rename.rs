@@ -1794,8 +1794,6 @@ main.py:2: renamed()
 
 /// `from lib import f as g` in `mid` defines a new name `g`, so `from mid import g` refers to
 /// `mid.g`, not to `lib.f`.
-// Bug: rename follows the alias in `mid` as if it were `lib.f`. From `f` and from `main`, it
-// renames `g` in `main`. From the alias in `mid`, it renames `g` only in `mid`.
 #[test]
 fn test_rename_through_import_alias_reexport() {
     let files = [
@@ -1807,21 +1805,15 @@ fn test_rename_through_import_alias_reexport() {
         rename_from_each_occurrence(&files, "f"),
         r#"From lib.py:1:5, mid.py:1:17:
 lib.py:1: def renamed(): pass
-main.py:1: from mid import renamed
-main.py:2: renamed()
 mid.py:1: from lib import renamed as g
 "#,
     );
     assert_eq!(
         rename_from_each_occurrence(&files, "g"),
-        r#"From mid.py:1:22:
-mid.py:1: from lib import f as renamed
-
-From main.py:1:17, main.py:2:1:
-lib.py:1: def renamed(): pass
+        r#"From mid.py:1:22, main.py:1:17, main.py:2:1:
 main.py:1: from mid import renamed
 main.py:2: renamed()
-mid.py:1: from lib import renamed as g
+mid.py:1: from lib import f as renamed
 "#,
     );
 }
@@ -1863,8 +1855,6 @@ main.py:2: renamed()
 }
 
 /// Each alias in a chain of renamed re-exports is its own name.
-// Bug: rename follows each renamed re-export as if it were `lib.f`. From `f`, from `g` in `mid2`,
-// and from `main`, it renames every name in the chain. From an alias, it renames only that alias.
 #[test]
 fn test_rename_chained_import_aliases() {
     let files = [
@@ -1877,36 +1867,22 @@ fn test_rename_chained_import_aliases() {
         rename_from_each_occurrence(&files, "f"),
         r#"From lib.py:1:5, mid.py:1:17:
 lib.py:1: def renamed(): pass
-main.py:1: from mid2 import renamed
-main.py:2: renamed()
 mid.py:1: from lib import renamed as g
-mid2.py:1: from mid import renamed as h
 "#,
     );
     assert_eq!(
         rename_from_each_occurrence(&files, "g"),
-        r#"From mid.py:1:22:
+        r#"From mid.py:1:22, mid2.py:1:17:
 mid.py:1: from lib import f as renamed
-
-From mid2.py:1:17:
-lib.py:1: def renamed(): pass
-main.py:1: from mid2 import renamed
-main.py:2: renamed()
-mid.py:1: from lib import renamed as g
 mid2.py:1: from mid import renamed as h
 "#,
     );
     assert_eq!(
         rename_from_each_occurrence(&files, "h"),
-        r#"From mid2.py:1:22:
-mid2.py:1: from mid import g as renamed
-
-From main.py:1:18, main.py:2:1:
-lib.py:1: def renamed(): pass
+        r#"From mid2.py:1:22, main.py:1:18, main.py:2:1:
 main.py:1: from mid2 import renamed
 main.py:2: renamed()
-mid.py:1: from lib import renamed as g
-mid2.py:1: from mid import renamed as h
+mid2.py:1: from mid import g as renamed
 "#,
     );
 }
@@ -1935,8 +1911,6 @@ pkg/impl.py:1: def renamed(): pass
 }
 
 /// A star import and a module attribute reach the alias in `mid`, not `lib.f`.
-// Bug: rename follows the alias in `mid` as if it were `lib.f`. From `f` and from the uses, it
-// renames `g` in `star.py` and `attr.py`. From the alias in `mid`, it renames `g` only in `mid`.
 #[test]
 fn test_rename_import_alias_reexport_through_star_import_and_module_attribute() {
     let files = [
@@ -1948,29 +1922,21 @@ fn test_rename_import_alias_reexport_through_star_import_and_module_attribute() 
     assert_eq!(
         rename_from_each_occurrence(&files, "f"),
         r#"From lib.py:1:5, mid.py:1:17:
-attr.py:2: mid.renamed()
 lib.py:1: def renamed(): pass
 mid.py:1: from lib import renamed as g
-star.py:2: renamed()
 "#,
     );
     assert_eq!(
         rename_from_each_occurrence(&files, "g"),
-        r#"From mid.py:1:22:
-mid.py:1: from lib import f as renamed
-
-From star.py:2:1, attr.py:2:5:
+        r#"From mid.py:1:22, star.py:2:1, attr.py:2:5:
 attr.py:2: mid.renamed()
-lib.py:1: def renamed(): pass
-mid.py:1: from lib import renamed as g
+mid.py:1: from lib import f as renamed
 star.py:2: renamed()
 "#,
     );
 }
 
 /// `import lib as alias` in `mid` defines a new name `alias`, which `main` imports.
-// Bug: from `mid`, rename misses `main`. From `main`, it renames the module `lib`, so it inserts
-// the new name at the start of `lib.py`, as it does from `sub` in `from pkg import sub`.
 #[test]
 fn test_rename_module_alias_reexport() {
     let files = [
@@ -1980,11 +1946,10 @@ fn test_rename_module_alias_reexport() {
     ];
     assert_eq!(
         rename_from_each_occurrence(&files, "alias"),
-        r#"From mid.py:1:15:
+        r#"From mid.py:1:15, main.py:1:17, main.py:2:1:
+main.py:1: from mid import renamed
+main.py:2: renamed.f()
 mid.py:1: import lib as renamed
-
-From main.py:1:17, main.py:2:1:
-lib.py:1: renameddef f(): pass
 "#,
     );
 }

@@ -236,6 +236,12 @@ impl Exports {
         self.declaration_docstrings.get(&definition_range).copied()
     }
 
+    /// The range of the name that defines `name` in this module, such as `y` in
+    /// `from m import x as y`.
+    pub(crate) fn definition_range(&self, name: &Name) -> Option<TextRange> {
+        Some(self.definitions.definitions.get(name)?.range)
+    }
+
     /// Look up a fixture import by its Python name without resolving unrelated imports.
     /// An explicit fixture name on a differently named imported function is not discoverable
     /// from this module's metadata; discovering it would require inspecting other imports.

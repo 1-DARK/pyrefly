@@ -2057,6 +2057,38 @@ impl<'a> Transaction<'a> {
                     // `from . import x` in a package binds `x` to its submodule.
                     let imported_module = self.get_exports_data(&hop_handle).imported_module(&name);
                     if let Some(aliased_name) = aliased_name {
+                        // `from module import x as y` or `import module as y` in `m` defines a new
+                        // name `y`. Unless every import is followed, it is the definition, as a
+                        // renamed import in the importing module is. The symbol kind and deprecation
+                        // come from the end of the chain. Its documentation ranges are offsets in
+                        // another module, so they are dropped.
+                        if !matches!(
+                            preference.import_behavior,
+                            ImportBehavior::JumpThroughEverything
+                        ) {
+                            let location = self
+                                .get_exports_data(&hop_handle)
+                                .definition_range(&name)
+                                .expect("an aliased re-export is defined in its module");
+                            let (_, _, export) = self.resolve_named_import(
+                                handle,
+                                m,
+                                name.clone(),
+                                FindPreference {
+                                    import_behavior: ImportBehavior::JumpThroughEverything,
+                                    ..preference
+                                },
+                            )?;
+                            return Some((
+                                hop_handle,
+                                name,
+                                Export {
+                                    location,
+                                    doc_ranges: DocRanges::default(),
+                                    ..export
+                                },
+                            ));
+                        }
                         name = aliased_name;
                     }
                     if let Some(imported_module) = imported_module.or_else(|| {
@@ -5247,14 +5279,11 @@ impl<'a> Transaction<'a> {
 
         // An import resolves to a module or to a name that its module exports, so resolving
         // this file's imports cannot find a class member, for example.
-        let is_importable = matches!(definition_metadata, DefinitionMetadata::Module)
-            || matches!(
-                self.get_exports(&handle.for_module(module.name(), module.path().dupe()))
-                    .get(definition_name),
-                Some(ExportLocation::ThisModule(export))
-                    if matches_definition(export.location, definition_name.as_str())
-            );
-        if is_importable {
+        if matches!(definition_metadata, DefinitionMetadata::Module)
+            || self
+                .get_exports(&handle.for_module(module.name(), module.path().dupe()))
+                .contains_key(definition_name)
+        {
             for ((imported_module_name, imported_name), ranges) in index
                 .externally_defined_variable_references
                 .iter()
@@ -5264,7 +5293,10 @@ impl<'a> Transaction<'a> {
                     handle,
                     *imported_module_name,
                     imported_name.clone(),
-                    FindPreference::default(),
+                    FindPreference {
+                        import_behavior: ImportBehavior::StopAtRenamedImports,
+                        ..Default::default()
+                    },
                 ) && imported_handle.path().as_path() == module.path().as_path()
                     && matches_definition(export.location, resolved_name.as_str())
                 {
