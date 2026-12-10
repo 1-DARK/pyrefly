@@ -384,7 +384,7 @@ impl TestAssertion {
 impl<'a> BindingsBuilder<'a> {
     /// Ensure the name in an `ExprName`. Note that unlike `ensure_expr`, it
     /// does not require a mutable ref.
-    pub(crate) fn ensure_expr_name(&mut self, x: &ExprName, usage: &mut Usage) -> Idx<Key> {
+    pub(crate) fn ensure_expr_name(&mut self, x: &ExprName, usage: &mut Usage) {
         let name = Ast::expr_name_identifier(x.clone());
         self.ensure_name(&name, usage, None)
     }
@@ -394,7 +394,7 @@ impl<'a> BindingsBuilder<'a> {
         name: &Identifier,
         usage: &mut Usage,
         tparams_builder: Option<&mut LegacyTParamCollector>,
-    ) -> Idx<Key> {
+    ) {
         self.ensure_name_in_type(name, usage, tparams_builder, false)
     }
 
@@ -404,7 +404,7 @@ impl<'a> BindingsBuilder<'a> {
         usage: &mut Usage,
         tparams_builder: Option<&mut LegacyTParamCollector>,
         is_runtime_evaluated_annotation: bool,
-    ) -> Idx<Key> {
+    ) {
         self.ensure_name_impl(
             name,
             usage,
@@ -420,7 +420,7 @@ impl<'a> BindingsBuilder<'a> {
         attrs: Vec1<Identifier>,
         usage: &mut Usage,
         tparams_builder: Option<&mut LegacyTParamCollector>,
-    ) -> Idx<Key> {
+    ) {
         self.ensure_name_impl(
             value,
             usage,
@@ -431,10 +431,9 @@ impl<'a> BindingsBuilder<'a> {
         )
     }
 
-    /// Given a name appearing in an expression, create a `Usage` key for that
-    /// name at the current location. The binding will indicate how to compute
-    /// the type if we found that name in scope; if we do not find the name we
-    /// record an error and fall back to `Any`.
+    /// Given a name appearing in an expression, record a read of that name at the current
+    /// location in the read table. Its target says how to compute the type if we found that
+    /// name in scope; if we do not find the name we record an error and fall back to `Any`.
     ///
     /// This function is the core scope lookup logic for binding creation.
     ///
@@ -458,23 +457,22 @@ impl<'a> BindingsBuilder<'a> {
         usage: &mut Usage,
         tparams_lookup: Option<(&mut LegacyTParamCollector, LegacyTParamId)>,
         is_runtime_evaluated_annotation: bool,
-    ) -> Idx<Key> {
+    ) {
         let short_name = ShortIdentifier::new(name);
-        let key = Key::BoundName(short_name);
         if name.is_empty() {
             // We only get empty identifiers if Ruff has done error correction,
             // so there must be a parse error.
             //
             // Occasionally Ruff might give out the same Identifier twice in an error.
             //
-            // We still need to produce a `Key` here just to be safe, because other
-            // code may rely on all `Identifier`s having `Usage` keys and we could panic
+            // We still need to record a read here just to be safe, because other
+            // code may rely on all `Identifier`s having reads and we could panic
             // in an IDE setting if we don't ensure this is the case.
-            return self.insert_binding_overwrite(key, Binding::Any(AnyStyle::Error));
+            return self.insert_read_overwrite(short_name, Binding::Any(AnyStyle::Error));
         }
         // Names declared by `@shape_vars` are in scope only inside `Shaped` strings.
         if let Some(shape_var) = self.shape_var(&name.id) {
-            return self.insert_binding(key, Binding::Quantified(Box::new(shape_var)));
+            return self.insert_read(short_name, Binding::Quantified(Box::new(shape_var)));
         }
         let lookup_result = if usage.is_static()
             && let Some((tparams_collector, tparam_id)) = tparams_lookup
@@ -499,8 +497,8 @@ impl<'a> BindingsBuilder<'a> {
                     self.record_classmethod_use(value_idx.unwrap_or(lookup_result_idx));
                 }
                 if is_outer_class_type_parameter {
-                    return self.insert_binding(
-                        key,
+                    return self.insert_read(
+                        short_name,
                         Binding::OuterClassTypeParameter(lookup_result_idx, name.range),
                     );
                 }
@@ -539,11 +537,11 @@ impl<'a> BindingsBuilder<'a> {
                 if promote {
                     self.promote_ranges.insert(name.range);
                 }
-                self.defer_bound_name(short_name, lookup_result_idx, value_idx, usage, promote)
+                self.defer_bound_name(short_name, lookup_result_idx, value_idx, usage, promote);
             }
             NameLookupResult::NotFound => {
                 if self.scopes.is_definitely_unreachable() {
-                    return self.insert_binding(key, Binding::Any(AnyStyle::Implicit));
+                    return self.insert_read(short_name, Binding::Any(AnyStyle::Implicit));
                 }
                 if is_special_name(name.id.as_str()) {
                     self.error(
@@ -554,13 +552,13 @@ impl<'a> BindingsBuilder<'a> {
                             name
                         ),
                     );
-                    self.insert_binding(key, Binding::Any(AnyStyle::Error))
+                    self.insert_read(short_name, Binding::Any(AnyStyle::Error))
                 } else if self.scopes.in_class_body()
                     && let Some(cls) = self.scopes.current_class_key()
                 {
                     let suggestion = self.suggest_similar_name(&name.id);
-                    self.insert_binding(
-                        key,
+                    self.insert_read(
+                        short_name,
                         Binding::ClassBodyUnknownName(Box::new(ClassBodyUnknownName {
                             class_key: cls,
                             name: name.clone(),
@@ -581,7 +579,7 @@ impl<'a> BindingsBuilder<'a> {
                                 .map(|suggestion| format!("Did you mean `{suggestion}`?"))
                         },
                     );
-                    self.insert_binding(key, Binding::Any(AnyStyle::Error))
+                    self.insert_read(short_name, Binding::Any(AnyStyle::Error))
                 }
             }
         }

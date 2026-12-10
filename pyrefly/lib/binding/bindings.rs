@@ -105,6 +105,7 @@ use crate::binding::binding::KeyDjangoRelations;
 use crate::binding::binding::KeyExpect;
 use crate::binding::binding::KeyExport;
 use crate::binding::binding::KeyLegacyTypeParam;
+use crate::binding::binding::KeyRead;
 use crate::binding::binding::KeyTParamDefault;
 use crate::binding::binding::KeyTParamRestriction;
 use crate::binding::binding::KeyTypeAlias;
@@ -121,6 +122,8 @@ use crate::binding::binding::LastStmt;
 use crate::binding::binding::LegacyTypeParamModule;
 use crate::binding::binding::LegacyTypeParamSource;
 use crate::binding::binding::NarrowUseLocation;
+use crate::binding::binding::ReadEntry;
+use crate::binding::binding::ReadKind;
 use crate::binding::binding::SuiteGate;
 use crate::binding::binding::TParamRestrictionSyntax;
 use crate::binding::binding::TypeAliasParams;
@@ -438,6 +441,40 @@ impl From<InitializationStatus> for InitializedInClass {
 
 pub(crate) type BindingEntry<K> = (Index<K>, IndexMap<K, <K as Keyed>::Value>);
 
+/// The reads of a module's names, by the identifier read. A read's type is the answer of the key
+/// its entry points at, so the solver has nothing to solve for a read: reads are data of the
+/// bindings, not a binding table.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ReadTable {
+    keys: Index<KeyRead>,
+    entries: IndexMap<KeyRead, ReadEntry>,
+}
+
+impl ReadTable {
+    fn insert(&mut self, read: ShortIdentifier, entry: ReadEntry) {
+        let idx = self.keys.insert(KeyRead(read));
+        if let Some(existing) = self.entries.insert(idx, entry) {
+            panic!("read {read:?} is already recorded as {existing:?}");
+        }
+    }
+
+    fn insert_overwrite(&mut self, read: ShortIdentifier, entry: ReadEntry) {
+        let idx = self.keys.insert(KeyRead(read));
+        self.entries.insert(idx, entry);
+    }
+
+    fn get(&self, read: ShortIdentifier) -> Option<&ReadEntry> {
+        let idx = self.keys.key_to_idx_hashed(Hashed::new(&KeyRead(read)))?;
+        Some(self.entries.get_exists(idx))
+    }
+
+    fn iter(&self) -> impl Iterator<Item = (ShortIdentifier, &ReadEntry)> {
+        self.entries
+            .iter()
+            .map(|(idx, entry)| (self.keys.idx_to_key(idx).0, entry))
+    }
+}
+
 table! {
     #[derive(Debug, Clone, Default)]
     pub(crate) struct BindingTable(pub BindingEntry)
@@ -457,6 +494,7 @@ pub(crate) struct Bindings {
     binding_errors: ModuleDiagnostics,
     sys_info: SysInfo,
     table: BindingTable,
+    reads: ReadTable,
     metadata: Arc<BindingsMetadata>,
     /// Multi-line ranges and ignore-all directives, computed with the AST, before it is
     /// evicted from memory. Used for error suppression. Present exactly when the module's
@@ -551,15 +589,13 @@ impl Display for Bindings {
     }
 }
 
-/// Information needed to create a BoundName binding after AST traversal.
+/// Information needed to record a read in the read table after AST traversal.
 ///
 /// During traversal, we record the lookup result without creating the binding.
 /// After traversal (when all phi nodes are populated), we process these to
 /// create the actual bindings and correctly detect first-use opportunities.
 #[derive(Debug)]
 struct DeferredBoundName {
-    /// The reserved Idx for the Key::BoundName we will create
-    bound_name_idx: Idx<Key>,
     /// The result of the name lookup (may be a phi that forwards elsewhere)
     lookup_result_idx: Idx<Key>,
     /// The most recent value binding, before any flow narrowing.
@@ -591,6 +627,7 @@ pub(crate) struct BindingsBuilder<'a> {
     /// Active only in candidate class bodies, including their parameter-default scopes.
     pub(crate) track_classmethod_uses: bool,
     table: BindingTable,
+    reads: ReadTable,
     pub(crate) check_unannotated_defs: bool,
     /// When true, unannotated function bodies are still analyzed (creating
     /// bindings for the solver) even when `check_unannotated_defs` is false,
@@ -610,8 +647,10 @@ pub(crate) struct BindingsBuilder<'a> {
     environment_definitions: SmallMap<Idx<Key>, TextRange>,
     /// See `Bindings::environment_names`.
     environment_names: SmallSet<Name>,
-    /// BoundName lookups keyed by source occurrence and finalized in insertion order.
+    /// Reads keyed by source occurrence and finalized in insertion order.
     deferred_bound_names: SmallMap<ShortIdentifier, DeferredBoundName>,
+    /// The `Key::PromotedRead` each promoted key's reads share, by the key it promotes.
+    promoted_reads: SmallMap<Idx<Key>, Idx<Key>>,
     /// Yield and yield-from indices for lambdas that contain yields.
     lambda_yield_keys: Vec<(TextRange, Box<[Idx<KeyYield>]>, Box<[Idx<KeyYieldFrom>]>)>,
     /// Lambda parameters, grouped by their lambdas' owners.
@@ -991,11 +1030,16 @@ impl Bindings {
         self.table.get::<Key>().0.key_to_idx(k).is_some()
     }
 
-    /// The key whose answer is the type of the read of a name at `read`, if the binder recorded
-    /// one (it may not have within `if False:` or `if sys.version == 0:` style code). Every lookup
-    /// of a read goes through here.
+    /// The entry of the read of a name at `read`, if the binder recorded one (it may not have
+    /// within `if False:` or `if sys.version == 0:` style code). Every lookup of a read goes
+    /// through here or `read_target`.
+    pub(crate) fn read(&self, read: ShortIdentifier) -> Option<&ReadEntry> {
+        self.reads.get(read)
+    }
+
+    /// The key whose answer is the type of the read of a name at `read`.
     pub(crate) fn read_target(&self, read: ShortIdentifier) -> Option<Idx<Key>> {
-        self.key_to_idx_hashed_opt(Hashed::new(&Key::BoundName(read)))
+        self.read(read).map(|entry| entry.target)
     }
 
     /// The key whose answer is the type of the name at `name`: its read's target, or for a name
@@ -1003,6 +1047,11 @@ impl Bindings {
     pub(crate) fn name_idx(&self, name: ShortIdentifier) -> Option<Idx<Key>> {
         self.read_target(name)
             .or_else(|| self.key_to_idx_hashed_opt(Hashed::new(&Key::Definition(name))))
+    }
+
+    /// Every read of a name the binder recorded, with its entry.
+    pub(crate) fn reads(&self) -> impl Iterator<Item = (ShortIdentifier, &ReadEntry)> + '_ {
+        self.reads.iter()
     }
 
     pub(crate) fn should_promote_at_range(&self, range: TextRange) -> bool {
@@ -1181,6 +1230,7 @@ impl Bindings {
             scopes: Scopes::module(x.range, enable_trace, module_info.path().is_interface()),
             track_classmethod_uses: false,
             table: Default::default(),
+            reads: Default::default(),
             check_unannotated_defs,
             analyze_unannotated_for_ide,
             infer_return_types,
@@ -1194,6 +1244,7 @@ impl Bindings {
             environment_definitions: SmallMap::new(),
             environment_names: SmallSet::new(),
             deferred_bound_names: SmallMap::new(),
+            promoted_reads: SmallMap::new(),
             lambda_yield_keys: Vec::new(),
             owned_lambda_params: SmallMap::new(),
             next_lambda_param_id: 0,
@@ -1341,6 +1392,7 @@ impl Bindings {
             binding_errors: builder.errors.finish(),
             sys_info: builder.sys_info,
             table: builder.table,
+            reads: builder.reads,
             metadata: Arc::new(builder.metadata),
             module_ranges,
             annotated_metadata_ranges: merge_ranges(builder.annotated_metadata_ranges),
@@ -1476,7 +1528,7 @@ impl BindingTable {
 /// Note that while it wraps a `Usage`, that usage is always `Usage::CurrentIdx`,
 /// never some other variant.
 ///
-/// The first_use_of tracking has been removed since deferred BoundName processing
+/// The first_use_of tracking has been removed since deferred read processing
 /// now handles all first-use detection after AST traversal.
 #[derive(Debug)]
 pub(crate) struct CurrentIdx(Usage);
@@ -1484,7 +1536,7 @@ pub(crate) struct CurrentIdx(Usage);
 impl CurrentIdx {
     pub(crate) fn new(idx: Idx<Key>) -> Self {
         // Create a CurrentIdx usage without first_use_of tracking.
-        // Deferred BoundName processing will build the first-use graph.
+        // Deferred read processing will build the first-use graph.
         Self(Usage::CurrentIdx(idx))
     }
 
@@ -2490,7 +2542,7 @@ impl<'a> BindingsBuilder<'a> {
 
     /// Look up a name in scope, marking it as used, but without first-use detection.
     ///
-    /// This is the primary lookup method for deferred BoundName creation.
+    /// This is the primary lookup method for deferred reads.
     /// First-use detection happens later in `process_deferred_bound_names`
     /// when all phi nodes are populated.
     pub(crate) fn lookup_name(
@@ -2631,10 +2683,9 @@ impl<'a> BindingsBuilder<'a> {
         narrow_entries
     }
 
-    /// Defer creation of a BoundName binding until after AST traversal.
+    /// Defer recording a read until after AST traversal.
     ///
-    /// This reserves an index for the binding and stores the lookup result
-    /// along with usage context. The actual binding is created later by
+    /// This stores the lookup result along with usage context. The read is recorded later by
     /// `process_deferred_bound_names` when all phi nodes are populated.
     pub(crate) fn defer_bound_name(
         &mut self,
@@ -2643,14 +2694,12 @@ impl<'a> BindingsBuilder<'a> {
         value_idx: Option<Idx<Key>>,
         usage: &Usage,
         promote: bool,
-    ) -> Idx<Key> {
-        let bound_name_idx = self.idx_for_promise(Key::BoundName(name));
+    ) {
         assert!(
             self.deferred_bound_names
                 .insert(
                     name,
                     DeferredBoundName {
-                        bound_name_idx,
                         lookup_result_idx,
                         value_idx,
                         usage: usage.clone(),
@@ -2658,9 +2707,8 @@ impl<'a> BindingsBuilder<'a> {
                     },
                 )
                 .is_none(),
-            "a BoundName is deferred only once"
+            "a read is deferred only once"
         );
-        bound_name_idx
     }
 
     /// Return the binding captured for an already-bound read.
@@ -2678,7 +2726,7 @@ impl<'a> BindingsBuilder<'a> {
             .and_then(|deferred| deferred.value_idx)
     }
 
-    /// Process all deferred BoundName bindings after AST traversal.
+    /// Record all deferred reads after AST traversal.
     ///
     /// At this point, all phi nodes are populated, so we can correctly
     /// follow Forward chains and detect first-use opportunities.
@@ -2687,13 +2735,72 @@ impl<'a> BindingsBuilder<'a> {
         let deferred = std::mem::take(&mut self.deferred_bound_names);
 
         // Process each deferred binding.
-        for (_, deferred_binding) in deferred {
-            self.finalize_bound_name(deferred_binding);
+        for (read, deferred_binding) in deferred {
+            self.finalize_bound_name(read, deferred_binding);
         }
     }
 
-    /// Finalize a single deferred BoundName binding.
-    fn finalize_bound_name(&mut self, deferred: DeferredBoundName) {
+    /// Record the read `read`, whose value `binding` computes. A binding that only forwards to
+    /// a key makes that key the read's target, so the read needs no key in the main table. A
+    /// promotion targets the `Key::PromotedRead` that every read promoting the same key shares,
+    /// since promotion depends only on that key's answer. Any other binding is computed for the
+    /// read alone, by the read's own `Key::ComputedRead`.
+    pub(crate) fn insert_read(&mut self, read: ShortIdentifier, binding: Binding) {
+        let entry = match binding {
+            Binding::Forward(target) => ReadEntry {
+                target,
+                kind: ReadKind::Plain,
+            },
+            Binding::PromoteForward(target) => {
+                let promoted = match self.promoted_reads.get(&target) {
+                    Some(promoted) => *promoted,
+                    None => {
+                        let promoted = self.insert_binding(
+                            Key::PromotedRead(Box::new((target, read.range()))),
+                            Binding::PromoteForward(target),
+                        );
+                        self.promoted_reads.insert(target, promoted);
+                        promoted
+                    }
+                };
+                ReadEntry {
+                    target: promoted,
+                    kind: ReadKind::Promoted,
+                }
+            }
+            binding => {
+                let kind = if matches!(binding, Binding::ForwardToFirstUse(_)) {
+                    ReadKind::FirstUse
+                } else {
+                    ReadKind::Computed
+                };
+                ReadEntry {
+                    target: self.insert_binding(Key::ComputedRead(read), binding),
+                    kind,
+                }
+            }
+        };
+        self.reads.insert(read, entry);
+    }
+
+    /// Record the read `read` as a value that only it computes, replacing any earlier record of
+    /// it (the parser can give out an identifier twice after error recovery).
+    pub(crate) fn insert_read_overwrite(&mut self, read: ShortIdentifier, binding: Binding) {
+        let target = self
+            .table
+            .insert_overwrite(Key::ComputedRead(read), binding);
+        self.reads.insert_overwrite(
+            read,
+            ReadEntry {
+                target,
+                kind: ReadKind::Computed,
+            },
+        );
+    }
+
+    /// Finalize a single deferred read.
+    fn finalize_bound_name(&mut self, read: ShortIdentifier, deferred: DeferredBoundName) {
+        let read_range = read.range();
         // For a type alias value, check if the name resolves to a type
         // alias and produce a TypeAliasRef binding. This covers both
         // self-references and cross-references to other aliases in the
@@ -2708,8 +2815,8 @@ impl<'a> BindingsBuilder<'a> {
         ) && let Some((name, key_type_alias, tparams)) =
             self.follow_to_type_alias(deferred.lookup_result_idx)
         {
-            self.insert_binding_idx(
-                deferred.bound_name_idx,
+            self.insert_read(
+                read,
                 Binding::TypeAliasRef(Box::new(TypeAliasRefBinding {
                     name,
                     key_type_alias,
@@ -2751,35 +2858,34 @@ impl<'a> BindingsBuilder<'a> {
             && decorators.iter().any(|decorator| {
                 self.idx_to_key(*decorator)
                     .range()
-                    .contains_range(self.idx_to_key(deferred.bound_name_idx).range())
+                    .contains_range(read_range)
             })
         {
             // Self-references in decorator expressions use the undecorated class to avoid cycles.
             Binding::ClassDef(*class_idx, Box::new([]))
-        } else if let Some(b) = self.idx_to_binding(target_idx)
-            && matches!(
-                b,
-                Binding::LambdaParameter(..)
-                    | Binding::StaticLambdaParameter(_)
-                    | Binding::TypeLevelLambdaParameter(_)
+        } else if deferred.promote
+            && !matches!(
+                self.idx_to_binding(target_idx),
+                Some(
+                    Binding::LambdaParameter(..)
+                        | Binding::StaticLambdaParameter(_)
+                        | Binding::TypeLevelLambdaParameter(_)
+                )
             )
         {
-            // Lambda parameters have special handling in Key::check_shortcut.
-            // We bind directly to the definition to ensure the shortcut is always detected.
-            b.clone()
-        } else if deferred.promote {
+            // A lambda parameter is never promoted: `Key::check_shortcut` gives a read of its
+            // definition the parameter's type.
             Binding::PromoteForward(target_idx)
         } else {
             Binding::Forward(target_idx)
         };
-        self.insert_binding_idx(deferred.bound_name_idx, binding);
+        self.insert_read(read, binding);
 
         if matches!(
             deferred.usage,
             Usage::Static(StaticUsage::TypeExpression(_), _)
         ) {
-            let range = self.idx_to_key(deferred.bound_name_idx).range();
-            self.maybe_insert_implicit_alias_check(range, deferred.lookup_result_idx);
+            self.maybe_insert_implicit_alias_check(read_range, deferred.lookup_result_idx);
         }
     }
 
@@ -2904,8 +3010,11 @@ impl<'a> BindingsBuilder<'a> {
             }
             expr.recurse(&mut |e| names(e, out));
         }
-        let key =
-            |name: &ExprName| self.promised_idx(&Key::BoundName(ShortIdentifier::expr_name(name)));
+        let key = |name: &ExprName| {
+            self.reads
+                .get(ShortIdentifier::expr_name(name))
+                .map(|entry| entry.target)
+        };
         let mut start_names = Vec::new();
         names(expr, &mut start_names);
         // A binding or annotation that a previous name reaches without reaching `start` cannot

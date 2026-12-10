@@ -6464,3 +6464,14 @@ token-type: function, token-modifiers: [declaration, definition]
 "#,
     );
 }
+
+#[test]
+fn test_lambda_parameter_read_is_parameter() {
+    let code = "f = lambda value: value\n";
+    let tokens: Vec<String> = decoded_semantic_tokens(code, false, None)
+        .into_iter()
+        .filter(|(_, _, text, _)| text == "value")
+        .map(|(_, _, _, token_type)| token_type)
+        .collect();
+    assert_eq!(tokens, ["parameter", "parameter"]);
+}

@@ -14,6 +14,7 @@ use std::mem;
 use pyrefly_python::module_name::ModuleName;
 use starlark_map::small_map::SmallMap;
 
+use crate::binding::binding::KeyRead;
 use crate::binding::binding::Keyed;
 use crate::binding::bindings::BindingEntry;
 use crate::binding::bindings::BindingTable;
@@ -88,6 +89,14 @@ pub(crate) fn binding_memory(transaction: &Transaction) -> String {
             bindings,
             &mut report
         ));
+        for (read, entry) in bindings.reads() {
+            *report
+                .entry(ReportKey::new(handle.module(), &KeyRead(read)))
+                .or_default() += 1;
+            *report
+                .entry(ReportKey::new(handle.module(), entry))
+                .or_default() += 1;
+        }
     }
 
     let mut entries = report.into_iter().collect::<Vec<_>>();
@@ -129,7 +138,7 @@ mod tests {
     fn test_binding_memory() {
         let module = ModuleName::from_str("my_module");
 
-        let v = Key::BoundName(ShortIdentifier::new(&Identifier::new(
+        let v = Key::ComputedRead(ShortIdentifier::new(&Identifier::new(
             "my_usage",
             TextRange::default(),
         )));
@@ -138,7 +147,7 @@ mod tests {
             ReportKey {
                 module,
                 type_name: "Key",
-                ctor: "BoundName".to_owned(),
+                ctor: "ComputedRead".to_owned(),
                 size: mem::size_of_val(&v),
             }
         );

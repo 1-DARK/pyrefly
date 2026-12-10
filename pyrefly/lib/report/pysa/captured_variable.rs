@@ -21,6 +21,7 @@ use starlark_map::small_set::SmallSet;
 
 use crate::binding::binding::Binding;
 use crate::binding::binding::Key;
+use crate::binding::binding::ReadKind;
 use crate::report::pysa::ast_visitor::AstScopedVisitor;
 use crate::report::pysa::ast_visitor::ExportClassDecorators;
 use crate::report::pysa::ast_visitor::ExportDefaultArguments;
@@ -198,12 +199,17 @@ impl<'a> CapturedVariableVisitor<'a> {
 
     /// The function defining what the read of a name at `read` reads.
     fn get_definition_from_read(&self, read: ShortIdentifier) -> Option<FunctionRef> {
-        let idx = self
-            .module_context
-            .answers_context
-            .bindings()
-            .read_target(read)?;
-        self.get_definition_from_forward(idx)
+        let entry = self.module_context.answers_context.bindings().read(read)?;
+        match entry.kind {
+            ReadKind::Plain => self.get_definition_from_idx(
+                entry.target,
+                /* seen */ SmallSet::new(),
+                /* depth */ 0,
+            ),
+            ReadKind::Promoted | ReadKind::FirstUse | ReadKind::Computed => {
+                self.get_definition_from_forward(entry.target)
+            }
+        }
     }
 
     /// The function defining what the key `key` forwards to.

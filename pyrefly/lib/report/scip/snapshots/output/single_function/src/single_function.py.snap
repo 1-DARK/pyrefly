@@ -28,7 +28,7 @@ def my_cool_function_2(a: str):
 #                  ^ definition local 2
 #                     ^ reference  snapshot-util 0.1 single_function/my_cool_function_2().(a)
 #                         ^ reference local 1
-#                             ^ reference local 3
+#                             ^ reference local 2
 
 
 def next_level():

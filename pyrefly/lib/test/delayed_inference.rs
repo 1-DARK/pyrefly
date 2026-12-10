@@ -499,7 +499,7 @@ assert_type(x, list[Any])
 
 // Tests for partial type inference in loops.
 // These tests verify that first-use detection works correctly through phi nodes
-// when BoundName bindings are deferred until after AST traversal.
+// when reads are recorded after AST traversal.
 
 testcase!(
     test_partial_type_first_use_in_for_loop,

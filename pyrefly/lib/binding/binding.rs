@@ -126,6 +126,7 @@ assert_bytes!(KeyTParamRestriction, 8);
 assert_bytes!(KeyTParamDefault, 8);
 assert_bytes!(KeySentinelName, 8);
 assert_bytes!(KeyTParamVariance, 8);
+assert_bytes!(KeyRead, 8);
 assert_words!(KeyExport, 2);
 assert_words!(KeyClass, 1);
 assert_bytes!(KeyTParams, 8);
@@ -166,6 +167,7 @@ assert_words!(BindingClassSynthesizedFields, 2);
 assert_bytes!(BindingLegacyTypeParam, 40);
 assert_words!(BindingYield, 4);
 assert_words!(BindingYieldFrom, 4);
+assert_bytes!(ReadEntry, 8);
 assert_words!(BindingDecorator, 10);
 assert_bytes!(BindingDecoratedFunction, 24);
 assert_words!(BindingUndecoratedFunction, 16);
@@ -930,8 +932,14 @@ pub(crate) enum Key {
     ReturnImplicit(ShortIdentifier),
     /// The actual type of the return for a function.
     ReturnType(ShortIdentifier),
-    /// I am a name in this module at this location, bound to the associated binding.
-    BoundName(ShortIdentifier),
+    /// I am the value of the read of a name at this location, computed for that read alone
+    /// (first-use pinning, a type alias reference, a name found nowhere). The read's entry in
+    /// the read table (`KeyRead`) points here; a plain read points at its target instead.
+    ComputedRead(ShortIdentifier),
+    /// I am the promoted answer of a key (implicit literals widened), shared by every read of a
+    /// name that promotes that key: one key per target. Its range is the first such read's, so an
+    /// error reported on this key appears there.
+    PromotedRead(Box<(Idx<Key>, TextRange)>),
     /// I am an expression that does not have a simple name but needs its type inferred.
     Anon(TextRange),
     /// I am the assigned value for a structurally invalid assignment target.
@@ -1019,7 +1027,8 @@ impl Ranged for Key {
             Self::ReturnExplicit(r) => *r,
             Self::ReturnImplicit(x) => x.range(),
             Self::ReturnType(x) => x.range(),
-            Self::BoundName(x) => x.range(),
+            Self::ComputedRead(x) => x.range(),
+            Self::PromotedRead(x) => x.1,
             Self::Anon(r) => *r,
             Self::InvalidTarget(r) => *r,
             Self::StmtExpr(r) => *r,
@@ -1063,7 +1072,10 @@ impl DisplayWith<Module> for Key {
             Self::FinallyFacets(x) => {
                 write!(f, "Key::FinallyFacets({} {})", x.0, ctx.display(&x.1))
             }
-            Self::BoundName(x) => write!(f, "Key::BoundName({})", short(ctx, *x)),
+            Self::ComputedRead(x) => write!(f, "Key::ComputedRead({})", short(ctx, *x)),
+            Self::PromotedRead(x) => {
+                write!(f, "Key::PromotedRead({:?} {})", x.0, ctx.display(&x.1))
+            }
             Self::Anon(r) => write!(f, "Key::Anon({})", ctx.display(r)),
             Self::InvalidTarget(r) => write!(f, "Key::InvalidTarget({})", ctx.display(r)),
             Self::StmtExpr(r) => write!(f, "Key::StmtExpr({})", ctx.display(r)),
@@ -1814,6 +1826,56 @@ impl DisplayWith<Bindings> for BindingTypeAlias {
                 write!(f, "BindingTypeAlias::TypeAliasType({name})")
             }
         }
+    }
+}
+
+/// I am a read of a name in this module at this location. Reads have their own table: a read's
+/// type is the answer of the key its entry points at (`ReadEntry`), so reads are never solved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct KeyRead(pub(crate) ShortIdentifier);
+
+impl Ranged for KeyRead {
+    fn range(&self) -> TextRange {
+        self.0.range()
+    }
+}
+
+impl DisplayWith<Module> for KeyRead {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, ctx: &Module) -> fmt::Result {
+        write!(
+            f,
+            "KeyRead({} {})",
+            ctx.display(&self.0),
+            ctx.display(&self.0.range())
+        )
+    }
+}
+
+/// What a read's target is (see `ReadEntry`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReadKind {
+    /// The value that reaches the read: the definition when exactly one reaches it, otherwise
+    /// the phi or narrow that joins or refines what does.
+    Plain,
+    /// The `Key::PromotedRead` of the value that reaches the read.
+    Promoted,
+    /// The read's own `Key::ComputedRead`, whose `ForwardToFirstUse` may pin a partial type in
+    /// the read's own solver frame.
+    FirstUse,
+    /// The read's own `Key::ComputedRead`, for any other value computed for the read alone.
+    Computed,
+}
+
+/// The entry of a read in the read table: the key whose answer is the read's type.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ReadEntry {
+    pub(crate) target: Idx<Key>,
+    pub(crate) kind: ReadKind,
+}
+
+impl DisplayWith<Bindings> for ReadEntry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, ctx: &Bindings) -> fmt::Result {
+        write!(f, "Read({:?} {})", self.kind, ctx.display(self.target))
     }
 }
 

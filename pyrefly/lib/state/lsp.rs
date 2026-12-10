@@ -1323,9 +1323,7 @@ impl<'a> Transaction<'a> {
         let answers = self.get_answers(handle)?;
         let bindings = answers.bindings();
         any_name(&parsed, &|name| {
-            bindings
-                .read_target(ShortIdentifier::expr_name(name))
-                .is_some()
+            bindings.read(ShortIdentifier::expr_name(name)).is_some()
         })
         .then_some(parsed)
     }

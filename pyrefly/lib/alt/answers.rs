@@ -1864,8 +1864,23 @@ impl Answers {
                         .push(entry.range);
                 }
             }
-            // Index bindings with external definitions.
-            for idx in bindings.keys::<Key>() {
+            // Index bindings with external definitions: the keys of the main table, at their
+            // ranges, and the reads, at theirs. A key computed for reads is indexed by them.
+            let references = bindings
+                .keys::<Key>()
+                .filter(|idx| {
+                    !matches!(
+                        bindings.idx_to_key(*idx),
+                        Key::ComputedRead(_) | Key::PromotedRead(_)
+                    )
+                })
+                .map(|idx| (idx, bindings.idx_to_key(idx).range()))
+                .chain(
+                    bindings
+                        .reads()
+                        .map(|(read, entry)| (entry.target, read.range())),
+                );
+            for (idx, reference_range) in references {
                 let (imported_module_name, imported_name) =
                     match key_to_intermediate_definition(bindings, idx) {
                         None => continue,
@@ -1892,7 +1907,6 @@ impl Answers {
                         }
                     };
 
-                let reference_range = bindings.idx_to_key(idx).range();
                 // Docstring types are not found by AST scans, so they are not indexed either.
                 if bindings.in_docstring_type(reference_range) {
                     continue;

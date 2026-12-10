@@ -363,15 +363,6 @@ impl Transaction<'_> {
                         // a constant, like the export of an implicit global, and the runtime
                         // provides it, like a name from `builtins`.
                         (ModuleName::builtins(), SymbolKind::Constant)
-                    } else if matches!(
-                        bindings.get(idx),
-                        Binding::LambdaParameter(..)
-                            | Binding::StaticLambdaParameter(_)
-                            | Binding::TypeLevelLambdaParameter(_)
-                    ) {
-                        // A read of a lambda parameter binds to a copy of the parameter's binding,
-                        // which has no definition to follow.
-                        (handle.module(), SymbolKind::Parameter)
                     } else {
                         return None;
                     };
