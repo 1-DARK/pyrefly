@@ -742,7 +742,7 @@ const MAX_FLOW_NARROW_DEPTH: usize = 100;
 /// be non-None (although in some cases the value may have FlowStyle::Uninitialized,
 /// meaning we track a type but are aware that the name is not bound at this point,
 /// e.g. after a `del`)
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 struct FlowInfo {
     /// The most recent value bound to this name, if any.
     value: Option<FlowValue>,
@@ -816,7 +816,7 @@ type GuardedInitializationKey<'a> = (
 /// The `pristine` bit on that style records whether `idx` is still the
 /// original class definition (`true`) or a reassignment of the name
 /// (`false`).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 struct FlowValue {
     idx: FlowIdx,
     style: FlowStyle,
@@ -856,7 +856,7 @@ impl FlowIdx {
 }
 
 /// The most recent narrow for a name.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 struct FlowNarrow {
     idx: FlowIdx,
 }
@@ -945,6 +945,26 @@ impl FlowInfo {
 
     fn value(&self) -> Option<&FlowValue> {
         self.value.as_ref()
+    }
+
+    /// Whether this is `base`, unchanged.
+    fn is_unchanged_from(&self, base: &FlowInfo) -> bool {
+        self == base
+    }
+
+    /// Whether `initialized` is `Initialized`, without building the status.
+    fn is_settled(&self) -> bool {
+        self.value().is_none_or(|v| {
+            !matches!(
+                v.style,
+                FlowStyle::MaybeInitialized(_)
+                    | FlowStyle::Uninitialized
+                    | FlowStyle::ClassField {
+                        initial_value: None
+                    }
+                    | FlowStyle::PossiblyUninitialized
+            )
+        })
     }
 
     fn initialized(&self) -> InitializationStatus {
@@ -5834,6 +5854,22 @@ impl<'a> BindingsBuilder<'a> {
             None
         };
         for (name, merge_item) in merge_items.into_iter_hashed() {
+            // A name every branch leaves as it was keeps its flow info: a branch merge changes
+            // only what some branch changed. (A name that may be unset is merged anyway, since
+            // the branches' termination keys can decide whether it is.)
+            if !merge_style.is_loop()
+                && let Some(base) = &merge_item.base
+                && base.is_settled()
+                && merge_item.branches.iter().all(|branch| {
+                    branch
+                        .flow_info
+                        .as_ref()
+                        .is_some_and(|info| info.is_unchanged_from(base))
+                })
+            {
+                merged_flow_infos.insert_hashed(name, base.clone());
+                continue;
+            }
             // Only a loop's head promises phi keys, so only the merge there can find one.
             let promised = loop_head.and_then(|head| {
                 self.scopes.loop_heads[head.0 as usize]
