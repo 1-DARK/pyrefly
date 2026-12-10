@@ -1304,6 +1304,13 @@ fn flow_merges(c: &mut Criterion) {
                 }),
             ),
         ),
+        (
+            "new_names_in_branches_2k",
+            long_function(
+                1,
+                (0..2000).map(|k| format!("    if c - {k}:\n        w{k} = {k}\n")),
+            ),
+        ),
         // A branch that a test of a value guards, assigning many names.
         (
             "value_guarded_branch_5k",

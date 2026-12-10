@@ -6109,7 +6109,11 @@ impl<'a> BindingsBuilder<'a> {
         closing: Option<&Loop>,
     ) {
         let n_flows = deltas.len();
-        let (candidates, mut table) = self.scopes.current_mut().flow.merge_table(deltas, true);
+        let (candidates, mut table) = self
+            .scopes
+            .current_mut()
+            .flow
+            .merge_table(deltas, closing.is_some());
         let loop_head = if merge_style.is_loop() {
             self.scopes.closing_loop_head.take()
         } else {
@@ -6131,9 +6135,6 @@ impl<'a> BindingsBuilder<'a> {
         };
         for (i, id) in candidates.into_iter().enumerate() {
             let entries = &mut table[i * n_flows..(i + 1) * n_flows];
-            if closing.is_none() && entries.iter().all(Option::is_none) {
-                continue;
-            }
             let v = self.scopes.current().flow_info_of(id).map(Cow::into_owned);
             // A name no path through the loop changed and whose phi nobody made: every path
             // leaves it with its entry at the head, so the merge at the head records its value
