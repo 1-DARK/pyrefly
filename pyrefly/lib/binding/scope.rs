@@ -721,10 +721,14 @@ pub(crate) struct GuardedInitialization {
     active: bool,
 }
 
-/// Compares facts regardless of whether they are active.
+/// Compares facts regardless of whether they are active. The cheap fields come first, so
+/// facts that differ in them never build their tests' keys.
 impl PartialEq for GuardedInitialization {
     fn eq(&self, other: &Self) -> bool {
-        self.key() == other.key()
+        self.guard == other.guard
+            && self.guard_value == other.guard_value
+            && self.name == other.name
+            && self.test.is_same_value_test(&other.test)
     }
 }
 
@@ -5914,6 +5918,10 @@ impl<'a> BindingsBuilder<'a> {
         {
             guarded_initializations = first.0.facts.guarded_initializations.clone();
             for (flow, _) in rest {
+                // A fact is kept only if every path has it, so a path without facts leaves none.
+                if flow.facts.guarded_initializations.is_empty() {
+                    guarded_initializations.clear();
+                }
                 if guarded_initializations.is_empty() {
                     break;
                 }

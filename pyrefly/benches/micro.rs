@@ -592,12 +592,23 @@ fn guarded_initializations(count: usize, reads: bool) -> String {
     format!("def handle(mode: int) -> None:\n{writes}\n{reads}")
 }
 
+/// A function that initializes `count` names in one branch under a single test of one guard,
+/// as in `if n is not None: w3 = 3`. The merge after the branch adds a fact for every name.
+fn assignments_under_one_guard(count: usize) -> String {
+    let writes = joined(count, "\n", |i| format!("        w{i} = {i}"));
+    format!("def handle(n: int | None) -> None:\n    if n is not None:\n{writes}\n")
+}
+
 /// Merges must not get slower as a function accumulates guarded initializations.
 fn guarded_initialization(c: &mut Criterion) {
     let mut group = c.benchmark_group("guarded_initialization");
     for (name, source) in [
         ("writes_750", guarded_initializations(750, false)),
         ("writes_and_reads_460", guarded_initializations(460, true)),
+        (
+            "assignments_under_one_guard_5k",
+            assignments_under_one_guard(5000),
+        ),
     ] {
         let code = Arc::new(FileContents::from_source(source));
         assert_eq!(check_module(code.dupe(), "bench", BENCH_FILE), 0, "{name}");
