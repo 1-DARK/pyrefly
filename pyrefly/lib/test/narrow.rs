@@ -4190,6 +4190,27 @@ def f(x: int | None) -> None:
 "#,
 );
 
+// A test in a stored condition that may no longer hold where the condition is tested becomes the
+// unknown test, so the other tests still narrow on the paths where they hold.
+testcase!(
+    test_stored_condition_with_stale_test,
+    r#"
+from typing import assert_type
+def conjunction(x: int | None, xs: list[int]) -> None:
+    ok = x is not None and x in xs
+    if ok:
+        assert_type(x, int)
+    else:
+        assert_type(x, int | None)
+def disjunction(x: int | None, xs: list[int]) -> None:
+    ok = x is None or x in xs
+    if ok:
+        assert_type(x, int | None)
+    else:
+        assert_type(x, int)
+"#,
+);
+
 testcase!(
     test_local_var_in_complex_expression,
     r#"

@@ -1531,9 +1531,14 @@ impl NarrowOps {
                         _ => None,
                     };
                     let mut ops = Self::from_expr_helper(builder, original_expr, seen);
-                    ops.0.retain(|name, (op, op_range)| {
-                        Self::op_is_still_valid(builder, name, op, *op_range)
-                    });
+                    ops.0 = ops
+                        .0
+                        .into_iter()
+                        .filter_map(|(name, (op, op_range))| {
+                            let op = Self::without_stale_tests(builder, &name, op, op_range)?;
+                            Some((name, (op, op_range)))
+                        })
+                        .collect();
                     // Merge the narrow ops from the original definition with IsTruthy(name).
                     ops.0.insert(
                         name.id.clone(),
@@ -1590,85 +1595,117 @@ impl NarrowOps {
         builder.get_original_binding(builder.value_idx_at_name_read(name)?)
     }
 
+    /// `op`, a narrow of `name` that a stored condition made, with each test that may no longer
+    /// hold where the condition is read replaced with the unknown test (`Placeholder`), as for an
+    /// operand of an `and` that narrows nothing. Both paths of the condition stay sound: after
+    /// `ok = x is not None and x in xs`, `ok` narrows `x` where it is true and nothing where it is
+    /// false. Returns `None` if no test still holds.
+    fn without_stale_tests(
+        builder: &BindingsBuilder,
+        name: &Name,
+        op: NarrowOp,
+        op_range: TextRange,
+    ) -> Option<NarrowOp> {
+        let without_stale_subtests = |ops: Vec<NarrowOp>| {
+            let mut any_holds = false;
+            let ops = ops
+                .into_iter()
+                .map(
+                    |op| match Self::without_stale_tests(builder, name, op, op_range) {
+                        Some(op) => {
+                            any_holds = true;
+                            op
+                        }
+                        None => NarrowOp::Atomic(None, AtomicNarrowOp::Placeholder),
+                    },
+                )
+                .collect();
+            any_holds.then_some(ops)
+        };
+        match op {
+            NarrowOp::And(ops) => without_stale_subtests(ops).map(NarrowOp::And),
+            NarrowOp::Or(ops) => without_stale_subtests(ops).map(NarrowOp::Or),
+            // A facet subject means we're narrowing something like an attribute or a dict item.
+            NarrowOp::Atomic(Some(_), _) => None,
+            NarrowOp::Atomic(None, ref atomic) => {
+                let holds = Self::op_is_still_valid(builder, name, atomic, op_range);
+                holds.then_some(op)
+            }
+        }
+    }
+
     fn op_is_still_valid(
         builder: &BindingsBuilder,
         name: &Name,
-        op: &NarrowOp,
+        op: &AtomicNarrowOp,
         op_range: TextRange,
     ) -> bool {
         // Check (1) if `op` checks a property of `name` that can't be invalidated without
         // reassigning `name` and (2) whether `name` is reassigned after `op` is computed.
         match op {
-            NarrowOp::And(ops) | NarrowOp::Or(ops) => ops
-                .iter()
-                .all(|op| Self::op_is_still_valid(builder, name, op, op_range)),
-            // A non-None facet subject means we're narrowing something like an attribute or a dict item.
-            NarrowOp::Atomic(Some(_), _) => false,
-            NarrowOp::Atomic(None, op) => match op {
-                AtomicNarrowOp::Is(..)
-                | AtomicNarrowOp::IsNot(..)
-                | AtomicNarrowOp::Eq(..)
-                | AtomicNarrowOp::NotEq(..)
-                | AtomicNarrowOp::Gt(..)
-                | AtomicNarrowOp::Gte(..)
-                | AtomicNarrowOp::Lt(..)
-                | AtomicNarrowOp::Lte(..)
-                | AtomicNarrowOp::NotGt(..)
-                | AtomicNarrowOp::NotGte(..)
-                | AtomicNarrowOp::NotLt(..)
-                | AtomicNarrowOp::NotLte(..)
-                // Technically the `__class__` attribute can be mutated, but code that does that
-                // probably isn't statically analyzable anyway.
-                | AtomicNarrowOp::IsInstance(..)
-                | AtomicNarrowOp::IsNotInstance(..)
-                | AtomicNarrowOp::IsSubclass(..)
-                | AtomicNarrowOp::IsNotSubclass(..)
-                | AtomicNarrowOp::TypeEq(..)
-                | AtomicNarrowOp::TypeNotEq(..)
-                // The len ops are only applied to tuples, which are immutable.
-                | AtomicNarrowOp::LenEq(..)
-                | AtomicNarrowOp::LenNotEq(..)
-                | AtomicNarrowOp::LenGt(..)
-                | AtomicNarrowOp::LenGte(..)
-                | AtomicNarrowOp::LenLt(..)
-                | AtomicNarrowOp::LenLte(..)
-                // Non-concrete union members are unchanged, and concrete tuple elements cannot
-                // become `None` without reassigning the subject.
-                | AtomicNarrowOp::AnyElementIsNone
-                | AtomicNarrowOp::NoElementIsNone
-                // This is technically unsafe, because it marks arbitrary TypeGuard/TypeIs results
-                // as still valid, but we need to allow this for `isinstance` and friends to work.
-                | AtomicNarrowOp::Call(..)
-                | AtomicNarrowOp::NotCall(..)
-                // The only objects that have different truthy and falsy types
-                // (True vs. False, empty vs. non-empty tuple, etc.) are immutable.
-                | AtomicNarrowOp::IsTruthy
-                | AtomicNarrowOp::IsFalsy
-                | AtomicNarrowOp::Placeholder
-                | AtomicNarrowOp::ClassCoverageGate(..)
-                | AtomicNarrowOp::ClassCoverageGateNeg(..) => {
-                    match builder.scopes.binding_idx_for_name(name) {
-                        // Make sure the last definition of `name` is before the narrowing
-                        // operation, so we know `name` hasn't been redefined post-narrowing.
-                        // A name read through all of its definitions in an enclosing scope
-                        // (`Anywhere`) may be assigned after a condition outside this scope, such
-                        // as one before the definition of a nested function.
-                        Some((FlowIdx::Key(idx), _)) => {
-                            let key = builder.idx_to_key(idx);
-                            key.range().end() <= op_range.start()
-                                && !(matches!(key, Key::Anywhere(..))
-                                    && !builder
-                                        .scopes
-                                        .current_scope_range()
-                                        .contains_range(op_range))
-                        }
-                        // The loop the narrow is in may redefine the name.
-                        Some((FlowIdx::LoopHead(_), _)) => false,
-                        None => true,
+            AtomicNarrowOp::Is(..)
+            | AtomicNarrowOp::IsNot(..)
+            | AtomicNarrowOp::Eq(..)
+            | AtomicNarrowOp::NotEq(..)
+            | AtomicNarrowOp::Gt(..)
+            | AtomicNarrowOp::Gte(..)
+            | AtomicNarrowOp::Lt(..)
+            | AtomicNarrowOp::Lte(..)
+            | AtomicNarrowOp::NotGt(..)
+            | AtomicNarrowOp::NotGte(..)
+            | AtomicNarrowOp::NotLt(..)
+            | AtomicNarrowOp::NotLte(..)
+            // Technically the `__class__` attribute can be mutated, but code that does that
+            // probably isn't statically analyzable anyway.
+            | AtomicNarrowOp::IsInstance(..)
+            | AtomicNarrowOp::IsNotInstance(..)
+            | AtomicNarrowOp::IsSubclass(..)
+            | AtomicNarrowOp::IsNotSubclass(..)
+            | AtomicNarrowOp::TypeEq(..)
+            | AtomicNarrowOp::TypeNotEq(..)
+            // The len ops are only applied to tuples, which are immutable.
+            | AtomicNarrowOp::LenEq(..)
+            | AtomicNarrowOp::LenNotEq(..)
+            | AtomicNarrowOp::LenGt(..)
+            | AtomicNarrowOp::LenGte(..)
+            | AtomicNarrowOp::LenLt(..)
+            | AtomicNarrowOp::LenLte(..)
+            // Non-concrete union members are unchanged, and concrete tuple elements cannot
+            // become `None` without reassigning the subject.
+            | AtomicNarrowOp::AnyElementIsNone
+            | AtomicNarrowOp::NoElementIsNone
+            // This is technically unsafe, because it marks arbitrary TypeGuard/TypeIs results
+            // as still valid, but we need to allow this for `isinstance` and friends to work.
+            | AtomicNarrowOp::Call(..)
+            | AtomicNarrowOp::NotCall(..)
+            // The only objects that have different truthy and falsy types
+            // (True vs. False, empty vs. non-empty tuple, etc.) are immutable.
+            | AtomicNarrowOp::IsTruthy
+            | AtomicNarrowOp::IsFalsy
+            | AtomicNarrowOp::Placeholder
+            | AtomicNarrowOp::ClassCoverageGate(..)
+            | AtomicNarrowOp::ClassCoverageGateNeg(..) => {
+                match builder.scopes.binding_idx_for_name(name) {
+                    // Make sure the last definition of `name` is before the narrowing
+                    // operation, so we know `name` hasn't been redefined post-narrowing.
+                    // A name read through all of its definitions in an enclosing scope
+                    // (`Anywhere`) may be assigned after a condition outside this scope, such
+                    // as one before the definition of a nested function.
+                    Some((FlowIdx::Key(idx), _)) => {
+                        let key = builder.idx_to_key(idx);
+                        key.range().end() <= op_range.start()
+                            && !(matches!(key, Key::Anywhere(..))
+                                && !builder
+                                    .scopes
+                                    .current_scope_range()
+                                    .contains_range(op_range))
                     }
+                    // The loop the narrow is in may redefine the name.
+                    Some((FlowIdx::LoopHead(_), _)) => false,
+                    None => true,
                 }
-                _ => false,
-            },
+            }
+            _ => false,
         }
     }
 }
