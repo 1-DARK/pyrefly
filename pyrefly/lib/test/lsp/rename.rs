@@ -1509,8 +1509,6 @@ lib.py:5:     renamed = 2
     );
 }
 
-// Bug: from the module attribute in the consumer, rename finds only the declaration in `lib`, and
-// not the uses of the name in `lib`.
 #[test]
 fn test_rename_module_attribute_updates_module_uses() {
     let lib = "def target(): pass\nx = target()\ndef g():\n    return target()\n";
@@ -1519,14 +1517,10 @@ fn test_rename_module_attribute_updates_module_uses() {
             &[("lib.py", lib), ("main.py", "import lib\nlib.target()\n")],
             "target"
         ),
-        r#"From lib.py:1:5, lib.py:2:5, lib.py:4:12:
+        r#"From lib.py:1:5, lib.py:2:5, lib.py:4:12, main.py:2:5:
 lib.py:1: def renamed(): pass
 lib.py:2: x = renamed()
 lib.py:4:     return renamed()
-main.py:2: lib.renamed()
-
-From main.py:2:5:
-lib.py:1: def renamed(): pass
 main.py:2: lib.renamed()
 "#,
     );
@@ -1538,14 +1532,10 @@ main.py:2: lib.renamed()
             ],
             "target"
         ),
-        r#"From lib.py:1:5, lib.py:2:5, lib.py:4:12:
+        r#"From lib.py:1:5, lib.py:2:5, lib.py:4:12, main.py:2:3:
 lib.py:1: def renamed(): pass
 lib.py:2: x = renamed()
 lib.py:4:     return renamed()
-main.py:2: L.renamed()
-
-From main.py:2:3:
-lib.py:1: def renamed(): pass
 main.py:2: L.renamed()
 "#,
     );
@@ -1558,15 +1548,11 @@ main.py:2: L.renamed()
             ],
             "target"
         ),
-        r#"From pkg/mod.py:1:5, pkg/mod.py:2:5, pkg/mod.py:4:12:
+        r#"From pkg/mod.py:1:5, pkg/mod.py:2:5, pkg/mod.py:4:12, main.py:2:5:
 main.py:2: mod.renamed()
 pkg/mod.py:1: def renamed(): pass
 pkg/mod.py:2: x = renamed()
 pkg/mod.py:4:     return renamed()
-
-From main.py:2:5:
-main.py:2: mod.renamed()
-pkg/mod.py:1: def renamed(): pass
 "#,
     );
 }
@@ -1591,7 +1577,6 @@ lib.py:4:     return renamed
     );
 }
 
-// Bug: find references misses the use in `x = target()`.
 /// Find references from a module attribute, from the module that imports it.
 #[test]
 fn test_references_from_module_attribute() {
@@ -1638,7 +1623,7 @@ fn test_references_from_module_attribute() {
         })
         .collect::<Vec<_>>();
     lines.sort();
-    assert_eq!(lines, ["lib:1", "main:2"]);
+    assert_eq!(lines, ["lib:1", "lib:2", "main:2"]);
 }
 
 #[test]

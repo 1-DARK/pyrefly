@@ -5500,14 +5500,25 @@ impl<'a> Transaction<'a> {
         dispatch_ancestors: Option<&HashSet<Class>>,
     ) -> Option<Vec<TextRange>> {
         let requested_range = definition_range;
-        if options.include_reassignments
-            && handle.path() == module.path()
-            && let Some(canonical_range) = self.canonical_reference_range(handle, definition_range)
-        {
-            definition_range = canonical_range;
-            if matches!(definition_metadata, DefinitionMetadata::Attribute) {
+        if handle.path() == module.path() {
+            let canonical_range = options
+                .include_reassignments
+                .then(|| self.canonical_reference_range(handle, definition_range))
+                .flatten();
+            // A reassigned class field and a module variable, such as `f` in `lib.f`, are also
+            // variables of their scope, where plain names refer to them.
+            if matches!(definition_metadata, DefinitionMetadata::Attribute)
+                && (canonical_range.is_some()
+                    || matches!(
+                        self.get_exports(handle).get(&Name::new(module.code_at(definition_range))),
+                        Some(ExportLocation::ThisModule(export)) if export.location == definition_range
+                    ))
+            {
                 definition_metadata =
                     DefinitionMetadata::VariableOrAttribute(Some(SymbolKind::Attribute));
+            }
+            if let Some(canonical_range) = canonical_range {
+                definition_range = canonical_range;
             }
         }
         let definition_name = Name::new(module.code_at(definition_range));
