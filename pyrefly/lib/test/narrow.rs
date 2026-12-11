@@ -6015,6 +6015,40 @@ def all_keywords(values: tuple[int | None]):
 );
 
 testcase!(
+    test_aliased_condition_narrows_captured_name_defined_twice,
+    r#"
+from typing import assert_type
+import random
+x: int | None = None
+if random.random() > 0.5:
+    x = 1
+def f() -> int:
+    ok = x is not None
+    if ok:
+        assert_type(x, int)
+        return x
+    return 0
+    "#,
+);
+
+// The annotated definition after the function is the name's static binding; the narrow through
+// the aliased condition still holds in the body.
+testcase!(
+    test_aliased_condition_narrows_captured_name_annotated_after_function,
+    r#"
+from typing import assert_type
+x = None
+def f() -> int:
+    ok = x is not None
+    if ok:
+        assert_type(x, int)
+        return x
+    return 0
+x: int | None = 1
+    "#,
+);
+
+testcase!(
     test_operator_truth_type_narrowing,
     r#"
 from typing import assert_type

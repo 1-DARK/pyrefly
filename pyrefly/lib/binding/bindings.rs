@@ -8,6 +8,7 @@
 use std::fmt;
 use std::fmt::Debug;
 use std::fmt::Display;
+use std::mem;
 use std::slice;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -592,6 +593,14 @@ impl Display for Bindings {
     }
 }
 
+/// A function body's capture of a name that its enclosing scope defines more than once, or
+/// reassigns after the function: the key the body's flow starts from, bound once the module is
+/// bound. For now it is the name's static binding `static_idx`.
+struct DeferredCapture {
+    capture: Idx<Key>,
+    static_idx: Idx<Key>,
+}
+
 /// Information needed to record a read in the read table after AST traversal.
 ///
 /// During traversal, we record the lookup result without creating the binding.
@@ -652,6 +661,9 @@ pub(crate) struct BindingsBuilder<'a> {
     environment_names: SmallSet<Name>,
     /// Reads keyed by source occurrence and finalized in insertion order.
     deferred_bound_names: SmallMap<ShortIdentifier, DeferredBoundName>,
+    /// The captures of function bodies that see the values their function can see, bound once the
+    /// module is (see `BindingsBuilder::bind_deferred_captures`).
+    deferred_captures: Vec<DeferredCapture>,
     /// The `Key::PromotedRead` each promoted key's reads share, by the key it promotes.
     promoted_reads: SmallMap<Idx<Key>, Idx<Key>>,
     /// Yield and yield-from indices for lambdas that contain yields.
@@ -1267,6 +1279,7 @@ impl Bindings {
             environment_definitions: SmallMap::new(),
             environment_names: SmallSet::new(),
             deferred_bound_names: SmallMap::new(),
+            deferred_captures: Vec::new(),
             promoted_reads: SmallMap::new(),
             lambda_yield_keys: Vec::new(),
             owned_lambda_params: SmallMap::new(),
@@ -1306,6 +1319,7 @@ impl Bindings {
         builder.stmts(x.body, &NestingContext::toplevel());
         assert_eq!(builder.scopes.loop_depth(), 0);
 
+        builder.bind_deferred_captures();
         builder.process_deferred_bound_names();
         builder.report_circular_annotations();
 
@@ -2610,11 +2624,51 @@ impl<'a> BindingsBuilder<'a> {
                 let idx = match capture_info.value_idx {
                     Some(idx) => self.flow_idx_key(&name, idx),
                     None => {
+                        // A name defined more than once, or a parameter (or other value) the
+                        // enclosing scope reassigns after this function, is captured with the
+                        // values the body can see (see `DeferredCapture`).
+                        let several = matches!(key, Key::Anywhere(_));
+                        let deferred = implicit_builtin_module.is_none()
+                            && (several
+                                || (capture_info.reassigned_after
+                                    && matches!(key, Key::Definition(_))));
                         let idx = self.idx_for_promise(key);
                         if let Some(module) = implicit_builtin_module {
                             self.insert_implicit_builtin_binding(idx, module, &name);
                         }
-                        idx
+                        // A builtin that the module's definitions shadow is not a value the
+                        // module gives the name.
+                        let seen = capture_info
+                            .def_value
+                            .filter(|_| deferred)
+                            .map(|value| self.flow_idx_key(&name, value))
+                            .filter(|value| {
+                                !matches!(self.idx_to_key(*value), Key::Import(import) if import.1 == TextRange::default())
+                            });
+                        match seen {
+                            Some(_) => {
+                                // Until the module is bound, the capture forwards to the static
+                                // binding, which is what the binder inspects in the meantime. Its
+                                // key sits at the start of the function, before every read in
+                                // the body, so a narrow through an aliased condition in the body,
+                                // which holds only for a key that ends before the condition, is
+                                // kept. The static binding's range is the name's preferred-style
+                                // definition, which may come after the function.
+                                let capture = self.insert_binding(
+                                    Key::Phi(Box::new((
+                                        name.clone(),
+                                        TextRange::empty(inner_fn_range.start()),
+                                    ))),
+                                    Binding::Forward(idx),
+                                );
+                                self.deferred_captures.push(DeferredCapture {
+                                    capture,
+                                    static_idx: idx,
+                                });
+                                capture
+                            }
+                            None => idx,
+                        }
                     }
                 };
                 let style = implicit_builtin_module
@@ -2634,6 +2688,20 @@ impl<'a> BindingsBuilder<'a> {
                     self.scopes.narrow_in_current_flow(hashed_name, narrow_idx);
                 }
             }
+        }
+    }
+
+    /// Bind each deferred capture to the values its function body can see.
+    fn bind_deferred_captures(&mut self) {
+        for DeferredCapture {
+            capture,
+            static_idx,
+        } in mem::take(&mut self.deferred_captures)
+        {
+            *self
+                .idx_to_binding_mut(capture)
+                .expect("a deferred capture is bound when it is made") =
+                Binding::Forward(static_idx);
         }
     }
 

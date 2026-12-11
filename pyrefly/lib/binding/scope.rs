@@ -236,6 +236,11 @@ pub(crate) struct OuterCaptureInfo {
     /// The narrow idx, if the outer scope has an active type-guard narrow
     /// and the variable is not reassigned after the function definition.
     pub(crate) narrow_idx: Option<FlowIdx>,
+    /// The variable's value (without narrows) in the nearest enclosing scope that has one, at the
+    /// function definition, whether or not the variable is reassigned after it.
+    pub(crate) def_value: Option<FlowIdx>,
+    /// Whether the variable is assigned in that scope after the function definition.
+    pub(crate) reassigned_after: bool,
 }
 
 /// A name defined in a module, which needs to be convertible to an export.
@@ -2352,18 +2357,21 @@ impl Scopes {
             }
             let is_module = matches!(scope.kind, ScopeKind::Module);
             if let Some(flow_info) = scope.flow_info(name) {
+                let def_value = flow_info.value().map(|value| value.idx);
                 if Self::outer_capture_not_reassigned_after(scope, name, inner_fn_range) {
                     return OuterCaptureInfo {
                         // Don't propagate value bindings from module scope.
-                        value_idx: if is_module {
-                            None
-                        } else {
-                            flow_info.value().map(|value| value.idx)
-                        },
+                        value_idx: if is_module { None } else { def_value },
                         narrow_idx: flow_info.narrow.as_ref().map(|_| flow_info.idx()),
+                        def_value,
+                        reassigned_after: false,
                     };
                 }
-                return OuterCaptureInfo::default();
+                return OuterCaptureInfo {
+                    def_value,
+                    reassigned_after: true,
+                    ..OuterCaptureInfo::default()
+                };
             }
             // Name is in stat but not flow — possibly uninitialized, don't propagate.
             if scope.stat.0.get_hashed(name).is_some() {
