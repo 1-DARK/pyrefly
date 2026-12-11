@@ -2365,6 +2365,63 @@ impl<'a> Transaction<'a> {
         Some((TextRangeWithModule::new(module, range), doc_ranges))
     }
 
+    /// The stub or source declaration that a reference search from `definition` also searches, so
+    /// that the search gives the same results from either of them. The partner of a declaration
+    /// is the declaration with the same name in the same scope of the other file. A stub
+    /// declaration is paired with its source partner only if rename may edit it, and the
+    /// interpreter's standard library is not searched for a source.
+    ///
+    /// The lookup in the other file finds the first declaration with the name there. So a
+    /// declaration is paired only if its partner's partner is in its declaration group: a
+    /// declaration in a branch that the checker does not analyze, or a same-named declaration that
+    /// the binder does not link to the first one, stays unpaired. This requires the bindings of
+    /// the module of `definition`.
+    fn find_paired_definition(
+        &self,
+        sys_info: SysInfo,
+        definition: &TextRangeWithModule,
+    ) -> Option<TextRangeWithModule> {
+        let handle = Handle::new(
+            definition.module.name(),
+            definition.module.path().dupe(),
+            sys_info,
+        );
+        let (partner, back) = match definition.module.path().style() {
+            ModuleStyle::Executable => {
+                let (interface, _) =
+                    self.find_corresponding_interface_definition(sys_info, definition)?;
+                // Resolving the module name with executables preferred can find the stub, for
+                // example for a `-stubs` package, so the lookup back searches the module of
+                // `definition` directly.
+                let context = AttributeContext::from_module(&interface.module, interface.range)?;
+                let name = Name::new(interface.module.code_at(interface.range));
+                let (module, range, _) =
+                    self.find_declaration_in_module(&handle, &context, &name)?;
+                (interface, TextRangeWithModule::new(module, range))
+            }
+            ModuleStyle::Interface => {
+                let include_interpreter_stdlib = false;
+                let (executable, _) = self.find_corresponding_executable_definition(
+                    &handle,
+                    definition,
+                    include_interpreter_stdlib,
+                )?;
+                if !self.is_editable(&executable.module, &handle) {
+                    return None;
+                }
+                let (back, _) =
+                    self.find_corresponding_interface_definition(sys_info, &executable)?;
+                (executable, back)
+            }
+        };
+        let same_symbol = back.module.path().as_path() == definition.module.path().as_path()
+            && (back.range == definition.range
+                || self
+                    .declaration_group(&handle, definition.range)
+                    .is_some_and(|(_, group)| group.contains(&back.range)));
+        same_symbol.then_some(partner)
+    }
+
     /// Find the declaration of `name` in the scope that `context` describes, within the module
     /// of `handle`. Returns the module, the declaration's name range, and its documentation.
     fn find_declaration_in_module(
@@ -6360,7 +6417,7 @@ trait RdepTransaction {
     fn transitive_rdeps(&self, handle: Handle) -> HashSet<Handle>;
     fn run_for_handles(&mut self, handles: &[Handle], require: Require) -> Result<(), Cancelled>;
     fn canonical_reference_range(&self, handle: &Handle, range: TextRange) -> Option<TextRange>;
-    fn find_corresponding_interface_definition(
+    fn find_paired_definition(
         &self,
         sys_info: SysInfo,
         definition: &TextRangeWithModule,
@@ -6420,13 +6477,12 @@ impl<'a> RdepTransaction for Transaction<'a> {
         Transaction::canonical_reference_range(self, handle, range)
     }
 
-    fn find_corresponding_interface_definition(
+    fn find_paired_definition(
         &self,
         sys_info: SysInfo,
         definition: &TextRangeWithModule,
     ) -> Option<TextRangeWithModule> {
-        self.find_corresponding_interface_definition(sys_info, definition)
-            .map(|(definition, _)| definition)
+        self.find_paired_definition(sys_info, definition)
     }
 
     fn overridden_declarations_to_search(
@@ -6492,14 +6548,12 @@ impl<'a> RdepTransaction for CancellableTransaction<'a> {
         self.as_ref().canonical_reference_range(handle, range)
     }
 
-    fn find_corresponding_interface_definition(
+    fn find_paired_definition(
         &self,
         sys_info: SysInfo,
         definition: &TextRangeWithModule,
     ) -> Option<TextRangeWithModule> {
-        self.as_ref()
-            .find_corresponding_interface_definition(sys_info, definition)
-            .map(|(definition, _)| definition)
+        self.as_ref().find_paired_definition(sys_info, definition)
     }
 
     fn overridden_declarations_to_search(
@@ -6726,15 +6780,30 @@ fn find_global_references_by_handle_impl<T: RdepTransaction>(
     definition: TextRangeWithModule,
     options: ReferenceOptions,
 ) -> Result<SmallMap<Handle, Vec<TextRange>>, Cancelled> {
+    // The search starts from the source declaration and also searches its stub declaration, so
+    // the results do not depend on which of the two the search starts from.
+    transaction.run_for_handles(
+        &[Handle::new(
+            definition.module.name(),
+            definition.module.path().dupe(),
+            sys_info,
+        )],
+        Require::Everything,
+    )?;
+    let (definition, requested_interface) =
+        match transaction.find_paired_definition(sys_info, &definition) {
+            Some(executable) if definition.module.path().style() == ModuleStyle::Interface => {
+                (executable, Some(definition))
+            }
+            interface => (definition, interface),
+        };
     let requested_definition = definition.clone();
     let definition = if options.include_reassignments {
         canonical_reference_definition_impl(transaction, sys_info, definition)?
     } else {
         definition
     };
-    let interface_definition = if let Some(requested_interface) =
-        transaction.find_corresponding_interface_definition(sys_info, &definition)
-    {
+    let interface_definition = if let Some(requested_interface) = requested_interface {
         let interface = if options.include_reassignments {
             canonical_reference_definition_impl(transaction, sys_info, requested_interface.clone())?
         } else {
@@ -6754,21 +6823,42 @@ fn find_global_references_by_handle_impl<T: RdepTransaction>(
         None
     };
     // Calls through the declarations that a class member overrides may dispatch to the
-    // override, so they are references to it.
-    let (overridden_definitions, ancestors) = if options.include_overridden_references
+    // override, so they are references to it. The source declaration and its stub declaration can
+    // override different declarations: a consumer that reads the stub reaches the stub
+    // declarations of the ancestors. Each module is loaded first, because an unopened module keeps
+    // no answers.
+    let mut overridden_definitions: Vec<TextRangeWithModule> = Vec::new();
+    let mut ancestors = HashSet::new();
+    if options.include_overridden_references
         && matches!(
             definition_kind,
             DefinitionMetadata::Attribute | DefinitionMetadata::VariableOrAttribute(_)
+        )
+    {
+        for declaration in iter::once(&definition).chain(
+            interface_definition
+                .as_ref()
+                .map(|(interface, ..)| interface),
         ) {
-        let handle = Handle::new(
-            definition.module.name(),
-            definition.module.path().dupe(),
-            sys_info,
-        );
-        transaction.overridden_declarations_to_search(&handle, definition.range)
-    } else {
-        Default::default()
-    };
+            let handle = Handle::new(
+                declaration.module.name(),
+                declaration.module.path().dupe(),
+                sys_info,
+            );
+            transaction.run_for_handles(slice::from_ref(&handle), Require::Everything)?;
+            let (declarations, classes) =
+                transaction.overridden_declarations_to_search(&handle, declaration.range);
+            for declaration in declarations {
+                if !overridden_definitions.iter().any(|seen| {
+                    seen.range == declaration.range
+                        && seen.module.path() == declaration.module.path()
+                }) {
+                    overridden_definitions.push(declaration);
+                }
+            }
+            ancestors.extend(classes);
+        }
+    }
     let definitions = interface_definition
         .into_iter()
         .chain(overridden_definitions.into_iter().map(|definition| {

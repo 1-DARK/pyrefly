@@ -463,8 +463,6 @@ fn replace_paired_references(
 
 /// Rename must give the same edits from every occurrence of a symbol or a parameter that a source
 /// file and its stub both declare.
-// Bug: a rename that starts in the stub, or in a consumer whose import resolves to the stub, does
-// not rename the source.
 #[test]
 fn test_rename_paired_symbol_from_every_occurrence() {
     assert_eq!(
@@ -479,17 +477,11 @@ fn test_rename_paired_symbol_from_every_occurrence() {
             ],
             "item"
         ),
-        r#"From lib.py:1:5:
+        r#"From lib.py:1:5, lib.pyi:1:5, consumer.py:1:17, consumer.py:3:1, consumer.py:4:5:
 consumer.py:1: from lib import renamed
 consumer.py:3: renamed()
 consumer.py:4: lib.renamed()
 lib.py:1: def renamed() -> int:
-lib.pyi:1: def renamed() -> int: ...
-
-From lib.pyi:1:5, consumer.py:1:17, consumer.py:3:1, consumer.py:4:5:
-consumer.py:1: from lib import renamed
-consumer.py:3: renamed()
-consumer.py:4: lib.renamed()
 lib.pyi:1: def renamed() -> int: ...
 "#,
     );
@@ -505,17 +497,11 @@ lib.pyi:1: def renamed() -> int: ...
             ],
             "Item"
         ),
-        r#"From lib.py:1:7:
+        r#"From lib.py:1:7, lib.pyi:1:7, consumer.py:1:17, consumer.py:3:4, consumer.py:3:11, consumer.py:4:8, consumer.py:4:19:
 consumer.py:1: from lib import renamed
 consumer.py:3: x: renamed = renamed()
 consumer.py:4: y: lib.renamed = lib.renamed()
 lib.py:1: class renamed:
-lib.pyi:1: class renamed: ...
-
-From lib.pyi:1:7, consumer.py:1:17, consumer.py:3:4, consumer.py:3:11, consumer.py:4:8, consumer.py:4:19:
-consumer.py:1: from lib import renamed
-consumer.py:3: x: renamed = renamed()
-consumer.py:4: y: lib.renamed = lib.renamed()
 lib.pyi:1: class renamed: ...
 "#,
     );
@@ -534,17 +520,12 @@ lib.pyi:1: class renamed: ...
             ],
             "Item"
         ),
-        r#"From lib.py:1:7, lib.py:2:24, lib.py:3:16:
+        r#"From lib.py:1:7, lib.py:2:24, lib.py:3:16, lib.pyi:1:7, consumer.py:1:17, consumer.py:2:4, consumer.py:2:11:
 consumer.py:1: from lib import renamed
 consumer.py:2: x: renamed = renamed()
 lib.py:1: class renamed:
 lib.py:2:     def copy(self) -> "renamed":
 lib.py:3:         return renamed()
-lib.pyi:1: class renamed:
-
-From lib.pyi:1:7, consumer.py:1:17, consumer.py:2:4, consumer.py:2:11:
-consumer.py:1: from lib import renamed
-consumer.py:2: x: renamed = renamed()
 lib.pyi:1: class renamed:
 "#,
     );
@@ -560,17 +541,11 @@ lib.pyi:1: class renamed:
             ],
             "item"
         ),
-        r#"From lib.py:1:1:
+        r#"From lib.py:1:1, lib.pyi:1:1, consumer.py:1:17, consumer.py:3:5, consumer.py:4:9:
 consumer.py:1: from lib import renamed
 consumer.py:3: x = renamed
 consumer.py:4: y = lib.renamed
 lib.py:1: renamed = 1
-lib.pyi:1: renamed: int
-
-From lib.pyi:1:1, consumer.py:1:17, consumer.py:3:5, consumer.py:4:9:
-consumer.py:1: from lib import renamed
-consumer.py:3: x = renamed
-consumer.py:4: y = lib.renamed
 lib.pyi:1: renamed: int
 "#,
     );
@@ -586,17 +561,11 @@ lib.pyi:1: renamed: int
             ],
             "item"
         ),
-        r#"From lib.py:1:1:
+        r#"From lib.py:1:1, lib.pyi:1:1, consumer.py:1:17, consumer.py:3:5, consumer.py:4:9:
 consumer.py:1: from lib import renamed
 consumer.py:3: x = renamed
 consumer.py:4: y = lib.renamed
 lib.py:1: renamed: int = 1
-lib.pyi:1: renamed: int
-
-From lib.pyi:1:1, consumer.py:1:17, consumer.py:3:5, consumer.py:4:9:
-consumer.py:1: from lib import renamed
-consumer.py:3: x = renamed
-consumer.py:4: y = lib.renamed
 lib.pyi:1: renamed: int
 "#,
     );
@@ -615,15 +584,10 @@ lib.pyi:1: renamed: int
             ],
             "item"
         ),
-        r#"From lib.py:2:9:
+        r#"From lib.py:2:9, lib.pyi:2:9, consumer.py:3:8, consumer.py:4:12:
 consumer.py:3: Item().renamed()
 consumer.py:4: lib.Item().renamed()
 lib.py:2:     def renamed(self) -> int:
-lib.pyi:2:     def renamed(self) -> int: ...
-
-From lib.pyi:2:9, consumer.py:3:8, consumer.py:4:12:
-consumer.py:3: Item().renamed()
-consumer.py:4: lib.Item().renamed()
 lib.pyi:2:     def renamed(self) -> int: ...
 "#,
     );
@@ -639,15 +603,10 @@ lib.pyi:2:     def renamed(self) -> int: ...
             ],
             "item"
         ),
-        r#"From lib.py:2:5:
+        r#"From lib.py:2:5, lib.pyi:2:5, consumer.py:3:10, consumer.py:4:14:
 consumer.py:3: x = Item.renamed
 consumer.py:4: y = lib.Item.renamed
 lib.py:2:     renamed: int = 1
-lib.pyi:2:     renamed: int
-
-From lib.pyi:2:5, consumer.py:3:10, consumer.py:4:14:
-consumer.py:3: x = Item.renamed
-consumer.py:4: y = lib.Item.renamed
 lib.pyi:2:     renamed: int
 "#,
     );
@@ -663,13 +622,9 @@ lib.pyi:2:     renamed: int
             ],
             "Item"
         ),
-        r#"From lib.py:2:11:
+        r#"From lib.py:2:11, lib.pyi:2:11, consumer.py:3:10, consumer.py:3:27:
 consumer.py:3: x: Outer.renamed = lib.Outer.renamed()
 lib.py:2:     class renamed:
-lib.pyi:2:     class renamed: ...
-
-From lib.pyi:2:11, consumer.py:3:10, consumer.py:3:27:
-consumer.py:3: x: Outer.renamed = lib.Outer.renamed()
 lib.pyi:2:     class renamed: ...
 "#,
     );
@@ -772,39 +727,42 @@ lib.pyi:1: def renamed() -> int: ...
 
 /// Find references from every occurrence of a symbol that a source file and its stub both declare
 /// lists the source declaration.
-// Bug: from the stub or from a consumer, find references lists the stub declaration instead.
 #[test]
 fn test_references_paired_symbol_from_every_occurrence() {
-    let source = "def item() -> int:\n    return 1\n";
-    let stub = "def item() -> int: ...\n";
-    let consumer = "from lib import item\nitem()\n";
     let find_references = ReferenceOptions {
         include_interface_declaration: false,
         include_overridden_references: true,
         ..ReferenceOptions::all(true)
     };
-    for (start, code) in [
-        ("lib.py", source),
-        ("lib.pyi", stub),
-        ("consumer.py", consumer),
-    ] {
-        let declaration = if start == "lib.py" {
-            ("lib.py".to_owned(), source.replace("item", "renamed"))
-        } else {
-            ("lib.pyi".to_owned(), stub.replace("item", "renamed"))
-        };
-        for (position, _) in code.match_indices("item") {
-            assert_eq!(
-                replace_paired_references(source, stub, consumer, start, position, find_references),
-                vec![
-                    (
-                        "consumer.py".to_owned(),
-                        consumer.replace("item", "renamed")
+    for (source, stub, consumer, name) in [(
+        "def item() -> int:\n    return 1\n",
+        "def item() -> int: ...\n",
+        "from lib import item\nitem()\n",
+        "item",
+    )] {
+        let expected = vec![
+            ("consumer.py".to_owned(), consumer.replace(name, "renamed")),
+            ("lib.py".to_owned(), source.replace(name, "renamed")),
+        ];
+        for (start, code) in [
+            ("lib.py", source),
+            ("lib.pyi", stub),
+            ("consumer.py", consumer),
+        ] {
+            for (position, _) in code.match_indices(name) {
+                assert_eq!(
+                    replace_paired_references(
+                        source,
+                        stub,
+                        consumer,
+                        start,
+                        position,
+                        find_references
                     ),
-                    declaration.clone(),
-                ],
-                "{start} at {position}",
-            );
+                    expected,
+                    "{start} at {position}",
+                );
+            }
         }
     }
 }

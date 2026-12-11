@@ -403,3 +403,75 @@ fn test_outgoing_call_hierarchy_basic() {
 
     interaction.shutdown().unwrap();
 }
+
+/// Incoming calls of an override declared in a stub include the calls through the member that it
+/// overrides, as for an override declared in a source.
+#[test]
+fn test_incoming_call_hierarchy_stub_override() {
+    let root = tempfile::TempDir::new().unwrap();
+    std::fs::write(
+        root.path().join("lib.py"),
+        "class Base:\n    def f(self) -> None:\n        pass\nclass Child(Base):\n    def f(self) -> None:\n        pass\n",
+    )
+    .unwrap();
+    let stub = root.path().join("lib.pyi");
+    std::fs::write(
+        &stub,
+        "class Base:\n    def f(self) -> None: ...\nclass Child(Base):\n    def f(self) -> None: ...\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.path().join("main.py"),
+        "from lib import Base\ndef g(x: Base) -> None:\n    x.f()\n",
+    )
+    .unwrap();
+    let mut interaction = LspInteraction::new_with_args(LspInteractionArgs {
+        args: LspArgs {
+            indexing_mode: IndexingMode::LazyBlocking,
+            ..LspInteractionArgs::default().args
+        },
+        ..Default::default()
+    });
+    interaction.set_root(root.path().to_path_buf());
+    interaction
+        .initialize(InitializeSettings {
+            workspace_folders: Some(vec![(
+                "test".to_owned(),
+                Uri::from_file_path(root.path()).unwrap(),
+            )]),
+            configuration: Some(None),
+            ..Default::default()
+        })
+        .unwrap();
+    interaction.client.did_open("lib.pyi");
+
+    interaction
+        .client
+        .send_request::<CallHierarchyIncomingCallsRequest>(json!({
+            "item": {
+                "name": "f",
+                "kind": SymbolKind::Method,
+                "uri": Uri::from_file_path(&stub).unwrap().to_string(),
+                "range": {
+                    "start": {"line": 3, "character": 4},
+                    "end": {"line": 3, "character": 28}
+                },
+                "selectionRange": {
+                    "start": {"line": 3, "character": 8},
+                    "end": {"line": 3, "character": 9}
+                }
+            }
+        }))
+        .expect_response_with(|result| {
+            let callers: Vec<String> = result
+                .unwrap_or_default()
+                .iter()
+                .map(|call| call.from.name.clone())
+                .collect();
+            assert_eq!(callers, vec!["g".to_owned()]);
+            true
+        })
+        .unwrap();
+
+    interaction.shutdown().unwrap();
+}
