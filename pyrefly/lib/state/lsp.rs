@@ -462,6 +462,10 @@ pub(crate) enum RenameRefusal {
     /// would stop overriding it if rename renamed the class member alone.
     #[error("Cannot rename `{name}`: it overrides `{class}.{name}`, which is outside the project")]
     OverridesUneditableMember { name: Name, class: Name },
+    /// Python looks up a dunder name, such as `__init__`, by name, so it stops working under any
+    /// other name.
+    #[error("Cannot rename `{name}`: Python looks up dunder names by name")]
+    DunderName { name: Name },
 }
 
 /// Which reference edges to collect for a definition.
@@ -5263,13 +5267,17 @@ impl<'a> Transaction<'a> {
             ..
         } in definitions
         {
+            let name = Name::new(module.code_at(definition_range));
+            if name.len() > 4 && name.starts_with("__") && name.ends_with("__") {
+                return Err(RenameRefusal::DunderName { name });
+            }
             if !self.is_editable(&module, handle) {
                 return Err(RenameRefusal::NotRenamable);
             }
 
             // A class member is renamed together with the members that it overrides, or it would
-            // stop overriding them, so they must be editable too. Every class has `object` as a
-            // base, so its members, such as `__init__`, are left out.
+            // stop overriding them, so they must be editable too. Every member of `object` is a
+            // dunder name, which is refused above, so `object` is left out.
             let definition_handle = handle.for_module(module.name(), module.path().dupe());
             let (overridden, _) =
                 self.overridden_declarations(&definition_handle, definition_range, false, false);
@@ -5278,7 +5286,7 @@ impl<'a> Transaction<'a> {
                 .find(|(_, declaration)| !self.is_editable(&declaration.module, handle))
             {
                 return Err(RenameRefusal::OverridesUneditableMember {
-                    name: Name::new(module.code_at(definition_range)),
+                    name,
                     class: class.name(&self.type_env(&definition_handle)).clone(),
                 });
             }

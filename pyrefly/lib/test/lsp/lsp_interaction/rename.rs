@@ -570,11 +570,10 @@ fn test_rename_kwarg_in_unopened_file() {
     interaction.shutdown().unwrap();
 }
 
-/// Find-references reports `Person(...)` in usage.py as a reference to `Person.__init__`, but
-/// that range spells the class name. RenameRequest must not rewrite it into the new method name.
-// Bug: Python looks up `__init__` by name, so rename must refuse it.
+/// Python looks up `__init__` by name, so rename refuses it. It does not rewrite `Person(...)` in
+/// usage.py either.
 #[test]
-fn test_rename_dunder_init_skips_constructor_call_sites_across_files() {
+fn test_rename_dunder_init_is_refused() {
     let root = get_test_files_root();
     let root_path = root.path().join("constructor_references");
     let scope_uri = Uri::from_file_path(root_path.clone()).unwrap();
@@ -606,15 +605,10 @@ fn test_rename_dunder_init_skips_constructor_call_sites_across_files() {
             },
             "newName": "__init2__"
         }))
-        .expect_response(json!({
-            "changes": {
-                Uri::from_file_path(&person).unwrap().to_string(): [
-                    {
-                        "newText":"__init2__",
-                        "range":{"start":{"line":7,"character":8},"end":{"line":7,"character":16}}
-                    },
-                ]
-            }
+        .expect_response_error(json!({
+            "code": -32600,
+            "message": "Cannot rename `__init__`: Python looks up dunder names by name",
+            "data": null,
         }))
         .unwrap();
 

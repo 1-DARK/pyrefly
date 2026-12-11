@@ -3466,8 +3466,8 @@ main.py:7: B().renamed()
 }
 
 /// Rename cannot edit a bundled stub, so it must refuse to rename a member of a bundled class, such
-/// as `dict.keys`, and an override of one, such as `B.keys`. An override of a member of `object`
-/// is renamed alone, since every class has `object` as a base.
+/// as `dict.keys`, and an override of one, such as `B.keys`. It also refuses `B.__repr__`, because it
+/// is a dunder name.
 #[test]
 fn test_rename_override_of_bundled_member() {
     let main = "class B(dict):\n    def keys(self): return super().keys()\n    def __repr__(self) -> str: return ''\nB().keys()\nB().__repr__()\n{}.keys()\nobject().__repr__()\n";
@@ -3486,23 +3486,21 @@ main.py:6: {}.renamed()
     );
     assert_eq!(
         rename_from_each_occurrence(&[("main.py", main)], "__repr__"),
-        r#"From main.py:3:9, main.py:5:5:
+        r#"From main.py:3:9 (prepare rename refused: Cannot rename `__repr__`: Python looks up dunder names by name), main.py:5:5 (prepare rename refused: Cannot rename `__repr__`: Python looks up dunder names by name):
 main.py:3:     def renamed(self) -> str: return ''
 main.py:5: B().renamed()
 
-From main.py:7:10 (prepare rename refused):
+From main.py:7:10 (prepare rename refused: Cannot rename `__repr__`: Python looks up dunder names by name):
 builtins (outside the project)
 main.py:7: object().renamed()
 "#,
     );
 }
 
-/// Python looks up a dunder name by name, so rename must refuse it, whether it overrides a member
-/// of `object`, such as `__init__`, or nothing, such as `__set_name__`, the dataclass
-/// `__post_init__`, and a module `__getattr__`. A plain name, such as `m`, and a private name, such
-/// as `__p`, are renamed.
-// Bug: prepare rename accepts the dunder names, and rename renames them, so Python no longer calls
-// them.
+/// Python looks up a dunder name by name, so rename refuses it, whether it overrides a member of
+/// `object`, such as `__init__`, or nothing, such as `__set_name__`, the dataclass `__post_init__`,
+/// and a module `__getattr__`. A plain name, such as `m`, and a private name, such as `__p`, are
+/// renamed.
 #[test]
 fn test_rename_dunder_name() {
     let main = "from dataclasses import dataclass\nclass A:\n    def __init__(self) -> None: pass\n    def __set_name__(self, owner: type, name: str) -> None: pass\n    def __p(self) -> None: self.__p()\n    def m(self) -> None: pass\n@dataclass\nclass D:\n    def __post_init__(self) -> None: pass\ndef __getattr__(name: str) -> int: return 0\nA().__init__()\nA().__set_name__(A, '')\nD().__post_init__()\n__getattr__('')\nA().m()\n";
@@ -3518,19 +3516,19 @@ fn test_rename_dunder_name() {
     .join("\n");
     assert_eq!(
         report,
-        r#"From main.py:3:9, main.py:11:5:
+        r#"From main.py:3:9 (prepare rename refused: Cannot rename `__init__`: Python looks up dunder names by name), main.py:11:5 (prepare rename refused: Cannot rename `__init__`: Python looks up dunder names by name):
 main.py:3:     def renamed(self) -> None: pass
 main.py:11: A().renamed()
 
-From main.py:4:9, main.py:12:5:
+From main.py:4:9 (prepare rename refused: Cannot rename `__set_name__`: Python looks up dunder names by name), main.py:12:5 (prepare rename refused: Cannot rename `__set_name__`: Python looks up dunder names by name):
 main.py:4:     def renamed(self, owner: type, name: str) -> None: pass
 main.py:12: A().renamed(A, '')
 
-From main.py:9:9, main.py:13:5:
+From main.py:9:9 (prepare rename refused: Cannot rename `__post_init__`: Python looks up dunder names by name), main.py:13:5 (prepare rename refused: Cannot rename `__post_init__`: Python looks up dunder names by name):
 main.py:9:     def renamed(self) -> None: pass
 main.py:13: D().renamed()
 
-From main.py:10:5, main.py:14:1:
+From main.py:10:5 (prepare rename refused: Cannot rename `__getattr__`: Python looks up dunder names by name), main.py:14:1 (prepare rename refused: Cannot rename `__getattr__`: Python looks up dunder names by name):
 main.py:10: def renamed(name: str) -> int: return 0
 main.py:14: renamed('')
 
