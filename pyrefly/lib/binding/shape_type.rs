@@ -36,7 +36,6 @@ use starlark_map::small_map::SmallMap;
 use crate::binding::binding::KeyClass;
 use crate::binding::binding::LambdaKind;
 use crate::binding::bindings::BindingsBuilder;
-use crate::binding::bindings::LegacyTParamCollector;
 use crate::binding::expr::Usage;
 use crate::binding::scope::FlowIdx;
 use crate::binding::shape_comments::ShapeCommentAnnotation;
@@ -284,7 +283,6 @@ impl BindingsBuilder<'_> {
         &mut self,
         annotation: &Expr,
         written_range: TextRange,
-        mut tparams_builder: Option<&mut LegacyTParamCollector>,
         usage: &mut Usage,
     ) {
         let Some(comments) = self.shape_comments.annotations.shift_remove(&written_range) else {
@@ -319,13 +317,7 @@ impl BindingsBuilder<'_> {
             // Payload nodes keep their comment positions, but names resolve through
             // the enclosing annotation, including comments beyond a one-line stub body.
             let outer = self.shape_string_annotation.replace(annotation.range());
-            self.ensure_type_impl(
-                &mut comment.payload,
-                tparams_builder.as_deref_mut(),
-                true,
-                &mut usage.as_postponed(),
-                false,
-            );
+            self.ensure_type_impl(&mut comment.payload, true, &mut usage.as_postponed(), false);
             self.shape_string_annotation = outer;
             self.shape_declarations
                 .comment_annotations
@@ -454,7 +446,6 @@ impl BindingsBuilder<'_> {
     pub(crate) fn bind_map_int_tuples_arguments(
         &mut self,
         slice: &mut Expr,
-        mut tparams_builder: Option<&mut LegacyTParamCollector>,
         in_shape_string: bool,
         usage: &mut Usage,
     ) {
@@ -469,13 +460,7 @@ impl BindingsBuilder<'_> {
                     .expect("is_lambda_expr established that this is a lambda");
                 self.bind_lambda(lambda, usage, LambdaKind::TypeLevel);
             } else {
-                self.ensure_type_impl(
-                    argument,
-                    tparams_builder.as_deref_mut(),
-                    in_shape_string,
-                    usage,
-                    false,
-                );
+                self.ensure_type_impl(argument, in_shape_string, usage, false);
             }
         }
     }
@@ -491,7 +476,6 @@ impl BindingsBuilder<'_> {
         &mut self,
         annotation: TextRange,
         arguments: &mut ExprTuple,
-        tparams_builder: Option<&mut LegacyTParamCollector>,
         usage: &mut Usage,
     ) -> bool {
         if !self
@@ -539,7 +523,6 @@ impl BindingsBuilder<'_> {
         let outer = self.shape_string_annotation.replace(annotation);
         self.ensure_type_impl(
             &mut arguments.elts[1],
-            tparams_builder,
             true,
             &mut usage.as_postponed(),
             false,
@@ -979,7 +962,7 @@ impl BindingsBuilder<'_> {
                 == Some(SpecialExport::Flag)
         {
             self.ensure_expr(&mut subscript.value, &mut usage.as_static_value());
-            self.ensure_type_with_usage(&mut subscript.slice, None, usage);
+            self.ensure_type_with_usage(&mut subscript.slice, usage);
             return TypeParameterBound::ShapeFlag {
                 domain: Some((*subscript.slice).clone()),
                 range: subscript.range,
@@ -1004,7 +987,7 @@ impl BindingsBuilder<'_> {
                 TypeParameterBound::ShapeNamedInts
             }
             _ => {
-                self.ensure_type_with_usage(bound_expr, None, usage);
+                self.ensure_type_with_usage(bound_expr, usage);
                 TypeParameterBound::Ordinary(bound_expr.clone())
             }
         }

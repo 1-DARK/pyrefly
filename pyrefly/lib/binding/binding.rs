@@ -82,7 +82,6 @@ use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
 use starlark_map::small_map::SmallMap;
 use starlark_map::small_set::SmallSet;
-use vec1::Vec1;
 
 use crate::alt::class::class_field::ClassField;
 use crate::alt::class::variance_inference::VarianceMap;
@@ -2419,7 +2418,7 @@ pub(crate) struct BindingUndecoratedFunction {
     /// `true` when the body directly calls `super(...).<this function>(...)`.
     pub(crate) calls_super_method: bool,
     pub(crate) class_key: Option<Idx<KeyClass>>,
-    /// The legacy type parameters, if the signature reads a name that could be one.
+    /// The legacy type parameters, if the function has annotations that could use any.
     pub(crate) legacy_tparams: Option<Idx<KeyLegacyTypeParams>>,
     pub(crate) decorators: Box<[Idx<KeyDecorator>]>,
     pub(crate) parent: NestingContext,
@@ -4279,9 +4278,11 @@ impl DisplayWith<Bindings> for BindingAbstractClassCheck {
     }
 }
 
-/// The names in the signature or bases of a class, function or legacy type alias that may be
-/// legacy type variables (`T = typing.TypeVar("T")`), and so legacy type parameters of the
-/// definition. Solving decides which ones are (see `AnswersSolver::solve_legacy_type_params`).
+/// The type expressions of a definition whose type variables may be legacy type parameters of
+/// it: the parameter and return annotations of a function, the bases of a class, or the value of
+/// a legacy type alias. Solving resolves the names in them, without interpreting them as types,
+/// to find the type variables (see `AnswersSolver::solve_legacy_type_params`). The expressions
+/// belong to the bindings that interpret them, which this binding refers to.
 #[derive(Clone, Debug)]
 pub(crate) struct BindingLegacyTypeParams {
     /// The definition, which identifies its type parameters with their positions.
@@ -4289,42 +4290,25 @@ pub(crate) struct BindingLegacyTypeParams {
     /// Whether the definition also has scoped type parameters, which legacy ones must not be
     /// mixed with.
     pub(crate) has_scoped_tparams: bool,
-    /// The names that may be type variables, in the order the signature reads them.
-    pub(crate) candidates: Box<[LegacyTypeParamCandidate]>,
-    /// For a function, how many of the candidates its parameters read. Only the parameters bind a
-    /// `ParamSpec` that `P.args` and `P.kwargs` refer to (PEP 612).
-    pub(crate) in_parameters: usize,
-}
-
-/// A name that a signature reads that may be a legacy type variable.
-#[derive(Clone, Debug)]
-pub(crate) struct LegacyTypeParamCandidate {
-    /// The position of the name among all the names the signature reads, which identifies its
-    /// type parameter (see `AnchorIndex`).
-    pub(crate) index: u32,
-    /// The name, or the last attribute of a dotted reference.
-    pub(crate) range: TextRange,
-    /// The name, if it is a bare name rather than a dotted reference (`foo.T`). A PEP 695 type
-    /// parameter of the same name in the body shadows it.
-    pub(crate) name: Option<Name>,
-    pub(crate) source: LegacyTypeParamSource,
+    pub(crate) signature: LegacyTypeParamsSignature,
 }
 
 #[derive(Clone, Debug)]
-pub(crate) enum LegacyTypeParamSource {
-    /// The key points directly to an expression that may be a legacy type parameter.
-    ParamKeyed(Idx<Key>),
-    ModuleKeyed(Box<LegacyTypeParamModule>),
-}
-
-/// A module attribute that may be a legacy type parameter. For `pkg.mod.T`, `base` is
-/// the binding for the local name `pkg`, and `attrs` contains `mod` and `T`.
-#[derive(Clone, Debug)]
-pub(crate) struct LegacyTypeParamModule {
-    /// The binding for the dotted reference's base name.
-    pub(crate) base: Idx<Key>,
-    /// The attribute path from the base name to the possible type parameter.
-    pub(crate) attrs: Vec1<Name>,
+pub(crate) enum LegacyTypeParamsSignature {
+    /// The annotations of the parameters, including types read from docstrings, and the return
+    /// annotation. Only the parameters bind a `ParamSpec` that `P.args` and `P.kwargs` refer to
+    /// (PEP 612).
+    Function {
+        parameters: Box<[Idx<KeyAnnotation>]>,
+        returns: Option<Idx<KeyAnnotation>>,
+    },
+    /// The bases of a class, and its `extra_items` keyword.
+    Class {
+        bases: Idx<KeyClassBaseType>,
+        metadata: Idx<KeyClassMetadata>,
+    },
+    /// The value of a legacy type alias.
+    TypeAlias(Idx<KeyTypeAlias>),
 }
 
 impl DisplayWith<Bindings> for BindingLegacyTypeParams {

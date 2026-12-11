@@ -59,8 +59,6 @@ use crate::binding::binding::PrivateAttributeAccessCheck;
 use crate::binding::binding::SuperStyle;
 use crate::binding::bindings::BindingsBuilder;
 use crate::binding::bindings::InitializationStatus;
-use crate::binding::bindings::LegacyTParamCollector;
-use crate::binding::bindings::LegacyTParamId;
 use crate::binding::bindings::NameLookupResult;
 use crate::binding::narrow::AtomicNarrowOp;
 use crate::binding::narrow::NarrowOps;
@@ -386,49 +384,11 @@ impl<'a> BindingsBuilder<'a> {
     /// does not require a mutable ref.
     pub(crate) fn ensure_expr_name(&mut self, x: &ExprName, usage: &mut Usage) {
         let name = Ast::expr_name_identifier(x.clone());
-        self.ensure_name(&name, usage, None)
+        self.ensure_name(&name, usage)
     }
 
-    fn ensure_name(
-        &mut self,
-        name: &Identifier,
-        usage: &mut Usage,
-        tparams_builder: Option<&mut LegacyTParamCollector>,
-    ) {
-        self.ensure_name_in_type(name, usage, tparams_builder, false)
-    }
-
-    fn ensure_name_in_type(
-        &mut self,
-        name: &Identifier,
-        usage: &mut Usage,
-        tparams_builder: Option<&mut LegacyTParamCollector>,
-        is_runtime_evaluated_annotation: bool,
-    ) {
-        self.ensure_name_impl(
-            name,
-            usage,
-            tparams_builder
-                .map(|tparams_builder| (tparams_builder, LegacyTParamId::Name(name.clone()))),
-            is_runtime_evaluated_annotation,
-        )
-    }
-
-    fn ensure_simple_attr(
-        &mut self,
-        value: &Identifier,
-        attrs: Vec1<Identifier>,
-        usage: &mut Usage,
-        tparams_builder: Option<&mut LegacyTParamCollector>,
-    ) {
-        self.ensure_name_impl(
-            value,
-            usage,
-            tparams_builder.map(|tparams_builder| {
-                (tparams_builder, LegacyTParamId::Attr(value.clone(), attrs))
-            }),
-            false,
-        )
+    fn ensure_name(&mut self, name: &Identifier, usage: &mut Usage) {
+        self.ensure_name_impl(name, usage, false)
     }
 
     /// Given a name appearing in an expression, record a read of that name at the current
@@ -446,15 +406,10 @@ impl<'a> BindingsBuilder<'a> {
     ///   which allow uses of nonlocals, versus mutable lookups that do not
     ///   (unless the nonlocal was explicitly mutably captured by a `global`
     ///   or `nonlocal` statement).
-    /// - An optional `tparams_lookup`, the collector of a signature that the
-    ///   name is read in, which records the names - in static type contexts
-    ///   only - that might be legacy type variables, whether bare names or the
-    ///   base of `<module>.<name>`.
     fn ensure_name_impl(
         &mut self,
         name: &Identifier,
         usage: &mut Usage,
-        tparams_lookup: Option<(&mut LegacyTParamCollector, LegacyTParamId)>,
         is_runtime_evaluated_annotation: bool,
     ) {
         let short_name = ShortIdentifier::new(name);
@@ -474,15 +429,6 @@ impl<'a> BindingsBuilder<'a> {
             return self.insert_read(short_name, Binding::Quantified(Box::new(shape_var)));
         }
         let lookup_result = self.lookup_name(Hashed::new(&name.id), usage);
-        if usage.is_static()
-            && let Some((tparams_collector, tparam_id)) = tparams_lookup
-        {
-            let found = match &lookup_result {
-                NameLookupResult::Found { idx, .. } => Some(*idx),
-                NameLookupResult::NotFound => None,
-            };
-            self.collect_legacy_tparam(tparams_collector, tparam_id, found);
-        }
         match lookup_result {
             NameLookupResult::Found {
                 idx: lookup_result_idx,
@@ -874,12 +820,7 @@ impl<'a> BindingsBuilder<'a> {
 
                 if self.is_map_int_tuples_with_provenance(value, special_export) {
                     self.ensure_expr(&mut *value, usage);
-                    self.bind_map_int_tuples_arguments(
-                        &mut *slice,
-                        None,
-                        false,
-                        &mut usage.as_type(),
-                    );
+                    self.bind_map_int_tuples_arguments(&mut *slice, false, &mut usage.as_type());
                 } else if let Some(special_export) = special_export
                     && special_export.is_static_type_subscript()
                 {
@@ -892,16 +833,10 @@ impl<'a> BindingsBuilder<'a> {
                         && !tup.is_empty()
                     {
                         // Only the first argument to Annotated[...] is a type; the rest are metadata.
-                        self.ensure_type_impl(
-                            &mut tup.elts[0],
-                            None,
-                            false,
-                            &mut type_usage,
-                            false,
-                        );
+                        self.ensure_type_impl(&mut tup.elts[0], false, &mut type_usage, false);
                         self.bind_annotated_metadata(&mut tup.elts[1..], &type_usage);
                     } else {
-                        self.ensure_type_impl(&mut *slice, None, false, &mut type_usage, false);
+                        self.ensure_type_impl(&mut *slice, false, &mut type_usage, false);
                     }
                 } else if matches!(self.annotation_evaluation(), Evaluation::Postponed)
                     && let Expr::Name(name) = &**value
@@ -916,7 +851,7 @@ impl<'a> BindingsBuilder<'a> {
                     )
                 {
                     self.ensure_expr(&mut *value, usage);
-                    self.ensure_type_impl(&mut *slice, None, false, &mut usage.as_type(), false);
+                    self.ensure_type_impl(&mut *slice, false, &mut usage.as_type(), false);
                 } else {
                     self.ensure_expr(&mut *value, usage);
                     self.ensure_expr(&mut *slice, usage);
@@ -1004,7 +939,7 @@ impl<'a> BindingsBuilder<'a> {
                         self.ensure_expr(&mut call.func, usage);
                         for (i, arg) in call.arguments.args.iter_mut().enumerate() {
                             if i == 1 {
-                                self.ensure_type(arg, None, Evaluation::Eager);
+                                self.ensure_type(arg, Evaluation::Eager);
                             } else {
                                 self.ensure_expr(arg, usage);
                             }
@@ -1018,7 +953,7 @@ impl<'a> BindingsBuilder<'a> {
                         // Forward-reference support in the first argument to a `cast` call.
                         self.ensure_expr(&mut call.func, usage);
                         if let Some(arg) = call.arguments.args.first_mut() {
-                            self.ensure_type(arg, None, Evaluation::Eager)
+                            self.ensure_type(arg, Evaluation::Eager)
                         }
                         for arg in call.arguments.args.iter_mut().skip(1) {
                             self.ensure_expr(arg, usage);
@@ -1027,7 +962,7 @@ impl<'a> BindingsBuilder<'a> {
                             if let Some(id) = &kw.arg
                                 && id.as_str() == "typ"
                             {
-                                self.ensure_type(&mut kw.value, None, Evaluation::Eager);
+                                self.ensure_type(&mut kw.value, Evaluation::Eager);
                             } else {
                                 self.ensure_expr(&mut kw.value, usage);
                             }
@@ -1038,7 +973,7 @@ impl<'a> BindingsBuilder<'a> {
                         // `TypeForm(expr)` — treat the argument as a type expression.
                         self.ensure_expr(&mut call.func, usage);
                         if let Some(arg) = call.arguments.args.first_mut() {
-                            self.ensure_type(arg, None, Evaluation::Eager)
+                            self.ensure_type(arg, Evaluation::Eager)
                         }
                         for arg in call.arguments.args.iter_mut().skip(1) {
                             self.ensure_expr(arg, usage);
@@ -1223,7 +1158,7 @@ impl<'a> BindingsBuilder<'a> {
             }
             Expr::Name(x) => {
                 let name = Ast::expr_name_identifier(x.clone());
-                self.ensure_name(&name, usage, None);
+                self.ensure_name(&name, usage);
             }
             Expr::Yield(x) => {
                 self.record_yield(x.clone());
@@ -1260,15 +1195,9 @@ impl<'a> BindingsBuilder<'a> {
     }
 
     /// Execute through the expr, ensuring every name has a binding.
-    pub(crate) fn ensure_type(
-        &mut self,
-        x: &mut Expr,
-        tparams_builder: Option<&mut LegacyTParamCollector>,
-        evaluation: Evaluation,
-    ) {
+    pub(crate) fn ensure_type(&mut self, x: &mut Expr, evaluation: Evaluation) {
         self.ensure_type_with_usage(
             x,
-            tparams_builder,
             &mut Usage::Static(
                 StaticUsage::TypeExpression(TypeExpressionContext::Other),
                 evaluation,
@@ -1278,21 +1207,15 @@ impl<'a> BindingsBuilder<'a> {
 
     /// Like `ensure_type`, but with a specific usage context. Used by type alias
     /// construction sites to pass `TypeExpressionContext::TypeAliasValue`.
-    pub(crate) fn ensure_type_with_usage(
-        &mut self,
-        x: &mut Expr,
-        mut tparams_builder: Option<&mut LegacyTParamCollector>,
-        usage: &mut Usage,
-    ) {
+    pub(crate) fn ensure_type_with_usage(&mut self, x: &mut Expr, usage: &mut Usage) {
         let written_range = x.range();
-        self.ensure_type_impl(x, tparams_builder.as_deref_mut(), false, usage, false);
-        self.bind_shape_comment(x, written_range, tparams_builder, usage);
+        self.ensure_type_impl(x, false, usage, false);
+        self.bind_shape_comment(x, written_range, usage);
     }
 
     pub(crate) fn ensure_type_impl(
         &mut self,
         x: &mut Expr,
-        mut tparams_builder: Option<&mut LegacyTParamCollector>,
         in_shape_string: bool,
         usage: &mut Usage,
         allow_proxy_method: bool,
@@ -1331,7 +1254,7 @@ impl<'a> BindingsBuilder<'a> {
         match x {
             Expr::Name(x) => {
                 let name = Ast::expr_name_identifier(x.clone());
-                self.ensure_name_in_type(&name, usage, tparams_builder, true);
+                self.ensure_name_impl(&name, usage, true);
             }
             Expr::Subscript(ExprSubscript { value, .. })
                 if self.as_special_export(value) == Some(SpecialExport::Literal) =>
@@ -1342,7 +1265,7 @@ impl<'a> BindingsBuilder<'a> {
             Expr::Subscript(ExprSubscript { value, slice, .. })
                 if self.as_special_export(value) == Some(SpecialExport::ProxyMethod) =>
             {
-                self.ensure_type_impl(&mut *value, tparams_builder, in_shape_string, usage, true);
+                self.ensure_type_impl(&mut *value, in_shape_string, usage, true);
                 self.ensure_expr(&mut *slice, &mut usage.as_static_value());
             }
             Expr::Subscript(ExprSubscript {
@@ -1357,24 +1280,17 @@ impl<'a> BindingsBuilder<'a> {
                 // Only go inside the first argument to `Annotated`. The rest are
                 // non-type metadata, except the string of a `Shaped`, which Pyrefly
                 // reads as a shape.
-                self.ensure_type_impl(
-                    &mut *value,
-                    tparams_builder.as_deref_mut(),
-                    in_shape_string,
-                    usage,
-                    allow_proxy_method,
-                );
+                self.ensure_type_impl(&mut *value, in_shape_string, usage, allow_proxy_method);
                 // We can't destructure a mutable Box in the guard, so force unwrapping it here
                 let tup = slice.as_tuple_expr_mut().unwrap();
                 self.ensure_type_impl(
                     &mut tup.elts[0],
-                    tparams_builder.as_deref_mut(),
                     in_shape_string,
                     &mut type_usage,
                     allow_proxy_method,
                 );
                 let bound_as_shape = special == SpecialExport::Shaped
-                    && self.bind_shape_string(*range, tup, tparams_builder, &mut type_usage);
+                    && self.bind_shape_string(*range, tup, &mut type_usage);
                 if !bound_as_shape {
                     self.bind_annotated_metadata(&mut tup.elts[1..], usage);
                 }
@@ -1382,31 +1298,13 @@ impl<'a> BindingsBuilder<'a> {
             Expr::Subscript(ExprSubscript { value, slice, .. })
                 if self.is_map_int_tuples(value) =>
             {
-                self.ensure_type_impl(
-                    &mut *value,
-                    tparams_builder.as_deref_mut(),
-                    in_shape_string,
-                    usage,
-                    allow_proxy_method,
-                );
-                self.bind_map_int_tuples_arguments(
-                    &mut *slice,
-                    tparams_builder,
-                    in_shape_string,
-                    &mut type_usage,
-                );
+                self.ensure_type_impl(&mut *value, in_shape_string, usage, allow_proxy_method);
+                self.bind_map_int_tuples_arguments(&mut *slice, in_shape_string, &mut type_usage);
             }
             Expr::Subscript(ExprSubscript { value, slice, .. }) => {
-                self.ensure_type_impl(
-                    &mut *value,
-                    tparams_builder.as_deref_mut(),
-                    in_shape_string,
-                    usage,
-                    allow_proxy_method,
-                );
+                self.ensure_type_impl(&mut *value, in_shape_string, usage, allow_proxy_method);
                 self.ensure_type_impl(
                     &mut *slice,
-                    tparams_builder,
                     in_shape_string,
                     &mut type_usage,
                     allow_proxy_method,
@@ -1429,7 +1327,6 @@ impl<'a> BindingsBuilder<'a> {
                         *x = expr;
                         self.ensure_type_impl(
                             x,
-                            tparams_builder,
                             in_shape_string,
                             &mut usage.as_postponed(),
                             allow_proxy_method,
@@ -1460,15 +1357,7 @@ impl<'a> BindingsBuilder<'a> {
             Expr::YieldFrom(_) => {
                 self.ensure_expr(x, &mut usage.as_static_value());
             }
-            Expr::Attribute(..)
-                if let Some((base, attrs)) = chase_static_attr_chain(x)
-                // We assume "args" and "kwargs" are ParamSpec attributes rather than imported TypeVars.
-                    && attrs.last().id != "args"
-                    && attrs.last().id != "kwargs" =>
-            {
-                // Dotted names (e.g. `mod.T` or `pkg.mod.T`) are collected in case the final
-                // attribute is an imported legacy type variable.
-                //
+            Expr::Attribute(..) if let Some((base, _)) = chase_static_attr_chain(x) => {
                 // The value part of an attribute access is a module/object reference,
                 // not a type annotation. For example, in `x: pd.DataFrame`, `pd` is a
                 // module access — not a type reference — so it should not trigger
@@ -1478,27 +1367,7 @@ impl<'a> BindingsBuilder<'a> {
                     Usage::Static(..) => usage.as_static_value(),
                     ref u => u.clone(),
                 };
-                self.ensure_simple_attr(
-                    &Ast::expr_name_identifier(base),
-                    attrs,
-                    &mut attr_value_usage,
-                    tparams_builder,
-                );
-            }
-            Expr::Attribute(ExprAttribute { value, attr, .. })
-                if let Expr::Name(name_expr) = &**value
-                    && (attr.id == "args" || attr.id == "kwargs") =>
-            {
-                // P.args / P.kwargs do not declare `P` as a type parameter: solving resolves
-                // `P` to one that the signature declares elsewhere (e.g. in `Callable[P, ...]`)
-                // or that an enclosing definition declares.
-                let name = Ast::expr_name_identifier(name_expr.clone());
-                // Same as above: args/kwargs attribute values are not type references.
-                let mut attr_value_usage = match *usage {
-                    Usage::Static(..) => usage.as_static_value(),
-                    ref u => u.clone(),
-                };
-                self.ensure_name(&name, &mut attr_value_usage, None);
+                self.ensure_name(&Ast::expr_name_identifier(base), &mut attr_value_usage);
             }
             Expr::BinOp(ExprBinOp {
                 left,
@@ -1513,20 +1382,8 @@ impl<'a> BindingsBuilder<'a> {
                 let right_is_forward_ref = matches!(&**right, Expr::StringLiteral(s) if as_forward_ref(s, in_shape_string).is_some());
 
                 // Recurse into children to handle string literal parsing
-                self.ensure_type_impl(
-                    left,
-                    tparams_builder.as_deref_mut(),
-                    in_shape_string,
-                    usage,
-                    allow_proxy_method,
-                );
-                self.ensure_type_impl(
-                    right,
-                    tparams_builder,
-                    in_shape_string,
-                    usage,
-                    allow_proxy_method,
-                );
+                self.ensure_type_impl(left, in_shape_string, usage, allow_proxy_method);
+                self.ensure_type_impl(right, in_shape_string, usage, allow_proxy_method);
 
                 // Only create the check if we're in an executable file, at least one side
                 // is a forward ref, and the union is evaluated where it appears (a postponed
@@ -1556,7 +1413,6 @@ impl<'a> BindingsBuilder<'a> {
                     }
                     self.ensure_type_impl(
                         &mut item.value,
-                        tparams_builder.as_deref_mut(),
                         in_shape_string,
                         usage,
                         allow_proxy_method,
@@ -1564,13 +1420,7 @@ impl<'a> BindingsBuilder<'a> {
                 }
             }
             _ => x.recurse_mut(&mut |x| {
-                self.ensure_type_impl(
-                    x,
-                    tparams_builder.as_deref_mut(),
-                    in_shape_string,
-                    usage,
-                    allow_proxy_method,
-                )
+                self.ensure_type_impl(x, in_shape_string, usage, allow_proxy_method)
             }),
         }
     }

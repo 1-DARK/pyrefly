@@ -2619,29 +2619,6 @@ impl Scopes {
         self.current().stat.0.contains_key(name)
     }
 
-    pub(crate) fn is_implicit_builtin_name(&self, name: &Name) -> bool {
-        // Implicit builtins are only ever materialized into the module (outermost) scope, so
-        // fast-reject any name that isn't one there before walking the scope stack. This is the
-        // common case (most merged names are ordinary locals).
-        if self
-            .scopes
-            .first()
-            .scope
-            .stat
-            .0
-            .get(name)
-            .is_none_or(|info| info.implicit_builtin_module().is_none())
-        {
-            return false;
-        }
-        // The module scope has it as an implicit builtin, but a nearer non-module scope may shadow
-        // it with a real local (whose assignment puts the name in that scope's static); then it is
-        // not an implicit builtin here.
-        !self.iter_rev().any(|scope| {
-            !matches!(scope.kind, ScopeKind::Module) && scope.stat.0.contains_key(name)
-        })
-    }
-
     /// Enter a with block.
     pub(crate) fn enter_with(&mut self) {
         self.current_mut().with_may_raise.push(false);

@@ -1338,6 +1338,39 @@ class C:
 "#,
 );
 
+// A type variable that only a comment payload uses declares a type parameter of the definition,
+// which its body sees.
+testcase!(
+    test_shaped_comments_payload_typevars_seen_by_body,
+    shaped_env(),
+    r#"
+# enable-shape-type-comments
+from typing import TypeVar, assert_type
+from arrays import dtype, ndarray
+
+T = TypeVar("T")
+
+class Box[U = object]:
+    item: U
+
+class Child(
+    Box,  # shaped: T
+):
+    def get(self) -> T:
+        return self.item
+
+def outer(
+    x: ndarray,  # shaped: [2], dtype[T]
+) -> None:
+    def inner(y: T) -> T:
+        return y
+    inner(1)  # E: not assignable to parameter `y` with type `T`
+
+def check(c: Child[int]) -> None:
+    assert_type(c.get(), int)
+"#,
+);
+
 // A comment payload can lie after the signature or body that its annotation belongs to.
 testcase!(
     test_shaped_comments_payload_typevars_past_annotation_scope,

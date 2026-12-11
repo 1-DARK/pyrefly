@@ -29,7 +29,6 @@ use ruff_python_ast::Expr;
 use ruff_python_ast::ExprDict;
 use ruff_python_ast::ExprList;
 use ruff_python_ast::ExprName;
-use ruff_python_ast::ExprSubscript;
 use ruff_python_ast::ExprTuple;
 use ruff_python_ast::Identifier;
 use ruff_python_ast::Keyword;
@@ -81,11 +80,11 @@ use crate::binding::binding::KeyClassSynthesizedFields;
 use crate::binding::binding::KeyExpect;
 use crate::binding::binding::KeyTParams;
 use crate::binding::binding::KeyVariance;
+use crate::binding::binding::LegacyTypeParamsSignature;
 use crate::binding::binding::MethodSelfKind;
 use crate::binding::bindings::BindingsBuilder;
 use crate::binding::bindings::CurrentIdx;
 use crate::binding::bindings::InitializedInClass;
-use crate::binding::bindings::LegacyTParamCollector;
 use crate::binding::django::collect_django_queryset_only;
 use crate::binding::expr::Evaluation;
 use crate::binding::expr::StaticUsage;
@@ -301,23 +300,20 @@ impl<'a> BindingsBuilder<'a> {
 
         self.scopes.push(Scope::annotation(x.range, true));
 
-        let scoped_type_param_names = x
-            .type_params
-            .as_mut()
-            .map(|tp| {
-                let owner = parent.owner_path(&self.module_info, x.name.id.as_str());
-                self.type_params(
-                    tp,
-                    TParamOwner::Class(class_indices.def_index),
-                    x.name.range,
-                    owner,
-                )
-            })
-            .unwrap_or_default();
+        if let Some(tp) = x.type_params.as_mut() {
+            let owner = parent.owner_path(&self.module_info, x.name.id.as_str());
+            self.type_params(
+                tp,
+                TParamOwner::Class(class_indices.def_index),
+                x.name.range,
+                owner,
+            );
+        }
         // The bases are evaluated in the annotation scope, where the type parameters are bound.
         let synthesized_base_classes = self.prescan_synthesized_bases(&mut x, parent);
-        let mut legacy =
-            LegacyTParamCollector::new(QuantifiedAnchor::Class(class_indices.def_index));
+        // Only a subscripted base, a base with a shape comment, or the `extra_items` keyword can
+        // use a type variable.
+        let mut may_have_legacy_tparams = false;
         let bases_range = x.arguments.as_ref().map(|arguments| arguments.range);
         let bases = x.bases().map(|base| {
             let mut base = base.clone();
@@ -370,31 +366,10 @@ impl<'a> BindingsBuilder<'a> {
                 .get(&base.range())
                 .and_then(|comments| comments.first())
                 .map(|comment| comment.range);
-            // If it's really obvious this can't be a legacy type var then don't even record it.
-            let legacy = match &base {
-                // A comment can introduce type variables even when its written base is bare.
-                _ if base_comment_range.is_some() => Some(&mut legacy),
-                Expr::Subscript(ExprSubscript { value, slice, .. }) => {
-                    // Syntactically, this may be a legacy type var.
-                    if matches!(&**slice, Expr::Name(x) if scoped_type_param_names.contains(&x.id))
-                        && !matches!(
-                            self.as_special_export(value),
-                            Some(SpecialExport::Generic | SpecialExport::Protocol)
-                        )
-                    {
-                        // This definitely isn't a legacy type var: it's a reference to a scoped
-                        // type var. Note that even if there exists a legacy type var with the same
-                        // name, the scoped type var shadows it.
-                        None
-                    } else {
-                        Some(&mut legacy)
-                    }
-                }
-                _ => None,
-            };
+            may_have_legacy_tparams |=
+                base_comment_range.is_some() || matches!(base, Expr::Subscript(_));
             self.ensure_type_with_usage(
                 &mut base,
-                legacy,
                 &mut Usage::Static(StaticUsage::Value, Evaluation::Eager),
             );
 
@@ -458,7 +433,8 @@ impl<'a> BindingsBuilder<'a> {
                     .is_some_and(|name| name.id == "extra_items")
                 {
                     // TypedDict's `extra_items` keyword is a type expression.
-                    self.ensure_type(&mut keyword.value, Some(&mut legacy), Evaluation::Eager);
+                    may_have_legacy_tparams = true;
+                    self.ensure_type(&mut keyword.value, Evaluation::Eager);
                 } else {
                     self.ensure_expr(&mut keyword.value, class_object.usage());
                 }
@@ -499,11 +475,17 @@ impl<'a> BindingsBuilder<'a> {
         // Solving resolves `typing.Self` and legacy type parameters in the body from this entry.
         // The bases, decorators and type parameters lie outside the body, so `Self` in them
         // refers to an enclosing class, and a type variable in them to an enclosing definition.
-        let legacy_tparams = if legacy.has_candidates() {
-            Some(self.bind_legacy_type_params(&x.name, legacy, x.type_params.is_some()))
-        } else {
-            None
-        };
+        let legacy_tparams = may_have_legacy_tparams.then(|| {
+            self.bind_legacy_type_params(
+                &x.name,
+                QuantifiedAnchor::Class(class_indices.def_index),
+                x.type_params.is_some(),
+                LegacyTypeParamsSignature::Class {
+                    bases: class_indices.base_type_idx,
+                    metadata: class_indices.metadata_idx,
+                },
+            )
+        });
         if let Some(legacy_tparams) = legacy_tparams
             && let Some(bases_range) = bases_range
         {
@@ -1015,7 +997,7 @@ impl<'a> BindingsBuilder<'a> {
                 Expr::Tuple(ExprTuple { elts, .. }) => match elts.as_mut_slice() {
                     [Expr::StringLiteral(k), v] => {
                         if ensure_unmatched {
-                            self.ensure_type(v, None, Evaluation::Eager);
+                            self.ensure_type(v, Evaluation::Eager);
                         }
                         fields.push((k.value.to_string(), k.range(), Some(v.clone())));
                         None
@@ -1028,7 +1010,7 @@ impl<'a> BindingsBuilder<'a> {
                         match value {
                             Some(value) => {
                                 if ensure_unmatched {
-                                    self.ensure_type(v, None, Evaluation::Eager);
+                                    self.ensure_type(v, Evaluation::Eager);
                                 }
                                 fields.push((value, n.range(), Some(v.clone())));
                                 None
@@ -1630,7 +1612,7 @@ impl<'a> BindingsBuilder<'a> {
         self.ensure_expr(func, class_object.usage());
         self.ensure_expr(new_type_name, class_object.usage());
         self.check_functional_definition_name(&name.id, new_type_name, ErrorKind::InvalidArgument);
-        self.ensure_type(base, None, Evaluation::Eager);
+        self.ensure_type(base, Evaluation::Eager);
         // NewType accepts exactly two positional arguments and no keywords.
         for kw in keywords {
             self.ensure_expr(&mut kw.value, class_object.usage());
@@ -1684,7 +1666,7 @@ impl<'a> BindingsBuilder<'a> {
                         if let Some(key) = &mut item.key {
                             self.ensure_expr(key, class_object.usage());
                         }
-                        self.ensure_type(&mut item.value, None, Evaluation::Eager);
+                        self.ensure_type(&mut item.value, Evaluation::Eager);
                         match (&item.key, &item.value) {
                             (Some(Expr::StringLiteral(k)), v) => {
                                 Some((k.value.to_string(), k.range(), Some(v.clone()), None))

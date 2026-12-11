@@ -40,7 +40,7 @@ a: Solutions
 b: Answers
 c: Exports
 
-(58 builtin demands hidden)
+(54 builtin demands hidden)
 a -> b::Exports(is_special_export)
 a -> b::Load(module_exists)
 a -> b::Exports(export_exists)
@@ -48,7 +48,6 @@ a -> b::Exports(is_implicit_reexport)
 a -> b::Exports(get_deprecated)
 a -> b::KeyExport(Name("Box"))
   b -> c::Exports(is_special_export)
-a -> b::KeyTParams(ClassDefId(134393708729642))
 a -> b::KeyTParams(ClassDefId(134393708729642))
 a -> b::KeyClassMetadata(ClassDefId(134393708729642))
 a -> types::KeyClassMetadata(ClassDefId(2090790949556372))

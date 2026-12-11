@@ -39,6 +39,7 @@ use crate::binding::binding::Key;
 use crate::binding::binding::KeyAnnotation;
 use crate::binding::binding::KeyExpect;
 use crate::binding::binding::KeyTypeAlias;
+use crate::binding::binding::LegacyTypeParamsSignature;
 use crate::binding::binding::MultiTargetReceiver;
 use crate::binding::binding::NameAssign;
 use crate::binding::binding::SizeExpectation;
@@ -47,7 +48,6 @@ use crate::binding::binding::TypeAliasParams;
 use crate::binding::binding::UnpackedPosition;
 use crate::binding::binding::UnpackedValue;
 use crate::binding::bindings::BindingsBuilder;
-use crate::binding::bindings::LegacyTParamCollector;
 use crate::binding::expr::Evaluation;
 use crate::binding::expr::StaticUsage;
 use crate::binding::expr::TypeExpressionContext;
@@ -645,7 +645,7 @@ impl<'a> BindingsBuilder<'a> {
                     && let Expr::StringLiteral(lit) = &kw.value
                     && lit.as_single_part_string().is_some()
                 {
-                    self.ensure_type(&mut kw.value, None, Evaluation::Eager);
+                    self.ensure_type(&mut kw.value, Evaluation::Eager);
                 }
             }
         }
@@ -758,26 +758,19 @@ impl<'a> BindingsBuilder<'a> {
             !is_definitely_type_alias && receiver_idx.is_none() && self.infer_with_first_use();
         let scope_idx = current.idx();
         let type_alias_index = is_definitely_type_alias.then(|| self.type_alias_index(name));
-        let mut tparams = None;
         // The names the value assigns after reading them (see `NarrowOps::without_stale_tests`).
         let mut written_after_read = SmallSet::new();
         if ensure_assigned {
-            if let Some(type_alias_index) = type_alias_index {
-                let mut legacy =
-                    LegacyTParamCollector::new(QuantifiedAnchor::TypeAlias(type_alias_index));
+            if type_alias_index.is_some() {
                 self.ensure_type_with_usage(
                     &mut value,
-                    Some(&mut legacy),
                     &mut Usage::Static(
                         StaticUsage::TypeExpression(TypeExpressionContext::TypeAliasValue),
                         Evaluation::Eager,
                     ),
                 );
-                let legacy_tparams = self.bind_legacy_type_params(name, legacy, false);
-                self.record_signature_scope(value.range(), legacy_tparams, false);
-                tparams = Some(legacy_tparams);
             } else if has_typeform_annotation && value.is_string_literal_expr() {
-                self.ensure_type(&mut value, None, Evaluation::Eager);
+                self.ensure_type(&mut value, Evaluation::Eager);
             } else {
                 let walruses = self.walrus_targets.len();
                 self.ensure_expr(&mut value, current.usage());
@@ -861,6 +854,17 @@ impl<'a> BindingsBuilder<'a> {
                 is_explicit: has_type_alias_qualifier,
             };
             let idx_type_alias = self.insert_binding(key_type_alias, binding_type_alias);
+            // An alias whose value is bound here decides its legacy type parameters from it.
+            let tparams = ensure_assigned.then(|| {
+                let tparams = self.bind_legacy_type_params(
+                    name,
+                    QuantifiedAnchor::TypeAlias(type_alias_index),
+                    false,
+                    LegacyTypeParamsSignature::TypeAlias(idx_type_alias),
+                );
+                self.record_signature_scope(range, tparams, false);
+                tparams
+            });
             Binding::TypeAlias(Box::new(TypeAliasBinding {
                 name: name.id.clone(),
                 tparams: TypeAliasParams::Legacy(tparams),

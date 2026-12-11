@@ -92,6 +92,7 @@ use crate::binding::binding::KeyTParamDefault;
 use crate::binding::binding::KeyTParamRestriction;
 use crate::binding::binding::KeyTParamVariance;
 use crate::binding::binding::KeyTypeAlias;
+use crate::binding::binding::LegacyTypeParamsSignature;
 use crate::binding::binding::LinkedKey;
 use crate::binding::binding::ModuleDiagnostic;
 use crate::binding::binding::NNModuleRegistrationKind;
@@ -103,7 +104,6 @@ use crate::binding::binding::TypeAliasBinding;
 use crate::binding::binding::TypeAliasParams;
 use crate::binding::bindings::BindingsBuilder;
 use crate::binding::bindings::CurrentIdx;
-use crate::binding::bindings::LegacyTParamCollector;
 use crate::binding::expr::Evaluation;
 use crate::binding::expr::StaticUsage;
 use crate::binding::expr::TypeExpressionContext;
@@ -660,7 +660,7 @@ impl<'a> BindingsBuilder<'a> {
                 self.ensure_expr(arg, static_type_usage);
                 continue;
             }
-            self.ensure_type(arg, None, Evaluation::Eager);
+            self.ensure_type(arg, Evaluation::Eager);
         }
         for kw in call.arguments.keywords.iter_mut() {
             if let Some(id) = &kw.arg
@@ -676,7 +676,7 @@ impl<'a> BindingsBuilder<'a> {
                     self.ensure_expr(&mut kw.value, static_type_usage);
                     continue;
                 }
-                self.ensure_type(&mut kw.value, None, Evaluation::Eager);
+                self.ensure_type(&mut kw.value, Evaluation::Eager);
             } else {
                 self.ensure_expr(&mut kw.value, static_type_usage);
             }
@@ -792,7 +792,7 @@ impl<'a> BindingsBuilder<'a> {
             if let Some(id) = &kw.arg
                 && id.id == "default"
             {
-                self.ensure_type(&mut kw.value, None, Evaluation::Eager);
+                self.ensure_type(&mut kw.value, Evaluation::Eager);
             } else {
                 self.ensure_expr(&mut kw.value, static_type_usage);
             }
@@ -882,11 +882,7 @@ impl<'a> BindingsBuilder<'a> {
         })
     }
 
-    fn ensure_type_alias_type_args(
-        &mut self,
-        call: &mut ExprCall,
-        tparams_builder: &mut LegacyTParamCollector,
-    ) {
+    fn ensure_type_alias_type_args(&mut self, call: &mut ExprCall) {
         // Type var declarations are static types only; skip them for first-usage type inference.
         let static_type_usage = &mut Usage::Static(StaticUsage::Value, Evaluation::Eager);
         self.ensure_expr(&mut call.func, static_type_usage);
@@ -899,7 +895,6 @@ impl<'a> BindingsBuilder<'a> {
         if let Some(expr) = iargs.next() {
             self.ensure_type_with_usage(
                 expr,
-                Some(tparams_builder),
                 &mut Usage::Static(
                     StaticUsage::TypeExpression(TypeExpressionContext::TypeAliasValue),
                     Evaluation::Eager,
@@ -916,14 +911,13 @@ impl<'a> BindingsBuilder<'a> {
                 && let Expr::Tuple(type_params) = &mut kw.value
             {
                 for type_param in type_params.elts.iter_mut() {
-                    self.ensure_type(type_param, None, Evaluation::Eager);
+                    self.ensure_type(type_param, Evaluation::Eager);
                 }
             } else if let Some(id) = &kw.arg
                 && id.id == "value"
             {
                 self.ensure_type_with_usage(
                     &mut kw.value,
-                    Some(tparams_builder),
                     &mut Usage::Static(
                         StaticUsage::TypeExpression(TypeExpressionContext::TypeAliasValue),
                         Evaluation::Eager,
@@ -1050,16 +1044,11 @@ impl<'a> BindingsBuilder<'a> {
     fn assign_type_alias_type(&mut self, name: &ExprName, call: &mut ExprCall) {
         let identifier = Ast::expr_name_identifier(name.clone());
         let type_alias_index = self.type_alias_index(&identifier);
-        let mut collector =
-            LegacyTParamCollector::new(QuantifiedAnchor::TypeAlias(type_alias_index));
-        self.ensure_type_alias_type_args(call, &mut collector);
-        let legacy_params = self.bind_legacy_type_params(&identifier, collector, false);
+        self.ensure_type_alias_type_args(call);
         let assigned = self.declare_current_idx(Key::Definition(ShortIdentifier::expr_name(name)));
         let ann = self.bind_current(&name.id, &assigned, FlowStyle::Other);
         let (value, type_params) = self.typealiastype_from_call(&name.id, call);
-        if let Some(value) = &value {
-            self.record_signature_scope(value.range(), legacy_params, false);
-        }
+        let value_range = value.as_ref().map(|value| value.range());
         let key_type_alias = KeyTypeAlias(type_alias_index);
         let binding_type_alias = BindingTypeAlias::TypeAliasType {
             name: name.id.clone(),
@@ -1068,6 +1057,15 @@ impl<'a> BindingsBuilder<'a> {
             expr: value.map(Box::new),
         };
         let idx_type_alias = self.insert_binding(key_type_alias, binding_type_alias);
+        let legacy_params = self.bind_legacy_type_params(
+            &identifier,
+            QuantifiedAnchor::TypeAlias(type_alias_index),
+            false,
+            LegacyTypeParamsSignature::TypeAlias(idx_type_alias),
+        );
+        if let Some(value_range) = value_range {
+            self.record_signature_scope(value_range, legacy_params, false);
+        }
         let binding = Binding::TypeAlias(Box::new(TypeAliasBinding {
             name: name.id.clone(),
             tparams: TypeAliasParams::TypeAliasType {
@@ -1088,7 +1086,7 @@ impl<'a> BindingsBuilder<'a> {
         is_initialized: AnnAssignHasValue,
     ) -> Idx<KeyAnnotation> {
         let ann_key = KeyAnnotation::Annotation(ShortIdentifier::new(name));
-        self.ensure_type(annotation, None, self.annotation_evaluation());
+        self.ensure_type(annotation, self.annotation_evaluation());
         self.check_final_in_loop(annotation);
         let ann_val = if let Some(special) = SpecialForm::new(&name.id, annotation) {
             // Special case `_: SpecialForm` declarations (this mainly affects some names declared in `typing.pyi`)
@@ -1475,7 +1473,7 @@ impl<'a> BindingsBuilder<'a> {
             Stmt::AnnAssign(mut x) => match *x.target {
                 Expr::Name(name) => {
                     if Ast::is_synthesized_empty_name(&name) {
-                        self.ensure_type(&mut x.annotation, None, self.annotation_evaluation());
+                        self.ensure_type(&mut x.annotation, self.annotation_evaluation());
                         if let Some(value) = x.value {
                             self.bind_single_name_assign(
                                 &Ast::expr_name_identifier(name),
@@ -1606,7 +1604,7 @@ impl<'a> BindingsBuilder<'a> {
                 Expr::Attribute(attr) => {
                     let mut attr = attr;
                     let attr_name = attr.attr.id.clone();
-                    self.ensure_type(&mut x.annotation, None, self.annotation_evaluation());
+                    self.ensure_type(&mut x.annotation, self.annotation_evaluation());
                     self.check_final_in_loop(&x.annotation);
                     let ann_key = self.insert_binding(
                         KeyAnnotation::AttrAnnotation(x.annotation.range()),
@@ -1748,7 +1746,6 @@ impl<'a> BindingsBuilder<'a> {
                     }
                     self.ensure_type_with_usage(
                         &mut x.value,
-                        None,
                         &mut Usage::Static(
                             StaticUsage::TypeExpression(TypeExpressionContext::TypeAliasValue),
                             Evaluation::Postponed,

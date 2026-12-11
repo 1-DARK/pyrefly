@@ -17,7 +17,6 @@ use std::sync::OnceLock;
 
 use dupe::Dupe;
 use fxhash::FxHashMap;
-use itertools::Itertools;
 use pyrefly_config::base::InferReturnTypes;
 use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_graph::index::Idx;
@@ -80,7 +79,6 @@ use starlark_map::Hashed;
 use starlark_map::small_map::SmallMap;
 use starlark_map::small_set::SmallSet;
 use thin_vec::ThinVec;
-use vec1::Vec1;
 
 use crate::binding::binding::AnnotationTarget;
 use crate::binding::binding::Binding;
@@ -123,9 +121,7 @@ use crate::binding::binding::LambdaKind;
 use crate::binding::binding::LambdaParamId;
 use crate::binding::binding::LastPath;
 use crate::binding::binding::LastStmt;
-use crate::binding::binding::LegacyTypeParamCandidate;
-use crate::binding::binding::LegacyTypeParamModule;
-use crate::binding::binding::LegacyTypeParamSource;
+use crate::binding::binding::LegacyTypeParamsSignature;
 use crate::binding::binding::NarrowUseLocation;
 use crate::binding::binding::ReadEntry;
 use crate::binding::binding::ReadKind;
@@ -1014,6 +1010,26 @@ impl Bindings {
             .range
             .contains_range(range)
             .then_some((scope.legacy_tparams, scope.parameters))
+    }
+
+    /// The binding that the binding at `idx` forwards to, following forwards and narrows of
+    /// nothing, with its index.
+    pub(crate) fn original_binding(&self, mut idx: Idx<Key>) -> Option<(Idx<Key>, &Binding)> {
+        let mut gas = Gas::new(100);
+        loop {
+            match self.get(idx) {
+                Binding::Forward(next)
+                | Binding::PromoteForward(next)
+                | Binding::ForwardToFirstUse(next)
+                | Binding::Phi(JoinStyle::NarrowOf(next), ..) => {
+                    if gas.stop() {
+                        return None;
+                    }
+                    idx = *next;
+                }
+                binding => return Some((idx, binding)),
+            }
+        }
     }
 
     /// Whether this module contains any ordinary call-expression bases.
@@ -3582,11 +3598,9 @@ impl<'a> BindingsBuilder<'a> {
         owner: TParamOwner,
         owner_name: TextRange,
         display_owner: Option<Name>,
-    ) -> SmallSet<Name> {
-        let mut names = SmallSet::new();
+    ) {
         for (index, x) in x.type_params.iter_mut().enumerate() {
             let name = x.name().clone();
-            names.insert(name.id.clone());
 
             // Check for shadowing of type parameters in enclosing Annotation scopes
             if self
@@ -3630,7 +3644,7 @@ impl<'a> BindingsBuilder<'a> {
                                     invalid_intvar_constraint = true;
                                     self.ensure_expr(constraint, &mut usage);
                                 } else {
-                                    self.ensure_type_with_usage(constraint, None, &mut type_usage);
+                                    self.ensure_type_with_usage(constraint, &mut type_usage);
                                     constraint_exprs.push(constraint.clone());
                                 }
                             }
@@ -3653,7 +3667,7 @@ impl<'a> BindingsBuilder<'a> {
                         {
                             self.ensure_expr(default_expr, &mut usage);
                         } else {
-                            self.ensure_type_with_usage(default_expr, None, &mut type_usage);
+                            self.ensure_type_with_usage(default_expr, &mut type_usage);
                         }
                         default = Some((**default_expr).clone());
                     }
@@ -3661,14 +3675,14 @@ impl<'a> BindingsBuilder<'a> {
                 }
                 TypeParam::ParamSpec(x) => {
                     if let Some(default_expr) = &mut x.default {
-                        self.ensure_type_with_usage(default_expr, None, &mut type_usage);
+                        self.ensure_type_with_usage(default_expr, &mut type_usage);
                         default = Some((**default_expr).clone());
                     }
                     QuantifiedKind::ParamSpec
                 }
                 TypeParam::TypeVarTuple(x) => {
                     if let Some(default_expr) = &mut x.default {
-                        self.ensure_type_with_usage(default_expr, None, &mut type_usage);
+                        self.ensure_type_with_usage(default_expr, &mut type_usage);
                         default = Some((**default_expr).clone());
                     }
                     QuantifiedKind::TypeVarTuple
@@ -3741,7 +3755,6 @@ impl<'a> BindingsBuilder<'a> {
                 FlowStyle::Other,
             );
         }
-        names
     }
 
     pub(crate) fn bind_narrow_ops(
@@ -3845,118 +3858,9 @@ impl<'a> BindingsBuilder<'a> {
     }
 }
 
-#[derive(Debug)]
-pub(crate) enum LegacyTParamId {
-    /// A simple name referring to a legacy type parameter.
-    Name(Identifier),
-    /// A dotted reference to a legacy type parameter. The first `Identifier` is the
-    /// base name looked up in scope; the `Vec1` is the attribute chain applied to it.
-    /// For example `mod.T` is `Attr(mod, [T])` and `pkg.mod.T` is `Attr(pkg, [mod, T])`.
-    Attr(Identifier, Vec1<Identifier>),
-}
-
-impl LegacyTParamId {
-    /// The name that is looked up: the name itself, or the base of a dotted attribute chain.
-    fn as_identifier(&self) -> &Identifier {
-        match self {
-            Self::Name(name) => name,
-            Self::Attr(base, _) => base,
-        }
-    }
-
-    /// Get the key used to track this potential legacy tparam in the `legacy_tparams` map.
-    fn tvar_name(&self) -> String {
-        match self {
-            Self::Name(name) => name.id.as_str().to_owned(),
-            Self::Attr(base, attrs) => {
-                format!("{base}.{}", attrs.iter().map(|a| a.as_str()).join("."))
-            }
-        }
-    }
-}
-
-impl Ranged for LegacyTParamId {
-    fn range(&self) -> TextRange {
-        match self {
-            Self::Name(name) => name.range,
-            Self::Attr(_, attrs) => attrs.last().range,
-        }
-    }
-}
-
-/// Collects the names that the signature of a definition (its parameter and return
-/// annotations, its bases, or its type alias value) reads, to find the ones that might be legacy
-/// type variables and so type parameters of the definition. The reads themselves are ordinary
-/// reads; solving decides whether a read is a type parameter (see `SignatureScope`).
-pub(crate) struct LegacyTParamCollector {
-    /// Every name the signature reads, with what solving needs to decide whether it is a type
-    /// parameter if it might be one. A name's position identifies its type parameter (see
-    /// `AnchorIndex`).
-    names: SmallMap<String, Option<LegacyTypeParamCandidate>>,
-    /// The definition whose signature or bases use the names.
-    anchor: QuantifiedAnchor,
-    /// For a function, how many candidates its parameters read.
-    in_parameters: Option<usize>,
-}
-
-impl LegacyTParamCollector {
-    pub(crate) fn new(anchor: QuantifiedAnchor) -> Self {
-        Self {
-            names: SmallMap::new(),
-            anchor,
-            in_parameters: None,
-        }
-    }
-
-    /// Whether any of the names might be a type variable.
-    pub(crate) fn has_candidates(&self) -> bool {
-        self.names.values().any(Option::is_some)
-    }
-
-    /// Mark the end of a function's parameters: the candidates so far are read by them.
-    pub(crate) fn end_parameters(&mut self) {
-        self.in_parameters = Some(self.names.values().flatten().count());
-    }
-}
-
 /// The legacy-tparams-specific logic is in a second impl because that lets us define it
 /// just under where the key data structures live.
 impl<'a> BindingsBuilder<'a> {
-    /// Record a name that a signature reads, given the binding the read found, if any. A name
-    /// that might be a legacy type variable becomes a candidate type parameter.
-    pub(crate) fn collect_legacy_tparam(
-        &mut self,
-        legacy_tparams: &mut LegacyTParamCollector,
-        id: LegacyTParamId,
-        found: Option<Idx<Key>>,
-    ) {
-        let name = id.tvar_name();
-        if legacy_tparams.names.contains_key(name.as_str()) {
-            return;
-        }
-        let index = legacy_tparams.names.len() as u32;
-        let candidate = found.and_then(|idx| {
-            self.mark_does_not_pin_if_first_use(idx);
-            // An implicit builtin is never a legacy type variable (the `builtins` module
-            // defines no `TypeVar`s).
-            if self.scopes.is_implicit_builtin_name(&id.as_identifier().id) {
-                return None;
-            }
-            let (original_idx, original_binding) = self.get_original_binding(idx)?;
-            let source = Self::legacy_tparam_source(&id, original_binding, original_idx)?;
-            Some(LegacyTypeParamCandidate {
-                index,
-                range: id.range(),
-                name: match &id {
-                    LegacyTParamId::Name(name) => Some(name.id.clone()),
-                    LegacyTParamId::Attr(..) => None,
-                },
-                source,
-            })
-        });
-        legacy_tparams.names.insert(name, candidate);
-    }
-
     /// Whether the narrow `idx` comes only from tests such as `isinstance` or `is not None`: such a
     /// narrow holds wherever a nested function reads the name, as long as the name is not
     /// reassigned. The narrow must reach a test on every path back to the name's value, through
@@ -4037,70 +3941,21 @@ impl<'a> BindingsBuilder<'a> {
         Some((original_idx, original_binding))
     }
 
-    /// Given a name (either a bare name or a `<base>.<attribute>`) name, produce
-    /// `Some(source)` if we cannot rule out that the name is a legacy type
-    /// variable; the solver will make the final decision.
-    ///
-    /// To break down "when we cannot rule out":
-    /// - We know for certain that a bare name whose binding is a legacy type
-    ///   variable *is* a legacy type variable
-    /// - We cannot be sure in a few cases:
-    ///   - a bare name that is an imported name
-    ///   - a `module.attr` name, where the base is an imported module
-    ///   - either kind of name and a forward reference where we don't yet know
-    ///     what it will be
-    /// - In all other cases, we know for sure the name is *not* a legacy
-    ///   type variable, and we will return `None`
-    fn legacy_tparam_source(
-        id: &LegacyTParamId,
-        binding: Option<&Binding>,
-        original_idx: Idx<Key>,
-    ) -> Option<LegacyTypeParamSource> {
-        match id {
-            LegacyTParamId::Name(_) => match binding {
-                Some(
-                    Binding::TypeVar(..)
-                    | Binding::ParamSpec(..)
-                    | Binding::TypeVarTuple(..)
-                    | Binding::Import(..),
-                )
-                | None => Some(LegacyTypeParamSource::ParamKeyed(original_idx)),
-                Some(_) => None,
-            },
-            LegacyTParamId::Attr(_, attrs) => match binding {
-                Some(Binding::Module(..) | Binding::Import(..)) | None => Some(
-                    LegacyTypeParamSource::ModuleKeyed(Box::new(LegacyTypeParamModule {
-                        base: original_idx,
-                        attrs: attrs.mapped_ref(|a| a.id.clone()),
-                    })),
-                ),
-                Some(_) => None,
-            },
-        }
-    }
-
-    /// Bind the key that decides the legacy type parameters of a definition from the names that
-    /// its signature reads.
+    /// Bind the key that decides the legacy type parameters of a definition from the type
+    /// expressions in `signature`.
     pub(crate) fn bind_legacy_type_params(
         &mut self,
         name: &Identifier,
-        legacy_tparams: LegacyTParamCollector,
+        anchor: QuantifiedAnchor,
         has_scoped_tparams: bool,
+        signature: LegacyTypeParamsSignature,
     ) -> Idx<KeyLegacyTypeParams> {
-        let LegacyTParamCollector {
-            names,
-            anchor,
-            in_parameters,
-        } = legacy_tparams;
-        let candidates = names.into_values().flatten().collect::<Box<[_]>>();
-        let in_parameters = in_parameters.unwrap_or(candidates.len());
         self.insert_binding(
             KeyLegacyTypeParams(ShortIdentifier::new(name)),
             BindingLegacyTypeParams {
                 anchor,
                 has_scoped_tparams,
-                candidates,
-                in_parameters,
+                signature,
             },
         )
     }

@@ -135,6 +135,7 @@ use crate::alt::types::legacy_lookup::LegacyTypeParams;
 use crate::alt::types::yields::YieldFromResult;
 use crate::alt::types::yields::YieldResult;
 use crate::alt::unwrap::HintRef;
+use crate::binding::base_class::BaseClass;
 use crate::binding::base_class::BaseClassExpr;
 use crate::binding::binding::AnnAssignHasValue;
 use crate::binding::binding::AnnotationStyle;
@@ -186,8 +187,7 @@ use crate::binding::binding::Keyed;
 use crate::binding::binding::LabelPath;
 use crate::binding::binding::LastPath;
 use crate::binding::binding::LastStmt;
-use crate::binding::binding::LegacyTypeParamCandidate;
-use crate::binding::binding::LegacyTypeParamSource;
+use crate::binding::binding::LegacyTypeParamsSignature;
 use crate::binding::binding::LinkedKey;
 use crate::binding::binding::ModuleDiagnostic;
 use crate::binding::binding::MultiTargetReceiver;
@@ -625,51 +625,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    /// The value of a name that might be a legacy type variable, or `None` if the name is a type
-    /// alias, which is never one. Such a name is not solved, because solving it solves the alias,
-    /// which is a cycle in the alias's own value:
-    ///     Json = <blah> | list["Json"]
-    ///                           ^^^^
-    ///                           skip solving this name so we don't try
-    ///                           to solve for Json while solving for Json
-    fn legacy_type_param_candidate_value(
-        &self,
-        candidate: &LegacyTypeParamCandidate,
-    ) -> Option<Type> {
-        match &candidate.source {
-            LegacyTypeParamSource::ParamKeyed(k) => {
-                if matches!(
-                    self.bindings().get(*k),
-                    Binding::TypeAlias(..) | Binding::TypeAliasRef(..)
-                ) {
-                    return None;
-                }
-                Some(self.get_idx(*k).ty().clone())
-            }
-            LegacyTypeParamSource::ModuleKeyed(module) => {
-                // Errors in attribute lookup are reported elsewhere.
-                Some(
-                    module
-                        .attrs
-                        .iter()
-                        .fold(self.get_idx(module.base).clone(), |acc, attr| {
-                            self.attr_infer(
-                                &acc,
-                                attr,
-                                TextRange::default(),
-                                &self.error_swallower(),
-                                None,
-                            )
-                        })
-                        .into_ty(),
-                )
-            }
-        }
-    }
-
-    /// Decide the legacy type parameters of a definition: the type variables among the names that
-    /// its signature, bases or alias value reads, in the order they first appear, without the ones
-    /// that refer to a type parameter of an enclosing definition.
+    /// Decide the legacy type parameters of a definition: the type variables that its signature,
+    /// bases or alias value reads, in the order they first appear, without the ones that refer to
+    /// a type parameter of an enclosing definition.
+    ///
+    /// Only the names in the type expressions are resolved, and only those that could be a type
+    /// variable, so this never interprets the expressions as types. Interpreting them needs the
+    /// type parameters, as in a class whose bases name the class itself
+    /// (`class Node(Generic[T], Iterable["Node[T]"])`) or a recursive alias.
     ///
     /// The definition and a type variable's position among the names it reads identify the
     /// type parameter's `Quantified`, so two functions that both use an imported `T` get
@@ -685,14 +648,82 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         binding: &BindingLegacyTypeParams,
         errors: &ErrorCollector,
     ) -> LegacyTypeParams {
+        let bindings = self.bindings();
+        let mut names = Vec::new();
+        let mut in_parameters = None;
+        match &binding.signature {
+            LegacyTypeParamsSignature::Function {
+                parameters,
+                returns,
+            } => {
+                for annotation in parameters.iter() {
+                    self.collect_annotation_names(*annotation, &mut names);
+                }
+                in_parameters = Some(names.len());
+                if let Some(returns) = returns {
+                    self.collect_annotation_names(*returns, &mut names);
+                }
+            }
+            LegacyTypeParamsSignature::Class { bases, metadata } => {
+                for base in bindings.get(*bases).bases.iter() {
+                    match base {
+                        BaseClass::Generic(generic) => {
+                            for arg in generic.args.iter() {
+                                self.collect_type_expr_names(arg, &mut names);
+                            }
+                        }
+                        BaseClass::BaseClassExpr(base @ BaseClassExpr::Subscript { .. }) => {
+                            self.collect_base_class_names(base, &mut names);
+                        }
+                        _ => {}
+                    }
+                    self.collect_shape_comment_names(base.range(), &mut names);
+                }
+                for keyword in bindings.get(*metadata).keywords.iter() {
+                    if keyword
+                        .arg
+                        .as_ref()
+                        .is_some_and(|name| name.id == "extra_items")
+                    {
+                        self.collect_type_expr_names(&keyword.value, &mut names);
+                    }
+                }
+            }
+            LegacyTypeParamsSignature::TypeAlias(alias) => {
+                let value = match bindings.get(*alias) {
+                    BindingTypeAlias::Legacy { expr, .. } => Some(&**expr),
+                    BindingTypeAlias::TypeAliasType { expr, .. } => expr.as_deref(),
+                    BindingTypeAlias::Scoped { .. } => {
+                        unreachable!("a scoped type alias has no legacy type parameters")
+                    }
+                };
+                if let Some(value) = value {
+                    self.collect_type_expr_names(value, &mut names);
+                }
+            }
+        }
+
+        // Only a function's parameter list sees a subset of the type parameters (PEP 612); for a
+        // class or alias, all of them count.
+        let in_parameters = in_parameters.unwrap_or(names.len());
+
+        // A name read twice is one possible type parameter, at its first position.
+        let mut seen = SmallSet::new();
         let mut tparams: Vec<LegacyTypeParam> = Vec::new();
         let mut parameters_end = 0;
-        for (i, candidate) in binding.candidates.iter().enumerate() {
-            if binding.in_parameters == i {
+        for (index, name) in names.iter().enumerate() {
+            if in_parameters == index {
                 parameters_end = tparams.len();
             }
-            let range = candidate.range;
-            let Some(ty) = self.legacy_type_param_candidate_value(candidate) else {
+            if !seen.insert(self.module().code_at(name.range())) {
+                continue;
+            }
+            // `foo.T` is reported at `T`.
+            let range = match name {
+                Expr::Attribute(attribute) => attribute.attr.range,
+                _ => name.range(),
+            };
+            let Some(ty) = self.possible_legacy_type_var(name) else {
                 continue;
             };
             if let Some(decl) = self.legacy_type_var_decl(&ty)
@@ -724,13 +755,17 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             let Some(x) = ty.as_type_var_like() else {
                 continue;
             };
+            let bare_name = match name {
+                Expr::Name(name) => Some(name.id.clone()),
+                _ => None,
+            };
             // A type variable that the signature spells two ways (`T` and `foo.T`) is one type
             // parameter, the first one, which every name for it binds.
             if let Some(p) = tparams
                 .iter_mut()
                 .find(|p| self.is_legacy_tparam_of(&p.quantified, x.decl()))
             {
-                p.names.extend(candidate.name.clone());
+                p.names.extend(bare_name);
                 continue;
             }
             if binding.has_scoped_tparams {
@@ -746,18 +781,152 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             }
             let identity = QuantifiedIdentity::new(
                 self.module().key(),
-                AnchorIndex::new(binding.anchor, candidate.index),
+                AnchorIndex::new(binding.anchor, index as u32),
                 QuantifiedOrigin::ScopedLegacy(*x.decl()),
             );
             tparams.push(LegacyTypeParam {
                 quantified: Quantified::from_type_var_like(x, identity, self),
-                names: candidate.name.iter().cloned().collect(),
+                names: bare_name.into_iter().collect(),
             });
         }
-        if binding.in_parameters == binding.candidates.len() {
+        if in_parameters == names.len() {
             parameters_end = tparams.len();
         }
         LegacyTypeParams::new(tparams, parameters_end)
+    }
+
+    /// Collect the names in an annotation, and in the shape comments on it, that could be legacy
+    /// type variables.
+    fn collect_annotation_names<'b>(
+        &'b self,
+        annotation: Idx<KeyAnnotation>,
+        names: &mut Vec<&'b Expr>,
+    ) {
+        let expr = match self.bindings().get(annotation) {
+            BindingAnnotation::AnnotateExpr(_, expr, ..)
+            | BindingAnnotation::DocstringParam(_, expr) => expr,
+            BindingAnnotation::SpecialForm(..) => {
+                unreachable!("a signature annotation is an expression")
+            }
+        };
+        self.collect_type_expr_names(expr, names);
+        self.collect_shape_comment_names(expr.range(), names);
+    }
+
+    /// Collect the names in the subscripts of a base class expression that could be legacy type
+    /// variables. The class it names is not one.
+    fn collect_base_class_names<'b>(&'b self, base: &'b BaseClassExpr, names: &mut Vec<&'b Expr>) {
+        match base {
+            BaseClassExpr::Name(_) => {}
+            BaseClassExpr::Attribute { value, .. } => self.collect_base_class_names(value, names),
+            BaseClassExpr::Subscript { value, slice, .. } => {
+                self.collect_base_class_names(value, names);
+                self.collect_type_expr_names(slice, names);
+            }
+        }
+    }
+
+    /// Collect the names in the payloads of the shape comments on the type expression at
+    /// `range`, which are part of it.
+    fn collect_shape_comment_names<'b>(&'b self, range: TextRange, names: &mut Vec<&'b Expr>) {
+        for (target, comment) in self.bindings().shape_declarations.comment_targets.iter() {
+            if range.contains_range(*target) {
+                self.collect_type_expr_names(&comment.payload, names);
+            }
+        }
+    }
+
+    /// Collect the names, and attributes of names (`foo.T`), in a type expression that could be
+    /// legacy type variables, in the order they appear. Names in positions that are not types,
+    /// like `Annotated` metadata, the arguments of a call or the base of `P.args`, are skipped.
+    fn collect_type_expr_names<'b>(&'b self, x: &'b Expr, names: &mut Vec<&'b Expr>) {
+        match x {
+            _ if self.bindings().in_annotated_metadata(x.range()) => {}
+            Expr::Name(_) => names.push(x),
+            Expr::Attribute(attribute) => {
+                let mut value = &*attribute.value;
+                while let Expr::Attribute(inner) = value {
+                    value = &inner.value;
+                }
+                if matches!(value, Expr::Name(_))
+                    && attribute.attr.id != "args"
+                    && attribute.attr.id != "kwargs"
+                {
+                    names.push(x);
+                }
+            }
+            Expr::Dict(dict) => {
+                for item in &dict.items {
+                    self.collect_type_expr_names(&item.value, names);
+                }
+            }
+            Expr::Lambda(_)
+            | Expr::ListComp(_)
+            | Expr::SetComp(_)
+            | Expr::DictComp(_)
+            | Expr::Generator(_)
+            | Expr::Call(_)
+            | Expr::Named(_)
+            | Expr::Yield(_)
+            | Expr::YieldFrom(_)
+            | Expr::StringLiteral(_) => {}
+            _ => x.recurse(&mut |x| self.collect_type_expr_names(x, names)),
+        }
+    }
+
+    /// The value of a name or an attribute of a name (`foo.T`) that a signature reads, if it
+    /// could be a legacy type variable: a name bound to a type variable or imported, or an
+    /// attribute of an imported module. Any other name, such as a class or a type alias, is not
+    /// solved, since solving it could need the type parameters being decided.
+    fn possible_legacy_type_var(&self, x: &Expr) -> Option<Type> {
+        let bindings = self.bindings();
+        let (name, attrs) = match x {
+            Expr::Name(name) => (name, Vec::new()),
+            Expr::Attribute(attribute) => {
+                let mut attrs = vec![&attribute.attr.id];
+                let mut value = &*attribute.value;
+                while let Expr::Attribute(inner) = value {
+                    attrs.push(&inner.attr.id);
+                    value = &inner.value;
+                }
+                let Expr::Name(name) = value else {
+                    unreachable!("only attributes of names are collected")
+                };
+                attrs.reverse();
+                (name, attrs)
+            }
+            _ => unreachable!("only names and attributes of names are collected"),
+        };
+        let (idx, binding) =
+            bindings.original_binding(bindings.read_target(ShortIdentifier::expr_name(name))?)?;
+        let possible = match binding {
+            // The `builtins` module defines no type variables.
+            Binding::Import(import) if import.module == ModuleName::builtins() => false,
+            Binding::Import(..) => true,
+            Binding::TypeVar(..) | Binding::ParamSpec(..) | Binding::TypeVarTuple(..) => {
+                attrs.is_empty()
+            }
+            Binding::Module(..) => !attrs.is_empty(),
+            _ => false,
+        };
+        if !possible {
+            return None;
+        }
+        // Errors in attribute lookup are reported where the annotation is interpreted.
+        Some(
+            attrs
+                .into_iter()
+                .fold(self.get_idx(idx).clone(), |acc, attr| {
+                    self.attr_infer(
+                        &acc,
+                        attr,
+                        TextRange::default(),
+                        &self.error_swallower(),
+                        None,
+                    )
+                })
+                .into_ty(),
+        )
     }
 
     /// The innermost definition whose body contains `range` and that has a legacy type variable
