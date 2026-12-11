@@ -1110,22 +1110,35 @@ def f[N: IntVar, M: IntVar](
     x: tuple[Int[N + 1], Int[M]] | tuple[Int[N + 2], Int[7]],
 ) -> Int[M]: ...
 
+def check(two: Int[2], i: int, three_seven: tuple[Int[3], Int[7]],
+          four_seven: tuple[Int[4], Int[7]], eight: Int[8]) -> None:
+    f(two, i, i, three_seven)  # E: not assignable
+    assert_type(f(two, i, eight, three_seven), Int[7])
+    assert_type(f(two, i, i, four_seven), Int)
+"#,
+);
+
+// The second arm would match with N = 2, but its arithmetic is checked before
+// the bare N binds. Deferring while picking an arm would require tracking which
+// pending checks belong to each candidate so a provisional match cannot hide a
+// valid alternative. Keep union checks immediate rather than add that machinery.
+testcase!(
+    bug = "Union arm checks arithmetic before its variable is bound",
+    test_shaped_arithmetic_before_binding_in_union_arm,
+    shaped_env(),
+    r#"
+from shape_extensions import Int, IntVar
+
 def bind_in_arm[N: IntVar](
     x: tuple[Int[N + 1], Int[N], Int[1]] | tuple[Int[N + 2], Int[N], Int[1]],
 ) -> Int[N]: ...
 
-def check(two: Int[2], i: int, three_seven: tuple[Int[3], Int[7]],
-          four_seven: tuple[Int[4], Int[7]], eight: Int[8],
-          four_two_one: tuple[Int[4], Int[2], Int[1]]) -> None:
-    f(two, i, i, three_seven)  # E: not assignable
-    assert_type(f(two, i, eight, three_seven), Int[7])
-    assert_type(f(two, i, i, four_seven), Int)
-    assert_type(bind_in_arm(four_two_one), Int[2])
+def check(four_two_one: tuple[Int[4], Int[2], Int[1]]) -> None:
+    bind_in_arm(four_two_one)  # E: not assignable
 "#,
 );
 
 testcase!(
-    bug = "Provisional arithmetic matches affect branch selection and bounds",
     test_shaped_arithmetic_around_branch_selection,
     shaped_env(),
     r#"
@@ -1151,12 +1164,12 @@ def offset[Q: IntVar](x: Int[Q], /) -> tuple[Int[Q + 1]]: ...
 def choose[N: IntVar, T](cb: Callable[[Int[N]], T], x: T, n: Int[N]) -> T: ...
 
 def check(seed: int, cb: Callback, two: Int[2], four: Int[4], five: Int[5], nine: Int[9]) -> None:
-    union_first(seed, four, two)  # E: not assignable
+    union_first(seed, four, two)
     union_last(seed, two, four)
     union_last(seed, two, five)  # E: not assignable
-    callback_first(cb, nine)
+    callback_first(cb, nine)  # E: not assignable
     callback_last(two, cb)
     callback_last(nine, cb)  # E: not assignable
-    choose(offset, (nine,), two)  # E: not assignable
+    choose(offset, (nine,), two)
 "#,
 );

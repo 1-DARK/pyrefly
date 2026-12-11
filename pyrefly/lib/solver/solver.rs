@@ -3086,7 +3086,10 @@ impl Solver {
         context: &CallContext<'subset>,
         diagnostic: (TextRange, &dyn Fn() -> TypeCheckContext),
     ) -> Result<(), SubsetError> {
-        let Some(boundary) = context.boundary.filter(|_| self.config.tensor_shapes) else {
+        let Some(boundary) = context
+            .boundary
+            .filter(|_| self.config.tensor_shapes && !context.immediate_int_checks)
+        else {
             return self.is_subset_eq(got, want, type_order, Some(context));
         };
         let mut subset = self.subset(type_order);
@@ -3116,8 +3119,12 @@ impl Solver {
         type_order: TypeOrder<Ans>,
     ) -> Result<(), SubsetError> {
         let snapshot = self.snapshot_reachable_vars(&[got, want]);
+        let mut got = got.clone();
+        let mut want = want.clone();
+        self.expand_with_bounds(&mut got, &type_order);
+        self.expand_with_bounds(&mut want, &type_order);
         self.subset(type_order)
-            .probe_with_snapshot(snapshot, |me, _| me.is_subset_eq(got, want))
+            .probe_with_snapshot(snapshot, |me, _| me.is_subset_eq(&got, &want))
     }
 
     pub(crate) fn is_consistent<Ans: LookupAnswer>(
@@ -3715,6 +3722,7 @@ impl CallBoundary {
             argument_side: ArgumentSide::default(),
             argument: None,
             boundary: Some(self),
+            immediate_int_checks: false,
             shape_extension_vars: None,
             shape_extension_binding_source: None,
         }
@@ -3777,7 +3785,16 @@ impl CallBoundary {
             .take()
             .expect("a call boundary can only be consumed once")
             .into_inner();
-        (state.quantified_handles, state.captures)
+        let CallBoundaryState {
+            quantified_handles,
+            captures,
+            deferred_int_checks,
+        } = state;
+        assert!(
+            deferred_int_checks.is_empty(),
+            "finish deferred dimension checks first"
+        );
+        (quantified_handles, captures)
     }
 }
 
@@ -3798,6 +3815,7 @@ pub(crate) struct CallContext<'subset> {
     /// Which argument of the call is being checked, when one is.
     argument: Option<ArgumentKey>,
     boundary: Option<&'subset CallBoundary>,
+    immediate_int_checks: bool,
     shape_extension_vars: Option<Arc<SmallSet<Var>>>,
     shape_extension_binding_source: Option<Var>,
 }
@@ -3840,6 +3858,12 @@ impl<'subset> CallContext<'subset> {
 
     pub(crate) fn with_shape_extension_vars(mut self, vars: Option<Arc<SmallSet<Var>>>) -> Self {
         self.shape_extension_vars = vars;
+        self
+    }
+
+    /// Use for argument validation whose result controls whether its inference is committed.
+    pub(crate) fn with_immediate_int_checks(mut self) -> Self {
+        self.immediate_int_checks = true;
         self
     }
 
@@ -4036,7 +4060,8 @@ pub(crate) struct Subset<'solver, 'subset, Ans: LookupAnswer> {
     /// removed; entries from earlier (independent) computations are preserved.
     /// This works because `SmallMap` preserves insertion order.
     pub(crate) subset_cache: SmallMap<(Type, Type, SubsetCacheContext), SubsetCacheEntry>,
-    /// Enabled for argument checks, and rolled back with a failed speculative branch.
+    /// Pending comparisons from non-speculative argument checks. Probes must not treat a
+    /// deferred comparison as a successful match.
     pub(crate) deferred_int_comparisons: Option<Vec<(Type, Type)>>,
     /// Class-level recursive assumptions for protocol checks.
     /// When checking `got <: protocol` where got's type arguments contain Vars
@@ -4052,12 +4077,23 @@ pub(crate) struct Subset<'solver, 'subset, Ans: LookupAnswer> {
 
 struct SubsetStateSnapshot {
     subset_cache_size: usize,
-    deferred_int_comparison_count: usize,
     class_protocol_assumptions: SmallSet<(Class, Class)>,
     coinductive_assumptions_used: bool,
 }
 
 impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
+    /// Branch selection and recursive structural checks need an immediate answer. In particular,
+    /// neither a cached success nor a speculative probe may carry an unrecorded obligation.
+    pub(crate) fn with_immediate_int_checks<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        if self.deferred_int_comparisons.is_none() {
+            return f(self);
+        }
+        let pending = self.deferred_int_comparisons.take();
+        let result = f(self);
+        self.deferred_int_comparisons = pending;
+        result
+    }
+
     /// Drops the `self.subset_cache.len() - cache_size` most recent entries in the subset cache.
     /// This can be used to roll back the cache after some speculative calculation by recording its
     /// pre-calculation size, doing the calculation, then truncating back to the recorded size.
@@ -4071,10 +4107,6 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
     fn snapshot_subset_state(&self) -> SubsetStateSnapshot {
         SubsetStateSnapshot {
             subset_cache_size: self.subset_cache.len(),
-            deferred_int_comparison_count: self
-                .deferred_int_comparisons
-                .as_ref()
-                .map_or(0, Vec::len),
             class_protocol_assumptions: self.class_protocol_assumptions.clone(),
             coinductive_assumptions_used: self.coinductive_assumptions_used,
         }
@@ -4082,9 +4114,6 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
 
     fn restore_subset_state(&mut self, snapshot: SubsetStateSnapshot) {
         self.truncate_subset_cache(snapshot.subset_cache_size);
-        if let Some(comparisons) = &mut self.deferred_int_comparisons {
-            comparisons.truncate(snapshot.deferred_int_comparison_count);
-        }
         self.class_protocol_assumptions = snapshot.class_protocol_assumptions;
         self.coinductive_assumptions_used = snapshot.coinductive_assumptions_used;
     }
@@ -4096,7 +4125,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
         f: impl FnOnce(&mut Self) -> Result<(), SubsetError>,
     ) -> SubsetWithSnapshotResult {
         let subset_snapshot = self.snapshot_subset_state();
-        let res = self.solver.with_snapshot(vars, || f(self));
+        let res = self.with_immediate_int_checks(|me| me.solver.with_snapshot(vars, || f(me)));
         if !res.is_ok() {
             self.restore_subset_state(subset_snapshot);
         }
@@ -4126,7 +4155,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
         f: impl FnOnce(&mut Self, &VarSnapshot) -> T,
     ) -> T {
         let subset_snapshot = self.snapshot_subset_state();
-        let result = f(self, &vars_snapshot);
+        let result = self.with_immediate_int_checks(|me| f(me, &vars_snapshot));
         self.solver.restore_vars(vars_snapshot);
         self.restore_subset_state(subset_snapshot);
         result
@@ -4204,15 +4233,14 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
             self.gas.restore();
             return res;
         }
-        let comparison_count = self.deferred_int_comparisons.as_ref().map_or(0, Vec::len);
-        let cache_size = self.subset_cache.len();
+        let comparison_count = self.deferred_int_comparisons.as_ref().map(Vec::len);
         let res = self.is_subset_eq_var(got, want);
+        // A failed comparison contributes no obligations, even if its caller recovers.
         if res.is_err()
+            && let Some(comparison_count) = comparison_count
             && let Some(comparisons) = &mut self.deferred_int_comparisons
-            && comparisons.len() > comparison_count
         {
             comparisons.truncate(comparison_count);
-            self.truncate_subset_cache(cache_size);
         }
         self.gas.restore();
         res
@@ -4526,6 +4554,13 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
     /// - if `f[T](x: T) -> T: ...`, then `f(1)` gets solved to `int`
     /// - if `f(x: Literal[0]): ...`, then `x = []; f(x[0])` results in `x: list[Literal[0]]`
     fn is_subset_eq_var(&mut self, got: &Type, want: &Type) -> Result<(), SubsetError> {
+        // Variable solving compares and combines bounds. Those comparisons guide inference;
+        // they are not additional constraints on the argument.
+        if self.deferred_int_comparisons.is_some()
+            && (matches!(got, Type::Var(_)) || matches!(want, Type::Var(_)))
+        {
+            return self.with_immediate_int_checks(|me| me.is_subset_eq_var(got, want));
+        }
         match (got, want) {
             _ if got == want => Ok(()),
             (Type::Var(v1), Type::Var(v2)) => {

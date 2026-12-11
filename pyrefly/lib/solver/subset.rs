@@ -2519,21 +2519,15 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
         }
     }
 
-    /// Implementation of subset equality for Type, other than Var.
-    ///
-    /// For potentially-recursive checks (protocols and recursive type aliases),
-    /// this uses `subset_cache` to both detect cycles (coinductive reasoning) and
-    /// memoize results (preventing exponential blowup). On failure, entries added
-    /// during the failing computation are rolled back by popping the map back to
-    /// the saved size, invalidating intermediate results that may have relied on
-    /// a coinductive assumption that turned out to be false.
-    /// A concrete arithmetic expression can decide a union arm immediately. An unbound or
-    /// provisionally gradual expression cannot: later arguments may still supply a precise size.
+    /// A concrete arithmetic expression can be checked immediately. An unbound or
+    /// provisionally gradual expression can still become precise after later arguments.
     fn int_comparison_needs_bounds(original: &Type, expanded: &Type) -> bool {
         matches!(original, Type::Int(dim) if dim.has_var_arithmetic())
             && (type_is_gradual_fast(expanded) || expanded.may_contain_placeholder_var())
     }
 
+    /// Record a comparison that will be checked at the call boundary. A `true` result means
+    /// the caller should continue matching the rest of the argument.
     fn defer_int_comparison(
         &mut self,
         got: &Type,
@@ -2556,9 +2550,22 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
         }
     }
 
+    /// Check non-Var types, using the cache for coinductive protocol and alias checks.
+    /// Cached checks must not depend on pending dimension comparisons.
     pub(crate) fn is_subset_eq_impl(&mut self, got: &Type, want: &Type) -> Result<(), SubsetError> {
+        let can_be_recursive = self.can_be_recursive(got, want);
+        if self.deferred_int_comparisons.is_some()
+            && (can_be_recursive
+                || matches!(
+                    got,
+                    Type::Intersect(_) | Type::Overload(_) | Type::Overloaded(_)
+                )
+                || matches!(want, Type::Union(_)))
+        {
+            return self.with_immediate_int_checks(|me| me.is_subset_eq_impl(got, want));
+        }
         let context_key = self.active_call_context.subset_cache_context();
-        let cache_key = if self.can_be_recursive(got, want) {
+        let cache_key = if can_be_recursive {
             // Cache keys include which argument is being matched, so argument-scoped comparisons
             // do not suppress context-sensitive side effects.
             // The vast majority of checks run under `Default` context.
@@ -2937,32 +2944,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                 // Take the first successful match.
                 for (u, vs) in ordered_us {
                     let all_vs = l_vs.iter().copied().chain(vs).collect::<Vec<_>>();
-                    match self.with_snapshot(&all_vs, |me| {
-                        let previous = me.deferred_int_comparisons.as_ref().map_or(0, Vec::len);
-                        me.is_subset_eq(l, u)?;
-                        if let Some(comparisons) = &me.deferred_int_comparisons {
-                            // An arm can bind a dimension used earlier in the same arm. Reject
-                            // it inside the snapshot if those bounds contradict its comparison.
-                            for (got, want) in &comparisons[previous..] {
-                                let mut got_expanded = got.clone();
-                                let mut want_expanded = want.clone();
-                                me.solver
-                                    .expand_with_bounds(&mut got_expanded, &me.type_order);
-                                me.solver
-                                    .expand_with_bounds(&mut want_expanded, &me.type_order);
-                                if !Self::int_comparison_needs_bounds(got, &got_expanded)
-                                    && !Self::int_comparison_needs_bounds(want, &want_expanded)
-                                {
-                                    me.solver.check_deferred_int_comparison(
-                                        got,
-                                        want,
-                                        me.type_order,
-                                    )?;
-                                }
-                            }
-                        }
-                        Ok(())
-                    }) {
+                    match self.with_snapshot(&all_vs, |me| me.is_subset_eq(l, u)) {
                         SubsetWithSnapshotResult::Ok => return Ok(()),
                         SubsetWithSnapshotResult::Err(e) => {
                             if error.is_none() {
@@ -3283,13 +3265,18 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
             }
             // A plain `int` can satisfy a gradual extent, but cannot establish a fixed size.
             (Type::ClassType(cls), Type::Int(_)) if cls.is(KnownClass::Int) => {
-                let mut want_expanded = want.clone();
-                self.solver
-                    .expand_with_bounds(&mut want_expanded, &self.type_order);
-                if self.defer_int_comparison(got, want, got, &want_expanded) {
+                if is_gradual_size(want) {
                     return Ok(());
                 }
-                ok_or(type_is_gradual_fast(&want_expanded), SubsetError::Other)
+                if self.deferred_int_comparisons.is_some() {
+                    let mut want_expanded = want.clone();
+                    self.solver
+                        .expand_with_bounds(&mut want_expanded, &self.type_order);
+                    if self.defer_int_comparison(got, want, got, &want_expanded) {
+                        return Ok(());
+                    }
+                }
+                Err(SubsetError::Other)
             }
             (Type::Kwargs(_), _) => {
                 // We know kwargs will always be a dict w/ str keys

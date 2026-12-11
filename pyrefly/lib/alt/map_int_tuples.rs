@@ -719,11 +719,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         ]);
         let (source, inferred_validation_type) =
             self.invert_map_int_tuples_parameter_pattern(mapper, &actual, exact_members.as_deref());
+        // The view must match before we can commit the recovered source. A deferred comparison
+        // cannot establish that match, and its diagnostic would escape the transaction below.
+        let call_context = call_context.clone().with_immediate_int_checks();
         let view_error = self.check_type_with_options(
             &actual,
             &inferred_validation_type,
             range,
-            TypeCheckOptions::new(call_errors, tcc).with_call_context(call_context),
+            TypeCheckOptions::new(call_errors, tcc).with_call_context(&call_context),
         );
         let view_has_instantiation_errors = self
             .solver()
