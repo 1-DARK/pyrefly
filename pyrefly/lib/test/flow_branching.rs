@@ -3572,6 +3572,26 @@ def f3(x: bool) -> None:
     "#,
 );
 
+// An operand that the configuration decides contributes no path it cannot take. On Linux,
+// `sys.platform == "linux"` is never false, so the `and` is false only where `u is None` is false,
+// and `sys.platform != "linux"` is never true, so the `or` is true only where `u is not None` is.
+testcase!(
+    test_bool_op_operand_decided_by_configuration,
+    TestEnv::new_with_platform(PythonPlatform::linux()),
+    r#"
+import sys
+from typing import assert_type, Never
+def f(u: int | None) -> None:
+    if sys.platform == "linux" and u is None:
+        pass
+    elif u is None:
+        assert_type(u, Never)
+def g(u: int | None) -> None:
+    if sys.platform != "linux" or u is not None:
+        assert_type(u, int)
+"#,
+);
+
 // A `False` left operand short-circuits the `and`, so `(value := v)` never runs and the `else`
 // is the only suite that runs.
 testcase!(

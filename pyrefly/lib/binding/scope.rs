@@ -37,7 +37,6 @@ use ruff_python_ast::BoolOp;
 use ruff_python_ast::Expr;
 use ruff_python_ast::ExprAttribute;
 use ruff_python_ast::ExprBoolOp;
-use ruff_python_ast::ExprBooleanLiteral;
 use ruff_python_ast::ExprName;
 use ruff_python_ast::ExprUnaryOp;
 use ruff_python_ast::ExprYield;
@@ -7547,18 +7546,15 @@ impl<'a> BindingsBuilder<'a> {
             BoolOp::And => Some(false),
             BoolOp::Or => Some(true),
         };
-        // Each operand's path that decides the operation, and whether the operand rules that path
-        // out: a boolean literal that never decides the operation, such as `True` in `x and True`.
+        // Each operand's path that decides the operation, and whether the operand's static value
+        // rules that path out.
         let mut decided = Vec::with_capacity(values.len());
         let mut atomic_ops = Vec::with_capacity(values.len());
         for value in values.iter_mut() {
             let (false_path, ops) = self.bind_test_from(value, &mut usage.as_condition(), start);
             atomic_ops.push(ops);
-            let ruled_out = matches!(
-                value,
-                Expr::BooleanLiteral(ExprBooleanLiteral { value, .. })
-                    if Some(*value) != short_circuit
-            );
+            let static_value = self.sys_info.evaluate_bool(value);
+            let ruled_out = static_value.is_some() && static_value != short_circuit;
             match op {
                 BoolOp::And => decided.push((false_path, ruled_out)),
                 BoolOp::Or => {
@@ -7568,7 +7564,7 @@ impl<'a> BindingsBuilder<'a> {
                 }
             }
             // An operand that always decides the operation makes the rest of it unreachable.
-            if self.sys_info.evaluate_bool(value) == short_circuit {
+            if static_value == short_circuit {
                 self.scopes.set_definitely_unreachable(true);
             }
         }
