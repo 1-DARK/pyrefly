@@ -429,21 +429,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         else {
             return;
         };
-        let Some(legacy_tparams) = self.bindings().get(idx).legacy_tparams else {
-            return;
-        };
-        let tparams = self.get_idx(legacy_tparams);
-        ty.transform_types_in_type_variable_positions(&mut |t| {
-            if t.is_raw_legacy_type_variable()
-                && let Some(x) = t.as_type_var_like()
-                && let Some(p) = tparams
-                    .all()
-                    .iter()
-                    .find(|p| self.is_legacy_tparam_of(&p.quantified, x.decl()))
-            {
-                *t = p.quantified.clone().to_type(self.heap);
-            }
-        });
+        if let Some(legacy_tparams) = self.bindings().get(idx).legacy_tparams {
+            self.quantify_raw_legacy_type_variables(ty, legacy_tparams);
+        }
     }
 
     pub(crate) fn class_bases_of(

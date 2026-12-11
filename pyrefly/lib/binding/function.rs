@@ -679,17 +679,18 @@ impl<'a> BindingsBuilder<'a> {
     /// understood is skipped instead of reported.
     ///
     /// Legacy type variables in a docstring type become type parameters of the function, like
-    /// those in annotations. Returns the annotations that the docstring gives, and the ranges of
-    /// the types bound from the class docstring.
+    /// those in annotations. Returns the annotations that hold the docstring types, for deciding
+    /// the type parameters. A type that `__init__` reads from the class docstring is bound once
+    /// for the class, and every `__init__` that reads it shares it.
     fn bind_docstring_param_types(
         &mut self,
         x: &StmtFunctionDef,
+        func_name: &Identifier,
         class_docstring_range: Option<TextRange>,
-    ) -> (Vec<Idx<KeyAnnotation>>, Vec<TextRange>) {
-        let mut annotations = Vec::new();
-        let mut class_docstring_type_ranges = Vec::new();
+    ) -> Vec<Idx<KeyAnnotation>> {
+        let mut types = Vec::new();
         if !self.infer_param_types_from_docstring {
-            return (annotations, class_docstring_type_ranges);
+            return types;
         }
         let docstring_ranges = Docstring::range_from_stmts(&x.body)
             .into_iter()
@@ -717,43 +718,64 @@ impl<'a> BindingsBuilder<'a> {
                 continue;
             };
             let start = range.start() + TextSize::new(declared.offset as u32);
-            // Parameters can share one declaration, as in NumPy's `x, y : int`. The type is
-            // bound once, because binding an expression creates keys that are unique to it.
+            let in_class_docstring = Some(*range) == class_docstring_range;
+            // Parameters can share one declaration, as in NumPy's `x, y : int`, and the
+            // `__init__`s of a class share the class docstring. The type is bound once, because
+            // binding an expression creates keys that are unique to it.
+            let shared_key = |expr: &Expr| KeyAnnotation::ClassDocstringType(expr.range());
             let expr = if let Some(expr) = bound_types.get(&start) {
                 expr.clone()
             } else {
                 let Ok(mut expr) = Ast::parse_expr(declared.type_text, start) else {
                     continue;
                 };
-                let mut names = Vec::new();
-                let usage = Usage::Static(
-                    StaticUsage::TypeExpression(TypeExpressionContext::Other),
-                    Evaluation::Eager,
-                );
-                if !is_simple_type_expr(&expr, &mut names)
-                    || names.into_iter().any(|x| {
-                        matches!(
-                            self.look_up_name_for_read(Hashed::new(x), &usage),
-                            NameReadInfo::NotFound
-                        )
-                    })
-                {
-                    continue;
-                }
-                self.ensure_type(&mut expr, Evaluation::Eager);
-                self.docstring_type_ranges.push(expr.range());
-                if Some(*range) == class_docstring_range {
-                    class_docstring_type_ranges.push(expr.range());
+                if !(in_class_docstring && self.promised_idx(&shared_key(&expr)).is_some()) {
+                    let mut names = Vec::new();
+                    let usage = Usage::Static(
+                        StaticUsage::TypeExpression(TypeExpressionContext::Other),
+                        Evaluation::Eager,
+                    );
+                    if !is_simple_type_expr(&expr, &mut names)
+                        || names.into_iter().any(|x| {
+                            matches!(
+                                self.look_up_name_for_read(Hashed::new(x), &usage),
+                                NameReadInfo::NotFound
+                            )
+                        })
+                    {
+                        continue;
+                    }
+                    self.ensure_type(&mut expr, Evaluation::Eager);
+                    self.docstring_type_ranges.push(expr.range());
                 }
                 bound_types.insert(start, expr.clone());
                 expr
             };
-            annotations.push(self.insert_binding(
-                KeyAnnotation::Annotation(ShortIdentifier::new(name)),
-                BindingAnnotation::DocstringParam(name.id.clone(), expr),
-            ));
+            let key = KeyAnnotation::Annotation(ShortIdentifier::new(name));
+            if in_class_docstring {
+                let shared = match self.promised_idx(&shared_key(&expr)) {
+                    Some(shared) => shared,
+                    None => self.insert_binding(
+                        shared_key(&expr),
+                        BindingAnnotation::DocstringParam(name.id.clone(), expr),
+                    ),
+                };
+                // The function's legacy type parameters are bound once its whole signature is.
+                let legacy_tparams =
+                    self.idx_for_promise(KeyLegacyTypeParams(ShortIdentifier::new(func_name)));
+                self.insert_binding(
+                    key,
+                    BindingAnnotation::ClassDocstringParam(name.id.clone(), shared, legacy_tparams),
+                );
+                types.push(shared);
+            } else {
+                types.push(self.insert_binding(
+                    key,
+                    BindingAnnotation::DocstringParam(name.id.clone(), expr),
+                ));
+            }
         }
-        (annotations, class_docstring_type_ranges)
+        types
     }
 
     fn to_return_annotation_with_range(
@@ -836,14 +858,10 @@ impl<'a> BindingsBuilder<'a> {
         }
 
         // Types in the docstring are parameter types, so they are bound with the parameters.
-        let class_docstring_type_ranges = if ignore_annotations {
-            Vec::new()
-        } else {
-            let (annotations, class_docstring_type_ranges) =
-                self.bind_docstring_param_types(x, class_docstring_range);
-            parameter_annotations.extend(annotations);
-            class_docstring_type_ranges
-        };
+        if !ignore_annotations {
+            let types = self.bind_docstring_param_types(x, func_name, class_docstring_range);
+            parameter_annotations.extend(types);
+        }
 
         let return_ann_with_range = mem::take(&mut x.returns)
             .filter(|_| !ignore_annotations)
@@ -855,7 +873,9 @@ impl<'a> BindingsBuilder<'a> {
         // parameters see only the type parameters that the parameters and docstring types
         // declare, so `P.args` needs a parameter that binds `P` (PEP 612). The rest of the
         // signature, up to the body, sees all of them: the return annotation, comments on it and
-        // the docstring, and the types that `__init__` reads from the class docstring.
+        // the docstring. A type that `__init__` reads from the class docstring is shared by the
+        // class's `__init__`s, so it keeps the type variables that are not in scope in the class
+        // body, and each `__init__` replaces them with its own type parameters.
         let legacy_tparams = (!parameter_annotations.is_empty() || return_ann_with_range.is_some())
             .then(|| {
                 self.bind_legacy_type_params(
@@ -880,9 +900,6 @@ impl<'a> BindingsBuilder<'a> {
                 legacy_tparams,
                 false,
             );
-            for range in class_docstring_type_ranges {
-                self.record_signature_scope(range, legacy_tparams, false);
-            }
             self.record_body_scope(body, None, Some(legacy_tparams));
         }
         (return_ann_with_range, legacy_tparams)

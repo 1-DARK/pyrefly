@@ -805,8 +805,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let expr = match self.bindings().get(annotation) {
             BindingAnnotation::AnnotateExpr(_, expr, ..)
             | BindingAnnotation::DocstringParam(_, expr) => expr,
-            BindingAnnotation::SpecialForm(..) => {
-                unreachable!("a signature annotation is an expression")
+            BindingAnnotation::ClassDocstringParam(..) | BindingAnnotation::SpecialForm(..) => {
+                unreachable!("a signature lists the annotations that hold its type expressions")
             }
         };
         self.collect_type_expr_names(expr, names);
@@ -970,7 +970,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Whether `q` is a legacy type parameter of the variable that `decl` declares.
-    pub(crate) fn is_legacy_tparam_of(&self, q: &Quantified, decl: &TParamDecl) -> bool {
+    fn is_legacy_tparam_of(&self, q: &Quantified, decl: &TParamDecl) -> bool {
         matches!(&q.identity().origin, QuantifiedOrigin::ScopedLegacy(d) if self.declare_same_variable(d, decl))
     }
 
@@ -1035,6 +1035,27 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 .find_map(|scope| Some(scope.class?.1))
         });
         innermost_class.is_none_or(|class| class == owner)
+    }
+
+    /// Replace the raw legacy type variables in `ty`, which are not in scope where `ty` is
+    /// written, with the type parameters of the definition whose key is `legacy` that they name.
+    pub(crate) fn quantify_raw_legacy_type_variables(
+        &self,
+        ty: &mut Type,
+        legacy: Idx<KeyLegacyTypeParams>,
+    ) {
+        let tparams = self.get_idx(legacy);
+        ty.transform_types_in_type_variable_positions(&mut |t| {
+            if t.is_raw_legacy_type_variable()
+                && let Some(x) = t.as_type_var_like()
+                && let Some(p) = tparams
+                    .all()
+                    .iter()
+                    .find(|p| self.is_legacy_tparam_of(&p.quantified, x.decl()))
+            {
+                *t = p.quantified.clone().to_type(self.heap);
+            }
+        });
     }
 
     /// The legacy type parameters of a definition that may have some.
@@ -1267,6 +1288,16 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     } else {
                         annotation
                     },
+                }
+            }
+            BindingAnnotation::ClassDocstringParam(name, shared, legacy_tparams) => {
+                let mut annotation = self.get_idx(*shared).annotation.clone();
+                if let Some(ty) = &mut annotation.ty {
+                    self.quantify_raw_legacy_type_variables(ty, *legacy_tparams);
+                }
+                AnnotationWithTarget {
+                    target: AnnotationTarget::Param(name.clone()),
+                    annotation,
                 }
             }
             BindingAnnotation::SpecialForm(target, sf) => AnnotationWithTarget {
@@ -5439,6 +5470,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         match self.bindings().get(key) {
             BindingAnnotation::AnnotateExpr(_, expr, _, _)
             | BindingAnnotation::DocstringParam(_, expr) => Some(expr.range()),
+            BindingAnnotation::ClassDocstringParam(_, shared, _) => self.annotation_range(*shared),
             BindingAnnotation::SpecialForm(..) => None,
         }
     }

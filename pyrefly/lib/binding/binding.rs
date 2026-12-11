@@ -2050,6 +2050,9 @@ pub(crate) enum KeyAnnotation {
     ReturnAnnotation(ShortIdentifier),
     /// I am the annotation for the attribute at this range.
     AttrAnnotation(TextRange),
+    /// The type at this range in a class docstring, which every `__init__` of the class that
+    /// reads it shares.
+    ClassDocstringType(TextRange),
 }
 
 impl Ranged for KeyAnnotation {
@@ -2058,6 +2061,7 @@ impl Ranged for KeyAnnotation {
             Self::Annotation(x) => x.range(),
             Self::ReturnAnnotation(x) => x.range(),
             Self::AttrAnnotation(r) => *r,
+            Self::ClassDocstringType(r) => *r,
         }
     }
 }
@@ -2071,6 +2075,9 @@ impl DisplayWith<Module> for KeyAnnotation {
             }
             Self::AttrAnnotation(r) => {
                 write!(f, "KeyAnnotation::AttAnnotation({})", ctx.display(r))
+            }
+            Self::ClassDocstringType(r) => {
+                write!(f, "KeyAnnotation::ClassDocstringType({})", ctx.display(r))
             }
         }
     }
@@ -3777,6 +3784,10 @@ pub(crate) enum BindingAnnotation {
     /// The type that a docstring declares for the unannotated parameter with this name.
     /// Docstrings are informal, so a type that does not check is dropped without an error.
     DocstringParam(Name, Expr),
+    /// The type that the class docstring declares for the unannotated parameter with this name of
+    /// an `__init__`: the shared type of the class docstring, whose type variables that are not
+    /// in scope there become the type parameters of this `__init__`.
+    ClassDocstringParam(Name, Idx<KeyAnnotation>, Idx<KeyLegacyTypeParams>),
     /// A special form declaration like `Literal: _SpecialForm`.
     SpecialForm(AnnotationTarget, SpecialForm),
 }
@@ -3799,6 +3810,9 @@ impl DisplayWith<Bindings> for BindingAnnotation {
             ),
             Self::DocstringParam(name, x) => {
                 write!(f, "DocstringParam({name}, {})", ctx.module().display(x))
+            }
+            Self::ClassDocstringParam(name, shared, _) => {
+                write!(f, "ClassDocstringParam({name}, {})", ctx.display(*shared))
             }
             Self::SpecialForm(target, sf) => write!(f, "SpecialForm({target}, {sf})"),
         }

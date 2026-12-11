@@ -363,3 +363,55 @@ class C:
 reveal_type(C.__init__)  # E: Overload[ [T](self: C, x: list[T]) -> None [U](self: C, x: int, y: U) -> None ]
 "#,
 );
+
+// The `__init__`s of a class share the types they read from the class docstring. A type variable
+// in such a type that is not a type parameter of the class is a type parameter of each `__init__`.
+testcase!(
+    test_sphinx_param_type_init_overloads_share_class_docstring,
+    TestEnv::new().enable_infer_param_types_from_docstring(),
+    r#"
+from typing import Generic, TypeVar, assert_type, overload, reveal_type
+
+T = TypeVar("T")
+
+class C:
+    """
+    :param int x: the x
+    """
+
+    @overload
+    def __init__(self, x) -> None: ...
+    @overload
+    def __init__(self, x, y: str) -> None: ...
+    def __init__(self, x, y=None) -> None:
+        assert_type(x, int)
+
+class D:
+    """
+    :type x: list[T]
+    """
+
+    @overload
+    def __init__(self, x) -> None: ...
+    @overload
+    def __init__(self, x, y: T) -> None: ...
+    def __init__(self, x, y=None) -> None:
+        z: T = x[0]
+
+class E(Generic[T]):
+    """
+    :type x: list[T]
+    """
+
+    @overload
+    def __init__(self, x) -> None: ...
+    @overload
+    def __init__(self, x, y: str) -> None: ...
+    def __init__(self, x, y=None) -> None: ...
+
+reveal_type(C.__init__)  # E: Overload[ (self: C, x: int) -> None (self: C, x: int, y: str) -> None ]
+reveal_type(D.__init__)  # E: Overload[ [T](self: D, x: list[T]) -> None [T](self: D, x: list[T], y: T) -> None ]
+D([1], "a")  # E: `Literal['a']` is not assignable to parameter `y` with type `int`
+assert_type(E([1]), E[int])
+"#,
+);
