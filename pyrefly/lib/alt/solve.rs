@@ -7125,6 +7125,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             &|got, want| self.is_subset_eq(got, want),
             self,
             join_style.map(|idx| self.get_idx(*idx)),
+            None,
         )
     }
 
@@ -7188,6 +7189,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 &|got, want| self.is_subset_eq(got, want),
                 self,
                 JoinStyle::SimpleMerge,
+                None,
             )
         }
     }

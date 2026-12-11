@@ -2641,6 +2641,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 &|got, want| self.is_subset_eq(got, want),
                 self,
                 JoinStyle::NarrowOf(type_info),
+                None,
             ),
         }
     }
