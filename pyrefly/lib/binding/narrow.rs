@@ -1181,6 +1181,97 @@ impl NarrowOps {
         Self::from_expr_helper(builder, test, SmallSet::new())
     }
 
+    /// The narrows of one comparison, `left cmp_op right`: of `left`, or of the argument of a
+    /// `len()`, `type()` or `getattr()` call in `left`, and, for a string literal `in` a mapping,
+    /// of the mapping.
+    fn from_comparison(
+        builder: &BindingsBuilder,
+        left: &Expr,
+        cmp_op: CmpOp,
+        right: &Expr,
+    ) -> Self {
+        let mut left = left;
+        // If the left expression is a call to `getattr()` we store attribute name and default
+        let mut getattr_name = None;
+        let mut special_export = None;
+        // If the left expression is a call to `len()` or `type()`, we're narrowing the first argument
+        if let Expr::Call(ExprCall {
+            func, arguments, ..
+        }) = left
+            && arguments.args.len() == 1
+            && arguments.keywords.is_empty()
+        {
+            special_export = builder.as_special_export(func);
+            if matches!(
+                special_export,
+                Some(SpecialExport::Len | SpecialExport::BuiltinsType)
+            ) {
+                left = &arguments.args[0];
+            }
+        }
+        // If we have something like `getattr(x, "attr") != None` or `getattr(x, "attr", None) is not None`
+        // we can perform a `hasattr(x, "attr")` narrow.
+        if let Expr::Call(ExprCall {
+            func, arguments, ..
+        }) = left
+            && arguments.keywords.is_empty()
+            && (arguments.args.len() == 2
+                || (arguments.args.len() == 3 && matches!(arguments.args[2], Expr::NoneLiteral(_))))
+            && let Expr::StringLiteral(ExprStringLiteral { value, .. }) = &arguments.args[1]
+        {
+            special_export = builder.as_special_export(func);
+            if matches!(special_export, Some(SpecialExport::GetAttr)) {
+                left = &arguments.args[0];
+                getattr_name = Some(Name::new(value.to_string()));
+            }
+        }
+        let range = right.range();
+        let op = match (cmp_op, special_export) {
+            (CmpOp::Is | CmpOp::Eq, Some(SpecialExport::BuiltinsType)) => {
+                AtomicNarrowOp::TypeEq(right.clone())
+            }
+            (CmpOp::IsNot | CmpOp::NotEq, Some(SpecialExport::BuiltinsType)) => {
+                AtomicNarrowOp::TypeNotEq(right.clone())
+            }
+            (CmpOp::IsNot | CmpOp::NotEq, Some(SpecialExport::GetAttr))
+                if matches!(right, Expr::NoneLiteral(_))
+                    && let Some(attr) = &getattr_name =>
+            {
+                AtomicNarrowOp::HasAttr(attr.clone())
+            }
+            (_, Some(SpecialExport::GetAttr)) => return Self::new(),
+            (CmpOp::Is, None) => AtomicNarrowOp::Is(right.clone()),
+            (CmpOp::IsNot, None) => AtomicNarrowOp::IsNot(right.clone()),
+            (CmpOp::Eq, Some(SpecialExport::Len)) => AtomicNarrowOp::LenEq(right.clone()),
+            (CmpOp::NotEq, Some(SpecialExport::Len)) => AtomicNarrowOp::LenNotEq(right.clone()),
+            (CmpOp::Gt, Some(SpecialExport::Len)) => AtomicNarrowOp::LenGt(right.clone()),
+            (CmpOp::GtE, Some(SpecialExport::Len)) => AtomicNarrowOp::LenGte(right.clone()),
+            (CmpOp::Lt, Some(SpecialExport::Len)) => AtomicNarrowOp::LenLt(right.clone()),
+            (CmpOp::LtE, Some(SpecialExport::Len)) => AtomicNarrowOp::LenLte(right.clone()),
+            (CmpOp::Eq, _) => AtomicNarrowOp::Eq(right.clone()),
+            (CmpOp::NotEq, _) => AtomicNarrowOp::NotEq(right.clone()),
+            (CmpOp::Gt, None) => AtomicNarrowOp::Gt(right.clone()),
+            (CmpOp::GtE, None) => AtomicNarrowOp::Gte(right.clone()),
+            (CmpOp::Lt, None) => AtomicNarrowOp::Lt(right.clone()),
+            (CmpOp::LtE, None) => AtomicNarrowOp::Lte(right.clone()),
+            (CmpOp::In | CmpOp::NotIn, None)
+                if let Expr::StringLiteral(ExprStringLiteral { value: key, .. }) = left =>
+            {
+                let key = Name::new(key.to_string());
+                let op = if cmp_op == CmpOp::In {
+                    AtomicNarrowOp::HasKey(key)
+                } else {
+                    AtomicNarrowOp::NotHasKey(key)
+                };
+                return Self::from_single_narrow_op(right, op, range);
+            }
+            (CmpOp::In, None) => AtomicNarrowOp::In(right.clone()),
+            (CmpOp::NotIn, None) => AtomicNarrowOp::NotIn(right.clone()),
+            _ => return Self::new(),
+        };
+        Self::from_single_narrow_op(left, op, range)
+    }
+
     fn from_expr_helper<'a>(
         builder: &BindingsBuilder,
         test: Option<&'a Expr>,
@@ -1196,156 +1287,40 @@ impl NarrowOps {
                 ops: cmp_ops,
                 operands,
             }) => {
-                // If the left expression is a call to `len()` or `getattr()`, we're narrowing the first argument
-                let mut left = &operands[0];
-                // If the left expression is a call to `getattr()` we store attribute name and default
-                let mut getattr_name = None;
-                let mut special_export = None;
-                if let Expr::Call(ExprCall {
-                    func, arguments, ..
-                }) = left
-                    && arguments.args.len() == 1
-                    && arguments.keywords.is_empty()
-                {
-                    special_export = builder.as_special_export(func);
-                    if matches!(
-                        special_export,
-                        Some(SpecialExport::Len | SpecialExport::BuiltinsType)
-                    ) {
-                        left = &arguments.args[0];
-                    }
-                }
-                // If we have something like `getattr(x, "attr") != None` or `getattr(x, "attr", None) is not None`
-                // we can perform a `hasattr(x, "attr")` narrow.
-                if let Expr::Call(ExprCall {
-                    func, arguments, ..
-                }) = left
-                    && arguments.keywords.is_empty()
-                    && (arguments.args.len() == 2
-                        || (arguments.args.len() == 3
-                            && matches!(arguments.args[2], Expr::NoneLiteral(_))))
-                    && let Expr::StringLiteral(ExprStringLiteral { value, .. }) = &arguments.args[1]
-                {
-                    special_export = builder.as_special_export(func);
-                    if matches!(special_export, Some(SpecialExport::GetAttr)) {
-                        left = &arguments.args[0];
-                        getattr_name = Some(Name::new(value.to_string()));
-                    }
-                }
-                // This represents the LHS of whatever comparison operation we're currently on
-                // For `a <= b < c`, this will be `b` for `b < c`
-                let mut curr_left = left;
-                // Generated narrows normally apply to the leftmost expression of the comparison
-                // Narrows that affect other expressions are stored here
-                let mut rhs_narrows = Vec::new();
-                let mut ops = cmp_ops
-                    .iter()
-                    .zip(&operands[1..])
-                    .filter_map(|(cmp_op, right)| {
-                        let range = right.range();
-                        let op = match (cmp_op, special_export) {
-                            (CmpOp::Is | CmpOp::Eq, Some(SpecialExport::BuiltinsType)) => {
-                                AtomicNarrowOp::TypeEq(right.clone())
+                // `a < b < c` is `a < b and b < c`, with `b` evaluated once, so each comparison
+                // narrows its own left operand. A comparison that narrows nothing is still a test
+                // that may fail, which `and_all` records for the names the others narrow.
+                let mut comparisons = cmp_ops.iter().enumerate().map(|(i, cmp_op)| {
+                    let right = &operands[i + 1];
+                    let mut narrow_ops =
+                        Self::from_comparison(builder, &operands[i], *cmp_op, right);
+                    // An earlier operand that `is` chains to the left operand is the same object,
+                    // and one that `is` or `==` chains to it is equal to it, so `left is right`, or
+                    // `left == right`, holds for it too: `a is b is None` narrows `a` to `None`.
+                    if matches!(cmp_op, CmpOp::Is | CmpOp::Eq) {
+                        for j in (0..i).rev() {
+                            match cmp_ops[j] {
+                                CmpOp::Is => {}
+                                CmpOp::Eq if *cmp_op == CmpOp::Eq => {}
+                                _ => break,
                             }
-                            (CmpOp::IsNot | CmpOp::NotEq, Some(SpecialExport::BuiltinsType)) => {
-                                AtomicNarrowOp::TypeNotEq(right.clone())
-                            }
-                            (CmpOp::IsNot | CmpOp::NotEq, Some(SpecialExport::GetAttr))
-                                if matches!(right, Expr::NoneLiteral(_))
-                                    && let Some(attr) = &getattr_name =>
-                            {
-                                AtomicNarrowOp::HasAttr(attr.clone())
-                            }
-                            (_, Some(SpecialExport::GetAttr)) => {
-                                return None;
-                            }
-                            (CmpOp::Is, None) => AtomicNarrowOp::Is(right.clone()),
-                            (CmpOp::IsNot, None) => AtomicNarrowOp::IsNot(right.clone()),
-                            (CmpOp::Eq, Some(SpecialExport::Len)) => {
-                                AtomicNarrowOp::LenEq(right.clone())
-                            }
-                            (CmpOp::NotEq, Some(SpecialExport::Len)) => {
-                                AtomicNarrowOp::LenNotEq(right.clone())
-                            }
-                            (CmpOp::Gt, Some(SpecialExport::Len)) => {
-                                AtomicNarrowOp::LenGt(right.clone())
-                            }
-                            (CmpOp::GtE, Some(SpecialExport::Len)) => {
-                                AtomicNarrowOp::LenGte(right.clone())
-                            }
-                            (CmpOp::Lt, Some(SpecialExport::Len)) => {
-                                AtomicNarrowOp::LenLt(right.clone())
-                            }
-                            (CmpOp::LtE, Some(SpecialExport::Len)) => {
-                                AtomicNarrowOp::LenLte(right.clone())
-                            }
-                            (CmpOp::Eq, _) => AtomicNarrowOp::Eq(right.clone()),
-                            (CmpOp::NotEq, _) => AtomicNarrowOp::NotEq(right.clone()),
-                            (CmpOp::Gt, None) => AtomicNarrowOp::Gt(right.clone()),
-                            (CmpOp::GtE, None) => AtomicNarrowOp::Gte(right.clone()),
-                            (CmpOp::Lt, None) => AtomicNarrowOp::Lt(right.clone()),
-                            (CmpOp::LtE, None) => AtomicNarrowOp::Lte(right.clone()),
-                            (CmpOp::In, None) => {
-                                if let Expr::StringLiteral(ExprStringLiteral {
-                                    value: key, ..
-                                }) = curr_left
-                                {
-                                    let rhs_narrow = NarrowOps::from_single_narrow_op(
-                                        right,
-                                        AtomicNarrowOp::HasKey(Name::new(key.to_string())),
-                                        range,
-                                    );
-                                    rhs_narrows.push(rhs_narrow);
-                                    return None;
-                                }
-                                AtomicNarrowOp::In(right.clone())
-                            }
-                            (CmpOp::NotIn, None) => {
-                                if let Expr::StringLiteral(ExprStringLiteral {
-                                    value: key, ..
-                                }) = curr_left
-                                {
-                                    let rhs_narrow = NarrowOps::from_single_narrow_op(
-                                        right,
-                                        AtomicNarrowOp::NotHasKey(Name::new(key.to_string())),
-                                        range,
-                                    );
-                                    rhs_narrows.push(rhs_narrow);
-                                    return None;
-                                }
-                                AtomicNarrowOp::NotIn(right.clone())
-                            }
-                            _ => {
-                                return None;
-                            }
-                        };
-                        curr_left = right;
-                        Some((op, range))
-                    });
-                match ops.next() {
-                    None => {
-                        let mut rhs_narrows = rhs_narrows.iter();
-                        if let Some(first) = rhs_narrows.next() {
-                            let mut narrow_ops = first.clone();
-                            for rhs_narrow in rhs_narrows {
-                                narrow_ops.and_all(rhs_narrow.clone());
-                            }
-                            narrow_ops
-                        } else {
-                            Self::new()
+                            narrow_ops.and_all(Self::from_comparison(
+                                builder,
+                                &operands[j],
+                                *cmp_op,
+                                right,
+                            ));
                         }
                     }
-                    Some((op, range)) => {
-                        let mut narrow_ops = NarrowOps::from_single_narrow_op(left, op, range);
-                        for (op, range) in ops {
-                            narrow_ops.and_all(NarrowOps::from_single_narrow_op(left, op, range));
-                        }
-                        for rhs_narrow in rhs_narrows {
-                            narrow_ops.and_all(rhs_narrow);
-                        }
-                        narrow_ops
-                    }
+                    narrow_ops
+                });
+                let mut narrow_ops = comparisons
+                    .next()
+                    .expect("a comparison has at least one operator");
+                for comparison in comparisons {
+                    narrow_ops.and_all(comparison);
                 }
+                narrow_ops
             }
             Expr::BoolOp(ExprBoolOp {
                 node_index: _,

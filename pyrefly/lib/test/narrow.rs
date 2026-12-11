@@ -6649,3 +6649,44 @@ def f(xs: list[float], flag: bool | None, box: Box) -> None:
         (xs[0] < 0 or flag) and assert_type(flag, bool | None)
 "#,
 );
+
+// `a < b < c` is `a < b and b < c`, so each comparison narrows its own left operand, and the
+// earlier operands that `is`, or `is` and `==`, chain to it are the same object, or equal to it.
+testcase!(
+    test_chained_comparison_narrows_each_left_operand,
+    r#"
+from typing import Literal, assert_type
+def length(t: tuple[()] | tuple[int], n: Literal[0, 1]) -> None:
+    if len(t) <= n != 0:
+        assert_type(t, tuple[()] | tuple[int])
+        assert_type(n, Literal[1])
+def length_in_middle(t: tuple[()] | tuple[int] | tuple[int, int]) -> None:
+    if 0 < len(t) <= 1:
+        assert_type(t, tuple[()] | tuple[int])
+def is_not(x: bool | None, y: Literal[True]) -> None:
+    if x is not None is not y:  # E: Identity comparison `None is not True` is always True
+        assert_type(x, bool)
+    else:
+        assert_type(x, bool | None)
+def literals(x: Literal[1, 2], y: Literal[1, 2]) -> None:
+    if x < y == 2:
+        assert_type(x, Literal[1, 2])
+        assert_type(y, Literal[2])
+def not_equal(x: Literal["a", "b"], y: Literal["a", "b"]) -> None:
+    if x != y == "a":
+        assert_type(x, Literal["a", "b"])
+        assert_type(y, Literal["a"])
+def identity(x: int | None, y: int | None) -> None:
+    if x is y is None:
+        assert_type(x, None)
+        assert_type(y, None)
+def equality(x: Literal[1, 2], y: Literal[1, 2]) -> None:
+    if x == y == 2:
+        assert_type(x, Literal[2])
+        assert_type(y, Literal[2])
+def equal_then_identical(x: int | None, y: int | None) -> None:
+    if x == y is None:
+        assert_type(x, int | None)
+        assert_type(y, None)
+    "#,
+);
