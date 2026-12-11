@@ -1650,8 +1650,17 @@ impl NarrowOps {
                     match builder.scopes.binding_idx_for_name(name) {
                         // Make sure the last definition of `name` is before the narrowing
                         // operation, so we know `name` hasn't been redefined post-narrowing.
+                        // A name read through all of its definitions in an enclosing scope
+                        // (`Anywhere`) may be assigned after a condition outside this scope, such
+                        // as one before the definition of a nested function.
                         Some((FlowIdx::Key(idx), _)) => {
-                            builder.idx_to_key(idx).range().end() <= op_range.start()
+                            let key = builder.idx_to_key(idx);
+                            key.range().end() <= op_range.start()
+                                && !(matches!(key, Key::Anywhere(..))
+                                    && !builder
+                                        .scopes
+                                        .current_scope_range()
+                                        .contains_range(op_range))
                         }
                         // The loop the narrow is in may redefine the name.
                         Some((FlowIdx::LoopHead(_), _)) => false,

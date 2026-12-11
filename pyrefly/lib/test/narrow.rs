@@ -4141,6 +4141,41 @@ def reassign_intermediate_condition(
     "#,
 );
 
+// In a nested function, a stored condition narrows a captured name as it does where the function
+// is defined, as long as neither the condition nor the name is assigned after the definition. In
+// the scope of the condition itself, a name read through all of its definitions keeps the narrow.
+testcase!(
+    test_stored_condition_in_nested_function,
+    r#"
+from typing import assert_type
+def get() -> int | None: ...
+G: int | None = get()
+def name(x: int | None) -> None:
+    ok = x is not None
+    def inner() -> None:
+        if ok:
+            assert_type(x, int)
+def condition_reassigned(x: int | None) -> None:
+    ok = x is not None
+    def inner() -> None:
+        if ok:
+            assert_type(x, int | None)
+    ok = True
+def subject_reassigned() -> None:
+    x = get()
+    ok = x is not None
+    def inner() -> None:
+        if ok:
+            assert_type(x, int | None)
+    x = None
+def same_scope() -> None:
+    ok = G is not None
+    if ok:
+        assert_type(G, int)
+G = get()
+"#,
+);
+
 testcase!(
     test_local_var_in_complex_expression,
     r#"
