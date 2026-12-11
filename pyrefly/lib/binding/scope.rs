@@ -1575,6 +1575,9 @@ struct Loop {
     /// What the loop's test wrote: every path out of a `while` loop that does not `break`
     /// leaves right after the test.
     test_writes: Vec<(NameId, FlowInfo)>,
+    /// The narrows of the test's false path, which the path out of the loop binds after the
+    /// names the test assigned.
+    test_exit_narrows: NarrowOps,
     /// The mark at the start of the loop's test, while it is being bound.
     test_start: Option<Mark>,
     /// For PEP 765: The depth of finally-blocks that this loop was created in
@@ -4085,11 +4088,12 @@ impl Scopes {
             .test_start = Some(start);
     }
 
-    /// Record the names the innermost loop's test assigned, with their entries after it, which
-    /// the path out of the loop replays. Only names whose value the test changed are replayed;
-    /// names the test only narrowed are not, since the path out narrows by the test's negation
-    /// instead.
-    pub(crate) fn record_loop_test(&mut self) {
+    /// Record the innermost loop's test's false path, which the path out of the loop follows: the
+    /// names the test assigned, with their entries after it, which the path out of the loop
+    /// replays, and the false path's narrows. Only names whose value the test changed are
+    /// replayed; names the test only narrowed are not, since the path out narrows by the false
+    /// path's narrows instead.
+    pub(crate) fn record_loop_test(&mut self, TestPath(PathChange::Narrows(false_path)): TestPath) {
         let scope = self.current_mut();
         let start = scope
             .loops
@@ -4110,11 +4114,12 @@ impl Scopes {
             })
             .collect();
         scope.flow.release(start);
-        scope
+        let innermost = scope
             .loops
             .last_mut()
-            .expect("a loop test belongs to an open loop")
-            .test_writes = assigned;
+            .expect("a loop test belongs to an open loop");
+        innermost.test_writes = assigned;
+        innermost.test_exit_narrows = false_path;
     }
 
     /// Add a loop exit point to the current innermost loop with the current flow.
@@ -5373,15 +5378,27 @@ pub(crate) struct Checkpoint {
     facts: PathFacts,
 }
 
-/// A path through a test: the narrows that hold on it. A construct binds them where it continues
-/// on the path (see `BindingsBuilder::write_test_path`), so a path that nothing continues on binds
-/// nothing.
-#[derive(Default)]
-pub(crate) struct TestPath(NarrowOps);
+/// A path through a test (see `BindingsBuilder::write_test_path`).
+pub(crate) struct TestPath(PathChange);
+
+/// What a path through a test makes of the flow where the test started.
+enum PathChange {
+    /// The narrows that hold on the path. A construct binds them where it continues on the path,
+    /// so a path that nothing continues on binds nothing.
+    Narrows(NarrowOps),
+}
+
+impl Default for TestPath {
+    fn default() -> Self {
+        Self(PathChange::Narrows(NarrowOps::new()))
+    }
+}
 
 impl TestPath {
+    /// The narrows that hold on the path.
     pub(crate) fn narrows(&self) -> &NarrowOps {
-        &self.0
+        let PathChange::Narrows(ops) = &self.0;
+        ops
     }
 }
 
@@ -6603,6 +6620,7 @@ impl<'a> BindingsBuilder<'a> {
             exits: Vec::new(),
             head_entries: Vec::new(),
             test_writes: Vec::new(),
+            test_exit_narrows: NarrowOps::new(),
             test_start: None,
             finally_depth,
             finally_exits_depth,
@@ -6658,8 +6676,6 @@ impl<'a> BindingsBuilder<'a> {
     pub(crate) fn teardown_loop(
         &mut self,
         range: TextRange,
-        // For a `while` loop, the path on which its test is false.
-        false_path: &TestPath,
         orelse: ThinVec<Stmt>,
         parent: &NestingContext,
         is_while_true: bool,
@@ -6668,6 +6684,7 @@ impl<'a> BindingsBuilder<'a> {
         let loop_raises = self.scopes.terminated_by_raise();
         let mut finished = self.scopes.finish_loop();
         let test_writes = mem::take(&mut finished.test_writes);
+        let test_exit_narrows = mem::take(&mut finished.test_exit_narrows);
         let scope = self.scopes.current_mut();
         let body = Delta {
             entries: scope.flow.take_since(finished.mark),
@@ -6737,7 +6754,7 @@ impl<'a> BindingsBuilder<'a> {
         for (id, info) in test_writes {
             scope.replay_write(id, info);
         }
-        self.write_test_path(false_path, NarrowUseLocation::Span(other_range));
+        self.bind_narrow_ops(&test_exit_narrows, NarrowUseLocation::Span(other_range));
         self.stmts(orelse, parent);
         // Exiting from a break skips past any `else`, so we merge them after, and the
         // test is not negated in flows coming from breaks.
@@ -7251,14 +7268,18 @@ impl<'a> BindingsBuilder<'a> {
         self.ensure_expr(test, usage);
         let ops = NarrowOps::from_expr(self, Some(test));
         BoundTest {
-            false_path: TestPath(ops.negate()),
-            true_path: TestPath(ops),
+            false_path: TestPath(PathChange::Narrows(ops.negate())),
+            true_path: TestPath(PathChange::Narrows(ops)),
         }
     }
 
     /// Continue the current path with `path`, binding its narrows at `location`.
-    pub(crate) fn write_test_path(&mut self, path: &TestPath, location: NarrowUseLocation) {
-        self.bind_narrow_ops(&path.0, location);
+    pub(crate) fn write_test_path(
+        &mut self,
+        TestPath(PathChange::Narrows(ops)): TestPath,
+        location: NarrowUseLocation,
+    ) {
+        self.bind_narrow_ops(&ops, location);
     }
 
     pub(crate) fn start_fork_and_branch(&mut self, range: TextRange) {

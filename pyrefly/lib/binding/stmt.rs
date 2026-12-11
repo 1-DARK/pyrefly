@@ -451,7 +451,7 @@ impl<'a> BindingsBuilder<'a> {
         // continues on the one on which it is true.
         if let Some(mut msg_expr) = msg {
             let checkpoint = self.scopes.checkpoint();
-            self.write_test_path(&bound.false_path, NarrowUseLocation::Span(msg_expr.range()));
+            self.write_test_path(bound.false_path, NarrowUseLocation::Span(msg_expr.range()));
             let mut msg = self.declare_current_idx(Key::UsageLink(msg_expr.range()));
             self.ensure_expr(&mut msg_expr, msg.usage());
             let idx = self.insert_binding(
@@ -461,7 +461,7 @@ impl<'a> BindingsBuilder<'a> {
             self.insert_binding_current(msg, Binding::UsageLink(LinkedKey::Expect(idx)));
             self.scopes.restore(checkpoint);
         };
-        self.write_test_path(&bound.true_path, NarrowUseLocation::Span(assert_range));
+        self.write_test_path(bound.true_path, NarrowUseLocation::Span(assert_range));
         if let Some(false) = static_test {
             self.scopes
                 .mark_flow_termination(TerminationKind::StaticTest);
@@ -1805,14 +1805,7 @@ impl<'a> BindingsBuilder<'a> {
                     .take(x.range, |mentions| mentions.walk_for(&x));
                 self.setup_loop(x.range, &loop_header_targets, &mentioned);
                 self.stmts(x.body, parent);
-                self.teardown_loop(
-                    x.range,
-                    &TestPath::default(),
-                    x.orelse,
-                    parent,
-                    false,
-                    loop_definitely_runs,
-                );
+                self.teardown_loop(x.range, x.orelse, parent, false, loop_definitely_runs);
             }
             Stmt::While(mut x) => {
                 let was_unreachable = self.scopes.is_definitely_unreachable();
@@ -1829,7 +1822,7 @@ impl<'a> BindingsBuilder<'a> {
                 self.scopes.start_loop_test();
                 let test_link = self.declare_current_idx(Key::UsageLink(x.test.range()));
                 let bound = self.bind_test(&mut x.test, &mut Usage::Condition(test_link.idx()));
-                self.scopes.record_loop_test();
+                self.scopes.record_loop_test(bound.false_path);
                 let static_test = self.sys_info.evaluate_bool(&x.test);
                 let test_is_environment_independent = !SysInfo::depends_on_sys_info(&x.test);
                 let is_while_true = static_test == Some(true);
@@ -1854,18 +1847,11 @@ impl<'a> BindingsBuilder<'a> {
                     }
                     self.scopes.restore_termination(termination);
                 } else {
-                    self.write_test_path(&bound.true_path, NarrowUseLocation::Span(x.range));
+                    self.write_test_path(bound.true_path, NarrowUseLocation::Span(x.range));
                     self.stmts(x.body, parent);
                 }
                 // For while True: loops, the loop body definitely runs at least once
-                self.teardown_loop(
-                    x.range,
-                    &bound.false_path,
-                    x.orelse,
-                    parent,
-                    is_while_true,
-                    is_while_true,
-                );
+                self.teardown_loop(x.range, x.orelse, parent, is_while_true, is_while_true);
                 if is_while_true
                     && !test_is_environment_independent
                     && self.scopes.has_terminated()
@@ -1920,7 +1906,7 @@ impl<'a> BindingsBuilder<'a> {
                         Some(bound) => Some(bound),
                         None => {
                             self.write_test_path(
-                                &mem::take(&mut latest_false_path),
+                                mem::take(&mut latest_false_path),
                                 NarrowUseLocation::Start(range),
                             );
                             let test_start = self.scopes.checkpoint();
@@ -2020,7 +2006,7 @@ impl<'a> BindingsBuilder<'a> {
                         .map(|test| (test, true))
                         .or(previous_test.map(|test| (test, false)));
                     previous_test = this_test.or(previous_test);
-                    self.write_test_path(&paths.true_path, NarrowUseLocation::Span(range));
+                    self.write_test_path(paths.true_path, NarrowUseLocation::Span(range));
                     negated_prev_ops.and_all(paths.false_path.narrows().clone());
                     latest_false_path = paths.false_path;
                     let outer_environment_suite = self.environment_suite;
@@ -2111,7 +2097,7 @@ impl<'a> BindingsBuilder<'a> {
                 // a relation between two names.
                 let exhaustive_key = if !exhaustive {
                     self.write_test_path(
-                        &mem::take(&mut latest_false_path),
+                        mem::take(&mut latest_false_path),
                         NarrowUseLocation::End(if_range),
                     );
                     let narrow_entries = self.build_narrow_entries(&negated_prev_ops);
@@ -2140,7 +2126,7 @@ impl<'a> BindingsBuilder<'a> {
                         )),
                         None => exhaustive_key,
                     };
-                    self.finish_non_exhaustive_fork(latest_false_path.narrows(), fall_through_key);
+                    self.finish_non_exhaustive_fork(&NarrowOps::new(), fall_through_key);
                 }
                 self.scopes
                     .add_guarded_initializations(guarded_initializations);

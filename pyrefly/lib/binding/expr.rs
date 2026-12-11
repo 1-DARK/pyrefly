@@ -621,7 +621,7 @@ impl<'a> BindingsBuilder<'a> {
             // true.
             for x in comp.ifs.iter_mut() {
                 let bound = self.bind_test(x, &mut usage.as_condition());
-                self.write_test_path(&bound.true_path, NarrowUseLocation::Span(comp.range));
+                self.write_test_path(bound.true_path, NarrowUseLocation::Span(comp.range));
             }
         }
     }
@@ -803,7 +803,7 @@ impl<'a> BindingsBuilder<'a> {
     }
 
     /// Continue with `path` for evaluating `branch` (see `bind_narrow_ops_for_branch`).
-    fn write_test_path_for_branch(&mut self, path: &TestPath, branch: &Expr) {
+    fn write_test_path_for_branch(&mut self, path: TestPath, branch: &Expr) {
         self.bind_narrow_ops_for_branch(path.narrows(), branch);
     }
 
@@ -944,7 +944,7 @@ impl<'a> BindingsBuilder<'a> {
                         if Ast::expr_contains_yield(&x.orelse) {
                             self.scopes.mark_has_yield_in_dead_code();
                         }
-                        self.write_test_path_for_branch(&bound.true_path, &x.body);
+                        self.write_test_path_for_branch(bound.true_path, &x.body);
                         self.ensure_expr(&mut x.body, usage);
                         self.finish_branch();
                     }
@@ -954,15 +954,15 @@ impl<'a> BindingsBuilder<'a> {
                         }
                         self.abandon_branch();
                         self.start_branch();
-                        self.write_test_path_for_branch(&bound.false_path, &x.orelse);
+                        self.write_test_path_for_branch(bound.false_path, &x.orelse);
                         self.ensure_expr(&mut x.orelse, usage);
                         self.finish_branch();
                     }
                     None => {
-                        self.write_test_path_for_branch(&bound.true_path, &x.body);
+                        self.write_test_path_for_branch(bound.true_path, &x.body);
                         self.ensure_expr(&mut x.body, usage);
                         self.next_branch();
-                        self.write_test_path_for_branch(&bound.false_path, &x.orelse);
+                        self.write_test_path_for_branch(bound.false_path, &x.orelse);
                         self.ensure_expr(&mut x.orelse, usage);
                         self.finish_branch();
                     }
