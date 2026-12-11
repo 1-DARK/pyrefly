@@ -3709,7 +3709,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         res: &mut Vec<AttrInfo>,
     ) {
         self.completions_class(cls.class_object(), expected_attribute_name, res);
-        if let Some(queryset) = cls.django_queryset() {
+        if let Some(queryset) = self.django_forwarded_queryset(cls) {
             let mut forwarded = Vec::new();
             self.completions_class(
                 queryset.class_object(),
@@ -3718,9 +3718,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             );
             for info in forwarded {
                 if !res.iter().any(|existing| existing.name == info.name)
-                    && self
-                        .get_django_instance_attribute(cls, &info.name)
-                        .is_some()
+                    && self.get_instance_attribute(cls, &info.name).is_some()
                 {
                     res.push(info);
                 }

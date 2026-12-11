@@ -1318,6 +1318,24 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             .map(|base| base.substitute_with(&cls.substitution(), self))
     }
 
+    /// The queryset whose methods instances of `cls` forward, if any. A model's manager carries it
+    /// itself or on its effective base, and other instances find it on their `Manager` base.
+    pub(crate) fn django_forwarded_queryset(&self, cls: &ClassType) -> Option<ClassType> {
+        match cls.django_specialization() {
+            Some(DjangoSpecialization::Queryset(queryset)) => Some(queryset.clone()),
+            Some(DjangoSpecialization::EffectiveBase(base)) => base.django_queryset().cloned(),
+            Some(
+                DjangoSpecialization::TargetPkType(_)
+                | DjangoSpecialization::Field { .. }
+                | DjangoSpecialization::Expression { .. },
+            ) => None,
+            None => self
+                .django_known_base(cls, KnownClass::DjangoManager)?
+                .django_queryset()
+                .cloned(),
+        }
+    }
+
     /// Find a queryset method on an instance of a class that inherits from a manager class that
     /// `from_queryset` returns. Model assignment records the queryset on the instance itself, but
     /// other instances, such as `self` in the class's methods, find it on their `Manager` base.

@@ -3140,6 +3140,47 @@ M.objects.
 }
 
 #[test]
+fn completion_django_from_queryset_manager_subclass_methods() {
+    let code = r#"
+from django.db import models
+
+class Q(models.QuerySet["M"]):
+    def active(self) -> int:
+        return 1
+
+    def _private(self) -> int:
+        return 1
+
+class MManager(models.Manager.from_queryset(Q)):
+    def custom(self) -> None:
+        self.
+#            ^
+
+class M(models.Model):
+    objects = MManager()
+
+M.objects.
+#         ^
+"#;
+    let mut env = django_env();
+    env.add("main", code);
+    let (state, handle) = env.with_default_require_level(Require::Exports).to_state();
+    for cursor in extract_cursors_for_test(code) {
+        let completions = state.transaction().completion(
+            &handle("main"),
+            cursor,
+            ImportFormat::Absolute,
+            true,
+            None,
+        );
+        assert!(completions.iter().any(|item| item.label == "active"));
+        assert!(completions.iter().any(|item| item.label == "custom"));
+        assert!(!completions.iter().any(|item| item.label == "_private"));
+        assert!(!completions.iter().any(|item| item.label == "delete"));
+    }
+}
+
+#[test]
 fn kwargs_completion_pydantic_constructor_ignores_inherited_unannotated_new() {
     let sqlmodel = r#"
 from typing import Any
