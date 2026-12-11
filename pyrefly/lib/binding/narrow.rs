@@ -41,6 +41,7 @@ use ruff_python_ast::comparable::ComparableExpr;
 use ruff_python_ast::name::Name;
 use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
+use ruff_text_size::TextSize;
 use starlark_map::small_map::Entry;
 use starlark_map::small_map::SmallMap;
 use starlark_map::small_set::SmallSet;
@@ -1524,18 +1525,30 @@ impl NarrowOps {
                     Self::new()
                 } else {
                     // Look up the definition of `name`.
-                    let original_expr = match Self::get_original_binding(builder, name) {
-                        Some((_, Some(Binding::NameAssign(name_assign)))) => {
-                            Some(&*name_assign.expr)
-                        }
-                        _ => None,
-                    };
+                    let (original_idx, original_expr) =
+                        match Self::get_original_binding(builder, name) {
+                            Some((idx, Some(Binding::NameAssign(name_assign)))) => {
+                                (Some(idx), Some(&*name_assign.expr))
+                            }
+                            _ => (None, None),
+                        };
+                    let condition_end =
+                        original_expr.map_or(TextSize::default(), |e| e.range().end());
+                    let written_after_read =
+                        original_idx.and_then(|idx| builder.condition_writes.get(&idx));
                     let mut ops = Self::from_expr_helper(builder, original_expr, seen);
                     ops.0 = ops
                         .0
                         .into_iter()
                         .filter_map(|(name, (op, op_range))| {
-                            let op = Self::without_stale_tests(builder, &name, op, op_range)?;
+                            let op = Self::without_stale_tests(
+                                builder,
+                                &name,
+                                op,
+                                op_range,
+                                condition_end,
+                                written_after_read.is_some_and(|names| names.contains(&name)),
+                            )?;
                             Some((name, (op, op_range)))
                         })
                         .collect();
@@ -1599,36 +1612,65 @@ impl NarrowOps {
     /// hold where the condition is read replaced with the unknown test (`Placeholder`), as for an
     /// operand of an `and` that narrows nothing. Both paths of the condition stay sound: after
     /// `ok = x is not None and x in xs`, `ok` narrows `x` where it is true and nothing where it is
-    /// false. Returns `None` if no test still holds.
+    /// false. Returns `None` if no test still holds. The condition that made `op` ends at
+    /// `condition_end`, and `written_in_condition` says whether it assigns `name` after reading it.
     fn without_stale_tests(
         builder: &BindingsBuilder,
         name: &Name,
         op: NarrowOp,
         op_range: TextRange,
+        condition_end: TextSize,
+        written_in_condition: bool,
     ) -> Option<NarrowOp> {
         let without_stale_subtests = |ops: Vec<NarrowOp>| {
             let mut any_holds = false;
             let ops = ops
                 .into_iter()
-                .map(
-                    |op| match Self::without_stale_tests(builder, name, op, op_range) {
+                .map(|op| {
+                    match Self::without_stale_tests(
+                        builder,
+                        name,
+                        op,
+                        op_range,
+                        condition_end,
+                        written_in_condition,
+                    ) {
                         Some(op) => {
                             any_holds = true;
                             op
                         }
                         None => NarrowOp::Atomic(None, AtomicNarrowOp::Placeholder),
-                    },
-                )
+                    }
+                })
                 .collect();
             any_holds.then_some(ops)
         };
         match op {
             NarrowOp::And(ops) => without_stale_subtests(ops).map(NarrowOp::And),
             NarrowOp::Or(ops) => without_stale_subtests(ops).map(NarrowOp::Or),
-            // A facet subject means we're narrowing something like an attribute or a dict item.
-            NarrowOp::Atomic(Some(_), _) => None,
-            NarrowOp::Atomic(None, ref atomic) => {
-                let holds = Self::op_is_still_valid(builder, name, atomic, op_range);
+            // Writing or deleting an attribute of `name` binds `name` again, which the check sees,
+            // but deleting an item does not, so a facet is checked only if it is a chain of
+            // attributes.
+            NarrowOp::Atomic(Some(ref facet), _)
+                if !matches!(facet.origin, FacetOrigin::Direct)
+                    || facet
+                        .chain
+                        .facets()
+                        .iter()
+                        .any(|kind| !matches!(kind, UnresolvedFacetKind::Attribute(_))) =>
+            {
+                None
+            }
+            NarrowOp::Atomic(ref facet, ref atomic) => {
+                let holds = Self::op_is_still_valid(
+                    builder,
+                    name,
+                    facet.is_some(),
+                    atomic,
+                    op_range,
+                    condition_end,
+                    written_in_condition,
+                );
                 holds.then_some(op)
             }
         }
@@ -1637,8 +1679,11 @@ impl NarrowOps {
     fn op_is_still_valid(
         builder: &BindingsBuilder,
         name: &Name,
+        is_facet: bool,
         op: &AtomicNarrowOp,
         op_range: TextRange,
+        condition_end: TextSize,
+        written_in_condition: bool,
     ) -> bool {
         // Check (1) if `op` checks a property of `name` that can't be invalidated without
         // reassigning `name` and (2) whether `name` is reassigned after `op` is computed.
@@ -1685,15 +1730,15 @@ impl NarrowOps {
             | AtomicNarrowOp::Placeholder
             | AtomicNarrowOp::ClassCoverageGate(..)
             | AtomicNarrowOp::ClassCoverageGateNeg(..) => {
-                match builder.scopes.binding_idx_for_name(name) {
-                    // Make sure the last definition of `name` is before the narrowing
-                    // operation, so we know `name` hasn't been redefined post-narrowing.
-                    // A name read through all of its definitions in an enclosing scope
-                    // (`Anywhere`) may be assigned after a condition outside this scope, such
-                    // as one before the definition of a nested function.
-                    Some((FlowIdx::Key(idx), _)) => {
+                // Make sure the last definition of `name` is before the narrowing operation, so
+                // we know `name` hasn't been redefined post-narrowing. A name read through all of
+                // its definitions in an enclosing scope (`Anywhere`) may be assigned after a
+                // condition outside this scope, such as one before the definition of a nested
+                // function.
+                let is_before = |idx: Option<FlowIdx>, end: TextSize| match idx {
+                    Some(FlowIdx::Key(idx)) => {
                         let key = builder.idx_to_key(idx);
-                        key.range().end() <= op_range.start()
+                        key.range().end() <= end
                             && !(matches!(key, Key::Anywhere(..))
                                 && !builder
                                     .scopes
@@ -1701,9 +1746,25 @@ impl NarrowOps {
                                     .contains_range(op_range))
                     }
                     // The loop the narrow is in may redefine the name.
-                    Some((FlowIdx::LoopHead(_), _)) => false,
+                    Some(FlowIdx::LoopHead(_)) => false,
                     None => true,
+                };
+                if !is_facet {
+                    return is_before(
+                        builder.scopes.binding_idx_for_name(name).map(|(idx, _)| idx),
+                        op_range.start(),
+                    );
                 }
+                // A test of an attribute of `name` is stale once `name`, the attribute, or an
+                // attribute before it in the chain is written after the test. Within the condition
+                // the only writes are walruses, which assign names, and the binder records which
+                // names the condition writes after first reading them (`condition_writes`): the
+                // condition's own merges and narrows of `name` bind after the test without writing
+                // it, so its bindings alone cannot tell. After the condition, an attribute is
+                // written through a narrow of `name`, so its latest narrow, as well as its value,
+                // must come before the condition ends.
+                !written_in_condition
+                    && is_before(builder.scopes.current_idx_for_name(name), condition_end)
             }
             _ => false,
         }

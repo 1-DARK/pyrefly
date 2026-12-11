@@ -4187,6 +4187,22 @@ def f(x: int | None) -> None:
         y = 1
     if ok:
         print(y)
+class Box:
+    flag: bool
+def cond() -> bool: ...
+def attribute(b: Box) -> None:
+    ok = b.flag or cond()
+    if ok:
+        y = 1
+    if ok:
+        print(y)
+def negated_attribute(b: Box) -> None:
+    ok = isinstance(b.flag, bool)
+    if not ok:
+        y = 1
+    if ok:
+        return
+    print(y)
 "#,
 );
 
@@ -4208,6 +4224,106 @@ def disjunction(x: int | None, xs: list[int]) -> None:
         assert_type(x, int | None)
     else:
         assert_type(x, int)
+"#,
+);
+
+// A stored condition narrows an attribute of a name as long as neither it nor the attributes before
+// it are written after the test, inside the condition or after it. It does not narrow an item,
+// which `del` can remove without binding the name again.
+testcase!(
+    test_stored_condition_narrows_attribute,
+    r#"
+from typing import assert_type
+class Box:
+    item: int | None
+    items: dict[str, int | None]
+class Crate:
+    box: Box
+def make() -> Box: ...
+def make_crate() -> Crate: ...
+def other() -> bool: ...
+def use(x: Box) -> bool: ...
+def attribute(b: Box) -> None:
+    ok = b.item is not None and other()
+    if ok:
+        assert_type(b.item, int)
+def attribute_written(b: Box) -> None:
+    ok = b.item is not None
+    b.item = None
+    if ok:
+        assert_type(b.item, None)
+def base_reassigned(b: Box, c: Box) -> None:
+    ok = b.item is not None
+    b = c
+    if ok:
+        assert_type(b.item, int | None)
+def stale_test(b: Box, xs: list[int]) -> None:
+    ok = b.item is not None and b.item in xs
+    if ok:
+        assert_type(b.item, int)
+    else:
+        assert_type(b.item, int | None)
+def item(b: Box) -> None:
+    ok = b.items["k"] is not None
+    del b.items["k"]
+    if ok:
+        assert_type(b.items["k"], int | None)
+def nested(b: Box) -> None:
+    ok = b.item is not None
+    def inner() -> None:
+        if ok:
+            assert_type(b.item, int)
+def nested_base_reassigned(b: Box, c: Box) -> None:
+    ok = b.item is not None
+    def inner() -> None:
+        if ok:
+            assert_type(b.item, int | None)
+    b = c
+def base_reassigned_after_test(b: Box) -> None:
+    ok = b.item is not None and (b := make())
+    if ok:
+        assert_type(b.item, int | None)
+def base_reassigned_before_test(b: Box) -> None:
+    ok = (b := make()) and b.item is not None
+    if ok:
+        assert_type(b.item, int)
+def base_reassigned_in_test(b: Box) -> None:
+    ok = (b := make()).item is not None
+    if ok:
+        assert_type(b.item, int | None)
+def base_reassigned_in_comprehension_after_test(b: Box) -> None:
+    ok = b.item is not None and [(b := make()) for _ in range(1)]
+    if ok:
+        assert_type(b.item, int | None)
+def base_reassigned_in_lambda_default_after_test(b: Box) -> None:
+    ok = b.item is not None and (lambda x=(b := make()): x)
+    if ok:
+        assert_type(b.item, int | None)
+def base_reassigned_in_lambda_body(b: Box) -> None:
+    ok = b.item is not None and (lambda: (b := make()))
+    if ok:
+        assert_type(b.item, int)
+def base_reassigned_in_lambda_default_in_comprehension(b: Box) -> None:
+    ok = b.item is not None and [(lambda x=(b := make()): x) for _ in range(1)]
+    if ok:
+        assert_type(b.item, int | None)
+def base_reassigned_in_f_string(b: Box) -> None:
+    ok = b.item is not None and f"{(b := make())}"
+    if ok:
+        assert_type(b.item, int | None)
+def base_reassigned_in_keyword_argument(b: Box) -> None:
+    ok = b.item is not None and use(x=(b := make()))
+    if ok:
+        assert_type(b.item, int | None)
+def prefix_reassigned_after_test(c: Crate) -> None:
+    ok = c.box.item is not None and (c := make_crate())
+    if ok:
+        assert_type(c.box.item, int | None)
+def prefix_written(c: Crate, b: Box) -> None:
+    ok = c.box.item is not None
+    c.box = b
+    if ok:
+        assert_type(c.box.item, int | None)
 "#,
 );
 

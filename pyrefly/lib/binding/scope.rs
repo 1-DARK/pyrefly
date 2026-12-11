@@ -3796,6 +3796,11 @@ impl Scopes {
         Some((value.idx, value.style.clone()))
     }
 
+    /// The latest binding of `name`: its most recent narrow, or else its value.
+    pub(crate) fn current_idx_for_name(&self, name: &Name) -> Option<FlowIdx> {
+        Some(self.get_flow_info(name)?.idx())
+    }
+
     /// True when the currently visible binding is the module scope's binding.
     pub(crate) fn current_binding_is_module_binding(&self, name: &Name) -> bool {
         let Some((current_idx, _)) = self.binding_idx_for_name(name) else {

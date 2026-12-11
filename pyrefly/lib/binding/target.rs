@@ -10,17 +10,22 @@ use pyrefly_python::ast::Ast;
 use pyrefly_python::short_identifier::ShortIdentifier;
 use pyrefly_types::class::AttrsFieldSpecifierKind;
 use pyrefly_types::quantified::QuantifiedAnchor;
+use pyrefly_util::visit::Visit;
 use ruff_python_ast::BoolOp;
 use ruff_python_ast::Expr;
 use ruff_python_ast::ExprAttribute;
 use ruff_python_ast::ExprBinOp;
+use ruff_python_ast::ExprContext;
 use ruff_python_ast::ExprName;
 use ruff_python_ast::ExprSubscript;
 use ruff_python_ast::Identifier;
 use ruff_python_ast::Operator;
+use ruff_python_ast::name::Name;
 use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
 use starlark_map::Hashed;
+use starlark_map::small_map::SmallMap;
+use starlark_map::small_set::SmallSet;
 
 use crate::binding::binding::AnnotationStyle;
 use crate::binding::binding::AssignToAttribute;
@@ -646,6 +651,41 @@ impl<'a> BindingsBuilder<'a> {
         }
     }
 
+    /// The names that `expr`, which has just been bound, assigns with walruses after first reading
+    /// them, given that the walruses it bound recorded their targets from `walruses` on. A write
+    /// gives a name a new value in this scope's flow, while a merge of its narrows does not, so a
+    /// target is assigned after its first read if its value at that read is not its value now. This
+    /// leaves it to the binder to decide where each walrus assigns: in this scope from a
+    /// comprehension or a lambda's defaults, but not from a lambda's body. A traversal of `expr`
+    /// finds the first read: it does not reach the defaults of a lambda, but it reaches every read
+    /// that narrowing tests.
+    fn names_written_after_read(&mut self, expr: &Expr, walruses: usize) -> SmallSet<Name> {
+        fn first_reads<'e>(expr: &'e Expr, reads: &mut SmallMap<Name, &'e ExprName>) {
+            if let Expr::Name(x) = expr
+                && x.ctx == ExprContext::Load
+            {
+                let first = reads.entry(x.id.clone()).or_insert(x);
+                if x.range.start() < first.range.start() {
+                    *first = x;
+                }
+            }
+            expr.recurse(&mut |child| first_reads(child, reads));
+        }
+        let targets: SmallSet<Name> = self.walrus_targets.drain(walruses..).collect();
+        let mut reads = SmallMap::new();
+        first_reads(expr, &mut reads);
+        targets
+            .into_iter()
+            .filter(|name| {
+                reads.get(name).is_some_and(|read| {
+                    let at_read = self.value_idx_at_name_read(ShortIdentifier::expr_name(read));
+                    let now = self.scopes.binding_idx_for_name(name).map(|(idx, _)| idx);
+                    !matches!((at_read, now), (Some(at_read), Some(now)) if self.flow_idx_is(name, now, at_read))
+                })
+            })
+            .collect()
+    }
+
     /// Handle single assignment: this is closely related to `bind_target_name`, but
     /// handles additional concerns (such as type alias logic) that don't apply to
     /// other target name assignments.
@@ -719,6 +759,8 @@ impl<'a> BindingsBuilder<'a> {
         let scope_idx = current.idx();
         let type_alias_index = is_definitely_type_alias.then(|| self.type_alias_index(name));
         let mut tparams = None;
+        // The names the value assigns after reading them (see `NarrowOps::without_stale_tests`).
+        let mut written_after_read = SmallSet::new();
         if ensure_assigned {
             if let Some(type_alias_index) = type_alias_index {
                 let mut legacy = LegacyTParamCollector::new(
@@ -737,7 +779,11 @@ impl<'a> BindingsBuilder<'a> {
             } else if has_typeform_annotation && value.is_string_literal_expr() {
                 self.ensure_type(&mut value, None, Evaluation::Eager);
             } else {
+                let walruses = self.walrus_targets.len();
                 self.ensure_expr(&mut value, current.usage());
+                if self.walrus_targets.len() > walruses {
+                    written_after_read = self.names_written_after_read(&value, walruses);
+                }
             }
         }
         self.ensure_attrs_specifier_type_forward_ref(value.as_mut());
@@ -788,6 +834,9 @@ impl<'a> BindingsBuilder<'a> {
         // Compute def_idx before building the binding, since the NameAssign needs
         // its own idx for partial type inference support.
         let def_idx = current.into_idx();
+        if !written_after_read.is_empty() {
+            self.condition_writes.insert(def_idx, written_after_read);
+        }
         // Only an in-class-body `field()`/`attr.ib()` is an attrs field specifier; gating on the
         // class body keeps this off the hot path for ordinary assignments.
         let attrs_field_specifier = if let Expr::Call(call) = value.as_ref()

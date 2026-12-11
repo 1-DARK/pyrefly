@@ -674,6 +674,13 @@ pub(crate) struct BindingsBuilder<'a> {
     /// The range of the boolean operation whose value was bound last, its operator, and the names
     /// that its path through every operand initializes and the merge after it does not.
     pub(crate) bool_op_initializations: Option<(TextRange, BoolOp, Vec<Name>)>,
+    /// For each name assignment whose value assigns names with walruses after reading them, those
+    /// names, which a condition stored in the name can no longer narrow by their attributes (see
+    /// `NarrowOps::without_stale_tests`).
+    pub(crate) condition_writes: SmallMap<Idx<Key>, SmallSet<Name>>,
+    /// The targets of the walruses bound so far, in the order they were bound, from which an
+    /// assignment takes those its value bound.
+    pub(crate) walrus_targets: Vec<Name>,
     /// The `Key::PromotedRead` each promoted key's reads share, by the key it promotes.
     promoted_reads: SmallMap<Idx<Key>, Idx<Key>>,
     /// Yield and yield-from indices for lambdas that contain yields.
@@ -1298,6 +1305,8 @@ impl Bindings {
             deferred_captures: Vec::new(),
             checked_reads: Vec::new(),
             bool_op_initializations: None,
+            condition_writes: SmallMap::new(),
+            walrus_targets: Vec::new(),
             promoted_reads: SmallMap::new(),
             lambda_yield_keys: Vec::new(),
             owned_lambda_params: SmallMap::new(),

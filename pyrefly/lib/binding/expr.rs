@@ -1180,6 +1180,9 @@ impl<'a> BindingsBuilder<'a> {
                 self.bind_target_with_expr(&mut x.target, &mut x.value, &|expr, ann| {
                     Binding::Expr(ann, Box::new(expr.clone()))
                 });
+                if let Expr::Name(name) = &*x.target {
+                    self.walrus_targets.push(name.id.clone());
+                }
                 // PEP 572: walrus operators inside comprehensions bind to
                 // the enclosing (non-comprehension) scope.
                 if self.scopes.in_comprehension()

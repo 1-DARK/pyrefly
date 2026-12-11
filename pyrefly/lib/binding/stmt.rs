@@ -41,6 +41,7 @@ use ruff_python_ast::ExprNumberLiteral;
 use ruff_python_ast::ExprSet;
 use ruff_python_ast::ExprStarred;
 use ruff_python_ast::ExprTuple;
+use ruff_python_ast::ExprUnaryOp;
 use ruff_python_ast::Identifier;
 use ruff_python_ast::Pattern;
 use ruff_python_ast::Stmt;
@@ -49,6 +50,7 @@ use ruff_python_ast::StmtFor;
 use ruff_python_ast::StmtImportFrom;
 use ruff_python_ast::StmtReturn;
 use ruff_python_ast::StmtWhile;
+use ruff_python_ast::UnaryOp;
 use ruff_python_ast::name::Name;
 use ruff_python_ast::visitor::Visitor;
 use ruff_python_ast::visitor::walk_expr;
@@ -1981,13 +1983,25 @@ impl<'a> BindingsBuilder<'a> {
                     };
                     negated_prev_ops.and_all(test_ops.negate());
                     // The narrows that hold exactly when this suite runs, if there are any. A stored
-                    // condition decides the suite through its own name: the narrows it carries for
-                    // other names follow from that name's test.
+                    // condition, or its negation, decides the suite through its own name: the narrows
+                    // it carries for other names follow from that name's test.
                     let guard_ops = match &test {
                         Some(test) if previous_test.is_none() => {
                             let mut false_ops = test_ops.negate();
                             let mut true_ops = test_ops;
-                            if let Expr::Name(name) = test {
+                            let stored_condition = match test {
+                                Expr::Name(name) => Some(name),
+                                Expr::UnaryOp(ExprUnaryOp {
+                                    op: UnaryOp::Not,
+                                    operand,
+                                    ..
+                                }) => match &**operand {
+                                    Expr::Name(name) => Some(name),
+                                    _ => None,
+                                },
+                                _ => None,
+                            };
+                            if let Some(name) = stored_condition {
                                 true_ops.0.retain(|subject, _| *subject == name.id);
                                 false_ops.0.retain(|subject, _| *subject == name.id);
                             }
