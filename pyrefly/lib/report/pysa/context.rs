@@ -118,7 +118,7 @@ impl<'a> PysaResolver<'a> {
     /// checked in the current module's Python environment.
     pub(crate) fn imported_handle(&self, module: &Module) -> Handle {
         self.transaction
-            .imported_handle(&self.current_handle, module.name(), module.path().dupe())
+            .imported_handle(&self.current_handle, module.key())
     }
 
     /// Resolve pysa solutions for a given module, demanding it to Solutions
@@ -138,11 +138,9 @@ impl<'a> PysaResolver<'a> {
     /// as the current module imports it, which can be a copy checked in the current module's
     /// Python environment.
     pub(crate) fn class_id(&self, class: &Class) -> ClassId {
-        let handle = self.transaction.imported_handle(
-            &self.current_handle,
-            class.module_name(),
-            class.module_path().dupe(),
-        );
+        let handle = self
+            .transaction
+            .imported_handle(&self.current_handle, class.module_key());
         let metadata = self
             .transaction
             .get_bindings_metadata(&handle)

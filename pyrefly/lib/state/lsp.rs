@@ -2219,11 +2219,7 @@ impl<'a> Transaction<'a> {
     /// ranges read from current class metadata: a `Class` keeps the `Module` from when its type
     /// was solved, and a module is not rechecked when a dependency only moves code around.
     fn class_module(&self, handle: &Handle, cls: &Class) -> Option<Module> {
-        self.get_module_info(&self.imported_handle(
-            handle,
-            cls.module_name(),
-            cls.module_path().dupe(),
-        ))
+        self.get_module_info(&self.imported_handle(handle, cls.module_key()))
     }
 
     /// The references in `references_by_module` that point at the definition at `definition_range`
@@ -4123,11 +4119,7 @@ impl<'a> Transaction<'a> {
         };
 
         if let Some(func_id) = metadata.kind.as_func_def_id() {
-            let def_handle = self.imported_handle(
-                handle,
-                func_id.module_name(),
-                func_id.module_key().path().dupe(),
-            );
+            let def_handle = self.imported_handle(handle, func_id.module_key());
             // The binding table already holds the `def` name, so this stays a
             // read-only lookup with nothing to solve.
             let Some(answers) = self.get_answers(&def_handle) else {

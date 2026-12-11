@@ -114,6 +114,26 @@ impl Ord for ModuleKey {
     }
 }
 
+impl PartialOrd for ExactModuleKey {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// Orders by name and then by exact path, which is the same in every run. Unlike `ModuleKey`, the
+/// in-memory and on-disk versions of a file are ordered apart.
+impl Ord for ExactModuleKey {
+    fn cmp(&self, other: &Self) -> Ordering {
+        if self.0 == other.0 {
+            return Ordering::Equal;
+        }
+        let (this, other) = (self.0.deref_static(), other.0.deref_static());
+        this.name
+            .cmp(&other.name)
+            .then_with(|| this.path.cmp(&other.path))
+    }
+}
+
 impl Debug for ModuleKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_tuple("ModuleKey")
@@ -170,6 +190,7 @@ mod tests {
         // The same module, but two modules to look up.
         assert_eq!(disk, memory);
         assert_ne!(disk.exact(), memory.exact());
+        assert_ne!(disk.exact().cmp(&memory.exact()), Ordering::Equal);
         assert_eq!(
             disk.exact(),
             ModuleKey::new(name, &ModulePath::filesystem(PathBuf::from("a/foo.py"))).exact()

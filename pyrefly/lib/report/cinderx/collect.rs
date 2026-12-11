@@ -13,7 +13,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use dupe::Dupe;
 use pyrefly_build::handle::Handle;
 use pyrefly_graph::index::Idx;
 use pyrefly_python::ast::Ast;
@@ -162,8 +161,7 @@ fn lookup_attr_type(
         Type::ClassType(ct) | Type::SelfType(ct) => ct.class_object(),
         _ => return None,
     };
-    let class_handle =
-        transaction.imported_handle(handle, class.module_name(), class.module_path().dupe());
+    let class_handle = transaction.imported_handle(handle, class.module_key());
     let class_answers = transaction.get_answers(&class_handle)?;
     let class_bindings = class_answers.bindings();
     let key = KeyClassField(class.index(), attr.attr.id.clone());

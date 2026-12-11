@@ -1393,11 +1393,7 @@ impl<'a> Transaction<'a> {
         source_handle: &Handle,
         class: &Class,
     ) -> Option<ClassFields> {
-        let handle = self.imported_handle(
-            source_handle,
-            class.module_name(),
-            class.module_path().dupe(),
-        );
+        let handle = self.imported_handle(source_handle, class.module_key());
         Some(
             self.get_bindings_metadata(&handle)?
                 .get_class_checked(class.index())?
@@ -1655,18 +1651,13 @@ impl<'a> Transaction<'a> {
     /// The handle of the module `module` at `path`, looked up from `importer`. Every lookup from
     /// `importer` into another module uses it, whether or not `importer` imports that module, so
     /// that all of them reach the same module.
-    pub(crate) fn imported_handle(
-        &self,
-        importer: &Handle,
-        module: ModuleName,
-        path: ModulePath,
-    ) -> Handle {
+    pub(crate) fn imported_handle(&self, importer: &Handle, module: ModuleKey) -> Handle {
         let config = self
             .get_config(importer)
             .unwrap_or_else(|| self.data.state.get_config(importer));
         self.data
             .state
-            .imported_handle_with_config(importer, &config, module, path)
+            .imported_handle_with_config(importer, &config, module)
     }
 
     /// Compute transitive dependency closure for the given handle.
@@ -1797,9 +1788,11 @@ impl<'a> Transaction<'a> {
                 .find_import(module, Some(handle.path()), Some(&self.timing)),
         };
         path.map(|path| {
-            self.data
-                .state
-                .imported_handle_with_config(handle, &config, module, path)
+            self.data.state.imported_handle_with_config(
+                handle,
+                &config,
+                ModuleKey::new(module, &path),
+            )
         })
     }
 
@@ -1823,9 +1816,11 @@ impl<'a> Transaction<'a> {
                 Some(&self.timing),
             )
             .map(|path| {
-                self.data
-                    .state
-                    .imported_handle_with_config(handle, &config, module, path)
+                self.data.state.imported_handle_with_config(
+                    handle,
+                    &config,
+                    ModuleKey::new(module, &path),
+                )
             })
     }
 
@@ -1850,9 +1845,11 @@ impl<'a> Transaction<'a> {
                 ),
         };
         path.map(|path| {
-            self.data
-                .state
-                .imported_handle_with_config(handle, &config, module, path)
+            self.data.state.imported_handle_with_config(
+                handle,
+                &config,
+                ModuleKey::new(module, &path),
+            )
         })
     }
 
@@ -1975,8 +1972,7 @@ impl<'a> Transaction<'a> {
                         self.data.state.imported_handle_with_config(
                             &module_data.handle,
                             &config,
-                            *module_name,
-                            path,
+                            ModuleKey::new(*module_name, &path),
                         )
                     });
                 if *cached != fresh {
@@ -2526,8 +2522,7 @@ impl<'a> Transaction<'a> {
                 let other_handle = self.data.state.imported_handle_with_config(
                     handle,
                     &config,
-                    *other_module,
-                    other_path,
+                    ModuleKey::new(*other_module, &other_path),
                 );
                 self.lookup_export_location(&other_handle, actual_name)
             }
@@ -3681,8 +3676,7 @@ impl TransactionTypeEnv<'_> {
 
     /// The handle of `module`, as imported by the module of this env.
     fn module_handle(&self, module: ModuleKey) -> Handle {
-        self.transaction
-            .imported_handle(&self.handle, module.name(), module.path().dupe())
+        self.transaction.imported_handle(&self.handle, module)
     }
 }
 
@@ -3876,8 +3870,7 @@ impl<'a> TransactionHandle<'a> {
         self.transaction.data.state.imported_handle_with_config(
             &self.module_data.handle,
             &self.module_data.config.read(),
-            key.name(),
-            key.path().dupe(),
+            key,
         )
     }
 
@@ -3925,8 +3918,7 @@ impl<'a> TransactionHandle<'a> {
                                 self.transaction.data.state.imported_handle_with_config(
                                     &self.module_data.handle,
                                     &config,
-                                    module,
-                                    path,
+                                    ModuleKey::new(module, &path),
                                 )
                             });
                         let fi_ns = fi_start.elapsed().as_nanos() as u64;
@@ -3943,8 +3935,7 @@ impl<'a> TransactionHandle<'a> {
                         finding
                     }
                 };
-                handle
-                    .map(|handle| resolve(ModuleKey::new(module, handle.path()), &|| handle.dupe()))
+                handle.map(|handle| resolve(handle.key(), &|| handle.dupe()))
             }
         }
     }
@@ -4379,7 +4370,7 @@ impl<'a> LookupAnswer for TransactionHandle<'a> {
                 // The caller records the dependency on each module's relation index.
                 self.get_module(LookupModule::Import(module), ModuleDep::Exists)
                     .finding()
-                    .map(|module_data| ModuleKey::new(module, module_data.handle.path()))
+                    .map(|module_data| module_data.handle.key())
             })
             .collect()
     }
@@ -4761,10 +4752,9 @@ impl State {
         &self,
         importer: &Handle,
         importer_config: &ConfigFile,
-        module: ModuleName,
-        path: ModulePath,
+        module: ModuleKey,
     ) -> Handle {
-        let handle = Handle::new(module, path, importer.sys_info().dupe());
+        let handle = Handle::from_key(module, importer.sys_info().dupe());
         // The importer's site-package path: the one on its handle if it is itself checked in an
         // importer's environment, or its config's otherwise.
         let importer_env = importer.importer_site_package_path();

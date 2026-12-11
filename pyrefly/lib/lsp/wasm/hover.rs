@@ -565,8 +565,7 @@ fn docstring_for_class_object_type(
         },
         _ => return None,
     };
-    let definition_handle =
-        transaction.imported_handle(handle, qname.module_name(), qname.module_path().dupe());
+    let definition_handle = transaction.imported_handle(handle, qname.module().key());
     let module = transaction.get_module_info(&definition_handle)?;
     // Exported classes retain their docstring range after their AST is evicted.
     let range = if let Some(ExportLocation::ThisModule(export)) =
@@ -1499,8 +1498,7 @@ pub(crate) fn func_def_doc_ranges(
 ) -> Option<(DocRanges, Module)> {
     let env = transaction.type_env(handle);
     let qname = &func_id.def(&env).qname;
-    let definition_handle =
-        transaction.imported_handle(handle, qname.module_name(), qname.module_path().dupe());
+    let definition_handle = transaction.imported_handle(handle, qname.module().key());
     let module = transaction.get_module_info(&definition_handle)?;
     let ast = transaction.get_ast_or_parse_module(handle, &module);
     let function = Ast::locate_node(ast.as_ref(), qname.range().start())
