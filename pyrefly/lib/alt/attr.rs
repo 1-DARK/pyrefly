@@ -1174,37 +1174,48 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             TypeCheckContext::of_kind(TypeCheckKind::Attribute(attr_name.clone()))
                 .with_context(context.map(|ctx| ctx()))
         };
+        // Members of a union base often declare the attribute with the same type. Checking `got`
+        // once per distinct declared type keeps the check linear in the size of the union, even
+        // when `got` itself reads the attribute from the same union.
+        let mut checked_declared: SmallMap<Type, (Type, Type)> = SmallMap::new();
         // Map over every setter before deciding whether to narrow, so that `got` is checked
         // against all of them.
         let results = setters.into_map(|setter| match setter? {
             AttrSetter::Declared { ty, narrow } => {
-                // A value matching any branch of an `Overloaded` attribute can be assigned to it.
-                let ty = if let Type::Overloaded(branches) = &ty
-                    && let Some(branch) = branches.iter().find(|branch| match got {
-                        TypeOrExpr::Expr(got) => {
-                            let branch_errors = self.error_collector();
-                            self.expr_check(
-                                got,
-                                Some((branch, &type_check_context)),
-                                &branch_errors,
-                            );
-                            !branch_errors.has_hard()
-                        }
-                        TypeOrExpr::Type(got, _) => self.is_subset_eq(got, branch),
-                    }) {
-                    branch.clone()
-                } else {
-                    ty
-                };
-                let got_ty = match got {
-                    TypeOrExpr::Expr(got) => {
-                        self.expr_check(got, Some((&ty, &type_check_context)), errors)
-                    }
-                    TypeOrExpr::Type(got, _) => {
-                        self.check_type(got, &ty, range, errors, &type_check_context);
-                        got.clone()
-                    }
-                };
+                let (ty, got_ty) = checked_declared
+                    .entry(ty.clone())
+                    .or_insert_with(|| {
+                        // A value matching any branch of an `Overloaded` attribute can be
+                        // assigned to it.
+                        let ty = if let Type::Overloaded(branches) = &ty
+                            && let Some(branch) = branches.iter().find(|branch| match got {
+                                TypeOrExpr::Expr(got) => {
+                                    let branch_errors = self.error_collector();
+                                    self.expr_check(
+                                        got,
+                                        Some((branch, &type_check_context)),
+                                        &branch_errors,
+                                    );
+                                    !branch_errors.has_hard()
+                                }
+                                TypeOrExpr::Type(got, _) => self.is_subset_eq(got, branch),
+                            }) {
+                            branch.clone()
+                        } else {
+                            ty.clone()
+                        };
+                        let got_ty = match got {
+                            TypeOrExpr::Expr(got) => {
+                                self.expr_check(got, Some((&ty, &type_check_context)), errors)
+                            }
+                            TypeOrExpr::Type(got, _) => {
+                                self.check_type(got, &ty, range, errors, &type_check_context);
+                                got.clone()
+                            }
+                        };
+                        (ty, got_ty)
+                    })
+                    .clone();
                 let narrow_ty = match narrow {
                     AttrNarrowing::Always => Some(got_ty.clone()),
                     AttrNarrowing::Never => None,
