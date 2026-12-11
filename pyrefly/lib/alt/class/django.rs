@@ -389,7 +389,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let Some(attributes) = attributes else {
             return result;
         };
-        let mut queryset = match result {
+        let queryset = match result {
             Type::ClassType(queryset) => queryset,
             result => return result,
         };
@@ -433,12 +433,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
         let row = row.clone().with_instance_fields(fields);
         base.targs_mut().as_mut()[1] = self.heap.mk_class_type(row);
-        if queryset.is(KnownClass::DjangoQuerySet) {
-            queryset = base;
-        } else {
-            queryset = queryset.with_django_base(base);
-        }
-        self.heap.mk_class_type(queryset)
+        self.heap.mk_class_type(queryset.with_django_base(base))
     }
 
     /// Preserve constructor arguments whose meaning depends on the receiving query.
@@ -1228,9 +1223,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 self.bind_django_queryset_to_model(queryset.clone(), &model)?,
             );
         }
-        let manager = if manager.class_object() == base.class_object() {
-            base
-        } else if model_parameter.is_some() && queryset.is_none() {
+        let manager = if model_parameter.is_some() && queryset.is_none() {
             manager
         } else {
             // Bare and concretely bound subclasses cannot express rebinding in their arguments,
@@ -1268,12 +1261,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         };
         // `Manager` carries the queryset itself, and a strict subclass carries it on its
         // effective `Manager` base.
-        if manager.is(KnownClass::DjangoManager) {
-            return self.heap.mk_type_of(
-                self.heap
-                    .mk_class_type(manager.with_django_queryset(queryset)),
-            );
-        }
         let Some(base) = self.django_known_base(&manager, KnownClass::DjangoManager) else {
             return result;
         };
@@ -1320,11 +1307,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         {
             base.targs_mut().as_mut()[1] = model.clone();
         }
-        Some(if queryset.is(KnownClass::DjangoQuerySet) {
-            base
-        } else {
-            queryset.with_django_base(base)
-        })
+        Some(queryset.with_django_base(base))
     }
 
     /// Return the effective QuerySet base, including a construction-time specialization.

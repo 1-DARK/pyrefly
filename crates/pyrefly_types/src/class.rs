@@ -731,8 +731,12 @@ impl ClassType {
     }
 
     /// Attach the effective base of a strict subclass of a Django manager or queryset.
-    /// `Manager` and `QuerySet` themselves express their binding in their type arguments.
+    /// `Manager` and `QuerySet` themselves express their binding in their type arguments, so
+    /// `base` replaces an instance of its own class.
     pub fn with_django_base(self, base: ClassType) -> Self {
+        if self.0 == base.0 {
+            return base;
+        }
         assert!(
             !self.is(KnownClass::DjangoManager) && !self.is(KnownClass::DjangoQuerySet),
             "`Manager` and `QuerySet` do not carry a Django effective base"
