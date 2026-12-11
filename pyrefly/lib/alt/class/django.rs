@@ -1321,12 +1321,17 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Find a queryset method on an instance of a class that inherits from a manager class that
     /// `from_queryset` returns. Model assignment records the queryset on the instance itself, but
     /// other instances, such as `self` in the class's methods, find it on their `Manager` base.
+    /// `defining_class` defines the class's member named `name`, if any. As on a model's manager,
+    /// the queryset supplies only missing members and the `BaseManager` methods that return it.
     pub(crate) fn get_django_inherited_queryset_attribute(
         &self,
         cls: &ClassType,
         name: &Name,
+        defining_class: Option<&Class>,
     ) -> Option<ClassAttribute> {
-        if cls.has_instance_specialization() {
+        if cls.has_instance_specialization()
+            || defining_class.is_some_and(|cls| !cls.is(KnownClass::DjangoBaseManager))
+        {
             return None;
         }
         let base = self.django_known_base(cls, KnownClass::DjangoManager)?;

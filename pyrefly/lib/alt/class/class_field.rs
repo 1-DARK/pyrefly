@@ -5974,17 +5974,20 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         name: &Name,
         instance: &Instance,
     ) -> Option<FoundClassAttribute> {
-        self.get_class_member_with_defining_class(cls.class_object(), name)
-            .map(|member| {
-                FoundClassAttribute::declared(
-                    self.as_instance_attribute(name, member.value.as_ref(), instance),
-                    member.defining_class,
-                )
-            })
-            .or_else(|| {
-                self.get_django_inherited_queryset_attribute(cls, name)
-                    .map(FoundClassAttribute::synthesized)
-            })
+        let member = self.get_class_member_with_defining_class(cls.class_object(), name);
+        if let Some(attribute) = self.get_django_inherited_queryset_attribute(
+            cls,
+            name,
+            member.as_ref().map(|member| &member.defining_class),
+        ) {
+            return Some(FoundClassAttribute::synthesized(attribute));
+        }
+        member.map(|member| {
+            FoundClassAttribute::declared(
+                self.as_instance_attribute(name, member.value.as_ref(), instance),
+                member.defining_class,
+            )
+        })
     }
 
     pub(crate) fn get_protocol_attribute(

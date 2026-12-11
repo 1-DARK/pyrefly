@@ -552,6 +552,9 @@ class BookManager(models.Manager.from_queryset(BookQuerySet)):
     def recent(self) -> BookQuerySet:
         return self.published()
 
+    def visible(self) -> BookQuerySet:
+        return self.get_queryset().published()
+
 class Book(models.Model):
     objects = BookManager()
 
@@ -559,6 +562,8 @@ def f(manager: BookManager) -> None:
     assert_type(manager.published(), BookQuerySet)
 
 assert_type(BookManager().published(), BookQuerySet)
+assert_type(BookManager().all(), BookQuerySet)
+assert_type(BookManager().db_manager(), BookManager)
 BookManager().delete()  # E: Object of class `BookManager` has no attribute `delete`
 "#,
 );
