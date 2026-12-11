@@ -258,12 +258,14 @@ fn overridden_method_references_from_unsaved_file() {
 fn rename_from_each_occurrence(files: &[(&str, &str)], name: &str) -> String {
     let root = TempDir::new().unwrap();
     let mut env = TestEnv::new()
+        .with_site_package_paths(vec![root.path().join("site-packages")])
         .with_default_require_level(Require::Indexing)
         .with_run_require(Require::Indexing);
     let mut handles = Vec::new();
     for (file, _) in files {
         let path = root.path().join(file);
-        let module = file.split_once('.').unwrap().0.replace('/', ".");
+        let module = file.strip_prefix("site-packages/").unwrap_or(file);
+        let module = module.split_once('.').unwrap().0.replace('/', ".");
         let module = module.strip_suffix(".__init__").unwrap_or(&module);
         handles.push(Handle::new(
             ModuleName::from_str(module),
@@ -361,22 +363,22 @@ fn rename_from_each_occurrence(files: &[(&str, &str)], name: &str) -> String {
         .join("\n")
 }
 
-/// Applies the reference edits used by rename to a source file, its stub, and a consumer.
-///
-/// The rename starts in `lib.py` unless `shadowing_source` is given. In that case, the rename
-/// starts in `shadow/lib.py`, a module that is also named `lib` but that imports never resolve to.
+/// Applies the reference edits used by rename to a source file `lib.py`, its stub `lib.pyi`, and a
+/// consumer `consumer.py`. The rename starts at `position` in the file `start`, which is one of
+/// them or `shadow/lib.py`: a copy of the source in a module that is also named `lib` but that
+/// imports never resolve to.
 fn rename_paired_symbol(
     source: &str,
     stub: &str,
     consumer: &str,
-    shadowing_source: Option<&str>,
+    start: &str,
     position: usize,
 ) -> Vec<(String, String)> {
     replace_paired_references(
         source,
         stub,
         consumer,
-        shadowing_source,
+        start,
         position,
         ReferenceOptions::textual_only(true),
     )
@@ -388,7 +390,7 @@ fn replace_paired_references(
     source: &str,
     stub: &str,
     consumer: &str,
-    shadowing_source: Option<&str>,
+    start: &str,
     position: usize,
     options: ReferenceOptions,
 ) -> Vec<(String, String)> {
@@ -403,21 +405,18 @@ fn replace_paired_references(
         fs::write(&path, code).unwrap();
         env.add_real_path(name, path);
     }
-    let renamed_path = match shadowing_source {
-        Some(code) => {
-            let path = root.path().join("shadow").join("lib.py");
-            fs::create_dir(path.parent().unwrap()).unwrap();
-            fs::write(&path, code).unwrap();
-            path
-        }
-        None => root.path().join("lib.py"),
-    };
+    fs::create_dir(root.path().join("shadow")).unwrap();
+    fs::write(root.path().join("shadow").join("lib.py"), source).unwrap();
     let (state, handle) = env.to_state();
-    let stub_handle = handle("lib");
+    let module_handle = handle(if start == "consumer.py" {
+        "consumer"
+    } else {
+        "lib"
+    });
     let source_handle = Handle::new(
-        stub_handle.module(),
-        ModulePath::filesystem(renamed_path),
-        *stub_handle.sys_info(),
+        module_handle.module(),
+        ModulePath::filesystem(root.path().join(start)),
+        *module_handle.sys_info(),
     );
     let mut transaction = state.transaction();
     transaction.run(&[source_handle.dupe()], Require::Everything, None);
@@ -462,60 +461,353 @@ fn replace_paired_references(
     result
 }
 
+/// Rename must give the same edits from every occurrence of a symbol or a parameter that a source
+/// file and its stub both declare.
+// Bug: a rename that starts in the stub, or in a consumer whose import resolves to the stub, does
+// not rename the source.
 #[test]
-fn test_rename_source_updates_stub_and_consumers() {
-    for (source, stub, consumer, name) in [
-        (
-            "def item() -> int:\n    return 1\n",
-            "def item() -> int: ...\n",
-            "from lib import item\nitem()\n",
-            "item",
-        ),
-        (
-            "class Item:\n    pass\n",
-            "class Item: ...\n",
-            "from lib import Item\nx: Item = Item()\n",
-            "Item",
-        ),
-        (
-            "item = 1\n",
-            "item: int\n",
-            "from lib import item\nx = item\n",
-            "item",
-        ),
-        (
-            "item: int = 1\n",
-            "item: int\n",
-            "from lib import item\nx = item\n",
-            "item",
-        ),
-        (
-            "class Item:\n    def item(self) -> int:\n        return 1\n",
-            "class Item:\n    def item(self) -> int: ...\n",
-            "from lib import Item\nItem().item()\n",
-            "item",
-        ),
-        (
-            "class Item:\n    item: int = 1\n",
-            "class Item:\n    item: int\n",
-            "from lib import Item\nx = Item.item\n",
-            "item",
-        ),
-        (
-            "class Outer:\n    class Item:\n        pass\n",
-            "class Outer:\n    class Item: ...\n",
-            "from lib import Outer\nx: Outer.Item = Outer.Item()\n",
-            "Item",
-        ),
-    ] {
-        assert_eq!(
-            rename_paired_symbol(source, stub, consumer, None, source.find(name).unwrap()),
-            vec![
-                ("consumer.py".to_owned(), consumer.replace(name, "renamed")),
-                ("lib.py".to_owned(), source.replace(name, "renamed")),
-                ("lib.pyi".to_owned(), stub.replace(name, "renamed")),
+fn test_rename_paired_symbol_from_every_occurrence() {
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                ("lib.py", "def item() -> int:\n    return 1\n"),
+                ("lib.pyi", "def item() -> int: ...\n"),
+                (
+                    "consumer.py",
+                    "from lib import item\nimport lib\nitem()\nlib.item()\n"
+                )
             ],
-        );
+            "item"
+        ),
+        r#"From lib.py:1:5:
+consumer.py:1: from lib import renamed
+consumer.py:3: renamed()
+consumer.py:4: lib.renamed()
+lib.py:1: def renamed() -> int:
+lib.pyi:1: def renamed() -> int: ...
+
+From lib.pyi:1:5, consumer.py:1:17, consumer.py:3:1, consumer.py:4:5:
+consumer.py:1: from lib import renamed
+consumer.py:3: renamed()
+consumer.py:4: lib.renamed()
+lib.pyi:1: def renamed() -> int: ...
+"#,
+    );
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                ("lib.py", "class Item:\n    pass\n"),
+                ("lib.pyi", "class Item: ...\n"),
+                (
+                    "consumer.py",
+                    "from lib import Item\nimport lib\nx: Item = Item()\ny: lib.Item = lib.Item()\n"
+                )
+            ],
+            "Item"
+        ),
+        r#"From lib.py:1:7:
+consumer.py:1: from lib import renamed
+consumer.py:3: x: renamed = renamed()
+consumer.py:4: y: lib.renamed = lib.renamed()
+lib.py:1: class renamed:
+lib.pyi:1: class renamed: ...
+
+From lib.pyi:1:7, consumer.py:1:17, consumer.py:3:4, consumer.py:3:11, consumer.py:4:8, consumer.py:4:19:
+consumer.py:1: from lib import renamed
+consumer.py:3: x: renamed = renamed()
+consumer.py:4: y: lib.renamed = lib.renamed()
+lib.pyi:1: class renamed: ...
+"#,
+    );
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                (
+                    "lib.py",
+                    "class Item:\n    def copy(self) -> \"Item\":\n        return Item()\n"
+                ),
+                (
+                    "lib.pyi",
+                    "class Item:\n    def copy(self) -> object: ...\n"
+                ),
+                ("consumer.py", "from lib import Item\nx: Item = Item()\n")
+            ],
+            "Item"
+        ),
+        r#"From lib.py:1:7, lib.py:2:24, lib.py:3:16:
+consumer.py:1: from lib import renamed
+consumer.py:2: x: renamed = renamed()
+lib.py:1: class renamed:
+lib.py:2:     def copy(self) -> "renamed":
+lib.py:3:         return renamed()
+lib.pyi:1: class renamed:
+
+From lib.pyi:1:7, consumer.py:1:17, consumer.py:2:4, consumer.py:2:11:
+consumer.py:1: from lib import renamed
+consumer.py:2: x: renamed = renamed()
+lib.pyi:1: class renamed:
+"#,
+    );
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                ("lib.py", "item = 1\n"),
+                ("lib.pyi", "item: int\n"),
+                (
+                    "consumer.py",
+                    "from lib import item\nimport lib\nx = item\ny = lib.item\n"
+                )
+            ],
+            "item"
+        ),
+        r#"From lib.py:1:1:
+consumer.py:1: from lib import renamed
+consumer.py:3: x = renamed
+consumer.py:4: y = lib.renamed
+lib.py:1: renamed = 1
+lib.pyi:1: renamed: int
+
+From lib.pyi:1:1, consumer.py:1:17, consumer.py:3:5, consumer.py:4:9:
+consumer.py:1: from lib import renamed
+consumer.py:3: x = renamed
+consumer.py:4: y = lib.renamed
+lib.pyi:1: renamed: int
+"#,
+    );
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                ("lib.py", "item: int = 1\n"),
+                ("lib.pyi", "item: int\n"),
+                (
+                    "consumer.py",
+                    "from lib import item\nimport lib\nx = item\ny = lib.item\n"
+                )
+            ],
+            "item"
+        ),
+        r#"From lib.py:1:1:
+consumer.py:1: from lib import renamed
+consumer.py:3: x = renamed
+consumer.py:4: y = lib.renamed
+lib.py:1: renamed: int = 1
+lib.pyi:1: renamed: int
+
+From lib.pyi:1:1, consumer.py:1:17, consumer.py:3:5, consumer.py:4:9:
+consumer.py:1: from lib import renamed
+consumer.py:3: x = renamed
+consumer.py:4: y = lib.renamed
+lib.pyi:1: renamed: int
+"#,
+    );
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                (
+                    "lib.py",
+                    "class Item:\n    def item(self) -> int:\n        return 1\n"
+                ),
+                ("lib.pyi", "class Item:\n    def item(self) -> int: ...\n"),
+                (
+                    "consumer.py",
+                    "from lib import Item\nimport lib\nItem().item()\nlib.Item().item()\n"
+                )
+            ],
+            "item"
+        ),
+        r#"From lib.py:2:9:
+consumer.py:3: Item().renamed()
+consumer.py:4: lib.Item().renamed()
+lib.py:2:     def renamed(self) -> int:
+lib.pyi:2:     def renamed(self) -> int: ...
+
+From lib.pyi:2:9, consumer.py:3:8, consumer.py:4:12:
+consumer.py:3: Item().renamed()
+consumer.py:4: lib.Item().renamed()
+lib.pyi:2:     def renamed(self) -> int: ...
+"#,
+    );
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                ("lib.py", "class Item:\n    item: int = 1\n"),
+                ("lib.pyi", "class Item:\n    item: int\n"),
+                (
+                    "consumer.py",
+                    "from lib import Item\nimport lib\nx = Item.item\ny = lib.Item.item\n"
+                )
+            ],
+            "item"
+        ),
+        r#"From lib.py:2:5:
+consumer.py:3: x = Item.renamed
+consumer.py:4: y = lib.Item.renamed
+lib.py:2:     renamed: int = 1
+lib.pyi:2:     renamed: int
+
+From lib.pyi:2:5, consumer.py:3:10, consumer.py:4:14:
+consumer.py:3: x = Item.renamed
+consumer.py:4: y = lib.Item.renamed
+lib.pyi:2:     renamed: int
+"#,
+    );
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                ("lib.py", "class Outer:\n    class Item:\n        pass\n"),
+                ("lib.pyi", "class Outer:\n    class Item: ...\n"),
+                (
+                    "consumer.py",
+                    "from lib import Outer\nimport lib\nx: Outer.Item = lib.Outer.Item()\n"
+                )
+            ],
+            "Item"
+        ),
+        r#"From lib.py:2:11:
+consumer.py:3: x: Outer.renamed = lib.Outer.renamed()
+lib.py:2:     class renamed:
+lib.pyi:2:     class renamed: ...
+
+From lib.pyi:2:11, consumer.py:3:10, consumer.py:3:27:
+consumer.py:3: x: Outer.renamed = lib.Outer.renamed()
+lib.pyi:2:     class renamed: ...
+"#,
+    );
+    // Bug: the source parameter is not paired with the stub parameter. A rename from the source
+    // renames only the source. A rename from the stub, or from a keyword argument in a consumer
+    // whose import resolves to the stub, misses the source.
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                ("lib.py", "def f(x):\n    return x\n"),
+                ("lib.pyi", "def f(x: int) -> None: ...\n"),
+                ("consumer.py", "from lib import f\nf(x=1)\n")
+            ],
+            "x"
+        ),
+        r#"From lib.py:1:7, lib.py:2:12:
+lib.py:1: def f(renamed):
+lib.py:2:     return renamed
+
+From lib.pyi:1:7, consumer.py:2:3:
+consumer.py:2: f(renamed=1)
+lib.pyi:1: def f(renamed: int) -> None: ...
+"#,
+    );
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                (
+                    "lib.py",
+                    "class C:\n    def m(self, x):\n        return x\n"
+                ),
+                (
+                    "lib.pyi",
+                    "class C:\n    def m(self, x: int) -> None: ...\n"
+                ),
+                ("consumer.py", "from lib import C\nC().m(x=1)\n")
+            ],
+            "x"
+        ),
+        r#"From lib.py:2:17, lib.py:3:16:
+lib.py:2:     def m(self, renamed):
+lib.py:3:         return renamed
+
+From lib.pyi:2:17, consumer.py:2:7:
+consumer.py:2: C().m(renamed=1)
+lib.pyi:2:     def m(self, renamed: int) -> None: ...
+"#,
+    );
+    // Bug: the first stub overload does not declare `x`. The source parameter is not paired with
+    // `x` in the second overload, and the keyword argument has no definition.
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                ("lib.py", "def f(x=None):\n    return x\n"),
+                (
+                    "lib.pyi",
+                    "from typing import overload\n@overload\ndef f() -> None: ...\n@overload\ndef f(x: int) -> None: ...\n"
+                ),
+                ("consumer.py", "from lib import f\nf(x=1)\n")
+            ],
+            "x"
+        ),
+        r#"From lib.py:1:7, lib.py:2:12:
+lib.py:1: def f(renamed=None):
+lib.py:2:     return renamed
+
+From lib.pyi:5:7:
+lib.pyi:5: def f(renamed: int) -> None: ...
+
+From consumer.py:2:3 (prepare rename refused):
+No definition
+"#,
+    );
+}
+
+/// Rename may not edit a source in site-packages, so a rename from its stub in the project or from
+/// a consumer edits only the project files, and a rename from the source is refused.
+#[test]
+fn test_rename_paired_symbol_with_third_party_source() {
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                ("site-packages/lib.py", "def item():\n    return 1\n"),
+                ("lib.pyi", "def item() -> int: ...\n"),
+                ("consumer.py", "from lib import item\nitem()\n")
+            ],
+            "item"
+        ),
+        r#"From site-packages/lib.py:1:5 (prepare rename refused):
+consumer.py:1: from lib import renamed
+consumer.py:2: renamed()
+lib.pyi:1: def renamed() -> int: ...
+site-packages/lib.py:1: def renamed():
+
+From lib.pyi:1:5, consumer.py:1:17, consumer.py:2:1:
+consumer.py:1: from lib import renamed
+consumer.py:2: renamed()
+lib.pyi:1: def renamed() -> int: ...
+"#,
+    );
+}
+
+/// Find references from every occurrence of a symbol that a source file and its stub both declare
+/// lists the source declaration.
+// Bug: from the stub or from a consumer, find references lists the stub declaration instead.
+#[test]
+fn test_references_paired_symbol_from_every_occurrence() {
+    let source = "def item() -> int:\n    return 1\n";
+    let stub = "def item() -> int: ...\n";
+    let consumer = "from lib import item\nitem()\n";
+    let find_references = ReferenceOptions {
+        include_interface_declaration: false,
+        include_overridden_references: true,
+        ..ReferenceOptions::all(true)
+    };
+    for (start, code) in [
+        ("lib.py", source),
+        ("lib.pyi", stub),
+        ("consumer.py", consumer),
+    ] {
+        let declaration = if start == "lib.py" {
+            ("lib.py".to_owned(), source.replace("item", "renamed"))
+        } else {
+            ("lib.pyi".to_owned(), stub.replace("item", "renamed"))
+        };
+        for (position, _) in code.match_indices("item") {
+            assert_eq!(
+                replace_paired_references(source, stub, consumer, start, position, find_references),
+                vec![
+                    (
+                        "consumer.py".to_owned(),
+                        consumer.replace("item", "renamed")
+                    ),
+                    declaration.clone(),
+                ],
+                "{start} at {position}",
+            );
+        }
     }
 }
 
@@ -532,7 +824,7 @@ fn test_references_repeated_live_conditional_stub() {
             source,
             stub,
             consumer,
-            None,
+            "lib.py",
             source.find("f(").unwrap(),
             options,
         );
@@ -575,7 +867,7 @@ fn test_references_ignore_docstring_types_in_other_modules() {
                 source,
                 stub,
                 consumer,
-                None,
+                "lib.py",
                 source.find("Item").unwrap(),
                 options,
             );
@@ -600,7 +892,7 @@ fn test_references_ignore_docstring_types_in_the_same_module() {
             source,
             "class Item: ...\n",
             "x = 1\n",
-            None,
+            "lib.py",
             source.find("Item").unwrap(),
             options,
         );
@@ -652,7 +944,7 @@ fn test_rename_local_symbols_does_not_change_stub_or_consumers() {
             let mut expected = source[..start].to_owned();
             expected.push_str(&source[start..].replace("item", "renamed"));
             assert_eq!(
-                rename_paired_symbol(&source, stub, consumer, None, start),
+                rename_paired_symbol(&source, stub, consumer, "lib.py", start),
                 vec![("lib.py".to_owned(), expected)],
             );
         }
@@ -671,7 +963,7 @@ fn test_rename_shadowed_source_does_not_change_stub_or_consumers() {
             source,
             stub,
             consumer,
-            Some(source),
+            "shadow/lib.py",
             source.find("item").unwrap()
         ),
         vec![(
@@ -850,7 +1142,7 @@ fn test_rename_dunder_all_updates_source_stub_and_consumers() {
     let consumer = "from lib import foo\n__all__ = ['foo']\nfoo\n";
     let position = source.find("'foo'").unwrap() + 1;
     assert_eq!(
-        rename_paired_symbol(source, stub, consumer, None, position),
+        rename_paired_symbol(source, stub, consumer, "lib.py", position),
         vec![
             ("consumer.py".to_owned(), consumer.replace("foo", "renamed")),
             ("lib.py".to_owned(), source.replace("foo", "renamed")),
@@ -938,7 +1230,7 @@ fn test_rename_dunder_slots_updates_source_stub_and_consumers() {
     let consumer = "from lib import C\nC().foo\n";
     let position = source.find("'foo'").unwrap() + 1;
     assert_eq!(
-        rename_paired_symbol(source, stub, consumer, None, position),
+        rename_paired_symbol(source, stub, consumer, "lib.py", position),
         vec![
             ("consumer.py".to_owned(), consumer.replace("foo", "renamed")),
             ("lib.py".to_owned(), source.replace("foo", "renamed")),
@@ -2003,7 +2295,7 @@ fn test_rename_setattr_paired_field() {
     let stub = "class A:\n    x: int\n";
     let consumer = "from lib import A\nA().x\n";
     assert_eq!(
-        rename_paired_symbol(source, stub, consumer, None, source.find("x:").unwrap()),
+        rename_paired_symbol(source, stub, consumer, "lib.py", source.find("x:").unwrap()),
         vec![
             ("consumer.py".to_owned(), consumer.replace(".x", ".renamed")),
             ("lib.py".to_owned(), source.replace("x", "renamed")),
