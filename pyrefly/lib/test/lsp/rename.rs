@@ -628,9 +628,6 @@ lib.py:2:     class renamed:
 lib.pyi:2:     class renamed: ...
 "#,
     );
-    // Bug: the source parameter is not paired with the stub parameter. A rename from the source
-    // renames only the source. A rename from the stub, or from a keyword argument in a consumer
-    // whose import resolves to the stub, misses the source.
     assert_eq!(
         rename_from_each_occurrence(
             &[
@@ -640,12 +637,10 @@ lib.pyi:2:     class renamed: ...
             ],
             "x"
         ),
-        r#"From lib.py:1:7, lib.py:2:12:
+        r#"From lib.py:1:7, lib.py:2:12, lib.pyi:1:7, consumer.py:2:3:
+consumer.py:2: f(renamed=1)
 lib.py:1: def f(renamed):
 lib.py:2:     return renamed
-
-From lib.pyi:1:7, consumer.py:2:3:
-consumer.py:2: f(renamed=1)
 lib.pyi:1: def f(renamed: int) -> None: ...
 "#,
     );
@@ -664,17 +659,15 @@ lib.pyi:1: def f(renamed: int) -> None: ...
             ],
             "x"
         ),
-        r#"From lib.py:2:17, lib.py:3:16:
+        r#"From lib.py:2:17, lib.py:3:16, lib.pyi:2:17, consumer.py:2:7:
+consumer.py:2: C().m(renamed=1)
 lib.py:2:     def m(self, renamed):
 lib.py:3:         return renamed
-
-From lib.pyi:2:17, consumer.py:2:7:
-consumer.py:2: C().m(renamed=1)
 lib.pyi:2:     def m(self, renamed: int) -> None: ...
 "#,
     );
-    // Bug: the first stub overload does not declare `x`. The source parameter is not paired with
-    // `x` in the second overload.
+    // The first stub overload does not declare `x`, so the stub declaration of `x` is in the
+    // second overload.
     assert_eq!(
         rename_from_each_occurrence(
             &[
@@ -687,13 +680,85 @@ lib.pyi:2:     def m(self, renamed: int) -> None: ...
             ],
             "x"
         ),
-        r#"From lib.py:1:7, lib.py:2:12:
+        r#"From lib.py:1:7, lib.py:2:12, lib.pyi:5:7, consumer.py:2:3:
+consumer.py:2: f(renamed=1)
 lib.py:1: def f(renamed=None):
 lib.py:2:     return renamed
-
-From lib.pyi:5:7, consumer.py:2:3:
-consumer.py:2: f(renamed=1)
 lib.pyi:5: def f(renamed: int) -> None: ...
+"#,
+    );
+}
+
+/// A stub declaration is paired with the source only if the source maps back to the same symbol:
+/// a parameter in a later signature of an `@overload` chain is paired, but a parameter in a branch
+/// that the checker does not analyze, or the receiver of a property setter, is not.
+#[test]
+fn test_rename_paired_parameter_only_with_same_symbol() {
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                ("lib.py", "def f(x=None):\n    return x\n"),
+                (
+                    "lib.pyi",
+                    "from typing import overload\n@overload\ndef f(x: int) -> None: ...\n@overload\ndef f(x: str) -> None: ...\n"
+                ),
+                ("consumer.py", "from lib import f\nf(x=1)\n")
+            ],
+            "x"
+        ),
+        r#"From lib.py:1:7, lib.py:2:12, lib.pyi:3:7, lib.pyi:5:7, consumer.py:2:3:
+consumer.py:2: f(renamed=1)
+lib.py:1: def f(renamed=None):
+lib.py:2:     return renamed
+lib.pyi:3: def f(renamed: int) -> None: ...
+lib.pyi:5: def f(renamed: str) -> None: ...
+"#,
+    );
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                ("lib.py", "def f(x):\n    return x\n"),
+                (
+                    "lib.pyi",
+                    "import sys\nif sys.version_info >= (3, 10):\n    def f(x: int) -> None: ...\nelse:\n    def f(x: int) -> None: ...\n"
+                ),
+                ("consumer.py", "from lib import f\nf(x=1)\n")
+            ],
+            "x"
+        ),
+        r#"From lib.py:1:7, lib.py:2:12, lib.pyi:3:11, consumer.py:2:3:
+consumer.py:2: f(renamed=1)
+lib.py:1: def f(renamed):
+lib.py:2:     return renamed
+lib.pyi:3:     def f(renamed: int) -> None: ...
+
+From lib.pyi:5:11:
+lib.pyi:5:     def f(renamed: int) -> None: ...
+"#,
+    );
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                (
+                    "lib.py",
+                    "class C:\n    @property\n    def p(self) -> int:\n        return 1\n    @p.setter\n    def p(self, value: int) -> None:\n        pass\n"
+                ),
+                (
+                    "lib.pyi",
+                    "class C:\n    @property\n    def p(self) -> int: ...\n    @p.setter\n    def p(self, value: int) -> None: ...\n"
+                ),
+            ],
+            "self"
+        ),
+        r#"From lib.py:3:11, lib.pyi:3:11:
+lib.py:3:     def p(renamed) -> int:
+lib.pyi:3:     def p(renamed) -> int: ...
+
+From lib.py:6:11:
+lib.py:6:     def p(renamed, value: int) -> None:
+
+From lib.pyi:5:11:
+lib.pyi:5:     def p(renamed, value: int) -> None: ...
 "#,
     );
 }
@@ -725,8 +790,8 @@ lib.pyi:1: def renamed() -> int: ...
     );
 }
 
-/// Find references from every occurrence of a symbol that a source file and its stub both declare
-/// lists the source declaration.
+/// Find references from every occurrence of a symbol or a parameter that a source file and its stub
+/// both declare lists the source declaration.
 #[test]
 fn test_references_paired_symbol_from_every_occurrence() {
     let find_references = ReferenceOptions {
@@ -734,12 +799,20 @@ fn test_references_paired_symbol_from_every_occurrence() {
         include_overridden_references: true,
         ..ReferenceOptions::all(true)
     };
-    for (source, stub, consumer, name) in [(
-        "def item() -> int:\n    return 1\n",
-        "def item() -> int: ...\n",
-        "from lib import item\nitem()\n",
-        "item",
-    )] {
+    for (source, stub, consumer, name) in [
+        (
+            "def item() -> int:\n    return 1\n",
+            "def item() -> int: ...\n",
+            "from lib import item\nitem()\n",
+            "item",
+        ),
+        (
+            "def f(x):\n    return x\n",
+            "def f(x: int) -> None: ...\n",
+            "from lib import f\nf(x=1)\n",
+            "x",
+        ),
+    ] {
         let expected = vec![
             ("consumer.py".to_owned(), consumer.replace(name, "renamed")),
             ("lib.py".to_owned(), source.replace(name, "renamed")),

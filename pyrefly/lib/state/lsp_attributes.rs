@@ -31,6 +31,8 @@ enum AttributeKind {
     Function,
     Class,
     Assignment,
+    /// A parameter of the function with this name.
+    Parameter(Name),
 }
 
 #[derive(Debug, Clone)]
@@ -40,7 +42,8 @@ pub(crate) struct AttributeContext {
 }
 
 impl AttributeContext {
-    /// Finds a module-level or class-level declaration with this exact name range.
+    /// Finds a module-level or class-level declaration with this exact name range, or a parameter
+    /// with this name range that a caller can pass by keyword to such a function.
     pub(crate) fn from_module(
         module: &Module,
         target_range: TextRange,
@@ -66,6 +69,12 @@ impl AttributeContext {
                 }
                 Stmt::FunctionDef(function) if function.name.range == target_range => {
                     AttributeKind::Function
+                }
+                Stmt::FunctionDef(function)
+                    if keyword_parameters(function)
+                        .any(|parameter| parameter.range == target_range) =>
+                {
+                    AttributeKind::Parameter(function.name.id.clone())
                 }
                 Stmt::If(if_stmt) => {
                     if let Some(context) = Ast::if_branches(if_stmt).find_map(|(_, _, branch)| {
@@ -212,10 +221,13 @@ fn definition_in_suite(
             ),
             _ => None,
         }),
-        None => match context.kind {
+        None => match &context.kind {
             AttributeKind::Function => definition_from_function(body, attr_name),
             AttributeKind::Class => definition_from_class(body, attr_name),
             AttributeKind::Assignment => definition_from_assignment(body, attr_name),
+            AttributeKind::Parameter(function_name) => {
+                definition_from_parameter(body, function_name, attr_name)
+            }
         },
     };
     direct.or_else(|| {
@@ -252,6 +264,27 @@ fn definition_from_function(body: &[Stmt], attr_name: &Name) -> Option<(TextRang
         }
     }
     None
+}
+
+/// The first declaration of the parameter in the `@overload` chain that starts at the first function
+/// named `function_name`, as the binder links the parameters of a chain to it.
+fn definition_from_parameter(
+    body: &[Stmt],
+    function_name: &Name,
+    attr_name: &Name,
+) -> Option<(TextRange, DocRanges)> {
+    let (index, function) = body
+        .iter()
+        .enumerate()
+        .find_map(|(index, stmt)| match stmt {
+            Stmt::FunctionDef(function) if &function.name.id == function_name => {
+                Some((index, function))
+            }
+            _ => None,
+        })?;
+    let range = overload_chain(function, &body[index + 1..])
+        .find_map(|function| keyword_parameter(function, attr_name))?;
+    Some((range, DocRanges::default()))
 }
 
 fn definition_from_class(body: &[Stmt], attr_name: &Name) -> Option<(TextRange, DocRanges)> {
