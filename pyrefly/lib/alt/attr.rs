@@ -1046,11 +1046,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    /// Resolves an assignment to an attribute that was not found, which falls back to
-    /// `__setattr__`. A `None` entry is an error that has already been reported.
+    /// Resolves an assignment to an attribute that was not found on one member of the base,
+    /// which falls back to that member's `__setattr__`. A `None` entry is an error that has
+    /// already been reported.
     fn resolve_setattr(
         &self,
-        attr_base: AttributeBase,
         attr_name: &Name,
         not_found: NotFoundOn,
         range: TextRange,
@@ -1063,7 +1063,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             return vec![None];
         }
         let (setattr_found, setattr_not_found, setattr_error) = self
-            .lookup_magic_dunder_attr(attr_base, &dunder::SETATTR)
+            .lookup_magic_dunder_attr(not_found.attr_base1().to_attr_base(), &dunder::SETATTR)
             .decompose();
         let mut setters = setattr_found.into_map(|(setattr_attr, _, _)| {
             match self.resolve_get_access(attr_name, setattr_attr, range, errors, context) {
@@ -1344,14 +1344,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             setters.push(None);
         }
         for not_found in lookup_not_found {
-            setters.extend(self.resolve_setattr(
-                attr_base.clone(),
-                attr_name,
-                not_found,
-                range,
-                errors,
-                context,
-            ));
+            setters.extend(self.resolve_setattr(attr_name, not_found, range, errors, context));
         }
         for (attr, found_on, _) in lookup_found {
             if matches!(found_on, AttributeBase1::Never) {
@@ -1370,14 +1363,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 // If the attribute is not found, we fall back to `__setattr__`
                 Attribute::GetAttr(not_found, _, _)
                 | Attribute::ModuleFallback(not_found, _, _) => {
-                    setters.extend(self.resolve_setattr(
-                        attr_base.clone(),
-                        attr_name,
-                        not_found,
-                        range,
-                        errors,
-                        context,
-                    ));
+                    setters
+                        .extend(self.resolve_setattr(attr_name, not_found, range, errors, context));
                 }
                 Attribute::Simple(_)
                     if let AttributeBase1::Module(module) = &found_on

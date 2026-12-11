@@ -2836,7 +2836,6 @@ def test(foo: Foo) -> None:
 );
 
 testcase!(
-    bug = "The `__setattr__` fallback for `A` looks up `__setattr__` on the whole union",
     test_object_setattr_union,
     r#"
 class A:
@@ -2845,7 +2844,7 @@ class A:
 class B: ...
 
 def test(x: A | B) -> None:
-    x.foo = 1  # E: Object of class `A` has no attribute `foo`  # E: Object of class `B` has no attribute `foo`
+    x.foo = 1  # E: Object of class `B` has no attribute `foo`
     "#,
 );
 
