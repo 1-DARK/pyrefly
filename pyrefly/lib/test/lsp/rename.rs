@@ -282,11 +282,13 @@ fn rename_from_each_occurrence(files: &[(&str, &str)], name: &str) -> String {
     }
     let (state, _) = env.to_state();
     let relative_path = |path: &Path| {
-        path.strip_prefix(root.path())
-            .unwrap()
-            .components()
-            .map(|component| component.as_os_str().to_str().unwrap())
-            .join("/")
+        Some(
+            path.strip_prefix(root.path())
+                .ok()?
+                .components()
+                .map(|component| component.as_os_str().to_str().unwrap())
+                .join("/"),
+        )
     };
     let is_word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
     let mut groups: Vec<(String, Vec<String>)> = Vec::new();
@@ -336,7 +338,11 @@ fn rename_from_each_occurrence(files: &[(&str, &str)], name: &str) -> String {
                         .unwrap()
                         .into_iter()
                         .map(|(module, ranges)| {
-                            let path = relative_path(module.path().as_path());
+                            // A file outside the project, such as a bundled stub, is shown by its
+                            // module name, without its edits.
+                            let Some(path) = relative_path(module.path().as_path()) else {
+                                return format!("{} (outside the project)\n", module.name());
+                            };
                             let mut code = module.contents().as_str().to_owned();
                             for range in ranges.into_iter().rev() {
                                 code.replace_range(Range::<usize>::from(range), "renamed");
@@ -3308,6 +3314,230 @@ No definition
 
 From main.py:3:5:
 main.py:3:     renamed = {}
+"#,
+    );
+}
+
+/// Rename from a base declaration or from any member that overrides it renames the base
+/// declaration, every override, and every access, but not a member with the same name in an
+/// unrelated class.
+// Bug: rename from an override renames only that override and its accesses.
+#[test]
+fn test_rename_member_and_overrides() {
+    let main = r#"from lib import A
+class B(A):
+    def method(self): pass
+B().method()
+class C(A):
+    def method(self): pass
+C().method()
+class D:
+    def method(self): pass
+D().method()
+"#;
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                ("lib.py", "class A:\n    def method(self): pass\n"),
+                ("main.py", main)
+            ],
+            "method"
+        ),
+        r#"From lib.py:2:9:
+lib.py:2:     def renamed(self): pass
+main.py:3:     def renamed(self): pass
+main.py:4: B().renamed()
+main.py:6:     def renamed(self): pass
+main.py:7: C().renamed()
+
+From main.py:3:9, main.py:4:5:
+main.py:3:     def renamed(self): pass
+main.py:4: B().renamed()
+
+From main.py:6:9, main.py:7:5:
+main.py:6:     def renamed(self): pass
+main.py:7: C().renamed()
+
+From main.py:9:9, main.py:10:5:
+main.py:9:     def renamed(self): pass
+main.py:10: D().renamed()
+"#,
+    );
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                ("lib.py", "class A:\n    field: int = 1\n"),
+                (
+                    "main.py",
+                    "from lib import A\nclass B(A):\n    field = 2\nB.field\nclass D:\n    field = 2\nD.field\n"
+                )
+            ],
+            "field"
+        ),
+        r#"From lib.py:2:5:
+lib.py:2:     renamed: int = 1
+main.py:3:     renamed = 2
+main.py:4: B.renamed
+
+From main.py:3:5, main.py:4:3:
+main.py:3:     renamed = 2
+main.py:4: B.renamed
+
+From main.py:6:5, main.py:7:3:
+main.py:6:     renamed = 2
+main.py:7: D.renamed
+"#,
+    );
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[(
+                "main.py",
+                &main.replace(
+                    "from lib import A\n",
+                    "class A:\n    def method(self): pass\n"
+                )
+            )],
+            "method"
+        ),
+        r#"From main.py:2:9:
+main.py:2:     def renamed(self): pass
+main.py:4:     def renamed(self): pass
+main.py:5: B().renamed()
+main.py:7:     def renamed(self): pass
+main.py:8: C().renamed()
+
+From main.py:4:9, main.py:5:5:
+main.py:4:     def renamed(self): pass
+main.py:5: B().renamed()
+
+From main.py:7:9, main.py:8:5:
+main.py:7:     def renamed(self): pass
+main.py:8: C().renamed()
+
+From main.py:10:9, main.py:11:5:
+main.py:10:     def renamed(self): pass
+main.py:11: D().renamed()
+"#,
+    );
+}
+
+/// The base declaration has a stub, so a rename from the override must rename the base declaration
+/// in the source and in the stub.
+// Bug: rename from the override renames only that override and its accesses.
+#[test]
+fn test_rename_override_of_member_with_stub() {
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                ("lib.py", "class A:\n    def m(self): pass\n"),
+                ("lib.pyi", "class A:\n    def m(self) -> None: ...\n"),
+                (
+                    "main.py",
+                    "from lib import A\nclass B(A):\n    def m(self): pass\nB().m()\n"
+                )
+            ],
+            "m"
+        ),
+        r#"From lib.py:2:9, lib.pyi:2:9:
+lib.py:2:     def renamed(self): pass
+lib.pyi:2:     def renamed(self) -> None: ...
+main.py:3:     def renamed(self): pass
+main.py:4: B().renamed()
+
+From main.py:3:9, main.py:4:5:
+main.py:3:     def renamed(self): pass
+main.py:4: B().renamed()
+"#,
+    );
+}
+
+/// `B.m` overrides both `A1.m` and `A2.m`, so rename from any of the three must rename all three.
+// Bug: rename from `B.m` renames only `B.m` and its access, and rename from `A1.m` or `A2.m`
+// misses the other base.
+#[test]
+fn test_rename_override_of_two_bases() {
+    let main = "class A1:\n    def m(self): pass\nclass A2:\n    def m(self): pass\nclass B(A1, A2):\n    def m(self): pass\nB().m()\n";
+    assert_eq!(
+        rename_from_each_occurrence(&[("main.py", main)], "m"),
+        r#"From main.py:2:9:
+main.py:2:     def renamed(self): pass
+main.py:6:     def renamed(self): pass
+main.py:7: B().renamed()
+
+From main.py:4:9:
+main.py:4:     def renamed(self): pass
+main.py:6:     def renamed(self): pass
+main.py:7: B().renamed()
+
+From main.py:6:9, main.py:7:5:
+main.py:6:     def renamed(self): pass
+main.py:7: B().renamed()
+"#,
+    );
+}
+
+/// Rename cannot edit a bundled stub, so it must refuse to rename a member of a bundled class, such
+/// as `dict.keys`, and an override of one, such as `B.keys`. An override of a member of `object`
+/// is renamed alone, since every class has `object` as a base.
+// Bug: rename from an override renames only the override and its accesses, and rename from
+// `{}.keys()` or `object().__repr__()` edits `builtins`.
+#[test]
+fn test_rename_override_of_bundled_member() {
+    let main = "class B(dict):\n    def keys(self): return super().keys()\n    def __repr__(self) -> str: return ''\nB().keys()\nB().__repr__()\n{}.keys()\nobject().__repr__()\n";
+    assert_eq!(
+        rename_from_each_occurrence(&[("main.py", main)], "keys"),
+        r#"From main.py:2:9, main.py:4:5:
+main.py:2:     def renamed(self): return super().keys()
+main.py:4: B().renamed()
+
+From main.py:2:36, main.py:6:4:
+builtins (outside the project)
+main.py:2:     def keys(self): return super().renamed()
+main.py:4: B().renamed()
+main.py:6: {}.renamed()
+"#,
+    );
+    assert_eq!(
+        rename_from_each_occurrence(&[("main.py", main)], "__repr__"),
+        r#"From main.py:3:9, main.py:5:5:
+main.py:3:     def renamed(self) -> str: return ''
+main.py:5: B().renamed()
+
+From main.py:7:10:
+builtins (outside the project)
+main.py:7: object().renamed()
+"#,
+    );
+}
+
+/// A member that overrides a member of a library in site-packages, used from another file. Rename
+/// cannot edit the library, so it must refuse to rename the override, or the override would stop
+/// overriding the library member.
+// Bug: rename from the override renames only the override and its access.
+#[test]
+fn test_rename_override_of_third_party_member() {
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                (
+                    "site-packages/nn.py",
+                    "class Module:\n    def forward(self): pass\n"
+                ),
+                (
+                    "model.py",
+                    "from nn import Module\nclass Model(Module):\n    def forward(self): pass\n"
+                ),
+                ("main.py", "from model import Model\nModel().forward()\n")
+            ],
+            "forward"
+        ),
+        r#"From site-packages/nn.py:2:9 (prepare rename refused):
+main.py:2: Model().renamed()
+site-packages/nn.py:2:     def renamed(self): pass
+
+From model.py:3:9, main.py:2:9:
+main.py:2: Model().renamed()
+model.py:3:     def renamed(self): pass
 "#,
     );
 }
