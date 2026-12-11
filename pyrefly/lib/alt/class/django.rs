@@ -154,6 +154,7 @@ enum SqlNullRule {
 pub(crate) enum DjangoCall {
     Annotate,
     Aggregate,
+    AsManager,
     FromQueryset,
     GetUserModel,
     Expression(ExpressionTypeRule),
@@ -220,6 +221,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 Some(DjangoCall::Annotate)
             } else if symbol.name == AGGREGATE {
                 Some(DjangoCall::Aggregate)
+            } else if symbol.name == AS_MANAGER && cls.is(KnownClass::DjangoQuerySet) {
+                Some(DjangoCall::AsManager)
             } else {
                 None
             }
@@ -1132,9 +1135,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ) -> Option<Type> {
         let call = initial_value_expr.as_call_expr()?;
         let callee = self.expr_infer(&call.func, &self.error_swallower());
-        let constructor = if callee
+        let constructor = if let Some(DjangoCall::AsManager) = callee
             .toplevel_func_metadata()
-            .is_some_and(|metadata| self.is_django_as_manager(metadata))
+            .and_then(|metadata| self.django_function_call(metadata))
         {
             // `QuerySet.as_manager()` constructs `Manager.from_queryset(cls)`.
             let Expr::Attribute(attr) = call.func.as_ref() else {
@@ -1179,10 +1182,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let queryset = [Some(&base), constructor.effective_base()]
             .into_iter()
             .flatten()
-            .find_map(|cls| match cls.django_specialization() {
-                Some(DjangoSpecialization::Queryset(queryset)) => Some(queryset.clone()),
-                _ => None,
-            });
+            .find_map(ClassType::django_queryset)
+            .cloned();
         // Tentative diagnostics stay local until this path accepts the constructor result.
         let inference_errors = self.error_collector();
         let Type::ClassType(mut manager) = self.expr_infer(initial_value_expr, &inference_errors)
@@ -1296,17 +1297,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         } else {
             self.django_known_base(cls, KnownClass::DjangoQuerySet)
         }
-    }
-
-    /// Identify Django's implementation, including access through a subclass.
-    fn is_django_as_manager(&self, metadata: &FuncMetadata) -> bool {
-        metadata.kind.to_func_symbol(self).is_some_and(|symbol| {
-            symbol.name == AS_MANAGER
-                && symbol
-                    .cls
-                    .as_ref()
-                    .is_some_and(|cls| cls.is(KnownClass::DjangoQuerySet))
-        })
     }
 
     /// Check manager replacements by nominal type, independently of their attribute names.

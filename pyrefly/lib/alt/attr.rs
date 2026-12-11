@@ -19,7 +19,6 @@ use pyrefly_types::callable::Params;
 use pyrefly_types::callable::PrefixParam;
 use pyrefly_types::class::Class;
 use pyrefly_types::class::ClassType;
-use pyrefly_types::class::DjangoSpecialization;
 use pyrefly_types::env::TypeEnv;
 use pyrefly_types::facet::FacetKind;
 use pyrefly_types::function::Function;
@@ -3710,7 +3709,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         res: &mut Vec<AttrInfo>,
     ) {
         self.completions_class(cls.class_object(), expected_attribute_name, res);
-        if let Some(DjangoSpecialization::Queryset(queryset)) = cls.django_specialization() {
+        if let Some(queryset) = cls.django_queryset() {
             let mut forwarded = Vec::new();
             self.completions_class(
                 queryset.class_object(),

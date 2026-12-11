@@ -748,6 +748,14 @@ impl ClassType {
         )
     }
 
+    /// The queryset of a `Manager`, if any.
+    pub fn django_queryset(&self) -> Option<&Self> {
+        match self.django_specialization() {
+            Some(DjangoSpecialization::Queryset(queryset)) => Some(queryset),
+            _ => None,
+        }
+    }
+
     /// The specialized base used for inherited members and nominal upcasts, if any.
     pub fn effective_base(&self) -> Option<&Self> {
         match self.django_specialization() {

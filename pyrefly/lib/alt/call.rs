@@ -4155,7 +4155,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Some(DjangoCall::FromQueryset) => {
                 self.apply_django_from_queryset_call(result, &args, &kws, errors)
             }
-            Some(DjangoCall::Annotate | DjangoCall::Aggregate) | None => result,
+            Some(DjangoCall::Annotate | DjangoCall::Aggregate | DjangoCall::AsManager) | None => {
+                result
+            }
         };
         let result = self.apply_django_annotate_call(result, django_annotate_call);
         let result = self.apply_django_aggregate_call(result, django_aggregate_call);
