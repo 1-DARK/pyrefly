@@ -1652,3 +1652,182 @@ def f(xs: list[int]) -> None:
     assert_type(best, tuple[int, ...])
 "#,
 );
+
+testcase!(
+    test_definitely_running_loop_exits_from_its_body,
+    r#"
+from typing import Literal, assert_type
+def f() -> None:
+    state = 1
+    for _ in [0, 1]:
+        state = 4
+    assert_type(state, Literal[4])
+def g(xs: list[int]) -> None:
+    state = 1
+    for _ in xs:
+        state = 4
+    assert_type(state, Literal[1, 4])
+def h() -> None:
+    state = 1
+    for _ in [0, 1]:
+        state = 4
+    else:
+        assert_type(state, Literal[4])
+    "#,
+);
+
+testcase!(
+    test_definitely_running_loop_exits_from_its_back_edges,
+    r#"
+from typing import Literal, assert_type
+def f(cond: bool) -> None:
+    state = 1
+    for _ in [0, 1]:
+        if cond:
+            state = 2
+            continue
+        state = 3
+    assert_type(state, Literal[2, 3])
+def g(cond: bool) -> None:
+    state = 1
+    for _ in [0, 1]:
+        if cond:
+            continue
+        state = 3
+    # Every iteration may take the `continue`.
+    assert_type(state, Literal[1, 3])
+def h(cond: bool) -> None:
+    state = 1
+    for _ in [0, 1]:
+        if cond:
+            state = 2
+            break
+        state = 3
+    assert_type(state, Literal[2, 3])
+def i(cond: bool) -> None:
+    state = 1
+    for _ in [0, 1]:
+        if cond:
+            break
+        state = 3
+    assert_type(state, Literal[1, 3])
+    "#,
+);
+
+// A `break` leaves with what it carries, which is the value from before the loop when the first
+// iteration breaks before any write, and skips the `else` clause.
+testcase!(
+    test_definitely_running_loop_exit_joins_breaks,
+    r#"
+from typing import Literal, assert_type
+class Foo:
+    bar: int | None
+def f(cond: bool) -> None:
+    state = None
+    for _ in [0, 1]:
+        state = 1
+        if cond:
+            break
+        state = "foo"
+    assert_type(state, Literal["foo", 1])
+def g(cond1: bool, cond2: bool) -> None:
+    state = None
+    for _ in [0, 1]:
+        if cond1:
+            state = 1
+            continue
+        if cond2:
+            break
+        state = "foo"
+    assert_type(state, Literal["foo", 1] | None)
+def h(cond: bool) -> None:
+    state = None
+    for _ in [0, 1]:
+        for _ in [0, 1]:
+            if cond:
+                break
+            state = 1
+    assert_type(state, Literal[1] | None)
+def i(cond: bool) -> None:
+    state = None
+    for _ in [0, 1]:
+        if cond:
+            break
+        state = 1
+    else:
+        assert_type(state, Literal[1])
+    assert_type(state, Literal[1] | None)
+def j(foo: Foo, cond: bool) -> None:
+    foo.bar = None
+    for _ in [0, 1]:
+        if cond:
+            break
+        foo.bar = 1
+    else:
+        assert_type(foo.bar, Literal[1])
+    assert_type(foo.bar, Literal[1] | None)
+def k(cond: bool) -> None:
+    state = None
+    try:
+        for _ in [0, 1]:
+            if cond:
+                break
+            state = 1
+    finally:
+        assert_type(state, Literal[1] | None)
+def l(cond: bool) -> None:
+    state = None
+    for _ in [0, 1]:
+        try:
+            if cond:
+                break
+            state = 1
+        finally:
+            pass
+    assert_type(state, Literal[1] | None)
+    "#,
+);
+
+testcase!(
+    test_nested_definitely_running_loops_exit_from_their_bodies,
+    r#"
+from typing import Literal, assert_type
+def f() -> None:
+    state = 1
+    for _ in [0, 1]:
+        for _ in [0, 1]:
+            state = 4
+    assert_type(state, Literal[4])
+def g(xs: list[int]) -> None:
+    state = 1
+    for _ in xs:
+        for _ in [0, 1]:
+            state = 4
+        assert_type(state, Literal[4])
+    assert_type(state, Literal[1, 4])
+    "#,
+);
+
+testcase!(
+    test_definitely_running_loop_exit_narrows,
+    r#"
+from typing import assert_type
+class Foo:
+    bar: int | None
+def f(x: int | None) -> None:
+    if x is None:
+        return
+    for _ in [0, 1]:
+        x = None
+    assert_type(x, None)
+def g(x: int | None) -> None:
+    for _ in [0, 1]:
+        assert x is not None
+    assert_type(x, int)
+def h(foo: Foo) -> None:
+    foo.bar = 1
+    for _ in [0, 1]:
+        foo.bar = None
+    assert_type(foo.bar, None)
+    "#,
+);

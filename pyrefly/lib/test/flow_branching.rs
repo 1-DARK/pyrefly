@@ -681,7 +681,7 @@ def f(cond):
         if cond():
             break
         x = "hello world"
-    assert_type(x, Literal["hello world"] | int | None)
+    assert_type(x, Literal["hello world"] | int)
     "#,
 );
 

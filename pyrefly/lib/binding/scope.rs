@@ -6451,25 +6451,118 @@ impl<'a> BindingsBuilder<'a> {
         v: &FlowInfo,
         entries: &[Option<Option<FlowInfo>>],
     ) -> bool {
-        let scope = self.scopes.current();
-        let head = match closing
-            .head_entries
-            .binary_search_by_key(&id, |(head_id, _)| *head_id)
-        {
-            Ok(i) => Cow::Borrowed(&closing.head_entries[i].1),
-            Err(_) => Cow::Owned(closing.head_entry(
-                v.clone(),
-                scope.flow.name(id),
-                &scope.stat,
-                FlowIdx::LoopHead(closing.head),
-            )),
-        };
+        let head = self.entry_at_head(closing, id, v);
         entries.iter().all(|entry| match entry {
             None => true,
             Some(info) => info
                 .as_ref()
                 .is_some_and(|info| info.is_unchanged_from(&head)),
         })
+    }
+
+    /// A name's entry at the head of the loop `closing`, given its entry `v` entering the loop.
+    fn entry_at_head<'l>(&self, closing: &'l Loop, id: NameId, v: &FlowInfo) -> Cow<'l, FlowInfo> {
+        match closing
+            .head_entries
+            .binary_search_by_key(&id, |(head_id, _)| *head_id)
+        {
+            Ok(i) => Cow::Borrowed(&closing.head_entries[i].1),
+            Err(_) => {
+                let scope = self.scopes.current();
+                Cow::Owned(closing.head_entry(
+                    v.clone(),
+                    scope.flow.name(id),
+                    &scope.stat,
+                    FlowIdx::LoopHead(closing.head),
+                ))
+            }
+        }
+    }
+
+    /// The back edges of the loop `closing` that reach its head, the end of its body and its
+    /// `continue`s among `back_edges`, each with the entries in which it leaves the head and its
+    /// termination key. The flow is the one entering the loop.
+    fn back_edge_changes<'d>(
+        &self,
+        closing: &Loop,
+        back_edges: impl Iterator<Item = &'d Delta>,
+    ) -> Vec<(Vec<(NameId, Option<FlowInfo>)>, Option<Idx<Key>>)> {
+        let scope = self.scopes.current();
+        back_edges
+            .filter(|delta| !delta.facts.has_terminated)
+            .map(|delta| {
+                let changes = delta
+                    .entries
+                    .iter()
+                    .filter(|(id, info)| {
+                        !scope.flow_info_of(*id).is_some_and(|v| {
+                            info.as_ref().is_some_and(|info| {
+                                info.is_unchanged_from(&self.entry_at_head(closing, *id, &v))
+                            })
+                        })
+                    })
+                    .cloned()
+                    .collect();
+                (changes, delta.facts.last_stmt_expr)
+            })
+            .collect()
+    }
+
+    /// Make the paths that leave a `for` loop that definitely runs the current flow, which is at
+    /// the loop's head, `head`: its back edges, with their changes from `back_edge_changes`.
+    /// Such a loop leaves normally only at the end of an iteration, while the phis at its head
+    /// also join the flow entering it. A back edge holds the head's entry for a name it did not
+    /// change, and the head's value for a value it did not change, so that a name it only
+    /// narrowed keeps the value the merge at the head gave it.
+    fn merge_back_edges(
+        &mut self,
+        head: LoopHeadId,
+        back_edges: Vec<(Vec<(NameId, Option<FlowInfo>)>, Option<Idx<Key>>)>,
+        range: TextRange,
+    ) {
+        let n_branches = back_edges.len();
+        if n_branches == 0 {
+            return;
+        }
+        let (mut deltas, termination_keys): (Vec<_>, Vec<_>) = back_edges.into_iter().unzip();
+        let scope = self.scopes.current();
+        let phis = self.scopes.loop_heads[head.0 as usize].phis();
+        for entries in &mut deltas {
+            entries.retain_mut(|(id, info)| {
+                let Some(info) = info else {
+                    return true;
+                };
+                let name = scope.flow.name(*id);
+                if let Some(value) = &mut info.value
+                    && (value.idx == FlowIdx::LoopHead(head)
+                        || phis.get(name).map(|phi| FlowIdx::Key(*phi)) == Some(value.idx))
+                {
+                    match scope
+                        .flow_info_of(*id)
+                        .and_then(|merged| Some(merged.value.as_ref()?.idx))
+                    {
+                        Some(idx) => value.idx = idx,
+                        None => info.value = None,
+                    }
+                }
+                info.value.is_some() || info.narrow.is_some()
+            });
+        }
+        // With one back edge, the merge needs no phi, so it needs no label either.
+        let label = (n_branches > 1 && termination_keys.iter().any(Option::is_some))
+            .then(|| self.new_label(termination_keys.iter().copied().collect()));
+        // The merge's phis need a range of their own, and no other merge's range starts within
+        // the loop's first keyword.
+        self.merge_names(
+            deltas,
+            &vec![Unwritten::AtMark; n_branches],
+            &termination_keys,
+            TextRange::at(range.start(), TextSize::of("for")),
+            MergeStyle::Exclusive,
+            n_branches,
+            label,
+            None,
+        );
     }
 
     /// Set up a loop: open it at the current point of the flow, which becomes the flow entering
@@ -6614,6 +6707,13 @@ impl<'a> BindingsBuilder<'a> {
         } else {
             MergeStyle::Loop
         };
+        // A `while` loop that definitely runs has a statically true test, so it leaves only
+        // through a `break`.
+        let back_edges = if loop_definitely_runs && !is_while_true {
+            self.back_edge_changes(&finished, continues.iter().chain([&body]))
+        } else {
+            Vec::new()
+        };
         if breaks.is_empty() {
             self.scopes.current_mut().flow.release(finished.mark);
         }
@@ -6630,6 +6730,7 @@ impl<'a> BindingsBuilder<'a> {
             merge_style,
             Some(&finished),
         );
+        self.merge_back_edges(finished.head, back_edges, range);
         // When control falls off the end of a loop (either the `while` test is false or the loop
         // finishes), we're at the loopback flow followed by the test's false path.
         let scope = self.scopes.current_mut();

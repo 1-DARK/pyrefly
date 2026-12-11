@@ -2141,7 +2141,7 @@ testcase!(
 y = 0
 for _ in range(3):
     y: "x" = 1  # E: Circular reference to `x` in annotation
-x: "y" = 2  # E: Circular reference to `y` in annotation  # E: Expected a type form, got instance of `Literal[0] | Unknown`
+x: "y" = 2  # E: Circular reference to `y` in annotation
     "#,
 );
 
