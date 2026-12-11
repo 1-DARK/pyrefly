@@ -5402,8 +5402,8 @@ fn definition_of_name_only_listed_in_dunder_all_goes_to_stub() {
 }
 
 // A `-stubs` package provides the interface of a package installed beside it, as `types-PyYAML`
-// does for `PyYAML`. Bug: go-to-definition goes to the stub for `yaml` and for `load`, but to the
-// source for `yaml.composer`. See https://github.com/pyrefly-org/pyrefly/issues/4728.
+// does for `PyYAML`. Go-to-definition goes to the source, and go-to-type-definition goes to the
+// stub.
 #[test]
 fn definition_in_package_with_stubs_package() {
     let code = r#"
@@ -5471,14 +5471,14 @@ yaml.load
         .join("\n");
     assert_eq!(
         r#"
-yaml: definition site-packages/yaml-stubs/__init__.pyi ``; type definition site-packages/yaml-stubs/__init__.pyi ``
-yaml: definition site-packages/yaml-stubs/__init__.pyi ``; type definition site-packages/yaml-stubs/__init__.pyi ``
+yaml: definition site-packages/yaml/__init__.py ``; type definition site-packages/yaml-stubs/__init__.pyi ``
+yaml: definition site-packages/yaml/__init__.py ``; type definition site-packages/yaml-stubs/__init__.pyi ``
 composer: definition site-packages/yaml/composer.py ``; type definition site-packages/yaml-stubs/composer.pyi ``
-yaml: definition site-packages/yaml-stubs/__init__.pyi ``; type definition site-packages/yaml-stubs/__init__.pyi ``
+yaml: definition site-packages/yaml/__init__.py ``; type definition site-packages/yaml-stubs/__init__.pyi ``
 composer: definition site-packages/yaml/composer.py ``; type definition site-packages/yaml-stubs/composer.pyi ``
-load: definition site-packages/yaml-stubs/__init__.pyi `load`; type definition site-packages/yaml-stubs/__init__.pyi `load`
-yaml: definition site-packages/yaml-stubs/__init__.pyi ``; type definition site-packages/yaml-stubs/__init__.pyi ``
-load: definition site-packages/yaml-stubs/__init__.pyi `load`; type definition site-packages/yaml-stubs/__init__.pyi `load`
+load: definition site-packages/yaml/__init__.py `load`; type definition site-packages/yaml-stubs/__init__.pyi `load`
+yaml: definition site-packages/yaml/__init__.py ``; type definition site-packages/yaml-stubs/__init__.pyi ``
+load: definition site-packages/yaml/__init__.py `load`; type definition site-packages/yaml-stubs/__init__.pyi `load`
 "#
         .trim(),
         report,

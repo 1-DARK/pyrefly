@@ -732,10 +732,8 @@ pub(crate) fn find_import_with_mode(
     let style_filter = lookup_mode.style_filter();
     let mut namespaces_found = vec![];
     let origin = options.origin;
-    // Shape stubs describe interfaces only, so a source-style lookup never selects them.
     // Source database mappings are explicit, so shape stub discovery does not apply to them.
-    let include_shape_stubs =
-        style_filter != Some(ModuleStyle::Executable) && config.use_shape_comments_and_stubs();
+    let include_shape_stubs = config.use_shape_comments_and_stubs();
     let bundled_typeshed_origin =
         origin.is_some_and(|path| matches!(path.details(), ModulePathDetails::BundledTypeshed(_)));
     let origin_path = origin.map(|p| p.as_path());

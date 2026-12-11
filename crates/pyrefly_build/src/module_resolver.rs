@@ -707,7 +707,8 @@ impl StubSearchResult {
 /// `-shape-stubs` package when `include_shape_stubs` is set, then its `-stubs` package.
 /// The first stub package with a module file or package `__init__` for `module`
 /// provides it. Stub packages are not searched after that, since they cannot change
-/// the result.
+/// the result. Stub packages describe interfaces only, so a search for executable modules
+/// skips them.
 pub fn find_module_results<'a, I>(
     module: ModuleName,
     include: I,
@@ -734,10 +735,11 @@ where
         )
     };
     let mut stub_namespaces = Vec::new();
-    let provided = include_shape_stubs
+    let search_stubs = style_filter != Some(ModuleStyle::Executable);
+    let provided = (search_stubs && include_shape_stubs)
         .then(|| format!("{first}-shape-stubs"))
         .into_iter()
-        .chain([format!("{first}-stubs")])
+        .chain(search_stubs.then(|| format!("{first}-stubs")))
         // Deviation from the typing spec: when a `-stubs` package isn't marked `partial`,
         // the spec says a module missing from it shouldn't be looked for anywhere else. We
         // look anyway, as if every stub package were partial, so we never read `py.typed`.
