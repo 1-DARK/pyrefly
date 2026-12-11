@@ -4681,6 +4681,274 @@ def b():
 "#,
 );
 
+// The narrows that a merge joins still hold in a nested function, as long as the name is not
+// reassigned.
+testcase!(
+    test_narrow_preserved_in_nested_def_after_merge_of_narrows,
+    r#"
+from typing import assert_type
+
+def f(x: object | None) -> None:
+    if x is None:
+        pass
+    elif isinstance(x, str):
+        pass
+    else:
+        raise ValueError()
+    assert_type(x, str | None)
+    def inner() -> None:
+        assert_type(x, str | None)
+"#,
+);
+
+// A write to an attribute does not reach a nested function, even when a merge joins it with a
+// narrow from a test.
+testcase!(
+    test_attribute_write_not_preserved_in_nested_def_after_merge_with_narrow,
+    r#"
+from typing import assert_type
+
+class A:
+    y: int | None = None
+
+def f(a: A, c: bool) -> None:
+    a.y = 1
+    if c:
+        assert isinstance(a, A)
+    def inner() -> None:
+        assert_type(a.y, int | None)
+"#,
+);
+
+// The same holds for a write to a subscript, for writes on every path after a test, for a merge
+// nested in another, and for a merge whose branches all narrow a write.
+testcase!(
+    test_facet_writes_not_preserved_in_nested_def_after_merges,
+    r#"
+from typing import assert_type
+
+class A:
+    y: int | None = None
+
+def subscript(d: dict[str, int | None], c: bool) -> None:
+    d["k"] = 1
+    if c:
+        assert isinstance(d, dict)
+    def inner() -> None:
+        assert_type(d["k"], int | None)
+
+def one_branch(a: A, c: bool) -> None:
+    if c:
+        a.y = 1
+    else:
+        assert isinstance(a, A)
+    def inner() -> None:
+        assert_type(a.y, int | None)
+
+def every_branch_after_test(a: A, c: bool) -> None:
+    assert isinstance(a, A)
+    if c:
+        a.y = 1
+    else:
+        a.y = 2
+    def inner() -> None:
+        assert_type(a.y, int | None)
+
+def nested(a: A, c: bool, d: bool) -> None:
+    a.y = 1
+    if c:
+        if d:
+            assert isinstance(a, A)
+    def inner() -> None:
+        assert_type(a.y, int | None)
+
+class B:
+    y: int | None = None
+
+def every_branch_narrows(a: A | B, c: bool) -> None:
+    a.y = 1
+    if c:
+        assert isinstance(a, A)
+    else:
+        assert isinstance(a, B)
+    def inner() -> None:
+        assert_type(a.y, int | None)
+
+def every_branch_narrows_subscript(d: dict[str, int | None], c: bool) -> None:
+    d["k"] = 1
+    if c:
+        assert isinstance(d, dict)
+    else:
+        assert d
+    def inner() -> None:
+        assert_type(d["k"], int | None)
+"#,
+);
+
+// A nested function sees an enclosing narrow only if no write to an attribute or subscript of the
+// name lies on any path from the narrow back to the name's value: every base that writes, under
+// every shape of merge after it.
+testcase!(
+    test_facet_write_on_any_path_hides_narrows_from_nested_def,
+    r#"
+from typing import assert_type
+
+class A:
+    y: int | None = None
+
+def write__every_branch_narrows(a: A, c0: bool, c1: bool) -> None:
+    a.y = 1
+    if c1:
+        assert isinstance(a, A)
+    else:
+        assert a
+    def inner() -> None:
+        assert_type(a.y, int | None)
+
+def write__narrow_and_base(a: A, c0: bool, c1: bool) -> None:
+    a.y = 1
+    if c1:
+        assert isinstance(a, A)
+    def inner() -> None:
+        assert_type(a.y, int | None)
+
+def write__write_in_branch(a: A, c0: bool, c1: bool) -> None:
+    a.y = 1
+    if c1:
+        a.y = 3
+    else:
+        assert isinstance(a, A)
+    def inner() -> None:
+        assert_type(a.y, int | None)
+
+def merged_writes__every_branch_narrows(a: A, c0: bool, c1: bool) -> None:
+    if c0:
+        a.y = 1
+    else:
+        a.y = 2
+    if c1:
+        assert isinstance(a, A)
+    else:
+        assert a
+    def inner() -> None:
+        assert_type(a.y, int | None)
+
+def merged_writes__narrow_and_base(a: A, c0: bool, c1: bool) -> None:
+    if c0:
+        a.y = 1
+    else:
+        a.y = 2
+    if c1:
+        assert isinstance(a, A)
+    def inner() -> None:
+        assert_type(a.y, int | None)
+
+def merged_writes__write_in_branch(a: A, c0: bool, c1: bool) -> None:
+    if c0:
+        a.y = 1
+    else:
+        a.y = 2
+    if c1:
+        a.y = 3
+    else:
+        assert isinstance(a, A)
+    def inner() -> None:
+        assert_type(a.y, int | None)
+
+def narrow_over_write__every_branch_narrows(a: A, c0: bool, c1: bool) -> None:
+    a.y = 1
+    assert isinstance(a, A)
+    if c1:
+        assert isinstance(a, A)
+    else:
+        assert a
+    def inner() -> None:
+        assert_type(a.y, int | None)
+
+def narrow_over_write__narrow_and_base(a: A, c0: bool, c1: bool) -> None:
+    a.y = 1
+    assert isinstance(a, A)
+    if c1:
+        assert isinstance(a, A)
+    def inner() -> None:
+        assert_type(a.y, int | None)
+
+def narrow_over_write__write_in_branch(a: A, c0: bool, c1: bool) -> None:
+    a.y = 1
+    assert isinstance(a, A)
+    if c1:
+        a.y = 3
+    else:
+        assert isinstance(a, A)
+    def inner() -> None:
+        assert_type(a.y, int | None)
+
+def merged_narrows_over_write__every_branch_narrows(a: A, c0: bool, c1: bool) -> None:
+    a.y = 1
+    if c0:
+        assert isinstance(a, A)
+    else:
+        assert a
+    if c1:
+        assert isinstance(a, A)
+    else:
+        assert a
+    def inner() -> None:
+        assert_type(a.y, int | None)
+
+def merged_narrows_over_write__narrow_and_base(a: A, c0: bool, c1: bool) -> None:
+    a.y = 1
+    if c0:
+        assert isinstance(a, A)
+    else:
+        assert a
+    if c1:
+        assert isinstance(a, A)
+    def inner() -> None:
+        assert_type(a.y, int | None)
+
+def merged_narrows_over_write__write_in_branch(a: A, c0: bool, c1: bool) -> None:
+    a.y = 1
+    if c0:
+        assert isinstance(a, A)
+    else:
+        assert a
+    if c1:
+        a.y = 3
+    else:
+        assert isinstance(a, A)
+    def inner() -> None:
+        assert_type(a.y, int | None)
+
+def tests_only(x: object, c0: bool, c1: bool) -> None:
+    if c0:
+        assert isinstance(x, int)
+    else:
+        assert isinstance(x, str)
+    if c1:
+        assert x
+    def inner() -> None:
+        assert_type(x, int | str)
+"#,
+);
+
+// A merge that narrows nothing, such as a `try` whose handler raises, is not a narrow from a test,
+// so a nested function still sees the name's later binding.
+testcase!(
+    test_nested_def_sees_rebinding_after_try_with_raising_handler,
+    r#"
+from typing import reveal_type
+try:
+    from os import sep as Foo
+except ImportError:
+    raise
+
+class Foo:
+    def m(self) -> None:
+        reveal_type(Foo)  # E: revealed type: LiteralString | type[Foo]
+"#,
+);
+
 testcase!(
     test_isclass_typeform_class_info,
     r#"

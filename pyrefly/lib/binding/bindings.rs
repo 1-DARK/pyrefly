@@ -2693,8 +2693,7 @@ impl<'a> BindingsBuilder<'a> {
                 self.scopes.define_in_current_flow(hashed_name, idx, style);
                 if let Some(narrow_idx) = capture_info.narrow_idx
                     && let narrow_idx = self.flow_idx_key(&name, narrow_idx)
-                    && let Some((_, Some(Binding::Narrow(_, _, _)))) =
-                        self.get_original_binding(narrow_idx)
+                    && self.narrows_by_type_guards(narrow_idx)
                 {
                     self.scopes.narrow_in_current_flow(hashed_name, narrow_idx);
                 }
@@ -4033,6 +4032,61 @@ impl<'a> BindingsBuilder<'a> {
             }
             NameLookupResult::NotFound => TParamLookupResult::NotFound,
         }
+    }
+
+    /// Whether the narrow `idx` comes only from tests such as `isinstance` or `is not None`: such a
+    /// narrow holds wherever a nested function reads the name, as long as the name is not
+    /// reassigned. The narrow must reach a test on every path back to the name's value, through
+    /// forwards, merges of narrows (whose branches each carry the merge's base unchanged or are
+    /// such narrows themselves) and the values that reach a loop's head. Below a test, no write
+    /// to an attribute or subscript of the name, nor a `del` or a `finally` that clears its
+    /// narrows, may lie on any path to the value: through forwards, the bases of narrows, every
+    /// branch of a merge and the base of a merge of narrows, and the values that reach a loop's
+    /// head. Writes narrow the name too, but a nested function may run after the attribute
+    /// changes. A binding not created yet, such as the head of a loop still being bound, does not
+    /// qualify; a cycle does.
+    fn narrows_by_type_guards(&self, idx: Idx<Key>) -> bool {
+        // `true` for a binding that must be a narrow from a test, `false` for one below a test.
+        let mut visited = SmallSet::new();
+        let mut pending = vec![(idx, true)];
+        while let Some((idx, test)) = pending.pop() {
+            if !visited.insert((idx, test)) {
+                continue;
+            }
+            match self.idx_to_binding(idx) {
+                None
+                | Some(
+                    Binding::AssignToAttribute(_)
+                    | Binding::AssignToSubscript(_)
+                    | Binding::Delete(_)
+                    | Binding::ClearFacets(_),
+                ) => return false,
+                Some(
+                    Binding::Forward(next)
+                    | Binding::PromoteForward(next)
+                    | Binding::ForwardToFirstUse(next),
+                ) => pending.push((*next, test)),
+                Some(Binding::Narrow(base, ..)) => pending.push((*base, false)),
+                Some(Binding::Phi(JoinStyle::NarrowOf(base), branches, _)) => {
+                    pending.push((*base, false));
+                    pending.extend(
+                        branches
+                            .iter()
+                            .filter(|branch| !test || branch.value_key != *base)
+                            .map(|branch| (branch.value_key, test)),
+                    );
+                }
+                Some(Binding::Phi(_, branches, _)) if !test => {
+                    pending.extend(branches.iter().map(|branch| (branch.value_key, false)));
+                }
+                Some(Binding::LoopPhi(phi)) => {
+                    pending.extend(phi.branches.iter().map(|branch| (*branch, test)));
+                }
+                Some(_) if test => return false,
+                Some(_) => {}
+            }
+        }
+        true
     }
 
     pub(crate) fn get_original_binding(
