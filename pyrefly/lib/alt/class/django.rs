@@ -1423,6 +1423,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 ))
             }
             DjangoSpecialization::Queryset(queryset) => {
+                // A manager that no model receives binds its queryset to its own model argument.
+                // A model's manager already has a queryset bound to that model.
+                let [model] = cls.targs().as_slice() else {
+                    return None;
+                };
+                let queryset = &self.bind_django_queryset_to_model(queryset.clone(), model)?;
                 let manager_member =
                     self.get_class_member_with_defining_class(cls.class_object(), name);
                 if let Some(member) = &manager_member

@@ -507,7 +507,8 @@ def dynamic(queryset_class: type[models.QuerySet[Any]]) -> None:
     assert_type(manager.count(), int)
 
 standalone = models.Manager.from_queryset(Q)()
-standalone.active()
+assert_type(standalone.active(), Q[Any])
+assert_type(standalone.first_active(), Any)
 "#,
 );
 
