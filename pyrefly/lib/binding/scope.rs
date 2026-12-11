@@ -34,11 +34,13 @@ use ruff_python_ast::AtomicNodeIndex;
 use ruff_python_ast::Expr;
 use ruff_python_ast::ExprAttribute;
 use ruff_python_ast::ExprName;
+use ruff_python_ast::ExprUnaryOp;
 use ruff_python_ast::ExprYield;
 use ruff_python_ast::ExprYieldFrom;
 use ruff_python_ast::Identifier;
 use ruff_python_ast::Stmt;
 use ruff_python_ast::StmtReturn;
+use ruff_python_ast::UnaryOp;
 use ruff_python_ast::comparable::ComparableExpr;
 use ruff_python_ast::name::Name;
 use ruff_text_size::TextRange;
@@ -6992,6 +6994,22 @@ impl<'a> BindingsBuilder<'a> {
     /// Bind `test` on the current path: its own reads and writes, which both of its paths share.
     /// Returns the paths on which it is true and false, for the construct to continue on.
     pub(crate) fn bind_test(&mut self, test: &mut Expr, usage: &mut Usage) -> BoundTest {
+        // A negation's paths are its operand's, swapped.
+        if let Expr::UnaryOp(ExprUnaryOp {
+            op: UnaryOp::Not,
+            operand,
+            ..
+        }) = test
+        {
+            let BoundTest {
+                true_path,
+                false_path,
+            } = self.bind_test(operand, usage);
+            return BoundTest {
+                true_path: false_path,
+                false_path: true_path,
+            };
+        }
         self.ensure_expr(test, usage);
         let ops = NarrowOps::from_expr(self, Some(test));
         BoundTest {
