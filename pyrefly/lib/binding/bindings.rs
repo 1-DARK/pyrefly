@@ -8,6 +8,7 @@
 use std::fmt;
 use std::fmt::Debug;
 use std::fmt::Display;
+use std::iter;
 use std::mem;
 use std::slice;
 use std::str::FromStr;
@@ -501,6 +502,8 @@ pub(crate) struct BodyScope {
     /// The names in the bases or signature that might be legacy type variables, and so type
     /// parameters of the definition. Solving decides which ones are.
     pub(crate) legacy_tparams: Box<[Idx<KeyLegacyTypeParam>]>,
+    /// The index of the innermost body that contains this one.
+    parent: Option<u32>,
 }
 
 /// The signature of a definition that uses a possible legacy type variable: the parameters,
@@ -570,8 +573,7 @@ pub(crate) struct Bindings {
     /// Context-dependent parameter reads reached through forwards and narrowing joins.
     lambda_parameter_derived: OnceLock<FxHashMap<Idx<Key>, LambdaParamId>>,
     /// The bodies of every class and of every function whose signature uses a possible legacy
-    /// type variable. Populated in source order (enclosing bodies before nested ones), so a
-    /// reverse iteration over the entries containing a range yields the innermost body first.
+    /// type variable, in source order (enclosing bodies before nested ones).
     body_scopes: Vec<BodyScope>,
     /// The signatures of the definitions that use possible legacy type variables, sorted by
     /// start. Signatures never nest, so they are disjoint. Each type that an `__init__` reads
@@ -983,9 +985,14 @@ impl Bindings {
     /// The class and function bodies that contain `range`, innermost first.
     pub(crate) fn body_scopes(&self, range: TextRange) -> impl Iterator<Item = &BodyScope> {
         let range = self.shape_declarations.annotation_range(range);
-        self.body_scopes
-            .iter()
-            .rev()
+        // Bodies are recorded in source order and nest, so the last one that starts at or before
+        // `range` is the innermost body around it, or a body nested in one of those.
+        let scopes = &self.body_scopes;
+        let last = scopes
+            .partition_point(|scope| scope.range.start() <= range.start())
+            .checked_sub(1);
+        iter::successors(last, |i| scopes[*i].parent.map(|p| p as usize))
+            .map(|i| &scopes[i])
             .filter(move |scope| scope.range.contains_range(range))
     }
 
@@ -4066,10 +4073,24 @@ impl<'a> BindingsBuilder<'a> {
         legacy_tparams: Box<[Idx<KeyLegacyTypeParam>]>,
     ) {
         if let (Some(first), Some(last)) = (body.first(), body.last()) {
+            let range = first.range().cover(last.range());
+            let scopes = &self.body_scopes;
+            debug_assert!(
+                scopes
+                    .last()
+                    .is_none_or(|scope| scope.range.start() <= range.start()),
+                "bodies are recorded in source order"
+            );
+            let parent = iter::successors(scopes.len().checked_sub(1), |i| {
+                scopes[*i].parent.map(|p| p as usize)
+            })
+            .find(|i| scopes[*i].range.contains_range(range))
+            .map(|i| i as u32);
             self.body_scopes.push(BodyScope {
-                range: first.range().cover(last.range()),
+                range,
                 class,
                 legacy_tparams,
+                parent,
             });
         }
     }
