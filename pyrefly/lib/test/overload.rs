@@ -2260,6 +2260,102 @@ def test(x: bool):
     "#,
 );
 
+// A join of bound methods of an overload without an implementation keeps them.
+testcase!(
+    test_join_bound_overload_after_loop_with_break,
+    r#"
+from typing import Protocol, assert_type, overload
+
+class Matcher(Protocol):
+    @overload
+    def match(self, s: str) -> str: ...
+    @overload
+    def match(self, s: bytes) -> bytes: ...
+
+def make() -> Matcher: ...
+
+match = make().match
+
+def f(n: int) -> None:
+    while n:
+        if match("x"):
+            break
+        n -= 1
+    assert_type(match("x"), str)
+    "#,
+);
+
+testcase!(
+    test_join_bound_overload_in_loop_after_loop_with_break,
+    r#"
+from typing import Protocol, assert_type, overload
+
+class Matcher(Protocol):
+    @overload
+    def match(self, s: str) -> str: ...
+    @overload
+    def match(self, s: bytes) -> bytes: ...
+
+def make() -> Matcher: ...
+
+match = make().match
+
+def f(n: int) -> None:
+    while n:
+        if match("x"):
+            break
+        n -= 1
+    while n:
+        assert_type(match("x"), str)
+        n -= 1
+    "#,
+);
+
+testcase!(
+    test_join_bound_overload_after_if,
+    r#"
+from typing import Protocol, assert_type, overload
+
+class Matcher(Protocol):
+    @overload
+    def match(self, s: str) -> str: ...
+    @overload
+    def match(self, s: bytes) -> bytes: ...
+
+def make() -> Matcher: ...
+
+def f(b: bool) -> None:
+    if b:
+        match = make().match
+    else:
+        match = make().match
+    assert_type(match("x"), str)
+    "#,
+);
+
+testcase!(
+    test_join_bound_overload_rebound_in_loop,
+    r#"
+from typing import Protocol, assert_type, overload
+
+class Matcher(Protocol):
+    @overload
+    def match(self, s: str) -> str: ...
+    @overload
+    def match(self, s: bytes) -> bytes: ...
+
+def make() -> Matcher: ...
+
+def f(n: int) -> None:
+    match = make().match
+    while n:
+        assert_type(match("x"), str)
+        match = make().match
+        n -= 1
+    assert_type(match("x"), str)
+    "#,
+);
+
 fn env_with_stub() -> TestEnv {
     let mut t = TestEnv::new();
     t.add_with_path(

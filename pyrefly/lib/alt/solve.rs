@@ -7146,7 +7146,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 || (branch
                     .reach
                     .is_none_or(|path| self.label_path_reaches(path))
-                    && (matches!(answer.ty(), Type::Overload(_)) || !answer.ty().is_overload()));
+                    && (!matches!(answer.ty(), Type::Function(_) | Type::Forall(_))
+                        || !answer.ty().is_overload()));
             joined.then_some((branch, answer))
         })
     }
@@ -7171,7 +7172,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     let t = self.get_idx(*k);
                     // Filter out all `@overload`-decorated types except the one that
                     // accumulates all signatures into a Type::Overload.
-                    if matches!(t.ty(), Type::Overload(_)) || !t.ty().is_overload() {
+                    if !matches!(t.ty(), Type::Function(_) | Type::Forall(_))
+                        || !t.ty().is_overload()
+                    {
                         Some(t.clone())
                     } else {
                         None
