@@ -13,6 +13,7 @@ use pyrefly_python::sys_info::SysInfo;
 use ruff_python_ast::Expr;
 use ruff_python_ast::ModModule;
 use ruff_python_ast::Stmt;
+use ruff_python_ast::name::Name;
 use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
 
@@ -28,7 +29,7 @@ enum AttributeKind {
 
 #[derive(Debug, Clone)]
 pub(crate) struct AttributeContext {
-    parent_classes: Vec<ruff_python_ast::name::Name>,
+    parent_classes: Vec<Name>,
     kind: AttributeKind,
 }
 
@@ -45,7 +46,7 @@ impl AttributeContext {
 
     fn from_body(
         body: &[Stmt],
-        parents: &mut Vec<ruff_python_ast::name::Name>,
+        parents: &mut Vec<Name>,
         target_range: TextRange,
     ) -> Option<AttributeContext> {
         for stmt in body {
@@ -92,7 +93,7 @@ impl AttributeContext {
     }
 }
 
-pub(crate) fn expr_matches_name(expr: &Expr, attr_name: &ruff_python_ast::name::Name) -> bool {
+pub(crate) fn expr_matches_name(expr: &Expr, attr_name: &Name) -> bool {
     match expr {
         Expr::Name(name) => &name.id == attr_name,
         _ => false,
@@ -105,7 +106,7 @@ pub(crate) fn expr_matches_name(expr: &Expr, attr_name: &ruff_python_ast::name::
 pub(crate) fn definition_from_ast(
     ast: &ModModule,
     context: &AttributeContext,
-    attr_name: &ruff_python_ast::name::Name,
+    attr_name: &Name,
     sys_info: SysInfo,
     module_style: ModuleStyle,
 ) -> Option<(TextRange, DocRanges)> {
@@ -123,9 +124,9 @@ pub(crate) fn definition_from_ast(
 /// then into the live branches of `if` statements, each of which is its own suite.
 fn definition_in_suite(
     body: &[Stmt],
-    parent_classes: &[ruff_python_ast::name::Name],
+    parent_classes: &[Name],
     context: &AttributeContext,
-    attr_name: &ruff_python_ast::name::Name,
+    attr_name: &Name,
     sys_info: SysInfo,
     module_style: ModuleStyle,
 ) -> Option<(TextRange, DocRanges)> {
@@ -172,10 +173,7 @@ fn definition_in_suite(
     })
 }
 
-fn definition_from_function(
-    body: &[Stmt],
-    attr_name: &ruff_python_ast::name::Name,
-) -> Option<(TextRange, DocRanges)> {
+fn definition_from_function(body: &[Stmt], attr_name: &Name) -> Option<(TextRange, DocRanges)> {
     for stmt in body {
         if let Stmt::FunctionDef(func_def) = stmt
             && &func_def.name.id == attr_name
@@ -186,10 +184,7 @@ fn definition_from_function(
     None
 }
 
-fn definition_from_class(
-    body: &[Stmt],
-    attr_name: &ruff_python_ast::name::Name,
-) -> Option<(TextRange, DocRanges)> {
+fn definition_from_class(body: &[Stmt], attr_name: &Name) -> Option<(TextRange, DocRanges)> {
     for stmt in body {
         if let Stmt::ClassDef(class_def) = stmt
             && &class_def.name.id == attr_name
@@ -200,10 +195,7 @@ fn definition_from_class(
     None
 }
 
-fn definition_from_assignment(
-    body: &[Stmt],
-    attr_name: &ruff_python_ast::name::Name,
-) -> Option<(TextRange, DocRanges)> {
+fn definition_from_assignment(body: &[Stmt], attr_name: &Name) -> Option<(TextRange, DocRanges)> {
     for (idx, stmt) in body.iter().enumerate() {
         let (matches, def_range) = match stmt {
             Stmt::Assign(assign) => {
@@ -240,7 +232,6 @@ mod tests {
     use pyrefly_python::module_name::ModuleName;
     use pyrefly_python::module_path::ModulePath;
     use ruff_python_ast::PySourceType;
-    use ruff_python_ast::name::Name;
 
     use super::*;
 

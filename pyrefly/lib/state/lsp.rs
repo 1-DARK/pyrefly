@@ -2272,26 +2272,17 @@ impl<'a> Transaction<'a> {
                 range,
                 doc_ranges,
             } => {
-                // If prefer_pyi is false and the current module is a .pyi file,
-                // try to find the corresponding .py file
-                let text_range_with_module_info =
-                    TextRangeWithModule::new(self.class_module(handle, &cls)?, range);
+                let definition = TextRangeWithModule::new(self.class_module(handle, &cls)?, range);
                 if !preference.prefer_pyi
-                    && cls.module_path().is_interface()
-                    && let Some((exec_module, exec_range, exec_doc_ranges)) = self
-                        .search_corresponding_py_module_for_attribute(
-                            handle,
-                            attr_name,
-                            &text_range_with_module_info,
-                            preference.include_interpreter_stdlib,
-                        )
+                    && let Some(executable) = self.find_corresponding_executable_definition(
+                        handle,
+                        &definition,
+                        preference.include_interpreter_stdlib,
+                    )
                 {
-                    return Some((
-                        TextRangeWithModule::new(exec_module, exec_range),
-                        exec_doc_ranges,
-                    ));
+                    return Some(executable);
                 }
-                Some((text_range_with_module_info, doc_ranges))
+                Some((definition, doc_ranges))
             }
             AttrDefinition::PartiallyResolvedImportedModuleAttribute { module_name } => {
                 let (handle, _, export) =
@@ -2315,30 +2306,6 @@ impl<'a> Transaction<'a> {
             }
             AttrDefinition::Synthetic => None,
         }
-    }
-
-    /// Find the .py definition for a corresponding .pyi definition by importing
-    /// and parsing the AST, looking for classes/functions.
-    fn search_corresponding_py_module_for_attribute(
-        &self,
-        request_handle: &Handle,
-        attr_name: &Name,
-        pyi_definition: &TextRangeWithModule,
-        include_interpreter_stdlib: bool,
-    ) -> Option<(Module, TextRange, DocRanges)> {
-        let context = AttributeContext::from_module(&pyi_definition.module, pyi_definition.range)?;
-        let executable_handle = self
-            .import_handle_prefer_executable(
-                request_handle,
-                pyi_definition.module.name(),
-                None,
-                include_interpreter_stdlib,
-            )
-            .finding()?;
-        if executable_handle.path().style() != ModuleStyle::Executable {
-            return None;
-        }
-        self.find_declaration_in_module(&executable_handle, &context, attr_name)
     }
 
     /// Find the definition in the interface used to type-check an executable module.
@@ -2391,6 +2358,37 @@ impl<'a> Transaction<'a> {
             TextRangeWithModule::new(interface_module, range),
             doc_ranges,
         ))
+    }
+
+    /// Find the definition in the executable module that the interface definition at `definition`
+    /// describes: the declaration with the same name in the same scope of the module that `handle`
+    /// imports for the module name when executables are preferred. The result includes the
+    /// declaration documentation.
+    fn find_corresponding_executable_definition(
+        &self,
+        handle: &Handle,
+        definition: &TextRangeWithModule,
+        include_interpreter_stdlib: bool,
+    ) -> Option<(TextRangeWithModule, DocRanges)> {
+        if definition.module.path().style() != ModuleStyle::Interface {
+            return None;
+        }
+        let executable_handle = self
+            .import_handle_prefer_executable(
+                handle,
+                definition.module.name(),
+                None,
+                include_interpreter_stdlib,
+            )
+            .finding()?;
+        if executable_handle.path().style() != ModuleStyle::Executable {
+            return None;
+        }
+        let context = AttributeContext::from_module(&definition.module, definition.range)?;
+        let name = Name::new(definition.module.code_at(definition.range));
+        let (module, range, doc_ranges) =
+            self.find_declaration_in_module(&executable_handle, &context, &name)?;
+        Some((TextRangeWithModule::new(module, range), doc_ranges))
     }
 
     /// Find the declaration of `name` in the scope that `context` describes, within the module
@@ -4977,6 +4975,12 @@ impl<'a> Transaction<'a> {
         false
     }
 
+    /// Whether rename may edit `module`: it is not a third-party module, or it is the source of an
+    /// editable install.
+    fn is_editable(&self, module: &Module, handle: &Handle) -> bool {
+        !self.is_third_party_module(module, handle) || self.is_source_file(module, handle)
+    }
+
     fn is_source_file(&self, module: &Module, handle: &Handle) -> bool {
         let config = self.get_config(handle);
         let module_path = module.path();
@@ -5158,10 +5162,7 @@ impl<'a> Transaction<'a> {
             ..
         } in definitions
         {
-            // Block rename only if it's third-party AND not an editable install/source file.
-
-            if self.is_third_party_module(&module, handle) && !self.is_source_file(&module, handle)
-            {
+            if !self.is_editable(&module, handle) {
                 return None;
             }
 
@@ -5171,8 +5172,7 @@ impl<'a> Transaction<'a> {
                 *handle.sys_info(),
                 &TextRangeWithModule::new(module, definition_range),
             ) && (interface.module.path().is_bundled()
-                || (self.is_third_party_module(&interface.module, handle)
-                    && !self.is_source_file(&interface.module, handle)))
+                || !self.is_editable(&interface.module, handle))
             {
                 return None;
             }
