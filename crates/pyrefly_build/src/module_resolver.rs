@@ -25,9 +25,6 @@ use starlark_map::small_map::SmallMap;
 use vec1::Vec1;
 
 const PKGUTIL_DETECTION_MAX_BYTES: usize = 4096;
-/// A `partial` marker is only ever the literal `partial`, so a small cap is
-/// plenty; the cap also stops a third-party `py.typed` from dictating read size.
-const PY_TYPED_DETECTION_MAX_BYTES: usize = 128;
 
 pub trait ModuleResolutionObserver {
     fn observe_stat(&self, elapsed_ns: u64);
@@ -98,19 +95,6 @@ fn is_pkgutil_namespace(init_path: &Path, observer: Option<&dyn ModuleResolution
     })
 }
 
-fn is_partial_py_typed(
-    py_typed_path: &Path,
-    observer: Option<&dyn ModuleResolutionObserver>,
-) -> bool {
-    let mut buf = [0u8; PY_TYPED_DETECTION_MAX_BYTES];
-    read_capped(py_typed_path, &mut buf, observer).is_some_and(|total| {
-        // If the read filled the buffer we cannot tell EOF from truncation, so the
-        // file is larger than any bare `partial` marker (or was truncated) — reject
-        // rather than trust a prefix that happens to trim to `partial`.
-        total < buf.len() && String::from_utf8_lossy(&buf[..total]).trim() == "partial"
-    })
-}
-
 /// Returns the module name of a compiled module file, or `None` if `file_name` is
 /// not one. Extension modules may carry an ABI tag between the module name and the
 /// suffix, as in `foo.cpython-312-x86_64-linux-gnu.so`, `foo.abi3.so`, or
@@ -137,8 +121,6 @@ pub struct DirEntryCache {
     entry_cache: LockedMap<PathBuf, Option<Arc<SmallMap<OsString, bool>>>>,
     /// Cached `pkgutil.extend_path` namespace-package check, keyed by `__init__` path.
     pkgutil_cache: LockedMap<PathBuf, bool>,
-    /// Cached partial-package marker check, keyed by `py.typed` path.
-    partial_py_typed_cache: LockedMap<PathBuf, bool>,
     /// Cached compiled modules in a directory, keyed by directory. Each maps a module
     /// name to its file, for every file name accepted by [`compiled_module_name`].
     compiled_module_cache: LockedMap<PathBuf, SmallMap<String, PathBuf>>,
@@ -155,7 +137,6 @@ impl DirEntryCache {
         Self {
             entry_cache: LockedMap::new(),
             pkgutil_cache: LockedMap::new(),
-            partial_py_typed_cache: LockedMap::new(),
             compiled_module_cache: LockedMap::new(),
         }
     }
@@ -172,20 +153,6 @@ impl DirEntryCache {
         }
         let result = is_pkgutil_namespace(init_path, observer);
         self.pkgutil_cache.insert(key, result);
-        result
-    }
-
-    fn is_partial_py_typed(
-        &self,
-        py_typed_path: &Path,
-        observer: Option<&dyn ModuleResolutionObserver>,
-    ) -> bool {
-        let key = py_typed_path.to_path_buf();
-        if let Some(cached) = self.partial_py_typed_cache.get(&key) {
-            return *cached;
-        }
-        let result = is_partial_py_typed(py_typed_path, observer);
-        self.partial_py_typed_cache.insert(key, result);
         result
     }
 
@@ -325,31 +292,6 @@ impl FindResult {
             (FindResult::CompiledModule(_), _) => a,
             (_, FindResult::CompiledModule(_)) => b,
             (FindResult::ImplicitNamespacePackage(_), _) => a,
-        }
-    }
-
-    fn stub_package_is_partial(
-        &self,
-        dir_cache: &DirEntryCache,
-        observer: Option<&dyn ModuleResolutionObserver>,
-    ) -> bool {
-        match self {
-            FindResult::RegularPackage(_, package_dir) => {
-                dir_cache.is_partial_py_typed(&package_dir.join("py.typed"), observer)
-            }
-            FindResult::LegacyNamespacePackage(init_path, _) => {
-                init_path.parent().is_some_and(|package_dir| {
-                    dir_cache.is_partial_py_typed(&package_dir.join("py.typed"), observer)
-                })
-            }
-            FindResult::ImplicitNamespacePackage(package_dirs) => {
-                package_dirs.iter().any(|package_dir| {
-                    dir_cache.is_partial_py_typed(&package_dir.join("py.typed"), observer)
-                })
-            }
-            FindResult::SingleFilePyiModule(_)
-            | FindResult::SingleFilePyModule(_)
-            | FindResult::CompiledModule(_) => false,
         }
     }
 
@@ -700,17 +642,14 @@ pub struct ModuleSearchResult {
 
 #[derive(Debug)]
 pub enum StubSearchResult {
-    /// The stub package provides a module for this import: either a concrete
-    /// package/module file, or a namespace from a stub that is not marked
-    /// `partial` when the runtime has no concrete module either (and so shadows
-    /// the runtime). It is preferred over the runtime package, preserving the
-    /// normal `.pyi`-before-`.py` precedence.
+    /// A stub package provides a module file or package `__init__` for this import,
+    /// never an implicit namespace package. It is preferred over the runtime package,
+    /// preserving the normal `.pyi`-before-`.py` precedence.
     Provides(FindResult),
-    /// A stub lookup that landed on a bare namespace directory, either in a
-    /// partial stub or while a lower-precedence package has a concrete module: it
-    /// does not itself provide this module, so that package is preferred. The
-    /// namespace roots are retained as a fallback for when no runtime module
-    /// exists, and to merge with a runtime namespace of the same name.
+    /// No stub package provides this module, but at least one has a bare namespace
+    /// directory for it, so the runtime package is preferred. The namespace roots are
+    /// retained as a fallback for when no runtime module exists, and to merge with a
+    /// runtime namespace of the same name.
     Transparent(Vec1<PathBuf>),
 }
 
@@ -756,6 +695,9 @@ where
             observer,
         )
     };
+    // Deviation from the typing spec: when a `-stubs` package isn't marked `partial`, the
+    // spec says a module missing from it shouldn't be looked for anywhere else. We look
+    // anyway, as if every stub package were partial, so we never read `py.typed`.
     let shape_stub_result = if include_shape_stubs {
         find(&shape_stub_first)
     } else {
@@ -764,43 +706,16 @@ where
     let stub_result = find(&stub_first);
     let normal_result = find(first);
 
-    // A bare namespace directory in a stub package provides no module of its own,
-    // so it never hides a concrete module in a lower-precedence package. Otherwise it
-    // shadows the lower-precedence packages unless the stub package is incomplete: a
-    // namespace package below the top-level stub package always is, and otherwise the
-    // top-level stub package's `py.typed` decides. The top-level lookup is only
-    // performed when the cheaper checks do not already settle it, and it reuses the
-    // populated directory cache.
-    let classify = |stub_first: &str, result: FindResult, lower_is_concrete: bool| match result {
-        FindResult::ImplicitNamespacePackage(namespaces)
-            if lower_is_concrete
-                || !rest.is_empty()
-                || find_one_part(
-                    stub_first,
-                    include.clone(),
-                    style_filter,
-                    &mut None,
-                    dir_cache,
-                    observer,
-                )
-                .is_some_and(|(top_level, _)| {
-                    top_level.stub_package_is_partial(dir_cache, observer)
-                }) =>
-        {
+    // As the typing spec requires, a bare namespace directory in a stub package provides no
+    // module of its own, so it never hides a module in a lower-precedence package.
+    let classify = |result: FindResult| match result {
+        FindResult::ImplicitNamespacePackage(namespaces) => {
             StubSearchResult::Transparent(namespaces)
         }
         result => StubSearchResult::Provides(result),
     };
-    let is_concrete =
-        |result: &FindResult| !matches!(result, FindResult::ImplicitNamespacePackage(_));
-    let runtime_is_concrete = normal_result.as_ref().is_some_and(is_concrete);
-    let stub_result = stub_result.map(|result| classify(&stub_first, result, runtime_is_concrete));
-    let stubs_are_concrete = runtime_is_concrete
-        || matches!(&stub_result, Some(StubSearchResult::Provides(result)) if is_concrete(result));
-    let shape_stub_result =
-        shape_stub_result.map(|result| classify(&shape_stub_first, result, stubs_are_concrete));
 
-    let stub_result = match (shape_stub_result, stub_result) {
+    let stub_result = match (shape_stub_result.map(classify), stub_result.map(classify)) {
         (
             Some(StubSearchResult::Transparent(mut shape_namespaces)),
             Some(StubSearchResult::Transparent(namespaces)),
@@ -1108,31 +1023,6 @@ mod tests {
         padding.push_str("__path__ = pkgutil.extend_path(__path__, __name__)\n");
         std::fs::write(&init_truncated, &padding).unwrap();
         assert!(!is_pkgutil_namespace(&init_truncated, None));
-    }
-
-    #[test]
-    fn test_partial_py_typed_detection() {
-        let tempdir = tempfile::tempdir().unwrap();
-        let root = tempdir.path();
-        // `partial` followed by whitespace that fills the read cap and then real
-        // content: the read-back prefix trims to `partial`, so this must not be
-        // mistaken for a valid marker.
-        let truncated = format!("partial\n{}extra", " ".repeat(PY_TYPED_DETECTION_MAX_BYTES));
-        TestPath::setup_test_directory(
-            root,
-            vec![
-                TestPath::file_with_contents("partial.py.typed", "partial\n"),
-                TestPath::file_with_contents("complete.py.typed", ""),
-                TestPath::file_with_contents("invalid.py.typed", "not-partial\n"),
-                TestPath::file_with_contents("truncated.py.typed", &truncated),
-            ],
-        );
-
-        let cache = DirEntryCache::new();
-        assert!(cache.is_partial_py_typed(&root.join("partial.py.typed"), None));
-        assert!(!cache.is_partial_py_typed(&root.join("complete.py.typed"), None));
-        assert!(!cache.is_partial_py_typed(&root.join("invalid.py.typed"), None));
-        assert!(!cache.is_partial_py_typed(&root.join("truncated.py.typed"), None));
     }
 
     #[test]

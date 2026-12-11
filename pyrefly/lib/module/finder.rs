@@ -2306,15 +2306,14 @@ mod tests {
             .unwrap(),
             FindingOrError::new_finding(ModulePath::filesystem(root.join("foo/__init__.py"))),
         );
-        // When the runtime package is a namespace package too, the stub still shadows it.
+        // When the runtime package is a namespace package too, the namespaces are merged.
         assert_eq!(
-            find_module(
+            find_import(
+                &get_config_with_search_path(vec![root.to_path_buf()]),
                 ModuleName::from_str("baz"),
-                [root.to_path_buf()].iter(),
-                FindModuleOptions::new(&DirEntryCache::new()),
-            )
-            .unwrap(),
-            FindingOrError::new_finding(ModulePath::namespace(root.join("baz-stubs"))),
+                FindImportOptions::new(&DirEntryCache::new()),
+            ),
+            FindingOrError::new_finding(ModulePath::namespace(root.join("baz"))),
         );
     }
 
