@@ -39,6 +39,7 @@ use itertools::EitherOrBoth;
 use itertools::Itertools;
 use pyrefly_build::handle::Handle;
 use pyrefly_build::handle::SitePackagePath;
+use pyrefly_build::module_resolver::DirEntryCache;
 use pyrefly_config::config::ConfigFile;
 use pyrefly_config::environment::environment::PythonEnvironment;
 use pyrefly_config::error::ErrorDisplayConfig;
@@ -1010,6 +1011,9 @@ struct StateData {
     /// Keyed by config and by the Python environment that the loader resolves imports in, if it
     /// is not the config's own.
     loaders: SmallMap<(ArcId<ConfigFile>, Option<SitePackagePath>), Arc<LoaderFindCache>>,
+    /// The directory listings that every loader reads. Listings do not depend on the config, so
+    /// loaders share them; they are replaced when files are created or removed.
+    dir_cache: Arc<DirEntryCache>,
     /// The contents for ModulePath::memory values
     memory: MemoryFiles,
     /// The current epoch, gets incremented every time we recompute
@@ -1029,6 +1033,7 @@ impl StateData {
             stdlib: Default::default(),
             modules: Default::default(),
             loaders: Default::default(),
+            dir_cache: Default::default(),
             memory: Default::default(),
             now: Epoch::zero(),
             generation: 0,
@@ -1111,6 +1116,8 @@ pub(crate) struct TransactionData<'a> {
     stdlib: SmallMap<SysInfo, Arc<Stdlib>>,
     updated_modules: LockedMap<Handle, ArcId<ModuleDataMut>>,
     updated_loaders: LockedMap<(ArcId<ConfigFile>, Option<SitePackagePath>), Arc<LoaderFindCache>>,
+    /// See `StateData::dir_cache`.
+    dir_cache: Arc<DirEntryCache>,
     memory_overlay: MemoryFilesOverlay,
     default_require: Require,
     /// Explicit raw inspection may need diagnostics omitted by disabled checks.
@@ -2612,6 +2619,7 @@ impl<'a> Transaction<'a> {
                 None => Arc::new(LoaderFindCache::new_in_environment(
                     config,
                     site_package_path,
+                    self.data.dir_cache.dupe(),
                 )),
             })
             .0
@@ -3121,6 +3129,7 @@ impl<'a> Transaction<'a> {
     /// Called if the `find` portion of loading might have changed.
     /// E.g. you have include paths, and a new file appeared earlier on the path.
     fn invalidate_find(&mut self) {
+        self.data.dir_cache = Default::default();
         let new_loaders = LockedMap::new();
         for (config, site_package_path) in self
             .data
@@ -3133,6 +3142,7 @@ impl<'a> Transaction<'a> {
                 Arc::new(LoaderFindCache::new_in_environment(
                     config,
                     *site_package_path,
+                    self.data.dir_cache.dupe(),
                 )),
             );
         }
@@ -3178,6 +3188,9 @@ impl<'a> Transaction<'a> {
     /// a config changes, this function guarantees the next transaction run will invalidate find accordingly.
     pub(crate) fn invalidate_config(&mut self) {
         *self.data.inputs_changed.get_mut() = true;
+        // A config change can come with file changes that were not reported, such as the packages
+        // that a lockfile change installed.
+        self.data.dir_cache = Default::default();
         // We clear the global config cache, rather than making a dedicated copy.
         // This is reasonable, because we will cache the result on ModuleData.
         self.data.state.config_finder.clear();
@@ -3242,7 +3255,9 @@ impl<'a> Transaction<'a> {
         *self.data.inputs_changed.get_mut() = true;
 
         // First do the work of clearing out the loaders for our config, but preserve all the other
-        // loaders.
+        // loaders. The rebuilt loaders get fresh directory listings, since a build system can
+        // generate files that no watcher reports; the other loaders keep the listings they have.
+        self.data.dir_cache = Default::default();
         let new_loaders = LockedMap::new();
         self.data
             .updated_loaders
@@ -3253,6 +3268,7 @@ impl<'a> Transaction<'a> {
                     Arc::new(LoaderFindCache::new_in_environment(
                         config,
                         *site_package_path,
+                        self.data.dir_cache.dupe(),
                     ))
                 } else {
                     loader.dupe()
@@ -4849,6 +4865,7 @@ impl State {
         let now = readable.now;
         let stdlib = readable.stdlib.clone();
         let import_cycles = readable.import_cycles.clone();
+        let dir_cache = readable.dir_cache.dupe();
         Transaction {
             readable,
             stats: Mutex::new(TelemetryTransactionStats {
@@ -4863,6 +4880,7 @@ impl State {
                 stdlib,
                 updated_modules: Default::default(),
                 updated_loaders: Default::default(),
+                dir_cache,
                 memory_overlay: Default::default(),
                 base: now,
                 now,
@@ -4970,6 +4988,7 @@ impl State {
                             stdlib,
                             updated_modules,
                             updated_loaders,
+                            dir_cache,
                             memory_overlay,
                             base,
                             now,
@@ -5046,6 +5065,7 @@ impl State {
         );
         let displaced_stdlib = mem::replace(&mut state.stdlib, stdlib);
         let displaced_import_cycles = mem::replace(&mut state.import_cycles, import_cycles);
+        let displaced_dir_cache = mem::replace(&mut state.dir_cache, dir_cache);
         state.now = now;
         if inputs_changed.into_inner() {
             state.generation += 1;
@@ -5090,6 +5110,7 @@ impl State {
         // the returned transaction still holds a read lock until this finishes.
         drop(displaced_stdlib);
         drop(displaced_import_cycles);
+        drop(displaced_dir_cache);
         drop(displaced_modules);
         drop(displaced_loaders);
         drop(stale_loaders);

@@ -266,7 +266,8 @@ pub(crate) struct LoaderFindCache {
         ),
         FindingOrError<ModulePath>,
     >,
-    dir_cache: DirEntryCache,
+    /// Shared with every other loader of the state. See `StateData::dir_cache`.
+    dir_cache: Arc<DirEntryCache>,
 }
 
 impl LoaderFindCache {
@@ -275,9 +276,10 @@ impl LoaderFindCache {
     pub(crate) fn new_in_environment(
         config: &ArcId<ConfigFile>,
         site_package_path: Option<SitePackagePath>,
+        dir_cache: Arc<DirEntryCache>,
     ) -> Self {
         let Some(site_package_path) = site_package_path else {
-            return Self::new(config.dupe());
+            return Self::new(config.dupe(), dir_cache);
         };
         // Clear the paths queried from the interpreter as well, so that `site_package_path()`
         // is exactly `site_package_path`.
@@ -288,10 +290,10 @@ impl LoaderFindCache {
             .interpreter_site_package_path
             .clear();
         config.python_environment.interpreter_editable_path.clear();
-        Self::new(ArcId::new(config))
+        Self::new(ArcId::new(config), dir_cache)
     }
 
-    pub(crate) fn new(config: ArcId<ConfigFile>) -> Self {
+    pub(crate) fn new(config: ArcId<ConfigFile>, dir_cache: Arc<DirEntryCache>) -> Self {
         // When no config feature uses origin, all import resolutions produce
         // the same result regardless of which file is importing. We can then
         // cache by ModuleName alone, reducing millions of cache entries
@@ -306,7 +308,7 @@ impl LoaderFindCache {
             cache: Default::default(),
             executable_cache: Default::default(),
             replaced_source_cache: Default::default(),
-            dir_cache: DirEntryCache::new(),
+            dir_cache,
         }
     }
 
@@ -613,7 +615,7 @@ mod tests {
                 path: owned.dupe(),
             })));
             config.configure();
-            LoaderFindCache::new(ArcId::new(config))
+            LoaderFindCache::new(ArcId::new(config), Arc::default())
         };
         let find = |loader: &LoaderFindCache, origin: &ModulePath| {
             loader
@@ -661,7 +663,7 @@ mod tests {
             config.configure();
             let config = ArcId::new(config);
             for origins in [[&first, &second, &first], [&second, &first, &second]] {
-                let loader = LoaderFindCache::new(config.dupe());
+                let loader = LoaderFindCache::new(config.dupe(), Arc::default());
                 for origin in origins {
                     let path = loader
                         .find_import(ModuleName::from_str("six"), Some(origin), None)
@@ -697,7 +699,7 @@ mod tests {
         config.source_db = Some(ArcId::new(Box::new(sourcedb)));
         config.configure();
 
-        let loader = LoaderFindCache::new(ArcId::new(config));
+        let loader = LoaderFindCache::new(ArcId::new(config), Arc::default());
         let origin_a = ModulePath::memory(PathBuf::from("a.py"));
         let origin_b = ModulePath::memory(PathBuf::from("b.py"));
 
@@ -743,7 +745,7 @@ mod tests {
         config.search_path_from_file = vec![root.to_path_buf()];
         config.configure();
 
-        let loader = LoaderFindCache::new(ArcId::new(config));
+        let loader = LoaderFindCache::new(ArcId::new(config), Arc::default());
         let fallback_style = Some(ModuleStyle::Interface);
         let find_source = |module| {
             loader.find_import_including_replaced(
