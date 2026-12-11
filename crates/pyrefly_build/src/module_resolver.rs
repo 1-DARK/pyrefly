@@ -664,10 +664,11 @@ impl StubSearchResult {
     }
 }
 
-/// Search `include` for `module` in its runtime package and in its `-stubs` package
-/// and, when `include_shape_stubs` is set, its `-shape-stubs` package. A shape stub
-/// package takes precedence over the regular stub package in the same way that the
-/// regular stub package takes precedence over the runtime package.
+/// Search `include` for `module` in its runtime package and its stub packages: its
+/// `-shape-stubs` package when `include_shape_stubs` is set, then its `-stubs` package.
+/// The first stub package with a module file or package `__init__` for `module`
+/// provides it. Stub packages are not searched after that, since they cannot change
+/// the result.
 pub fn find_module_results<'a, I>(
     module: ModuleName,
     include: I,
@@ -682,8 +683,6 @@ where
 {
     let module = module.as_str();
     let (first, rest) = module.split_once('.').unwrap_or((module, ""));
-    let shape_stub_first = format!("{first}-shape-stubs");
-    let stub_first = format!("{first}-stubs");
     let mut find = |first: &str| {
         find_module_components(
             first,
@@ -695,37 +694,31 @@ where
             observer,
         )
     };
-    // Deviation from the typing spec: when a `-stubs` package isn't marked `partial`, the
-    // spec says a module missing from it shouldn't be looked for anywhere else. We look
-    // anyway, as if every stub package were partial, so we never read `py.typed`.
-    let shape_stub_result = if include_shape_stubs {
-        find(&shape_stub_first)
-    } else {
-        None
-    };
-    let stub_result = find(&stub_first);
+    let mut stub_namespaces = Vec::new();
+    let provided = include_shape_stubs
+        .then(|| format!("{first}-shape-stubs"))
+        .into_iter()
+        .chain([format!("{first}-stubs")])
+        // Deviation from the typing spec: when a `-stubs` package isn't marked `partial`,
+        // the spec says a module missing from it shouldn't be looked for anywhere else. We
+        // look anyway, as if every stub package were partial, so we never read `py.typed`.
+        .filter_map(|stub_first| find(&stub_first))
+        .find_map(|result| match result {
+            // As the typing spec requires, a bare namespace directory in a stub package
+            // provides no module of its own, so it never hides a module in a
+            // lower-precedence package.
+            FindResult::ImplicitNamespacePackage(namespaces) => {
+                stub_namespaces.extend(namespaces);
+                None
+            }
+            result => Some(result),
+        });
     let normal_result = find(first);
-
-    // As the typing spec requires, a bare namespace directory in a stub package provides no
-    // module of its own, so it never hides a module in a lower-precedence package.
-    let classify = |result: FindResult| match result {
-        FindResult::ImplicitNamespacePackage(namespaces) => {
-            StubSearchResult::Transparent(namespaces)
-        }
-        result => StubSearchResult::Provides(result),
-    };
-
-    let stub_result = match (shape_stub_result.map(classify), stub_result.map(classify)) {
-        (
-            Some(StubSearchResult::Transparent(mut shape_namespaces)),
-            Some(StubSearchResult::Transparent(namespaces)),
-        ) => {
-            shape_namespaces.extend(namespaces);
-            Some(StubSearchResult::Transparent(shape_namespaces))
-        }
-        (Some(StubSearchResult::Transparent(_)), Some(stub_result)) => Some(stub_result),
-        (Some(shape_stub_result), _) => Some(shape_stub_result),
-        (None, stub_result) => stub_result,
+    let stub_result = match provided {
+        Some(result) => Some(StubSearchResult::Provides(result)),
+        None => Vec1::try_from_vec(stub_namespaces)
+            .ok()
+            .map(StubSearchResult::Transparent),
     };
     ModuleSearchResult {
         stub_result,
