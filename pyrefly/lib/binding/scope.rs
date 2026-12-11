@@ -6219,6 +6219,19 @@ impl<'a> BindingsBuilder<'a> {
         let any_terminated_by_raise = terminated_branches
             .iter()
             .any(|(delta, _)| delta.facts.terminated_by_raise);
+        // A plain `Loop` may skip its body entirely, so the pre-loop flow stays a possible
+        // path past it. `LoopDefinitelyRuns` means the body runs at least once, so it does
+        // not. When no branch is live, the terminated ones decide: a branch that terminated
+        // at a static test, such as a platform check, is not definitely unreachable.
+        let all_are_unreachable = (!matches!(merge_style, MergeStyle::Loop)
+            || base.is_definitely_unreachable)
+            && if live_branches.is_empty() {
+                &terminated_branches
+            } else {
+                &live_branches
+            }
+            .iter()
+            .all(|(delta, _)| delta.facts.is_definitely_unreachable);
         let flows = if has_terminated {
             terminated_branches
         } else {
@@ -6253,15 +6266,6 @@ impl<'a> BindingsBuilder<'a> {
                 });
             }
         }
-        // A plain `Loop` may skip its body entirely, so the pre-loop flow stays a possible
-        // path past it. `LoopDefinitelyRuns` means the body runs at least once, so it does
-        // not.
-        let all_are_unreachable = (!matches!(merge_style, MergeStyle::Loop)
-            || base.is_definitely_unreachable)
-            && flows
-                .iter()
-                .all(|(delta, _)| delta.facts.is_definitely_unreachable);
-
         // For a regular loop, we merge the base so there's one extra branch being merged.
         // For LoopDefinitelyRuns, we don't count the base as an extra branch because we
         // know the loop body will definitely execute at least once.

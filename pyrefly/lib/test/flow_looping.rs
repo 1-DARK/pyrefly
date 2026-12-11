@@ -1831,3 +1831,19 @@ def h(foo: Foo) -> None:
     assert_type(foo.bar, None)
     "#,
 );
+
+testcase!(
+    test_definitely_running_loop_after_static_termination,
+    r#"
+import sys
+def f() -> int:
+    for x in [1, 2]:
+        return x
+    return 0  # E: This code is unreachable
+if sys.version_info >= (3, 0):
+    raise Exception()
+for y in [1, 2]:
+    pass
+z = 1
+    "#,
+);
