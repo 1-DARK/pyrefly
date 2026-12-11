@@ -445,6 +445,10 @@ pub(crate) enum OverriddenMembers {
     /// as a reference to `Child.f`, since the call may run the override. Only find-references
     /// and the call hierarchy use this.
     IncludeReferences,
+    /// Include the overridden members, every other member that overrides them, and every
+    /// reference to any of them. Rename uses this, because a member that is renamed without the
+    /// members that it overrides stops overriding them.
+    IncludeAll,
 }
 
 /// Which reference edges to collect for a definition.
@@ -503,13 +507,14 @@ impl ReferenceOptions {
     }
 
     /// Only edges whose source text is the definition's own name, for consumers that rewrite
-    /// the ranges they are given.
+    /// the ranges they are given. A rewrite of a class member also rewrites the members that it
+    /// overrides and their other overrides, or the members stop overriding each other.
     pub(crate) fn textual_only(include_declaration: bool) -> Self {
         Self {
             include_declaration,
             include_interface_declaration: true,
             include_constructor_call_sites: false,
-            overridden_members: OverriddenMembers::Ignore,
+            overridden_members: OverriddenMembers::IncludeAll,
             include_child_implementations: true,
             include_reassignments: true,
         }
@@ -4060,16 +4065,32 @@ impl<'a> Transaction<'a> {
         handle: &Handle,
         range: TextRange,
     ) -> Vec<TextRangeWithModule> {
-        self.overridden_declarations(handle, range, true).0
+        self.overridden_declarations(handle, range, true, false).0
+    }
+
+    /// See `RdepTransaction::topmost_overridden_declarations`.
+    fn topmost_overridden_declarations(
+        &self,
+        handle: &Handle,
+        range: TextRange,
+    ) -> Vec<TextRangeWithModule> {
+        let (declarations, _) = self.overridden_declarations(handle, range, false, true);
+        declarations
+            .into_iter()
+            .filter(|declaration| self.is_editable(&declaration.module, handle))
+            .collect()
     }
 
     /// The declarations that the class member at `range` overrides, and the ancestors of the
     /// member's class. `object` and its declarations are included only if `include_object` is set.
+    /// If `topmost_only` is set, a declaration that itself overrides another declaration of the
+    /// name in its class's ancestors other than `object` is left out.
     fn overridden_declarations(
         &self,
         handle: &Handle,
         range: TextRange,
         include_object: bool,
+        topmost_only: bool,
     ) -> (Vec<TextRangeWithModule>, HashSet<Class>) {
         let Some(answers) = self.get_answers(handle) else {
             return Default::default();
@@ -4092,11 +4113,24 @@ impl<'a> Transaction<'a> {
                     .iter()
                     .chain(include_object.then(|| solver.stdlib.object()))
             };
+            let declaration_range = |class: &Class| {
+                solver
+                    .get_class_fields(class)
+                    .and_then(|fields| fields.field_decl_range(name))
+            };
             let mut seen = HashSet::new();
             let declarations = ancestors()
+                .filter(|ancestor| {
+                    !topmost_only
+                        || !solver
+                            .get_mro_for_class(ancestor.class_object())
+                            .ancestors_no_object()
+                            .iter()
+                            .any(|base| declaration_range(base.class_object()).is_some())
+                })
                 .filter_map(|ancestor| {
                     let class = ancestor.class_object();
-                    let range = solver.get_class_fields(class)?.field_decl_range(name)?;
+                    let range = declaration_range(class)?;
                     let module = self.class_module(handle, class)?;
                     seen.insert((class.module_path().dupe(), range))
                         .then(|| TextRangeWithModule::new(module, range))
@@ -5016,10 +5050,11 @@ impl<'a> Transaction<'a> {
         false
     }
 
-    /// Whether rename may edit `module`: it is not a third-party module, or it is the source of an
-    /// editable install.
+    /// Whether rename may edit `module`: it is not bundled, and it is not a third-party module or it
+    /// is the source of an editable install.
     fn is_editable(&self, module: &Module, handle: &Handle) -> bool {
-        !self.is_third_party_module(module, handle) || self.is_source_file(module, handle)
+        !module.path().is_bundled()
+            && (!self.is_third_party_module(module, handle) || self.is_source_file(module, handle))
     }
 
     fn is_source_file(&self, module: &Module, handle: &Handle) -> bool {
@@ -5207,13 +5242,25 @@ impl<'a> Transaction<'a> {
                 return None;
             }
 
+            // A class member is renamed together with the members that it overrides, or it would
+            // stop overriding them, so they must be editable too. Every class has `object` as a
+            // base, so its members, such as `__init__`, are left out.
+            let definition_handle = handle.for_module(module.name(), module.path().dupe());
+            let (overridden, _) =
+                self.overridden_declarations(&definition_handle, definition_range, false, false);
+            if overridden
+                .iter()
+                .any(|declaration| !self.is_editable(&declaration.module, handle))
+            {
+                return None;
+            }
+
             // Also block rename if the stub that consumers are checked against cannot be edited,
             // because renaming the definition without that stub would break its consumers.
             if let Some((interface, _)) = self.find_corresponding_interface_definition(
                 *handle.sys_info(),
                 &TextRangeWithModule::new(module, definition_range),
-            ) && (interface.module.path().is_bundled()
-                || !self.is_editable(&interface.module, handle))
+            ) && !self.is_editable(&interface.module, handle)
             {
                 return None;
             }
@@ -6441,6 +6488,15 @@ trait RdepTransaction {
         handle: &Handle,
         range: TextRange,
     ) -> (Vec<TextRangeWithModule>, HashSet<Class>);
+    /// The declarations that the class member at `range` overrides and that override no other
+    /// declaration, leaving out `object` as `overridden_declarations_to_search` does. A
+    /// declaration that rename may not edit is left out too, so that a search does not reach its
+    /// file; `prepare_rename` refuses such a rename.
+    fn topmost_overridden_declarations(
+        &self,
+        handle: &Handle,
+        range: TextRange,
+    ) -> Vec<TextRangeWithModule>;
     fn local_references_from_definition(
         &self,
         handle: &Handle,
@@ -6500,7 +6556,15 @@ impl<'a> RdepTransaction for Transaction<'a> {
         handle: &Handle,
         range: TextRange,
     ) -> (Vec<TextRangeWithModule>, HashSet<Class>) {
-        self.overridden_declarations(handle, range, false)
+        self.overridden_declarations(handle, range, false, false)
+    }
+
+    fn topmost_overridden_declarations(
+        &self,
+        handle: &Handle,
+        range: TextRange,
+    ) -> Vec<TextRangeWithModule> {
+        self.topmost_overridden_declarations(handle, range)
     }
 
     fn local_references_from_definition(
@@ -6571,7 +6635,16 @@ impl<'a> RdepTransaction for CancellableTransaction<'a> {
         handle: &Handle,
         range: TextRange,
     ) -> (Vec<TextRangeWithModule>, HashSet<Class>) {
-        self.as_ref().overridden_declarations(handle, range, false)
+        self.as_ref()
+            .overridden_declarations(handle, range, false, false)
+    }
+
+    fn topmost_overridden_declarations(
+        &self,
+        handle: &Handle,
+        range: TextRange,
+    ) -> Vec<TextRangeWithModule> {
+        self.as_ref().topmost_overridden_declarations(handle, range)
     }
 
     fn local_references_from_definition(
@@ -6841,36 +6914,84 @@ fn find_global_references_by_handle_impl<T: RdepTransaction>(
     } else {
         OverriddenMembers::Ignore
     };
-    // Calls through the declarations that a class member overrides may dispatch to the
-    // override, so they are references to it. The source declaration and its stub declaration can
-    // override different declarations: a consumer that reads the stub reaches the stub
-    // declarations of the ancestors. Each module is loaded first, because an unopened module keeps
-    // no answers.
-    let mut overridden_definitions: Vec<TextRangeWithModule> = Vec::new();
-    let mut ancestors = HashSet::new();
-    if let OverriddenMembers::IncludeReferences = overridden_members {
-        for declaration in iter::once(&definition).chain(
-            interface_definition
-                .as_ref()
-                .map(|(interface, ..)| interface),
-        ) {
-            let handle = Handle::new(
-                declaration.module.name(),
-                declaration.module.path().dupe(),
-                sys_info,
-            );
+    // The source declaration and its stub declaration can override different declarations: a
+    // consumer that reads the stub reaches the stub declarations of the ancestors. Each module is
+    // loaded first, because an unopened module keeps no answers.
+    let mut paired_handles = Vec::new();
+    for declaration in iter::once(&definition).chain(
+        interface_definition
+            .as_ref()
+            .map(|(interface, ..)| interface),
+    ) {
+        let handle = Handle::new(
+            declaration.module.name(),
+            declaration.module.path().dupe(),
+            sys_info,
+        );
+        if !matches!(overridden_members, OverriddenMembers::Ignore) {
             transaction.run_for_handles(slice::from_ref(&handle), Require::Everything)?;
-            let (declarations, classes) =
-                transaction.overridden_declarations_to_search(&handle, declaration.range);
-            for declaration in declarations {
-                if !overridden_definitions.iter().any(|seen| {
-                    seen.range == declaration.range
-                        && seen.module.path() == declaration.module.path()
-                }) {
-                    overridden_definitions.push(declaration);
+        }
+        paired_handles.push((handle, declaration.range));
+    }
+    let same_declaration = |a: &TextRangeWithModule, b: &TextRangeWithModule| {
+        a.range == b.range && a.module.path() == b.module.path()
+    };
+    let mut references_by_handle: SmallMap<Handle, Vec<TextRange>> = SmallMap::new();
+    let mut overridden_definitions = Vec::new();
+    let mut ancestors = HashSet::new();
+    match overridden_members {
+        OverriddenMembers::Ignore => {}
+        // Calls through the declarations that a class member overrides may dispatch to the
+        // override, so they are references to it.
+        OverriddenMembers::IncludeReferences => {
+            for (handle, range) in &paired_handles {
+                let (declarations, classes) =
+                    transaction.overridden_declarations_to_search(handle, *range);
+                for declaration in declarations {
+                    if !overridden_definitions
+                        .iter()
+                        .any(|seen| same_declaration(seen, &declaration))
+                    {
+                        overridden_definitions.push(declaration);
+                    }
+                }
+                ancestors.extend(classes);
+            }
+        }
+        // A search from a topmost overridden declaration finds every member that overrides it as
+        // a child implementation, and every access whose receiver has it in its MRO. A range can
+        // also come from the search below; `find_global_references_from_definition_impl` removes
+        // the duplicate.
+        OverriddenMembers::IncludeAll => {
+            let mut topmost = Vec::new();
+            for (handle, range) in &paired_handles {
+                for declaration in transaction.topmost_overridden_declarations(handle, *range) {
+                    if !topmost
+                        .iter()
+                        .any(|seen| same_declaration(seen, &declaration))
+                    {
+                        topmost.push(declaration);
+                    }
                 }
             }
-            ancestors.extend(classes);
+            for overridden in topmost {
+                let overridden_references = find_global_references_by_handle_impl(
+                    transaction,
+                    sys_info,
+                    definition_kind.clone(),
+                    overridden,
+                    ReferenceOptions {
+                        overridden_members: OverriddenMembers::Ignore,
+                        ..options
+                    },
+                )?;
+                for (overridden_handle, references) in overridden_references {
+                    references_by_handle
+                        .entry(overridden_handle)
+                        .or_default()
+                        .extend(references);
+                }
+            }
         }
     }
     let definitions = interface_definition
@@ -6940,7 +7061,6 @@ fn find_global_references_by_handle_impl<T: RdepTransaction>(
         )?);
     }
 
-    let mut references_by_handle: SmallMap<Handle, Vec<TextRange>> = SmallMap::new();
     for (handle, references) in results {
         references_by_handle
             .entry(handle)

@@ -3321,7 +3321,6 @@ main.py:3:     renamed = {}
 /// Rename from a base declaration or from any member that overrides it renames the base
 /// declaration, every override, and every access, but not a member with the same name in an
 /// unrelated class.
-// Bug: rename from an override renames only that override and its accesses.
 #[test]
 fn test_rename_member_and_overrides() {
     let main = r#"from lib import A
@@ -3343,18 +3342,10 @@ D().method()
             ],
             "method"
         ),
-        r#"From lib.py:2:9:
+        r#"From lib.py:2:9, main.py:3:9, main.py:4:5, main.py:6:9, main.py:7:5:
 lib.py:2:     def renamed(self): pass
 main.py:3:     def renamed(self): pass
 main.py:4: B().renamed()
-main.py:6:     def renamed(self): pass
-main.py:7: C().renamed()
-
-From main.py:3:9, main.py:4:5:
-main.py:3:     def renamed(self): pass
-main.py:4: B().renamed()
-
-From main.py:6:9, main.py:7:5:
 main.py:6:     def renamed(self): pass
 main.py:7: C().renamed()
 
@@ -3374,12 +3365,8 @@ main.py:10: D().renamed()
             ],
             "field"
         ),
-        r#"From lib.py:2:5:
+        r#"From lib.py:2:5, main.py:3:5, main.py:4:3:
 lib.py:2:     renamed: int = 1
-main.py:3:     renamed = 2
-main.py:4: B.renamed
-
-From main.py:3:5, main.py:4:3:
 main.py:3:     renamed = 2
 main.py:4: B.renamed
 
@@ -3399,18 +3386,10 @@ main.py:7: D.renamed
             )],
             "method"
         ),
-        r#"From main.py:2:9:
+        r#"From main.py:2:9, main.py:4:9, main.py:5:5, main.py:7:9, main.py:8:5:
 main.py:2:     def renamed(self): pass
 main.py:4:     def renamed(self): pass
 main.py:5: B().renamed()
-main.py:7:     def renamed(self): pass
-main.py:8: C().renamed()
-
-From main.py:4:9, main.py:5:5:
-main.py:4:     def renamed(self): pass
-main.py:5: B().renamed()
-
-From main.py:7:9, main.py:8:5:
 main.py:7:     def renamed(self): pass
 main.py:8: C().renamed()
 
@@ -3423,7 +3402,6 @@ main.py:11: D().renamed()
 
 /// The base declaration has a stub, so a rename from the override must rename the base declaration
 /// in the source and in the stub.
-// Bug: rename from the override renames only that override and its accesses.
 #[test]
 fn test_rename_override_of_member_with_stub() {
     assert_eq!(
@@ -3438,13 +3416,9 @@ fn test_rename_override_of_member_with_stub() {
             ],
             "m"
         ),
-        r#"From lib.py:2:9, lib.pyi:2:9:
+        r#"From lib.py:2:9, lib.pyi:2:9, main.py:3:9, main.py:4:5:
 lib.py:2:     def renamed(self): pass
 lib.pyi:2:     def renamed(self) -> None: ...
-main.py:3:     def renamed(self): pass
-main.py:4: B().renamed()
-
-From main.py:3:9, main.py:4:5:
 main.py:3:     def renamed(self): pass
 main.py:4: B().renamed()
 "#,
@@ -3452,8 +3426,7 @@ main.py:4: B().renamed()
 }
 
 /// `B.m` overrides both `A1.m` and `A2.m`, so rename from any of the three must rename all three.
-// Bug: rename from `B.m` renames only `B.m` and its access, and rename from `A1.m` or `A2.m`
-// misses the other base.
+// Bug: rename from `A1.m` or `A2.m` misses the other base.
 #[test]
 fn test_rename_override_of_two_bases() {
     let main = "class A1:\n    def m(self): pass\nclass A2:\n    def m(self): pass\nclass B(A1, A2):\n    def m(self): pass\nB().m()\n";
@@ -3470,6 +3443,8 @@ main.py:6:     def renamed(self): pass
 main.py:7: B().renamed()
 
 From main.py:6:9, main.py:7:5:
+main.py:2:     def renamed(self): pass
+main.py:4:     def renamed(self): pass
 main.py:6:     def renamed(self): pass
 main.py:7: B().renamed()
 "#,
@@ -3479,18 +3454,16 @@ main.py:7: B().renamed()
 /// Rename cannot edit a bundled stub, so it must refuse to rename a member of a bundled class, such
 /// as `dict.keys`, and an override of one, such as `B.keys`. An override of a member of `object`
 /// is renamed alone, since every class has `object` as a base.
-// Bug: rename from an override renames only the override and its accesses, and rename from
-// `{}.keys()` or `object().__repr__()` edits `builtins`.
 #[test]
 fn test_rename_override_of_bundled_member() {
     let main = "class B(dict):\n    def keys(self): return super().keys()\n    def __repr__(self) -> str: return ''\nB().keys()\nB().__repr__()\n{}.keys()\nobject().__repr__()\n";
     assert_eq!(
         rename_from_each_occurrence(&[("main.py", main)], "keys"),
-        r#"From main.py:2:9, main.py:4:5:
+        r#"From main.py:2:9 (prepare rename refused), main.py:4:5 (prepare rename refused):
 main.py:2:     def renamed(self): return super().keys()
 main.py:4: B().renamed()
 
-From main.py:2:36, main.py:6:4:
+From main.py:2:36 (prepare rename refused), main.py:6:4 (prepare rename refused):
 builtins (outside the project)
 main.py:2:     def keys(self): return super().renamed()
 main.py:4: B().renamed()
@@ -3503,7 +3476,7 @@ main.py:6: {}.renamed()
 main.py:3:     def renamed(self) -> str: return ''
 main.py:5: B().renamed()
 
-From main.py:7:10:
+From main.py:7:10 (prepare rename refused):
 builtins (outside the project)
 main.py:7: object().renamed()
 "#,
@@ -3513,7 +3486,8 @@ main.py:7: object().renamed()
 /// A member that overrides a member of a library in site-packages, used from another file. Rename
 /// cannot edit the library, so it must refuse to rename the override, or the override would stop
 /// overriding the library member.
-// Bug: rename from the override renames only the override and its access.
+// Bug: prepare rename from `main.py` does not see the library member, because only the file of the
+// occurrence is checked and `model.py` keeps no answers.
 #[test]
 fn test_rename_override_of_third_party_member() {
     assert_eq!(
@@ -3535,7 +3509,7 @@ fn test_rename_override_of_third_party_member() {
 main.py:2: Model().renamed()
 site-packages/nn.py:2:     def renamed(self): pass
 
-From model.py:3:9, main.py:2:9:
+From model.py:3:9 (prepare rename refused), main.py:2:9:
 main.py:2: Model().renamed()
 model.py:3:     def renamed(self): pass
 "#,
