@@ -436,6 +436,17 @@ impl Default for FindPreference {
     }
 }
 
+/// How a search for a class member treats the members that it overrides.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OverriddenMembers {
+    /// Leave out the overridden members.
+    Ignore,
+    /// Include references to the overridden members that may reach the member, e.g. `base.f()`
+    /// as a reference to `Child.f`, since the call may run the override. Only find-references
+    /// and the call hierarchy use this.
+    IncludeReferences,
+}
+
 /// Which reference edges to collect for a definition.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ReferenceOptions {
@@ -451,10 +462,9 @@ pub(crate) struct ReferenceOptions {
     /// call hierarchy). Consumers that *rewrite* them — rename — must set this to false, or
     /// they would turn `Foo()` into `<new name>()`.
     pub(crate) include_constructor_call_sites: bool,
-    /// Include references to the class members that a member overrides, e.g. `base.f()` as a
-    /// reference to `Child.f`, since the call may dispatch to the override. Each overridden
-    /// member costs another search, so only find-references and the call hierarchy set this.
-    pub(crate) include_overridden_references: bool,
+    /// How the global search treats the class members that a member overrides. Each overridden
+    /// member costs another search.
+    pub(crate) overridden_members: OverriddenMembers,
     /// Include the implementations of a method in subclasses, e.g. `def f` in a subclass as a
     /// reference to `Base.f`. Only the global search collects them.
     pub(crate) include_child_implementations: bool,
@@ -471,7 +481,7 @@ impl ReferenceOptions {
             include_declaration,
             include_interface_declaration: true,
             include_constructor_call_sites: true,
-            include_overridden_references: false,
+            overridden_members: OverriddenMembers::Ignore,
             include_child_implementations: true,
             include_reassignments: true,
         }
@@ -499,7 +509,7 @@ impl ReferenceOptions {
             include_declaration,
             include_interface_declaration: true,
             include_constructor_call_sites: false,
-            include_overridden_references: false,
+            overridden_members: OverriddenMembers::Ignore,
             include_child_implementations: true,
             include_reassignments: true,
         }
@@ -6822,6 +6832,15 @@ fn find_global_references_by_handle_impl<T: RdepTransaction>(
     } else {
         None
     };
+    // Only a class member can override another member.
+    let overridden_members = if matches!(
+        definition_kind,
+        DefinitionMetadata::Attribute | DefinitionMetadata::VariableOrAttribute(_)
+    ) {
+        options.overridden_members
+    } else {
+        OverriddenMembers::Ignore
+    };
     // Calls through the declarations that a class member overrides may dispatch to the
     // override, so they are references to it. The source declaration and its stub declaration can
     // override different declarations: a consumer that reads the stub reaches the stub
@@ -6829,12 +6848,7 @@ fn find_global_references_by_handle_impl<T: RdepTransaction>(
     // no answers.
     let mut overridden_definitions: Vec<TextRangeWithModule> = Vec::new();
     let mut ancestors = HashSet::new();
-    if options.include_overridden_references
-        && matches!(
-            definition_kind,
-            DefinitionMetadata::Attribute | DefinitionMetadata::VariableOrAttribute(_)
-        )
-    {
+    if let OverriddenMembers::IncludeReferences = overridden_members {
         for declaration in iter::once(&definition).chain(
             interface_definition
                 .as_ref()

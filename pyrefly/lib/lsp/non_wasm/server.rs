@@ -392,6 +392,7 @@ use crate::state::lsp::FindDefinitionItemWithDocstring;
 use crate::state::lsp::FindPreference;
 use crate::state::lsp::ImportBehavior;
 use crate::state::lsp::LocalRefactorCodeAction;
+use crate::state::lsp::OverriddenMembers;
 use crate::state::lsp::ReferenceOptions;
 use crate::state::notebook::LspNotebook;
 use crate::state::require::Require;
@@ -6058,7 +6059,7 @@ impl Server {
                 },
                 options: ReferenceOptions {
                     include_interface_declaration: false,
-                    include_overridden_references: true,
+                    overridden_members: OverriddenMembers::IncludeReferences,
                     ..ReferenceOptions::all(params.context.include_declaration)
                 },
                 activity_key,

@@ -24,6 +24,7 @@ use tempfile::TempDir;
 use crate::state::load::FileContents;
 use crate::state::lsp::FindPreference;
 use crate::state::lsp::ImportBehavior;
+use crate::state::lsp::OverriddenMembers;
 use crate::state::lsp::ReferenceOptions;
 use crate::state::require::Require;
 use crate::state::state::State;
@@ -237,7 +238,7 @@ fn overridden_method_references_from_unsaved_file() {
             definition.metadata,
             TextRangeWithModule::new(definition.module, definition.definition_range),
             ReferenceOptions {
-                include_overridden_references: true,
+                overridden_members: OverriddenMembers::IncludeReferences,
                 ..ReferenceOptions::all(false)
             },
         )
@@ -796,7 +797,7 @@ lib.pyi:1: def renamed() -> int: ...
 fn test_references_paired_symbol_from_every_occurrence() {
     let find_references = ReferenceOptions {
         include_interface_declaration: false,
-        include_overridden_references: true,
+        overridden_members: OverriddenMembers::IncludeReferences,
         ..ReferenceOptions::all(true)
     };
     for (source, stub, consumer, name) in [

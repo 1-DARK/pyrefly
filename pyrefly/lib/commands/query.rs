@@ -52,6 +52,7 @@ use crate::lsp::non_wasm::module_helpers::module_info_to_uri;
 use crate::lsp::wasm::hover::get_hover;
 use crate::state::lsp::FindPreference;
 use crate::state::lsp::ImportBehavior;
+use crate::state::lsp::OverriddenMembers;
 use crate::state::lsp::ReferenceOptions;
 use crate::state::require::Require;
 use crate::state::state::State;
@@ -302,7 +303,7 @@ impl QueryArgs {
                         definition.metadata,
                         TextRangeWithModule::new(definition.module, definition.definition_range),
                         ReferenceOptions {
-                            include_overridden_references: true,
+                            overridden_members: OverriddenMembers::IncludeReferences,
                             ..ReferenceOptions::all(include_declaration)
                         },
                     )

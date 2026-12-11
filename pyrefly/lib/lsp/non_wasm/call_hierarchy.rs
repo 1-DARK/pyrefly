@@ -39,6 +39,7 @@ use crate::lsp::non_wasm::module_helpers::PathRemapper;
 use crate::lsp::non_wasm::module_helpers::module_info_to_uri;
 use crate::state::lsp::DefinitionMetadata;
 use crate::state::lsp::FindPreference;
+use crate::state::lsp::OverriddenMembers;
 use crate::state::lsp::ReferenceOptions;
 use crate::state::require::Require;
 use crate::state::state::CancellableTransaction;
@@ -360,7 +361,7 @@ impl CancellableTransaction<'_> {
             definition_kind,
             target_definition.clone(),
             ReferenceOptions {
-                include_overridden_references: true,
+                overridden_members: OverriddenMembers::IncludeReferences,
                 // A child implementation is not a call site, and a file holding one would
                 // otherwise be loaded at `Require::Everything` below for nothing.
                 include_child_implementations: false,
