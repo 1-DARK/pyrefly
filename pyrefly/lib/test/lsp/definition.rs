@@ -5249,16 +5249,13 @@ import foo.bar.__recursefiles__ as files
     );
 }
 
-/// Check a `main.py` containing `code` in a project whose interpreter standard library
-/// directory, `<root>/stdlib`, contains `stdlib_files`.
-fn state_with_interpreter_stdlib(
-    stdlib_files: &[(&str, &str)],
-    code: &str,
-) -> (TempDir, State, Handle) {
+/// Check a `main.py` containing `code` in a project whose interpreter has its standard library
+/// in `<root>/stdlib` and its site packages in `<root>/site-packages`. Each of `files` is a path
+/// relative to `<root>` and the contents of that file.
+fn state_with_interpreter(files: &[(&str, &str)], code: &str) -> (TempDir, State, Handle) {
     let root = TempDir::new().unwrap();
-    let stdlib = root.path().join("stdlib");
-    for (path, contents) in stdlib_files {
-        let path = stdlib.join(path);
+    for (path, contents) in files {
+        let path = root.path().join(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, contents).unwrap();
     }
@@ -5267,7 +5264,8 @@ fn state_with_interpreter_stdlib(
 
     let mut config = ConfigFile::default();
     config.interpreters.skip_interpreter_query = true;
-    config.python_environment.interpreter_stdlib_path = vec![stdlib];
+    config.python_environment.interpreter_stdlib_path = vec![root.path().join("stdlib")];
+    config.python_environment.site_package_path = Some(vec![root.path().join("site-packages")]);
     config.configure();
     let handle = Handle::new(
         ModuleName::from_str("main"),
@@ -5289,9 +5287,9 @@ fn state_with_interpreter_stdlib(
 #[test]
 fn definition_in_interpreter_stdlib_goes_to_source() {
     let code = "from pathlib import Path\nx = Path\n#   ^\nPath.home\n#     ^\n";
-    let (root, state, handle) = state_with_interpreter_stdlib(
+    let (root, state, handle) = state_with_interpreter(
         &[(
-            "pathlib.py",
+            "stdlib/pathlib.py",
             "class Path:\n    @classmethod\n    def home(cls): pass\n",
         )],
         code,
@@ -5358,7 +5356,7 @@ fn definition_in_interpreter_stdlib_goes_to_source() {
 fn definition_of_name_reexported_in_cycle_goes_to_stub() {
     let code = "import os\nfrom os import getcwd\nos.getcwd\n#   ^\ngetcwd\n# ^\n";
     let (_root, state, handle) =
-        state_with_interpreter_stdlib(&[("os.py", "from posix import *\n")], code);
+        state_with_interpreter(&[("stdlib/os.py", "from posix import *\n")], code);
     let transaction = state.transaction();
     for position in extract_cursors_for_test(code) {
         let definitions = transaction
@@ -5379,9 +5377,9 @@ fn definition_of_name_reexported_in_cycle_goes_to_stub() {
 #[test]
 fn definition_of_name_only_listed_in_dunder_all_goes_to_stub() {
     let code = "import datetime\ndatetime.datetime\n#        ^\n";
-    let (_root, state, handle) = state_with_interpreter_stdlib(
+    let (_root, state, handle) = state_with_interpreter(
         &[(
-            "datetime.py",
+            "stdlib/datetime.py",
             "from _datetime import *\n__all__ = (\"datetime\",)\n",
         )],
         code,
@@ -5400,6 +5398,90 @@ fn definition_of_name_only_listed_in_dunder_all_goes_to_stub() {
     assert_eq!(
         definitions[0].module.code_at(definitions[0].range),
         "datetime"
+    );
+}
+
+// A `-stubs` package provides the interface of a package installed beside it, as `types-PyYAML`
+// does for `PyYAML`. Bug: go-to-definition goes to the stub for `yaml` and for `load`, but to the
+// source for `yaml.composer`. See https://github.com/pyrefly-org/pyrefly/issues/4728.
+#[test]
+fn definition_in_package_with_stubs_package() {
+    let code = r#"
+import yaml
+#      ^
+import yaml.composer
+#      ^    ^
+from yaml import composer, load
+#     ^          ^         ^
+yaml.load
+# ^   ^
+"#;
+    let (root, state, handle) = state_with_interpreter(
+        &[
+            ("site-packages/yaml/__init__.py", "def load(): pass\n"),
+            ("site-packages/yaml/composer.py", "class Composer: pass\n"),
+            (
+                "site-packages/yaml-stubs/__init__.pyi",
+                "def load() -> None: ...\n",
+            ),
+            (
+                "site-packages/yaml-stubs/composer.pyi",
+                "class Composer: ...\n",
+            ),
+        ],
+        code,
+    );
+    let transaction = state.transaction();
+    let describe = |definitions: Vec<TextRangeWithModule>| {
+        definitions
+            .iter()
+            .map(|definition| {
+                let path = definition
+                    .module
+                    .path()
+                    .as_path()
+                    .strip_prefix(root.path())
+                    .unwrap()
+                    .components()
+                    .map(|component| component.as_os_str().to_string_lossy())
+                    .join("/");
+                format!("{path} `{}`", definition.module.code_at(definition.range))
+            })
+            .join(", ")
+    };
+    let report = extract_cursors_for_test(code)
+        .into_iter()
+        .map(|position| {
+            let position_in_code = position.to_usize();
+            let start = code[..position_in_code]
+                .rfind(|c: char| !c.is_alphanumeric())
+                .unwrap()
+                + 1;
+            let end = position_in_code
+                + code[position_in_code..]
+                    .find(|c: char| !c.is_alphanumeric())
+                    .unwrap();
+            format!(
+                "{}: definition {}; type definition {}",
+                &code[start..end],
+                describe(transaction.goto_definition(&handle, position).unwrap()),
+                describe(transaction.goto_type_definition(&handle, position).unwrap()),
+            )
+        })
+        .join("\n");
+    assert_eq!(
+        r#"
+yaml: definition site-packages/yaml-stubs/__init__.pyi ``; type definition site-packages/yaml-stubs/__init__.pyi ``
+yaml: definition site-packages/yaml-stubs/__init__.pyi ``; type definition site-packages/yaml-stubs/__init__.pyi ``
+composer: definition site-packages/yaml/composer.py ``; type definition site-packages/yaml-stubs/composer.pyi ``
+yaml: definition site-packages/yaml-stubs/__init__.pyi ``; type definition site-packages/yaml-stubs/__init__.pyi ``
+composer: definition site-packages/yaml/composer.py ``; type definition site-packages/yaml-stubs/composer.pyi ``
+load: definition site-packages/yaml-stubs/__init__.pyi `load`; type definition site-packages/yaml-stubs/__init__.pyi `load`
+yaml: definition site-packages/yaml-stubs/__init__.pyi ``; type definition site-packages/yaml-stubs/__init__.pyi ``
+load: definition site-packages/yaml-stubs/__init__.pyi `load`; type definition site-packages/yaml-stubs/__init__.pyi `load`
+"#
+        .trim(),
+        report,
     );
 }
 
