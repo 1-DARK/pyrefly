@@ -1258,3 +1258,22 @@ def f(v: int | Iterable[int]) -> None:
         assert_type(v, int)
     "#,
 );
+
+// `not hasattr` narrows only a union that names the protocol, so an `Any` or a declared but
+// unassigned attribute does not become `Never`.
+testcase!(
+    test_not_hasattr_without_single_abstract_method_member,
+    r#"
+from collections.abc import Iterable
+from typing import Any, assert_type
+class C:
+    y: int
+def f(v: Any, c: C, w: Iterable[int] | Any) -> None:
+    if not hasattr(v, "x"):
+        assert_type(v, Any)
+    if not hasattr(c, "y"):
+        assert_type(c, C)
+    if not hasattr(w, "__iter__"):
+        assert_type(w, Any)
+    "#,
+);

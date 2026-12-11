@@ -123,18 +123,6 @@ pub(crate) enum IntersectFallback {
     Right,
 }
 
-/// Whether `ty` is a class object (`type[...]`, `Self`, or a class literal) rather than
-/// an instance. Class objects gain attributes dynamically by assignment (e.g. lazy
-/// `cls.foo = ...` initialisation), so `hasattr` narrowing leaves them unchanged:
-/// static attribute presence neither confirms nor rules out a class object.
-fn is_class_object(ty: &Type) -> bool {
-    match ty {
-        Type::SelfType(_) | Type::ClassDef(_) | Type::Type(_) => true,
-        Type::ClassType(class) if class.is(KnownClass::Type) => true,
-        _ => false,
-    }
-}
-
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     // Get the union of all members of an enum, minus the specified member
     fn subtract_enum_member(&self, instance: Instance, name: &Name) -> Type {
@@ -398,6 +386,22 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             return None;
         }
         self.unwrap_iterable(ty)
+    }
+
+    /// Whether some member of `ty` is a class whose only unimplemented abstract method is
+    /// `attr`, such as `Iterable[int]` for `__iter__`. `hasattr` narrows the members of a union
+    /// only when the union names such a protocol, so an unrelated union is never narrowed.
+    fn has_single_abstract_method_member(&self, ty: &Type, attr: &Name) -> bool {
+        let mut found = false;
+        self.map_over_union(ty, |member| {
+            if let Type::ClassType(cls) = member {
+                let abstracts = self
+                    .get_abstract_members_for_class(cls.class_object())
+                    .unimplemented_abstract_methods();
+                found |= abstracts.len() == 1 && abstracts.contains(attr);
+            }
+        });
+        found
     }
 
     /// Calculate the intersection of a number of types
@@ -2475,53 +2479,33 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 } else {
                     type_info.clone()
                 };
-                // When the subject is the variable itself, also narrow the base type.
-                // Members lacking the attribute are intersected with matching
-                // single-abstract-method classes from the union (e.g. `int` becomes
-                // `int & Iterable[int]` under `hasattr(v, "__iter__")`). Members are
-                // left unchanged when no such class is present.
-                if subject.is_none() {
-                    let mut targets = Vec::new();
-                    self.map_over_union(&base_ty, |member| {
-                        if let Type::ClassType(cls) = member
-                            && let abstracts = self
-                                .get_abstract_members_for_class(cls.class_object())
-                                .unimplemented_abstract_methods()
-                            && abstracts.len() == 1
-                            && abstracts.contains(attr)
-                        {
-                            targets.push(member.clone());
+                // When the subject is the variable itself and the union names the protocol that
+                // `attr` defines, drop the members that lack `attr`.
+                if subject.is_none() && self.has_single_abstract_method_member(&base_ty, attr) {
+                    let narrowed_base = self.distribute_over_union(&base_ty, |member| {
+                        if self.has_attr(member, attr) {
+                            member.clone()
+                        } else {
+                            self.heap.mk_never()
                         }
                     });
-                    if !targets.is_empty() {
-                        let target_union = self.unions(targets);
-                        let narrowed_base = self.distribute_over_union(&base_ty, |member| {
-                            if is_class_object(member) || self.has_attr(member, attr) {
-                                member.clone()
-                            } else {
-                                self.intersect_with_fallback(
-                                    member,
-                                    &target_union,
-                                    IntersectFallback::Never,
-                                )
-                            }
-                        });
-                        return narrowed.with_ty(narrowed_base);
-                    }
+                    return narrowed.with_ty(narrowed_base);
                 }
                 narrowed
             }
             NarrowOp::Atomic(None, AtomicNarrowOp::NotHasAttr(attr)) => {
                 let base_ty = self.force_for_narrowing(type_info.ty(), range, errors);
-                // Drop members that statically have the attribute. Members whose
-                // presence comes only from a `__getattr__` fallback are kept, since
-                // the attribute may still be absent at runtime, as are class objects,
-                // which gain attributes dynamically by assignment.
+                if !self.has_single_abstract_method_member(&base_ty, attr) {
+                    return type_info.clone();
+                }
+                // `Any` stays, because `has_static_attr` treats it as having every attribute.
+                // Members whose `attr` comes only from a `__getattr__` fallback stay, since the
+                // attribute may still be absent at runtime.
                 let narrowed_base = self.distribute_over_union(&base_ty, |member| {
-                    if is_class_object(member) || !self.has_static_attr(member, attr) {
-                        member.clone()
-                    } else {
+                    if !member.is_any() && self.has_static_attr(member, attr) {
                         self.heap.mk_never()
+                    } else {
+                        member.clone()
                     }
                 });
                 type_info.clone().with_ty(narrowed_base)
