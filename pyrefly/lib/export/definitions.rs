@@ -16,12 +16,18 @@ use pyrefly_python::sys_info::SysInfo;
 use pyrefly_types::function::Deprecation;
 use pyrefly_types::globals::ImplicitGlobal;
 use pyrefly_util::visit::Visit;
+use ruff_python_ast::Comprehension;
 use ruff_python_ast::ExceptHandler;
 use ruff_python_ast::Expr;
 use ruff_python_ast::ExprAttribute;
 use ruff_python_ast::ExprBinOp;
 use ruff_python_ast::ExprCall;
+use ruff_python_ast::ExprContext;
+use ruff_python_ast::ExprDictComp;
+use ruff_python_ast::ExprGenerator;
+use ruff_python_ast::ExprListComp;
 use ruff_python_ast::ExprName;
+use ruff_python_ast::ExprSetComp;
 use ruff_python_ast::ExprStarred;
 use ruff_python_ast::Identifier;
 use ruff_python_ast::Operator;
@@ -1155,6 +1161,9 @@ impl DefinitionsBuilder {
                 for x in &x.handlers {
                     match x {
                         ExceptHandler::ExceptHandler(x) => {
+                            if let Some(type_) = &x.type_ {
+                                self.named_in_expr(type_);
+                            }
                             if let Some(name) = &x.name {
                                 self.add_identifier(
                                     name,
@@ -1263,17 +1272,84 @@ impl DefinitionsBuilder {
                     self.named_in_expr(branch);
                 }
             }
-            // Lambda defines a fully separate scope; walrus operators inside
-            // a lambda are scoped to the lambda, not the enclosing scope.
-            Expr::Lambda(..) => {}
-            // Per PEP 572, walrus operators inside comprehensions assign to
-            // the enclosing scope, not the comprehension scope. We recurse
-            // to find walrus targets but skip name reads (those belong to the
-            // comprehension's own scope).
+            // A lambda defines a separate scope: walrus operators inside it are scoped to the
+            // lambda, and it reads the names it does not bind from this scope.
+            Expr::Lambda(..) => self.nested_scope_reads(x, &SmallSet::new()),
+            // Per PEP 572, walrus operators inside comprehensions assign to the enclosing scope,
+            // not the comprehension scope. A comprehension reads the names it does not bind from
+            // this scope.
             Expr::SetComp(..) | Expr::DictComp(..) | Expr::ListComp(..) | Expr::Generator(..) => {
-                x.recurse(&mut |x| self.walrus_targets_in_expr(x))
+                x.recurse(&mut |x| self.walrus_targets_in_expr(x));
+                self.nested_scope_reads(x, &SmallSet::new());
             }
             _ => x.recurse(&mut |x| self.named_in_expr(x)),
+        }
+    }
+
+    /// Collect the names that `x`, inside a lambda or a comprehension, reads from this scope: the
+    /// names it reads that are not in `bound`, the names that the lambdas and comprehensions
+    /// around `x` bind.
+    fn nested_scope_reads(&mut self, x: &Expr, bound: &SmallSet<Name>) {
+        match x {
+            Expr::Name(name) => {
+                if name.ctx == ExprContext::Load && !bound.contains(&name.id) {
+                    self.inner.name_reads.insert(name.id.clone());
+                }
+            }
+            Expr::Lambda(lambda) => {
+                let mut inner = bound.clone();
+                if let Some(parameters) = &lambda.parameters {
+                    // Defaults are evaluated where the lambda is.
+                    for default in parameters
+                        .iter_non_variadic_params()
+                        .filter_map(|param| param.default.as_deref())
+                    {
+                        self.nested_scope_reads(default, bound);
+                    }
+                    inner.extend(parameters.iter().map(|param| param.name().id.clone()));
+                }
+                self.nested_scope_reads(&lambda.body, &inner);
+            }
+            Expr::ListComp(ExprListComp {
+                elt, generators, ..
+            })
+            | Expr::SetComp(ExprSetComp {
+                elt, generators, ..
+            })
+            | Expr::Generator(ExprGenerator {
+                elt, generators, ..
+            }) => self.comprehension_reads(generators, [Some(&**elt)], bound),
+            Expr::DictComp(ExprDictComp {
+                key,
+                value,
+                generators,
+                ..
+            }) => self.comprehension_reads(generators, [key.as_deref(), Some(&**value)], bound),
+            _ => x.recurse(&mut |x| self.nested_scope_reads(x, bound)),
+        }
+    }
+
+    /// Collect the names that a comprehension with `generators` and `elts` reads from this scope,
+    /// as for `nested_scope_reads`. Its first iterator is evaluated where the comprehension is,
+    /// and the rest of it after its targets are bound.
+    fn comprehension_reads<'a>(
+        &mut self,
+        generators: &[Comprehension],
+        elts: impl IntoIterator<Item = Option<&'a Expr>>,
+        bound: &SmallSet<Name>,
+    ) {
+        let mut inner = bound.clone();
+        for (i, generator) in generators.iter().enumerate() {
+            self.nested_scope_reads(&generator.iter, if i == 0 { bound } else { &inner });
+            Ast::expr_lvalue(&generator.target, &mut |name: &ExprName| {
+                inner.insert(name.id.clone());
+            });
+            for test in &generator.ifs {
+                self.nested_scope_reads(test, &inner);
+            }
+        }
+        for elt in elts.into_iter().flatten() {
+            self.nested_scope_reads(elt, &inner);
         }
     }
 
@@ -1400,6 +1476,38 @@ mod tests {
                 .keys()
                 .map(|x| x.as_str())
                 .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn test_name_reads_in_nested_scopes() {
+        let defs = calculate_unranged_definitions_with_defaults(
+            r#"
+f = lambda: a
+[b for x in xs]
+{c for x in xs}
+{x: d for x in xs}
+list(e for x in xs)
+try:
+    pass
+except g:
+    pass
+h = lambda a2, k=default: a2
+[x for x in ys if x]
+[(lambda y: y) for z in zs]
+"#,
+        );
+        let mut reads = defs
+            .name_reads
+            .iter()
+            .map(|x| x.as_str())
+            .collect::<Vec<_>>();
+        reads.sort_unstable();
+        assert_eq!(
+            reads,
+            [
+                "a", "b", "c", "d", "default", "e", "g", "list", "xs", "ys", "zs"
+            ]
         );
     }
 

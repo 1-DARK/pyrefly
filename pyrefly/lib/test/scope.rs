@@ -1684,6 +1684,36 @@ def f(x: int | None) -> None:
 "#,
 );
 
+// A nested function that reads a name only inside a lambda, a comprehension or an `except` type
+// sees the same narrowed value as a direct read.
+testcase!(
+    test_narrow_capture_read_in_nested_scope_or_except_type,
+    r#"
+from typing import Callable
+from typing_extensions import assert_type
+def f(x: int | None, e: type[Exception] | None) -> None:
+    if x is not None and e is not None:
+        def by_lambda() -> None:
+            g = lambda: assert_type(x, int)
+        def by_list(ys: list[str]) -> None:
+            [assert_type(x, int) for y in ys]
+        def by_set(ys: list[str]) -> None:
+            {assert_type(x, int) for y in ys}
+        def by_dict(ys: list[str]) -> None:
+            {y: assert_type(x, int) for y in ys}
+        def by_generator(ys: list[str]) -> None:
+            list(assert_type(x, int) for y in ys)
+        def by_except() -> None:
+            try:
+                pass
+            except assert_type(e, type[Exception]):
+                pass
+        def shadowed(ys: list[str]) -> None:
+            g: Callable[[str], str] = lambda x: assert_type(x, str)
+            [assert_type(x, str) for x in ys]
+"#,
+);
+
 // #1804: x is reassigned so the narrow does NOT propagate
 testcase!(
     test_narrow_capture_reassigned_after,
