@@ -4206,6 +4206,46 @@ def negated_attribute(b: Box) -> None:
 "#,
 );
 
+// A guard applies wherever a path's narrows imply its test, which includes the path through each
+// operand of an `and`, but not the path where either operand of an `or` holds.
+testcase!(
+    test_stored_condition_guards_initialization_under_compound_tests,
+    r#"
+from typing import Callable
+def f(x: int | None, cond: Callable[[], bool], e: bool) -> None:
+    ok = x is not None
+    if ok:
+        y = 1
+    if ok and cond():
+        print(y)
+    if cond() and ok:
+        print(y)
+    if ok and e and cond():
+        print(y)
+    if ok or cond():
+        print(y)  # E: `y` may be uninitialized
+    if not ok:
+        pass
+    else:
+        print(y)
+def g(cond: Callable[[], bool], e: bool, ok: bool) -> None:
+    if ok:
+        y = 1
+    if ok and cond():
+        print(y)
+    if cond() and ok:
+        print(y)
+    if ok and e and cond():
+        print(y)
+    if ok or cond():
+        print(y)  # E: `y` may be uninitialized
+    if not ok:
+        pass
+    else:
+        print(y)
+"#,
+);
+
 // A test in a stored condition that may no longer hold where the condition is tested becomes the
 // unknown test, so the other tests still narrow on the paths where they hold.
 testcase!(
