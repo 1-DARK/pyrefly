@@ -148,8 +148,6 @@ DocumentHighlightKind::Read:
     );
 }
 
-// Bug: the names in `global counter` and `nonlocal total` are not highlighted, and an
-// assignment inside the function highlights only itself.
 #[test]
 fn global_and_nonlocal_test() {
     let code = r#"
@@ -176,6 +174,9 @@ Highlights:
 DocumentHighlightKind::Write:
 2 | counter = 0
     ^^^^^^^
+DocumentHighlightKind::Read:
+4 |     global counter
+               ^^^^^^^
 DocumentHighlightKind::Write:
 6 |     counter += 1
         ^^^^^^^
@@ -184,6 +185,12 @@ DocumentHighlightKind::Write:
         ^
 Highlights:
 DocumentHighlightKind::Write:
+2 | counter = 0
+    ^^^^^^^
+DocumentHighlightKind::Read:
+4 |     global counter
+               ^^^^^^^
+DocumentHighlightKind::Write:
 6 |     counter += 1
         ^^^^^^^
 
@@ -191,8 +198,17 @@ DocumentHighlightKind::Write:
              ^
 Highlights:
 DocumentHighlightKind::Write:
+9 |     total = 0
+        ^^^^^
+DocumentHighlightKind::Read:
+11 |         nonlocal total
+                      ^^^^^
+DocumentHighlightKind::Write:
 12 |         total = total + 1
              ^^^^^
+DocumentHighlightKind::Read:
+12 |         total = total + 1
+                     ^^^^^
 "#
         .trim(),
         report.trim(),

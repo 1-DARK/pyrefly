@@ -796,8 +796,9 @@ impl Bindings {
         self.class_field_definitions.get(&idx)
     }
 
-    /// Whether a definition binds a parameter name in the parameter's own function scope, as
-    /// the parameter itself or as a later assignment to it.
+    /// Whether a definition binds a parameter name: the parameter itself, a later assignment to
+    /// it in the parameter's own function scope, or, with IDE data, an assignment to it through
+    /// `nonlocal`.
     pub(crate) fn is_parameter_definition(&self, idx: Idx<Key>) -> bool {
         self.parameter_definitions.contains(&idx)
     }
@@ -848,9 +849,10 @@ impl Bindings {
     /// Occurrences of a name that stand for a definition of the name, each mapped to the range of
     /// that definition. The IDE treats them as one symbol, but the type checker does not. These
     /// are the parameters of each signature in an `@overload` chain, linked to the first
-    /// declaration of that parameter in the chain, and the parameters of the `__new__` and
-    /// `__init__` in one class body, because a call to the class passes its arguments to both.
-    /// Retained only for IDE operations.
+    /// declaration of that parameter in the chain; the parameters of the `__new__` and `__init__`
+    /// in one class body, because a call to the class passes its arguments to both; and the name
+    /// in a `global` or `nonlocal` statement and each assignment to it, linked to the captured
+    /// definition. Retained only for IDE operations.
     pub(crate) fn linked_definitions(&self) -> &SmallMap<TextRange, TextRange> {
         &self.linked_definitions
     }
@@ -1887,6 +1889,18 @@ impl<'a> BindingsBuilder<'a> {
         }
     }
 
+    /// Links `range`, an occurrence of a `global` or `nonlocal` name, to the captured definition,
+    /// or to the definition that the captured definition links to, so that a link target has no
+    /// link of its own.
+    fn link_captured_definition(&mut self, range: TextRange, name: &Name) {
+        if let Some(links) = &mut self.linked_definitions
+            && let Some(captured) = self.scopes.captured_definition_range(name)
+        {
+            let target = links.get(&captured).copied().unwrap_or(captured);
+            links.insert(range, target);
+        }
+    }
+
     /// Record that an annotation-only declaration was subsequently initialized by a non-annotated assignment.
     pub(crate) fn insert_subsequently_initialized(&mut self, ann_idx: Idx<KeyAnnotation>) {
         self.subsequently_initialized.insert(ann_idx);
@@ -2529,6 +2543,7 @@ impl<'a> BindingsBuilder<'a> {
         if matches!(kind, MutableCaptureKind::Global) && !in_module_scope {
             self.global_declarations.insert(name.id.clone());
         }
+        self.link_captured_definition(name.range, &name.id);
         // Record any errors finding the identity of the mutable capture, and get a binding
         // that provides the type coming from the parent scope.
         let binding = match self
@@ -3244,6 +3259,22 @@ impl<'a> BindingsBuilder<'a> {
         }
         if let Some(suite) = self.environment_suite {
             self.environment_definitions.insert(idx, suite);
+        }
+        if self.linked_definitions.is_some()
+            && let Key::Definition(definition) = self.table.get::<Key>().0.idx_to_key(idx)
+            && self.scopes.is_mutable_capture(name)
+        {
+            self.link_captured_definition(definition.range(), name);
+            if let Some(captured) = self.scopes.captured_definition_range(name)
+                && let Some(captured_idx) = self
+                    .table
+                    .get::<Key>()
+                    .0
+                    .key_to_idx(&Key::Definition(ShortIdentifier::from_text_range(captured)))
+                && self.parameter_definitions.contains(&captured_idx)
+            {
+                self.parameter_definitions.insert(idx);
+            }
         }
         let name = Hashed::new(name);
         let write_info = self

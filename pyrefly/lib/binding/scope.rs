@@ -3831,6 +3831,24 @@ impl Scopes {
         }
     }
 
+    /// The range of the definition that a `global` or `nonlocal` capture of `name` in the current
+    /// scope refers to. `None` if `name` is not captured, or the captured name has no definition.
+    pub(crate) fn captured_definition_range(&self, name: &Name) -> Option<TextRange> {
+        match &self.current().stat.0.get(name)?.style {
+            StaticStyle::MutableCapture(MutableCapture {
+                original: Ok(original),
+                ..
+            }) if matches!(
+                original.style,
+                StaticStyle::Anywhere(_) | StaticStyle::SingleDef(_)
+            ) =>
+            {
+                Some(original.range)
+            }
+            _ => None,
+        }
+    }
+
     /// Check if a name is declared as `global` or `nonlocal` in the current scope.
     pub(crate) fn is_mutable_capture(&self, name: &Name) -> bool {
         self.current()

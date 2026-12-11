@@ -5429,7 +5429,7 @@ impl<'a> Transaction<'a> {
     /// The declarations that are one symbol with the declaration at `range`, and the static one
     /// among them, which other modules resolve to. These are the assignments to one name in its
     /// scope, and the occurrences that the binder links to one of them, such as the parameter of
-    /// each signature in an `@overload` chain.
+    /// each signature in an `@overload` chain, or a `global` name.
     fn declaration_group(
         &self,
         handle: &Handle,
