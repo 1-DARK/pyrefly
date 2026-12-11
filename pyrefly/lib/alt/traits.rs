@@ -235,7 +235,9 @@ impl<Ans: LookupAnswer> Solve<Ans> for Key {
                 let ty = answers.resolve_map_int_tuples_mapper_parameter(parameter);
                 Some(TypeInfo::of_ty(ty))
             }
-            Binding::Forward(_) | Binding::Narrow(..) | Binding::Phi(JoinStyle::NarrowOf(_), _) => {
+            Binding::Forward(_)
+            | Binding::Narrow(..)
+            | Binding::Phi(JoinStyle::NarrowOf(_), ..) => {
                 answers.lambda_binding_answer(idx, binding)
             }
             _ => None,

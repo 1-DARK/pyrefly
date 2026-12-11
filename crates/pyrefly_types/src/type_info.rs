@@ -275,8 +275,8 @@ impl TypeInfo {
                     .into_iter()
                     .map(|TypeInfo { ty, facets }| (ty, facets.map(|x| *x)))
                     .unzip();
-                // Whole-name NarrowOf excludes reassignment; facet NarrowOf may not.
-                // Keep error-Any absorption here so assigned facet types stay in the join.
+                // A join of narrows keeps an unchanged error-derived `Any` rather than adding
+                // concrete alternatives to it. The joins of facets do not use this rule.
                 let ty = match &join_style {
                     JoinStyle::NarrowOf(base)
                         if matches!(base.ty, Type::Any(style) if style.is_error())
@@ -987,19 +987,6 @@ impl NarrowedFacet {
                     NarrowedFacet::WithoutRoot { .. } => None,
                 })
             });
-            // Assigning a facet does not rebind its root name. A merge of root narrows
-            // can therefore contain facet reassignments that widen the base type.
-            // Such facets must not simplify back to the type before the branch.
-            let join_style = match join_style {
-                JoinStyle::NarrowOf(base_ty)
-                    if tys
-                        .iter()
-                        .any(|ty| ty != &base_ty && !is_subset_eq(ty, &base_ty)) =>
-                {
-                    JoinStyle::ReassignmentOf(base_ty)
-                }
-                style => style,
-            };
             join_types(tys, union_types, is_subset_eq, env, join_style)
         });
         let facets = facets_branches.and_then(|branches| {

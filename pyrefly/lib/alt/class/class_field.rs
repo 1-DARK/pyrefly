@@ -3763,7 +3763,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         };
         let start = TextRange::empty(self.bindings().idx_to_key(*definition).range().start());
         let branches = match self.bindings().get(*definition) {
-            Binding::Phi(_, branches) => branches,
+            Binding::Phi(_, branches, _) => branches,
             Binding::LoopPhi(..) => return Some(ClassBodyJoin::Unattributed(start)),
             _ => return None,
         };

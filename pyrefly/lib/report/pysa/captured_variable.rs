@@ -266,7 +266,7 @@ impl<'a> CapturedVariableVisitor<'a> {
             | Binding::PromoteForward(idx)
             | Binding::ForwardToFirstUse(idx)
             | Binding::Narrow(idx, _, _) => self.get_definition_from_idx(*idx, seen, depth),
-            Binding::Phi(_, branches) => {
+            Binding::Phi(_, branches, _) => {
                 for branch in branches {
                     if let Some(function_ref) =
                         self.get_definition_from_idx(branch.value_key, seen.clone(), depth)

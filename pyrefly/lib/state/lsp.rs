@@ -556,7 +556,7 @@ fn reference_assignment_group<'a>(
         if &name_and_range.0 != expected_name {
             return None;
         }
-        let Binding::Phi(_, branches) = bindings.get(idx) else {
+        let Binding::Phi(_, branches, _) = bindings.get(idx) else {
             unreachable!("An Anywhere binding must merge assignments");
         };
         branches

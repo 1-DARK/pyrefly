@@ -555,7 +555,7 @@ fn parse_variables(
             | Binding::PromoteForward(i)
             | Binding::ForwardToFirstUse(i)
             | Binding::Narrow(i, _, _) => involves_import_or_def(bindings, *i, seen),
-            Binding::Phi(_, branches) => branches
+            Binding::Phi(_, branches, _) => branches
                 .iter()
                 .any(|b| involves_import_or_def(bindings, b.value_key, seen)),
             Binding::LoopPhi(phi) => {
@@ -1353,7 +1353,7 @@ fn cython_attr<'a>(bindings: &'a Bindings, expr: &'a Expr) -> Option<&'a str> {
                 pending.push(*i);
                 continue;
             }
-            (Binding::Phi(_, branches), _) => {
+            (Binding::Phi(_, branches, _), _) => {
                 pending.extend(branches.iter().map(|b| b.value_key));
                 continue;
             }

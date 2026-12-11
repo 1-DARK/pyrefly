@@ -124,7 +124,7 @@ pub(crate) fn find_definition_key_from(bindings: &Bindings, idx: Idx<Key>) -> Op
                 gas.restore();
                 current_idx = prev;
             }
-            Binding::Phi(_, branches) if !branches.is_empty() => {
+            Binding::Phi(_, branches, _) if !branches.is_empty() => {
                 current_idx = branches[0].value_key
             }
             Binding::PossibleLegacyTParam(legacy_tparam, ..) => {

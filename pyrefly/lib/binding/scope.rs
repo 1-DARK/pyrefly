@@ -83,6 +83,7 @@ use crate::binding::binding::NNModuleRegistrationKind;
 use crate::binding::binding::NNModuleRegistrations;
 use crate::binding::binding::NarrowUseLocation;
 use crate::binding::binding::SuppressedException;
+use crate::binding::binding::WrittenFacetsId;
 use crate::binding::bindings::BindingTable;
 use crate::binding::bindings::BindingsBuilder;
 use crate::binding::bindings::CurrentIdx;
@@ -2272,6 +2273,9 @@ pub(crate) struct Scopes {
     /// the bindings when binding ends.
     labels: Vec<Label>,
     facet_writes: FacetWrites,
+    /// The module's lists of writes that phis join as reassignments so far, by `WrittenFacetsId`;
+    /// they move to the bindings when binding ends.
+    written_facets: Vec<Box<[Idx<Key>]>>,
 }
 
 impl Scopes {
@@ -2289,12 +2293,18 @@ impl Scopes {
             closing_loop_head: None,
             labels: Vec::new(),
             facet_writes: FacetWrites::default(),
+            written_facets: Vec::new(),
         }
     }
 
     /// The module's labels, for the bindings.
     pub(crate) fn take_labels(&mut self) -> Vec<Label> {
         mem::take(&mut self.labels)
+    }
+
+    /// The module's lists of writes that phis join as reassignments, for the bindings.
+    pub(crate) fn take_written_facets(&mut self) -> Vec<Box<[Idx<Key>]>> {
+        mem::take(&mut self.written_facets)
     }
 
     fn current(&self) -> &Scope {
@@ -5572,6 +5582,7 @@ impl<'a> BindingsBuilder<'a> {
                 },
                 None,
                 JoinStyle::NarrowOf(FlowIdx::Key(value)),
+                &SmallSet::new(),
                 vec![(FlowIdx::Key(after), None), (FlowIdx::Key(before), Some(1))],
                 label,
             );
@@ -5581,9 +5592,10 @@ impl<'a> BindingsBuilder<'a> {
         }
     }
 
-    /// The idx holding the merged type, given the idxs of the branch types, for each branch, its
-    /// idx and its path in the merge's label `label`, and, for a loop's merge, the loop prior and
-    /// the value entering the loop.
+    /// The idx holding the merged type, given the idxs of the branch types, the writes to the
+    /// name's attributes and items that the branches made since the merge's base, for each branch,
+    /// its idx and its path in the merge's label `label`, and, for a loop's merge, the loop prior
+    /// and the value entering the loop.
     fn merge_idxs(
         &mut self,
         name: &Name,
@@ -5591,6 +5603,7 @@ impl<'a> BindingsBuilder<'a> {
         phi_key: PhiKey,
         loop_phi: Option<(FlowIdx, FlowIdx)>,
         join_style: JoinStyle<FlowIdx>,
+        facet_writes: &SmallSet<Idx<Key>>,
         branch_infos: Vec<(FlowIdx, Option<u32>)>,
         label: Option<LabelId>,
     ) -> FlowIdx {
@@ -5628,19 +5641,33 @@ impl<'a> BindingsBuilder<'a> {
                         branches,
                     }))
                 }
-                None => Binding::Phi(
-                    join_style.map(|idx| self.flow_idx_key(name, *idx)),
-                    branch_infos
-                        .into_iter()
-                        .map(|(idx, path)| BranchInfo {
-                            value_key: self.flow_idx_key(name, idx),
-                            reach: path.map(|path| LabelPath {
-                                label: label.expect("a path with a termination key has a label"),
-                                path,
-                            }),
-                        })
-                        .collect(),
-                ),
+                None => {
+                    // Only a join of narrows of a base needs the writes, which it joins as
+                    // reassignments of the base's attributes and items.
+                    let written_facets = (matches!(join_style, JoinStyle::NarrowOf(_))
+                        && !facet_writes.is_empty())
+                    .then(|| {
+                        self.scopes
+                            .written_facets
+                            .push(facet_writes.iter().copied().collect());
+                        WrittenFacetsId::new(self.scopes.written_facets.len() - 1)
+                    });
+                    Binding::Phi(
+                        join_style.map(|idx| self.flow_idx_key(name, *idx)),
+                        branch_infos
+                            .into_iter()
+                            .map(|(idx, path)| BranchInfo {
+                                value_key: self.flow_idx_key(name, idx),
+                                reach: path.map(|path| LabelPath {
+                                    label: label
+                                        .expect("a path with a termination key has a label"),
+                                    path,
+                                }),
+                            })
+                            .collect(),
+                        written_facets,
+                    )
+                }
             };
             self.insert_binding_idx(phi_idx, binding);
             FlowIdx::Key(phi_idx)
@@ -5897,6 +5924,7 @@ impl<'a> BindingsBuilder<'a> {
                     phi_key,
                     loop_phi,
                     base_idx.map_or(JoinStyle::SimpleMerge, JoinStyle::NarrowOf),
+                    &facet_writes,
                     branch_infos.clone(),
                     label,
                 );
@@ -5929,6 +5957,7 @@ impl<'a> BindingsBuilder<'a> {
                     phi_key,
                     loop_phi,
                     narrowed.map_or(JoinStyle::SimpleMerge, JoinStyle::NarrowOf),
+                    &facet_writes,
                     branch_infos.clone(),
                     label,
                 );
@@ -5956,6 +5985,7 @@ impl<'a> BindingsBuilder<'a> {
                     phi_key,
                     loop_phi,
                     base_idx.map_or(JoinStyle::SimpleMerge, JoinStyle::ReassignmentOf),
+                    &facet_writes,
                     branch_infos,
                     label,
                 );
@@ -6193,7 +6223,7 @@ impl<'a> BindingsBuilder<'a> {
                             .collect();
                         self.insert_binding(
                             Key::FlowTermination(range),
-                            Binding::Phi(JoinStyle::SimpleMerge, branches),
+                            Binding::Phi(JoinStyle::SimpleMerge, branches, None),
                         )
                     }
                 })

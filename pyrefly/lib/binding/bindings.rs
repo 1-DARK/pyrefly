@@ -132,6 +132,7 @@ use crate::binding::binding::TypeAliasParams;
 use crate::binding::binding::TypeAliasRefBinding;
 use crate::binding::binding::TypeLevelLambdaParameter;
 use crate::binding::binding::TypeParameter;
+use crate::binding::binding::WrittenFacetsId;
 use crate::binding::def_paths::DefPaths;
 use crate::binding::expr::Evaluation;
 use crate::binding::expr::StaticUsage;
@@ -517,6 +518,8 @@ pub(crate) struct Bindings {
     unset_nodes: UnsetNodes,
     /// The module's labels, by `LabelId`.
     labels: Box<[Label]>,
+    /// The module's lists of writes that phis join as reassignments, by `WrittenFacetsId`.
+    written_facets: Box<[Box<[Idx<Key>]>]>,
     /// Names that a function or class body declares `global`, and so may rebind or delete.
     global_declarations: SmallSet<Name>,
     /// See `Bindings::environment_definitions`.
@@ -916,7 +919,7 @@ impl Bindings {
                             Some(
                                 Binding::Forward(parent)
                                 | Binding::Narrow(parent, ..)
-                                | Binding::Phi(JoinStyle::NarrowOf(parent), _),
+                                | Binding::Phi(JoinStyle::NarrowOf(parent), ..),
                             ) => source = *parent,
                             _ => break None,
                         }
@@ -986,6 +989,12 @@ impl Bindings {
 
     pub(crate) fn label(&self, label: LabelId) -> &Label {
         &self.labels[label.index()]
+    }
+
+    /// The writes that the branches of a phi made since its base: each an assignment to or a
+    /// `del` of an attribute or item of the phi's name, or a `ClearFacets` of some of them.
+    pub(crate) fn written_facets(&self, id: WrittenFacetsId) -> &[Idx<Key>] {
+        &self.written_facets[id.index()]
     }
 
     /// Names that a function or class body declares `global`, and so may rebind or delete.
@@ -1360,6 +1369,7 @@ impl Bindings {
         let unused_imports = builder.scopes.collect_module_unused_imports();
         builder.record_unused_imports(unused_imports);
         let labels = builder.scopes.take_labels().into_boxed_slice();
+        let written_facets = builder.scopes.take_written_facets().into_boxed_slice();
         let (scope_trace, unset_nodes) = builder.scopes.finish();
 
         let exported = exports.exports(lookup);
@@ -1447,6 +1457,7 @@ impl Bindings {
             module_deletes,
             unset_nodes,
             labels,
+            written_facets,
             global_declarations: builder.global_declarations,
             environment_definitions: builder.environment_definitions,
             environment_names: builder.environment_names,
@@ -1537,9 +1548,9 @@ impl BindingTable {
             reach: None,
         };
         match self.types.1.insert_if_missing(phi_idx, || {
-            Binding::Phi(JoinStyle::SimpleMerge, Box::new([]))
+            Binding::Phi(JoinStyle::SimpleMerge, Box::new([]), None)
         }) {
-            Binding::Phi(_, branches) => {
+            Binding::Phi(_, branches, _) => {
                 let mut v = std::mem::take(branches).into_vec();
                 v.push(new_branch);
                 *branches = v.into_boxed_slice();
@@ -2405,7 +2416,7 @@ impl<'a> BindingsBuilder<'a> {
             | Binding::PromoteForward(idx)
             | Binding::ForwardToFirstUse(idx)
             | Binding::Narrow(idx, ..)
-            | Binding::Phi(JoinStyle::NarrowOf(idx), _) => Some(*idx),
+            | Binding::Phi(JoinStyle::NarrowOf(idx), ..) => Some(*idx),
             Binding::PossibleLegacyTParam(tparam_idx, ..) => {
                 self.idx_to_binding(*tparam_idx).map(|tparam| tparam.idx())
             }
@@ -2489,7 +2500,7 @@ impl<'a> BindingsBuilder<'a> {
                     };
                     return SpecialExport::new(name);
                 }
-                Binding::Phi(_, branches) => {
+                Binding::Phi(_, branches, _) => {
                     // Every branch must resolve to the same special export (e.g. try/except
                     // importing Literal from typing vs typing_extensions). A branch that is
                     // not a special export means the name may be an ordinary object.
@@ -3199,7 +3210,7 @@ impl<'a> BindingsBuilder<'a> {
                         x.annotation.as_ref().map(|(_, annotation)| *annotation)
                     }
                     Some((_, Some(Binding::AnnotatedType(annotation, _)))) => Some(*annotation),
-                    Some((_, Some(Binding::Phi(_, branches)))) => {
+                    Some((_, Some(Binding::Phi(_, branches, _)))) => {
                         pending.extend(branches.iter().map(|branch| branch.value_key));
                         None
                     }
@@ -4036,7 +4047,7 @@ impl<'a> BindingsBuilder<'a> {
             Binding::Forward(fwd_idx)
             | Binding::PromoteForward(fwd_idx)
             | Binding::ForwardToFirstUse(fwd_idx)
-            | Binding::Phi(JoinStyle::NarrowOf(fwd_idx), _),
+            | Binding::Phi(JoinStyle::NarrowOf(fwd_idx), ..),
         ) = original_binding
         {
             if gas.stop() {

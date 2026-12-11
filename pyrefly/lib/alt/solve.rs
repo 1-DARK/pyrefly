@@ -59,6 +59,7 @@ use pyrefly_types::type_alias::TypeAliasRef;
 use pyrefly_types::type_alias::TypeAliasStyle;
 use pyrefly_types::type_info::JoinStyle;
 use pyrefly_types::type_info::TypeInfo;
+use pyrefly_types::type_info::WrittenFacets;
 use pyrefly_types::type_var::PreInferenceVariance;
 use pyrefly_types::type_var::Restriction;
 use pyrefly_types::type_var::TypeVar;
@@ -200,6 +201,7 @@ use crate::binding::binding::TParamRestrictionSyntax;
 use crate::binding::binding::TypeAliasParams;
 use crate::binding::binding::TypeParameter;
 use crate::binding::binding::UnpackedPosition;
+use crate::binding::binding::WrittenFacetsId;
 use crate::binding::bindings::UnsetNodeId;
 use crate::binding::narrow::FacetSubject;
 use crate::binding::narrow::NarrowOp;
@@ -3484,7 +3486,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         | Binding::ForwardToFirstUse(next)
         | Binding::PromoteForward(next)
         | Binding::Narrow(next, ..)
-        | Binding::Phi(JoinStyle::NarrowOf(next), _) = self.bindings().get(idx)
+        | Binding::Phi(JoinStyle::NarrowOf(next), ..) = self.bindings().get(idx)
         {
             idx = *next;
         }
@@ -7112,20 +7114,79 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         &self,
         join_style: &JoinStyle<Idx<Key>>,
         branches: &[BranchInfo],
+        written_facets: Option<WrittenFacetsId>,
     ) -> TypeInfo {
         // A single branch is its own answer, without solving the base of the join.
         if let [branch] = branches {
             return self.get_idx(branch.value_key).clone();
         }
-        TypeInfo::join(
+        self.join_phi_answers(
             self.phi_branch_answers(branches)
                 .map(|(_, answer)| answer.clone())
                 .collect(),
+            join_style.map(|idx| self.get_idx(*idx)),
+            written_facets,
+        )
+    }
+
+    /// Join the answers of a phi's branches, given the answer of its base and the writes to the
+    /// facets of its name that the branches made since the base. The facets the writes wrote, with
+    /// their chains resolved as the writes' own answers resolve them, join as reassignments.
+    /// The `#[inline(never)]` annotation is intentional: solving a phi solves the phis before it,
+    /// so the stack frame of `binding_to_type_info_phi` repeats down long chains of phis.
+    #[inline(never)]
+    fn join_phi_answers(
+        &self,
+        answers: Vec<TypeInfo>,
+        base: JoinStyle<&TypeInfo>,
+        written_facets: Option<WrittenFacetsId>,
+    ) -> TypeInfo {
+        let written_facets = written_facets.map(|id| {
+            let mut written = WrittenFacets::default();
+            for write in self.bindings().written_facets(id) {
+                let target = match self.bindings().get(*write) {
+                    Binding::AssignToAttribute(x) => Expr::Attribute(x.attr.clone()),
+                    Binding::AssignToSubscript(x) => Expr::Subscript(x.0.clone()),
+                    Binding::Delete(x) => (**x).clone(),
+                    Binding::ClearFacets(x) => {
+                        match &x.1 {
+                            Some(attributes) => {
+                                for attribute in attributes {
+                                    written
+                                        .add(&Vec1::new(FacetKind::Attribute(attribute.clone())));
+                                }
+                            }
+                            None => written.add_all(),
+                        }
+                        continue;
+                    }
+                    binding => unreachable!(
+                        "a write to a facet is an assignment, a `del` or a `ClearFacets`, not {binding:?}"
+                    ),
+                };
+                if let Some((_, chain)) = identifier_and_chain_for_expr(&target)
+                    && let Some(chain) = self.resolve_facet_chain(chain)
+                {
+                    written.add(chain.facets());
+                } else if let Some((_, prefix)) = identifier_and_chain_prefix_for_expr(&target) {
+                    // A chain with an unknown index writes every index and key of the prefix
+                    // before it.
+                    let prefix = prefix
+                        .into_iter()
+                        .map_while(|facet| self.resolve_facet_kind(facet))
+                        .collect::<Vec<_>>();
+                    written.add_items(&prefix);
+                }
+            }
+            written
+        });
+        TypeInfo::join(
+            answers,
             &|ts| self.unions(ts),
             &|got, want| self.is_subset_eq(got, want),
             self,
-            join_style.map(|idx| self.get_idx(*idx)),
-            None,
+            base,
+            written_facets.as_ref(),
         )
     }
 
@@ -7548,8 +7609,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Binding::Narrow(k, op, range) => {
                 self.narrow(self.get_idx(*k), op, range.range(), errors)
             }
-            Binding::Phi(join_style, branches) => {
-                self.binding_to_type_info_phi(join_style, branches)
+            Binding::Phi(join_style, branches, written_facets) => {
+                self.binding_to_type_info_phi(join_style, branches, *written_facets)
             }
             Binding::LoopPhi(phi) => self.binding_to_type_info_loop_phi(phi.prior, &phi.branches),
             Binding::NameAssign(x) => {

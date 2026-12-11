@@ -2211,6 +2211,23 @@ impl LabelId {
     }
 }
 
+/// The writes to the attributes and items of a name that the branches of a phi made since the
+/// phi's base, by their number among the module's lists of such writes (see
+/// `Bindings::written_facets`). The number is stored plus one, so that a phi's
+/// `Option<WrittenFacetsId>` takes no more room than a `WrittenFacetsId`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct WrittenFacetsId(NonZeroU32);
+
+impl WrittenFacetsId {
+    pub(crate) fn new(index: usize) -> Self {
+        Self(NonZeroU32::MIN.saturating_add(index as u32))
+    }
+
+    pub(crate) fn index(self) -> usize {
+        self.0.get() as usize - 1
+    }
+}
+
 /// A merge of a scope's flow with a termination key on at least one path: for each path, the
 /// termination key that decides whether the path reaches the merge (a path without one always
 /// does). A path reaches the merge unless its key is `Never` (see
@@ -3030,8 +3047,13 @@ pub(crate) enum Binding {
     ForwardToFirstUse(Idx<Key>),
     /// A phi node, representing the union of several alternative keys.
     /// Each BranchInfo contains the value key and, if it may not reach the merge, the label path
-    /// from one branch.
-    Phi(JoinStyle<Idx<Key>>, Box<[BranchInfo]>),
+    /// from one branch. A join of narrows of a base (`JoinStyle::NarrowOf`) also names the writes
+    /// to the attributes and items of the name that the branches made since the base, if any.
+    Phi(
+        JoinStyle<Idx<Key>>,
+        Box<[BranchInfo]>,
+        Option<WrittenFacetsId>,
+    ),
     /// A phi node for a name that was defined above a loop. This can involve recursion
     /// due to reassingment in the loop, so we provide a prior idx of the type from above
     /// the loop, which can be used if the resulting Var is forced.
@@ -3328,7 +3350,7 @@ impl DisplayWith<Bindings> for Binding {
                     }
                 )
             }
-            Self::Phi(style, branches) => {
+            Self::Phi(style, branches, _) => {
                 write!(
                     f,
                     "Phi({style:?}, {})",
@@ -3585,7 +3607,7 @@ impl Binding {
             | Binding::Forward(_)
             | Binding::PromoteForward(_)
             | Binding::ForwardToFirstUse(_)
-            | Binding::Phi(_, _)
+            | Binding::Phi(..)
             | Binding::LoopPhi(_)
             | Binding::Narrow(_, _, _)
             | Binding::PatternMatchMapping(_, _)

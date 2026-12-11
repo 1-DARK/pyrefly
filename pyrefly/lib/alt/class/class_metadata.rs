@@ -789,7 +789,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 .key_to_idx_hashed_opt(Hashed::new(&anywhere))
             {
                 Some(idx) => {
-                    let Binding::Phi(_, branches) = self.bindings().get(idx) else {
+                    let Binding::Phi(_, branches, _) = self.bindings().get(idx) else {
                         unreachable!("Anywhere bindings merge definitions with Phi")
                     };
                     branches
