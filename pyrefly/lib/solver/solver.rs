@@ -32,6 +32,7 @@ use pyrefly_types::class::ClassType;
 use pyrefly_types::dimension::ShapeError;
 use pyrefly_types::dimension::gradual_size;
 use pyrefly_types::dimension::is_gradual_size;
+use pyrefly_types::display::TypeDisplayContext;
 use pyrefly_types::env::TypeEnv;
 use pyrefly_types::function::Function;
 use pyrefly_types::heap::TypeHeap;
@@ -80,7 +81,6 @@ use crate::alt::attr::AttrSubsetError;
 use crate::error::collector::ErrorBuilder;
 use crate::error::collector::ErrorCollector;
 use crate::error::context::TypeCheckContext;
-use crate::error::context::TypeCheckKind;
 use crate::solver::shape::ShapeIntBoundSolution;
 use crate::solver::shape::canonicalize_ints_in_type;
 use crate::solver::shape::has_int_tuple_bound;
@@ -1868,6 +1868,75 @@ impl Solver {
         Ok(())
     }
 
+    /// Check declared TypeVar bounds and constraints against inferred upper bounds.
+    /// Return an error only when provable disjointness rules out every declared alternative.
+    fn reject_provably_disjoint_typevar_upper_bounds<Ans: LookupAnswer>(
+        &self,
+        var: Var,
+        type_order: TypeOrder<Ans>,
+    ) -> Result<(), SubsetError> {
+        let variables = self.variables.lock();
+        let variable = variables.get(var);
+        let Variable::Quantified {
+            quantified,
+            bounds,
+            bound_override,
+            ..
+        } = &*variable
+        else {
+            return Ok(());
+        };
+        // A validated lower bound guarantees at least one solution for the type variable.
+        if !bounds.lower.is_empty() || bounds.upper.is_empty() {
+            return Ok(());
+        }
+        let restriction = match effective_restriction(quantified, bound_override, &type_order) {
+            Restriction::Unrestricted | Restriction::ShapeExtension(_) => return Ok(()),
+            restriction => restriction.clone(),
+        };
+        let name = quantified.name().clone();
+        let upper_bounds = bounds.upper.clone();
+        drop(variable);
+        drop(variables);
+        // Unrelated classes can still have a common subclass, so only reject a
+        // provably empty intersection rather than requiring assignability.
+        let error_kind = match restriction {
+            Restriction::Bound(declared) => upper_bounds
+                .into_iter()
+                .find(|inferred| type_order.is_provably_disjoint(&declared, inferred))
+                .map(
+                    |inferred| TypeVarSpecializationErrorKind::BadBoundSpecialization {
+                        name,
+                        got: inferred,
+                        want: declared,
+                    },
+                ),
+            Restriction::Constraints(constraints) => constraints
+                .iter()
+                .all(|declared| {
+                    upper_bounds
+                        .iter()
+                        .any(|inferred| type_order.is_provably_disjoint(declared, inferred))
+                })
+                .then(
+                    || TypeVarSpecializationErrorKind::BadConstraintSpecialization {
+                        name,
+                        got: self
+                            .solve_one_bounds(upper_bounds, &type_order)
+                            .expect("a constraint conflict has at least one inferred upper bound"),
+                        want: constraints,
+                    },
+                ),
+            Restriction::Unrestricted | Restriction::ShapeExtension(_) => None,
+        };
+        match error_kind {
+            Some(kind) => Err(SubsetError::TypeVarSpecialization(Vec1::new(
+                TypeVarSpecializationError::new(kind, None),
+            ))),
+            None => Ok(()),
+        }
+    }
+
     /// Shared core of [`Self::add_lower_bound`] (`is_upper == false`) and
     /// [`Self::add_upper_bound`] (`is_upper == true`).
     ///
@@ -3243,6 +3312,10 @@ impl TypeVarSpecializationError {
     }
 
     pub(crate) fn to_error_msg<Ans: LookupAnswer>(self, ans: &AnswersSolver<Ans>) -> String {
+        self.to_error_msg_with_env(ans, |ty| ans.for_display(ty))
+    }
+
+    fn to_error_msg_with_env(self, env: &dyn TypeEnv, display: impl Fn(Type) -> Type) -> String {
         use TypeVarSpecializationErrorKind::*;
         match self.kind {
             BadShapeExtensionSpecialization {
@@ -3251,7 +3324,7 @@ impl TypeVarSpecializationError {
                 restriction,
             } => format!(
                 "`{}` is not a valid `{restriction}` value for type variable `{name}`",
-                ans.display(got),
+                display(got).display_with(env),
             ),
             ConflictingShapeExtensionSpecialization {
                 name,
@@ -3260,24 +3333,26 @@ impl TypeVarSpecializationError {
                 restriction,
             } => format!(
                 "`{}` is incompatible with selected `{}` value `{}` for type variable `{name}`",
-                ans.display(constraint),
+                display(constraint).display_with(env),
                 restriction.kind_name(),
-                ans.display(selected),
+                display(selected).display_with(env),
             ),
             BadBoundSpecialization { name, got, want } => {
-                TypeCheckKind::TypeVarSpecialization(name).format_error(
-                    ans,
-                    &ans.for_display(got),
-                    &ans.for_display(want),
-                    ans.module().name(),
+                let got = display(got);
+                let want = display(want);
+                let ctx = TypeDisplayContext::new(env, &[&got, &want]);
+                format!(
+                    "`{}` is not assignable to upper bound `{}` of type variable `{name}`",
+                    ctx.display(&got),
+                    ctx.display(&want),
                 )
             }
             BadConstraintSpecialization { name, got, want } => {
                 format!(
                     "`{}` is not assignable to any of constraints {} of type variable `{name}`",
-                    ans.display(got),
+                    display(got).display_with(env),
                     want.into_iter()
-                        .map(|want| format!("`{}`", ans.display(want)))
+                        .map(|want| format!("`{}`", display(want).display_with(env)))
                         .join(", ")
                 )
             }
@@ -3286,7 +3361,7 @@ impl TypeVarSpecializationError {
                     "Overload type was not compatible with solved type variables: {}",
                     solved_constraints
                         .into_iter()
-                        .map(|(name, ty)| format!("{} = {}", name, ans.display(ty)))
+                        .map(|(name, ty)| format!("{} = {}", name, display(ty).display_with(env)))
                         .join(", ")
                 )
             }
@@ -3462,10 +3537,6 @@ pub(crate) enum SubsetError {
     /// `got` does not accept positional parameters that `want` allows callers to pass.
     CallableMissingPositionalParameters(Vec<Type>),
     /// Instantiations for quantified vars are incompatible with bounds
-    #[expect(
-        dead_code,
-        reason = "The payload is not reported yet; see the TODO in `SubsetError::to_error_msg`"
-    )]
     TypeVarSpecialization(Vec1<TypeVarSpecializationError>),
     /// `got` is missing an attribute that the Protocol `want` requires
     /// The first element is the name of the protocol, the second is the name of the attribute
@@ -3551,10 +3622,12 @@ impl SubsetError {
                     )
                 })
             }
-            SubsetError::TypeVarSpecialization(_) => {
-                // TODO
-                None
-            }
+            SubsetError::TypeVarSpecialization(errors) => Some(
+                errors
+                    .into_iter()
+                    .map(|error| error.to_error_msg_with_env(env, Type::deterministic_printing))
+                    .join("; "),
+            ),
             SubsetError::MissingAttribute(protocol, attribute) => Some(format!(
                 "Protocol `{protocol}` requires attribute `{attribute}`"
             )),
@@ -4752,7 +4825,9 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                             t2.clone(),
                             &mut |got, want| self.is_subset_eq(got, want),
                             &type_order,
-                        )
+                        )?;
+                        self.solver
+                            .reject_provably_disjoint_typevar_upper_bounds(*v1, type_order)
                     }
                     Variable::PartialQuantified(q) => {
                         let name = q.name.clone();

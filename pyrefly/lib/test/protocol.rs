@@ -2559,7 +2559,7 @@ class IntImpl:
     def get(self, x: int) -> int:
         return x
 
-isinstance(IntImpl(), GenericProtocol)  # E: `int` is not assignable to upper bound `str` of type variable `T`
+isinstance(IntImpl(), GenericProtocol)  # E: Attribute `get` has incompatible types: `IntImpl.get` has type `(x: int) -> int`
     "#,
 );
 

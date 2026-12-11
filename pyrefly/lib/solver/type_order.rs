@@ -160,6 +160,10 @@ impl<'solver, Ans: LookupAnswer> TypeOrder<'solver, Ans> {
         self.0.is_subclassable(cls)
     }
 
+    pub(crate) fn is_provably_disjoint(self, left: &Type, right: &Type) -> bool {
+        self.0.is_provably_disjoint(left, right)
+    }
+
     pub(crate) fn is_new_type(self, cls: &Class) -> bool {
         self.0.get_metadata_for_class(cls).is_new_type()
     }
