@@ -1142,52 +1142,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             .any(|ancestor| ancestor.is(KnownClass::DjangoField))
     }
 
-    /// Bind a generated manager and its initial queryset for a class-body assignment.
-    /// The caller checks that the receiving class is a Django model.
-    fn get_django_manager_from_queryset_type(
-        &self,
-        model: &Class,
-        initial_value_expr: &Expr,
-    ) -> Option<Type> {
-        let call = initial_value_expr.as_call_expr()?;
-        let Expr::Attribute(attr) = call.func.as_ref() else {
-            return None;
-        };
-        if attr.attr.id != AS_MANAGER {
-            return None;
-        }
-        let callee = self.expr_infer(&call.func, &self.error_swallower());
-        if !callee
-            .toplevel_func_metadata()
-            .is_some_and(|metadata| self.is_django_as_manager(metadata))
-        {
-            return None;
-        }
-        let receiver = self.expr_infer(&attr.value, &self.error_swallower());
-        let (_, Type::ClassType(queryset)) = self.unwrap_class_object_silently(&receiver)? else {
-            return None;
-        };
-        let model = self.heap.mk_self_type(self.as_class_type_unchecked(model));
-        let queryset = self.bind_django_queryset_to_model(queryset, &model)?;
-        let Type::ClassDef(manager) = self.try_get_from_export(
-            ModuleName::from_str("django.db.models.manager"),
-            Name::new_static("Manager"),
-        )?
-        else {
-            return None;
-        };
-        let manager = self.specialize_nontypeddict_to_classtype(
-            manager,
-            vec![model],
-            TextRange::default(),
-            &self.error_swallower(),
-        );
-        Some(
-            self.heap
-                .mk_class_type(manager.with_django_queryset(queryset)),
-        )
-    }
-
     /// Bind a constructor or `as_manager()` assignment to its receiving model.
     pub(crate) fn get_django_manager_assignment_type(
         &self,
@@ -1195,16 +1149,36 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         initial_value_expr: &Expr,
         errors: &ErrorCollector,
     ) -> Option<Type> {
-        if let Some(manager) = self.get_django_manager_from_queryset_type(model, initial_value_expr)
-        {
-            self.expr_infer(initial_value_expr, errors);
-            return Some(manager);
-        }
         let call = initial_value_expr.as_call_expr()?;
         let callee = self.expr_infer(&call.func, &self.error_swallower());
-        let (_, constructor) = self.unwrap_class_object_silently(&callee)?;
-        let Type::ClassType(constructor) = constructor else {
-            return None;
+        let constructor = if callee
+            .toplevel_func_metadata()
+            .is_some_and(|metadata| self.is_django_as_manager(metadata))
+        {
+            // `QuerySet.as_manager()` constructs `Manager.from_queryset(cls)`.
+            let Expr::Attribute(attr) = call.func.as_ref() else {
+                return None;
+            };
+            let receiver = self.expr_infer(&attr.value, &self.error_swallower());
+            let (_, Type::ClassType(queryset)) = self.unwrap_class_object_silently(&receiver)?
+            else {
+                return None;
+            };
+            let Type::ClassDef(manager) = self.try_get_from_export(
+                ModuleName::from_str("django.db.models.manager"),
+                Name::new_static("Manager"),
+            )?
+            else {
+                return None;
+            };
+            self.as_class_type_unchecked(manager)
+                .with_django_queryset(queryset)
+        } else {
+            let (_, Type::ClassType(constructor)) = self.unwrap_class_object_silently(&callee)?
+            else {
+                return None;
+            };
+            constructor
         };
         let mut base = iter::once(&constructor)
             .chain(

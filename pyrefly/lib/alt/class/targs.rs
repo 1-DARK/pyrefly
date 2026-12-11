@@ -81,26 +81,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         )
     }
 
-    /// Specialize a non-TypedDict class and return the underlying `ClassType`.
-    ///
-    /// This is for callers that wrap the class in another type form but still need
-    /// ordinary class type-argument validation and substitution.
-    pub(crate) fn specialize_nontypeddict_to_classtype(
-        &self,
-        cls: &Class,
-        targs: Vec<Type>,
-        range: TextRange,
-        errors: &ErrorCollector,
-    ) -> ClassType {
-        let targs = match self.get_class_tparams(cls) {
-            Some(tparams) => {
-                self.create_targs(cls.name(self), tparams.dupe(), targs, range, true, errors)
-            }
-            None => self.reject_targs_without_tparams(cls.name(self), &targs, range, errors),
-        };
-        ClassType::new(cls.dupe(), targs)
-    }
-
     fn specialize_impl(
         &self,
         cls: &Class,
