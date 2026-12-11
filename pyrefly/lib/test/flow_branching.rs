@@ -894,6 +894,22 @@ def write_in_branch(x: int | None, y: int | None, flag: bool):
 "#,
 );
 
+// The path past an `if`/`elif` chain without `else` is the one on which every test is false, so it
+// ends where the relation rules out the last test's negation along with the earlier ones.
+testcase!(
+    test_none_relations_exhaust_if_elif_chain,
+    r#"
+def f(a=None, b=None):
+    if a is None and b is None:
+        raise ValueError()
+    if a is not None:
+        x = 1
+    elif b is not None:
+        x = 2
+    print(x)
+"#,
+);
+
 testcase!(
     test_none_relations_equivalent_flows,
     r#"

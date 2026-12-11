@@ -2111,8 +2111,15 @@ impl<'a> BindingsBuilder<'a> {
                 );
                 // Create Exhaustive binding for type-based exhaustiveness checking.
                 // This is done BEFORE finish_*_fork() so the binding exists in the right scope.
-                // Only do this when there's no else clause (not syntactically exhaustive).
+                // Only do this when there's no else clause (not syntactically exhaustive). The
+                // check reads the path past the statement, on which the latest test is false, so
+                // it sees what that test's negation narrows, such as a name it rules out through
+                // a relation between two names.
                 let exhaustive_key = if !exhaustive {
+                    self.write_test_path(
+                        &mem::take(&mut latest_false_path),
+                        NarrowUseLocation::End(if_range),
+                    );
                     let narrow_entries = self.build_narrow_entries(&negated_prev_ops);
                     Some(self.insert_binding(
                         Key::Exhaustive(ExhaustivenessKind::IfElif, if_range),
