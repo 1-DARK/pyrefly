@@ -2753,3 +2753,64 @@ lib.py:5: def f(renamed: int) -> None: ...
 "#,
     );
 }
+
+// Bug: rename skips the name in `global counter`, and treats `counter += 1` as a new definition.
+#[test]
+fn test_rename_global_from_each_occurrence() {
+    let lib = "counter = 0\ndef inc():\n    global counter\n    counter += 1\n    return counter\n";
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[("lib.py", lib), ("main.py", "import lib\nlib.counter\n")],
+            "counter"
+        ),
+        r#"From lib.py:1:1, lib.py:3:12:
+lib.py:1: renamed = 0
+lib.py:4:     renamed += 1
+main.py:2: lib.renamed
+
+From lib.py:4:5, lib.py:5:12:
+lib.py:4:     renamed += 1
+lib.py:5:     return renamed
+
+From main.py:2:5:
+lib.py:1: renamed = 0
+main.py:2: lib.renamed
+"#,
+    );
+}
+
+// Bug: rename skips the name in `nonlocal counter`, and treats `counter = counter + 1` as a new
+// definition.
+#[test]
+fn test_rename_nonlocal_from_each_occurrence() {
+    let source = "def outer():\n    counter = 0\n    def inner():\n        nonlocal counter\n        counter = counter + 1\n        return counter\n    inner()\n    return counter\n";
+    assert_eq!(
+        rename_from_each_occurrence(&[("main.py", source)], "counter"),
+        r#"From main.py:2:5, main.py:4:18, main.py:5:19, main.py:8:12:
+main.py:2:     renamed = 0
+main.py:5:         counter = renamed + 1
+main.py:8:     return renamed
+
+From main.py:5:9, main.py:6:16:
+main.py:5:         renamed = counter + 1
+main.py:6:         return renamed
+"#,
+    );
+}
+
+// Bug: the names in the `global` statements find no definition, and rename from `cache = {}`
+// renames only that assignment.
+/// Each function declares `global cache`, and the module has no definition of `cache`.
+#[test]
+fn test_rename_global_without_module_definition() {
+    let source = "def init():\n    global cache\n    cache = {}\ndef get():\n    global cache\n    return cache\n";
+    assert_eq!(
+        rename_from_each_occurrence(&[("main.py", source)], "cache"),
+        r#"From main.py:2:12 (prepare rename refused), main.py:5:12 (prepare rename refused), main.py:6:12 (prepare rename refused):
+No definition
+
+From main.py:3:5:
+main.py:3:     renamed = {}
+"#,
+    );
+}
