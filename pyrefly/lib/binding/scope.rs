@@ -7425,11 +7425,18 @@ impl<'a> BindingsBuilder<'a> {
         usage: &mut Usage,
         start: &TestStart,
     ) -> (Delta, Option<NarrowOps>) {
-        if !matches!(test, Expr::BoolOp(_)) {
+        if !matches!(
+            test,
+            Expr::BoolOp(_)
+                | Expr::UnaryOp(ExprUnaryOp {
+                    op: UnaryOp::Not,
+                    ..
+                })
+        ) {
             return self.bind_atomic_test(test, usage, start);
         }
-        // A boolean operation merges its operands' paths at its own start: what its operands narrow
-        // is the flow there, which a merge of their paths takes as its base.
+        // A boolean operation or a negation merges or swaps its paths at its own start: what its
+        // operands narrow is the flow there, which a merge of their paths takes as its base.
         let flow = &mut self.scopes.current_mut().flow;
         let before = flow.snapshot_since(start.mark);
         let own = TestStart {
@@ -7471,7 +7478,14 @@ impl<'a> BindingsBuilder<'a> {
                 };
                 (false_path, None)
             }
-            _ => unreachable!("only a boolean operation gets here"),
+            Expr::UnaryOp(ExprUnaryOp { operand, .. }) => {
+                let (negated, ops) = self.bind_test_from(operand, usage, &own);
+                let scope = self.scopes.current_mut();
+                let true_path = scope.take_path(&own);
+                scope.write_path(negated);
+                (true_path, ops.map(|ops| ops.negate()))
+            }
+            _ => unreachable!("only a boolean operation or a negation gets here"),
         };
         self.scopes.current_mut().flow.release(own.mark);
         // Relative to `start`, the false path also holds what the path changed before `test`.
@@ -7483,8 +7497,9 @@ impl<'a> BindingsBuilder<'a> {
         (false_path, ops)
     }
 
-    /// Bind a test that is not a boolean operation from the live flow, as for `bind_test_from`: its
-    /// own reads and writes, which both of its paths share, then its narrows on each path.
+    /// Bind a test that is neither a boolean operation nor a negation from the live flow, as for
+    /// `bind_test_from`: its own reads and writes, which both of its paths share, then its narrows
+    /// on each path.
     fn bind_atomic_test(
         &mut self,
         test: &mut Expr,

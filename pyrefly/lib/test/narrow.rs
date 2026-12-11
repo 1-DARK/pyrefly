@@ -4971,6 +4971,19 @@ def b(x: int | str | None) -> None:
 "#,
 );
 
+// A `not` inside an `and` or an `or` leaves its operand's paths, swapped, so the relation that the
+// false path of `t is None and s is None` establishes holds where the `not` is true.
+testcase!(
+    test_not_inside_bool_op_test_keeps_operand_paths,
+    r#"
+from typing import assert_type
+def f(t: int | None, s: int | None, flag: bool) -> None:
+    if flag and not (t is None and s is None):
+        if t is None:
+            assert_type(s, int)
+"#,
+);
+
 testcase!(
     test_isclass_typeform_class_info,
     r#"
