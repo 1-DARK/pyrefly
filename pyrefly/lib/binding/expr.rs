@@ -176,7 +176,7 @@ pub(crate) enum TypeExpressionContext {
 
 impl Usage {
     /// The usage for a condition within an expression that has this usage.
-    fn as_condition(&self) -> Self {
+    pub(crate) fn as_condition(&self) -> Self {
         match self {
             Self::CurrentIdx(idx) | Self::Condition(idx) => Self::Condition(*idx),
             Self::Inspection | Self::Static(..) | Self::Unchecked => self.clone(),
@@ -802,9 +802,13 @@ impl<'a> BindingsBuilder<'a> {
         self.bind_narrow_ops(narrow_ops, NarrowUseLocation::Span(branch.range()));
     }
 
-    /// Continue with `path` for evaluating `branch` (see `bind_narrow_ops_for_branch`).
+    /// Continue with `path` for evaluating `branch`. A single test's narrows are bound as by
+    /// `bind_narrow_ops_for_branch`.
     fn write_test_path_for_branch(&mut self, path: TestPath, branch: &Expr) {
-        self.bind_narrow_ops_for_branch(path.narrows(), branch);
+        match path.narrows() {
+            Some(ops) => self.bind_narrow_ops_for_branch(ops, branch),
+            None => self.write_test_path(path, NarrowUseLocation::Span(branch.range())),
+        }
     }
 
     fn record_yield(&mut self, mut x: ExprYield) {

@@ -4949,6 +4949,28 @@ class Foo:
 "#,
 );
 
+// The path past a test that `and` or `or` decides joins the operands' paths, and the narrows it
+// joins still hold in a nested function.
+testcase!(
+    test_narrow_preserved_in_nested_def_after_bool_op_test,
+    r#"
+from typing import assert_type
+
+def a(x: object | None) -> None:
+    if x is not None and not isinstance(x, str):
+        raise ValueError()
+    assert_type(x, str | None)
+    def inner() -> None:
+        assert_type(x, str | None)
+
+def b(x: int | str | None) -> None:
+    if x is None or isinstance(x, int):
+        return
+    def inner() -> None:
+        assert_type(x, str)
+"#,
+);
+
 testcase!(
     test_isclass_typeform_class_info,
     r#"

@@ -1140,7 +1140,11 @@ impl<'a> BindingsBuilder<'a> {
                 // The body runs on the path on which the guard is true.
                 let guard_link = self.declare_current_idx(Key::UsageLink(guard.range()));
                 let bound = self.bind_test(&mut guard, &mut Usage::Condition(guard_link.idx()));
-                let guard_narrow_ops = bound.true_path.narrows().clone();
+                // The subject's narrows in later cases take the guard's narrows as one op.
+                let guard_narrow_ops = match bound.true_path.narrows() {
+                    Some(ops) => ops.clone(),
+                    None => NarrowOps::from_expr(self, Some(guard.as_ref())),
+                };
                 self.write_test_path(bound.true_path, NarrowUseLocation::Span(guard.range()));
                 // Route the guard through `BindingExpect::Bool` (like `if`/`while`) so it
                 // receives the same condition checks, e.g. `implicit-bool`.

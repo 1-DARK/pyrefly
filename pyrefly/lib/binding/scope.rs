@@ -33,8 +33,11 @@ use pyrefly_util::suggest::Candidate;
 use pyrefly_util::suggest::Search;
 use pyrefly_util::suggest::char_mask;
 use ruff_python_ast::AtomicNodeIndex;
+use ruff_python_ast::BoolOp;
 use ruff_python_ast::Expr;
 use ruff_python_ast::ExprAttribute;
+use ruff_python_ast::ExprBoolOp;
+use ruff_python_ast::ExprBooleanLiteral;
 use ruff_python_ast::ExprName;
 use ruff_python_ast::ExprUnaryOp;
 use ruff_python_ast::ExprYield;
@@ -45,6 +48,7 @@ use ruff_python_ast::StmtReturn;
 use ruff_python_ast::UnaryOp;
 use ruff_python_ast::comparable::ComparableExpr;
 use ruff_python_ast::name::Name;
+use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
 use starlark_map::Hashed;
@@ -1556,6 +1560,15 @@ pub(crate) enum LoopExit {
     Continue,
 }
 
+/// How the path out of a `while` loop takes a name from the false path of the loop's test.
+#[derive(Clone, Debug)]
+enum TestExit {
+    /// The test assigned the name, which leaves with the entry the test gave it.
+    Assigned(FlowInfo),
+    /// The test only narrowed the name, which leaves with its merged entry narrowed this way.
+    Narrowed(Option<FlowNarrow>, usize),
+}
+
 /// Flow snapshots for all possible exitpoints from a loop.
 #[derive(Clone, Debug)]
 struct Loop {
@@ -1572,12 +1585,14 @@ struct Loop {
     exits: Vec<(LoopExit, Delta)>,
     /// The entries at the head of the names the loop mentions, by id.
     head_entries: Vec<(NameId, FlowInfo)>,
-    /// What the loop's test wrote: every path out of a `while` loop that does not `break`
-    /// leaves right after the test.
-    test_writes: Vec<(NameId, FlowInfo)>,
-    /// The narrows of the test's false path, which the path out of the loop binds after the
-    /// names the test assigned.
+    /// How the path out of a `while` loop that does not `break` takes each name the loop's
+    /// test changed on its false path: every such path leaves right after the test.
+    test_exit: Vec<(NameId, TestExit)>,
+    /// The narrows of the test's false path, if it is a single test, which the path out of the
+    /// loop binds after the names the test assigned.
     test_exit_narrows: NarrowOps,
+    /// The relations the test's false path established.
+    test_exit_pairs: ExcludedNonePairs,
     /// The mark at the start of the loop's test, while it is being bound.
     test_start: Option<Mark>,
     /// For PEP 765: The depth of finally-blocks that this loop was created in
@@ -2160,6 +2175,23 @@ impl Scope {
         });
     }
 
+    /// Take the live path since `start`, whose mark is the innermost open mark, returning the
+    /// flow to that point.
+    fn take_path(&mut self, start: &TestStart) -> Delta {
+        Delta {
+            entries: self.flow.take_since(start.mark),
+            facts: mem::replace(&mut self.flow.facts, start.facts.clone()),
+        }
+    }
+
+    /// Continue the live flow with `path`, which a path changed since the flow's current point.
+    fn write_path(&mut self, path: Delta) {
+        for (id, info) in path.entries {
+            self.flow.write(id, info);
+        }
+        self.flow.facts = path.facts;
+    }
+
     fn set_loop_floor(&mut self) {
         let floor = self.loops.last().map_or(0, |l| l.mark.time());
         self.flow.set_loop_floor(floor);
@@ -2363,6 +2395,23 @@ impl Scopes {
             .collect();
         self.release(checkpoint);
         assigned
+    }
+
+    /// The names that a boolean operation's paths, which start at the current point of the flow,
+    /// assign, such as a walrus target in one of its operands.
+    pub(crate) fn assigned_by(&self, bound: &BoundTest) -> Vec<Name> {
+        let value = |info: Option<&FlowInfo>| info.and_then(|info| Some(info.value.as_ref()?.idx));
+        let scope = self.current();
+        [&bound.true_path, &bound.false_path]
+            .into_iter()
+            .filter_map(|TestPath(path)| match path {
+                PathChange::Narrows(_) => None,
+                PathChange::Delta(delta) => Some(delta),
+            })
+            .flat_map(|delta| &delta.entries)
+            .filter(|(id, info)| value(info.as_ref()) != value(scope.flow_info_of(*id).as_deref()))
+            .map(|(id, _)| scope.flow.name(*id).clone())
+            .collect()
     }
 
     /// Returns names that are implicit captures in the current scope:
@@ -3473,29 +3522,6 @@ impl Scopes {
         flow.facts.guarded_initializations.clear();
     }
 
-    /// Record a false test's relationship for subsequent clauses and implicit fall-through.
-    pub(crate) fn exclude_none_pair_in_fork_base(
-        &mut self,
-        pair: ExcludedNonePair,
-        start: TextSize,
-    ) {
-        // Prevent materialized narrows from entering cleanup or eager nested scopes.
-        // Blocking the enclosing statement also covers loop backedges.
-        if start < self.current().relations_start {
-            return;
-        }
-        let scope = self.current_mut();
-        let fork = scope
-            .forks
-            .last_mut()
-            .expect("a false branch test belongs to an active fork");
-        if fork.clauses {
-            scope.flow.facts.excluded_none_pairs.insert(pair);
-        } else {
-            fork.base.excluded_none_pairs.insert(pair);
-        }
-    }
-
     /// Track the binding from assigning a name in the current flow. Here "define" means:
     /// - any operation that actually binds a value at runtime (e.g. `x = 5`,
     ///   `x := 5`, `for x in ...`)
@@ -4088,12 +4114,11 @@ impl Scopes {
             .test_start = Some(start);
     }
 
-    /// Record the innermost loop's test's false path, which the path out of the loop follows: the
-    /// names the test assigned, with their entries after it, which the path out of the loop
-    /// replays, and the false path's narrows. Only names whose value the test changed are
-    /// replayed; names the test only narrowed are not, since the path out narrows by the false
-    /// path's narrows instead.
-    pub(crate) fn record_loop_test(&mut self, TestPath(PathChange::Narrows(false_path)): TestPath) {
+    /// Record the innermost loop's test's false path, which the path out of the loop follows.
+    /// A name the test assigned leaves with the entry the test gave it. A name the test only
+    /// narrowed leaves with its entry after the loop's merge, narrowed the same way: that entry's
+    /// value is the loop-head value the test's narrows were made from.
+    pub(crate) fn record_loop_test(&mut self, TestPath(false_path): TestPath) {
         let scope = self.current_mut();
         let start = scope
             .loops
@@ -4103,23 +4128,51 @@ impl Scopes {
             .take()
             .expect("the loop's test has started");
         let value = |info: Option<&FlowInfo>| info.and_then(|info| Some(info.value.as_ref()?.idx));
-        let assigned = scope
-            .flow
-            .entries_at(start)
-            .into_iter()
-            .filter_map(|(id, before)| {
-                let before = before.map(|(info, stamp)| scope.seen_at(start, id, info, stamp));
-                let after = scope.flow_info_of(id)?;
-                (value(before.as_deref()) != value(Some(&after))).then(|| (id, after.into_owned()))
-            })
-            .collect();
+        let (exit, narrows, pairs) = match false_path {
+            // A single test's own writes are on the live flow, and its false path narrows them.
+            PathChange::Narrows(narrows) => {
+                let assigned = scope
+                    .flow
+                    .entries_at(start)
+                    .into_iter()
+                    .filter_map(|(id, before)| {
+                        let before =
+                            before.map(|(info, stamp)| scope.seen_at(start, id, info, stamp));
+                        let after = scope.flow_info_of(id)?;
+                        (value(before.as_deref()) != value(Some(&after)))
+                            .then(|| (id, TestExit::Assigned(after.into_owned())))
+                    })
+                    .collect();
+                (assigned, narrows, ExcludedNonePairs::default())
+            }
+            PathChange::Delta(path) => {
+                let exit = path
+                    .entries
+                    .into_iter()
+                    .filter_map(|(id, info)| {
+                        let info = info?;
+                        let before = scope.flow.get_at(start, id).map(|(before, stamp)| {
+                            scope.seen_at(start, id, before, stamp).into_owned()
+                        });
+                        let exit = if value(before.as_ref()) != value(Some(&info)) {
+                            TestExit::Assigned(info)
+                        } else {
+                            TestExit::Narrowed(info.narrow, info.narrow_depth)
+                        };
+                        Some((id, exit))
+                    })
+                    .collect();
+                (exit, NarrowOps::new(), path.facts.excluded_none_pairs)
+            }
+        };
         scope.flow.release(start);
         let innermost = scope
             .loops
             .last_mut()
             .expect("a loop test belongs to an open loop");
-        innermost.test_writes = assigned;
-        innermost.test_exit_narrows = false_path;
+        innermost.test_exit = exit;
+        innermost.test_exit_narrows = narrows;
+        innermost.test_exit_pairs = pairs;
     }
 
     /// Add a loop exit point to the current innermost loop with the current flow.
@@ -5383,9 +5436,12 @@ pub(crate) struct TestPath(PathChange);
 
 /// What a path through a test makes of the flow where the test started.
 enum PathChange {
-    /// The narrows that hold on the path. A construct binds them where it continues on the path,
-    /// so a path that nothing continues on binds nothing.
+    /// The narrows that hold on the path through a single test. A construct binds them where it
+    /// continues on the path, so a path that nothing continues on binds nothing.
     Narrows(NarrowOps),
+    /// What the path changed since the test started: a path through a boolean operation, whose
+    /// operands are bound as tests from the paths on which evaluation reaches them.
+    Delta(Delta),
 }
 
 impl Default for TestPath {
@@ -5395,11 +5451,26 @@ impl Default for TestPath {
 }
 
 impl TestPath {
-    /// The narrows that hold on the path.
-    pub(crate) fn narrows(&self) -> &NarrowOps {
-        let PathChange::Narrows(ops) = &self.0;
-        ops
+    /// The narrows of a path through a single test.
+    pub(crate) fn narrows(&self) -> Option<&NarrowOps> {
+        match &self.0 {
+            PathChange::Narrows(ops) => Some(ops),
+            PathChange::Delta(_) => None,
+        }
     }
+}
+
+/// The point where a boolean operation or one of its operands started: an open mark and the facts
+/// of the path there.
+#[must_use]
+struct TestStart {
+    mark: Mark,
+    /// The facts at the mark, without `last_stmt_expr`: a path through a boolean operation ends in
+    /// no statement, so the merges inside it check no termination keys.
+    facts: PathFacts,
+    /// The `last_stmt_expr` of the path where the boolean operation started, which `finish_test`
+    /// restores.
+    last_stmt_expr: Option<Idx<Key>>,
 }
 
 /// The paths through a test (see `BindingsBuilder::bind_test`).
@@ -6619,8 +6690,9 @@ impl<'a> BindingsBuilder<'a> {
             header_targets: loop_header_targets.clone(),
             exits: Vec::new(),
             head_entries: Vec::new(),
-            test_writes: Vec::new(),
+            test_exit: Vec::new(),
             test_exit_narrows: NarrowOps::new(),
+            test_exit_pairs: ExcludedNonePairs::default(),
             test_start: None,
             finally_depth,
             finally_exits_depth,
@@ -6683,8 +6755,9 @@ impl<'a> BindingsBuilder<'a> {
     ) {
         let loop_raises = self.scopes.terminated_by_raise();
         let mut finished = self.scopes.finish_loop();
-        let test_writes = mem::take(&mut finished.test_writes);
+        let test_exit = mem::take(&mut finished.test_exit);
         let test_exit_narrows = mem::take(&mut finished.test_exit_narrows);
+        let test_exit_pairs = mem::take(&mut finished.test_exit_pairs);
         let scope = self.scopes.current_mut();
         let body = Delta {
             entries: scope.flow.take_since(finished.mark),
@@ -6751,9 +6824,26 @@ impl<'a> BindingsBuilder<'a> {
         // When control falls off the end of a loop (either the `while` test is false or the loop
         // finishes), we're at the loopback flow followed by the test's false path.
         let scope = self.scopes.current_mut();
-        for (id, info) in test_writes {
-            scope.replay_write(id, info);
+        for (id, exit) in test_exit {
+            match exit {
+                TestExit::Assigned(info) => scope.replay_write(id, info),
+                TestExit::Narrowed(narrow, narrow_depth) => {
+                    if let Some(info) = scope.flow_info_of(id) {
+                        let info = FlowInfo {
+                            narrow,
+                            narrow_depth,
+                            ..info.into_owned()
+                        };
+                        scope.flow.write(id, Some(info));
+                    }
+                }
+            }
         }
+        scope
+            .flow
+            .facts
+            .excluded_none_pairs
+            .insert_all(test_exit_pairs);
         self.bind_narrow_ops(&test_exit_narrows, NarrowUseLocation::Span(other_range));
         self.stmts(orelse, parent);
         // Exiting from a break skips past any `else`, so we merge them after, and the
@@ -7246,40 +7336,258 @@ impl<'a> BindingsBuilder<'a> {
         self.finish_exhaustive_fork();
     }
 
-    /// Bind `test` on the current path: its own reads and writes, which both of its paths share.
-    /// Returns the paths on which it is true and false, for the construct to continue on.
+    /// Bind `test` on the current path, and return the paths on which it is true and false, for
+    /// the construct to continue on. A single test's own reads and writes, which both of its paths
+    /// share, stay on the current path. A boolean operation's operands are bound as tests from the
+    /// paths on which evaluation reaches them, and the current path is back where it started.
     pub(crate) fn bind_test(&mut self, test: &mut Expr, usage: &mut Usage) -> BoundTest {
-        // A negation's paths are its operand's, swapped.
-        if let Expr::UnaryOp(ExprUnaryOp {
-            op: UnaryOp::Not,
-            operand,
-            ..
-        }) = test
-        {
-            let BoundTest {
-                true_path,
-                false_path,
-            } = self.bind_test(operand, usage);
-            return BoundTest {
-                true_path: false_path,
-                false_path: true_path,
-            };
-        }
-        self.ensure_expr(test, usage);
-        let ops = NarrowOps::from_expr(self, Some(test));
-        BoundTest {
-            false_path: TestPath(PathChange::Narrows(ops.negate())),
-            true_path: TestPath(PathChange::Narrows(ops)),
+        match test {
+            // A negation's paths are its operand's, swapped.
+            Expr::UnaryOp(ExprUnaryOp {
+                op: UnaryOp::Not,
+                operand,
+                ..
+            }) => {
+                let BoundTest {
+                    true_path,
+                    false_path,
+                } = self.bind_test(operand, usage);
+                BoundTest {
+                    true_path: false_path,
+                    false_path: true_path,
+                }
+            }
+            Expr::BoolOp(_) => {
+                let start = self.start_test();
+                let (false_path, _) = self.bind_test_from(test, usage, &start);
+                let true_path = self.scopes.current_mut().take_path(&start);
+                self.finish_test(start);
+                BoundTest {
+                    true_path: TestPath(PathChange::Delta(true_path)),
+                    false_path: TestPath(PathChange::Delta(false_path)),
+                }
+            }
+            _ => {
+                self.ensure_expr(test, usage);
+                let ops = NarrowOps::from_expr(self, Some(test));
+                BoundTest {
+                    false_path: TestPath(PathChange::Narrows(ops.negate())),
+                    true_path: TestPath(PathChange::Narrows(ops)),
+                }
+            }
         }
     }
 
-    /// Continue the current path with `path`, binding its narrows at `location`.
+    /// Continue the current path with `path`, which starts where its test started. A single
+    /// test's narrows are bound at `location`.
     pub(crate) fn write_test_path(
         &mut self,
-        TestPath(PathChange::Narrows(ops)): TestPath,
+        TestPath(path): TestPath,
         location: NarrowUseLocation,
     ) {
-        self.bind_narrow_ops(&ops, location);
+        match path {
+            PathChange::Narrows(ops) => self.bind_narrow_ops(&ops, location),
+            PathChange::Delta(delta) => {
+                let scope = self.scopes.current_mut();
+                let last_stmt_expr = scope.flow.facts.last_stmt_expr;
+                scope.write_path(delta);
+                scope.flow.facts.last_stmt_expr = last_stmt_expr;
+            }
+        }
+    }
+
+    /// Start binding a boolean operation at the current point of the flow.
+    fn start_test(&mut self) -> TestStart {
+        let flow = &mut self.scopes.current_mut().flow;
+        let last_stmt_expr = flow.facts.last_stmt_expr.take();
+        TestStart {
+            mark: flow.mark(),
+            facts: flow.facts.clone(),
+            last_stmt_expr,
+        }
+    }
+
+    /// Finish binding the boolean operation that started at `start`.
+    fn finish_test(&mut self, start: TestStart) {
+        let flow = &mut self.scopes.current_mut().flow;
+        flow.facts.last_stmt_expr = start.last_stmt_expr;
+        flow.release(start.mark);
+    }
+
+    /// Bind `test`, an operand of a boolean operation, from the live flow, a path that has
+    /// continued from `start`, whose mark is the innermost open mark. Afterwards the live flow is
+    /// the path on which `test` is true, and `start`'s mark is the innermost open mark again.
+    /// Returns what the path on which `test` is false changed since `start`, and the narrows of
+    /// `test` if it is a single test.
+    fn bind_test_from(
+        &mut self,
+        test: &mut Expr,
+        usage: &mut Usage,
+        start: &TestStart,
+    ) -> (Delta, Option<NarrowOps>) {
+        if !matches!(test, Expr::BoolOp(_)) {
+            return self.bind_atomic_test(test, usage, start);
+        }
+        // A boolean operation merges its operands' paths at its own start: what its operands narrow
+        // is the flow there, which a merge of their paths takes as its base.
+        let flow = &mut self.scopes.current_mut().flow;
+        let before = flow.snapshot_since(start.mark);
+        let own = TestStart {
+            mark: flow.mark(),
+            facts: flow.facts.clone(),
+            last_stmt_expr: None,
+        };
+        let (mut false_path, ops) = match test {
+            Expr::BoolOp(ExprBoolOp {
+                op, values, range, ..
+            }) => {
+                let (op, range) = (*op, *range);
+                let (decided, excluded) = self.bind_bool_op_operands(op, values, usage, &own);
+                let false_path = match op {
+                    // The live flow is the path on which every operand was true.
+                    BoolOp::And => {
+                        let scope = self.scopes.current_mut();
+                        let true_path = scope.take_path(&own);
+                        self.merge_test_paths(&own, decided, range);
+                        let scope = self.scopes.current_mut();
+                        let mut false_path = scope.take_path(&own);
+                        scope.write_path(true_path);
+                        // A relation recorded before `relations_start` could be materialized as
+                        // a narrow in a cleanup or eager nested scope. Blocking the enclosing
+                        // statement also covers loop back edges.
+                        if let Some(pair) = excluded
+                            && range.start() >= scope.relations_start
+                        {
+                            false_path.facts.excluded_none_pairs.insert(pair);
+                        }
+                        false_path
+                    }
+                    // The live flow is the path on which every operand was false.
+                    BoolOp::Or => {
+                        let false_path = self.scopes.current_mut().take_path(&own);
+                        self.merge_test_paths(&own, decided, range);
+                        false_path
+                    }
+                };
+                (false_path, None)
+            }
+            _ => unreachable!("only a boolean operation gets here"),
+        };
+        self.scopes.current_mut().flow.release(own.mark);
+        // Relative to `start`, the false path also holds what the path changed before `test`.
+        let changed: SmallSet<NameId> = false_path.entries.iter().map(|(id, _)| *id).collect();
+        false_path.entries.splice(
+            0..0,
+            before.into_iter().filter(|(id, _)| !changed.contains(id)),
+        );
+        (false_path, ops)
+    }
+
+    /// Bind a test that is not a boolean operation from the live flow, as for `bind_test_from`: its
+    /// own reads and writes, which both of its paths share, then its narrows on each path.
+    fn bind_atomic_test(
+        &mut self,
+        test: &mut Expr,
+        usage: &mut Usage,
+        start: &TestStart,
+    ) -> (Delta, Option<NarrowOps>) {
+        self.ensure_expr(test, usage);
+        // A missing expression from parse-error recovery shares its empty range with others,
+        // which would give their narrows the same key, and reads no names anyway.
+        let ops = if matches!(test, Expr::Name(name) if Ast::is_synthesized_empty_name(name)) {
+            NarrowOps::new()
+        } else {
+            NarrowOps::from_expr(self, Some(test))
+        };
+        let range = test.range();
+        let flow = &mut self.scopes.current_mut().flow;
+        let facts = flow.facts.clone();
+        let mark = flow.mark();
+        // `Start`, since a boolean operation bound as a value narrows at the `End` of its range.
+        self.bind_narrow_ops(&ops.negate(), NarrowUseLocation::Start(range));
+        let flow = &mut self.scopes.current_mut().flow;
+        let false_path = Delta {
+            entries: flow.snapshot_since(start.mark),
+            facts: mem::replace(&mut flow.facts, facts),
+        };
+        flow.roll_back(mark);
+        flow.release(mark);
+        self.bind_narrow_ops(&ops, NarrowUseLocation::Span(range));
+        (false_path, Some(ops))
+    }
+
+    /// Bind the operands of a boolean operation as tests, each from the path on which the ones
+    /// before it let evaluation continue. Returns the paths on which an operand decided the
+    /// operation, which are the false paths of an `and` and the true paths of an `or`, and,
+    /// for an `and` of two `is None` tests of distinct names, the relation its false path
+    /// establishes. The live flow is the path on which the last operand let evaluation continue.
+    fn bind_bool_op_operands(
+        &mut self,
+        op: BoolOp,
+        values: &mut [Expr],
+        usage: &mut Usage,
+        start: &TestStart,
+    ) -> (Vec<Delta>, Option<ExcludedNonePair>) {
+        let short_circuit = match op {
+            BoolOp::And => Some(false),
+            BoolOp::Or => Some(true),
+        };
+        // Each operand's path that decides the operation, and whether the operand rules that path
+        // out: a boolean literal that never decides the operation, such as `True` in `x and True`.
+        let mut decided = Vec::with_capacity(values.len());
+        let mut atomic_ops = Vec::with_capacity(values.len());
+        for value in values.iter_mut() {
+            let (false_path, ops) = self.bind_test_from(value, &mut usage.as_condition(), start);
+            atomic_ops.push(ops);
+            let ruled_out = matches!(
+                value,
+                Expr::BooleanLiteral(ExprBooleanLiteral { value, .. })
+                    if Some(*value) != short_circuit
+            );
+            match op {
+                BoolOp::And => decided.push((false_path, ruled_out)),
+                BoolOp::Or => {
+                    let scope = self.scopes.current_mut();
+                    decided.push((scope.take_path(start), ruled_out));
+                    scope.write_path(false_path);
+                }
+            }
+            // An operand that always decides the operation makes the rest of it unreachable.
+            if self.sys_info.evaluate_bool(value) == short_circuit {
+                self.scopes.set_definitely_unreachable(true);
+            }
+        }
+        let decided = if decided.iter().all(|(_, ruled_out)| *ruled_out) {
+            decided.into_iter().map(|(path, _)| path).collect()
+        } else {
+            decided
+                .into_iter()
+                .filter_map(|(path, ruled_out)| (!ruled_out).then_some(path))
+                .collect()
+        };
+        let excluded = match (op, atomic_ops.as_slice()) {
+            (BoolOp::And, [Some(first), Some(second)]) => {
+                ExcludedNonePair::from_none_tests(first, second)
+            }
+            _ => None,
+        };
+        (decided, excluded)
+    }
+
+    /// Merge `paths`, each what a path changed since `start`, into the live flow, which must be
+    /// back at `start`.
+    fn merge_test_paths(&mut self, start: &TestStart, paths: Vec<Delta>, range: TextRange) {
+        let paths = paths
+            .into_iter()
+            .map(|path| (path, Unwritten::AtMark))
+            .collect();
+        self.merge_flow(
+            start.facts.clone(),
+            paths,
+            range,
+            MergeStyle::Exclusive,
+            None,
+        );
     }
 
     pub(crate) fn start_fork_and_branch(&mut self, range: TextRange) {

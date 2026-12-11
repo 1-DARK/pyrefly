@@ -938,27 +938,20 @@ impl NarrowOps {
 pub(crate) struct ExcludedNonePair([Name; 2]);
 
 impl ExcludedNonePair {
-    /// Extract the relationship implied when exactly `x is None and y is None` is false.
-    pub(crate) fn from_test(test: &Expr) -> Option<Self> {
-        let Expr::BoolOp(ExprBoolOp {
-            op: BoolOp::And,
-            values,
-            ..
-        }) = test
-        else {
-            return None;
-        };
-        let [first, second] = values.as_slice() else {
-            return None;
-        };
-        let none_name = |expr: &Expr| {
-            if let Expr::Compare(ExprCompare { ops, operands, .. }) = expr
-                && matches!(&ops[..], [CmpOp::Is])
-                && let [Expr::Name(name), Expr::NoneLiteral(_)] = &operands[..]
-            {
-                Some(name.id.clone())
-            } else {
-                None
+    /// The relationship implied when `first and second` is false, for tests whose narrows
+    /// are `x is None` and `y is None` for distinct names `x` and `y`.
+    pub(crate) fn from_none_tests(first: &NarrowOps, second: &NarrowOps) -> Option<Self> {
+        let none_name = |ops: &NarrowOps| {
+            let mut ops = ops.0.iter();
+            match (ops.next(), ops.next()) {
+                (
+                    Some((
+                        name,
+                        (NarrowOp::Atomic(None, AtomicNarrowOp::Is(Expr::NoneLiteral(_))), _),
+                    )),
+                    None,
+                ) => Some(name.clone()),
+                _ => None,
             }
         };
         let mut names = [none_name(first)?, none_name(second)?];
@@ -979,6 +972,13 @@ impl ExcludedNonePairs {
     pub(crate) fn insert(&mut self, pair: ExcludedNonePair) {
         if !self.0.contains(&pair) {
             self.0.push(pair);
+        }
+    }
+
+    /// Record every pair of `other`.
+    pub(crate) fn insert_all(&mut self, other: Self) {
+        for pair in other.0 {
+            self.insert(pair);
         }
     }
 

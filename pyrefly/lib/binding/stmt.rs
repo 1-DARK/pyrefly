@@ -107,7 +107,6 @@ use crate::binding::expr::StaticUsage;
 use crate::binding::expr::TypeExpressionContext;
 use crate::binding::expr::Usage;
 use crate::binding::narrow::AtomicNarrowOp;
-use crate::binding::narrow::ExcludedNonePair;
 use crate::binding::narrow::NarrowOp;
 use crate::binding::narrow::NarrowOps;
 use crate::binding::narrow::identifier_and_chain_prefix_for_expr;
@@ -1915,7 +1914,11 @@ impl<'a> BindingsBuilder<'a> {
                                 .map(|test| self.bind_test(test, &mut tests_usage.clone()));
                             // The negations of the tests before this one narrow the values those
                             // tests saw, so they do not hold for a name this test assigns.
-                            for name in self.scopes.assigned_since(test_start) {
+                            let mut assigned = self.scopes.assigned_since(test_start);
+                            if let Some(bound) = &bound {
+                                assigned.extend(self.scopes.assigned_by(bound));
+                            }
+                            for name in assigned {
                                 negated_prev_ops.0.shift_remove(&name);
                             }
                             bound
@@ -1970,11 +1973,18 @@ impl<'a> BindingsBuilder<'a> {
                     } else {
                         bound.unwrap_or_default()
                     };
+                    // The narrows of the whole test, which the exhaustiveness check negates: for a
+                    // boolean operation, one op over the whole test.
+                    let test_ops = match paths.true_path.narrows() {
+                        Some(ops) => ops.clone(),
+                        None => NarrowOps::from_expr(self, test.as_ref()),
+                    };
+                    negated_prev_ops.and_all(test_ops.negate());
                     // The narrows that hold exactly when this suite runs, if there are any.
                     let guard_ops = match &test {
                         Some(_) if previous_test.is_none() => {
-                            first_test_negated_ops = Some(paths.false_path.narrows().clone());
-                            Some(paths.true_path.narrows().clone())
+                            first_test_negated_ops = Some(test_ops.negate());
+                            Some(test_ops)
                         }
                         Some(_) => {
                             first_test_negated_ops = None;
@@ -1985,7 +1995,6 @@ impl<'a> BindingsBuilder<'a> {
                     // The solver decides from the declarations in each test whether this suite is
                     // dead. An environment-independent test that is always true also makes every
                     // suite below it dead.
-                    let excluded_none_pair = test.as_ref().and_then(ExcludedNonePair::from_test);
                     let this_test = test.map(|test| {
                         self.insert_binding(
                             Key::BranchTest(test.range()),
@@ -2007,7 +2016,6 @@ impl<'a> BindingsBuilder<'a> {
                         .or(previous_test.map(|test| (test, false)));
                     previous_test = this_test.or(previous_test);
                     self.write_test_path(paths.true_path, NarrowUseLocation::Span(range));
-                    negated_prev_ops.and_all(paths.false_path.narrows().clone());
                     latest_false_path = paths.false_path;
                     let outer_environment_suite = self.environment_suite;
                     if after_environment_test {
@@ -2045,10 +2053,6 @@ impl<'a> BindingsBuilder<'a> {
                         );
                     }
                     self.finish_branch();
-                    if let Some(pair) = excluded_none_pair {
-                        self.scopes
-                            .exclude_none_pair_in_fork_base(pair, range.start());
-                    }
                     if this_branch_chosen == Some(true) {
                         // Choosing an environment-independent branch kills every later suite
                         // in every environment. Choosing an environment-dependent one only

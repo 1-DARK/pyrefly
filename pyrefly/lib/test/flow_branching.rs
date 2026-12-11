@@ -3417,19 +3417,20 @@ def f_or():
     "#,
 );
 
+// In `f_or`, a truthy `z` enters the `if` without evaluating `(y := ...)`. In `f_and`, the `if`
+// is entered only when both operands ran.
 testcase!(
-    bug = "For now, we disabled uninitialized local check for walrus in bool op, see #1251",
     test_walrus_names_in_bool_op_as_guard,
     r#"
 def condition() -> bool: ...
-def f_and():
+def f_or():
     if (z := condition()) or (y := condition()):
         print(z)
-        print(y)  # Intended false negative
-def f_or():
+        print(y)  # E: `y` may be uninitialized
+def f_and():
     if (z := condition()) and (y := condition()):
         print(z)
-        print(y)  # Note this is *not* a false negative
+        print(y)
     "#,
 );
 
@@ -3533,12 +3534,9 @@ def f3() -> bool:
     "#,
 );
 
-// When a variable is PossiblyUninitialized (defined in only one branch of an
-// if/else) and then redefined via walrus in a BoolOp, the PossiblyUninitialized
-// from the short-circuit branch poisons the BoolOp merge via the early return in
-// FlowStyle::merged (line that matches PossiblyUninitialized), bypassing the
-// BoolOp laxness. Inside the if-body all `and` operands succeeded, so the walrus
-// must have executed and the variable is definitely initialized.
+// A name that may be uninitialized before an `if` is initialized inside its body when the test
+// assigns it in an operand of an `and`: the body runs only where every operand was true, so the
+// walrus ran.
 testcase!(
     test_walrus_in_boolop_after_possibly_uninitialized,
     r#"
@@ -3574,19 +3572,16 @@ def f3(x: bool) -> None:
     "#,
 );
 
-// Short-circuit prevents `value := v` from executing when the lhs is `False`.
-// However, processing the test before the fork applies BoolOp lax semantics, so
-// `value` appears maybe-initialized — a known false negative from BoolOp laxness.
-// This is the same trade-off as test_walrus_names_in_bool_op_straight_line.
+// A `False` left operand short-circuits the `and`, so `(value := v)` never runs and the `else`
+// is the only suite that runs.
 testcase!(
-    bug = "BoolOp laxness causes false negative for walrus in short-circuit context, see #1251",
     test_false_and_walrus,
     r#"
 def f(v):
     if False and (value := v):
         print(value)  # E: This code is unreachable
     else:
-        print(value)
+        print(value)  # E: `value` is uninitialized
     "#,
 );
 
@@ -3631,19 +3626,20 @@ def f() -> str:
     "#,
 );
 
+// The body runs where the test is true: in `f1` only after `(x := get())` ran, and in `f2` also
+// when a true `condition()` skipped it. The `orelse` of `f3` runs when `condition()` is false,
+// before `(x := get())`.
 testcase!(
     test_walrus_in_ternary_short_circuit,
     r#"
 def condition() -> bool: ...
 def get() -> int: ...
 def f1() -> int:
-    return x if condition() and (x := get()) else 0  # no error
-# BoolOp merging uses lax handling, so `x` is treated as defined even though
-# `x := get()` may not execute. This is a known false negative from BoolOp laxness.
+    return x if condition() and (x := get()) else 0
 def f2() -> int:
-    return x if condition() or (x := get()) else 0  # false negative
+    return x if condition() or (x := get()) else 0  # E: `x` may be uninitialized
 def f3() -> int:
-    return x if condition() and (x := get()) else x  # false negative
+    return x if condition() and (x := get()) else x  # E: `x` may be uninitialized
     "#,
 );
 
@@ -4032,8 +4028,8 @@ def f(a: int) -> None:
     "#,
 );
 
+// The loop can end with `cond()` false on its first test, before `x` is assigned.
 testcase!(
-    bug = "BoolOp laxness causes false negative for walrus in short-circuit context, see #1251",
     test_walrus_in_while_bool_op,
     r#"
 def cond() -> bool: ...
@@ -4042,7 +4038,7 @@ def get() -> int: ...
 def main() -> None:
     while cond() and (x := get()):
         break
-    print(x)
+    print(x)  # E: `x` may be uninitialized
     "#,
 );
 
