@@ -2732,6 +2732,7 @@ print(x)  # E: `x` may be uninitialized
     "#,
 );
 
+// `True` decides the `or`, so `(z := b)` never runs.
 testcase!(
     test_named_inside_boolean_op,
     r#"
@@ -2741,10 +2742,7 @@ y = 5
 x0 = True or (y := b) and False
 assert_type(y, Literal[5] | bool)  # this is as expected
 x0 = True or (z := b) and False
-# This is an intended false negative uninitialized local check: because we can't
-# distinguish different downstream uses fully, we disable uninitialized local
-# checks for names defined in bool ops.
-assert_type(z, bool)
+assert_type(z, bool)  # E: `z` may be uninitialized
 "#,
 );
 
@@ -3400,19 +3398,20 @@ print([value for value in intList])
 "#,
 );
 
+// The value of a boolean operation is used on every path through it: in `f_and`, a falsy `z`
+// skips `(y := ...)`, and in `f_or`, a truthy `z` does.
 testcase!(
-    bug = "For now, we disabled uninitialized local check for walrus in bool op, see #1251",
     test_walrus_names_in_bool_op_straight_line,
     r#"
 def condition() -> bool: ...
 def f_and():
     b = (z := condition()) and (y := condition())
     print(z)
-    print(y)  # Intended false negative
+    print(y)  # E: `y` may be uninitialized
 def f_or():
     b = (z := condition()) or (y := condition())
     print(z)
-    print(y)  # Intended false negative
+    print(y)  # E: `y` may be uninitialized
 
     "#,
 );

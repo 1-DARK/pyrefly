@@ -16,7 +16,6 @@ use pyrefly_types::types::AnyStyle;
 use pyrefly_util::visit::Visit;
 use pyrefly_util::visit::VisitMut;
 use ruff_python_ast::AtomicNodeIndex;
-use ruff_python_ast::BoolOp;
 use ruff_python_ast::Comprehension;
 use ruff_python_ast::Decorator;
 use ruff_python_ast::Expr;
@@ -791,24 +790,16 @@ impl<'a> BindingsBuilder<'a> {
         ))
     }
 
-    /// Bind `narrow_ops` for evaluating `branch`, an operand of a conditional or boolean
-    /// expression that runs only when the narrows hold. A missing expression from
-    /// parse-error recovery reads no names, so it needs no narrows, and two of them can
-    /// share one empty range, which would give their narrows the same key.
-    fn bind_narrow_ops_for_branch(&mut self, narrow_ops: &NarrowOps, branch: &Expr) {
-        if matches!(branch, Expr::Name(name) if Ast::is_synthesized_empty_name(name)) {
+    /// Continue with `path` for evaluating `branch`, an operand of a conditional expression. A
+    /// missing expression from parse-error recovery reads no names, so it needs no narrows, and
+    /// two of them can share one empty range, which would give their narrows the same key.
+    fn write_test_path_for_branch(&mut self, path: TestPath, branch: &Expr) {
+        if path.narrows().is_some()
+            && matches!(branch, Expr::Name(name) if Ast::is_synthesized_empty_name(name))
+        {
             return;
         }
-        self.bind_narrow_ops(narrow_ops, NarrowUseLocation::Span(branch.range()));
-    }
-
-    /// Continue with `path` for evaluating `branch`. A single test's narrows are bound as by
-    /// `bind_narrow_ops_for_branch`.
-    fn write_test_path_for_branch(&mut self, path: TestPath, branch: &Expr) {
-        match path.narrows() {
-            Some(ops) => self.bind_narrow_ops_for_branch(ops, branch),
-            None => self.write_test_path(path, NarrowUseLocation::Span(branch.range())),
-        }
+        self.write_test_path(path, NarrowUseLocation::Span(branch.range()));
     }
 
     fn record_yield(&mut self, mut x: ExprYield) {
@@ -979,51 +970,7 @@ impl<'a> BindingsBuilder<'a> {
                 op,
                 values,
             }) => {
-                let mut values = values.iter_mut();
-                fn get_narrow_ops(myself: &BindingsBuilder, expr: &Expr, op: BoolOp) -> NarrowOps {
-                    let raw_narrow_ops = NarrowOps::from_expr(myself, Some(expr));
-                    match op {
-                        BoolOp::And => {
-                            // Every subsequent value is evaluated only if all previous values were truthy.
-                            raw_narrow_ops
-                        }
-                        BoolOp::Or => {
-                            // Every subsequent value is evaluated only if all previous values were falsy.
-                            raw_narrow_ops.negate()
-                        }
-                    }
-                }
-                if let Some(value) = values.next() {
-                    // The first operation runs unconditionally, so any walrus-defined
-                    // names will be added to the base flow.
-                    self.ensure_expr(value, &mut usage.as_condition());
-                    self.start_fork_and_branch(*range);
-                    let mut narrow_ops = get_narrow_ops(self, value, *op);
-
-                    let short_circuit_trigger: Option<bool> = match op {
-                        BoolOp::And => Some(false),
-                        BoolOp::Or => Some(true),
-                    };
-                    if self.sys_info.evaluate_bool(value) == short_circuit_trigger {
-                        self.scopes.set_definitely_unreachable(true);
-                    }
-                    for value in values {
-                        self.bind_narrow_ops_for_branch(&narrow_ops, value);
-                        self.ensure_expr(value, &mut usage.as_condition());
-                        let new_narrow_ops = get_narrow_ops(self, value, *op);
-                        narrow_ops.and_all(new_narrow_ops);
-                        if self.sys_info.evaluate_bool(value) == short_circuit_trigger {
-                            self.scopes.set_definitely_unreachable(true);
-                        }
-                    }
-                    // Negate the narrow ops in the base flow and merge.
-                    // TODO(stroxler): We eventually want to drop all narrows but merge values.
-                    // Once we have a way to do that, the negation will be unnecessary.
-                    self.next_branch();
-                    self.bind_narrow_ops(&narrow_ops.negate(), NarrowUseLocation::End(*range));
-                    self.finish_branch();
-                    self.finish_bool_op_fork();
-                }
+                self.bind_bool_op_value(*op, values, *range, usage);
             }
             Expr::Call(call) => {
                 // The `as_special_export` call is load-bearing for

@@ -1078,7 +1078,6 @@ impl FlowStyle {
     fn merged(
         defined_in_all_branches: bool,
         mut styles: impl Iterator<Item = FlowStyle>,
-        merge_style: MergeStyle,
     ) -> FlowStyle {
         let mut merged = styles.next().unwrap_or(FlowStyle::Other);
         for x in styles {
@@ -1088,24 +1087,9 @@ impl FlowStyle {
                 // Uninitialized-like branches merge into PossiblyUninitialized.
                 // Must come before MaybeInitialized catch-all to avoid masking
                 // valid uninitialized paths.
-                //
-                // Do not early-return here for BoolOp merges. When a variable
-                // is PossiblyUninitialized in the base flow and a walrus in one
-                // BoolOp branch redefines it, the short-circuit branch inherits
-                // PossiblyUninitialized while the evaluated branch has Other. An
-                // early return would produce a false positive inside `if` bodies
-                // where all `and` operands succeeded (so the walrus definitely ran).
-                //
-                // Treating it as Other reduces false positives at the expense of
-                // some false negatives.
                 (FlowStyle::Uninitialized | FlowStyle::PossiblyUninitialized, _)
                 | (_, FlowStyle::Uninitialized | FlowStyle::PossiblyUninitialized) => {
-                    match merge_style {
-                        MergeStyle::BoolOp => {
-                            merged = FlowStyle::Other;
-                        }
-                        _ => return FlowStyle::PossiblyUninitialized,
-                    }
+                    return FlowStyle::PossiblyUninitialized;
                 }
                 // Two MaybeInitialized: the name is unset on the paths of either branch.
                 (FlowStyle::MaybeInitialized(nodes), FlowStyle::MaybeInitialized(other_nodes)) => {
@@ -1152,24 +1136,7 @@ impl FlowStyle {
             // least some of them.
             match merged {
                 FlowStyle::Uninitialized => FlowStyle::Uninitialized,
-                _ => {
-                    // A boolean expression like `(x := condition()) and (y := condition)`
-                    // actually defines three downstream flows:
-                    // - the normal downstream, where `y` is possibly uninitialized
-                    // - the narrowed downstream, relevant if this is the test of an `if`,
-                    //   where `y` is always defined.
-                    // - the negated narrowed downstream (relevant if this were an `or`)
-                    //
-                    // We cannot currently model that in our bindings phase, and as a result
-                    // we have to be lax about whether boolean ops define new names
-                    match merge_style {
-                        MergeStyle::BoolOp => FlowStyle::Other,
-                        MergeStyle::Loop
-                        | MergeStyle::LoopDefinitelyRuns
-                        | MergeStyle::Exclusive
-                        | MergeStyle::Inclusive => FlowStyle::PossiblyUninitialized,
-                    }
-                }
+                _ => FlowStyle::PossiblyUninitialized,
             }
         }
     }
@@ -5325,13 +5292,6 @@ enum MergeStyle {
     ///
     /// The base flow is not part of the merge.
     Inclusive,
-    /// This is a merge of the flow from traversing an entire boolean op (`and`
-    /// or `or`) with the flow when we exit early from the very first part. The
-    /// base flow is not part of the merge.
-    ///
-    /// Distinct from [Branching] because we have to be more lax about
-    /// uninitialized locals (see `FlowStyle::merge` for details).
-    BoolOp,
 }
 
 impl MergeStyle {
@@ -5977,14 +5937,9 @@ impl<'a> BindingsBuilder<'a> {
                         .into_iter()
                         .filter(|style| !matches!(style, FlowStyle::Uninitialized))
                         .chain(unset_here.map(|node| FlowStyle::MaybeInitialized(vec![node]))),
-                    merge_style,
                 ),
-                DefinitionStatus::Defined => {
-                    FlowStyle::merged(true, styles.into_iter(), merge_style)
-                }
-                DefinitionStatus::NotDefined => {
-                    FlowStyle::merged(false, styles.into_iter(), merge_style)
-                }
+                DefinitionStatus::Defined => FlowStyle::merged(true, styles.into_iter()),
+                DefinitionStatus::NotDefined => FlowStyle::merged(false, styles.into_iter()),
             }
         };
 
@@ -6324,7 +6279,7 @@ impl<'a> BindingsBuilder<'a> {
         let include_base = match merge_style {
             MergeStyle::Loop => true,
             MergeStyle::LoopDefinitelyRuns => flows.is_empty(),
-            MergeStyle::Exclusive | MergeStyle::Inclusive | MergeStyle::BoolOp => false,
+            MergeStyle::Exclusive | MergeStyle::Inclusive => false,
         };
         // A flow can be definitely unreachable without having terminated, such as after a loop
         // that always runs and always exits through `return`.
@@ -7041,7 +6996,6 @@ impl<'a> BindingsBuilder<'a> {
     fn finish_fork_impl(
         &mut self,
         negated_prev_ops_if_nonexhaustive: Option<&NarrowOps>,
-        is_bool_op: bool,
         base_termination_key: Option<Idx<Key>>,
     ) {
         let fork = self.scopes.current_mut().forks.pop().unwrap();
@@ -7097,17 +7051,7 @@ impl<'a> BindingsBuilder<'a> {
                 .into_iter()
                 .map(|delta| (delta, Unwritten::AtMark))
                 .collect();
-            self.merge_flow(
-                fork.base,
-                branches,
-                fork.range,
-                if is_bool_op {
-                    MergeStyle::BoolOp
-                } else {
-                    MergeStyle::Exclusive
-                },
-                None,
-            );
+            self.merge_flow(fork.base, branches, fork.range, MergeStyle::Exclusive, None);
         }
     }
 
@@ -7117,7 +7061,7 @@ impl<'a> BindingsBuilder<'a> {
     /// Panics if called when no fork is active, or if a branch is started (which
     /// means the caller forgot to call `finish_branch` and is always a bug).
     pub(crate) fn finish_exhaustive_fork(&mut self) {
-        self.finish_fork_impl(None, false, None)
+        self.finish_fork_impl(None, None)
     }
 
     /// Finish the exhaustive fork of a `try` statement with a `finally` body, then merge the
@@ -7317,13 +7261,7 @@ impl<'a> BindingsBuilder<'a> {
         negated_prev_ops: &NarrowOps,
         base_termination_key: Option<Idx<Key>>,
     ) {
-        self.finish_fork_impl(Some(negated_prev_ops), false, base_termination_key)
-    }
-
-    /// Finish the fork for a boolean operation. This requires lax handling of
-    /// possibly-uninitialized locals, see the inline comment in `FlowStyle::merge`.
-    pub(crate) fn finish_bool_op_fork(&mut self) {
-        self.finish_fork_impl(None, true, None)
+        self.finish_fork_impl(Some(negated_prev_ops), base_termination_key)
     }
 
     /// Finish a `MatchOr`, which behaves like an exhaustive fork except that we know
@@ -7517,7 +7455,6 @@ impl<'a> BindingsBuilder<'a> {
         let flow = &mut self.scopes.current_mut().flow;
         let facts = flow.facts.clone();
         let mark = flow.mark();
-        // `Start`, since a boolean operation bound as a value narrows at the `End` of its range.
         self.bind_narrow_ops(&ops.negate(), NarrowUseLocation::Start(range));
         let flow = &mut self.scopes.current_mut().flow;
         let false_path = Delta {
@@ -7583,6 +7520,21 @@ impl<'a> BindingsBuilder<'a> {
             _ => None,
         };
         (decided, excluded)
+    }
+
+    /// Bind a boolean operation whose value is used: every path through it continues past it.
+    pub(crate) fn bind_bool_op_value(
+        &mut self,
+        op: BoolOp,
+        values: &mut [Expr],
+        range: TextRange,
+        usage: &mut Usage,
+    ) {
+        let start = self.start_test();
+        let (mut paths, _) = self.bind_bool_op_operands(op, values, usage, &start);
+        paths.push(self.scopes.current_mut().take_path(&start));
+        self.merge_test_paths(&start, paths, range);
+        self.finish_test(start);
     }
 
     /// Merge `paths`, each what a path changed since `start`, into the live flow, which must be
