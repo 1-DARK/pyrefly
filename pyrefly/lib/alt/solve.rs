@@ -4999,7 +4999,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             self.calculate_class_tparams(
                 &binding.name,
                 binding.scoped_type_params.as_deref(),
-                &binding.generic_bases,
+                binding.bases,
                 legacy_tparams,
                 errors,
             )

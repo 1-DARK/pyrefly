@@ -695,14 +695,7 @@ impl<'a> BindingsBuilder<'a> {
                 BindingTParams {
                     name: x.name.clone(),
                     scoped_type_params: mem::take(&mut x.type_params),
-                    generic_bases: bases
-                        .iter()
-                        .filter_map(|base| match base {
-                            BaseClass::Generic(x) => Some(x),
-                            _ => None,
-                        })
-                        .cloned()
-                        .collect::<Box<[BaseClassGeneric]>>(),
+                    bases: class_indices.base_type_idx,
                     legacy_tparams,
                 },
             );

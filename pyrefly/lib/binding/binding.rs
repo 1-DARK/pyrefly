@@ -100,7 +100,6 @@ use crate::alt::types::legacy_lookup::LegacyTypeParams;
 use crate::alt::types::yields::YieldFromResult;
 use crate::alt::types::yields::YieldResult;
 use crate::binding::base_class::BaseClass;
-use crate::binding::base_class::BaseClassGeneric;
 use crate::binding::bindings::BindingEntry;
 use crate::binding::bindings::BindingTable;
 use crate::binding::bindings::Bindings;
@@ -154,7 +153,7 @@ assert_words!(BindingExpect, 8);
 assert_words!(BindingTypeAlias, 6);
 assert_words!(BindingAnnotation, 11);
 assert_words!(BindingClass, 10);
-assert_words!(BindingTParams, 8);
+assert_words!(BindingTParams, 6);
 assert_words!(BindingClassBaseType, 3);
 assert_words!(BindingClassMetadata, 11);
 assert_words!(BindingDjangoRelations, 2);
@@ -3827,7 +3826,8 @@ impl DisplayWith<Bindings> for BindingClass {
 pub(crate) struct BindingTParams {
     pub(crate) name: Identifier,
     pub(crate) scoped_type_params: Option<Box<TypeParams>>,
-    pub(crate) generic_bases: Box<[BaseClassGeneric]>,
+    /// The bases, whose `Generic` and `Protocol` bases list type parameters.
+    pub(crate) bases: Idx<KeyClassBaseType>,
     pub(crate) legacy_tparams: Option<Idx<KeyLegacyTypeParams>>,
 }
 
