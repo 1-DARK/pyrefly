@@ -49,6 +49,7 @@ use pyrefly_types::quantified::TParamDecl;
 use pyrefly_types::quantified::TypeVarLike;
 use pyrefly_types::sentinel::Sentinel;
 use pyrefly_types::shaped_array::IntTuple;
+use pyrefly_types::simplify::widen_loop_tuples;
 use pyrefly_types::special_form::SpecialForm;
 use pyrefly_types::tuple::Tuple;
 use pyrefly_types::type_alias::TypeAlias;
@@ -7183,7 +7184,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 .collect::<Vec<_>>();
             TypeInfo::join(
                 type_infos,
-                &|ts| self.unions(ts),
+                &|ts| widen_loop_tuples(self.unions(ts), self, self.heap),
                 &|got, want| self.is_subset_eq(got, want),
                 self,
                 JoinStyle::SimpleMerge,

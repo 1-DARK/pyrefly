@@ -666,19 +666,76 @@ const TUPLE_UNION_WIDENING_THRESHOLD: usize = 256;
 /// into a single tuple type, preventing combinatorial explosion of concrete tuple types at
 /// control-flow joins (keeping type complexity linear O(N) rather than exponential O(2^N)).
 fn collapse_wide_tuple_unions(res: &mut Vec<Type>, heap: &TypeHeap, ctx: &TypeOrdCtx) {
-    let tuples: Vec<&Tuple> = res
-        .iter()
-        .filter_map(|t| match t {
+    let tuples = res.iter().filter(|t| matches!(t, Type::Tuple(_))).count();
+    if tuples > TUPLE_UNION_WIDENING_THRESHOLD {
+        merge_tuples(res, heap, ctx);
+    }
+}
+
+/// Widen `ty`, a join at a loop's head, when its tuples show a tuple that grows on each pass
+/// through the loop: when they have three or more lengths, which concatenation onto a tuple of
+/// fixed length adds one at a time, or when one of two or more of them is a concatenation onto a
+/// tuple of unbounded length. Each pass would otherwise add a tuple to the join, or alternate
+/// between two joins, so the loop's types would never reach a fixpoint. The tuples then join into
+/// one tuple of unbounded length, which contains each of them, so the widening is sound and loses
+/// only their lengths and the positions of their elements. Otherwise, a tuple of fixed length
+/// whose elements are all the element of a tuple of unbounded length in the join is one of its
+/// values, and is dropped.
+pub fn widen_loop_tuples(ty: Type, env: &dyn TypeEnv, heap: &TypeHeap) -> Type {
+    let Type::Union(union) = ty else {
+        return ty;
+    };
+    let tuples = || {
+        union.members.iter().filter_map(|t| match t {
             Type::Tuple(tuple) => Some(tuple),
             _ => None,
         })
-        .collect();
-    if tuples.len() <= TUPLE_UNION_WIDENING_THRESHOLD {
-        return;
-    }
+    };
+    let lengths = tuples()
+        .filter_map(|t| match t {
+            Tuple::Concrete(elts) => Some(elts.len()),
+            _ => None,
+        })
+        .collect::<SmallSet<_>>()
+        .len();
+    let concatenation = tuples().any(|t| matches!(t, Tuple::Unpacked(_))) && tuples().count() > 1;
+    let members = if lengths >= 3 || concatenation {
+        let mut members = union.members;
+        merge_tuples(&mut members, heap, &TypeOrdCtx::new(env));
+        members
+    } else {
+        let unbounded = tuples()
+            .filter_map(|t| match t {
+                Tuple::Unbounded(elem) => Some((**elem).clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let contained = |t: &Type| match t {
+            Type::Tuple(Tuple::Concrete(elts)) => unbounded
+                .iter()
+                .any(|elem| elts.iter().all(|elt| elt == elem)),
+            _ => false,
+        };
+        if !union.members.iter().any(contained) {
+            return Type::Union(union);
+        }
+        union
+            .members
+            .into_iter()
+            .filter(|t| !contained(t))
+            .collect()
+    };
+    try_collapse(members, heap).unwrap_or_else(|members| heap.mk_union(members))
+}
+
+/// Replace the tuples in `res` with one tuple of unbounded length, whose element is the union of
+/// their elements.
+fn merge_tuples(res: &mut Vec<Type>, heap: &TypeHeap, ctx: &TypeOrdCtx) {
     let mut element_types = Vec::new();
-    for tuple in &tuples {
-        collect_tuple_elements(tuple, heap, &mut element_types);
+    for t in res.iter() {
+        if let Type::Tuple(tuple) = t {
+            collect_tuple_elements(tuple, heap, &mut element_types);
+        }
     }
     let merged = heap.mk_unbounded_tuple(unions(element_types, ctx.env(), heap));
     res.retain(|t| !matches!(t, Type::Tuple(_)));

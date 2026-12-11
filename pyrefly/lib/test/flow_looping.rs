@@ -1566,3 +1566,89 @@ def bar(xs: list[int], ys: list[int], c: int | None) -> None:
     assert_type(y, int | None)
 "#,
 );
+
+// A tuple that grows on each pass through a loop widens to a tuple of unbounded length at the
+// loop's head, so that the loop's types reach a fixpoint.
+testcase!(
+    test_loop_tuple_grows_by_one,
+    r#"
+from typing import assert_type
+def f(xs: list[int]) -> None:
+    acc = (xs[0],)
+    for x in xs:
+        acc += (x,)
+    assert_type(acc, tuple[int, ...])
+"#,
+);
+
+testcase!(
+    test_loop_tuple_grows_by_two,
+    r#"
+from typing import assert_type
+def f(xs: list[int]) -> None:
+    acc = (xs[0],)
+    for x in xs:
+        acc += (x, x)
+    assert_type(acc, tuple[int, ...])
+"#,
+);
+
+testcase!(
+    test_loop_tuple_grows_by_concatenation,
+    r#"
+from typing import assert_type
+def f(xs: list[int]) -> None:
+    acc = ()
+    for x in xs:
+        acc = acc + (x,)
+    assert_type(acc, tuple[int, ...])
+"#,
+);
+
+testcase!(
+    test_loop_tuple_keeps_one_length,
+    r#"
+from typing import assert_type
+def c() -> bool: ...
+def f(xs: list[int]) -> None:
+    best = ()
+    for x in xs:
+        if c():
+            best = (x, x)
+    assert_type(best, tuple[()] | tuple[int, int])
+"#,
+);
+
+// Tuples of one length stay apart at a loop's head.
+testcase!(
+    test_loop_tuples_of_one_length,
+    r#"
+from typing import assert_type
+def c() -> bool: ...
+def f(xs: list[int], s: str) -> None:
+    pair = (s, s)
+    for x in xs:
+        if c():
+            pair = (s, x)
+        elif c():
+            pair = (x, x)
+    assert_type(pair, tuple[str, str] | tuple[str, int] | tuple[int, int])
+"#,
+);
+
+// Three lengths at a loop's head widen, even when the loop does not grow the tuple.
+testcase!(
+    test_loop_tuple_three_lengths,
+    r#"
+from typing import assert_type
+def c() -> bool: ...
+def f(xs: list[int]) -> None:
+    best = ()
+    for x in xs:
+        if c():
+            best = (x,)
+        elif c():
+            best = (x, x)
+    assert_type(best, tuple[int, ...])
+"#,
+);
