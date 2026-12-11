@@ -4666,6 +4666,47 @@ mod tests {
     }
 
     #[test]
+    fn test_partial_stubs_without_module_and_bundled_stub() {
+        let tempdir = tempfile::tempdir().unwrap();
+        let root = tempdir.path();
+        TestPath::setup_test_directory(
+            root,
+            vec![TestPath::dir(
+                "site_packages",
+                vec![
+                    TestPath::dir("six", vec![TestPath::file("__init__.py")]),
+                    TestPath::dir(
+                        "six-stubs",
+                        vec![
+                            TestPath::file_with_contents("py.typed", "partial\n"),
+                            TestPath::file("other.pyi"),
+                        ],
+                    ),
+                ],
+            )],
+        );
+
+        for source in [ConfigSource::File("".into()), ConfigSource::Synthetic(None)] {
+            let mut config = get_config(source);
+            config.python_environment.site_package_path = Some(vec![root.join("site_packages")]);
+            config.configure();
+
+            // BUG: `six-stubs` does not provide `six`, so the bundled stub should be used.
+            assert_eq!(
+                find_import(
+                    &config,
+                    ModuleName::from_str("six"),
+                    FindImportOptions::new(&DirEntryCache::new()),
+                ),
+                FindingOrError::new_finding(ModulePath::filesystem(
+                    root.join("site_packages/six/__init__.py")
+                ))
+                .with_error(FindError::UntypedImportNoStubs(ModuleName::from_str("six"))),
+            );
+        }
+    }
+
+    #[test]
     fn test_no_untyped_import_on_search_path() {
         let tempdir = tempfile::tempdir().unwrap();
         let root = tempdir.path();
