@@ -83,7 +83,7 @@ fn find_result_module_path(result: FindResult) -> FindingOrError<ModulePath> {
 /// Returns `Some(result)` if we should use the bundled stub (possibly with an error attached).
 /// Returns `None` if we should continue to the normal result handling - this happens when:
 /// - No bundled stub was provided, OR
-/// - A `-stubs` package was found (higher priority), OR
+/// - A stub package provides the module (higher priority), OR
 /// - The installed package ships `py.typed` (higher priority), OR
 /// - Using a real config file with no source package installed
 fn resolve_third_party_stub(
@@ -94,6 +94,15 @@ fn resolve_third_party_stub(
     dir_cache: &DirEntryCache,
 ) -> Option<FindingOrError<ModulePath>> {
     let bundled_stub = policy.typeshed_third_party_stub.as_ref();
+    // A partial stub package without this module does not hide the bundled stub. As in
+    // `combine_normal_and_stub_results`, it still prevents replacing the module with `Any`
+    // and recommending a stub package.
+    let transparent_stubs = match stub_result {
+        Some(StubSearchResult::Provides(_)) => return None,
+        Some(StubSearchResult::Transparent(_)) => true,
+        None => false,
+    };
+    let replace_untyped = policy.replace_untyped && !transparent_stubs;
 
     // This is the case where we do have a config file, the package is installed, but there are no stubs
     // available besides the bundled stubs. In this case
@@ -102,11 +111,15 @@ fn resolve_third_party_stub(
         && policy.from_real_config_file
         && let Some(normal_result) = normal_result
         && !package_has_py_typed(module, normal_result, dir_cache)
-        && stub_result.is_none()
     {
-        let hint = recommended_stubs_package(module)
+        let recommended_stubs = if transparent_stubs {
+            None
+        } else {
+            recommended_stubs_package(module)
+        };
+        let hint = recommended_stubs
             .map(|package| FindError::UntypedImport(module, package.to_string().into()));
-        if policy.replace_untyped {
+        if replace_untyped {
             return Some(FindingOrError::from_error_opt(hint));
         } else {
             return Some(bundled.clone().with_error_opt(hint));
@@ -117,15 +130,13 @@ fn resolve_third_party_stub(
     // higher priority stub from the site packages, then we should use the
     // bundled stub, unless the package ships its own types. However, if we also don't
     // find the actual package (normal_result), we should attach a MissingSource error.
-    if let Some(bundled) = bundled_stub
-        && stub_result.is_none()
-    {
+    if let Some(bundled) = bundled_stub {
         if let Some(normal_result) = normal_result {
             // We have both typeshed third party stubs and the actual package. PEP 561
             // orders a package that ships `py.typed` before typeshed's stubs.
             if package_has_py_typed(module, normal_result, dir_cache) {
                 return None;
-            } else if policy.replace_untyped {
+            } else if replace_untyped {
                 return Some(FindingOrError::Error(FindError::Ignored));
             } else {
                 return Some(bundled.clone());
@@ -138,7 +149,7 @@ fn resolve_third_party_stub(
             } else {
                 // Keep existing behavior for non-real config files
                 let error = FindError::MissingSourceForStubs(module);
-                if policy.replace_untyped {
+                if replace_untyped {
                     return Some(FindingOrError::Error(error));
                 } else {
                     return Some(bundled.clone().with_error(error));
@@ -4667,42 +4678,48 @@ mod tests {
 
     #[test]
     fn test_partial_stubs_without_module_and_bundled_stub() {
-        let tempdir = tempfile::tempdir().unwrap();
-        let root = tempdir.path();
-        TestPath::setup_test_directory(
-            root,
-            vec![TestPath::dir(
-                "site_packages",
+        let bundled = find_third_party_stub(ModuleName::from_str("six"), None)
+            .expect("six should have a bundled stub");
+        for stub_package in ["six-stubs", "six-shape-stubs"] {
+            let tempdir = tempfile::tempdir().unwrap();
+            let root = tempdir.path();
+            let replace_untyped_config = untyped_imports_config(root, &["six"]);
+            TestPath::setup_test_directory(
+                &root.join("site_packages"),
                 vec![
                     TestPath::dir("six", vec![TestPath::file("__init__.py")]),
                     TestPath::dir(
-                        "six-stubs",
+                        stub_package,
                         vec![
                             TestPath::file_with_contents("py.typed", "partial\n"),
                             TestPath::file("other.pyi"),
                         ],
                     ),
                 ],
-            )],
-        );
-
-        for source in [ConfigSource::File("".into()), ConfigSource::Synthetic(None)] {
-            let mut config = get_config(source);
-            config.python_environment.site_package_path = Some(vec![root.join("site_packages")]);
-            config.configure();
-
-            // BUG: `six-stubs` does not provide `six`, so the bundled stub should be used.
-            assert_eq!(
-                find_import(
-                    &config,
-                    ModuleName::from_str("six"),
-                    FindImportOptions::new(&DirEntryCache::new()),
-                ),
-                FindingOrError::new_finding(ModulePath::filesystem(
-                    root.join("site_packages/six/__init__.py")
-                ))
-                .with_error(FindError::UntypedImportNoStubs(ModuleName::from_str("six"))),
             );
+            let configs =
+                [ConfigSource::File("".into()), ConfigSource::Synthetic(None)].map(|source| {
+                    let mut config = get_config(source);
+                    config.python_environment.site_package_path =
+                        Some(vec![root.join("site_packages")]);
+                    config.configure();
+                    config
+                });
+
+            // The stub package does not provide `six`, so the bundled stub is used. Because
+            // the package is partial, `six` is not replaced with `Any` and no stub package is
+            // recommended.
+            for config in configs.iter().chain([&replace_untyped_config]) {
+                assert_eq!(
+                    find_import(
+                        config,
+                        ModuleName::from_str("six"),
+                        FindImportOptions::new(&DirEntryCache::new()),
+                    ),
+                    bundled,
+                    "{stub_package}",
+                );
+            }
         }
     }
 
