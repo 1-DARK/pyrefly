@@ -7590,3 +7590,58 @@ def f(x: int | str) -> int:
         return 2
 "#,
 );
+
+// A read that reports a name as possibly uninitialized marks it initialized afterwards, so that the
+// name is reported once. A read in an operand of a boolean operation marks it on every path through
+// the operation, including the paths that skip the operand.
+testcase!(
+    test_bool_op_reports_uninitialized_name_once,
+    r#"
+def g() -> int: ...
+def operand(c: bool) -> None:
+    try:
+        x = g()
+    except ValueError:
+        pass
+    if c and x:  # E: `x` may be uninitialized
+        pass
+    print(x)
+def operand_else(c: bool) -> None:
+    try:
+        x = g()
+    except ValueError:
+        pass
+    if c and x:  # E: `x` may be uninitialized
+        pass
+    else:
+        print(x)
+def value(c: bool) -> None:
+    try:
+        x = g()
+    except ValueError:
+        pass
+    y = c or x  # E: `x` may be uninitialized
+    print(x)
+def nested_value(c: bool, d: bool) -> None:
+    try:
+        x = g()
+    except ValueError:
+        pass
+    if c and bool(d and x):  # E: `x` may be uninitialized
+        pass
+    print(x)
+def comprehension(c: bool) -> None:
+    try:
+        x = g()
+    except ValueError:
+        pass
+    if c and [x for _ in range(1)]:  # E: `x` may be uninitialized
+        pass
+    print(x)  # E: `x` may be uninitialized
+def conditional_after_operand(count: int, paging: int) -> str:
+    if count and paging:
+        page = g()
+    done = paging == 0 or page  # E: `page` may be uninitialized
+    return "" if paging == 0 else str(page)
+"#,
+);

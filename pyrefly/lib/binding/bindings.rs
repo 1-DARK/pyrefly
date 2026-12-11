@@ -667,6 +667,9 @@ pub(crate) struct BindingsBuilder<'a> {
     /// The captures of function bodies that see the values their function can see, bound once the
     /// module is (see `BindingsBuilder::bind_deferred_captures`).
     deferred_captures: Vec<DeferredCapture>,
+    /// For each boolean operation being bound, innermost last, the names that reads in it checked
+    /// for initialization, with the range of the scope of each read.
+    pub(crate) checked_reads: Vec<Vec<(TextRange, Name)>>,
     /// The `Key::PromotedRead` each promoted key's reads share, by the key it promotes.
     promoted_reads: SmallMap<Idx<Key>, Idx<Key>>,
     /// Yield and yield-from indices for lambdas that contain yields.
@@ -1289,6 +1292,7 @@ impl Bindings {
             environment_names: SmallSet::new(),
             deferred_bound_names: SmallMap::new(),
             deferred_captures: Vec::new(),
+            checked_reads: Vec::new(),
             promoted_reads: SmallMap::new(),
             lambda_yield_keys: Vec::new(),
             owned_lambda_params: SmallMap::new(),
@@ -2749,6 +2753,9 @@ impl<'a> BindingsBuilder<'a> {
                         .map(FlowStyle::assume_initialized)
                         .unwrap_or(FlowStyle::Other);
                     self.scopes.define_in_current_flow(name, idx, style);
+                    if let Some(checked) = self.checked_reads.last_mut() {
+                        checked.push((self.scopes.current_scope_range(), (*name.key()).clone()));
+                    }
                 }
                 NameLookupResult::Found {
                     idx,

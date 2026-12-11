@@ -902,6 +902,13 @@ struct FlowNarrow {
 }
 
 impl FlowInfo {
+    /// Assume the value initialized, as a read does after checking whether it is initialized.
+    fn assume_initialized(&mut self) {
+        if let Some(value) = &mut self.value {
+            value.style = mem::replace(&mut value.style, FlowStyle::Other).assume_initialized();
+        }
+    }
+
     fn new_value(idx: Idx<Key>, style: FlowStyle) -> Self {
         Self {
             value: Some(FlowValue {
@@ -2120,6 +2127,24 @@ impl Scope {
         let id = self.flow.intern(name);
         if let Some(info) = update(self.flow_info_of(id)) {
             self.flow.write(id, Some(info));
+        }
+    }
+
+    /// Assume `name` initialized on `path`, which continues from the live flow.
+    fn assume_initialized_on_path(&self, path: &mut Delta, name: &Name) {
+        let Some(id) = self.flow.id(Hashed::new(name)) else {
+            return;
+        };
+        match path.entries.iter_mut().find(|(entry, _)| *entry == id) {
+            Some((_, Some(info))) => info.assume_initialized(),
+            Some((_, None)) => {}
+            None => {
+                if let Some(info) = self.flow_info_of(id) {
+                    let mut info = info.into_owned();
+                    info.assume_initialized();
+                    path.entries.push((id, Some(info)));
+                }
+            }
         }
     }
 
@@ -3569,6 +3594,15 @@ impl Scopes {
             }
         }
         unreachable!("the module scope encloses every comprehension")
+    }
+
+    /// Assume `name` initialized in the current flow.
+    pub(crate) fn assume_initialized(&mut self, name: &Name) {
+        self.current_mut().update_flow(Hashed::new(name), |info| {
+            let mut info = info?.into_owned();
+            info.assume_initialized();
+            Some(info)
+        });
     }
 
     /// Handle a delete operation by marking a name as uninitialized in this flow.
@@ -7296,9 +7330,14 @@ impl<'a> BindingsBuilder<'a> {
             }
             Expr::BoolOp(_) => {
                 let start = self.start_test();
-                let (false_path, _) = self.bind_test_from(test, usage, &start);
-                let true_path = self.scopes.current_mut().take_path(&start);
-                self.finish_test(start);
+                let (mut false_path, _) = self.bind_test_from(test, usage, &start);
+                let mut true_path = self.scopes.current_mut().take_path(&start);
+                let checked = self.finish_test(start);
+                let scope = self.scopes.current();
+                for name in &checked {
+                    scope.assume_initialized_on_path(&mut true_path, name);
+                    scope.assume_initialized_on_path(&mut false_path, name);
+                }
                 BoundTest {
                     true_path: TestPath(PathChange::Delta(true_path)),
                     false_path: TestPath(PathChange::Delta(false_path)),
@@ -7335,6 +7374,7 @@ impl<'a> BindingsBuilder<'a> {
 
     /// Start binding a boolean operation at the current point of the flow.
     fn start_test(&mut self) -> TestStart {
+        self.checked_reads.push(Vec::new());
         let flow = &mut self.scopes.current_mut().flow;
         let last_stmt_expr = flow.facts.last_stmt_expr.take();
         TestStart {
@@ -7344,11 +7384,27 @@ impl<'a> BindingsBuilder<'a> {
         }
     }
 
-    /// Finish binding the boolean operation that started at `start`.
-    fn finish_test(&mut self, start: TestStart) {
+    /// Finish binding the boolean operation that started at `start`. Returns the names in the
+    /// current scope that reads in the operation checked for initialization. A read assumes the
+    /// name initialized afterwards on its own path, so that the name is reported once, and the
+    /// caller does so on every path through the operation, which only some paths read on.
+    fn finish_test(&mut self, start: TestStart) -> Vec<Name> {
         let flow = &mut self.scopes.current_mut().flow;
         flow.facts.last_stmt_expr = start.last_stmt_expr;
         flow.release(start.mark);
+        let checked = self
+            .checked_reads
+            .pop()
+            .expect("a boolean operation pushes its reads when it starts");
+        if let Some(enclosing) = self.checked_reads.last_mut() {
+            enclosing.extend(checked.iter().cloned());
+        }
+        let scope_range = self.scopes.current_scope_range();
+        checked
+            .into_iter()
+            .filter(|(range, _)| *range == scope_range)
+            .map(|(_, name)| name)
+            .collect()
     }
 
     /// Bind `test`, an operand of a boolean operation, from the live flow, a path that has
@@ -7534,7 +7590,9 @@ impl<'a> BindingsBuilder<'a> {
         let (mut paths, _) = self.bind_bool_op_operands(op, values, usage, &start);
         paths.push(self.scopes.current_mut().take_path(&start));
         self.merge_test_paths(&start, paths, range);
-        self.finish_test(start);
+        for name in self.finish_test(start) {
+            self.scopes.assume_initialized(&name);
+        }
     }
 
     /// Merge `paths`, each what a path changed since `start`, into the live flow, which must be
