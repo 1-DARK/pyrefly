@@ -436,14 +436,6 @@ impl<'a> BindingsBuilder<'a> {
         }
     }
 
-    /// Bind a condition that `BindingExpect::Bool` checks. The returned link owns any lambda in the
-    /// condition, and solving it solves the check. Pass it to `insert_bool_condition`.
-    pub(crate) fn bind_bool_condition(&mut self, test: &mut Expr) -> CurrentIdx {
-        let link = self.declare_current_idx(Key::UsageLink(test.range()));
-        self.ensure_expr(test, &mut Usage::Condition(link.idx()));
-        link
-    }
-
     pub(crate) fn insert_bool_condition(&mut self, link: CurrentIdx, test: Expr) {
         let idx = self.insert_binding(KeyExpect::Bool(test.range()), BindingExpect::Bool(test));
         self.insert_binding_current(link, Binding::UsageLink(LinkedKey::Expect(idx)));
@@ -1815,7 +1807,7 @@ impl<'a> BindingsBuilder<'a> {
                 self.stmts(x.body, parent);
                 self.teardown_loop(
                     x.range,
-                    &NarrowOps::new(),
+                    &TestPath::default(),
                     x.orelse,
                     parent,
                     false,
@@ -1832,13 +1824,15 @@ impl<'a> BindingsBuilder<'a> {
                 // narrowing and type checking are aware that the test might be impacted by changes
                 // made in the loop (e.g. if we reassign the test variable).
                 // Typecheck the test condition during solving.
+                // The body runs on the path on which the test is true, and the path out of the
+                // loop follows the one on which it is false.
                 self.scopes.start_loop_test();
-                let test_link = self.bind_bool_condition(&mut x.test);
+                let test_link = self.declare_current_idx(Key::UsageLink(x.test.range()));
+                let bound = self.bind_test(&mut x.test, &mut Usage::Condition(test_link.idx()));
                 self.scopes.record_loop_test();
                 let static_test = self.sys_info.evaluate_bool(&x.test);
                 let test_is_environment_independent = !SysInfo::depends_on_sys_info(&x.test);
                 let is_while_true = static_test == Some(true);
-                let narrow_ops = NarrowOps::from_expr(self, Some(&x.test));
                 self.insert_bool_condition(test_link, *x.test);
                 // An environment-dependent condition is false only under the configuration
                 // being checked, so its body stays ordinary live code: binding it as dead
@@ -1860,13 +1854,13 @@ impl<'a> BindingsBuilder<'a> {
                     }
                     self.scopes.restore_termination(termination);
                 } else {
-                    self.bind_narrow_ops(&narrow_ops, NarrowUseLocation::Span(x.range));
+                    self.write_test_path(&bound.true_path, NarrowUseLocation::Span(x.range));
                     self.stmts(x.body, parent);
                 }
                 // For while True: loops, the loop body definitely runs at least once
                 self.teardown_loop(
                     x.range,
-                    &narrow_ops,
+                    &bound.false_path,
                     x.orelse,
                     parent,
                     is_while_true,

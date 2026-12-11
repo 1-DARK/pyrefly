@@ -6427,7 +6427,8 @@ impl<'a> BindingsBuilder<'a> {
     pub(crate) fn teardown_loop(
         &mut self,
         range: TextRange,
-        narrow_ops: &NarrowOps,
+        // For a `while` loop, the path on which its test is false.
+        false_path: &TestPath,
         orelse: ThinVec<Stmt>,
         parent: &NestingContext,
         is_while_true: bool,
@@ -6491,13 +6492,13 @@ impl<'a> BindingsBuilder<'a> {
             merge_style,
             Some(&finished),
         );
-        // When control falls off the end of a loop (either the `while` test fails or the loop
-        // finishes), we're at the loopback flow after the test, which is negated.
+        // When control falls off the end of a loop (either the `while` test is false or the loop
+        // finishes), we're at the loopback flow followed by the test's false path.
         let scope = self.scopes.current_mut();
         for (id, info) in test_writes {
             scope.replay_write(id, info);
         }
-        self.bind_narrow_ops(&narrow_ops.negate(), NarrowUseLocation::Span(other_range));
+        self.write_test_path(false_path, NarrowUseLocation::Span(other_range));
         self.stmts(orelse, parent);
         // Exiting from a break skips past any `else`, so we merge them after, and the
         // test is not negated in flows coming from breaks.
