@@ -1137,9 +1137,11 @@ impl<'a> BindingsBuilder<'a> {
             }
             let has_guard = guard.is_some();
             if let Some(mut guard) = guard {
-                let guard_link = self.bind_bool_condition(&mut guard);
-                let guard_narrow_ops = NarrowOps::from_expr(self, Some(guard.as_ref()));
-                self.bind_narrow_ops(&guard_narrow_ops, NarrowUseLocation::Span(guard.range()));
+                // The body runs on the path on which the guard is true.
+                let guard_link = self.declare_current_idx(Key::UsageLink(guard.range()));
+                let bound = self.bind_test(&mut guard, &mut Usage::Condition(guard_link.idx()));
+                self.write_test_path(&bound.true_path, NarrowUseLocation::Span(guard.range()));
+                let guard_narrow_ops = bound.true_path.narrows().clone();
                 // Route the guard through `BindingExpect::Bool` (like `if`/`while`) so it
                 // receives the same condition checks, e.g. `implicit-bool`.
                 self.insert_bool_condition(guard_link, *guard);

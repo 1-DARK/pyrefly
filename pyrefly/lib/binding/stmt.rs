@@ -118,6 +118,7 @@ use crate::binding::scope::LoopExit;
 use crate::binding::scope::Scope;
 use crate::binding::scope::SelfAttrAssignTarget;
 use crate::binding::scope::TerminationKind;
+use crate::binding::scope::TestPath;
 use crate::export::definitions::Definitions;
 use crate::export::definitions::MutableCaptureKind;
 use crate::export::special::SpecialExport;
@@ -449,20 +450,16 @@ impl<'a> BindingsBuilder<'a> {
     }
 
     fn assert(&mut self, assert_range: TextRange, mut test: Expr, msg: Option<Expr>) {
-        let test_link = self.bind_bool_condition(&mut test);
-        let narrow_ops = NarrowOps::from_expr(self, Some(&test));
+        let test_link = self.declare_current_idx(Key::UsageLink(test.range()));
+        let bound = self.bind_test(&mut test, &mut Usage::Condition(test_link.idx()));
         let static_test = self.sys_info.evaluate_bool(&test);
         let idx = self.insert_binding(KeyExpect::Bool(test.range()), BindingExpect::Assert(test));
         self.insert_binding_current(test_link, Binding::UsageLink(LinkedKey::Expect(idx)));
+        // The message is evaluated on the path on which the test is false, and the assertion
+        // continues on the one on which it is true.
         if let Some(mut msg_expr) = msg {
             let checkpoint = self.scopes.checkpoint();
-            // Negate the narrowing of the test expression when typechecking
-            // the error message, since we know the assertion was false
-            let negated_narrow_ops = narrow_ops.negate();
-            self.bind_narrow_ops(
-                &negated_narrow_ops,
-                NarrowUseLocation::Span(msg_expr.range()),
-            );
+            self.write_test_path(&bound.false_path, NarrowUseLocation::Span(msg_expr.range()));
             let mut msg = self.declare_current_idx(Key::UsageLink(msg_expr.range()));
             self.ensure_expr(&mut msg_expr, msg.usage());
             let idx = self.insert_binding(
@@ -472,7 +469,7 @@ impl<'a> BindingsBuilder<'a> {
             self.insert_binding_current(msg, Binding::UsageLink(LinkedKey::Expect(idx)));
             self.scopes.restore(checkpoint);
         };
-        self.bind_narrow_ops(&narrow_ops, NarrowUseLocation::Span(assert_range));
+        self.write_test_path(&bound.true_path, NarrowUseLocation::Span(assert_range));
         if let Some(false) = static_test {
             self.scopes
                 .mark_flow_termination(TerminationKind::StaticTest);
@@ -1890,28 +1887,22 @@ impl<'a> BindingsBuilder<'a> {
                 let is_definitely_unreachable = self.scopes.is_definitely_unreachable();
                 let mut exhaustive = false;
                 let if_range = x.range;
-                // Process the first `if` test before forking so that walrus-defined names
-                // are in the base flow and visible after the if-statement. This mirrors the
-                // fix for ternary expressions in expr.rs (Expr::If handling).
                 // Every test is checked by one `BranchSuiteReachability` binding, which is
                 // reserved here so that a link to it can own the lambdas in the tests.
                 let reachability_idx =
                     self.idx_for_promise(KeyExpect::BranchSuiteReachability(if_range));
                 let tests_link = self.declare_current_idx(Key::UsageLink(if_range));
                 let tests_usage = Usage::Condition(tests_link.idx());
-                self.ensure_expr(&mut x.test, &mut tests_usage.clone());
+                // The first test is bound before forking, so that walrus-defined names are in the
+                // base flow and visible after the if-statement, as for a ternary expression.
+                let mut first_test = Some(self.bind_test(&mut x.test, &mut tests_usage.clone()));
                 self.start_clauses_fork(if_range);
-                // Type narrowing operations that are carried over from one branch to the next. For example, in:
-                //   if x is None:
-                //     pass
-                //   else:
-                //     pass
-                // x is bound to Narrow(x, Is(None)) in the if branch, and the negation, Narrow(x, IsNot(None)),
-                // is carried over to the else branch.
+                // Each clause runs on the path on which its test is true, and the next clause, or
+                // the path past the statement, on the one on which it is false.
                 let mut negated_prev_ops = NarrowOps::new();
-                // The negated narrows of the latest test, which hold on the path past its clause
-                // once they are bound there.
-                let mut latest_negated_ops = NarrowOps::new();
+                // The path on which the latest test is false, which the path past its clause
+                // continues on.
+                let mut latest_false_path = TestPath::default();
                 let mut branch_suites = Vec::new();
                 // The `BranchTest` of the latest clause bound so far, which decides whether
                 // control reaches the next clause.
@@ -1921,7 +1912,6 @@ impl<'a> BindingsBuilder<'a> {
                 // exactly when they hold.
                 let mut first_test_negated_ops = None;
                 let mut contains_environment_test_with_no_else = false;
-                let mut is_first_branch = true;
                 let mut following_runtime_only_branch = false;
                 // Under another configuration, a test of the environment may choose another suite
                 // from its own clause onward, so the definitions in those suites settle no test
@@ -1932,19 +1922,25 @@ impl<'a> BindingsBuilder<'a> {
                 while let Some((range, mut test, body)) = branches.next() {
                     // A later clause's test runs on the path where every test before it was false,
                     // and whatever it writes stays on that path.
-                    if !is_first_branch {
-                        self.bind_narrow_ops(
-                            &mem::take(&mut latest_negated_ops),
-                            NarrowUseLocation::Start(range),
-                        );
-                        let test_start = self.scopes.checkpoint();
-                        self.ensure_expr_opt(test.as_mut(), &mut tests_usage.clone());
-                        // The negations of the tests before this one narrow the values those
-                        // tests saw, so they do not hold for a name this test assigns.
-                        for name in self.scopes.assigned_since(test_start) {
-                            negated_prev_ops.0.shift_remove(&name);
+                    let bound = match first_test.take() {
+                        Some(bound) => Some(bound),
+                        None => {
+                            self.write_test_path(
+                                &mem::take(&mut latest_false_path),
+                                NarrowUseLocation::Start(range),
+                            );
+                            let test_start = self.scopes.checkpoint();
+                            let bound = test
+                                .as_mut()
+                                .map(|test| self.bind_test(test, &mut tests_usage.clone()));
+                            // The negations of the tests before this one narrow the values those
+                            // tests saw, so they do not hold for a name this test assigns.
+                            for name in self.scopes.assigned_since(test_start) {
+                                negated_prev_ops.0.shift_remove(&name);
+                            }
+                            bound
                         }
-                    }
+                    };
                     self.start_branch();
                     // If there is no test, it's an `else` clause and `this_branch_chosen` will be true.
                     let this_branch_chosen = match &test {
@@ -1954,7 +1950,6 @@ impl<'a> BindingsBuilder<'a> {
                         }
                         Some(x) => self.sys_info.evaluate_bool(x),
                     };
-                    is_first_branch = false;
                     after_environment_test |=
                         test.as_ref().is_some_and(SysInfo::depends_on_sys_info);
                     let later_branches_are_type_checking = test
@@ -1975,7 +1970,7 @@ impl<'a> BindingsBuilder<'a> {
                     // always evaluates statically to `false`, so its branch is skipped below,
                     // yet the following `else` branch must still be treated as type-checking-only.
                     following_runtime_only_branch |= later_branches_are_type_checking;
-                    let new_narrow_ops = if this_branch_chosen == Some(false) {
+                    let paths = if this_branch_chosen == Some(false) {
                         if test_is_environment_independent {
                             self.report_unreachable_body(&body);
                         } else {
@@ -1993,13 +1988,13 @@ impl<'a> BindingsBuilder<'a> {
                         self.abandon_branch();
                         continue;
                     } else {
-                        NarrowOps::from_expr(self, test.as_ref())
+                        bound.unwrap_or_default()
                     };
                     // The narrows that hold exactly when this suite runs, if there are any.
                     let guard_ops = match &test {
                         Some(_) if previous_test.is_none() => {
-                            first_test_negated_ops = Some(new_narrow_ops.negate());
-                            Some(new_narrow_ops.clone())
+                            first_test_negated_ops = Some(paths.false_path.narrows().clone());
+                            Some(paths.true_path.narrows().clone())
                         }
                         Some(_) => {
                             first_test_negated_ops = None;
@@ -2031,9 +2026,9 @@ impl<'a> BindingsBuilder<'a> {
                         .map(|test| (test, true))
                         .or(previous_test.map(|test| (test, false)));
                     previous_test = this_test.or(previous_test);
-                    self.bind_narrow_ops(&new_narrow_ops, NarrowUseLocation::Span(range));
-                    negated_prev_ops.and_all(new_narrow_ops.negate());
-                    latest_negated_ops = new_narrow_ops.negate();
+                    self.write_test_path(&paths.true_path, NarrowUseLocation::Span(range));
+                    negated_prev_ops.and_all(paths.false_path.narrows().clone());
+                    latest_false_path = paths.false_path;
                     let outer_environment_suite = self.environment_suite;
                     if after_environment_test {
                         self.environment_suite = Some(range);
@@ -2144,7 +2139,7 @@ impl<'a> BindingsBuilder<'a> {
                         )),
                         None => exhaustive_key,
                     };
-                    self.finish_non_exhaustive_fork(&latest_negated_ops, fall_through_key);
+                    self.finish_non_exhaustive_fork(latest_false_path.narrows(), fall_through_key);
                 }
                 self.scopes
                     .add_guarded_initializations(guarded_initializations);

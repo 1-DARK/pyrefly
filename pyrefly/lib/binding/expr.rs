@@ -70,6 +70,7 @@ use crate::binding::scope::FlowIdx;
 use crate::binding::scope::FlowStyle;
 use crate::binding::scope::Scope;
 use crate::binding::scope::TerminationKind;
+use crate::binding::scope::TestPath;
 use crate::binding::scope::is_constant_name;
 use crate::export::deprecation::parse_deprecation;
 use crate::export::special::SpecialExport;
@@ -616,10 +617,11 @@ impl<'a> BindingsBuilder<'a> {
             self.bind_target_no_expr(&mut comp.target, &|_ann_is_none| {
                 Binding::Forward(iterable_value_idx)
             });
+            // The rest of the comprehension is evaluated on the path on which each condition is
+            // true.
             for x in comp.ifs.iter_mut() {
-                self.ensure_expr(x, &mut usage.as_condition());
-                let narrow_ops = NarrowOps::from_expr(self, Some(x));
-                self.bind_narrow_ops(&narrow_ops, NarrowUseLocation::Span(comp.range));
+                let bound = self.bind_test(x, &mut usage.as_condition());
+                self.write_test_path(&bound.true_path, NarrowUseLocation::Span(comp.range));
             }
         }
     }
@@ -800,6 +802,11 @@ impl<'a> BindingsBuilder<'a> {
         self.bind_narrow_ops(narrow_ops, NarrowUseLocation::Span(branch.range()));
     }
 
+    /// Continue with `path` for evaluating `branch` (see `bind_narrow_ops_for_branch`).
+    fn write_test_path_for_branch(&mut self, path: &TestPath, branch: &Expr) {
+        self.bind_narrow_ops_for_branch(path.narrows(), branch);
+    }
+
     fn record_yield(&mut self, mut x: ExprYield) {
         let mut yield_link = self.declare_current_idx(Key::YieldLink(x.range));
         let idx = self.idx_for_promise(KeyYield(x.range));
@@ -919,12 +926,12 @@ impl<'a> BindingsBuilder<'a> {
                 }
             }
             Expr::If(x) => {
-                // Ternary operation. We treat it like an if/else statement.
-                // Process the test before forking so walrus-defined names are
-                // in the base flow and visible to both branches.
-                self.ensure_expr(&mut x.test, &mut usage.as_condition());
+                // Ternary operation: the body is evaluated on the path on which the test is true,
+                // and the `orelse` on the one on which it is false. The test is bound before
+                // forking so walrus-defined names are in the base flow and visible to both
+                // branches.
+                let bound = self.bind_test(&mut x.test, &mut usage.as_condition());
                 let static_test = self.sys_info.evaluate_bool_with_sys_info(&x.test);
-                let narrow_ops = NarrowOps::from_expr(self, Some(&x.test));
                 self.start_fork_and_branch(x.range);
                 match static_test {
                     Some(true) => {
@@ -937,7 +944,7 @@ impl<'a> BindingsBuilder<'a> {
                         if Ast::expr_contains_yield(&x.orelse) {
                             self.scopes.mark_has_yield_in_dead_code();
                         }
-                        self.bind_narrow_ops_for_branch(&narrow_ops, &x.body);
+                        self.write_test_path_for_branch(&bound.true_path, &x.body);
                         self.ensure_expr(&mut x.body, usage);
                         self.finish_branch();
                     }
@@ -947,17 +954,15 @@ impl<'a> BindingsBuilder<'a> {
                         }
                         self.abandon_branch();
                         self.start_branch();
-                        self.bind_narrow_ops_for_branch(&narrow_ops.negate(), &x.orelse);
+                        self.write_test_path_for_branch(&bound.false_path, &x.orelse);
                         self.ensure_expr(&mut x.orelse, usage);
                         self.finish_branch();
                     }
                     None => {
-                        self.bind_narrow_ops_for_branch(&narrow_ops, &x.body);
+                        self.write_test_path_for_branch(&bound.true_path, &x.body);
                         self.ensure_expr(&mut x.body, usage);
-                        // Negate the narrow ops for the `orelse`, then merge the Flows.
-                        // TODO(stroxler): We eventually want to drop all narrows but merge values.
                         self.next_branch();
-                        self.bind_narrow_ops_for_branch(&narrow_ops.negate(), &x.orelse);
+                        self.write_test_path_for_branch(&bound.false_path, &x.orelse);
                         self.ensure_expr(&mut x.orelse, usage);
                         self.finish_branch();
                     }

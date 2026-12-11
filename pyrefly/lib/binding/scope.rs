@@ -5254,6 +5254,27 @@ pub(crate) struct Checkpoint {
     facts: PathFacts,
 }
 
+/// A path through a test: the narrows that hold on it. A construct binds them where it continues
+/// on the path (see `BindingsBuilder::write_test_path`), so a path that nothing continues on binds
+/// nothing.
+#[derive(Default)]
+pub(crate) struct TestPath(NarrowOps);
+
+impl TestPath {
+    pub(crate) fn narrows(&self) -> &NarrowOps {
+        &self.0
+    }
+}
+
+/// The paths through a test (see `BindingsBuilder::bind_test`).
+#[derive(Default)]
+pub(crate) struct BoundTest {
+    /// The path on which the test is true.
+    pub(crate) true_path: TestPath,
+    /// The path on which the test is false.
+    pub(crate) false_path: TestPath,
+}
+
 /// The key a flow merge will bind, if it turns out to need a binding at all.
 ///
 /// A loop promises its phi keys up front (see `insert_phi_keys`) so that flows
@@ -6939,6 +6960,22 @@ impl<'a> BindingsBuilder<'a> {
         // TODO(stroxler): At the moment these are the same, but once we start eliminating
         // narrows aggressively we will need to handle this case differently
         self.finish_exhaustive_fork();
+    }
+
+    /// Bind `test` on the current path: its own reads and writes, which both of its paths share.
+    /// Returns the paths on which it is true and false, for the construct to continue on.
+    pub(crate) fn bind_test(&mut self, test: &mut Expr, usage: &mut Usage) -> BoundTest {
+        self.ensure_expr(test, usage);
+        let ops = NarrowOps::from_expr(self, Some(test));
+        BoundTest {
+            false_path: TestPath(ops.negate()),
+            true_path: TestPath(ops),
+        }
+    }
+
+    /// Continue the current path with `path`, binding its narrows at `location`.
+    pub(crate) fn write_test_path(&mut self, path: &TestPath, location: NarrowUseLocation) {
+        self.bind_narrow_ops(&path.0, location);
     }
 
     pub(crate) fn start_fork_and_branch(&mut self, range: TextRange) {
