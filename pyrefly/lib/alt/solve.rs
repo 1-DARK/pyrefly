@@ -1018,6 +1018,25 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         enclosing.visible_in_body().then_some(enclosing.quantified)
     }
 
+    /// Whether a type at `range` can use `q`. A PEP 695 type parameter of a class is in scope in
+    /// the class's header and body, including its methods, but not in a nested class, although
+    /// the nested class can see it at runtime.
+    fn scoped_class_tparam_in_scope(&self, q: &Quantified, range: TextRange) -> bool {
+        let identity = q.identity();
+        let (QuantifiedOrigin::Pep695(_), QuantifiedAnchor::Class(owner)) =
+            (&identity.origin, identity.anchor.anchor)
+        else {
+            return true;
+        };
+        let bindings = self.bindings();
+        let innermost_class = bindings.class_header(range).or_else(|| {
+            bindings
+                .body_scopes(range)
+                .find_map(|scope| Some(scope.class?.1))
+        });
+        innermost_class.is_none_or(|class| class == owner)
+    }
+
     /// The legacy type parameters of a definition that may have some.
     pub(crate) fn legacy_type_params(
         &self,
@@ -7867,29 +7886,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         type_info
     }
 
-    /// Report a reference to a type parameter from an outer class.
-    ///
-    /// Kept out of line to reduce the stack frame of `binding_to_type_info`.
-    #[inline(never)]
-    fn binding_to_type_info_outer_class_type_parameter(
-        &self,
-        source: Idx<Key>,
-        range: TextRange,
-        errors: &ErrorCollector,
-    ) -> TypeInfo {
-        let name = match self.bindings().get(source) {
-            Binding::TypeParameter(tp) => &tp.name,
-            binding => unreachable!("out-of-scope type parameter source is {binding:?}"),
-        };
-        self.error(
-            errors,
-            range,
-            ErrorKind::InvalidTypeVar,
-            format!("Type variable `{name}` is not in scope"),
-        );
-        TypeInfo::of_ty(self.heap.mk_any_error())
-    }
-
     /// Handle `Binding::NameAssign` in binding_to_type_info - process name assignment with dict facets.
     /// The `#[inline(never)]` annotation is intentional to reduce stack frame size.
     #[inline(never)]
@@ -7961,9 +7957,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             }
             Binding::Delete(x) => self.binding_to_type_info_delete(x, errors),
             Binding::ClearFacets(x) => self.binding_to_type_info_clear_facets(x.0, x.1.as_deref()),
-            Binding::OuterClassTypeParameter(source, range) => {
-                self.binding_to_type_info_outer_class_type_parameter(*source, *range, errors)
-            }
             _ => {
                 // All other Bindings model `Type` level operations where we do not
                 // propagate any attribute narrows.
@@ -8443,8 +8436,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             | Binding::AssignToAttribute(..)
             | Binding::AssignToSubscript(..)
             | Binding::Delete(..)
-            | Binding::ClearFacets(..)
-            | Binding::OuterClassTypeParameter(..) => {
+            | Binding::ClearFacets(..) => {
                 // These forms require propagating attribute narrowing information, so they
                 // are handled in `binding_to_type_info`
                 self.binding_to_type_info(binding, errors).into_ty()
@@ -9218,6 +9210,17 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             // A quantified *value* (e.g. an `IntVar` used in value position) is
             // validated like its type form: convert via `to_type` so the same
             // kind check applies.
+            Type::QuantifiedValue(q) | Type::ArgsValue(q) | Type::KwargsValue(q)
+                if !self.scoped_class_tparam_in_scope(&q, range) =>
+            {
+                self.error(
+                    errors,
+                    range,
+                    ErrorKind::InvalidTypeVar,
+                    format!("Type variable `{}` is not in scope", q.name()),
+                );
+                Some(self.heap.mk_any_error())
+            }
             Type::QuantifiedValue(q) => Some(self.validate_untyped_type_var_context(
                 q.to_type(self.heap),
                 range,

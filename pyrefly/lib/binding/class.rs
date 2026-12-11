@@ -298,7 +298,7 @@ impl<'a> BindingsBuilder<'a> {
         let decorators =
             self.ensure_and_bind_decorators(mem::take(&mut x.decorator_list), class_object.usage());
 
-        self.scopes.push(Scope::annotation(x.range, true));
+        self.scopes.push(Scope::annotation(x.range));
 
         if let Some(tp) = x.type_params.as_mut() {
             let owner = parent.owner_path(&self.module_info, x.name.id.as_str());
@@ -491,7 +491,17 @@ impl<'a> BindingsBuilder<'a> {
         {
             self.record_signature_scope(bases_range, legacy_tparams, false);
         }
-        self.record_body_scope(&body, Some(class_indices.class_idx), legacy_tparams);
+        if let Some(first) = body.first() {
+            self.class_headers.push((
+                TextRange::new(x.name.range.end(), first.range().start()),
+                class_indices.def_index,
+            ));
+        }
+        self.record_body_scope(
+            &body,
+            Some((class_indices.class_idx, class_indices.def_index)),
+            legacy_tparams,
+        );
         let django_queryset_only = collect_django_queryset_only(&body);
         self.init_static_scope(&body, false);
         self.stmts(

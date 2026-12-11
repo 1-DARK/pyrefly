@@ -149,8 +149,6 @@ pub(crate) enum NameReadInfo {
     /// `BindingsBuilder::materialize_implicit_builtin_name`). Callers that only care about
     /// lexically-defined names should treat this the same as `NotFound`.
     ImplicitBuiltin { module: ModuleName },
-    /// The name resolves to a type parameter outside the current class's scope.
-    OuterClassTypeParameter { key: Key },
     /// No such name is defined in the current scope stack, and it is not a builtin.
     NotFound,
 }
@@ -1500,11 +1498,8 @@ impl ScopeMethod {
 #[derive(Clone, Debug)]
 enum ScopeKind {
     /// Scope wrapping the type parameters + (for classes) base list of a class or function
-    /// definition. `class_scope` is true for a class definition — used so that a class's legacy
-    /// type parameters are not visible from within a nested class.
-    Annotation {
-        class_scope: bool,
-    },
+    /// definition.
+    Annotation,
     Class(ScopeClass),
     Comprehension,
     Function(ScopeFunction),
@@ -1735,7 +1730,6 @@ struct ScopeView<'a> {
     lookup_depth: usize,
     scope: &'a Scope,
     flow_barrier: FlowBarrier,
-    static_barrier: bool,
 }
 
 /// The scopes a name lookup should consider, innermost first, each paired with
@@ -1750,7 +1744,6 @@ struct ScopeView<'a> {
 struct ScopeViews<I> {
     scopes: I,
     flow_barrier: FlowBarrier,
-    static_barrier: bool,
     /// Whether the scope the lookup starts from is one of the two kinds that
     /// can see an enclosing class body.
     from_annotation_like_scope: bool,
@@ -1773,15 +1766,10 @@ impl<'a, I: Iterator<Item = (usize, &'a Scope)>> Iterator for ScopeViews<I> {
                 lookup_depth,
                 scope,
                 flow_barrier: self.flow_barrier,
-                static_barrier: self.static_barrier,
             };
-            // The barriers describe what lies between the *next* scope and the
-            // current one, so they are advanced after the view is built.
+            // The barrier describes what lies between the *next* scope and the
+            // current one, so it is advanced after the view is built.
             self.flow_barrier = max(self.flow_barrier, scope.flow_barrier);
-            // Static type information is hidden by an intervening class
-            // annotation scope.
-            self.static_barrier |=
-                matches!(scope.kind, ScopeKind::Annotation { class_scope: true });
             return Some(view);
         }
     }
@@ -1944,12 +1932,8 @@ impl Scope {
             });
     }
 
-    pub(crate) fn annotation(range: TextRange, class_scope: bool) -> Self {
-        Self::new(
-            range,
-            FlowBarrier::AllowFlowChecked,
-            ScopeKind::Annotation { class_scope },
-        )
+    pub(crate) fn annotation(range: TextRange) -> Self {
+        Self::new(range, FlowBarrier::AllowFlowChecked, ScopeKind::Annotation)
     }
 
     pub(crate) fn type_alias(range: TextRange) -> Self {
@@ -2513,7 +2497,7 @@ impl Scopes {
         for scope in self.iter_rev() {
             match &scope.kind {
                 ScopeKind::Class(class) => return class.classmethod_receivers.as_deref(),
-                ScopeKind::Annotation { .. } | ScopeKind::TypeAlias => {}
+                ScopeKind::Annotation | ScopeKind::TypeAlias => {}
                 _ => return None,
             }
         }
@@ -2526,7 +2510,7 @@ impl Scopes {
         for scope in self.iter_rev_mut() {
             match &mut scope.kind {
                 ScopeKind::Class(class) => return Some(&mut class.classmethod_receivers),
-                ScopeKind::Annotation { .. } | ScopeKind::TypeAlias => {}
+                ScopeKind::Annotation | ScopeKind::TypeAlias => {}
                 _ => return None,
             }
         }
@@ -2777,9 +2761,7 @@ impl Scopes {
     pub(crate) fn name_shadows_enclosing_annotation_scope(&self, name: &Name) -> bool {
         // Skip the current scope, which we know isn't relevant to the check.
         for scope in self.iter_rev().skip(1) {
-            if matches!(scope.kind, ScopeKind::Annotation { .. })
-                && scope.stat.0.get(name).is_some()
-            {
+            if matches!(scope.kind, ScopeKind::Annotation) && scope.stat.0.get(name).is_some() {
                 return true;
             }
         }
@@ -3113,7 +3095,7 @@ impl Scopes {
                 {
                     return None;
                 }
-                ScopeKind::Class(_) | ScopeKind::Annotation { .. } | ScopeKind::TypeAlias => {
+                ScopeKind::Class(_) | ScopeKind::Annotation | ScopeKind::TypeAlias => {
                     // Intervening class namespaces and annotation/typealias scopes do not shadow
                     // lexical receiver variables in enclosed methods.
                 }
@@ -3818,7 +3800,6 @@ impl Scopes {
                 }
                 NameReadInfo::Flow { .. }
                 | NameReadInfo::Anywhere { .. }
-                | NameReadInfo::OuterClassTypeParameter { .. }
                 | NameReadInfo::NotFound => None,
             }
         }
@@ -4887,10 +4868,9 @@ impl Scopes {
         ScopeViews {
             scopes: self.iter_rev().enumerate(),
             flow_barrier: FlowBarrier::AllowFlowChecked,
-            static_barrier: false,
             from_annotation_like_scope: matches!(
                 self.current().kind,
-                ScopeKind::Annotation { .. } | ScopeKind::TypeAlias
+                ScopeKind::Annotation | ScopeKind::TypeAlias
             ),
         }
     }
@@ -4924,7 +4904,6 @@ impl Scopes {
                  lookup_depth,
                  scope,
                  flow_barrier,
-                 static_barrier: _,
              }| {
                 let flow_checked = flow_barrier == FlowBarrier::AllowFlowChecked;
                 for (name, static_info) in scope.stat.0.iter_hashed() {
@@ -4974,7 +4953,6 @@ impl Scopes {
                  lookup_depth: _,
                  scope,
                  flow_barrier,
-                 static_barrier,
              }| {
                 let is_class = matches!(scope.kind, ScopeKind::Class(_));
                 // Class body scopes are dynamic, not static, so if an eager read doesn't find a
@@ -4985,20 +4963,6 @@ impl Scopes {
                 let static_info = scope.stat.0.get_hashed(name).filter(|static_info| {
                     !is_class || (usage.is_postponed() && static_info.sites.binds_value())
                 });
-
-                if static_barrier
-                && matches!(scope.kind, ScopeKind::Annotation { class_scope: true })
-                && let Some(static_info) = static_info
-                // Type parameters have special scoping rules that are more restrictive than
-                // runtime semantics. Apply these rules only to static type usages. Non-static
-                // usages fall through to normal lookup, which follows the runtime.
-                && usage.is_static()
-                && matches!(static_info.style, StaticStyle::ScopedTypeParam)
-                {
-                    return Some(NameReadInfo::OuterClassTypeParameter {
-                        key: static_info.as_key(name.into_key()),
-                    });
-                }
 
                 let flow_info = scope.flow_info(name);
                 if let Some(flow_info) = &flow_info

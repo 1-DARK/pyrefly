@@ -3007,13 +3007,6 @@ pub(crate) enum Binding {
     /// A type variable whose identity is fixed while binding, such as a name
     /// declared by `@shape_vars` and referenced inside a `Shaped` shape string.
     Quantified(Box<Quantified>),
-    /// A reference in an inner scope to a type parameter from an outer class scope. A class
-    /// scope is "outer" if there is another intervening class scope in between. Example:
-    ///   class A[T]:
-    ///     class B[U]:
-    ///       x: T  # <- this is an OuterClassTypeParameter
-    ///       y: U  # <- this is not
-    OuterClassTypeParameter(Idx<Key>, TextRange),
     /// The type of a function.
     Function {
         /// A reference to the KeyDecoratedFunction that points to the def.
@@ -3311,9 +3304,6 @@ impl DisplayWith<Bindings> for Binding {
             Self::TypeParameter(tp) => {
                 write!(f, "TypeParameter({}, {}, ..)", tp.identity, tp.kind)
             }
-            Self::OuterClassTypeParameter(k, _) => {
-                write!(f, "OuterClassTypeParameter({})", ctx.display(*k))
-            }
             Self::AnnotatedType(k1, k2) => {
                 write!(
                     f,
@@ -3535,8 +3525,7 @@ impl Binding {
             | Binding::ParamSpec(_)
             | Binding::TypeVarTuple(_)
             | Binding::TypeParameter(_)
-            | Binding::Quantified(_)
-            | Binding::OuterClassTypeParameter(..) => Some(SymbolKind::TypeParameter),
+            | Binding::Quantified(_) => Some(SymbolKind::TypeParameter),
             Binding::Global(_) => Some(SymbolKind::Variable),
             Binding::Function { in_class, .. } => {
                 if *in_class {

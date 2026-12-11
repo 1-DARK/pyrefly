@@ -137,9 +137,6 @@ pub(crate) fn find_definition_key_from(bindings: &Bindings, idx: Idx<Key>) -> Op
             {
                 current_idx = idx;
             }
-            Binding::OuterClassTypeParameter(k, _) => {
-                current_idx = *k;
-            }
             _ => {
                 // We have reached the end of the forwarding chain, and did not find any definitions
                 break;

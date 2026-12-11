@@ -170,9 +170,7 @@ impl<'a> BindingsBuilder<'a> {
         let name = Hashed::new(&identifier.id);
         let usage = Usage::Inspection;
         let name_is_defined = match self.look_up_name_for_read(name, &usage) {
-            NameReadInfo::Flow { .. }
-            | NameReadInfo::Anywhere { .. }
-            | NameReadInfo::OuterClassTypeParameter { .. } => true,
+            NameReadInfo::Flow { .. } | NameReadInfo::Anywhere { .. } => true,
             // This helper only runs after attribute/subscript assignment targets. If the base is an
             // implicit builtin, binding the assigned expression has already materialized it. A still
             // unmaterialized builtin here is indistinguishable from any other name that is absent

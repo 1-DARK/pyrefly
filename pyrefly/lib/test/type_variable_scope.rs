@@ -723,6 +723,42 @@ class C[T]:
 );
 
 testcase!(
+    test_outer_class_typevar_scope_boundaries,
+    r#"
+class A[T]:
+    def method(self, x: T) -> T:
+        def inner(y: T) -> T:
+            return y
+        class Local:
+            z: T  # E: not in scope
+        return inner(x)
+
+    type Alias = list[T]
+
+    class B[U: T]:  # E: not in scope
+        type Alias = list[T]  # E: not in scope
+        runtime_value = T
+
+        def method(self, x: T) -> U: ...  # E: not in scope
+    "#,
+);
+
+testcase!(
+    test_outer_class_param_spec_is_out_of_scope,
+    r#"
+class A[**P]:
+    def method(self, *args: P.args, **kwargs: P.kwargs) -> None: ...
+
+    class B:
+        def f(
+            self,
+            *args: P.args,  # E: Type variable `P` is not in scope
+            **kwargs: P.kwargs,  # E: Type variable `P` is not in scope
+        ) -> None: ...
+    "#,
+);
+
+testcase!(
     test_outer_function_typevar_is_in_scope,
     r#"
 from typing import Generic, TypeVar, assert_type

@@ -435,7 +435,6 @@ impl<'a> BindingsBuilder<'a> {
                 value_idx,
                 initialized: is_initialized,
                 is_module_scope,
-                is_outer_class_type_parameter,
                 class_scope_fallback,
             } => {
                 if let Some(fallback) = class_scope_fallback {
@@ -443,12 +442,6 @@ impl<'a> BindingsBuilder<'a> {
                 }
                 if self.track_classmethod_uses {
                     self.record_classmethod_use(value_idx.unwrap_or(lookup_result_idx));
-                }
-                if is_outer_class_type_parameter {
-                    return self.insert_read(
-                        short_name,
-                        Binding::OuterClassTypeParameter(lookup_result_idx, name.range),
-                    );
                 }
                 // Uninitialized local errors are only reported in usage contexts that check
                 // initialization, and never in stubs.

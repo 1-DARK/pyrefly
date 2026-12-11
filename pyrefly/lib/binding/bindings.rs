@@ -199,8 +199,6 @@ pub(crate) enum NameLookupResult {
         value_idx: Option<Idx<Key>>,
         initialized: InitializationStatus,
         is_module_scope: bool,
-        /// Does this name resolve to a type parameter outside the current class's scope?
-        is_outer_class_type_parameter: bool,
         /// When this name resolves to a member of an enclosing class, the binding that an eager
         /// read finds instead. See `Bindings::class_scope_fallback`.
         class_scope_fallback: Option<Idx<Key>>,
@@ -495,7 +493,7 @@ pub(crate) struct SlotEntry {
 pub(crate) struct BodyScope {
     pub(crate) range: TextRange,
     /// The class whose body this is, or `None` for a function body.
-    pub(crate) class: Option<Idx<KeyClass>>,
+    pub(crate) class: Option<(Idx<KeyClass>, ClassDefId)>,
     /// The legacy type parameters of the definition, if it may have any.
     pub(crate) legacy_tparams: Option<Idx<KeyLegacyTypeParams>>,
     /// The index of the innermost body that contains this one.
@@ -571,10 +569,12 @@ pub(crate) struct Bindings {
     owned_lambda_params: SmallMap<Idx<Key>, Vec<LambdaParamId>>,
     /// Context-dependent parameter reads reached through forwards and narrowing joins.
     lambda_parameter_derived: OnceLock<FxHashMap<Idx<Key>, LambdaParamId>>,
-    /// The bodies of every class and of every function whose signature uses a possible legacy
-    /// type variable. Populated in source order (enclosing bodies before nested ones), so a
-    /// reverse iteration over the entries containing a range yields the innermost body first.
+    /// The bodies of every class and of every function that may have legacy type parameters, in
+    /// source order (enclosing bodies before nested ones).
     body_scopes: Vec<BodyScope>,
+    /// The headers of `class` statements (type parameters, bases and keywords), paired with their
+    /// classes, in source order. Headers never nest, so at most one entry contains a given range.
+    class_headers: Vec<(TextRange, ClassDefId)>,
     /// The signatures of the definitions that use possible legacy type variables, sorted by
     /// start. Signatures never nest, so they are disjoint. Each type that an `__init__` reads
     /// from the docstring of its class is an entry of its own.
@@ -725,6 +725,8 @@ pub(crate) struct BindingsBuilder<'a> {
     constructor_parameters: SmallMap<Idx<KeyClass>, SmallMap<Name, TextRange>>,
     /// See `BindingsInner::body_scopes`.
     pub(crate) body_scopes: Vec<BodyScope>,
+    /// See `BindingsInner::class_headers`.
+    pub(crate) class_headers: Vec<(TextRange, ClassDefId)>,
     /// See `BindingsInner::signature_scopes`. Populated in binding order, sorted when finished.
     pub(crate) signature_scopes: Vec<SignatureScope>,
     /// Call bases of `class` statements, paired with their classes' definition indices.
@@ -979,7 +981,17 @@ impl Bindings {
     /// `None` if `range` is not inside any class body. Used by the solver
     /// to anchor `typing.Self` references to the enclosing class.
     pub(crate) fn enclosing_class(&self, range: TextRange) -> Option<Idx<KeyClass>> {
-        self.body_scopes(range).find_map(|scope| scope.class)
+        self.body_scopes(range)
+            .find_map(|scope| Some(scope.class?.0))
+    }
+
+    /// The class whose header (type parameters, bases and keywords) contains `range`, if any.
+    pub(crate) fn class_header(&self, range: TextRange) -> Option<ClassDefId> {
+        let headers = &self.class_headers;
+        let (header, class) = headers
+            [..headers.partition_point(|(header, _)| header.start() <= range.start())]
+            .last()?;
+        header.contains_range(range).then_some(*class)
     }
 
     /// The class and function bodies that contain `range`, innermost first.
@@ -1383,6 +1395,7 @@ impl Bindings {
             overload_chain_parameters: SmallMap::new(),
             constructor_parameters: SmallMap::new(),
             body_scopes: Vec::new(),
+            class_headers: Vec::new(),
             signature_scopes: Vec::new(),
             call_base_classes: Vec::new(),
             class_field_definitions: SmallMap::new(),
@@ -1556,6 +1569,7 @@ impl Bindings {
             owned_lambda_params: builder.owned_lambda_params,
             lambda_parameter_derived: OnceLock::new(),
             body_scopes: builder.body_scopes,
+            class_headers: builder.class_headers,
             signature_scopes: {
                 let mut signature_scopes = builder.signature_scopes;
                 signature_scopes.sort_by_key(|scope| scope.range.start());
@@ -2846,7 +2860,6 @@ impl<'a> BindingsBuilder<'a> {
                     value_idx,
                     initialized,
                     is_module_scope: false,
-                    is_outer_class_type_parameter: false,
                     class_scope_fallback: None,
                 }
             }
@@ -2875,21 +2888,9 @@ impl<'a> BindingsBuilder<'a> {
                         .define_in_current_flow(name, idx, FlowStyle::Other);
                 }
                 // An eager read does not see class members, so it finds the name in an enclosing
-                // scope. An outer class's type parameter is never a fallback, because it needs the
-                // check that `ensure_name` wraps around it.
+                // scope.
                 let class_scope_fallback = if is_class_scope {
-                    match self.lookup_name(name, &mut usage.as_eager()) {
-                        NameLookupResult::Found {
-                            idx,
-                            is_outer_class_type_parameter: false,
-                            ..
-                        } => Some(idx),
-                        NameLookupResult::Found {
-                            is_outer_class_type_parameter: true,
-                            ..
-                        }
-                        | NameLookupResult::NotFound => None,
-                    }
+                    self.lookup_name(name, &mut usage.as_eager()).found()
                 } else {
                     None
                 };
@@ -2898,7 +2899,6 @@ impl<'a> BindingsBuilder<'a> {
                     value_idx: None,
                     initialized,
                     is_module_scope,
-                    is_outer_class_type_parameter: false,
                     class_scope_fallback,
                 }
             }
@@ -2909,18 +2909,9 @@ impl<'a> BindingsBuilder<'a> {
                     value_idx: None,
                     initialized: InitializationStatus::Initialized,
                     is_module_scope: true,
-                    is_outer_class_type_parameter: false,
                     class_scope_fallback: None,
                 }
             }
-            NameReadInfo::OuterClassTypeParameter { key } => NameLookupResult::Found {
-                idx: self.idx_for_promise(key),
-                value_idx: None,
-                initialized: InitializationStatus::Initialized,
-                is_module_scope: false,
-                is_outer_class_type_parameter: true,
-                class_scope_fallback: None,
-            },
             NameReadInfo::NotFound => NameLookupResult::NotFound,
         }
     }
@@ -3964,7 +3955,7 @@ impl<'a> BindingsBuilder<'a> {
     pub(crate) fn record_body_scope(
         &mut self,
         body: &[Stmt],
-        class: Option<Idx<KeyClass>>,
+        class: Option<(Idx<KeyClass>, ClassDefId)>,
         legacy_tparams: Option<Idx<KeyLegacyTypeParams>>,
     ) {
         if let (Some(first), Some(last)) = (body.first(), body.last()) {

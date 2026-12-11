@@ -1482,7 +1482,7 @@ impl<'a> BindingsBuilder<'a> {
             (decorators.is_override && class_key.is_some()).then_some(undecorated_idx);
         debug_assert!(override_func.is_none() || class_key.is_some());
 
-        self.scopes.push(Scope::annotation(x.range, false));
+        self.scopes.push(Scope::annotation(x.range));
         let (return_ann_with_range, legacy_tparams) = self.function_header(
             &mut x,
             &func_name,
