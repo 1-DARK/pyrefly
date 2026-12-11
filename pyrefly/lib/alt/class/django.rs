@@ -1318,6 +1318,21 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             .map(|base| base.substitute_with(&cls.substitution(), self))
     }
 
+    /// Find a queryset method on an instance of a class that inherits from a manager class that
+    /// `from_queryset` returns. Model assignment records the queryset on the instance itself, but
+    /// other instances, such as `self` in the class's methods, find it on their `Manager` base.
+    pub(crate) fn get_django_inherited_queryset_attribute(
+        &self,
+        cls: &ClassType,
+        name: &Name,
+    ) -> Option<ClassAttribute> {
+        if cls.has_instance_specialization() {
+            return None;
+        }
+        let base = self.django_known_base(cls, KnownClass::DjangoManager)?;
+        self.get_django_instance_attribute(&base, name)
+    }
+
     /// Resolve generated members through the same path as ordinary instance members.
     pub(crate) fn get_django_instance_attribute(
         &self,

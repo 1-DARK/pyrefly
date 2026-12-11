@@ -537,3 +537,28 @@ assert_type(Book.objects.all(), OtherQuerySet)
 Book.objects.published()  # E: Object of class `SubclassedManager` has no attribute `published`
 "#,
 );
+
+django_testcase!(
+    test_manager_from_queryset_subclass_instance,
+    r#"
+from typing import assert_type
+from django.db import models
+
+class BookQuerySet(models.QuerySet["Book"]):
+    def published(self) -> "BookQuerySet":
+        return self
+
+class BookManager(models.Manager.from_queryset(BookQuerySet)):
+    def recent(self) -> BookQuerySet:
+        return self.published()
+
+class Book(models.Model):
+    objects = BookManager()
+
+def f(manager: BookManager) -> None:
+    assert_type(manager.published(), BookQuerySet)
+
+assert_type(BookManager().published(), BookQuerySet)
+BookManager().delete()  # E: Object of class `BookManager` has no attribute `delete`
+"#,
+);

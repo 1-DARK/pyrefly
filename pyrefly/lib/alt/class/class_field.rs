@@ -5925,17 +5925,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         if let Some(attribute) = self.get_django_instance_attribute(cls, name) {
             return Some(FoundClassAttribute::synthesized(attribute));
         }
-        self.get_class_member_with_defining_class(cls.class_object(), name)
-            .map(|member| {
-                FoundClassAttribute::declared(
-                    self.as_instance_attribute(
-                        name,
-                        member.value.as_ref(),
-                        &Instance::of_class(cls),
-                    ),
-                    member.defining_class,
-                )
-            })
+        self.get_member_as_instance_attribute(cls, name, &Instance::of_class(cls))
     }
 
     /// Look up a special method, such as `__call__` or `__get__`, on instances of `cls`. A
@@ -5972,17 +5962,28 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let metadata = self.get_metadata_for_class(cls.class_object());
         self.special_case_enum_attr_lookup(cls, None, metadata, name)
             .or_else(|| {
-                self.get_class_member_with_defining_class(cls.class_object(), name)
-                    .map(|member| {
-                        FoundClassAttribute::declared(
-                            self.as_instance_attribute(
-                                name,
-                                member.value.as_ref(),
-                                &Instance::of_self_type(cls),
-                            ),
-                            member.defining_class,
-                        )
-                    })
+                self.get_member_as_instance_attribute(cls, name, &Instance::of_self_type(cls))
+            })
+    }
+
+    /// Look up the member `name` of `cls` as an attribute of `instance`, an instance of `cls`
+    /// or its `Self` type.
+    fn get_member_as_instance_attribute(
+        &self,
+        cls: &ClassType,
+        name: &Name,
+        instance: &Instance,
+    ) -> Option<FoundClassAttribute> {
+        self.get_class_member_with_defining_class(cls.class_object(), name)
+            .map(|member| {
+                FoundClassAttribute::declared(
+                    self.as_instance_attribute(name, member.value.as_ref(), instance),
+                    member.defining_class,
+                )
+            })
+            .or_else(|| {
+                self.get_django_inherited_queryset_attribute(cls, name)
+                    .map(FoundClassAttribute::synthesized)
             })
     }
 
