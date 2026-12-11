@@ -5295,6 +5295,20 @@ impl<'a> BindingsBuilder<'a> {
         }
     }
 
+    /// The key a read of `name` would find in the scopes enclosing the current one, which has no
+    /// entry for it.
+    fn enclosing_read_idx(&mut self, name: &Name) -> Option<Idx<Key>> {
+        match self.look_up_name_for_read(Hashed::new(name), &Usage::Inspection) {
+            NameReadInfo::Flow { idx, .. } => Some(self.flow_idx_key(name, idx)),
+            NameReadInfo::Anywhere {
+                key,
+                implicit_builtin_module: None,
+                ..
+            } => Some(self.idx_for_promise(key)),
+            _ => None,
+        }
+    }
+
     /// The key of a name's value in a flow, making the key of a loop-head phi the first time it
     /// is needed.
     pub(crate) fn flow_idx_key(&mut self, name: &Name, idx: FlowIdx) -> Idx<Key> {
@@ -6146,7 +6160,22 @@ impl<'a> BindingsBuilder<'a> {
             .merge_table(deltas, &made, all_names);
         for (i, id) in candidates.into_iter().enumerate() {
             let entries = &mut table[i * n_flows..(i + 1) * n_flows];
-            let v = self.scopes.current().flow_info_of(id).map(Cow::into_owned);
+            let mut v = self.scopes.current().flow_info_of(id).map(Cow::into_owned);
+            // A scope that reads a name from an enclosing scope without seeding it (a
+            // comprehension, a lambda, a class body) has no entry for it on a path that did not
+            // narrow it, and such a path holds the enclosing value. It joins the paths that
+            // narrowed the name as that value, like them a narrow of it. A read falls through to
+            // the enclosing scope exactly when the name has no entry here and the scope does not
+            // own it: an eager read in a class body falls through even for a name the body binds
+            // later, as `look_up_name_for_read` does.
+            if v.is_none() {
+                let name = self.scopes.current().flow.name(id).clone();
+                if (self.scopes.in_class_body() || !self.scopes.current_static_contains(&name))
+                    && let Some(idx) = self.enclosing_read_idx(&name)
+                {
+                    v = Some(FlowInfo::new_narrow(idx));
+                }
+            }
             // A loop's merge leaves alone a name the loop leaves alone: one that every path
             // through the loop leaves with its entry at the head. It keeps the entry it had
             // entering the loop, and its phi, if it has a key, is that entry's value.

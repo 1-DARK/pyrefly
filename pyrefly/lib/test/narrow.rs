@@ -6024,3 +6024,57 @@ def f(x: str | None):
         assert_type(x, str)
     "#,
 );
+
+// A class body that reads a name from an enclosing scope keeps the enclosing value on the paths
+// of a merge that do not narrow the name.
+testcase!(
+    test_class_body_merge_keeps_enclosing_value,
+    r#"
+from typing import assert_type
+def get() -> int | None: ...
+def cond() -> bool: ...
+x: int | None = get()
+class C:
+    if cond():
+        assert x is not None
+    assert_type(x, int | None)
+def f(y: int | None) -> None:
+    class D:
+        if cond():
+            assert y is not None
+        assert_type(y, int | None)
+def g(z: int | None) -> None:
+    class E:
+        if cond():
+            assert z is not None
+        w = z
+        assert_type(w, int | None)
+        z = 1
+"#,
+);
+
+// A scope that reads a name from an enclosing scope (a comprehension, a lambda, a class body)
+// keeps the enclosing value on the paths of a boolean operation that do not narrow the name.
+testcase!(
+    test_bool_op_paths_in_nested_scope_keep_enclosing_value,
+    r#"
+from typing import assert_type
+
+class Box:
+    flag: bool | None
+
+def f(xs: list[float], flag: bool | None, box: Box) -> None:
+    a = [(x < 0 or flag) and assert_type(flag, bool | None) for x in xs]
+    b = [x for x in xs if (x < 0 or flag) and assert_type(flag, bool | None)]
+    c = [assert_type(flag, bool | None) if (x < 0 or flag) else 0 for x in xs]
+    d = lambda x: (x < 0 or flag) and assert_type(flag, bool | None)
+    def g(x: float) -> None:
+        (x < 0 or flag) and assert_type(flag, bool | None)
+    (xs[0] < 0 or flag) and assert_type(flag, bool | None)
+    e = [(not flag or x < 0) and assert_type(flag, bool | None) for x in xs]
+    h = [[(x < 0 or flag) and assert_type(flag, bool | None) for y in xs] for x in xs]
+    i = [(x < 0 or box.flag) and assert_type(box.flag, bool | None) for x in xs]
+    class Inner:
+        (xs[0] < 0 or flag) and assert_type(flag, bool | None)
+"#,
+);
