@@ -45,7 +45,6 @@ use crate::alt::answers::LookupAnswer;
 use crate::alt::answers_solver::AnswersSolver;
 use crate::alt::callable::CallArg;
 use crate::alt::callable::CallKeyword;
-use crate::alt::callable::CallValue;
 use crate::alt::class::class_field::ClassAttribute;
 use crate::alt::class::class_field::ClassField;
 use crate::alt::class::enums::VALUE_PROP;
@@ -448,52 +447,37 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let Type::ClassType(expression) = &result else {
             return result;
         };
-        let keyword = |name: &str| {
-            keywords
-                .iter()
-                .find(|kw| kw.arg.is_some_and(|arg| arg.id == name))
-                .map(|kw| kw.value)
-        };
-        // As in `Arguments::find_argument_value`, a position counts only arguments before a star.
-        let argument = |name: &str, position: usize| {
-            keyword(name).or_else(|| {
-                args.iter()
-                    .map_while(|arg| match arg {
-                        CallArg::Arg(value) => Some(*value),
-                        CallArg::Star(..) => None,
-                    })
-                    .nth(position)
-            })
-        };
-        let infer = |value: CallValue| value.infer(self, errors);
         let sources = if matches!(
             rule,
             ExpressionTypeRule::Reference | ExpressionTypeRule::Value
         ) {
+            let name = if rule == ExpressionTypeRule::Reference {
+                "name"
+            } else {
+                "value"
+            };
             vec![
-                argument(
-                    if rule == ExpressionTypeRule::Reference {
-                        "name"
-                    } else {
-                        "value"
-                    },
-                    0,
-                )
-                .map_or_else(|| self.heap.mk_any_implicit(), infer),
+                self.arg_type(args, keywords, 0, name, errors)
+                    .unwrap_or_else(|| self.heap.mk_any_implicit()),
             ]
         } else if rule == ExpressionTypeRule::When {
-            vec![argument("then", 1).map_or_else(|| self.heap.mk_none(), infer)]
+            vec![
+                self.arg_type(args, keywords, 1, "then", errors)
+                    .unwrap_or_else(|| self.heap.mk_none()),
+            ]
         } else if args.iter().any(|arg| matches!(arg, CallArg::Star(..))) {
             // A star argument can supply an unknown number of sources.
             vec![self.heap.mk_any_implicit()]
         } else if expression.is(KnownClass::DjangoCast)
             || expression.is(KnownClass::DjangoExpressionWrapper)
         {
-            argument("expression", 0).into_iter().map(infer).collect()
+            self.arg_type(args, keywords, 0, "expression", errors)
+                .into_iter()
+                .collect()
         } else {
             args.iter()
                 .map(|arg| match arg {
-                    CallArg::Arg(value) | CallArg::Star(value, _) => infer(*value),
+                    CallArg::Arg(value) | CallArg::Star(value, _) => value.infer(self, errors),
                 })
                 .collect()
         };
@@ -501,14 +485,16 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             || expression.is(KnownClass::DjangoExpressionWrapper)
             || expression.is(KnownClass::DjangoCast)
         {
-            argument("output_field", 1)
+            self.arg_type(args, keywords, 1, "output_field", errors)
         } else {
-            keyword("output_field")
+            self.keyword_arg_type(keywords, "output_field", errors)
         };
         let output_type = output_field
-            .map(|value| self.django_expression_field_type(&infer(value)))
+            .map(|field| self.django_expression_field_type(&field))
             .unwrap_or_else(|| self.heap.mk_none());
-        let default = keyword("default").map_or_else(|| self.heap.mk_none(), infer);
+        let default = self
+            .keyword_arg_type(keywords, "default", errors)
+            .unwrap_or_else(|| self.heap.mk_none());
         self.heap
             .mk_class_type(
                 expression
@@ -1242,19 +1228,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         keywords: &[CallKeyword],
         errors: &ErrorCollector,
     ) -> Type {
-        let queryset_class = keywords
-            .iter()
-            .find(|kw| kw.arg.is_some_and(|arg| arg.id == "queryset_class"))
-            .map(|kw| kw.value)
-            .or_else(|| match args.first() {
-                Some(CallArg::Arg(value)) => Some(*value),
-                Some(CallArg::Star(..)) | None => None,
-            });
-        let Some(queryset_class) = queryset_class else {
+        let Some(queryset_class) = self.arg_type(args, keywords, 0, "queryset_class", errors)
+        else {
             return result;
         };
         let (Some((_, Type::ClassType(queryset))), Some((_, Type::ClassType(manager)))) = (
-            self.unwrap_class_object_silently(&queryset_class.infer(self, errors)),
+            self.unwrap_class_object_silently(&queryset_class),
             self.unwrap_class_object_silently(&result),
         ) else {
             return result;
