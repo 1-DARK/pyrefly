@@ -254,8 +254,7 @@ fn overridden_method_references_from_unsaved_file() {
 
 /// A file under two import roots has a module name from each: with the project root and `pkg` on
 /// the search path, `pkg/lib.py` is both `pkg.lib` and `lib`. Each name is a separate module with
-/// its own importers.
-// Bug: the search from `f` finds only the importers of the module name that it starts from.
+/// its own importers, and a search finds the importers of both.
 #[test]
 fn test_references_through_each_module_name_of_a_file() {
     let root = TempDir::new().unwrap();
@@ -306,11 +305,11 @@ fn test_references_through_each_module_name_of_a_file() {
     };
     assert_eq!(
         references_from("long", 22),
-        "long.py:1, long.py:2, pkg/lib.py:1"
+        "long.py:1, long.py:2, pkg/lib.py:1, short.py:1, short.py:2"
     );
     assert_eq!(
         references_from("short", 18),
-        "pkg/lib.py:1, short.py:1, short.py:2"
+        "long.py:1, long.py:2, pkg/lib.py:1, short.py:1, short.py:2"
     );
 }
 

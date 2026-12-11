@@ -1611,8 +1611,7 @@ impl<'a> Transaction<'a> {
         self.get_load(handle).map(|x| x.module_info.dupe())
     }
 
-    /// Return the modules that directly depend on this one, or on any copy of it checked in
-    /// another Python environment.
+    /// Return the modules that directly depend on this one, or on any other copy of its file.
     ///
     /// A dependency edge means the depending module's result was computed from
     /// this file's contents, which is exactly the question safe deletion asks,
@@ -1644,14 +1643,30 @@ impl<'a> Transaction<'a> {
         rdeps
     }
 
-    /// `handle` and the handles this transaction holds for the same module checked in other
-    /// Python environments. This is one lookup per interned site-package path, rather than a scan
-    /// of every module. The interner is global, so it can hold paths that no module here uses.
+    /// `handle` and the handles this transaction holds for the same file under another module
+    /// name or checked in another Python environment. A file under two import roots has a module
+    /// name from each, such as `pkg.lib` and `lib` for `pkg/lib.py`, and each handle has its own
+    /// dependents. A copy under another module name must resolve to the file under the file's own
+    /// config: an importer under another config can reach the file through a name that the file's
+    /// config does not give it, and find references excludes that importer.
     fn copies(&self, handle: &Handle) -> Vec<Handle> {
-        iter::once(None)
-            .chain(SitePackagePath::all().map(Some))
-            .map(|path| handle.dupe().with_importer_site_package_path(path))
-            .filter(|copy| copy == handle || self.get_require(copy).is_some())
+        iter::once(handle.dupe())
+            .chain(self.handles().into_iter().filter(|copy| {
+                copy != handle
+                    && copy.path() == handle.path()
+                    && copy.sys_info() == handle.sys_info()
+                    && (copy.module() == handle.module()
+                        || self
+                            .get_cached_loader(
+                                &self
+                                    .get_config(copy)
+                                    .unwrap_or_else(|| self.data.state.get_config(copy)),
+                                copy.importer_site_package_path(),
+                            )
+                            .find_import(copy.module(), Some(copy.path()), None)
+                            .finding()
+                            .is_some_and(|path| path == *copy.path()))
+            }))
             .collect()
     }
 
@@ -1668,8 +1683,7 @@ impl<'a> Transaction<'a> {
     }
 
     /// Compute transitive dependency closure for the given handle.
-    /// The closure starts from every copy of the module checked in another Python environment,
-    /// since each copy has its own dependents.
+    /// The closure starts from every copy of the file, since each copy has its own dependents.
     /// Note that for IDE services, if the given handle is an in-memory one, then you are probably
     /// not getting what you want, because the set of rdeps of in-memory file for IDE service will
     /// only contain itself.

@@ -36,11 +36,6 @@ impl SitePackagePath {
     pub fn paths(&self) -> &[PathBuf] {
         &self.0
     }
-
-    /// Every site-package path interned so far.
-    pub fn all() -> impl Iterator<Item = Self> {
-        SITE_PACKAGE_PATH_INTERNER.iter().map(Self)
-    }
 }
 
 /// A handle to a Python module, containing its key, system information and the Python environment
