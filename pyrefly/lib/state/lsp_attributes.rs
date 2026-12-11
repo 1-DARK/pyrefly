@@ -5,15 +5,21 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use std::iter;
+
 use pyrefly_python::ast::Ast;
 use pyrefly_python::docstring::DocRanges;
 use pyrefly_python::module::Module;
 use pyrefly_python::module_path::ModuleStyle;
 use pyrefly_python::sys_info::SysInfo;
+use ruff_python_ast::AnyNodeRef;
 use ruff_python_ast::Expr;
+use ruff_python_ast::Identifier;
 use ruff_python_ast::ModModule;
 use ruff_python_ast::Stmt;
+use ruff_python_ast::StmtFunctionDef;
 use ruff_python_ast::name::Name;
+use ruff_python_ast::traversal::suite;
 use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
 
@@ -91,6 +97,70 @@ impl AttributeContext {
         }
         None
     }
+}
+
+/// The first declaration of the keyword parameter `name` in the `@overload` chain that starts at
+/// the function whose name is at `function_range`. The first signatures of a chain need not
+/// declare a parameter that a later signature declares.
+pub(crate) fn overload_chain_parameter(
+    ast: &ModModule,
+    function_range: TextRange,
+    name: &Name,
+) -> Option<TextRange> {
+    let covering_nodes = Ast::locate_node(ast, function_range.start());
+    let [
+        AnyNodeRef::Identifier(_),
+        AnyNodeRef::StmtFunctionDef(function),
+        ancestors @ ..,
+    ] = covering_nodes.as_slice()
+    else {
+        return None;
+    };
+    // The nearest ancestor can be a clause, such as an `except` handler, whose statement holds the
+    // suite. `locate_node` does not list the module, which holds the top-level suite.
+    let suite = ancestors
+        .iter()
+        .copied()
+        .chain([AnyNodeRef::from(ast)])
+        .find_map(|ancestor| suite(*function, ancestor))?;
+    overload_chain(function, suite.next_siblings())
+        .find_map(|function| keyword_parameter(function, name))
+}
+
+/// The signatures of the `@overload` chain that starts with `first`, which `rest` follows in its
+/// suite: `first`, and each function with the same name that directly follows an `@overload` of
+/// the chain. This is the chain that the binder links parameters across.
+fn overload_chain<'a>(
+    first: &'a StmtFunctionDef,
+    rest: &'a [Stmt],
+) -> impl Iterator<Item = &'a StmtFunctionDef> {
+    let followers = rest.iter().map_while(|stmt| match stmt {
+        Stmt::FunctionDef(function) if function.name.id == first.name.id => Some(function),
+        _ => None,
+    });
+    let mut continues = Ast::has_overload_decorator(first);
+    iter::once(first).chain(followers.take_while(move |function| {
+        let member = continues;
+        continues = Ast::has_overload_decorator(function);
+        member
+    }))
+}
+
+/// The name range of the parameter `name` of `function`, if a caller can pass it by keyword.
+fn keyword_parameter(function: &StmtFunctionDef, name: &Name) -> Option<TextRange> {
+    keyword_parameters(function)
+        .find(|parameter| &parameter.id == name)
+        .map(|parameter| parameter.range)
+}
+
+/// The names of the parameters of `function` that a caller can pass by keyword.
+fn keyword_parameters(function: &StmtFunctionDef) -> impl Iterator<Item = &Identifier> {
+    function
+        .parameters
+        .args
+        .iter()
+        .chain(&function.parameters.kwonlyargs)
+        .map(|parameter| parameter.name())
 }
 
 pub(crate) fn expr_matches_name(expr: &Expr, attr_name: &Name) -> bool {

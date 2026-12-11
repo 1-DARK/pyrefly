@@ -36,6 +36,7 @@ use ruff_python_ast::PythonVersion as RuffPythonVersion;
 use ruff_python_ast::Singleton;
 use ruff_python_ast::Stmt;
 use ruff_python_ast::StmtClassDef;
+use ruff_python_ast::StmtFunctionDef;
 use ruff_python_ast::StmtIf;
 use ruff_python_ast::StringFlags;
 use ruff_python_ast::StringLiteral;
@@ -250,6 +251,22 @@ impl Ast {
             .into_iter()
             .map(|x| (x.range, x.test, x.body));
         first.chain(elses)
+    }
+
+    /// Whether `function` is decorated with `@overload`, `@typing.overload`, or
+    /// `@typing_extensions.overload`.
+    pub fn has_overload_decorator(function: &StmtFunctionDef) -> bool {
+        function
+            .decorator_list
+            .iter()
+            .any(|decorator| match &decorator.expression {
+                Expr::Name(name) => name.id.as_str() == "overload",
+                Expr::Attribute(attr) => {
+                    attr.attr.as_str() == "overload"
+                        && matches!(&*attr.value, Expr::Name(base) if base.id.as_str() == "typing" || base.id.as_str() == "typing_extensions")
+                }
+                _ => false,
+            })
     }
 
     pub fn is_main_guard(test: &Expr) -> bool {

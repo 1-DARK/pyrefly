@@ -121,6 +121,7 @@ use crate::state::ide::import_regular_import_edit;
 use crate::state::ide::insert_import_edit;
 use crate::state::lsp_attributes::AttributeContext;
 use crate::state::lsp_attributes::definition_from_ast;
+use crate::state::lsp_attributes::overload_chain_parameter;
 use crate::state::require::Require;
 use crate::state::state::CancellableTransaction;
 use crate::state::state::Transaction;
@@ -1510,33 +1511,6 @@ impl<'a> Transaction<'a> {
         let mut res = None;
         Ast::visit_covering_exprs(&mod_module, position, &mut |x| f(x, position, &mut res));
         res
-    }
-
-    fn refine_param_location_for_callee(
-        &self,
-        ast: &ModModule,
-        callee_range: TextRange,
-        param_name: &Identifier,
-    ) -> Option<TextRange> {
-        let covering_nodes = Ast::locate_node(ast, callee_range.start());
-        match (covering_nodes.first(), covering_nodes.get(1)) {
-            (Some(AnyNodeRef::Identifier(_)), Some(AnyNodeRef::StmtFunctionDef(function_def))) => {
-                // Only check regular and kwonly params since posonly params cannot be passed by name
-                // on the caller side.
-                for regular_param in function_def.parameters.args.iter() {
-                    if regular_param.name().id() == param_name.id() {
-                        return Some(regular_param.name().range());
-                    }
-                }
-                for kwonly_param in function_def.parameters.kwonlyargs.iter() {
-                    if kwonly_param.name().id() == param_name.id() {
-                        return Some(kwonly_param.name().range());
-                    }
-                }
-                None
-            }
-            _ => None,
-        }
     }
 
     fn get_type_at_impl(&self, handle: &Handle, position: TextSize) -> Option<Type> {
@@ -3356,10 +3330,10 @@ impl<'a> Transaction<'a> {
             targets
                 .into_iter()
                 .filter_map(|target| {
-                    let definition_range = self.refine_param_location_for_callee(
-                        get_ast(&target.module).as_ref(),
+                    let definition_range = overload_chain_parameter(
+                        &get_ast(&target.module),
                         target.definition_range,
-                        identifier,
+                        identifier.id(),
                     )?;
                     Some(FindDefinitionItem {
                         metadata: DefinitionMetadata::Variable(Some(SymbolKind::Parameter)),

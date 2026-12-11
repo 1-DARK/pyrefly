@@ -1075,27 +1075,13 @@ fn should_include_name(
     true
 }
 
-/// Matches `@overload`, `@typing.overload`, and `@typing_extensions.overload`.
-fn has_overload_decorator(func_def: &StmtFunctionDef) -> bool {
-    func_def.decorator_list.iter().any(|d| {
-        match &d.expression {
-            Expr::Name(name) => name.id.as_str() == "overload",
-            Expr::Attribute(attr) => {
-                attr.attr.as_str() == "overload"
-                    && matches!(&*attr.value, Expr::Name(base) if base.id.as_str() == "typing" || base.id.as_str() == "typing_extensions")
-            }
-            _ => false,
-        }
-    })
-}
-
 /// Collect function names that have at least one `@overload` variant,
 /// so the non-overloaded implementation can be dropped from the stub.
 fn collect_overloaded_names(stmts: &[Stmt]) -> HashSet<String> {
     let mut names = HashSet::new();
     for stmt in stmts {
         if let Stmt::FunctionDef(func) = stmt
-            && has_overload_decorator(func)
+            && Ast::has_overload_decorator(func)
         {
             names.insert(func.name.to_string());
         }
@@ -1105,7 +1091,7 @@ fn collect_overloaded_names(stmts: &[Stmt]) -> HashSet<String> {
 
 fn is_overload_impl(stmt: &Stmt, overloaded: &HashSet<String>) -> bool {
     if let Stmt::FunctionDef(func) = stmt {
-        overloaded.contains(func.name.as_str()) && !has_overload_decorator(func)
+        overloaded.contains(func.name.as_str()) && !Ast::has_overload_decorator(func)
     } else {
         false
     }

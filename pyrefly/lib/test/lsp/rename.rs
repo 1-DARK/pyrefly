@@ -719,7 +719,7 @@ lib.pyi:2:     def m(self, renamed: int) -> None: ...
 "#,
     );
     // Bug: the first stub overload does not declare `x`. The source parameter is not paired with
-    // `x` in the second overload, and the keyword argument has no definition.
+    // `x` in the second overload.
     assert_eq!(
         rename_from_each_occurrence(
             &[
@@ -736,11 +736,9 @@ lib.pyi:2:     def m(self, renamed: int) -> None: ...
 lib.py:1: def f(renamed=None):
 lib.py:2:     return renamed
 
-From lib.pyi:5:7:
+From lib.pyi:5:7, consumer.py:2:3:
+consumer.py:2: f(renamed=1)
 lib.pyi:5: def f(renamed: int) -> None: ...
-
-From consumer.py:2:3 (prepare rename refused):
-No definition
 "#,
     );
 }
@@ -1601,8 +1599,8 @@ main.py:2: C().m(renamed=1)
     );
 }
 
-// Bug: the keyword in `main.py` reads only the first overload, which does not declare `x`, so it
-// finds no definition.
+/// The keyword in `main.py` resolves to `x` in the second overload, since the first overload does
+/// not declare `x`.
 #[test]
 fn test_rename_overload_parameter_missing_from_first_overload() {
     let function = r#"from typing import overload
@@ -1620,9 +1618,60 @@ def f(x: int | None = None) -> int | None: return x
             ],
             "x"
         ),
-        r#"From lib.py:5:7, lib.py:6:7, lib.py:6:51:
+        r#"From lib.py:5:7, lib.py:6:7, lib.py:6:51, main.py:2:3:
 lib.py:5: def f(renamed: int) -> int: ...
 lib.py:6: def f(renamed: int | None = None) -> int | None: return renamed
+main.py:2: f(renamed=1)
+"#,
+    );
+}
+
+/// An `@overload` chain in an `except` handler resolves a keyword argument like a chain at module
+/// level.
+#[test]
+fn test_rename_overload_parameter_in_except_handler() {
+    let code = r#"from typing import overload
+try:
+    pass
+except ImportError:
+    @overload
+    def f() -> None: ...
+    @overload
+    def f(x: int) -> int: ...
+    def f(x: int | None = None) -> int | None: return x
+"#;
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[("lib.py", code), ("main.py", "from lib import f\nf(x=1)\n")],
+            "x"
+        ),
+        r#"From lib.py:8:11, lib.py:9:11, lib.py:9:55, main.py:2:3:
+lib.py:8:     def f(renamed: int) -> int: ...
+lib.py:9:     def f(renamed: int | None = None) -> int | None: return renamed
+main.py:2: f(renamed=1)
+"#,
+    );
+}
+
+/// A function after the implementation of an `@overload` chain does not continue the chain, so a
+/// keyword that only that function declares is not a parameter of the chain.
+#[test]
+fn test_rename_keyword_parameter_after_overload_chain() {
+    let code = r#"from typing import overload
+@overload
+def f() -> None: ...
+@overload
+def f(y: int) -> int: ...
+def f(y: int | None = None) -> int | None: return y
+def f(x: int) -> int: return x
+"#;
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[("lib.py", code), ("main.py", "from lib import f\nf(x=1)\n")],
+            "x"
+        ),
+        r#"From lib.py:7:7, lib.py:7:30:
+lib.py:7: def f(renamed: int) -> int: return renamed
 
 From main.py:2:3 (prepare rename refused):
 No definition
