@@ -2386,3 +2386,16 @@ def valid_captures(value):
             global no_runtime_value
 "#,
 );
+
+// The implicit alias check applies to a class-body name whenever the class-scope fallback does
+// not report it.
+testcase!(
+    test_class_scope_implicit_alias_check_without_fallback,
+    r#"
+from __future__ import annotations
+X = int
+class C:
+    x: X  # E: `X` is not a valid type alias
+    X = int if True else str
+    "#,
+);

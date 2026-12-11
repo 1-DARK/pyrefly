@@ -975,12 +975,6 @@ pub(crate) enum Key {
     UsageLink(TextRange),
     /// A yield link - a placeholder used for first-usage type inference specifically for yield expressions.
     YieldLink(TextRange),
-    /// I am the type of a name that may involve a legacy type param (this may involve attribute narrows
-    /// of a module in the case of imported names like `foo.T`).
-    ///
-    /// The resulting type may not actually involve a legacy type param, since it may turn out I am
-    /// some other kind of type.
-    PossibleLegacyTParam(TextRange),
     /// A `del` statement.
     ///
     /// Deleting an attribute from a defined root uses this key to propagate the root's `TypeInfo`
@@ -1043,7 +1037,6 @@ impl Ranged for Key {
             Self::UsageLink(r) => *r,
             Self::YieldLink(r) => *r,
             Self::Delete(r) => *r,
-            Self::PossibleLegacyTParam(r) => *r,
             Self::PatternNarrow(r) => *r,
             Self::Exhaustive(_, r) => *r,
             Self::SuppressedException(r) | Self::SuppressionNarrow(r) => *r,
@@ -1101,9 +1094,6 @@ impl DisplayWith<Module> for Key {
             Self::UsageLink(r) => write!(f, "Key::UsageLink({})", ctx.display(r)),
             Self::YieldLink(r) => write!(f, "Key::YieldLink({})", ctx.display(r)),
             Self::Delete(r) => write!(f, "Key::Delete({})", ctx.display(r)),
-            Self::PossibleLegacyTParam(r) => {
-                write!(f, "Key::PossibleLegacyTParam({})", ctx.display(r))
-            }
             Self::PatternNarrow(r) => write!(f, "Key::PatternNarrow({})", ctx.display(r)),
             Self::Exhaustive(kind, r) => {
                 write!(f, "Key::Exhaustive({:?}, {})", kind, ctx.display(r))
@@ -3078,11 +3068,6 @@ pub(crate) enum Binding {
             Option<ModuleDiagnostic>,
         )>,
     ),
-    /// A name that might be a legacy type parameter. Solving this gives the Quantified type if so.
-    /// The `bool` flag records that this function / class has scoped type parameters, in which
-    /// case the use of legacy type parameters is invalid; the error is reported at the range of
-    /// whichever key it applies to.
-    PossibleLegacyTParam(Idx<KeyLegacyTypeParam>, bool),
     /// An assignment to a name.
     NameAssign(Box<NameAssign>),
     /// A type alias (legacy, scoped, or `TypeAliasType` call).
@@ -3325,9 +3310,6 @@ impl DisplayWith<Bindings> for Binding {
             Self::OuterClassTypeParameter(k, _) => {
                 write!(f, "OuterClassTypeParameter({})", ctx.display(*k))
             }
-            Self::PossibleLegacyTParam(legacy_tparam, ..) => {
-                write!(f, "PossibleLegacyTParam({})", ctx.display(*legacy_tparam))
-            }
             Self::AnnotatedType(k1, k2) => {
                 write!(
                     f,
@@ -3550,8 +3532,7 @@ impl Binding {
             | Binding::TypeVarTuple(_)
             | Binding::TypeParameter(_)
             | Binding::Quantified(_)
-            | Binding::OuterClassTypeParameter(..)
-            | Binding::PossibleLegacyTParam(..) => Some(SymbolKind::TypeParameter),
+            | Binding::OuterClassTypeParameter(..) => Some(SymbolKind::TypeParameter),
             Binding::Global(_) => Some(SymbolKind::Variable),
             Binding::Function { in_class, .. } => {
                 if *in_class {
@@ -4315,9 +4296,6 @@ pub(crate) enum LegacyTypeParamSource {
 #[derive(Clone, Debug)]
 pub(crate) struct LegacyTypeParamModule {
     /// The binding for the dotted reference's base name.
-    /// Every possible legacy type param from the same module rebinds this name, so `base` points
-    /// to the preceding binding for the base name, with the first legacy type param binding
-    /// pointing to the original binding for the base name.
     pub(crate) base: Idx<Key>,
     /// The attribute path from the base name to the possible type parameter.
     pub(crate) attrs: Vec1<Name>,
@@ -4337,15 +4315,6 @@ impl DisplayWith<Bindings> for BindingLegacyTypeParam {
             }
         }?;
         write!(f, ")")
-    }
-}
-
-impl BindingLegacyTypeParam {
-    pub(crate) fn idx(&self) -> Idx<Key> {
-        match &self.source {
-            LegacyTypeParamSource::ParamKeyed(idx) => *idx,
-            LegacyTypeParamSource::ModuleKeyed(module) => module.base,
-        }
     }
 }
 

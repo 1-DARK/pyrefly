@@ -1885,3 +1885,14 @@ X = TypeAliasType("X", int, type_params=(T, U))
     };
     assert_ne!(t, u, "`T` and `U` must not be the same type parameter");
 }
+
+testcase!(
+    test_type_alias_type_keyword_value_with_legacy_params,
+    r#"
+from typing import TypeAliasType, TypeVar, assert_type
+T = TypeVar("T")
+A = TypeAliasType("A", value=list[T], type_params=(T,))
+def f(x: A[int]):
+    assert_type(x, list[int])
+    "#,
+);

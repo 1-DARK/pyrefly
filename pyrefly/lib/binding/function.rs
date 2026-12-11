@@ -679,15 +679,17 @@ impl<'a> BindingsBuilder<'a> {
     /// understood is skipped instead of reported.
     ///
     /// Legacy type variables in a docstring type are collected like those in annotations, so
-    /// they become type parameters of the function.
+    /// they become type parameters of the function. Returns the ranges of the types bound from
+    /// the class docstring.
     fn bind_docstring_param_types(
         &mut self,
         x: &StmtFunctionDef,
         class_docstring_range: Option<TextRange>,
         legacy: &mut LegacyTParamCollector,
-    ) {
+    ) -> Vec<TextRange> {
+        let mut class_docstring_type_ranges = Vec::new();
         if !self.infer_param_types_from_docstring {
-            return;
+            return class_docstring_type_ranges;
         }
         let docstring_ranges = Docstring::range_from_stmts(&x.body)
             .into_iter()
@@ -740,6 +742,9 @@ impl<'a> BindingsBuilder<'a> {
                 }
                 self.ensure_type(&mut expr, Some(&mut *legacy), Evaluation::Eager);
                 self.docstring_type_ranges.push(expr.range());
+                if Some(*range) == class_docstring_range {
+                    class_docstring_type_ranges.push(expr.range());
+                }
                 bound_types.insert(start, expr.clone());
                 expr
             };
@@ -748,6 +753,7 @@ impl<'a> BindingsBuilder<'a> {
                 BindingAnnotation::DocstringParam(name.id.clone(), expr),
             );
         }
+        class_docstring_type_ranges
     }
 
     fn to_return_annotation_with_range(
@@ -788,7 +794,7 @@ impl<'a> BindingsBuilder<'a> {
         Option<(TextRange, Idx<KeyAnnotation>)>,
         Vec<Idx<KeyLegacyTypeParam>>,
     ) {
-        let tparams = x.type_params.as_mut().map(|tparams| {
+        if let Some(tparams) = x.type_params.as_mut() {
             if ignore_annotations {
                 // Type parameter names can appear in evaluated argument defaults, but their
                 // bounds, constraints, and type defaults are part of the ignored signature.
@@ -809,11 +815,10 @@ impl<'a> BindingsBuilder<'a> {
                 TParamOwner::Function(def_index),
                 func_name.range,
                 owner,
-            )
-        });
+            );
+        }
 
-        let mut legacy =
-            LegacyTParamCollector::new(tparams.is_some(), QuantifiedAnchor::Function(def_index));
+        let mut legacy = LegacyTParamCollector::new(QuantifiedAnchor::Function(def_index));
 
         // We need to bind all the parameters expressions _after_ the type params, but before the parameter names,
         // which might shadow some types.
@@ -825,6 +830,14 @@ impl<'a> BindingsBuilder<'a> {
                 self.ensure_expr_opt(default.as_deref_mut(), usage);
             }
         }
+
+        // Types in the docstring are parameter types, so they are bound with the parameters.
+        let class_docstring_type_ranges = if ignore_annotations {
+            Vec::new()
+        } else {
+            self.bind_docstring_param_types(x, class_docstring_range, &mut legacy)
+        };
+        let parameter_tparams = legacy.lookup_keys();
 
         let return_ann_with_range = mem::take(&mut x.returns)
             .filter(|_| !ignore_annotations)
@@ -838,22 +851,29 @@ impl<'a> BindingsBuilder<'a> {
                 )
             });
 
-        if !ignore_annotations {
-            self.bind_docstring_param_types(x, class_docstring_range, &mut legacy);
-        }
-
         let legacy_tparams = legacy.lookup_keys();
-        // Solving resolves the legacy type parameters in the body from this entry. A body
-        // without them needs no entry, because only a class body hides the type parameters of
-        // an enclosing definition. Types in the docstring belong to the signature, so the body
-        // starts after it.
+        // Solving resolves the legacy type parameters in the signature and the body from these
+        // entries. A body without them needs no entry, because only a class body hides the type
+        // parameters of an enclosing definition. The parameters see only the type parameters
+        // that the parameters and docstring types bind, so `P.args` needs a parameter that binds
+        // `P` (PEP 612). The rest of the signature, up to the body, sees all of them: the return
+        // annotation, comments on it and the docstring, and the types that `__init__` reads from
+        // the class docstring, which its overloads share.
         if !legacy_tparams.is_empty() {
             let docstring_len = usize::from(Docstring::range_from_stmts(&x.body).is_some());
-            self.record_body_scope(
-                &x.body[docstring_len..],
-                None,
-                legacy_tparams.clone().into_boxed_slice(),
+            let body = &x.body[docstring_len..];
+            let signature_end = body
+                .first()
+                .map_or(x.range.end(), |stmt| stmt.range().start());
+            self.record_signature_scope(x.parameters.range, &parameter_tparams);
+            self.record_signature_scope(
+                TextRange::new(x.parameters.range.end(), signature_end),
+                &legacy_tparams,
             );
+            for range in class_docstring_type_ranges {
+                self.record_signature_scope(range, &legacy_tparams);
+            }
+            self.record_body_scope(body, None, legacy_tparams.clone().into_boxed_slice());
         }
         (return_ann_with_range, legacy_tparams)
     }

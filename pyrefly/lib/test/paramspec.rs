@@ -1100,3 +1100,16 @@ def cb(*args: object, **kwargs: object) -> Any: ...
 add_callback(cb, "foo")
 "#,
 );
+
+testcase!(
+    test_paramspec_components_bound_only_by_return_type,
+    r#"
+from typing import Callable, ParamSpec, TypeVar
+
+P = ParamSpec("P")
+R = TypeVar("R")
+
+def defer(*args: P.args, **kwargs: P.kwargs) -> Callable[[Callable[P, R]], R]:  # E: Expected a type form, got instance of `ParamSpecArgs` # E: Expected a type form, got instance of `ParamSpecKwargs`
+    ...
+"#,
+);

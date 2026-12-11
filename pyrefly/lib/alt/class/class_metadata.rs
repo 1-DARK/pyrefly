@@ -490,10 +490,20 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 format!("`{}` is not a typed dictionary. Typed dictionary definitions may only extend other typed dictionaries.", bad.0.name(self)),
             );
         }
+        let extra_items_range = raw_keywords
+            .iter()
+            .find(|keyword| {
+                keyword
+                    .arg
+                    .as_ref()
+                    .is_some_and(|arg| arg.id == "extra_items")
+            })
+            .map(|keyword| keyword.value.range());
         let typed_dict_metadata = self.typed_dict_metadata(
             cls,
             &bases_with_metadata,
             &keyword_annotations,
+            extra_items_range,
             is_typed_dict,
             errors,
         );
@@ -963,6 +973,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         cls: &Class,
         bases_with_metadata: &[(Class, &ClassMetadata)],
         keywords: &[(Name, Annotation)],
+        extra_items_range: Option<TextRange>,
         is_typed_dict: bool,
         errors: &ErrorCollector,
     ) -> Option<TypedDictMetadata> {
@@ -994,7 +1005,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         extra_items = Some(ExtraItems::Default);
                     }
                     ("extra_items", value_ty) => {
-                        let ty = self.untype_opt(value_ty.clone(), cls.range(self), errors).unwrap_or_else(|| {
+                        // A type variable in the value is read in the bases, which bind it.
+                        let range = extra_items_range.unwrap_or_else(|| cls.range(self));
+                        let ty = self.untype_opt(value_ty.clone(), range, errors).unwrap_or_else(|| {
                             self.error(
                                 errors,
                                 cls.range(self),

@@ -270,9 +270,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 Binding::Forward(inner)
                 | Binding::PromoteForward(inner)
                 | Binding::ForwardToFirstUse(inner) => idx = *inner,
-                Binding::PossibleLegacyTParam(legacy_tparam, ..) => {
-                    idx = self.bindings().get(*legacy_tparam).idx()
-                }
                 binding => return binding,
             }
         }

@@ -317,3 +317,49 @@ assert_type(ident(1), int)
 assert_type(ident("a"), str)
 "#,
 );
+
+testcase!(
+    test_sphinx_type_field_binds_paramspec,
+    TestEnv::new().enable_infer_param_types_from_docstring(),
+    r#"
+from typing import Callable, ParamSpec, TypeVar, assert_type
+
+P = ParamSpec("P")
+R = TypeVar("R")
+
+def call(f, *args: P.args, **kwargs: P.kwargs) -> R:
+    """
+    :type f: Callable[P, R]
+    """
+    return f(*args, **kwargs)
+
+def g(x: int, y: str) -> float: ...
+
+assert_type(call(g, 1, y="a"), float)
+call(g, "oops", y="a")  # E: `Literal['oops']` is not assignable to parameter `x` with type `int`
+"#,
+);
+
+testcase!(
+    test_sphinx_param_type_init_overloads_use_class_docstring,
+    TestEnv::new().enable_infer_param_types_from_docstring(),
+    r#"
+from typing import TypeVar, overload, reveal_type
+
+T = TypeVar("T")
+U = TypeVar("U")
+
+class C:
+    """
+    :type x: list[T]
+    """
+
+    @overload
+    def __init__(self, x) -> None: ...
+    @overload
+    def __init__(self, x: int, y: U) -> None: ...
+    def __init__(self, x: object, y: object = None) -> None: ...
+
+reveal_type(C.__init__)  # E: Overload[ [T](self: C, x: list[T]) -> None [U](self: C, x: int, y: U) -> None ]
+"#,
+);

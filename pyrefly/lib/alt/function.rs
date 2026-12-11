@@ -827,10 +827,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             errors,
         );
         let mut tparams = self.scoped_type_params(def.type_params.as_deref());
-        let legacy_tparams = legacy_tparams
-            .iter()
-            .filter_map(|key| self.get_idx(*key).parameter().cloned());
-        tparams.extend(legacy_tparams);
+        tparams.extend(self.legacy_type_params(legacy_tparams, def.type_params.is_some(), errors));
         // Only written parameters are subject to default ordering constraints.
         let mut tparams =
             self.validated_tparams(def.range, tparams, TParamsSource::Function, errors);

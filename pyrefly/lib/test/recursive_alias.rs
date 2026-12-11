@@ -599,3 +599,19 @@ class C:
         self.z: int = 1  # E: cannot be annotated
     "#,
 );
+
+testcase!(
+    test_generic_legacy_forward_ref_used_first,
+    r#"
+from typing import TypeAlias, TypeVar, reveal_type
+
+T = TypeVar("T")
+
+Other: TypeAlias = "Tree[int]"
+Tree: TypeAlias = "list[Tree[T]] | T"
+
+def f(x: Other, y: Tree[str]) -> None:
+    reveal_type(x)  # E: int | list[Tree[int]]
+    reveal_type(y)  # E: list[Tree[str]] | str
+    "#,
+);

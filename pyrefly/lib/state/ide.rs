@@ -127,9 +127,6 @@ pub(crate) fn find_definition_key_from(bindings: &Bindings, idx: Idx<Key>) -> Op
             Binding::Phi(_, branches, _) if !branches.is_empty() => {
                 current_idx = branches[0].value_key
             }
-            Binding::PossibleLegacyTParam(legacy_tparam, ..) => {
-                current_idx = bindings.get(*legacy_tparam).idx();
-            }
             Binding::AssignToSubscript(x)
                 if let Some(idx) = base_read_of_assign_target(&Expr::Subscript(x.0.clone())) =>
             {
@@ -165,9 +162,6 @@ pub(crate) fn create_intermediate_definition_from(
         match current_binding {
             Binding::Forward(k) | Binding::PromoteForward(k) | Binding::ForwardToFirstUse(k) => {
                 current_binding = bindings.get(*k)
-            }
-            Binding::PossibleLegacyTParam(legacy_tparam, ..) => {
-                current_binding = bindings.get(bindings.get(*legacy_tparam).idx());
             }
             Binding::Import(x) => {
                 return Some(IntermediateDefinition::NamedImport(

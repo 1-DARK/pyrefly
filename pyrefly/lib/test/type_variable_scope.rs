@@ -831,7 +831,7 @@ from typing import Generic, TypeVar, assert_type
 T = TypeVar("T")
 
 class C(Generic[T]):
-    x: T  # E: Expected a type form, got class attribute `T`  # E: `T` is not a valid type alias
+    x: T  # E: Expected a type form, got class attribute `T`
     def get(self) -> T: ...  # E: Expected a type form, got class attribute `T`
     T = 1
 
@@ -849,12 +849,31 @@ from typing import TypeVar
 T = TypeVar("T")
 
 def f(x: T) -> T:
-    # `T` is the type variable or `int`, so it is not a type parameter here.
-    def inner() -> T:  # E: Type variable `T` is not in scope
+    # `T` is the type variable or `int`, so as a type it is `T | int`.
+    def inner() -> T:
         return x
-    return inner()  # E: Returned type `int | Unknown` is not assignable to declared return type `T`
+    return inner()  # E: Returned type `int | T` is not assignable to declared return type `T`
 
 T = int
+    "#,
+);
+
+testcase!(
+    test_legacy_tparam_spelled_two_ways_in_one_signature,
+    TestEnv::one("foo", "from typing import TypeVar\nT = TypeVar('T')"),
+    r#"
+from typing import Generic, reveal_type
+import foo
+from foo import T
+
+def f(x: foo.T, y: T) -> T: ...
+
+class Base(Generic[T]): ...
+
+class C(Base[foo.T], Generic[T]): ...
+
+reveal_type(f)  # E: [T](x: T, y: T) -> T
+reveal_type(C[int]())  # E: C[int]
     "#,
 );
 
@@ -868,5 +887,30 @@ def outer(x: U) -> U:
     def inner[T](y: T) -> T: ...
     def inner2[U](y: U) -> U: ...  # E: shadows
     return x
+    "#,
+);
+
+// A read of a type variable is the runtime object; only interpreting it as a type decides
+// which type parameter, if any, it names.
+testcase!(
+    test_legacy_tparam_read_is_type_variable_object,
+    r#"
+from typing import Generic, TypeVar, assert_type
+
+T = TypeVar("T")
+
+def f(x: T) -> T:
+    assert_type(T, TypeVar)
+    alias = T
+    y: list[alias] = [x]
+    assert_type(y, list[T])
+    return x
+
+class C(Generic[T]):
+    assert_type(T, TypeVar)
+    def get(self) -> T: ...
+
+def g(c: C[int]):
+    assert_type(c.get(), int)
     "#,
 );

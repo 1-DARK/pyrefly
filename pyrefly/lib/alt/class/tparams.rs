@@ -49,9 +49,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         errors: &ErrorCollector,
     ) -> TParams {
         let scoped_tparams = self.scoped_type_params(scoped_type_params);
-        let legacy_tparams = legacy
-            .iter()
-            .filter_map(|key| self.get_idx(*key).parameter().cloned())
+        let legacy_tparams = self
+            .legacy_type_params(legacy, scoped_type_params.is_some(), errors)
+            .into_iter()
             .collect::<SmallSet<_>>();
         let legacy_map = legacy_tparams
             .iter()

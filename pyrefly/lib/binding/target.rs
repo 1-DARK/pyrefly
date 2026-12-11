@@ -763,10 +763,8 @@ impl<'a> BindingsBuilder<'a> {
         let mut written_after_read = SmallSet::new();
         if ensure_assigned {
             if let Some(type_alias_index) = type_alias_index {
-                let mut legacy = LegacyTParamCollector::new(
-                    false,
-                    QuantifiedAnchor::TypeAlias(type_alias_index),
-                );
+                let mut legacy =
+                    LegacyTParamCollector::new(QuantifiedAnchor::TypeAlias(type_alias_index));
                 self.ensure_type_with_usage(
                     &mut value,
                     Some(&mut legacy),
@@ -775,7 +773,9 @@ impl<'a> BindingsBuilder<'a> {
                         Evaluation::Eager,
                     ),
                 );
-                tparams = Some(legacy.lookup_keys().into_boxed_slice());
+                let legacy_tparams = legacy.lookup_keys();
+                self.record_signature_scope(value.range(), &legacy_tparams);
+                tparams = Some(legacy_tparams.into_boxed_slice());
             } else if has_typeform_annotation && value.is_string_literal_expr() {
                 self.ensure_type(&mut value, None, Evaluation::Eager);
             } else {

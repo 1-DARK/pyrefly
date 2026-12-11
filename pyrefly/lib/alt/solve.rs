@@ -720,7 +720,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let mut behind_class = false;
         for scope in self.bindings().body_scopes(range) {
             let quantified = scope.legacy_tparams.iter().find_map(|key| {
-                self.get_idx(*key)
+                self.possible_legacy_tparam(*key)?
                     .parameter()
                     .filter(|q| self.is_legacy_tparam_of(q, decl))
                     .cloned()
@@ -775,11 +775,89 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    /// The type parameter that a legacy type variable of type `ty`, read at `range` in a class
-    /// or function body, names, if any.
-    pub(crate) fn legacy_tparam_in_body(&self, ty: &Type, range: TextRange) -> Option<Quantified> {
-        let enclosing = self.enclosing_legacy_tparam(range, self.legacy_type_var_decl(ty)?)?;
+    /// The answer for a name that might be a legacy type variable, or `None` if the name is a
+    /// type alias, which is never one. The key of such a name is not solved, because solving it
+    /// solves the alias, which is a cycle in the alias's own value:
+    ///     Json = <blah> | list["Json"]
+    ///                           ^^^^
+    ///                           skip solving this key so we don't try
+    ///                           to solve for Json while solving for Json
+    fn possible_legacy_tparam(
+        &self,
+        key: Idx<KeyLegacyTypeParam>,
+    ) -> Option<&LegacyTypeParameterLookup> {
+        if let LegacyTypeParamSource::ParamKeyed(def_key) = &self.bindings().get(key).source
+            && matches!(
+                self.bindings().get(*def_key),
+                Binding::TypeAlias(..) | Binding::TypeAliasRef(..)
+            )
+        {
+            return None;
+        }
+        Some(self.get_idx(key))
+    }
+
+    /// The type parameter that a legacy type variable of type `ty`, read at `range`, names, if
+    /// any. In the signature of a definition, the definition's own keys decide first: they say
+    /// which type variables the signature declares, and which ones refer to an enclosing
+    /// definition. Otherwise the innermost body that can see one decides.
+    pub(crate) fn legacy_tparam_read(&self, ty: &Type, range: TextRange) -> Option<Quantified> {
+        let decl = self.legacy_type_var_decl(ty)?;
+        if let Some(keys) = self.bindings().signature_legacy_tparams(range)
+            && let Some(quantified) = keys.iter().find_map(|key| {
+                let quantified = match self.possible_legacy_tparam(*key)? {
+                    LegacyTypeParameterLookup::Parameter(q) => q,
+                    LegacyTypeParameterLookup::NotParameter(Type::QuantifiedValue(q)) => &**q,
+                    LegacyTypeParameterLookup::NotParameter(_) => return None,
+                };
+                self.is_legacy_tparam_of(quantified, decl)
+                    .then(|| quantified.clone())
+            })
+        {
+            return Some(quantified);
+        }
+        let enclosing = self.enclosing_legacy_tparam(range, decl)?;
         enclosing.visible_in_body().then_some(enclosing.quantified)
+    }
+
+    /// The legacy type parameters of a definition, reporting each one if the definition also has
+    /// scoped type parameters, which they must not be mixed with. A type variable that the
+    /// signature spells two ways (`T` and `foo.T`) is one type parameter, the first one, which
+    /// is also the one that `legacy_tparam_read` gives for both spellings.
+    pub(crate) fn legacy_type_params(
+        &self,
+        legacy: &[Idx<KeyLegacyTypeParam>],
+        has_scoped_tparams: bool,
+        errors: &ErrorCollector,
+    ) -> Vec<Quantified> {
+        let mut tparams: Vec<Quantified> = Vec::new();
+        for key in legacy {
+            let Some(q) = self
+                .possible_legacy_tparam(*key)
+                .and_then(|lookup| lookup.parameter())
+            else {
+                continue;
+            };
+            if let QuantifiedOrigin::ScopedLegacy(decl) = &q.identity().origin
+                && tparams.iter().any(|p| self.is_legacy_tparam_of(p, decl))
+            {
+                continue;
+            }
+            if has_scoped_tparams {
+                let range = self.bindings().idx_to_key(*key).range();
+                self.error(
+                    errors,
+                    range,
+                    ErrorKind::InvalidTypeVar,
+                    format!(
+                        "Type parameter `{}` is not included in the type parameter list",
+                        self.module().code_at(range)
+                    ),
+                );
+            }
+            tparams.push(q.clone());
+        }
+        tparams
     }
 
     /// Report a PEP 695 type parameter that has the name of a legacy type parameter of an
@@ -800,7 +878,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     .module()
                     .code_at(self.bindings().idx_to_key(*key).range())
                     == name.as_str()
-                    && self.get_idx(*key).parameter().is_some()
+                    && self
+                        .possible_legacy_tparam(*key)
+                        .is_some_and(|lookup| lookup.parameter().is_some())
             })
         });
         if shadows {
@@ -2330,29 +2410,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     fn create_legacy_type_params(&self, keys: &[Idx<KeyLegacyTypeParam>]) -> Vec<Quantified> {
         keys.iter()
-            .filter_map(|key| {
-                if let LegacyTypeParamSource::ParamKeyed(def_key) =
-                    &self.bindings().get(*key).source
-                    && matches!(
-                        self.bindings().get(*def_key),
-                        Binding::TypeAlias(..) | Binding::TypeAliasRef(..)
-                    )
-                {
-                    // In the bindings phase, we were unable to determine whether this key
-                    // pointed to a legacy type parameter, so we created a
-                    // BindingLegacyTypeParam to defer the decision until the answers
-                    // phase. We now know that this is a type alias, so we can immediately
-                    // return None to indicate that this isn't a type param. Importantly,
-                    // we skip solving the binding to avoid a cycle in a recursive alias:
-                    //     Json = <blah> | list["Json"]
-                    //                           ^^^^
-                    //                           skip solving this binding so we don't try
-                    //                           to solve for Json while solving for Json
-                    None
-                } else {
-                    self.get_idx(*key).parameter().cloned()
-                }
-            })
+            .filter_map(|key| self.possible_legacy_tparam(*key)?.parameter().cloned())
             .collect()
     }
 
@@ -4117,6 +4175,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 expr,
                 problem,
             } => {
+                // The class-scope fallback already reports a class-body name that is not a type.
+                if self.bindings().class_scope_fallback(range).is_some() {
+                    let read = self.get_read(ShortIdentifier::from_text_range(range));
+                    if self.class_scope_fallback(read.ty(), range).is_some() {
+                        return EmptyAnswer;
+                    }
+                }
                 // A call expression is exempt if its result is a type-like
                 // value (TypeVar, class metatype) or its callable is a class
                 // constructor. Non-call expressions are never exempt.
@@ -7647,55 +7712,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         type_info
     }
 
-    /// Handle `Binding::PossibleLegacyTParam` in binding_to_type_info.
-    /// The `#[inline(never)]` annotation is intentional to reduce stack frame size.
-    #[inline(never)]
-    fn binding_to_type_info_possible_legacy_tparam(
-        &self,
-        key: Idx<KeyLegacyTypeParam>,
-        has_scoped_tparams: bool,
-        errors: &ErrorCollector,
-    ) -> TypeInfo {
-        let resolve = |key: Idx<KeyLegacyTypeParam>| match self.get_idx(key) {
-            LegacyTypeParameterLookup::Parameter(p) => {
-                // This class or function has scoped (PEP 695) type parameters. Mixing legacy-style parameters is an error.
-                if has_scoped_tparams {
-                    let tparam_key = self.bindings().idx_to_key(key);
-                    self.error(
-                        errors,
-                        tparam_key.range(),
-                        ErrorKind::InvalidTypeVar,
-                        format!(
-                            "Type parameter `{}` is not included in the type parameter list",
-                            self.module().display(&tparam_key.0)
-                        ),
-                    );
-                }
-                p.clone().to_value()
-            }
-            LegacyTypeParameterLookup::NotParameter(ty) => ty.clone(),
-        };
-        match &self.bindings().get(key).source {
-            LegacyTypeParamSource::ParamKeyed(_) => TypeInfo::of_ty(resolve(key)),
-            LegacyTypeParamSource::ModuleKeyed(binding) => {
-                // `base` points at a module whose attr chain may end in a legacy type
-                // variable that needs to be replaced with a QuantifiedValue. Since the
-                // binding is for the module itself, we use the mechanism for attribute
-                // ("facet") type narrowing to change the type produced when the final
-                // attr is accessed.
-                let mut module = (*self.get_idx(binding.base)).clone();
-                let ty = resolve(key);
-                if matches!(ty, Type::QuantifiedValue(_)) {
-                    let facets = binding
-                        .attrs
-                        .mapped_ref(|a| FacetKind::Attribute(a.clone()));
-                    module = module.with_narrow(&facets, ty);
-                }
-                module
-            }
-        }
-    }
-
     /// Report a reference to a type parameter from an outer class.
     ///
     /// Kept out of line to reduce the stack frame of `binding_to_type_info`.
@@ -7793,12 +7809,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Binding::OuterClassTypeParameter(source, range) => {
                 self.binding_to_type_info_outer_class_type_parameter(*source, *range, errors)
             }
-            Binding::PossibleLegacyTParam(legacy_tparam, has_scoped_tparams) => self
-                .binding_to_type_info_possible_legacy_tparam(
-                    *legacy_tparam,
-                    *has_scoped_tparams,
-                    errors,
-                ),
             _ => {
                 // All other Bindings model `Type` level operations where we do not
                 // propagate any attribute narrows.
@@ -8099,8 +8109,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// finds with `Any` so they do not leak into later phases and produce follow-on errors.
     ///
     /// Raw legacy TypeVars indicate out-of-scope usage — in-scope ones are replaced with
-    /// `Quantified` by `LegacyTParamCollector`, and ones a callable annotation implicitly binds are
-    /// promoted by `wrap_callable_legacy_typevars`.
+    /// `Quantified` where they are interpreted as types (see `legacy_tparam_read`), and ones a
+    /// callable annotation implicitly binds are promoted by `wrap_callable_legacy_typevars`.
     pub(crate) fn check_legacy_typevar_scoping(
         &self,
         ty: &mut Type,
@@ -8279,8 +8289,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             | Binding::AssignToSubscript(..)
             | Binding::Delete(..)
             | Binding::ClearFacets(..)
-            | Binding::OuterClassTypeParameter(..)
-            | Binding::PossibleLegacyTParam(..) => {
+            | Binding::OuterClassTypeParameter(..) => {
                 // These forms require propagating attribute narrowing information, so they
                 // are handled in `binding_to_type_info`
                 self.binding_to_type_info(binding, errors).into_ty()
@@ -8964,11 +8973,16 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             // Only the quantified kinds get a kind check from the validator;
             // `Args`/`Kwargs` pass through unchanged but must be listed
             // here so they don't fall to the `_ => None` "not a type" default.
-            ty @ (Type::TypeVar(_)
-            | Type::ParamSpec(_)
-            | Type::TypeVarTuple(_)
-            | Type::Args(_)
-            | Type::Kwargs(_)) => {
+            // A type variable read is the runtime object; where it is interpreted as a type, it
+            // names the type parameter that the definitions around `range` give it, if any.
+            ty @ (Type::TypeVar(_) | Type::ParamSpec(_) | Type::TypeVarTuple(_)) => {
+                let ty = match self.legacy_tparam_read(&ty, range) {
+                    Some(q) => q.to_type(self.heap),
+                    None => ty,
+                };
+                Some(self.validate_untyped_type_var_context(ty, range, errors, context))
+            }
+            ty @ (Type::Args(_) | Type::Kwargs(_)) => {
                 Some(self.validate_untyped_type_var_context(ty, range, errors, context))
             }
             Type::Type(t) => {
@@ -9021,6 +9035,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             // to avoid a cycle.
             Type::TypeAlias(ta) if matches!(&*ta, TypeAliasData::Ref(_)) => {
                 Some(Type::UntypedAlias(ta))
+            }
+            Type::Unpack(inner, kind)
+                if let Type::TypeVarTuple(_) = &*inner
+                    && let Some(q) = self.legacy_tparam_read(&inner, range) =>
+            {
+                Some(self.heap.mk_unpack(q.to_type(self.heap), kind))
             }
             t @ Type::Unpack(..)
                 if matches!(
@@ -9501,6 +9521,22 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             // An ellipsis in a type form does not require the runtime EllipsisType class.
             // Type parameter defaults can be resolved before Stdlib is populated.
             Expr::EllipsisLiteral(_) => Type::Ellipsis,
+            // `P.args` and `P.kwargs` are type forms of the type parameter that `P` names where
+            // it is read, if any. Otherwise they are ordinary attributes, which are not types.
+            Expr::Attribute(x)
+                if (x.attr.id == "args" || x.attr.id == "kwargs")
+                    && let Some(q) = self.legacy_tparam_read(
+                        &self.expr_infer(&x.value, &self.error_swallower()),
+                        x.value.range(),
+                    )
+                    && q.kind() == QuantifiedKind::ParamSpec =>
+            {
+                if x.attr.id == "args" {
+                    self.heap.mk_args(q)
+                } else {
+                    self.heap.mk_kwargs(q)
+                }
+            }
             Expr::List(x)
                 if matches!(
                     type_form_context,

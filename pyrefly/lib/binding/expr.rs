@@ -446,11 +446,10 @@ impl<'a> BindingsBuilder<'a> {
     ///   which allow uses of nonlocals, versus mutable lookups that do not
     ///   (unless the nonlocal was explicitly mutably captured by a `global`
     ///   or `nonlocal` statement).
-    /// - An optional `tparams_lookup`, which intercepts names - but only
-    ///   in static type contexts - that map to legacy type variables. It
-    ///   is a flexible callback in order to handle not only bare name type
-    ///   variables, but also `<module>.<name>` type variables, which have
-    ///   to be modeled as attribute narrows of the module at solve time.
+    /// - An optional `tparams_lookup`, the collector of a signature that the
+    ///   name is read in, which records the names - in static type contexts
+    ///   only - that might be legacy type variables, whether bare names or the
+    ///   base of `<module>.<name>`.
     fn ensure_name_impl(
         &mut self,
         name: &Identifier,
@@ -474,13 +473,16 @@ impl<'a> BindingsBuilder<'a> {
         if let Some(shape_var) = self.shape_var(&name.id) {
             return self.insert_read(short_name, Binding::Quantified(Box::new(shape_var)));
         }
-        let lookup_result = if usage.is_static()
+        let lookup_result = self.lookup_name(Hashed::new(&name.id), usage);
+        if usage.is_static()
             && let Some((tparams_collector, tparam_id)) = tparams_lookup
         {
-            self.intercept_lookup(tparams_collector, tparam_id, usage)
-        } else {
-            self.lookup_name(Hashed::new(&name.id), usage)
-        };
+            let found = match &lookup_result {
+                NameLookupResult::Found { idx, .. } => Some(*idx),
+                NameLookupResult::NotFound => None,
+            };
+            self.collect_legacy_tparam(tparams_collector, tparam_id, found);
+        }
         match lookup_result {
             NameLookupResult::Found {
                 idx: lookup_result_idx,
@@ -1464,8 +1466,8 @@ impl<'a> BindingsBuilder<'a> {
                     && attrs.last().id != "args"
                     && attrs.last().id != "kwargs" =>
             {
-                // We intercept dotted names (e.g. `mod.T` or `pkg.mod.T`) to check if the
-                // final attribute is an imported legacy type parameter.
+                // Dotted names (e.g. `mod.T` or `pkg.mod.T`) are collected in case the final
+                // attribute is an imported legacy type variable.
                 //
                 // The value part of an attribute access is a module/object reference,
                 // not a type annotation. For example, in `x: pd.DataFrame`, `pd` is a
@@ -1487,22 +1489,16 @@ impl<'a> BindingsBuilder<'a> {
                 if let Expr::Name(name_expr) = &**value
                     && (attr.id == "args" || attr.id == "kwargs") =>
             {
-                // P.args / P.kwargs: resolve P through the legacy tparam collector if P
-                // is already there (e.g. from `Callable[P, ...]`), but do NOT add P as
-                // a new legacy type parameter. This prevents P from being incorrectly
-                // introduced as a tparam when it is only referenced via P.args/P.kwargs
-                // without being bound by a Callable parameter.
+                // P.args / P.kwargs do not declare `P` as a type parameter: solving resolves
+                // `P` to one that the signature declares elsewhere (e.g. in `Callable[P, ...]`)
+                // or that an enclosing definition declares.
                 let name = Ast::expr_name_identifier(name_expr.clone());
-                let id = LegacyTParamId::Name(name.clone());
-                let resolved = tparams_builder
-                    .as_deref_mut()
-                    .and_then(|tb| self.try_intercept_lookup(tb, &id));
                 // Same as above: args/kwargs attribute values are not type references.
                 let mut attr_value_usage = match *usage {
                     Usage::Static(..) => usage.as_static_value(),
                     ref u => u.clone(),
                 };
-                self.ensure_name(&name, &mut attr_value_usage, resolved.and(tparams_builder));
+                self.ensure_name(&name, &mut attr_value_usage, None);
             }
             Expr::BinOp(ExprBinOp {
                 left,

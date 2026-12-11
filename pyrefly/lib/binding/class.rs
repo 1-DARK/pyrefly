@@ -316,10 +316,9 @@ impl<'a> BindingsBuilder<'a> {
             .unwrap_or_default();
         // The bases are evaluated in the annotation scope, where the type parameters are bound.
         let synthesized_base_classes = self.prescan_synthesized_bases(&mut x, parent);
-        let mut legacy = LegacyTParamCollector::new(
-            x.type_params.is_some(),
-            QuantifiedAnchor::Class(class_indices.def_index),
-        );
+        let mut legacy =
+            LegacyTParamCollector::new(QuantifiedAnchor::Class(class_indices.def_index));
+        let bases_range = x.arguments.as_ref().map(|arguments| arguments.range);
         let bases = x.bases().map(|base| {
             let mut base = base.clone();
             if self.shape_comments.annotations.contains_key(&base.range())
@@ -501,6 +500,9 @@ impl<'a> BindingsBuilder<'a> {
         // The bases, decorators and type parameters lie outside the body, so `Self` in them
         // refers to an enclosing class, and a type variable in them to an enclosing definition.
         let legacy_tparams = legacy.lookup_keys();
+        if let Some(bases_range) = bases_range {
+            self.record_signature_scope(bases_range, &legacy_tparams);
+        }
         self.record_body_scope(
             &body,
             Some(class_indices.class_idx),
