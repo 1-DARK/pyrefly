@@ -1509,6 +1509,138 @@ lib.py:5:     renamed = 2
     );
 }
 
+// Bug: from the module attribute in the consumer, rename finds only the declaration in `lib`, and
+// not the uses of the name in `lib`.
+#[test]
+fn test_rename_module_attribute_updates_module_uses() {
+    let lib = "def target(): pass\nx = target()\ndef g():\n    return target()\n";
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[("lib.py", lib), ("main.py", "import lib\nlib.target()\n")],
+            "target"
+        ),
+        r#"From lib.py:1:5, lib.py:2:5, lib.py:4:12:
+lib.py:1: def renamed(): pass
+lib.py:2: x = renamed()
+lib.py:4:     return renamed()
+main.py:2: lib.renamed()
+
+From main.py:2:5:
+lib.py:1: def renamed(): pass
+main.py:2: lib.renamed()
+"#,
+    );
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                ("lib.py", lib),
+                ("main.py", "import lib as L\nL.target()\n")
+            ],
+            "target"
+        ),
+        r#"From lib.py:1:5, lib.py:2:5, lib.py:4:12:
+lib.py:1: def renamed(): pass
+lib.py:2: x = renamed()
+lib.py:4:     return renamed()
+main.py:2: L.renamed()
+
+From main.py:2:3:
+lib.py:1: def renamed(): pass
+main.py:2: L.renamed()
+"#,
+    );
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                ("pkg/__init__.py", ""),
+                ("pkg/mod.py", lib),
+                ("main.py", "from pkg import mod\nmod.target()\n")
+            ],
+            "target"
+        ),
+        r#"From pkg/mod.py:1:5, pkg/mod.py:2:5, pkg/mod.py:4:12:
+main.py:2: mod.renamed()
+pkg/mod.py:1: def renamed(): pass
+pkg/mod.py:2: x = renamed()
+pkg/mod.py:4:     return renamed()
+
+From main.py:2:5:
+main.py:2: mod.renamed()
+pkg/mod.py:1: def renamed(): pass
+"#,
+    );
+}
+
+/// A local variable in `lib` with the name of the module attribute is another symbol.
+#[test]
+fn test_rename_module_attribute_keeps_shadowing_local() {
+    let lib = "def target(): pass\ndef g():\n    target = 1\n    return target\n";
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[("lib.py", lib), ("main.py", "import lib\nlib.target()\n")],
+            "target"
+        ),
+        r#"From lib.py:1:5, main.py:2:5:
+lib.py:1: def renamed(): pass
+main.py:2: lib.renamed()
+
+From lib.py:3:5, lib.py:4:12:
+lib.py:3:     renamed = 1
+lib.py:4:     return renamed
+"#,
+    );
+}
+
+// Bug: find references misses the use in `x = target()`.
+/// Find references from a module attribute, from the module that imports it.
+#[test]
+fn test_references_from_module_attribute() {
+    let root = TempDir::new().unwrap();
+    let lib = "def target(): pass\nx = target()\n";
+    let main = "import lib\nlib.target()\n";
+    let mut env = TestEnv::new().with_default_require_level(Require::Everything);
+    for (module, code) in [("lib", lib), ("main", main)] {
+        let path = root.path().join(format!("{module}.py"));
+        fs::write(&path, code).unwrap();
+        env.add_real_path(module, path);
+    }
+    let (state, handle) = env.to_state();
+    let main_handle = handle("main");
+    let mut transaction = state.transaction();
+    let definition = transaction
+        .find_definition(
+            &main_handle,
+            TextSize::try_from(main.rfind("target").unwrap()).unwrap(),
+            FindPreference::default(),
+        )
+        .unwrap()
+        .first()
+        .clone();
+    let references = transaction
+        .find_global_references_from_definition(
+            *main_handle.sys_info(),
+            definition.metadata,
+            TextRangeWithModule::new(definition.module, definition.definition_range),
+            ReferenceOptions::all(true),
+        )
+        .unwrap();
+    let mut lines = references
+        .iter()
+        .flat_map(|(module, ranges)| {
+            ranges.iter().map(|range| {
+                let line = module
+                    .code_at(TextRange::up_to(range.start()))
+                    .matches('\n')
+                    .count()
+                    + 1;
+                format!("{}:{line}", module.name())
+            })
+        })
+        .collect::<Vec<_>>();
+    lines.sort();
+    assert_eq!(lines, ["lib:1", "main:2"]);
+}
+
 #[test]
 fn test_rename_reassigned_later_annotation() {
     let source = "value = 1\nvalue: int = 2\nprint(value)\n";
