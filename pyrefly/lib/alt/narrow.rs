@@ -26,6 +26,7 @@ use pyrefly_types::simplify::intersect;
 use pyrefly_types::simplify::simplify_tuples;
 use pyrefly_types::tuple::Tuple;
 use pyrefly_types::type_alias::TypeAliasData;
+use pyrefly_types::type_info::JoinBase;
 use pyrefly_types::type_info::JoinStyle;
 use pyrefly_types::type_info::TypeInfo;
 use pyrefly_types::type_var::Restriction;
@@ -2640,7 +2641,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 &|tys| self.unions(tys),
                 &|got, want| self.is_subset_eq(got, want),
                 self,
-                JoinStyle::NarrowOf(type_info),
+                JoinStyle::NarrowOf(JoinBase {
+                    info: type_info,
+                    facet_ty: &|info, facets| {
+                        self.get_facet_chain_type(info, &FacetChain::new(facets.clone()), range)
+                    },
+                }),
                 None,
             ),
         }

@@ -31,6 +31,7 @@ use pyrefly_types::dimension::Int;
 use pyrefly_types::dimension::gradual_size;
 use pyrefly_types::display::TypeDisplayContext;
 use pyrefly_types::env::TypeEnv;
+use pyrefly_types::facet::FacetChain;
 use pyrefly_types::facet::FacetKind;
 use pyrefly_types::function::BodyKind;
 use pyrefly_types::identity::IdentityIgnored;
@@ -57,6 +58,7 @@ use pyrefly_types::type_alias::TypeAliasData;
 use pyrefly_types::type_alias::TypeAliasIndex;
 use pyrefly_types::type_alias::TypeAliasRef;
 use pyrefly_types::type_alias::TypeAliasStyle;
+use pyrefly_types::type_info::JoinBase;
 use pyrefly_types::type_info::JoinStyle;
 use pyrefly_types::type_info::TypeInfo;
 use pyrefly_types::type_info::WrittenFacets;
@@ -7180,12 +7182,20 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             }
             written
         });
+        // A join has no position of its own, so the facets of its base are looked up at a
+        // synthesized one, as narrowing looks up attributes.
+        let facet_ty = |info: &TypeInfo, facets: &Vec1<FacetKind>| {
+            self.get_facet_chain_type(info, &FacetChain::new(facets.clone()), TextRange::default())
+        };
         TypeInfo::join(
             answers,
             &|ts| self.unions(ts),
             &|got, want| self.is_subset_eq(got, want),
             self,
-            base,
+            base.map(|info| JoinBase {
+                info,
+                facet_ty: &facet_ty,
+            }),
             written_facets.as_ref(),
         )
     }

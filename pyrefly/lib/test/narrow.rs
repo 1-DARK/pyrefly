@@ -5170,6 +5170,54 @@ def f(t: int | None, s: int | None, flag: bool) -> None:
 "#,
 );
 
+// A facet narrow joins with the paths that leave the facet alone as a name's narrow does: the
+// facet's own type absorbs the narrow when it is `Any`.
+testcase!(
+    test_facet_narrow_join_keeps_unknown_facet,
+    r#"
+from typing import Any, assert_type
+class Foo:
+    x: int | None
+def f(foo, bar: Any, baz: Foo) -> None:
+    if foo.x is None:
+        pass
+    assert_type(foo.x, Any)
+    if bar.x is None:
+        pass
+    assert_type(bar.x, Any)
+    if foo.y is None:
+        foo.y = 1
+    assert_type(foo.y, Any)
+    if baz.x is None:
+        pass
+    assert_type(baz.x, int | None)
+"#,
+);
+
+// A join of narrows simplifies to the type before them only when that type contains no `Any`,
+// which would be a subset of the join whatever the branches narrowed.
+testcase!(
+    test_narrow_join_keeps_narrows_of_unknown_union,
+    r#"
+from typing import assert_type, Any
+from missing_module import Foo  # E: Cannot find module `missing_module`
+def f(x: Foo | None, flag: bool) -> None:
+    if flag:
+        assert x is not None
+    else:
+        assert x is not None
+    assert_type(x, Any)
+class Bar:
+    foo: Foo | None
+    async def setup(self) -> None: ...
+    async def g(self) -> None:
+        if self.foo is None:
+            await self.setup()
+            assert self.foo is not None
+        assert_type(self.foo, Any)
+"#,
+);
+
 testcase!(
     test_isclass_typeform_class_info,
     r#"

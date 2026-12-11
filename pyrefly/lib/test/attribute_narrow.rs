@@ -820,9 +820,9 @@ def f(foo: Foo):
         (isinstance(foo.x, Bar) and isinstance(foo.x.x, Bar))
         or isinstance(foo.x.x, Baz)
     ):
-        # The second operand runs where the first is false, which narrows `foo.x` too: to `Foo`
-        # where `foo.x` is not a `Bar`.
-        reveal_type(foo)  # E: revealed type: Foo (_.x: Bar | Foo, _.x.x: Bar | Baz)
+        # The second operand runs where the first is false: there `foo.x` may be a `Bar` (when only
+        # `foo.x.x` failed its test) or not, so `foo.x` joins back to its declared type `Foo`.
+        reveal_type(foo)  # E: revealed type: Foo (_.x: Foo, _.x.x: Bar | Baz)
 "#,
 );
 
