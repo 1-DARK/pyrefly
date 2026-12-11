@@ -491,6 +491,18 @@ pub(crate) struct SlotEntry {
     pub(crate) class_idx: Idx<KeyClass>,
 }
 
+/// The body of a class or function, from its first statement to its last. The decorators,
+/// bases, signature and type parameters of the definition lie outside it.
+#[derive(Debug)]
+pub(crate) struct BodyScope {
+    pub(crate) range: TextRange,
+    /// The class whose body this is, or `None` for a function body.
+    pub(crate) class: Option<Idx<KeyClass>>,
+    /// The names in the bases or signature that might be legacy type variables, and so type
+    /// parameters of the definition. Solving decides which ones are.
+    pub(crate) legacy_tparams: Box<[Idx<KeyLegacyTypeParam>]>,
+}
+
 #[derive(Debug)]
 pub(crate) struct Bindings {
     module_info: Module,
@@ -547,13 +559,10 @@ pub(crate) struct Bindings {
     owned_lambda_params: SmallMap<Idx<Key>, Vec<LambdaParamId>>,
     /// Context-dependent parameter reads reached through forwards and narrowing joins.
     lambda_parameter_derived: OnceLock<FxHashMap<Idx<Key>, LambdaParamId>>,
-    /// Class body ranges paired with class indices. Used by the solver to
-    /// recover the enclosing class for an expression that resolves to
-    /// `typing.Self`, without needing a per-`Self`-use bind-time key.
-    /// Populated in source order (parent class bodies before nested ones),
-    /// so a reverse iteration with "first containing range" yields the
-    /// innermost enclosing class.
-    class_scopes: Vec<(TextRange, Idx<KeyClass>)>,
+    /// The bodies of every class and of every function whose signature uses a possible legacy
+    /// type variable. Populated in source order (enclosing bodies before nested ones), so a
+    /// reverse iteration over the entries containing a range yields the innermost body first.
+    body_scopes: Vec<BodyScope>,
     /// Call expressions in the base class lists of `class` statements, paired with the classes
     /// they belong to. Call bases never nest, so at most one entry contains a given range.
     call_base_classes: Vec<(TextRange, ClassDefId)>,
@@ -698,11 +707,8 @@ pub(crate) struct BindingsBuilder<'a> {
     /// For each class, the first declaration of each parameter name of the `__new__` and
     /// `__init__` in its body, except the receiver. Filled only with `linked_definitions`.
     constructor_parameters: SmallMap<Idx<KeyClass>, SmallMap<Name, TextRange>>,
-    /// Class body ranges paired with class indices, populated as
-    /// `class_def_inner` enters each class body. The solver uses this to
-    /// recover the enclosing class for a given expression range without
-    /// needing a per-`Self`-use bind-time key.
-    pub(crate) class_scopes: Vec<(TextRange, Idx<KeyClass>)>,
+    /// See `BindingsInner::body_scopes`.
+    pub(crate) body_scopes: Vec<BodyScope>,
     /// Call bases of `class` statements, paired with their classes' definition indices.
     pub(crate) call_base_classes: Vec<(TextRange, ClassDefId)>,
     class_field_definitions: SmallMap<Idx<Key>, KeyClassField>,
@@ -954,15 +960,17 @@ impl Bindings {
     /// Returns the innermost class whose body range contains `range`, or
     /// `None` if `range` is not inside any class body. Used by the solver
     /// to anchor `typing.Self` references to the enclosing class.
-    ///
-    /// `class_scopes` is populated in source/visit order, so reverse
-    /// iteration yields the most-recently-pushed (innermost) class first.
     pub(crate) fn enclosing_class(&self, range: TextRange) -> Option<Idx<KeyClass>> {
-        self.class_scopes
+        self.body_scopes(range).find_map(|scope| scope.class)
+    }
+
+    /// The class and function bodies that contain `range`, innermost first.
+    pub(crate) fn body_scopes(&self, range: TextRange) -> impl Iterator<Item = &BodyScope> {
+        let range = self.shape_declarations.annotation_range(range);
+        self.body_scopes
             .iter()
             .rev()
-            .find(|(r, _)| r.contains_range(range))
-            .map(|(_, idx)| *idx)
+            .filter(move |scope| scope.range.contains_range(range))
     }
 
     /// Whether this module contains any ordinary call-expression bases.
@@ -1315,7 +1323,7 @@ impl Bindings {
             linked_definitions: enable_trace.then(SmallMap::new),
             overload_chain_parameters: SmallMap::new(),
             constructor_parameters: SmallMap::new(),
-            class_scopes: Vec::new(),
+            body_scopes: Vec::new(),
             call_base_classes: Vec::new(),
             class_field_definitions: SmallMap::new(),
             parameter_definitions: SmallSet::new(),
@@ -1487,7 +1495,7 @@ impl Bindings {
             lambda_yield_keys: builder.lambda_yield_keys,
             owned_lambda_params: builder.owned_lambda_params,
             lambda_parameter_derived: OnceLock::new(),
-            class_scopes: builder.class_scopes,
+            body_scopes: builder.body_scopes,
             call_base_classes: builder.call_base_classes,
             class_field_definitions: builder.class_field_definitions,
             parameter_definitions: builder.parameter_definitions,
@@ -3854,7 +3862,6 @@ impl Ranged for LegacyTParamId {
 /// A name we found that might either be a legacy type variable or be a module
 /// that has a legacy type variable as an attribute.
 struct PossibleTParam {
-    id: LegacyTParamId,
     idx: Idx<Key>,
     tparam_idx: Idx<KeyLegacyTypeParam>,
     initialized: InitializationStatus,
@@ -4018,10 +4025,7 @@ impl<'a> BindingsBuilder<'a> {
             } => {
                 self.mark_does_not_pin_if_first_use(original_idx);
                 // An implicit builtin is never a legacy type variable (the `builtins` module
-                // defines no `TypeVar`s), so don't intercept it as a possible tparam. Doing so
-                // would add a `PossibleLegacyTParam` entry to this scope's static that shadows
-                // the module's `ImplicitBuiltinImport`, hiding the name's builtin-ness from
-                // special-export lookups (e.g. a `bool`/`isinstance` argument).
+                // defines no `TypeVar`s), so don't intercept it as a possible tparam.
                 if self.scopes.is_implicit_builtin_name(&name.id) {
                     return TParamLookupResult::NotTParam {
                         idx: original_idx,
@@ -4030,15 +4034,11 @@ impl<'a> BindingsBuilder<'a> {
                         class_scope_fallback,
                     };
                 }
-                let shadows_enclosing_annotation_scope = self
-                    .scopes
-                    .legacy_tparam_shadows_enclosing_annotation_scope(&name.id);
                 match self.lookup_legacy_tparam_from_idx(
                     id,
                     original_idx,
                     initialized.clone(),
                     has_scoped_type_params,
-                    shadows_enclosing_annotation_scope,
                     class_scope_fallback,
                     anchor,
                 ) {
@@ -4146,20 +4146,10 @@ impl<'a> BindingsBuilder<'a> {
         original_idx: Idx<Key>,
         initialized: InitializationStatus,
         has_scoped_type_params: bool,
-        shadows_enclosing_annotation_scope: bool,
         class_scope_fallback: Option<Idx<Key>>,
         anchor: AnchorIndex,
     ) -> Option<PossibleTParam> {
-        let (mut original_idx, mut original_binding) = self.get_original_binding(original_idx)?;
-        if shadows_enclosing_annotation_scope {
-            // If we know that the current scope shadows (i.e., re-defines) a legacy tparam from an
-            // enclosing scope, then we need to create a fresh legacy tparam rather than reusing
-            // the one from the enclosing scope.
-            while let Some(Binding::PossibleLegacyTParam(tparam_idx, ..)) = original_binding {
-                (original_idx, original_binding) =
-                    self.get_original_binding(self.idx_to_binding(*tparam_idx)?.idx())?;
-            }
-        }
+        let (original_idx, original_binding) = self.get_original_binding(original_idx)?;
         // If we found a potential legacy type variable, first insert the key / binding pair
         // for the raw lookup, then insert another key / binding pair for the
         // `CheckLegacyTypeParam`, and return the `Idx<Key>`.
@@ -4167,14 +4157,9 @@ impl<'a> BindingsBuilder<'a> {
             .map(|(k, source)| self.insert_binding(k, BindingLegacyTypeParam { anchor, source }))?;
         let idx = self.insert_binding(
             id.as_possible_legacy_tparam_key(),
-            Binding::PossibleLegacyTParam(
-                tparam_idx,
-                has_scoped_type_params,
-                shadows_enclosing_annotation_scope,
-            ),
+            Binding::PossibleLegacyTParam(tparam_idx, has_scoped_type_params),
         );
         Some(PossibleTParam {
-            id,
             idx,
             tparam_idx,
             initialized,
@@ -4216,13 +4201,7 @@ impl<'a> BindingsBuilder<'a> {
                 Some(_) => None,
             },
             LegacyTParamId::Attr(_, attrs) => match binding {
-                // Allow chaining onto an enclosing class scope's `PossibleLegacyTParam`
-                // (`class C(Generic[mod.T]):`) so methods inside `C` can also quantify
-                // over additional `TypeVar` attributes on `mod` (`def f(self, y: mod.U):`).
-                Some(
-                    Binding::Module(..) | Binding::Import(..) | Binding::PossibleLegacyTParam(..),
-                )
-                | None => Some((
+                Some(Binding::Module(..) | Binding::Import(..)) | None => Some((
                     KeyLegacyTypeParam(ShortIdentifier::new(attrs.last())),
                     LegacyTypeParamSource::ModuleKeyed(Box::new(LegacyTypeParamModule {
                         base: original_idx,
@@ -4234,32 +4213,19 @@ impl<'a> BindingsBuilder<'a> {
         }
     }
 
-    /// Add `Definition` bindings to a class or function body scope for all the names
-    /// referenced in the function parameter/return annotations or the class bases.
-    ///
-    /// We do this so that AnswersSolver has the opportunity to determine whether any
-    /// of those names point at legacy (pre-PEP-695) type variable declarations, in which
-    /// case the name should be treated as a Quantified type parameter inside this scope.
-    pub(crate) fn add_name_definitions(&mut self, legacy_tparams: &LegacyTParamCollector) {
-        // Module attributes sharing a base are chained so that each subsequent possible legacy
-        // type parameter points at the previous.
-        let mut module_heads: SmallMap<Name, Idx<Key>> = SmallMap::new();
-        for entry in legacy_tparams.legacy_tparams.values() {
-            if let TParamLookupResult::MaybeTParam(possible_tparam) = entry {
-                if let LegacyTypeParamSource::ModuleKeyed(module) = &mut self
-                    .idx_to_binding_mut(possible_tparam.tparam_idx)
-                    .expect("a possible legacy type parameter should have a binding")
-                    .source
-                {
-                    let base = possible_tparam.id.as_identifier().id.clone();
-                    if let Some(prior) = module_heads.insert(base, possible_tparam.idx) {
-                        module.base = prior;
-                    }
-                }
-                self.scopes.add_possible_legacy_tparam_to_current_static(
-                    possible_tparam.id.as_identifier(),
-                );
-            }
+    /// Record the body of a class or function, unless it is empty.
+    pub(crate) fn record_body_scope(
+        &mut self,
+        body: &[Stmt],
+        class: Option<Idx<KeyClass>>,
+        legacy_tparams: Box<[Idx<KeyLegacyTypeParam>]>,
+    ) {
+        if let (Some(first), Some(last)) = (body.first(), body.last()) {
+            self.body_scopes.push(BodyScope {
+                range: first.range().cover(last.range()),
+                class,
+                legacy_tparams,
+            });
         }
     }
 

@@ -314,8 +314,6 @@ enum StaticStyle {
     MergeableImport,
     /// I am an implicit fallback import from `builtins` or `__builtins__`.
     ImplicitBuiltinImport(ModuleName),
-    /// I am a name that might be a scoped legacy type parameter.
-    PossibleLegacyTParam,
 }
 
 /// Information about a mutable capture.
@@ -371,7 +369,6 @@ impl StaticStyle {
             | Self::ImplicitGlobal
             | Self::MergeableImport
             | Self::ImplicitBuiltinImport(_)
-            | Self::PossibleLegacyTParam
             | Self::ScopedTypeParam => None,
         }
     }
@@ -445,7 +442,6 @@ impl StaticInfo {
             StaticStyle::SingleDef(..) | StaticStyle::ScopedTypeParam => {
                 Key::Definition(short_identifier())
             }
-            StaticStyle::PossibleLegacyTParam => Key::PossibleLegacyTParam(self.range),
         }
     }
 
@@ -526,30 +522,22 @@ impl Static {
                     found.last_range = last_range;
                 }
                 found.sites = found.sites.merge(sites);
-                if matches!(style, StaticStyle::PossibleLegacyTParam) {
-                    // Static scopes are keyed by name, so `foo.T` and `foo.P` must share the
-                    // `foo` entry. The caller links their bindings before each upsert, making
-                    // the last entry the chain head while preserving all attribute narrows.
-                    found.style = style;
-                    found.range = range;
-                } else {
-                    let annotation = found.annotation().or_else(|| style.annotation());
-                    // This logic is hit when a name is a parameter
-                    //
-                    // We try to handle parameters that are also bound by the body in the same way that `Definitions`
-                    // would have handled an assignment that preceded all other definitions:
-                    // - A parameter that only gets deleted is similar to a single-assignment name.
-                    // - A mutable capture that is also a parameter is illegal, but for consistency
-                    //   we treat it like a mutable capture.
-                    match &style {
-                        StaticStyle::Delete => {}
-                        StaticStyle::MutableCapture(..) => {
-                            found.style = style;
-                            found.range = range;
-                        }
-                        _ => {
-                            found.style = StaticStyle::Anywhere(annotation);
-                        }
+                let annotation = found.annotation().or_else(|| style.annotation());
+                // This logic is hit when a name is a parameter
+                //
+                // We try to handle parameters that are also bound by the body in the same way that `Definitions`
+                // would have handled an assignment that preceded all other definitions:
+                // - A parameter that only gets deleted is similar to a single-assignment name.
+                // - A mutable capture that is also a parameter is illegal, but for consistency
+                //   we treat it like a mutable capture.
+                match &style {
+                    StaticStyle::Delete => {}
+                    StaticStyle::MutableCapture(..) => {
+                        found.style = style;
+                        found.range = range;
+                    }
+                    _ => {
+                        found.style = StaticStyle::Anywhere(annotation);
                     }
                 }
             }
@@ -2821,33 +2809,6 @@ impl Scopes {
         false
     }
 
-    /// Check if a name, assumed to be a legacy type parameter, is defined as a type parameter in
-    /// any enclosing Annotation scope.
-    pub(crate) fn legacy_tparam_shadows_enclosing_annotation_scope(&self, name: &Name) -> bool {
-        match self.current().kind {
-            // A reference to a legacy tparam in a class annotation scope always re-scopes it, so
-            // any definition from an enclosing annotation scope is shadowed.
-            ScopeKind::Annotation { class_scope: true } => {
-                self.name_shadows_enclosing_annotation_scope(name)
-            }
-            ScopeKind::Annotation { class_scope: false } => {
-                // A function annotation scope can refer to an outer legacy tparam without
-                // re-scoping it unless an intervening class annotation scope blocks it.
-                self.visit_scopes(|view| {
-                    if matches!(view.scope.kind, ScopeKind::Annotation { .. })
-                        && view.static_barrier
-                    {
-                        view.scope.stat.0.get(name)
-                    } else {
-                        None
-                    }
-                })
-                .is_some()
-            }
-            _ => false,
-        }
-    }
-
     pub(crate) fn function_predecessor_info(
         &self,
         name: &Name,
@@ -3915,21 +3876,6 @@ impl Scopes {
     /// afterward or downstream lookups may panic.
     pub(crate) fn add_scoped_type_parameter_to_current_static(&mut self, name: &Identifier) {
         self.add_to_current_static(name, StaticStyle::ScopedTypeParam)
-    }
-
-    /// Add an intercepted possible legacy TParam - this is a name that's part
-    /// of the scope, but only for static type lookups, and might potentially
-    /// intercept the raw runtime value of a pre-PEP-695 legacy type variable
-    /// to turn it into a quantified type parameter.
-    pub(crate) fn add_possible_legacy_tparam_to_current_static(&mut self, name: &Identifier) {
-        // The function or class body cannot see an enclosing class scope, so it must not see
-        // a class-bound name through this entry.
-        if self.iter_rev().nth(1).is_some_and(|parent| {
-            matches!(parent.kind, ScopeKind::Class(_)) && parent.stat.0.contains_key(&name.id)
-        }) {
-            return;
-        }
-        self.add_to_current_static(name, StaticStyle::PossibleLegacyTParam)
     }
 
     /// Add a name to the current static scope.
@@ -5070,23 +5016,11 @@ impl Scopes {
                 // runtime semantics. Apply these rules only to static type usages. Non-static
                 // usages fall through to normal lookup, which follows the runtime.
                 && usage.is_static()
+                && matches!(static_info.style, StaticStyle::ScopedTypeParam)
                 {
-                    match static_info.style {
-                        StaticStyle::PossibleLegacyTParam
-                            if matches!(self.current().kind, ScopeKind::Annotation { .. }) =>
-                        {
-                            // This is a declaration of a new legacy tparam with the same name,
-                            // rather than a reference to the outer one. We return `None` so that
-                            // lookup continues to the raw type variable definition.
-                            return None;
-                        }
-                        StaticStyle::PossibleLegacyTParam | StaticStyle::ScopedTypeParam => {
-                            return Some(NameReadInfo::OuterClassTypeParameter {
-                                key: static_info.as_key(name.into_key()),
-                            });
-                        }
-                        _ => {}
-                    }
+                    return Some(NameReadInfo::OuterClassTypeParameter {
+                        key: static_info.as_key(name.into_key()),
+                    });
                 }
 
                 let flow_info = scope.flow_info(name);
@@ -5138,16 +5072,12 @@ impl Scopes {
                     let forward_ref_key = static_info.as_key(name.into_key());
                     return Some(NameReadInfo::Anywhere {
                         key: forward_ref_key,
-                        // If we look up static info from the a non-barrier scope because we didn't find
-                        // flow, it is not initialized. PossibleLegacyTParam scope entries are an
-                        // exception because they are synthesized scope entries that don't exist at all
-                        // in the runtime; we treat them as always initialized to avoid false positives
-                        // for uninitialized local checks in class bodies. A class-scope entry is
-                        // only found by a postponed read, which runs after the class body.
+                        // If we look up static info from a non-barrier scope because we didn't find
+                        // flow, it is not initialized. A class-scope entry is only found by a
+                        // postponed read, which runs after the class body.
                         initialized: if static_info.implicit_builtin_module().is_some()
                             || is_class
                             || flow_barrier > FlowBarrier::AllowFlowChecked
-                            || matches!(static_info.style, StaticStyle::PossibleLegacyTParam)
                         {
                             InitializationStatus::Initialized
                         } else {

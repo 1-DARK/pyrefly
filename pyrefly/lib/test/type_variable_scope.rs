@@ -340,11 +340,10 @@ class D(C[A]):
 );
 
 testcase!(
-    bug = "We model tparam intercepts in static scope, which shadows parents and can lead to edge case bugs involving mutable captures",
     test_shadowing_interaction_with_mutable_capture,
     r#"
 def f(x: A):  # E: `A` is uninitialized
-    nonlocal A  # Should error, but it finds the annotation scope with a fake entry for `A` as a potential tparam.
+    nonlocal A  # E: Found `A`, but it is coming from the global scope
 
 class A:
     pass
@@ -396,7 +395,6 @@ def f[X](
 );
 
 testcase!(
-    bug = "Only the spelling used in the bases makes `T` a type parameter of the class body",
     test_legacy_tparam_spelled_two_ways,
     TestEnv::one("foo", "from typing import TypeVar\nT = TypeVar('T')"),
     r#"
@@ -405,17 +403,16 @@ import foo
 from foo import T
 
 class C(Generic[foo.T]):
-    x: T  # E: Type variable `T` is not in scope
+    x: T
     def get(self) -> T: ...
 
 def f(c: C[int]):
-    assert_type(c.x, int)  # E: assert_type(Unknown, int) failed
-    assert_type(c.get(), int)  # E: assert_type(Unknown, int) failed
+    assert_type(c.x, int)
+    assert_type(c.get(), int)
     "#,
 );
 
 testcase!(
-    bug = "A nested class reuses the outer class's type variable when it is spelled differently",
     test_nested_class_reuses_legacy_tparam_spelled_differently,
     TestEnv::one("foo", "from typing import TypeVar\nT = TypeVar('T')"),
     r#"
@@ -424,7 +421,7 @@ import foo
 from foo import T
 
 class Outer(Generic[T]):
-    class Inner(Generic[foo.T]): ...
+    class Inner(Generic[foo.T]): ...  # E: shadows
     "#,
 );
 
@@ -534,11 +531,11 @@ class CustomCoercer(Generic[_Deserialized, _Serialized]):
             Type["CustomCoercer[_Deserialized, _Serialized]"],  # E: shadows
         ]
     ):
-        # The method binds new type parameters, but may not reuse the enclosing names.
+        # The method uses the type parameters of `CoercerMapping`.
         def __getitem__(
             self,
-            key: type[_Deserialized],  # E: shadows
-        ) -> type["CustomCoercer[_Deserialized, _Serialized]"]: ...  # E: shadows
+            key: type[_Deserialized],
+        ) -> type["CustomCoercer[_Deserialized, _Serialized]"]: ...
 "#,
 );
 
@@ -822,5 +819,54 @@ class Box[U: [u for u in (1, 2)]]:  # E: Expected a type form, got instance of `
 def foo[V: {k: k for k in "ab"}](v: V) -> V:  # E: Expected a type form, got instance of `dict[str, LiteralString]`
     return v
 x: [y for y in (1, 2)] = []  # E: List comprehension cannot be used in annotations
+    "#,
+);
+
+testcase!(
+    test_class_scope_fallback_to_legacy_tparam,
+    r#"
+from __future__ import annotations
+from typing import Generic, TypeVar, assert_type
+
+T = TypeVar("T")
+
+class C(Generic[T]):
+    x: T  # E: Expected a type form, got class attribute `T`  # E: `T` is not a valid type alias
+    def get(self) -> T: ...  # E: Expected a type form, got class attribute `T`
+    T = 1
+
+def f(c: C[int]):
+    assert_type(c.x, int)
+    assert_type(c.get(), int)
+    "#,
+);
+
+testcase!(
+    test_legacy_tparam_union_with_non_type_variable,
+    r#"
+from typing import TypeVar
+
+T = TypeVar("T")
+
+def f(x: T) -> T:
+    # `T` is the type variable or `int`, so it is not a type parameter here.
+    def inner() -> T:  # E: Type variable `T` is not in scope
+        return x
+    return inner()  # E: Returned type `int | Unknown` is not assignable to declared return type `T`
+
+T = int
+    "#,
+);
+
+testcase!(
+    test_scoped_tparam_shadows_legacy_tparam_by_bound_name,
+    TestEnv::one("foo", "from typing import TypeVar\nT = TypeVar('T')"),
+    r#"
+from foo import T as U
+
+def outer(x: U) -> U:
+    def inner[T](y: T) -> T: ...
+    def inner2[U](y: U) -> U: ...  # E: shadows
+    return x
     "#,
 );

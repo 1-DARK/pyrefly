@@ -655,10 +655,10 @@ impl<Ans: LookupAnswer> Solve<Ans> for KeyLegacyTypeParam {
     fn solve(
         answers: &AnswersSolver<Ans>,
         binding: &BindingLegacyTypeParam,
-        _range: TextRange,
-        _errors: &ErrorCollector,
+        range: TextRange,
+        errors: &ErrorCollector,
     ) -> SolveResult<Self> {
-        SolveResult::Answer(answers.solve_legacy_tparam(binding))
+        SolveResult::Answer(answers.solve_legacy_tparam(binding, range, errors))
     }
 
     fn promote_recursive(heap: &TypeHeap, _: Var) -> Self::Answer {

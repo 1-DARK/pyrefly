@@ -1337,3 +1337,31 @@ class C:
     class D: ...
 "#,
 );
+
+// A comment payload can lie after the signature or body that its annotation belongs to.
+testcase!(
+    test_shaped_comments_payload_typevars_past_annotation_scope,
+    shaped_env(),
+    r#"
+# enable-shape-type-comments
+from typing import Generic, TypeVar, assert_type
+from arrays import dtype, ndarray
+
+T = TypeVar("T")
+
+class Box[U = object]:
+    item: U
+
+def stub(x: ndarray[[2], dtype[T]]) -> ndarray: ...  # shaped: [2], dtype[T]
+
+class Child(Box): ...  # shaped: T
+
+class Holder(Generic[T]):
+    value: ndarray  # shaped: [2], dtype[T]
+
+def check(x: ndarray[[2], dtype[float]], c: Child[int], h: Holder[str]) -> None:
+    assert_type(stub(x), ndarray[[2], dtype[float]])
+    assert_type(c.item, int)
+    assert_type(h.value, ndarray[[2], dtype[str]])
+"#,
+);

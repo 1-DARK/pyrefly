@@ -488,7 +488,6 @@ impl<'a> BindingsBuilder<'a> {
                 class_idx: class_indices.class_idx,
             },
         );
-        self.add_name_definitions(&legacy);
 
         self.scopes.push(Scope::class_body(
             x.range,
@@ -498,16 +497,15 @@ impl<'a> BindingsBuilder<'a> {
             doc_ranges.docstring(),
         ));
         let previous_tracking = self.begin_classmethod_receivers(&body);
-        // Record the class body range for solve-time `typing.Self` resolution.
-        // We use the body extent (first..last stmt) — not `x.range` — so
-        // bases, decorators, and type params (which are evaluated in the
-        // enclosing scope) fall outside this entry. Self in class parameter defaults
-        // therefore uses an enclosing class context, not the class being declared.
-        if let (Some(first), Some(last)) = (body.first(), body.last()) {
-            let body_range = first.range().cover(last.range());
-            self.class_scopes
-                .push((body_range, class_indices.class_idx));
-        }
+        // Solving resolves `typing.Self` and legacy type parameters in the body from this entry.
+        // The bases, decorators and type parameters lie outside the body, so `Self` in them
+        // refers to an enclosing class, and a type variable in them to an enclosing definition.
+        let legacy_tparams = legacy.lookup_keys();
+        self.record_body_scope(
+            &body,
+            Some(class_indices.class_idx),
+            legacy_tparams.clone().into_boxed_slice(),
+        );
         let django_queryset_only = collect_django_queryset_only(&body);
         self.init_static_scope(&body, false);
         self.stmts(
@@ -692,7 +690,6 @@ impl<'a> BindingsBuilder<'a> {
         // parameter list, it has a shape declaration, or it names a possible legacy type variable
         // in a generic base. The type parameters themselves are always computed by its
         // `KeyTParams`, so that solving the class needs none of them.
-        let legacy_tparams = legacy.lookup_keys();
         let has_tparams = !legacy_tparams.is_empty()
             || x.type_params.is_some()
             || self.shape_declarations.declared_by(x.name.range).is_some();

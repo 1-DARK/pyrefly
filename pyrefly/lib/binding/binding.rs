@@ -3079,12 +3079,10 @@ pub(crate) enum Binding {
         )>,
     ),
     /// A name that might be a legacy type parameter. Solving this gives the Quantified type if so.
-    /// - The first `bool` flag records that this function / class has scoped type parameters, in
-    ///   which case the use of legacy type parameters is invalid; the error is reported at the
-    ///   range of whichever key it applies to.
-    /// - The second `bool` flag records whether the type parameter shadows a same-named type
-    ///   parameter from an enclosing scope, which is an error.
-    PossibleLegacyTParam(Idx<KeyLegacyTypeParam>, bool, bool),
+    /// The `bool` flag records that this function / class has scoped type parameters, in which
+    /// case the use of legacy type parameters is invalid; the error is reported at the range of
+    /// whichever key it applies to.
+    PossibleLegacyTParam(Idx<KeyLegacyTypeParam>, bool),
     /// An assignment to a name.
     NameAssign(Box<NameAssign>),
     /// A type alias (legacy, scoped, or `TypeAliasType` call).

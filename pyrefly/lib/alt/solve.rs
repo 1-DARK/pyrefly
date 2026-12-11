@@ -403,6 +403,24 @@ impl LegacyTypeParamCollector {
     }
 }
 
+/// A type parameter of a definition whose body contains a reference to its type variable.
+struct EnclosingLegacyTParam {
+    quantified: Quantified,
+    /// Whether the definition is a class.
+    of_class: bool,
+    /// Whether the body of a class nested in the definition also contains the reference.
+    behind_class: bool,
+}
+
+impl EnclosingLegacyTParam {
+    /// Whether a reference in a body sees the type parameter. A class body hides the type
+    /// parameters of enclosing classes, but not those of enclosing functions. A function
+    /// signature behind a class body is stricter (see `solve_legacy_tparam`).
+    fn visible_in_body(&self) -> bool {
+        !(self.of_class && self.behind_class)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum TypeFormContext<'a> {
     /// A type expression parsed without an enclosing annotation context.
@@ -634,24 +652,166 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// the definition uses, so it is unique per (definition, TypeVar) pair: two functions that
     /// both use an imported `T` get `Quantified`s with different identities even though they
     /// share the same module-level `TypeVar` declaration.
+    ///
+    /// A type variable that is a type parameter of an enclosing definition refers to it from a
+    /// function signature, unless a class body lies between them, and from a type alias, if a
+    /// reference in the body could see it. Otherwise it declares a new type parameter, which is
+    /// an error in class bases and function signatures.
     pub(crate) fn solve_legacy_tparam(
         &self,
         binding: &BindingLegacyTypeParam,
+        range: TextRange,
+        errors: &ErrorCollector,
     ) -> LegacyTypeParameterLookup {
         let maybe_parameter = self.legacy_tparam_value(binding);
         let ty = maybe_parameter.ty();
-        match ty.as_type_var_like() {
-            Some(x) => {
-                let identity = QuantifiedIdentity::new(
-                    self.module().key(),
-                    binding.anchor,
-                    QuantifiedOrigin::ScopedLegacy(*x.decl()),
-                );
-                LegacyTypeParameterLookup::Parameter(Quantified::from_type_var_like(
-                    x, identity, self,
-                ))
+        if let Some(decl) = self.legacy_type_var_decl(ty)
+            && let Some(enclosing) = self.enclosing_legacy_tparam(range, decl)
+        {
+            match binding.anchor.anchor {
+                // Behind any class body, even one that sees the type parameter of an enclosing
+                // function, a function signature declares a new type parameter. This differs
+                // from `visible_in_body`.
+                QuantifiedAnchor::Function(_) if !enclosing.behind_class => {
+                    return LegacyTypeParameterLookup::NotParameter(
+                        enclosing.quantified.to_value(),
+                    );
+                }
+                QuantifiedAnchor::TypeAlias(_) if enclosing.visible_in_body() => {
+                    return LegacyTypeParameterLookup::NotParameter(
+                        enclosing.quantified.to_value(),
+                    );
+                }
+                QuantifiedAnchor::TypeAlias(_) => {}
+                QuantifiedAnchor::Class(_) | QuantifiedAnchor::Function(_) => {
+                    self.error(
+                        errors,
+                        range,
+                        ErrorKind::InvalidTypeVar,
+                        format!(
+                            "Type parameter `{}` shadows a type parameter of the same name from an enclosing scope",
+                            self.module().code_at(range)
+                        ),
+                    );
+                }
+                QuantifiedAnchor::None | QuantifiedAnchor::LambdaParameter(_) => {
+                    unreachable!("a possible legacy type parameter belongs to a definition")
+                }
             }
-            None => LegacyTypeParameterLookup::NotParameter(ty.clone()),
+        }
+        let Some(x) = ty.as_type_var_like() else {
+            return LegacyTypeParameterLookup::NotParameter(ty.clone());
+        };
+        let identity = QuantifiedIdentity::new(
+            self.module().key(),
+            binding.anchor,
+            QuantifiedOrigin::ScopedLegacy(*x.decl()),
+        );
+        LegacyTypeParameterLookup::Parameter(Quantified::from_type_var_like(x, identity, self))
+    }
+
+    /// The innermost definition whose body contains `range` and that has a legacy type variable
+    /// of the variable that `decl` declares as a type parameter.
+    fn enclosing_legacy_tparam(
+        &self,
+        range: TextRange,
+        decl: &TParamDecl,
+    ) -> Option<EnclosingLegacyTParam> {
+        let mut behind_class = false;
+        for scope in self.bindings().body_scopes(range) {
+            let quantified = scope.legacy_tparams.iter().find_map(|key| {
+                self.get_idx(*key)
+                    .parameter()
+                    .filter(|q| self.is_legacy_tparam_of(q, decl))
+                    .cloned()
+            });
+            if let Some(quantified) = quantified {
+                return Some(EnclosingLegacyTParam {
+                    quantified,
+                    of_class: scope.class.is_some(),
+                    behind_class,
+                });
+            }
+            behind_class |= scope.class.is_some();
+        }
+        None
+    }
+
+    /// Whether two legacy type variable declarations assign the same variable.
+    fn declare_same_variable(&self, x: &TParamDecl, y: &TParamDecl) -> bool {
+        if x == y {
+            return true;
+        }
+        if x.module != y.module {
+            return false;
+        }
+        let x_name = &self.declaration(x.module, x.id).qname;
+        let y_name = &self.declaration(y.module, y.id).qname;
+        x_name.id() == y_name.id() && x_name.parent() == y_name.parent()
+    }
+
+    /// Whether `q` is a legacy type parameter of the variable that `decl` declares.
+    fn is_legacy_tparam_of(&self, q: &Quantified, decl: &TParamDecl) -> bool {
+        matches!(&q.identity().origin, QuantifiedOrigin::ScopedLegacy(d) if self.declare_same_variable(d, decl))
+    }
+
+    /// The declaration of the legacy type variable that a value of type `ty` is, if any. A read
+    /// of a variable from a nested function joins all of its assignments, so for a variable that
+    /// two declarations assign it is one of them, or the union of both. A union with anything
+    /// else is not a type variable.
+    fn legacy_type_var_decl<'t>(&self, ty: &'t Type) -> Option<&'t TParamDecl> {
+        match ty {
+            Type::Union(union) => {
+                let mut decls = union
+                    .members
+                    .iter()
+                    .map(|member| member.as_type_var_like().map(|x| x.decl()));
+                let first = decls.next()??;
+                decls
+                    .all(|decl| decl.is_some_and(|decl| self.declare_same_variable(first, decl)))
+                    .then_some(first)
+            }
+            _ => Some(ty.as_type_var_like()?.decl()),
+        }
+    }
+
+    /// The type parameter that a legacy type variable of type `ty`, read at `range` in a class
+    /// or function body, names, if any.
+    pub(crate) fn legacy_tparam_in_body(&self, ty: &Type, range: TextRange) -> Option<Quantified> {
+        let enclosing = self.enclosing_legacy_tparam(range, self.legacy_type_var_decl(ty)?)?;
+        enclosing.visible_in_body().then_some(enclosing.quantified)
+    }
+
+    /// Report a PEP 695 type parameter that has the name of a legacy type parameter of an
+    /// enclosing definition. Only a type variable read by name binds a name that the PEP 695
+    /// type parameter can shadow; `foo.T` binds none.
+    fn check_type_parameter_shadows_legacy_tparam(
+        &self,
+        name: &Name,
+        range: TextRange,
+        errors: &ErrorCollector,
+    ) {
+        let shadows = self.bindings().body_scopes(range).any(|scope| {
+            scope.legacy_tparams.iter().any(|key| {
+                matches!(
+                    self.bindings().get(*key).source,
+                    LegacyTypeParamSource::ParamKeyed(_)
+                ) && self
+                    .module()
+                    .code_at(self.bindings().idx_to_key(*key).range())
+                    == name.as_str()
+                    && self.get_idx(*key).parameter().is_some()
+            })
+        });
+        if shadows {
+            self.error(
+                errors,
+                range,
+                ErrorKind::InvalidTypeVar,
+                format!(
+                    "Type parameter `{name}` shadows a type parameter of the same name from an enclosing scope"
+                ),
+            );
         }
     }
 
@@ -2945,6 +3105,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
         if let Binding::PromoteForward(fwd) = binding {
             return SolveResult::Answer(self.resolve_promote_forward(*fwd));
+        }
+        if let Binding::TypeParameter(tp) = binding {
+            self.check_type_parameter_shadows_legacy_tparam(&tp.name, range, errors);
         }
         // Inline first-use pinning for NameAssign.
         let mut type_info = if let Binding::NameAssign(na) = binding
@@ -7491,7 +7654,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         &self,
         key: Idx<KeyLegacyTypeParam>,
         has_scoped_tparams: bool,
-        shadows_enclosing_annotation_scope: bool,
         errors: &ErrorCollector,
     ) -> TypeInfo {
         let resolve = |key: Idx<KeyLegacyTypeParam>| match self.get_idx(key) {
@@ -7505,18 +7667,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         ErrorKind::InvalidTypeVar,
                         format!(
                             "Type parameter `{}` is not included in the type parameter list",
-                            self.module().display(&tparam_key.0)
-                        ),
-                    );
-                }
-                if shadows_enclosing_annotation_scope {
-                    let tparam_key = self.bindings().idx_to_key(key);
-                    self.error(
-                        errors,
-                        tparam_key.range(),
-                        ErrorKind::InvalidTypeVar,
-                        format!(
-                            "Type parameter `{}` shadows a type parameter of the same name from an enclosing scope",
                             self.module().display(&tparam_key.0)
                         ),
                     );
@@ -7558,13 +7708,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ) -> TypeInfo {
         let name = match self.bindings().get(source) {
             Binding::TypeParameter(tp) => &tp.name,
-            Binding::PossibleLegacyTParam(legacy_tparam, ..) => {
-                // Preserve the raw legacy TypeVar here. Consumers of type parameter lists detect
-                // and report out-of-scope legacy TypeVars.
-                return self
-                    .get_idx(self.bindings().get(*legacy_tparam).idx())
-                    .clone();
-            }
             binding => unreachable!("out-of-scope type parameter source is {binding:?}"),
         };
         self.error(
@@ -7650,16 +7793,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Binding::OuterClassTypeParameter(source, range) => {
                 self.binding_to_type_info_outer_class_type_parameter(*source, *range, errors)
             }
-            Binding::PossibleLegacyTParam(
-                legacy_tparam,
-                has_scoped_tparams,
-                shadows_enclosing_annotation_scope,
-            ) => self.binding_to_type_info_possible_legacy_tparam(
-                *legacy_tparam,
-                *has_scoped_tparams,
-                *shadows_enclosing_annotation_scope,
-                errors,
-            ),
+            Binding::PossibleLegacyTParam(legacy_tparam, has_scoped_tparams) => self
+                .binding_to_type_info_possible_legacy_tparam(
+                    *legacy_tparam,
+                    *has_scoped_tparams,
+                    errors,
+                ),
             _ => {
                 // All other Bindings model `Type` level operations where we do not
                 // propagate any attribute narrows.
@@ -8727,7 +8866,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Untype a `typing.Self` special form by substituting the concrete
     /// `Type::SelfType` for the enclosing class. Called from
     /// `untype_opt`'s `Type::Type[SpecialForm(SelfType)]` arm. The
-    /// enclosing class is recovered from the bind-time `class_scopes`
+    /// enclosing class is recovered from the bind-time `body_scopes`
     /// side table on `Bindings`.
     fn untype_self(&self, range: TextRange, errors: &ErrorCollector) -> Type {
         let Some(class_idx) = self.bindings().enclosing_class(range) else {
@@ -8855,7 +8994,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     Type::SpecialForm(SpecialForm::SelfType) => {
                         // `typing.Self` substitutes to the concrete `SelfType` of
                         // the enclosing class, recovered from the bind-time
-                        // `class_scopes` side table on `Bindings`.
+                        // `body_scopes` side table on `Bindings`.
                         Some(self.untype_self(range, errors))
                     }
                     _ => Some(self.validate_untyped_type_var_context(*t, range, errors, context)),

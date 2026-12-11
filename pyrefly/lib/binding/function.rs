@@ -842,8 +842,19 @@ impl<'a> BindingsBuilder<'a> {
             self.bind_docstring_param_types(x, class_docstring_range, &mut legacy);
         }
 
-        self.add_name_definitions(&legacy);
         let legacy_tparams = legacy.lookup_keys();
+        // Solving resolves the legacy type parameters in the body from this entry. A body
+        // without them needs no entry, because only a class body hides the type parameters of
+        // an enclosing definition. Types in the docstring belong to the signature, so the body
+        // starts after it.
+        if !legacy_tparams.is_empty() {
+            let docstring_len = usize::from(Docstring::range_from_stmts(&x.body).is_some());
+            self.record_body_scope(
+                &x.body[docstring_len..],
+                None,
+                legacy_tparams.clone().into_boxed_slice(),
+            );
+        }
         (return_ann_with_range, legacy_tparams)
     }
 

@@ -1016,7 +1016,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Expr::Name(x) => self.expr_infer_name(x, errors, type_form_context),
             Expr::Attribute(x) => {
                 let base = self.expr_infer_impl(&x.value, None, errors, type_form_context);
-                self.attr_access_infer(x, &base, errors)
+                let result = self.attr_access_infer(x, &base, errors);
+                match self.legacy_tparam_in_body(result.ty(), x.range) {
+                    Some(q) => TypeInfo::of_ty(q.to_value()),
+                    None => result,
+                }
             }
             Expr::Subscript(x) => {
                 // TODO: We don't deal properly with hint here, we should.
@@ -1130,6 +1134,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     })
                     .emit();
                 result = fallback.clone();
+            }
+            // The fallback can find a type variable, so this comes after it.
+            if let Some(q) = self.legacy_tparam_in_body(result.ty(), x.range) {
+                result = TypeInfo::of_ty(q.to_value());
             }
             // A decorator can replace the function with a nominal instance. Deprecation
             // belongs to the declaration, not to the resulting class or its `__call__`.
