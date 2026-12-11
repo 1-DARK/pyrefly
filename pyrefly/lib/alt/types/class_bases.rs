@@ -31,7 +31,6 @@ use ruff_python_ast::Expr;
 use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
 use starlark_map::Hashed;
-use starlark_map::small_map::SmallMap;
 
 use crate::alt::answers::LookupAnswer;
 use crate::alt::answers_solver::AnswersSolver;
@@ -430,22 +429,19 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         else {
             return;
         };
-        let quantified = self
-            .bindings()
-            .get(idx)
-            .legacy_tparams
-            .iter()
-            .filter_map(|key| {
-                let parameter = self.get_idx(*key).parameter()?;
-                let value = self.legacy_tparam_value(self.bindings().get(*key));
-                Some((value.into_ty(), parameter))
-            })
-            .collect::<SmallMap<_, _>>();
+        let Some(legacy_tparams) = self.bindings().get(idx).legacy_tparams else {
+            return;
+        };
+        let tparams = self.get_idx(legacy_tparams);
         ty.transform_types_in_type_variable_positions(&mut |t| {
             if t.is_raw_legacy_type_variable()
-                && let Some(parameter) = quantified.get(t)
+                && let Some(x) = t.as_type_var_like()
+                && let Some(p) = tparams
+                    .all()
+                    .iter()
+                    .find(|p| self.is_legacy_tparam_of(&p.quantified, x.decl()))
             {
-                *t = (*parameter).clone().to_type(self.heap);
+                *t = p.quantified.clone().to_type(self.heap);
             }
         });
     }

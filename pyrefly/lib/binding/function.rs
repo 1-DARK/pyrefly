@@ -72,7 +72,7 @@ use crate::binding::binding::KeyAnnotation;
 use crate::binding::binding::KeyClass;
 use crate::binding::binding::KeyDecorator;
 use crate::binding::binding::KeyExpect;
-use crate::binding::binding::KeyLegacyTypeParam;
+use crate::binding::binding::KeyLegacyTypeParams;
 use crate::binding::binding::KeyUndecoratedFunction;
 use crate::binding::binding::LastStmt;
 use crate::binding::binding::MethodSelfKind;
@@ -792,7 +792,7 @@ impl<'a> BindingsBuilder<'a> {
         ignore_annotations: bool,
     ) -> (
         Option<(TextRange, Idx<KeyAnnotation>)>,
-        Vec<Idx<KeyLegacyTypeParam>>,
+        Option<Idx<KeyLegacyTypeParams>>,
     ) {
         if let Some(tparams) = x.type_params.as_mut() {
             if ignore_annotations {
@@ -837,7 +837,7 @@ impl<'a> BindingsBuilder<'a> {
         } else {
             self.bind_docstring_param_types(x, class_docstring_range, &mut legacy)
         };
-        let parameter_tparams = legacy.lookup_keys();
+        legacy.end_parameters();
 
         let return_ann_with_range = mem::take(&mut x.returns)
             .filter(|_| !ignore_annotations)
@@ -851,29 +851,34 @@ impl<'a> BindingsBuilder<'a> {
                 )
             });
 
-        let legacy_tparams = legacy.lookup_keys();
-        // Solving resolves the legacy type parameters in the signature and the body from these
-        // entries. A body without them needs no entry, because only a class body hides the type
+        let legacy_tparams = if legacy.has_candidates() {
+            Some(self.bind_legacy_type_params(func_name, legacy, x.type_params.is_some()))
+        } else {
+            None
+        };
+        // Solving resolves the legacy type parameters in the signature and the body from their
+        // key. A body without them needs no entry, because only a class body hides the type
         // parameters of an enclosing definition. The parameters see only the type parameters
         // that the parameters and docstring types bind, so `P.args` needs a parameter that binds
         // `P` (PEP 612). The rest of the signature, up to the body, sees all of them: the return
         // annotation, comments on it and the docstring, and the types that `__init__` reads from
         // the class docstring, which its overloads share.
-        if !legacy_tparams.is_empty() {
+        if let Some(legacy_tparams) = legacy_tparams {
             let docstring_len = usize::from(Docstring::range_from_stmts(&x.body).is_some());
             let body = &x.body[docstring_len..];
             let signature_end = body
                 .first()
                 .map_or(x.range.end(), |stmt| stmt.range().start());
-            self.record_signature_scope(x.parameters.range, &parameter_tparams);
+            self.record_signature_scope(x.parameters.range, legacy_tparams, true);
             self.record_signature_scope(
                 TextRange::new(x.parameters.range.end(), signature_end),
-                &legacy_tparams,
+                legacy_tparams,
+                false,
             );
             for range in class_docstring_type_ranges {
-                self.record_signature_scope(range, &legacy_tparams);
+                self.record_signature_scope(range, legacy_tparams, false);
             }
-            self.record_body_scope(body, None, legacy_tparams.clone().into_boxed_slice());
+            self.record_body_scope(body, None, Some(legacy_tparams));
         }
         (return_ann_with_range, legacy_tparams)
     }
@@ -1519,7 +1524,7 @@ impl<'a> BindingsBuilder<'a> {
                 calls_super_method,
                 class_key,
                 decorators: decorators.decorators,
-                legacy_tparams: legacy_tparams.into_boxed_slice(),
+                legacy_tparams,
                 parent: parent.dupe(),
                 // The solver validates a type-level DSL function by inferring expressions in
                 // its body, which only have bindings if the body was bound.

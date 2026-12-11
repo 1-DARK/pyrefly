@@ -773,9 +773,9 @@ impl<'a> BindingsBuilder<'a> {
                         Evaluation::Eager,
                     ),
                 );
-                let legacy_tparams = legacy.lookup_keys();
-                self.record_signature_scope(value.range(), &legacy_tparams);
-                tparams = Some(legacy_tparams.into_boxed_slice());
+                let legacy_tparams = self.bind_legacy_type_params(name, legacy, false);
+                self.record_signature_scope(value.range(), legacy_tparams, false);
+                tparams = Some(legacy_tparams);
             } else if has_typeform_annotation && value.is_string_literal_expr() {
                 self.ensure_type(&mut value, None, Evaluation::Eager);
             } else {
@@ -878,7 +878,6 @@ impl<'a> BindingsBuilder<'a> {
                 name_range: name.range,
                 annotation: ann,
                 expr: value,
-                legacy_tparams: tparams,
                 is_in_function_scope: self.scopes.in_function_scope(),
                 is_mutable_capture: (self.scopes.in_class_body()
                     || !self.scopes.in_module_or_class_top_level())

@@ -36,7 +36,7 @@ use crate::alt::types::class_metadata::ClassSynthesizedFields;
 use crate::alt::types::class_metadata::DjangoReverseRelationIndex;
 use crate::alt::types::decorated_function::Decorator;
 use crate::alt::types::decorated_function::UndecoratedFunction;
-use crate::alt::types::legacy_lookup::LegacyTypeParameterLookup;
+use crate::alt::types::legacy_lookup::LegacyTypeParams;
 use crate::alt::types::yields::YieldFromResult;
 use crate::alt::types::yields::YieldResult;
 use crate::binding::binding::AnnAssignHasValue;
@@ -59,7 +59,7 @@ use crate::binding::binding::BindingDecorator;
 use crate::binding::binding::BindingDjangoRelations;
 use crate::binding::binding::BindingExpect;
 use crate::binding::binding::BindingExport;
-use crate::binding::binding::BindingLegacyTypeParam;
+use crate::binding::binding::BindingLegacyTypeParams;
 use crate::binding::binding::BindingSentinelName;
 use crate::binding::binding::BindingTParamDefault;
 use crate::binding::binding::BindingTParamRestriction;
@@ -88,7 +88,7 @@ use crate::binding::binding::KeyDecorator;
 use crate::binding::binding::KeyDjangoRelations;
 use crate::binding::binding::KeyExpect;
 use crate::binding::binding::KeyExport;
-use crate::binding::binding::KeyLegacyTypeParam;
+use crate::binding::binding::KeyLegacyTypeParams;
 use crate::binding::binding::KeySentinelName;
 use crate::binding::binding::KeyTParamDefault;
 use crate::binding::binding::KeyTParamRestriction;
@@ -651,18 +651,18 @@ impl<Ans: LookupAnswer> Solve<Ans> for KeySentinelName {
     }
 }
 
-impl<Ans: LookupAnswer> Solve<Ans> for KeyLegacyTypeParam {
+impl<Ans: LookupAnswer> Solve<Ans> for KeyLegacyTypeParams {
     fn solve(
         answers: &AnswersSolver<Ans>,
-        binding: &BindingLegacyTypeParam,
-        range: TextRange,
+        binding: &BindingLegacyTypeParams,
+        _range: TextRange,
         errors: &ErrorCollector,
     ) -> SolveResult<Self> {
-        SolveResult::Answer(answers.solve_legacy_tparam(binding, range, errors))
+        SolveResult::Answer(answers.solve_legacy_type_params(binding, errors))
     }
 
-    fn promote_recursive(heap: &TypeHeap, _: Var) -> Self::Answer {
-        LegacyTypeParameterLookup::NotParameter(heap.mk_any_implicit())
+    fn promote_recursive(_heap: &TypeHeap, _: Var) -> Self::Answer {
+        LegacyTypeParams::default()
     }
 }
 

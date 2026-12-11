@@ -23,7 +23,7 @@ use crate::alt::answers_solver::AnswersSolver;
 use crate::alt::solve::TypeFormContext;
 use crate::binding::base_class::BaseClassGeneric;
 use crate::binding::base_class::BaseClassGenericKind;
-use crate::binding::binding::KeyLegacyTypeParam;
+use crate::binding::binding::KeyLegacyTypeParams;
 use crate::binding::binding::KeyTParams;
 use crate::error::collector::ErrorCollector;
 
@@ -45,13 +45,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         name: &Identifier,
         scoped_type_params: Option<&TypeParams>,
         generic_bases: &[BaseClassGeneric],
-        legacy: &[Idx<KeyLegacyTypeParam>],
+        legacy: Idx<KeyLegacyTypeParams>,
         errors: &ErrorCollector,
     ) -> TParams {
         let scoped_tparams = self.scoped_type_params(scoped_type_params);
         let legacy_tparams = self
-            .legacy_type_params(legacy, scoped_type_params.is_some(), errors)
-            .into_iter()
+            .legacy_type_params(Some(legacy))
             .collect::<SmallSet<_>>();
         let legacy_map = legacy_tparams
             .iter()

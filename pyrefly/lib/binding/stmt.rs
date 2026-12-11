@@ -1048,16 +1048,17 @@ impl<'a> BindingsBuilder<'a> {
     }
 
     fn assign_type_alias_type(&mut self, name: &ExprName, call: &mut ExprCall) {
-        let type_alias_index = self.type_alias_index(&Ast::expr_name_identifier(name.clone()));
+        let identifier = Ast::expr_name_identifier(name.clone());
+        let type_alias_index = self.type_alias_index(&identifier);
         let mut collector =
             LegacyTParamCollector::new(QuantifiedAnchor::TypeAlias(type_alias_index));
         self.ensure_type_alias_type_args(call, &mut collector);
-        let legacy_params = collector.lookup_keys();
+        let legacy_params = self.bind_legacy_type_params(&identifier, collector, false);
         let assigned = self.declare_current_idx(Key::Definition(ShortIdentifier::expr_name(name)));
         let ann = self.bind_current(&name.id, &assigned, FlowStyle::Other);
         let (value, type_params) = self.typealiastype_from_call(&name.id, call);
         if let Some(value) = &value {
-            self.record_signature_scope(value.range(), &legacy_params);
+            self.record_signature_scope(value.range(), legacy_params, false);
         }
         let key_type_alias = KeyTypeAlias(type_alias_index);
         let binding_type_alias = BindingTypeAlias::TypeAliasType {
@@ -1071,7 +1072,7 @@ impl<'a> BindingsBuilder<'a> {
             name: name.id.clone(),
             tparams: TypeAliasParams::TypeAliasType {
                 declared_params: type_params,
-                legacy_params: legacy_params.into_boxed_slice(),
+                legacy_params,
             },
             key_type_alias: idx_type_alias,
             range: call.range(),

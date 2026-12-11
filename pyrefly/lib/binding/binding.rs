@@ -39,6 +39,7 @@ use pyrefly_types::globals::ImplicitGlobal;
 use pyrefly_types::heap::TypeHeap;
 use pyrefly_types::quantified::AnchorIndex;
 use pyrefly_types::quantified::Quantified;
+use pyrefly_types::quantified::QuantifiedAnchor;
 use pyrefly_types::quantified::QuantifiedIdentity;
 use pyrefly_types::quantified::QuantifiedKind;
 use pyrefly_types::quantified::TParamDecl;
@@ -96,7 +97,7 @@ use crate::alt::types::class_metadata::ClassSynthesizedFields;
 use crate::alt::types::class_metadata::DjangoReverseRelationIndex;
 use crate::alt::types::decorated_function::Decorator;
 use crate::alt::types::decorated_function::UndecoratedFunction;
-use crate::alt::types::legacy_lookup::LegacyTypeParameterLookup;
+use crate::alt::types::legacy_lookup::LegacyTypeParams;
 use crate::alt::types::yields::YieldFromResult;
 use crate::alt::types::yields::YieldResult;
 use crate::binding::base_class::BaseClass;
@@ -142,7 +143,7 @@ assert_bytes!(KeyDjangoRelations, 0);
 assert_bytes!(KeyClassMro, 8);
 assert_bytes!(KeyClassDisjointBase, 8);
 assert_bytes!(KeyAbstractClassCheck, 8);
-assert_words!(KeyLegacyTypeParam, 1);
+assert_words!(KeyLegacyTypeParams, 1);
 assert_words!(KeyYield, 1);
 assert_words!(KeyYieldFrom, 1);
 assert_words!(KeyDecorator, 1);
@@ -154,7 +155,7 @@ assert_words!(BindingExpect, 8);
 assert_words!(BindingTypeAlias, 6);
 assert_words!(BindingAnnotation, 11);
 assert_words!(BindingClass, 10);
-assert_words!(BindingTParams, 9);
+assert_words!(BindingTParams, 8);
 assert_words!(BindingClassBaseType, 3);
 assert_words!(BindingClassMetadata, 11);
 assert_words!(BindingDjangoRelations, 2);
@@ -164,13 +165,13 @@ assert_bytes!(BindingClassDisjointBase, 4);
 assert_bytes!(BindingAbstractClassCheck, 4);
 assert_words!(BindingClassField, 11);
 assert_words!(BindingClassSynthesizedFields, 2);
-assert_bytes!(BindingLegacyTypeParam, 40);
+assert_bytes!(BindingLegacyTypeParams, 48);
 assert_words!(BindingYield, 4);
 assert_words!(BindingYieldFrom, 4);
 assert_bytes!(ReadEntry, 8);
 assert_words!(BindingDecorator, 10);
 assert_bytes!(BindingDecoratedFunction, 24);
-assert_words!(BindingUndecoratedFunction, 16);
+assert_words!(BindingUndecoratedFunction, 15);
 
 #[derive(Clone, Dupe, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum AnyIdx {
@@ -199,7 +200,7 @@ pub(crate) enum AnyIdx {
     KeyClassMro(Idx<KeyClassMro>),
     KeyClassDisjointBase(Idx<KeyClassDisjointBase>),
     KeyAbstractClassCheck(Idx<KeyAbstractClassCheck>),
-    KeyLegacyTypeParam(Idx<KeyLegacyTypeParam>),
+    KeyLegacyTypeParams(Idx<KeyLegacyTypeParams>),
     KeyYield(Idx<KeyYield>),
     KeyYieldFrom(Idx<KeyYieldFrom>),
 }
@@ -277,8 +278,8 @@ macro_rules! dispatch_anyidx {
             AnyIdx::KeyAbstractClassCheck(idx) => {
                 $self.$method::<$crate::binding::binding::KeyAbstractClassCheck>(*idx)
             }
-            AnyIdx::KeyLegacyTypeParam(idx) => {
-                $self.$method::<$crate::binding::binding::KeyLegacyTypeParam>(*idx)
+            AnyIdx::KeyLegacyTypeParams(idx) => {
+                $self.$method::<$crate::binding::binding::KeyLegacyTypeParams>(*idx)
             }
             AnyIdx::KeyTParamRestriction(idx) => {
                 $self.$method::<$crate::binding::binding::KeyTParamRestriction>(*idx)
@@ -362,8 +363,8 @@ macro_rules! dispatch_anyidx {
             AnyIdx::KeyAbstractClassCheck(idx) => {
                 $self.$method::<$crate::binding::binding::KeyAbstractClassCheck>(*idx, $($args),+)
             }
-            AnyIdx::KeyLegacyTypeParam(idx) => {
-                $self.$method::<$crate::binding::binding::KeyLegacyTypeParam>(*idx, $($args),+)
+            AnyIdx::KeyLegacyTypeParams(idx) => {
+                $self.$method::<$crate::binding::binding::KeyLegacyTypeParams>(*idx, $($args),+)
             }
             AnyIdx::KeyTParamRestriction(idx) => {
                 $self.$method::<$crate::binding::binding::KeyTParamRestriction>(*idx, $($args),+)
@@ -418,7 +419,7 @@ impl DisplayWith<Bindings> for AnyIdx {
             Self::KeyClassMro(idx) => write!(f, "{}", ctx.display(*idx)),
             Self::KeyClassDisjointBase(idx) => write!(f, "{}", ctx.display(*idx)),
             Self::KeyAbstractClassCheck(idx) => write!(f, "{}", ctx.display(*idx)),
-            Self::KeyLegacyTypeParam(idx) => write!(f, "{}", ctx.display(*idx)),
+            Self::KeyLegacyTypeParams(idx) => write!(f, "{}", ctx.display(*idx)),
             Self::KeyYield(idx) => write!(f, "{}", ctx.display(*idx)),
             Self::KeyYieldFrom(idx) => write!(f, "{}", ctx.display(*idx)),
         }
@@ -837,11 +838,11 @@ impl Keyed for KeyTParamVariance {
     }
 }
 impl Exported for KeyTParamVariance {}
-impl Keyed for KeyLegacyTypeParam {
-    type Value = BindingLegacyTypeParam;
-    type Answer = LegacyTypeParameterLookup;
+impl Keyed for KeyLegacyTypeParams {
+    type Value = BindingLegacyTypeParams;
+    type Answer = LegacyTypeParams;
     fn to_anyidx(idx: Idx<Self>) -> AnyIdx {
-        AnyIdx::KeyLegacyTypeParam(idx)
+        AnyIdx::KeyLegacyTypeParams(idx)
     }
     range_with!(|idx, bindings| bindings.idx_to_key(idx).range());
 }
@@ -2147,20 +2148,22 @@ impl DisplayWith<Module> for KeyAbstractClassCheck {
     }
 }
 
+/// The legacy type parameters of a class, function or legacy type alias, keyed by the name of the
+/// definition.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct KeyLegacyTypeParam(pub(crate) ShortIdentifier);
+pub(crate) struct KeyLegacyTypeParams(pub(crate) ShortIdentifier);
 
-impl Ranged for KeyLegacyTypeParam {
+impl Ranged for KeyLegacyTypeParams {
     fn range(&self) -> TextRange {
         self.0.range()
     }
 }
 
-impl DisplayWith<Module> for KeyLegacyTypeParam {
+impl DisplayWith<Module> for KeyLegacyTypeParams {
     fn fmt(&self, f: &mut fmt::Formatter<'_>, ctx: &Module) -> fmt::Result {
         write!(
             f,
-            "KeyLegacyTypeParam({} {})",
+            "KeyLegacyTypeParams({} {})",
             ctx.display(&self.0),
             ctx.display(&self.0.range()),
         )
@@ -2416,7 +2419,8 @@ pub(crate) struct BindingUndecoratedFunction {
     /// `true` when the body directly calls `super(...).<this function>(...)`.
     pub(crate) calls_super_method: bool,
     pub(crate) class_key: Option<Idx<KeyClass>>,
-    pub(crate) legacy_tparams: Box<[Idx<KeyLegacyTypeParam>]>,
+    /// The legacy type parameters, if the signature reads a name that could be one.
+    pub(crate) legacy_tparams: Option<Idx<KeyLegacyTypeParams>>,
     pub(crate) decorators: Box<[Idx<KeyDecorator>]>,
     pub(crate) parent: NestingContext,
     /// Parsed source for a user-defined type-level shape DSL function.
@@ -2612,14 +2616,16 @@ pub(crate) struct BranchInfo {
 
 #[derive(Clone, Debug)]
 pub(crate) enum TypeAliasParams {
-    Legacy(Option<Box<[Idx<KeyLegacyTypeParam>]>>),
+    /// The legacy type parameters of an alias that binding knows to be one. An assignment that
+    /// solving recognizes as an implicit alias has none, and collects them from its value.
+    Legacy(Option<Idx<KeyLegacyTypeParams>>),
     Scoped(Option<TypeParams>),
     /// Type parameters for a type alias created via a `TypeAliasType` call
     /// `declared_params` are the params declared via the `type_params` keyword.
-    /// `legacy_params` are all of the legacy type param usages in the alias.
+    /// `legacy_params` are the legacy type variables that the alias's value uses.
     TypeAliasType {
         declared_params: Vec<Expr>,
-        legacy_params: Box<[Idx<KeyLegacyTypeParam>]>,
+        legacy_params: Idx<KeyLegacyTypeParams>,
     },
 }
 
@@ -2642,7 +2648,6 @@ pub(crate) struct NameAssign {
     pub(crate) name_range: TextRange,
     pub(crate) annotation: Option<(AnnotationStyle, Idx<KeyAnnotation>)>,
     pub(crate) expr: Box<Expr>,
-    pub(crate) legacy_tparams: Option<Box<[Idx<KeyLegacyTypeParam>]>>,
     pub(crate) is_in_function_scope: bool,
     /// Known global/nonlocal writes outside module scope cannot take inline annotations.
     pub(crate) is_mutable_capture: bool,
@@ -3835,7 +3840,7 @@ pub(crate) struct BindingTParams {
     pub(crate) name: Identifier,
     pub(crate) scoped_type_params: Option<Box<TypeParams>>,
     pub(crate) generic_bases: Box<[BaseClassGeneric]>,
-    pub(crate) legacy_tparams: Box<[Idx<KeyLegacyTypeParam>]>,
+    pub(crate) legacy_tparams: Option<Idx<KeyLegacyTypeParams>>,
 }
 
 impl DisplayWith<Bindings> for BindingTParams {
@@ -4274,13 +4279,34 @@ impl DisplayWith<Bindings> for BindingAbstractClassCheck {
     }
 }
 
+/// The names in the signature or bases of a class, function or legacy type alias that may be
+/// legacy type variables (`T = typing.TypeVar("T")`), and so legacy type parameters of the
+/// definition. Solving decides which ones are (see `AnswersSolver::solve_legacy_type_params`).
 #[derive(Clone, Debug)]
-/// A name in the signature or bases of a definition that may be a legacy type parameter
-/// (`T = typing.TypeVar("T")`) of that definition.
-pub(crate) struct BindingLegacyTypeParam {
-    /// The definition and the position of the name among the names that the definition's
-    /// collector met, which identify the `Quantified` if the name is a type variable.
-    pub(crate) anchor: AnchorIndex,
+pub(crate) struct BindingLegacyTypeParams {
+    /// The definition, which identifies its type parameters with their positions.
+    pub(crate) anchor: QuantifiedAnchor,
+    /// Whether the definition also has scoped type parameters, which legacy ones must not be
+    /// mixed with.
+    pub(crate) has_scoped_tparams: bool,
+    /// The names that may be type variables, in the order the signature reads them.
+    pub(crate) candidates: Box<[LegacyTypeParamCandidate]>,
+    /// For a function, how many of the candidates its parameters read. Only the parameters bind a
+    /// `ParamSpec` that `P.args` and `P.kwargs` refer to (PEP 612).
+    pub(crate) in_parameters: usize,
+}
+
+/// A name that a signature reads that may be a legacy type variable.
+#[derive(Clone, Debug)]
+pub(crate) struct LegacyTypeParamCandidate {
+    /// The position of the name among all the names the signature reads, which identifies its
+    /// type parameter (see `AnchorIndex`).
+    pub(crate) index: u32,
+    /// The name, or the last attribute of a dotted reference.
+    pub(crate) range: TextRange,
+    /// The name, if it is a bare name rather than a dotted reference (`foo.T`). A PEP 695 type
+    /// parameter of the same name in the body shadows it.
+    pub(crate) name: Option<Name>,
     pub(crate) source: LegacyTypeParamSource,
 }
 
@@ -4301,20 +4327,9 @@ pub(crate) struct LegacyTypeParamModule {
     pub(crate) attrs: Vec1<Name>,
 }
 
-impl DisplayWith<Bindings> for BindingLegacyTypeParam {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>, ctx: &Bindings) -> fmt::Result {
-        write!(f, "BindingLegacyTypeParam(")?;
-        match &self.source {
-            LegacyTypeParamSource::ParamKeyed(k) => write!(f, "{}", ctx.display(*k)),
-            LegacyTypeParamSource::ModuleKeyed(module) => {
-                write!(f, "{}", ctx.display(module.base))?;
-                for attr in module.attrs.iter() {
-                    write!(f, ".{}", attr)?;
-                }
-                Ok(())
-            }
-        }?;
-        write!(f, ")")
+impl DisplayWith<Bindings> for BindingLegacyTypeParams {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>, _ctx: &Bindings) -> fmt::Result {
+        write!(f, "BindingLegacyTypeParams({:?})", self.anchor)
     }
 }
 

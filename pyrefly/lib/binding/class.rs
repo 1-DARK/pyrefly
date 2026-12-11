@@ -499,15 +499,17 @@ impl<'a> BindingsBuilder<'a> {
         // Solving resolves `typing.Self` and legacy type parameters in the body from this entry.
         // The bases, decorators and type parameters lie outside the body, so `Self` in them
         // refers to an enclosing class, and a type variable in them to an enclosing definition.
-        let legacy_tparams = legacy.lookup_keys();
-        if let Some(bases_range) = bases_range {
-            self.record_signature_scope(bases_range, &legacy_tparams);
+        let legacy_tparams = if legacy.has_candidates() {
+            Some(self.bind_legacy_type_params(&x.name, legacy, x.type_params.is_some()))
+        } else {
+            None
+        };
+        if let Some(legacy_tparams) = legacy_tparams
+            && let Some(bases_range) = bases_range
+        {
+            self.record_signature_scope(bases_range, legacy_tparams, false);
         }
-        self.record_body_scope(
-            &body,
-            Some(class_indices.class_idx),
-            legacy_tparams.clone().into_boxed_slice(),
-        );
+        self.record_body_scope(&body, Some(class_indices.class_idx), legacy_tparams);
         let django_queryset_only = collect_django_queryset_only(&body);
         self.init_static_scope(&body, false);
         self.stmts(
@@ -692,7 +694,7 @@ impl<'a> BindingsBuilder<'a> {
         // parameter list, it has a shape declaration, or it names a possible legacy type variable
         // in a generic base. The type parameters themselves are always computed by its
         // `KeyTParams`, so that solving the class needs none of them.
-        let has_tparams = !legacy_tparams.is_empty()
+        let has_tparams = legacy_tparams.is_some()
             || x.type_params.is_some()
             || self.shape_declarations.declared_by(x.name.range).is_some();
         if has_tparams {
@@ -709,7 +711,7 @@ impl<'a> BindingsBuilder<'a> {
                         })
                         .cloned()
                         .collect::<Box<[BaseClassGeneric]>>(),
-                    legacy_tparams: legacy_tparams.into_boxed_slice(),
+                    legacy_tparams,
                 },
             );
         }

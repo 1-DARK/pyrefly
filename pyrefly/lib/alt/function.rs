@@ -100,7 +100,7 @@ use crate::binding::binding::Key;
 use crate::binding::binding::KeyClass;
 use crate::binding::binding::KeyDecoratedFunction;
 use crate::binding::binding::KeyDecorator;
-use crate::binding::binding::KeyLegacyTypeParam;
+use crate::binding::binding::KeyLegacyTypeParams;
 use crate::binding::binding::KeyUndecoratedFunction;
 use crate::binding::classmethod::MethodReceiverKind;
 use crate::error::collector::ErrorCollector;
@@ -549,7 +549,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         calls_super_method: bool,
         class_key: Option<&Idx<KeyClass>>,
         decorators: &[Idx<KeyDecorator>],
-        legacy_tparams: &[Idx<KeyLegacyTypeParam>],
+        legacy_tparams: Option<Idx<KeyLegacyTypeParams>>,
         type_shape_dsl_def: Option<Arc<ParsedTypeShapeDslFunction>>,
         errors: &ErrorCollector,
     ) -> UndecoratedFunction {
@@ -827,7 +827,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             errors,
         );
         let mut tparams = self.scoped_type_params(def.type_params.as_deref());
-        tparams.extend(self.legacy_type_params(legacy_tparams, def.type_params.is_some(), errors));
+        tparams.extend(self.legacy_type_params(legacy_tparams));
         // Only written parameters are subject to default ordering constraints.
         let mut tparams =
             self.validated_tparams(def.range, tparams, TParamsSource::Function, errors);

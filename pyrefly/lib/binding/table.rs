@@ -49,7 +49,7 @@ macro_rules! table {
             $($vis)* class_mros: $t<$crate::binding::binding::KeyClassMro>,
             $($vis)* class_disjoint_bases: $t<$crate::binding::binding::KeyClassDisjointBase>,
             $($vis)* abstract_class_check: $t<$crate::binding::binding::KeyAbstractClassCheck>,
-            $($vis)* legacy_tparams: $t<$crate::binding::binding::KeyLegacyTypeParam>,
+            $($vis)* legacy_tparams: $t<$crate::binding::binding::KeyLegacyTypeParams>,
             $($vis)* yields: $t<$crate::binding::binding::KeyYield>,
             $($vis)* yield_froms: $t<$crate::binding::binding::KeyYieldFrom>,
         }
@@ -204,8 +204,8 @@ macro_rules! table {
             fn get_mut(&mut self) -> &mut Self::Value { &mut self.abstract_class_check }
         }
 
-        impl $crate::binding::table::TableKeyed<$crate::binding::binding::KeyLegacyTypeParam> for $name {
-            type Value = $t<$crate::binding::binding::KeyLegacyTypeParam>;
+        impl $crate::binding::table::TableKeyed<$crate::binding::binding::KeyLegacyTypeParams> for $name {
+            type Value = $t<$crate::binding::binding::KeyLegacyTypeParams>;
             fn get(&self) -> &Self::Value { &self.legacy_tparams }
             fn get_mut(&mut self) -> &mut Self::Value { &mut self.legacy_tparams }
         }

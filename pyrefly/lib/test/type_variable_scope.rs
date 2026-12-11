@@ -412,6 +412,21 @@ def f(c: C[int]):
     "#,
 );
 
+// A type variable read by a name after an attribute binds the name, so a PEP 695 type parameter of
+// that name shadows it.
+testcase!(
+    test_pep695_shadows_legacy_tparam_read_by_name_after_attribute,
+    TestEnv::one("foo", "from typing import TypeVar\nT = TypeVar('T')"),
+    r#"
+import foo
+from foo import T
+
+def f(x: foo.T, y: T) -> None:
+    def g[T](z: T) -> T:  # E: Type parameter `T` shadows a type parameter of the same name from an enclosing scope
+        return z
+    "#,
+);
+
 testcase!(
     test_nested_class_reuses_legacy_tparam_spelled_differently,
     TestEnv::one("foo", "from typing import TypeVar\nT = TypeVar('T')"),
