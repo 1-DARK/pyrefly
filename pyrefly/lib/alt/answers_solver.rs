@@ -4070,12 +4070,18 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         };
         let extension_source_context =
             call_context.and_then(|context| context.for_shape_extension_binding_source(want));
-        let subset_result = self.solver().is_subset_eq(
-            got,
-            want,
-            self.type_order(),
-            extension_source_context.as_ref().or(call_context),
-        );
+        let subset_result = match extension_source_context.as_ref().or(call_context) {
+            Some(call_context) => self.solver().check_call_argument(
+                got,
+                want,
+                self.type_order(),
+                call_context,
+                (loc, options.context),
+            ),
+            None => self
+                .solver()
+                .is_subset_eq(got, want, self.type_order(), None),
+        };
         match subset_result {
             Ok(()) => {
                 self.check_string_as_iterable(got, want, loc, options.errors);

@@ -2527,6 +2527,35 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
     /// during the failing computation are rolled back by popping the map back to
     /// the saved size, invalidating intermediate results that may have relied on
     /// a coinductive assumption that turned out to be false.
+    /// A concrete arithmetic expression can decide a union arm immediately. An unbound or
+    /// provisionally gradual expression cannot: later arguments may still supply a precise size.
+    fn int_comparison_needs_bounds(original: &Type, expanded: &Type) -> bool {
+        matches!(original, Type::Int(dim) if dim.has_var_arithmetic())
+            && (type_is_gradual_fast(expanded) || expanded.may_contain_placeholder_var())
+    }
+
+    fn defer_int_comparison(
+        &mut self,
+        got: &Type,
+        want: &Type,
+        got_expanded: &Type,
+        want_expanded: &Type,
+    ) -> bool {
+        if let Some(comparisons) = &mut self.deferred_int_comparisons
+            && !matches!(
+                self.active_call_context.argument_side(),
+                ArgumentSide::NotAnalyzingACall
+            )
+            && (Self::int_comparison_needs_bounds(got, got_expanded)
+                || Self::int_comparison_needs_bounds(want, want_expanded))
+        {
+            comparisons.push((got.clone(), want.clone()));
+            true
+        } else {
+            false
+        }
+    }
+
     pub(crate) fn is_subset_eq_impl(&mut self, got: &Type, want: &Type) -> Result<(), SubsetError> {
         let context_key = self.active_call_context.subset_cache_context();
         let cache_key = if self.can_be_recursive(got, want) {
@@ -2744,6 +2773,16 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                 self.solver
                     .expand_with_bounds(&mut want_expanded, &self.type_order);
 
+                // A bare variable opposite the arithmetic can still participate in inference.
+                // Do not defer the binding of that variable along with the dependent comparison.
+                let is_bare_var = |dim: &Int| matches!(dim, Int::Symbolic(inner) if matches!(inner.as_ref(), Type::Var(_)));
+                if !is_bare_var(s1)
+                    && !is_bare_var(s2)
+                    && self.defer_int_comparison(got, want, &got_expanded, &want_expanded)
+                {
+                    return Ok(());
+                }
+
                 // Gradual-size fast path. This catches existing gradual leaves
                 // without allocating canonical copies on the common success path.
                 //
@@ -2806,6 +2845,9 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                 let mut got_expanded = Type::Int(s.clone());
                 self.solver
                     .expand_with_bounds(&mut got_expanded, &self.type_order);
+                if self.defer_int_comparison(got, want, &got_expanded, want) {
+                    return Ok(());
+                }
                 if let Type::Int(Int::Symbolic(got_symbolic)) = &got_expanded
                     && !matches!(got_symbolic.as_ref(), Type::Int(_))
                 {
@@ -2838,6 +2880,9 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                 let mut want_expanded = Type::Int(s.clone());
                 self.solver
                     .expand_with_bounds(&mut want_expanded, &self.type_order);
+                if self.defer_int_comparison(got, want, got, &want_expanded) {
+                    return Ok(());
+                }
                 if let Type::Int(Int::Symbolic(want_symbolic)) = &want_expanded
                     && !matches!(want_symbolic.as_ref(), Type::Int(_))
                 {
@@ -2892,7 +2937,32 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                 // Take the first successful match.
                 for (u, vs) in ordered_us {
                     let all_vs = l_vs.iter().copied().chain(vs).collect::<Vec<_>>();
-                    match self.with_snapshot(&all_vs, |me| me.is_subset_eq(l, u)) {
+                    match self.with_snapshot(&all_vs, |me| {
+                        let previous = me.deferred_int_comparisons.as_ref().map_or(0, Vec::len);
+                        me.is_subset_eq(l, u)?;
+                        if let Some(comparisons) = &me.deferred_int_comparisons {
+                            // An arm can bind a dimension used earlier in the same arm. Reject
+                            // it inside the snapshot if those bounds contradict its comparison.
+                            for (got, want) in &comparisons[previous..] {
+                                let mut got_expanded = got.clone();
+                                let mut want_expanded = want.clone();
+                                me.solver
+                                    .expand_with_bounds(&mut got_expanded, &me.type_order);
+                                me.solver
+                                    .expand_with_bounds(&mut want_expanded, &me.type_order);
+                                if !Self::int_comparison_needs_bounds(got, &got_expanded)
+                                    && !Self::int_comparison_needs_bounds(want, &want_expanded)
+                                {
+                                    me.solver.check_deferred_int_comparison(
+                                        got,
+                                        want,
+                                        me.type_order,
+                                    )?;
+                                }
+                            }
+                        }
+                        Ok(())
+                    }) {
                         SubsetWithSnapshotResult::Ok => return Ok(()),
                         SubsetWithSnapshotResult::Err(e) => {
                             if error.is_none() {
@@ -3182,11 +3252,6 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
             {
                 Ok(())
             }
-            (Type::ClassType(cls), want @ Type::Int(_))
-                if cls.is(KnownClass::Int) && is_gradual_size(want) =>
-            {
-                Ok(())
-            }
             (Type::ClassType(cls), Type::Int(Int::Symbolic(inner)))
                 if cls.is(KnownClass::Int)
                     && matches!(inner.as_ref(), Type::Var(_) | Type::Quantified(_)) =>
@@ -3215,6 +3280,16 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                     }
                     _ => Err(SubsetError::Other),
                 }
+            }
+            // A plain `int` can satisfy a gradual extent, but cannot establish a fixed size.
+            (Type::ClassType(cls), Type::Int(_)) if cls.is(KnownClass::Int) => {
+                let mut want_expanded = want.clone();
+                self.solver
+                    .expand_with_bounds(&mut want_expanded, &self.type_order);
+                if self.defer_int_comparison(got, want, got, &want_expanded) {
+                    return Ok(());
+                }
+                ok_or(type_is_gradual_fast(&want_expanded), SubsetError::Other)
             }
             (Type::Kwargs(_), _) => {
                 // We know kwargs will always be a dict w/ str keys

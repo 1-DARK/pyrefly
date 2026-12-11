@@ -3077,6 +3077,49 @@ impl Solver {
         subset.with_active_call_context(call_context.cloned(), |me| me.is_subset_eq(got, want))
     }
 
+    /// Collect dependent dimension comparisons only from a successful argument check.
+    pub(crate) fn check_call_argument<'subset, Ans: LookupAnswer>(
+        &self,
+        got: &Type,
+        want: &Type,
+        type_order: TypeOrder<Ans>,
+        context: &CallContext<'subset>,
+        diagnostic: (TextRange, &dyn Fn() -> TypeCheckContext),
+    ) -> Result<(), SubsetError> {
+        let Some(boundary) = context.boundary.filter(|_| self.config.tensor_shapes) else {
+            return self.is_subset_eq(got, want, type_order, Some(context));
+        };
+        let mut subset = self.subset(type_order);
+        subset.deferred_int_comparisons = Some(Vec::new());
+        subset.with_active_call_context(Some(context.clone()), |me| me.is_subset_eq(got, want))?;
+        if let Some(comparisons) = subset.deferred_int_comparisons
+            && !comparisons.is_empty()
+        {
+            let (range, tcc) = diagnostic;
+            let check = DeferredIntCheck {
+                got: got.clone(),
+                want: want.clone(),
+                range,
+                context: tcc(),
+                comparisons,
+            };
+            boundary.state().lock().deferred_int_checks.push(check);
+        }
+        Ok(())
+    }
+
+    /// Test a deferred dimension comparison without contributing any new bounds.
+    pub(crate) fn check_deferred_int_comparison<Ans: LookupAnswer>(
+        &self,
+        got: &Type,
+        want: &Type,
+        type_order: TypeOrder<Ans>,
+    ) -> Result<(), SubsetError> {
+        let snapshot = self.snapshot_reachable_vars(&[got, want]);
+        self.subset(type_order)
+            .probe_with_snapshot(snapshot, |me, _| me.is_subset_eq(got, want))
+    }
+
     pub(crate) fn is_consistent<Ans: LookupAnswer>(
         &self,
         got: &Type,
@@ -3135,6 +3178,7 @@ impl Solver {
             gas: INITIAL_GAS,
             active_call_context: CallContext::outside(),
             subset_cache: SmallMap::new(),
+            deferred_int_comparisons: None,
             class_protocol_assumptions: SmallSet::new(),
             coinductive_assumptions_used: false,
         }
@@ -3634,10 +3678,21 @@ impl MatchedArgument {
     }
 }
 
+/// One argument check with dimension comparisons that still need final bounds.
+#[derive(Debug)]
+pub(crate) struct DeferredIntCheck {
+    pub(crate) got: Type,
+    pub(crate) want: Type,
+    pub(crate) range: TextRange,
+    pub(crate) context: TypeCheckContext,
+    pub(crate) comparisons: Vec<(Type, Type)>,
+}
+
 #[derive(Debug, Default)]
 struct CallBoundaryState {
     quantified_handles: Vec<QuantifiedHandle>,
     captures: ArgumentCaptures,
+    deferred_int_checks: Vec<DeferredIntCheck>,
 }
 
 /// The unique owner of the quantified vars and recorded branches deferred to a call boundary.
@@ -3669,6 +3724,10 @@ impl CallBoundary {
         self.state
             .as_ref()
             .expect("a borrowed call boundary cannot have been consumed")
+    }
+
+    pub(crate) fn take_deferred_int_checks(&self) -> Vec<DeferredIntCheck> {
+        mem::take(&mut self.state().lock().deferred_int_checks)
     }
 
     pub(crate) fn defer_quantified(&self, handle: QuantifiedHandle) {
@@ -3977,6 +4036,8 @@ pub(crate) struct Subset<'solver, 'subset, Ans: LookupAnswer> {
     /// removed; entries from earlier (independent) computations are preserved.
     /// This works because `SmallMap` preserves insertion order.
     pub(crate) subset_cache: SmallMap<(Type, Type, SubsetCacheContext), SubsetCacheEntry>,
+    /// Enabled for argument checks, and rolled back with a failed speculative branch.
+    pub(crate) deferred_int_comparisons: Option<Vec<(Type, Type)>>,
     /// Class-level recursive assumptions for protocol checks.
     /// When checking `got <: protocol` where got's type arguments contain Vars
     /// (indicating we're in a recursive pattern), we track (got_class, protocol_class)
@@ -3991,6 +4052,7 @@ pub(crate) struct Subset<'solver, 'subset, Ans: LookupAnswer> {
 
 struct SubsetStateSnapshot {
     subset_cache_size: usize,
+    deferred_int_comparison_count: usize,
     class_protocol_assumptions: SmallSet<(Class, Class)>,
     coinductive_assumptions_used: bool,
 }
@@ -4009,6 +4071,10 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
     fn snapshot_subset_state(&self) -> SubsetStateSnapshot {
         SubsetStateSnapshot {
             subset_cache_size: self.subset_cache.len(),
+            deferred_int_comparison_count: self
+                .deferred_int_comparisons
+                .as_ref()
+                .map_or(0, Vec::len),
             class_protocol_assumptions: self.class_protocol_assumptions.clone(),
             coinductive_assumptions_used: self.coinductive_assumptions_used,
         }
@@ -4016,6 +4082,9 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
 
     fn restore_subset_state(&mut self, snapshot: SubsetStateSnapshot) {
         self.truncate_subset_cache(snapshot.subset_cache_size);
+        if let Some(comparisons) = &mut self.deferred_int_comparisons {
+            comparisons.truncate(snapshot.deferred_int_comparison_count);
+        }
         self.class_protocol_assumptions = snapshot.class_protocol_assumptions;
         self.coinductive_assumptions_used = snapshot.coinductive_assumptions_used;
     }
@@ -4135,7 +4204,16 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
             self.gas.restore();
             return res;
         }
+        let comparison_count = self.deferred_int_comparisons.as_ref().map_or(0, Vec::len);
+        let cache_size = self.subset_cache.len();
         let res = self.is_subset_eq_var(got, want);
+        if res.is_err()
+            && let Some(comparisons) = &mut self.deferred_int_comparisons
+            && comparisons.len() > comparison_count
+        {
+            comparisons.truncate(comparison_count);
+            self.truncate_subset_cache(cache_size);
+        }
         self.gas.restore();
         res
     }

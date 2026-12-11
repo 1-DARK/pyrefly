@@ -114,7 +114,7 @@ impl ErrorContext {
 /// The TypeCheckContext contains a TypeCheckKind::CallArgument, recording that
 /// the mismatch is in the `other` parameter of `C.__lt__`, and an
 /// ErrorContext::BinaryOp, recording that the type mismatch occurs in the context of a `<` comparison.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct TypeCheckContext {
     pub(crate) kind: TypeCheckKind,
     pub(crate) context: Option<ErrorContext>,
@@ -153,7 +153,7 @@ impl TypeCheckContext {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum TypeCheckKind {
     /// Check on a magic method that is expected to return a particular type; e.g., a context
     /// manager's `__exit__` method must return `bool | None`.

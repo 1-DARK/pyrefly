@@ -2915,6 +2915,24 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             }
         };
         argmap.positional_offset = implicit_receiver_count;
+        // All arguments (including deferred callbacks) have now contributed their bounds.
+        // Validate only the dependent dimension comparisons from successful subset checks.
+        for check in call_boundary.take_deferred_int_checks() {
+            if let Some(error) = check.comparisons.iter().find_map(|(got, want)| {
+                self.solver()
+                    .check_deferred_int_comparison(got, want, self.type_order())
+                    .err()
+            }) {
+                self.report_type_error(
+                    &check.got,
+                    &check.want,
+                    call_errors,
+                    check.range,
+                    &|| check.context.clone(),
+                    error,
+                );
+            }
+        }
         if let Some(self_qs) = self_qs {
             call_boundary.defer_quantified(self_qs);
         }
