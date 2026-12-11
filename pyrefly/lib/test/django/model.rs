@@ -409,3 +409,104 @@ class Invoice(DateTimeMixin):
         verbose_name_plural = "Invoices"
 "#,
 );
+
+django_testcase!(
+    test_manager_from_queryset,
+    r#"
+from typing import assert_type
+from django.db import models
+
+class BookQuerySet(models.QuerySet["Book"]):
+    def published(self) -> "BookQuerySet":
+        return self.filter(is_published=True)
+
+class CustomManager(models.Manager["Book"]):
+    def custom(self) -> int:
+        return 1
+
+BookManager = models.Manager.from_queryset(BookQuerySet)
+
+class SubclassedManager(models.Manager.from_queryset(BookQuerySet)):
+    def subclassed(self) -> int:
+        return 1
+
+class Book(models.Model):
+    is_published = models.BooleanField(default=False)
+
+    objects = BookManager()
+    inline = models.Manager.from_queryset(BookQuerySet)()
+    subclass = SubclassedManager()
+    custom = CustomManager.from_queryset(BookQuerySet)()
+
+assert_type(Book.objects.published(), BookQuerySet)
+assert_type(Book.inline.published(), BookQuerySet)
+assert_type(Book.subclass.published(), BookQuerySet)
+assert_type(Book.custom.published(), BookQuerySet)
+assert_type(Book.objects.all(), BookQuerySet)
+assert_type(Book.objects.all().published().get(), Book)
+assert_type(Book.objects.filter(is_published=True), BookQuerySet)
+assert_type(Book.subclass.all(), BookQuerySet)
+assert_type(Book.custom.all(), BookQuerySet)
+assert_type(Book.subclass.subclassed(), int)
+assert_type(Book.custom.custom(), int)
+"#,
+);
+
+django_testcase!(
+    test_manager_from_queryset_binding,
+    r#"
+from typing import Any, Self, assert_type
+from django.db import models
+
+class Q[T: models.Model](models.QuerySet[T]):
+    def active(self) -> Self:
+        return self
+
+    def first_active(self) -> T:
+        return self.get()
+
+    def _private(self) -> int:
+        return 1
+
+    def shared(self) -> int:
+        return 1
+
+class OverridingManager(models.Manager.from_queryset(Q)):
+    def shared(self) -> str:
+        return ""
+
+class GenericManager[T: models.Model](models.Manager[T]):
+    def generic(self) -> T:
+        return self.get()
+
+class Base(models.Model):
+    objects = models.Manager.from_queryset(Q)()
+    generic = GenericManager.from_queryset(Q)()
+    keyword = models.Manager.from_queryset(queryset_class=Q)()
+    overriding = OverridingManager()
+
+    class Meta:
+        abstract = True
+
+class Child(Base): ...
+
+assert_type(Child.objects.first_active(), Child)
+assert_type(Child.objects.active().first_active(), Child)
+assert_type(Child.objects.all().first_active(), Child)
+assert_type(Child.keyword.first_active(), Child)
+assert_type(Child.generic.first_active(), Child)
+assert_type(Child.generic.generic(), Child)
+assert_type(Child.overriding.first_active(), Child)
+assert_type(Child.overriding.shared(), str)
+assert_type(Child.objects.shared(), int)
+Child.objects._private()  # E: Object of class `Manager` has no attribute `_private`
+Child.objects.delete()  # E: Object of class `Manager` has no attribute `delete`
+
+def dynamic(queryset_class: type[models.QuerySet[Any]]) -> None:
+    manager = models.Manager.from_queryset(queryset_class)()
+    assert_type(manager.count(), int)
+
+standalone = models.Manager.from_queryset(Q)()
+standalone.active()
+"#,
+);

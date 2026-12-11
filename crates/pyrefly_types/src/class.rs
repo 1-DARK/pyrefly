@@ -637,7 +637,8 @@ assert_bytes!(ClassType, 24);
 /// alone: neither their model nor their row is rebound to the manager's model.
 #[derive(Debug, Clone, Copy)]
 pub enum DjangoSpecialization<'a> {
-    /// The queryset of a `django.db.models.manager.Manager` bound to a model.
+    /// The queryset of a `django.db.models.manager.Manager`. It is bound to a model on a
+    /// model's manager, and unbound on a manager class that `from_queryset` returns.
     Queryset(&'a ClassType),
     /// The primary key type of the target model of a many-to-many manager.
     TargetPkType(&'a Type),
@@ -702,7 +703,7 @@ impl ClassType {
         Self(self.0.dupe(), self.1.substitute_with(substitution, env))
     }
 
-    /// Attach the queryset of a manager bound to a model. Only `Manager` itself carries one.
+    /// Attach the queryset of a manager. Only `Manager` itself carries one.
     pub fn with_django_queryset(self, queryset: ClassType) -> Self {
         assert!(
             self.is(KnownClass::DjangoManager),

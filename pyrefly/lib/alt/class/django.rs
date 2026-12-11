@@ -101,6 +101,7 @@ const AGGREGATE: Name = Name::new_static("aggregate");
 const MANYRELATEDMANAGER: Name = Name::new_static("ManyRelatedManager");
 const SYMMETRICAL: Name = Name::new_static("symmetrical");
 const AS_MANAGER: Name = Name::new_static("as_manager");
+const FROM_QUERYSET: Name = Name::new_static("from_queryset");
 
 /// Find a keyword argument by name and return its value expression.
 fn find_keyword<'a>(call_expr: &'a ExprCall, name: &Name) -> Option<&'a Expr> {
@@ -154,6 +155,7 @@ enum SqlNullRule {
 pub(crate) enum DjangoCall {
     Annotate,
     Aggregate,
+    FromQueryset,
     GetUserModel,
     Expression(ExpressionTypeRule),
 }
@@ -222,6 +224,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             } else {
                 None
             }
+        } else if cls.is(KnownClass::DjangoBaseManager) && symbol.name == FROM_QUERYSET {
+            Some(DjangoCall::FromQueryset)
         } else {
             None
         }
@@ -1160,48 +1164,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             return None;
         }
         let receiver = self.expr_infer(&attr.value, &self.error_swallower());
-        let (_, mut queryset_type) = self.unwrap_class_object_silently(&receiver)?;
-        let Type::ClassType(queryset) = &queryset_type else {
+        let (_, Type::ClassType(queryset)) = self.unwrap_class_object_silently(&receiver)? else {
             return None;
         };
-        let base = self.django_queryset_base(queryset)?;
-        let [original_model, original_row] = base.targs().as_slice() else {
-            return None;
-        };
-        let original_model = original_model.clone();
-        let original_row = original_row.clone();
         let model = self.heap.mk_self_type(self.as_class_type_unchecked(model));
-
-        // Only construction fills missing model/row arguments. Explicit method returns
-        // never pass through this binding step.
-        queryset_type.subst_mut_fn(&mut |q| {
-            if [&original_model, &original_row]
-                .iter()
-                .any(|arg| matches!(arg, Type::Quantified(arg) if arg.as_ref() == q))
-            {
-                Some(model.clone())
-            } else {
-                Some(q.as_gradual_type(self))
-            }
-        });
-        let Type::ClassType(queryset) = queryset_type else {
-            unreachable!("substitution preserves the queryset class instance");
-        };
-        // Derive the base from the substituted arguments, including nested row types.
-        let mut base = self
-            .django_queryset_base(&queryset)
-            .expect("substitution preserves the QuerySet base");
-        base.targs_mut().as_mut()[0] = model.clone();
-        if original_row == original_model
-            || matches!(original_row, Type::Any(_) | Type::Quantified(_))
-        {
-            base.targs_mut().as_mut()[1] = model.clone();
-        }
-        let queryset = if queryset.is(KnownClass::DjangoQuerySet) {
-            base
-        } else {
-            queryset.with_django_base(base)
-        };
+        let queryset = self.bind_django_queryset_to_model(queryset, &model)?;
         let Type::ClassDef(manager) = self.try_get_from_export(
             ModuleName::from_str("django.db.models.manager"),
             Name::new_static("Manager"),
@@ -1251,6 +1218,16 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let [original_model] = base.targs().as_slice() else {
             return None;
         };
+        // A class that `from_queryset` returns carries its queryset: `Manager` on itself, which
+        // is then also `base`, and a strict subclass on its effective base. A class that
+        // inherits from one finds it on `base`.
+        let queryset = [Some(&base), constructor.effective_base()]
+            .into_iter()
+            .flatten()
+            .find_map(|cls| match cls.django_specialization() {
+                Some(DjangoSpecialization::Queryset(queryset)) => Some(queryset.clone()),
+                _ => None,
+            });
         // Tentative diagnostics stay local until this path accepts the constructor result.
         let inference_errors = self.error_collector();
         let Type::ClassType(mut manager) = self.expr_infer(initial_value_expr, &inference_errors)
@@ -1270,16 +1247,115 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         if let Some(index) = model_parameter {
             manager.targs_mut().as_mut()[index] = model.clone();
         }
-        base.targs_mut().as_mut()[0] = model;
+        base.targs_mut().as_mut()[0] = model.clone();
+        if let Some(queryset) = &queryset {
+            // Only `Manager` carries a queryset, so `base` is `Manager` here.
+            base = base.with_django_queryset(
+                self.bind_django_queryset_to_model(queryset.clone(), &model)?,
+            );
+        }
         let manager = if manager.class_object() == base.class_object() {
             base
-        } else if model_parameter.is_some() {
+        } else if model_parameter.is_some() && queryset.is_none() {
             manager
         } else {
-            // Bare and concretely bound subclasses cannot express rebinding in their arguments.
+            // Bare and concretely bound subclasses cannot express rebinding in their arguments,
+            // and no subclass can express a queryset in them.
             manager.with_django_base(base)
         };
         Some(self.heap.mk_class_type(manager))
+    }
+
+    /// Record the queryset on the manager class that `from_queryset` returns, so that its
+    /// instances have the queryset's methods.
+    pub(crate) fn apply_django_from_queryset_call(
+        &self,
+        result: Type,
+        args: &[CallArg],
+        keywords: &[CallKeyword],
+        errors: &ErrorCollector,
+    ) -> Type {
+        let queryset_class = keywords
+            .iter()
+            .find(|kw| kw.arg.is_some_and(|arg| arg.id == "queryset_class"))
+            .map(|kw| kw.value)
+            .or_else(|| match args.first() {
+                Some(CallArg::Arg(value)) => Some(*value),
+                Some(CallArg::Star(..)) | None => None,
+            });
+        let Some(queryset_class) = queryset_class else {
+            return result;
+        };
+        let (Some((_, Type::ClassType(queryset))), Some((_, Type::ClassType(manager)))) = (
+            self.unwrap_class_object_silently(&queryset_class.infer(self, errors)),
+            self.unwrap_class_object_silently(&result),
+        ) else {
+            return result;
+        };
+        // `Manager` carries the queryset itself, and a strict subclass carries it on its
+        // effective `Manager` base.
+        if manager.is(KnownClass::DjangoManager) {
+            return self.heap.mk_type_of(
+                self.heap
+                    .mk_class_type(manager.with_django_queryset(queryset)),
+            );
+        }
+        let Some(base) = self
+            .get_mro_for_class(manager.class_object())
+            .ancestors(self.stdlib)
+            .find(|base| base.is(KnownClass::DjangoManager))
+            .map(|base| base.substitute_with(&manager.substitution(), self))
+        else {
+            return result;
+        };
+        self.heap.mk_type_of(
+            self.heap
+                .mk_class_type(manager.with_django_base(base.with_django_queryset(queryset))),
+        )
+    }
+
+    /// Bind a queryset class to the model that receives its manager. Only construction fills
+    /// missing model and row arguments. Explicit method returns never pass through this step.
+    fn bind_django_queryset_to_model(
+        &self,
+        queryset: ClassType,
+        model: &Type,
+    ) -> Option<ClassType> {
+        let base = self.django_queryset_base(&queryset)?;
+        let [original_model, original_row] = base.targs().as_slice() else {
+            return None;
+        };
+        let original_model = original_model.clone();
+        let original_row = original_row.clone();
+        let mut queryset_type = self.heap.mk_class_type(queryset);
+        queryset_type.subst_mut_fn(&mut |q| {
+            if [&original_model, &original_row]
+                .iter()
+                .any(|arg| matches!(arg, Type::Quantified(arg) if arg.as_ref() == q))
+            {
+                Some(model.clone())
+            } else {
+                Some(q.as_gradual_type(self))
+            }
+        });
+        let Type::ClassType(queryset) = queryset_type else {
+            unreachable!("substitution preserves the queryset class instance");
+        };
+        // Derive the base from the substituted arguments, including nested row types.
+        let mut base = self
+            .django_queryset_base(&queryset)
+            .expect("substitution preserves the QuerySet base");
+        base.targs_mut().as_mut()[0] = model.clone();
+        if original_row == original_model
+            || matches!(original_row, Type::Any(_) | Type::Quantified(_))
+        {
+            base.targs_mut().as_mut()[1] = model.clone();
+        }
+        Some(if queryset.is(KnownClass::DjangoQuerySet) {
+            base
+        } else {
+            queryset.with_django_base(base)
+        })
     }
 
     /// Return the effective QuerySet base, including a construction-time specialization.
@@ -1470,10 +1546,18 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     .map(|found| found.attribute)
             }
             DjangoSpecialization::EffectiveBase(base) => {
-                let member = self.get_class_member_with_defining_class(cls.class_object(), name)?;
-                if !self.has_superclass(base.class_object(), &member.defining_class) {
+                let member = self.get_class_member_with_defining_class(cls.class_object(), name);
+                if member.as_ref().is_some_and(|member| {
+                    !self.has_superclass(base.class_object(), &member.defining_class)
+                }) {
                     return None;
                 }
+                // The base supplies every member that the subclass does not define itself,
+                // including the methods of a queryset that the base carries.
+                if let Some(attribute) = self.get_django_instance_attribute(base, name) {
+                    return Some(attribute);
+                }
+                member?;
                 let field = self.get_class_member(base.class_object(), name)?;
                 Some(self.as_instance_attribute(
                     name,
