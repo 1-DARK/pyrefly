@@ -1274,12 +1274,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     .mk_class_type(manager.with_django_queryset(queryset)),
             );
         }
-        let Some(base) = self
-            .get_mro_for_class(manager.class_object())
-            .ancestors(self.stdlib)
-            .find(|base| base.is(KnownClass::DjangoManager))
-            .map(|base| base.substitute_with(&manager.substitution(), self))
-        else {
+        let Some(base) = self.django_known_base(&manager, KnownClass::DjangoManager) else {
             return result;
         };
         self.heap.mk_type_of(
