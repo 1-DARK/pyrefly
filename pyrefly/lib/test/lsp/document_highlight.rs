@@ -214,3 +214,59 @@ DocumentHighlightKind::Read:
         report.trim(),
     );
 }
+
+/// Each `@overload` of a function is a write of the same symbol as its implementation.
+#[test]
+fn document_highlight_overloaded_function() {
+    let code = r#"
+from typing import overload
+@overload
+def g(x: int) -> int: ...
+#   ^
+@overload
+def g(x: str) -> str: ...
+def g(x):
+#   ^
+    return x
+g(1)
+"#;
+    let report = get_batched_lsp_operations_report(&[("main", code)], get_test_report);
+    assert_eq!(
+        r#"
+# main.py
+4 | def g(x: int) -> int: ...
+        ^
+Highlights:
+DocumentHighlightKind::Write:
+4 | def g(x: int) -> int: ...
+        ^
+DocumentHighlightKind::Write:
+7 | def g(x: str) -> str: ...
+        ^
+DocumentHighlightKind::Write:
+8 | def g(x):
+        ^
+DocumentHighlightKind::Read:
+11 | g(1)
+     ^
+
+8 | def g(x):
+        ^
+Highlights:
+DocumentHighlightKind::Write:
+4 | def g(x: int) -> int: ...
+        ^
+DocumentHighlightKind::Write:
+7 | def g(x: str) -> str: ...
+        ^
+DocumentHighlightKind::Write:
+8 | def g(x):
+        ^
+DocumentHighlightKind::Read:
+11 | g(1)
+     ^
+"#
+        .trim(),
+        report.trim(),
+    );
+}

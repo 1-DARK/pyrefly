@@ -1789,6 +1789,63 @@ No definition
     );
 }
 
+/// Rename of an overloaded function or method makes the same edits from every occurrence: the
+/// name in each overload, the implementation, the calls, and the imports in every module.
+#[test]
+fn test_rename_overloaded_function() {
+    let function = r#"from typing import overload
+@overload
+def g(x: int) -> int: ...
+@overload
+def g(x: str) -> str: ...
+def g(x):
+    return x
+g(1)
+"#;
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                ("lib.py", function),
+                ("main.py", "from lib import g\ng(1)\n")
+            ],
+            "g"
+        ),
+        r#"From lib.py:3:5, lib.py:5:5, lib.py:6:5, lib.py:8:1, main.py:1:17, main.py:2:1:
+lib.py:3: def renamed(x: int) -> int: ...
+lib.py:5: def renamed(x: str) -> str: ...
+lib.py:6: def renamed(x):
+lib.py:8: renamed(1)
+main.py:1: from lib import renamed
+main.py:2: renamed(1)
+"#,
+    );
+    let method = r#"from typing import overload
+class C:
+    @overload
+    def m(self, x: int) -> int: ...
+    @overload
+    def m(self, x: str) -> str: ...
+    def m(self, x): return x
+C().m(1)
+"#;
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                ("lib.py", method),
+                ("main.py", "from lib import C\nC().m(1)\n")
+            ],
+            "m"
+        ),
+        r#"From lib.py:4:9, lib.py:6:9, lib.py:7:9, lib.py:8:5, main.py:2:5:
+lib.py:4:     def renamed(self, x: int) -> int: ...
+lib.py:6:     def renamed(self, x: str) -> str: ...
+lib.py:7:     def renamed(self, x): return x
+lib.py:8: C().renamed(1)
+main.py:2: C().renamed(1)
+"#,
+    );
+}
+
 /// The handlers of a `singledispatch` function share a name but not an overload chain, so each
 /// keeps its own parameters.
 #[test]

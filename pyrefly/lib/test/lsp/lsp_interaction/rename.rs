@@ -804,3 +804,58 @@ def f(r: R, h: list[int]):
 
     interaction.shutdown().unwrap();
 }
+
+/// Rename from the implementation of an overloaded function also renames each `@overload`.
+#[test]
+fn test_rename_overloaded_function_from_implementation() {
+    let root = TempDir::new().unwrap();
+    let path = root.path().join("c.py");
+    std::fs::write(
+        &path,
+        r#"from typing import overload
+@overload
+def g(x: int) -> int: ...
+@overload
+def g(x: str) -> str: ...
+def g(x):
+    return x
+g(1)
+"#,
+    )
+    .unwrap();
+
+    let mut interaction = LspInteraction::new();
+    interaction.set_root(root.path().to_path_buf());
+    interaction
+        .initialize(InitializeSettings {
+            workspace_folders: Some(vec![(
+                "test".to_owned(),
+                Uri::from_file_path(root.path()).unwrap(),
+            )]),
+            configuration: Some(Some(json!([{ "indexing_mode": "lazy_blocking" }]))),
+            ..Default::default()
+        })
+        .unwrap();
+    interaction.client.did_open("c.py");
+
+    interaction
+        .client
+        .send_request::<RenameRequest>(json!({
+            "textDocument": {"uri": Uri::from_file_path(&path).unwrap().to_string()},
+            "position": {"line": 5, "character": 4},
+            "newName": "zz"
+        }))
+        .expect_response(json!({
+            "changes": {
+                Uri::from_file_path(&path).unwrap().to_string(): [
+                    {"newText": "zz", "range": {"start": {"line": 2, "character": 4}, "end": {"line": 2, "character": 5}}},
+                    {"newText": "zz", "range": {"start": {"line": 4, "character": 4}, "end": {"line": 4, "character": 5}}},
+                    {"newText": "zz", "range": {"start": {"line": 5, "character": 4}, "end": {"line": 5, "character": 5}}},
+                    {"newText": "zz", "range": {"start": {"line": 7, "character": 0}, "end": {"line": 7, "character": 1}}}
+                ]
+            }
+        }))
+        .unwrap();
+
+    interaction.shutdown().unwrap();
+}

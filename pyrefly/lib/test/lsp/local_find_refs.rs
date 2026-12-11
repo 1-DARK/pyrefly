@@ -1552,3 +1552,53 @@ References:
         report.trim(),
     );
 }
+
+/// Each `@overload` of a function is a reference to the same symbol as its implementation.
+#[test]
+fn overloaded_function_references() {
+    let code = r#"
+from typing import overload
+@overload
+def g(x: int) -> int: ...
+#   ^
+@overload
+def g(x: str) -> str: ...
+def g(x):
+#   ^
+    return x
+g(1)
+"#;
+    let report = get_batched_lsp_operations_report(&[("main", code)], |state, handle, position| {
+        get_test_report(state, handle, position, true)
+    });
+    assert_eq!(
+        r#"
+# main.py
+4 | def g(x: int) -> int: ...
+        ^
+References:
+4 | def g(x: int) -> int: ...
+        ^
+7 | def g(x: str) -> str: ...
+        ^
+8 | def g(x):
+        ^
+11 | g(1)
+     ^
+
+8 | def g(x):
+        ^
+References:
+4 | def g(x: int) -> int: ...
+        ^
+7 | def g(x: str) -> str: ...
+        ^
+8 | def g(x):
+        ^
+11 | g(1)
+     ^
+"#
+        .trim(),
+        report.trim(),
+    );
+}
