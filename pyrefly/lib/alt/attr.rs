@@ -1095,15 +1095,15 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     fn check_delattr(
         &self,
-        attr_base: AttributeBase,
         attr_name: &Name,
-        missing_attribute: Option<NotFoundOn>,
+        not_found: NotFoundOn,
+        report_missing: bool,
         range: TextRange,
         errors: &ErrorCollector,
         context: Option<&dyn Fn() -> ErrorContext>,
     ) {
         let (delattr_found, delattr_not_found, delattr_error) = self
-            .lookup_magic_dunder_attr(attr_base, &dunder::DELATTR)
+            .lookup_magic_dunder_attr(not_found.attr_base1().to_attr_base(), &dunder::DELATTR)
             .decompose();
         for (delattr_attr, _, _) in delattr_found {
             let result = self
@@ -1131,9 +1131,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 }
             }
         }
-        if let Some(not_found) = missing_attribute
-            && !(delattr_not_found.is_empty() && delattr_error.is_empty())
-        {
+        if report_missing && !(delattr_not_found.is_empty() && delattr_error.is_empty()) {
             self.error_with_context(
                 errors,
                 range,
@@ -1579,12 +1577,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             return;
         };
         let (lookup_found, lookup_not_found, lookup_error) =
-            self.lookup_attr(attr_base.clone(), attr_name).decompose();
+            self.lookup_attr(attr_base, attr_name).decompose();
         for not_found in lookup_not_found {
             self.check_delattr(
-                attr_base.clone(),
                 attr_name,
-                (!narrowed_present).then_some(not_found),
+                not_found,
+                !narrowed_present,
                 range,
                 errors,
                 context,
@@ -1600,9 +1598,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 Attribute::GetAttr(not_found, _, _)
                 | Attribute::ModuleFallback(not_found, _, _) => {
                     self.check_delattr(
-                        attr_base.clone(),
                         attr_name,
-                        (!narrowed_present).then_some(not_found),
+                        not_found,
+                        !narrowed_present,
                         range,
                         errors,
                         context,
