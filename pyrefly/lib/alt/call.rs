@@ -2271,17 +2271,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    fn first_arg_type(&self, args: &[CallArg], errors: &ErrorCollector) -> Option<Type> {
-        if let Some(first_arg) = args.first() {
-            match first_arg {
-                CallArg::Arg(x) => Some(x.infer(self, errors)),
-                CallArg::Star(..) => None,
-            }
-        } else {
-            None
-        }
-    }
-
     fn tuple_constructor_arg_type(
         &self,
         args: &[CallArg],
@@ -2324,7 +2313,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         ) {
             return;
         }
-        if let Some(arg_ty) = self.first_arg_type(args, errors) {
+        if let Some(arg_ty) = self.positional_arg_type(args, 0, errors) {
             let target_ty = self.heap.mk_class_type(cls.clone());
             if !arg_ty.is_any() && arg_ty == target_ty {
                 self.error(
@@ -2507,7 +2496,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     }
                 }
                 if cls.is(KnownClass::Bool) {
-                    match self.first_arg_type(args, errors) {
+                    match self.positional_arg_type(args, 0, errors) {
                         None => (),
                         Some(ty) => {
                             self.check_dunder_bool_is_callable(&ty, arguments_range, errors)
