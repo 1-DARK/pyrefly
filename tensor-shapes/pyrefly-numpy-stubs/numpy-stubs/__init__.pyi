@@ -1620,6 +1620,7 @@ class ndarray(Generic[_ShapeT_co, _DTypeT_co]):
         mode: Literal["raise", "wrap", "clip"] = "raise",
     ) -> Out: ...
     # TODO(stroxler): Restrict index-array dtypes to valid index types.
+    # A gradual rank can match this fixed rank; a scalar-only return would be unsafe.
     @overload
     def trace[M: IntVar, N: IntVar](
         self: ndarray[[M, N], _DTypeT_co],
@@ -1628,7 +1629,7 @@ class ndarray(Generic[_ShapeT_co, _DTypeT_co]):
         axis2: int = 1,
         dtype: Any = None,
         out: None = None,
-    ) -> generic: ...
+    ) -> Any: ...
     @overload
     def trace[First: Flag[int], Second: Flag[int]](
         self,

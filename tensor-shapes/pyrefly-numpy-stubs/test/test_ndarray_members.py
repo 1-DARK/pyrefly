@@ -226,7 +226,9 @@ def test_ndarray_trace() -> None:
 
     assert_shape(array.trace().shape, (4,))
     assert_shape(array.trace(axis1=1, axis2=-1).shape, (2,))
-    assert_type(np.ones((2, 3)).trace(), np.generic)
+    # A gradual rank can match the matrix overload, so its scalar result is gradual.
+    assert_type(np.ones((2, 3)).trace(), Any)
+    assert np.ones((2, 3)).trace() + np.eye(2).trace() == 4.0
     assert_type(array.trace(out=np.zeros((4,))), np.ndarray[[4], np.dtype[np.float64]])
 
     if TYPE_CHECKING:
