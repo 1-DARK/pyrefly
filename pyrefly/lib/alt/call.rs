@@ -2890,9 +2890,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // Keep ordinary functions as functions so descriptor binding and function flags survive.
         let res = if let Some((metadata, wrapped)) = wrapped_arg
             && metadata.kind == FunctionKind::FunctoolsUpdateWrapper
-            && let Some(mut wrapper) = self
-                .positional_arg_type(args, 0, errors)
-                .or_else(|| self.keyword_arg_type(keywords, "wrapper", errors))
+            && let Some(mut wrapper) = self.arg_type(args, keywords, 0, "wrapper", errors)
             && wrapper.set_wrapped(wrapped)
         {
             wrapper
@@ -3154,30 +3152,33 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ) -> Option<(FuncMetadata, Type)> {
         let metadata = metadata?;
         let wrapped = match metadata.kind {
-            FunctionKind::FunctoolsWraps => self
-                .positional_arg_type(args, 0, errors)
-                .or_else(|| self.keyword_arg_type(keywords, "wrapped", errors)),
-            FunctionKind::FunctoolsUpdateWrapper => self
-                .positional_arg_type(args, 1, errors)
-                .or_else(|| self.keyword_arg_type(keywords, "wrapped", errors)),
+            FunctionKind::FunctoolsWraps => self.arg_type(args, keywords, 0, "wrapped", errors),
+            FunctionKind::FunctoolsUpdateWrapper => {
+                self.arg_type(args, keywords, 1, "wrapped", errors)
+            }
             _ => None,
         }?;
         Some((metadata.clone(), wrapped))
     }
 
+    /// The type of the positional argument at `index`. A star argument can supply any number of
+    /// values, so only arguments before the first star have known positions.
     fn positional_arg_type(
         &self,
         args: &[CallArg],
         index: usize,
         errors: &ErrorCollector,
     ) -> Option<Type> {
-        match args.get(index)? {
-            CallArg::Arg(value) => Some((*value).infer(self, errors)),
-            CallArg::Star(..) => None,
-        }
+        args.iter()
+            .map_while(|arg| match arg {
+                CallArg::Arg(value) => Some(value),
+                CallArg::Star(..) => None,
+            })
+            .nth(index)
+            .map(|value| value.infer(self, errors))
     }
 
-    fn keyword_arg_type(
+    pub(crate) fn keyword_arg_type(
         &self,
         keywords: &[CallKeyword],
         name: &str,
@@ -3186,6 +3187,19 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         keywords.iter().find_map(|kw| {
             (kw.arg.is_some_and(|id| id.as_str() == name)).then(|| kw.value.infer(self, errors))
         })
+    }
+
+    /// The type of an argument that can be passed either at position `index` or as keyword `name`.
+    pub(crate) fn arg_type(
+        &self,
+        args: &[CallArg],
+        keywords: &[CallKeyword],
+        index: usize,
+        name: &str,
+        errors: &ErrorCollector,
+    ) -> Option<Type> {
+        self.positional_arg_type(args, index, errors)
+            .or_else(|| self.keyword_arg_type(keywords, name, errors))
     }
 
     /// Wrapper for `callable_infer` that handles trying a call with and without a contextual hint.
