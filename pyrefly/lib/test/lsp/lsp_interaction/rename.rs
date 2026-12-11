@@ -178,6 +178,60 @@ fn test_rename_third_party_symbols_in_venv_is_not_allowed() {
     interaction.shutdown().unwrap();
 }
 
+/// Rename cannot edit the bundled stub of `dict`, so it refuses to rename `B.keys`, which overrides
+/// `dict.keys`. The refusal must tell the user which member blocks the rename.
+// Bug: prepare rename gives no reason, and rename says that `B.keys` is a third-party symbol.
+#[test]
+fn test_rename_override_of_bundled_member_is_refused() {
+    let root = TempDir::new().unwrap();
+    let path = root.path().join("main.py");
+    std::fs::write(
+        &path,
+        "class B(dict):\n    def keys(self): return super().keys()\n",
+    )
+    .unwrap();
+
+    let mut interaction = LspInteraction::new();
+    interaction.set_root(root.path().to_path_buf());
+    interaction
+        .initialize(InitializeSettings {
+            workspace_folders: Some(vec![(
+                "test".to_owned(),
+                Uri::from_file_path(root.path()).unwrap(),
+            )]),
+            configuration: Some(Some(json!([{ "indexing_mode": "lazy_blocking" }]))),
+            ..Default::default()
+        })
+        .unwrap();
+    interaction.client.did_open("main.py");
+
+    let text_document = json!({"uri": Uri::from_file_path(&path).unwrap().to_string()});
+    let position = json!({"line": 1, "character": 8});
+    interaction
+        .client
+        .send_request::<PrepareRenameRequest>(json!({
+            "textDocument": text_document,
+            "position": position,
+        }))
+        .expect_response(serde_json::Value::Null)
+        .unwrap();
+    interaction
+        .client
+        .send_request::<RenameRequest>(json!({
+            "textDocument": text_document,
+            "position": position,
+            "newName": "renamed",
+        }))
+        .expect_response_error(json!({
+            "code": -32600,
+            "message": "Third-party symbols cannot be renamed",
+            "data": null,
+        }))
+        .unwrap();
+
+    interaction.shutdown().unwrap();
+}
+
 #[test]
 fn test_rename_editable_package_symbols_is_allowed() {
     // This test verifies that symbols from editable packages CAN be renamed.
@@ -472,6 +526,7 @@ fn test_rename_kwarg_in_unopened_file() {
 
 /// Find-references reports `Person(...)` in usage.py as a reference to `Person.__init__`, but
 /// that range spells the class name. RenameRequest must not rewrite it into the new method name.
+// Bug: Python looks up `__init__` by name, so rename must refuse it.
 #[test]
 fn test_rename_dunder_init_skips_constructor_call_sites_across_files() {
     let root = get_test_files_root();

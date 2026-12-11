@@ -3483,6 +3483,53 @@ main.py:7: object().renamed()
     );
 }
 
+/// Python looks up a dunder name by name, so rename must refuse it, whether it overrides a member
+/// of `object`, such as `__init__`, or nothing, such as `__set_name__`, the dataclass
+/// `__post_init__`, and a module `__getattr__`. A plain name, such as `m`, and a private name, such
+/// as `__p`, are renamed.
+// Bug: prepare rename accepts the dunder names, and rename renames them, so Python no longer calls
+// them.
+#[test]
+fn test_rename_dunder_name() {
+    let main = "from dataclasses import dataclass\nclass A:\n    def __init__(self) -> None: pass\n    def __set_name__(self, owner: type, name: str) -> None: pass\n    def __p(self) -> None: self.__p()\n    def m(self) -> None: pass\n@dataclass\nclass D:\n    def __post_init__(self) -> None: pass\ndef __getattr__(name: str) -> int: return 0\nA().__init__()\nA().__set_name__(A, '')\nD().__post_init__()\n__getattr__('')\nA().m()\n";
+    let report = [
+        "__init__",
+        "__set_name__",
+        "__post_init__",
+        "__getattr__",
+        "__p",
+        "m",
+    ]
+    .map(|name| rename_from_each_occurrence(&[("main.py", main)], name))
+    .join("\n");
+    assert_eq!(
+        report,
+        r#"From main.py:3:9, main.py:11:5:
+main.py:3:     def renamed(self) -> None: pass
+main.py:11: A().renamed()
+
+From main.py:4:9, main.py:12:5:
+main.py:4:     def renamed(self, owner: type, name: str) -> None: pass
+main.py:12: A().renamed(A, '')
+
+From main.py:9:9, main.py:13:5:
+main.py:9:     def renamed(self) -> None: pass
+main.py:13: D().renamed()
+
+From main.py:10:5, main.py:14:1:
+main.py:10: def renamed(name: str) -> int: return 0
+main.py:14: renamed('')
+
+From main.py:5:9, main.py:5:33:
+main.py:5:     def renamed(self) -> None: self.renamed()
+
+From main.py:6:9, main.py:15:5:
+main.py:6:     def renamed(self) -> None: pass
+main.py:15: A().renamed()
+"#,
+    );
+}
+
 /// A member that overrides a member of a library in site-packages, used from another file. Rename
 /// cannot edit the library, so it must refuse to rename the override, or the override would stop
 /// overriding the library member.
