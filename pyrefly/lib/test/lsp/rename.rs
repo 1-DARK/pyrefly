@@ -252,6 +252,68 @@ fn overridden_method_references_from_unsaved_file() {
     );
 }
 
+/// A file under two import roots has a module name from each: with the project root and `pkg` on
+/// the search path, `pkg/lib.py` is both `pkg.lib` and `lib`. Each name is a separate module with
+/// its own importers.
+// Bug: the search from `f` finds only the importers of the module name that it starts from.
+#[test]
+fn test_references_through_each_module_name_of_a_file() {
+    let root = TempDir::new().unwrap();
+    fs::create_dir(root.path().join("pkg")).unwrap();
+    let files = [
+        ("pkg", "pkg/__init__.py", ""),
+        ("pkg.lib", "pkg/lib.py", "def f(): pass\n"),
+        ("lib", "pkg/lib.py", "def f(): pass\n"),
+        ("long", "long.py", "from pkg.lib import f\nf()\n"),
+        ("short", "short.py", "from lib import f\nf()\n"),
+    ];
+    let mut env = TestEnv::new().with_default_require_level(Require::Everything);
+    for (module, file, code) in files {
+        let path = root.path().join(file);
+        fs::write(&path, code).unwrap();
+        env.add_real_path(module, path);
+    }
+    let (state, handle) = env.to_state();
+    let references_from = |module: &str, call: u32| {
+        let handle = handle(module);
+        let mut transaction = state.transaction();
+        let definition = transaction
+            .find_definition(&handle, TextSize::new(call), FindPreference::default())
+            .unwrap()
+            .first()
+            .clone();
+        transaction
+            .find_global_references_from_definition(
+                *handle.sys_info(),
+                definition.metadata,
+                TextRangeWithModule::new(definition.module, definition.definition_range),
+                ReferenceOptions::all(true),
+            )
+            .unwrap()
+            .into_iter()
+            .flat_map(|(module, ranges)| {
+                let path = module.path().as_path().strip_prefix(root.path()).unwrap();
+                let path = path
+                    .components()
+                    .map(|c| c.as_os_str().to_str().unwrap())
+                    .join("/");
+                ranges.into_iter().map(move |range| {
+                    format!("{path}:{}", module.to_lsp_position(range.start()).line + 1)
+                })
+            })
+            .sorted()
+            .join(", ")
+    };
+    assert_eq!(
+        references_from("long", 22),
+        "long.py:1, long.py:2, pkg/lib.py:1"
+    );
+    assert_eq!(
+        references_from("short", 18),
+        "pkg/lib.py:1, short.py:1, short.py:2"
+    );
+}
+
 /// Renames `name` from each whole-word occurrence of it in `files`, as `textDocument/rename`
 /// does, and groups the occurrences by the edits that they make. Each file is a path relative to
 /// the import root and its code. As in the editor, the file of the occurrence is checked and the
