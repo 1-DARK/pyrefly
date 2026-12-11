@@ -1689,6 +1689,22 @@ struct FinallyExits {
     exits: Vec<FinallyExit>,
 }
 
+/// Forget the facts of a path that depend on `name`, which the path deletes.
+fn forget_facts_about_deleted(facts: &mut PathFacts, name: &Name) {
+    facts.excluded_none_pairs.invalidate(name);
+    facts
+        .guarded_initializations
+        .retain(|fact| fact.name != *name && (fact.active || fact.guard != *name));
+}
+
+/// How many flows had left the innermost loop and the innermost `try` statement with a `finally`
+/// body when an `except ... as name` clause started, so that its end can delete the name in the
+/// flows that left the clause (see `Scopes::delete_handler_name`).
+pub(crate) struct HandlerExitsStart {
+    loop_exits: usize,
+    finally_exits: usize,
+}
+
 /// The flows at the start of a `finally` body whose `try` statement has flows that left it
 /// early. See [`BindingsBuilder::finish_finally`].
 pub(crate) struct FinallyStart {
@@ -3531,18 +3547,64 @@ impl Scopes {
     /// uninitialized local errors but keep using our best guess for the type.
     pub(crate) fn mark_as_deleted(&mut self, name: &Name) {
         let scope = self.current_mut();
-        scope.flow.facts.excluded_none_pairs.invalidate(name);
-        scope
-            .flow
-            .facts
-            .guarded_initializations
-            .retain(|fact| fact.name != *name && (fact.active || fact.guard != *name));
+        forget_facts_about_deleted(&mut scope.flow.facts, name);
         scope.update_flow(Hashed::new(name), |info| {
             let mut info = info?.into_owned();
             info.value.as_mut()?.style = FlowStyle::Uninitialized;
             Some(info)
         });
         scope.deleted_names.insert(name.clone());
+    }
+
+    /// Count the flows that have left the innermost loop and the innermost `try` statement with
+    /// a `finally` body so far, at the start of an `except ... as name` clause.
+    pub(crate) fn handler_exits_start(&self) -> HandlerExitsStart {
+        let scope = self.current();
+        HandlerExitsStart {
+            loop_exits: scope
+                .loops
+                .last()
+                .map_or(0, |innermost| innermost.exits.len()),
+            finally_exits: scope
+                .finally_exits
+                .last()
+                .map_or(0, |innermost| innermost.exits.len()),
+        }
+    }
+
+    /// Delete `name` when control leaves the `except ... as name` clause that started at
+    /// `start`, as Python does however it leaves: at the clause's end, and in the flows that
+    /// left it through `return`, `raise`, `break` or `continue`. Those are the newest exits of
+    /// the innermost loop and the innermost `try` statement with a `finally` body, the same ones
+    /// as at the clause's start, since the clause closed any it opened.
+    pub(crate) fn delete_handler_name(&mut self, start: HandlerExitsStart, name: &Name) {
+        self.mark_as_deleted(name);
+        let scope = self.current_mut();
+        let Some(id) = scope.flow.id(Hashed::new(name)) else {
+            return;
+        };
+        let loop_exits = scope
+            .loops
+            .last_mut()
+            .into_iter()
+            .flat_map(|innermost| &mut innermost.exits[start.loop_exits..])
+            .map(|(_, delta)| delta);
+        let finally_exits = scope
+            .finally_exits
+            .last_mut()
+            .into_iter()
+            .flat_map(|innermost| &mut innermost.exits[start.finally_exits..])
+            .map(|exit| &mut exit.delta);
+        for delta in loop_exits.chain(finally_exits) {
+            forget_facts_about_deleted(&mut delta.facts, name);
+            for (entry_id, info) in &mut delta.entries {
+                if *entry_id == id
+                    && let Some(value) = info.as_mut().and_then(|info| info.value.as_mut())
+                {
+                    value.style = FlowStyle::Uninitialized;
+                }
+            }
+        }
     }
 
     fn get_flow_info(&self, name: &Name) -> Option<Cow<'_, FlowInfo>> {

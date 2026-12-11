@@ -2448,16 +2448,18 @@ impl<'a> BindingsBuilder<'a> {
                         }
                     }
 
+                    let exits_start = self.scopes.handler_exits_start();
                     self.stmts(h.body, parent);
 
                     if let Some(name) = &h.name {
-                        // Handle the implicit delete Python performs at the end of the `except` clause.
+                        // Handle the implicit delete Python performs when control leaves the
+                        // `except` clause.
                         //
                         // Note that because there is no scoping, even if the name was defined above the
                         // try/except, it will be unbound below whenever that name was used for a handler.
                         //
                         // https://docs.python.org/3/reference/compound_stmts.html#except-clause
-                        self.scopes.mark_as_deleted(&name.id);
+                        self.scopes.delete_handler_name(exits_start, &name.id);
                     }
 
                     self.finish_branch();

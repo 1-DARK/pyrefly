@@ -1329,6 +1329,63 @@ def try_except_else_finally():
 "#,
 );
 
+// Python deletes the name an `except ... as e` clause binds however control leaves the clause,
+// so the code that a `return`, a `raise`, a `break` or a `continue` in the clause reaches sees
+// `e` unset. A `finally` body inside the clause runs before the deletion.
+testcase!(
+    test_exception_name_is_deleted_however_its_clause_is_left,
+    r#"
+def may_fail() -> None: ...
+def log(error: Exception) -> None: ...
+
+def return_through_finally(flag: bool) -> None:
+    try:
+        may_fail()
+    except Exception as e:
+        if flag:
+            return
+        log(e)
+    finally:
+        print(e)  # E: `e` is uninitialized
+
+def raise_through_finally() -> None:
+    try:
+        may_fail()
+    except Exception as e:
+        raise RuntimeError(e)
+    finally:
+        print(e)  # E: `e` is uninitialized
+
+def break_out_of_loop(items: list[int]) -> None:
+    for _ in items:
+        try:
+            may_fail()
+        except Exception as e:
+            break
+    print(e)  # E: `e` is uninitialized
+
+def continue_in_loop(items: list[int]) -> None:
+    for _ in items:
+        try:
+            may_fail()
+        except Exception as e:
+            continue
+    print(e)  # E: `e` is uninitialized
+
+def finally_in_clause(flag: bool) -> None:
+    try:
+        may_fail()
+    except Exception as e:
+        try:
+            if flag:
+                return
+        finally:
+            print(e)
+    finally:
+        print(e)  # E: `e` is uninitialized
+"#,
+);
+
 // https://github.com/pyrefly-org/pyrefly/issues/959
 testcase!(
     test_lambda_captures_narrowed_variable,
