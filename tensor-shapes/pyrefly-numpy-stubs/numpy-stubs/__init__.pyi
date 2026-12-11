@@ -5,7 +5,7 @@
 
 from builtins import bool as py_bool, str as py_str, type as py_type
 from collections.abc import Iterator, Mapping, Sequence
-from types import EllipsisType, GenericAlias
+from types import EllipsisType, GenericAlias, MappingProxyType
 from typing import (
     Any,
     Final,
@@ -686,6 +686,14 @@ class dtype(Generic[_ScalarT_co]):
     def __gt__(self, other: DTypeLike | None, /) -> py_bool: ...
     def __ge__(self, other: DTypeLike | None, /) -> py_bool: ...
     def newbyteorder(self, new_order: py_str = "S", /) -> dtype[_ScalarT_co]: ...
+    @property
+    def names(self) -> tuple[py_str, ...] | None: ...
+    @property
+    def fields(
+        self,
+    ) -> (
+        MappingProxyType[py_str, tuple[dtype, int] | tuple[dtype, int, Any]] | None
+    ): ...
     @property
     def alignment(self) -> int: ...
     @property
