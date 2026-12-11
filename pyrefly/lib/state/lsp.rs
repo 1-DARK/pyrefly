@@ -82,6 +82,7 @@ use serde::Deserialize;
 use starlark_map::Hashed;
 use starlark_map::ordered_set::OrderedSet;
 use starlark_map::small_map::SmallMap;
+use thiserror::Error;
 use vec1::Vec1;
 use vec1::vec1;
 
@@ -449,6 +450,18 @@ pub(crate) enum OverriddenMembers {
     /// reference to any of them. Rename uses this, because a member that is renamed without the
     /// members that it overrides stops overriding them.
     IncludeAll,
+}
+
+/// Why `prepare_rename` refuses a rename.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub(crate) enum RenameRefusal {
+    /// There is no name to rename, or rename may not edit its definition or its stub.
+    #[error("Third-party symbols cannot be renamed")]
+    NotRenamable,
+    /// The class member `name` overrides `class.name`, which rename may not edit. The class member
+    /// would stop overriding it if rename renamed the class member alone.
+    #[error("Cannot rename `{name}`: it overrides `{class}.{name}`, which is outside the project")]
+    OverridesUneditableMember { name: Name, class: Name },
 }
 
 /// Which reference edges to collect for a definition.
@@ -4065,7 +4078,9 @@ impl<'a> Transaction<'a> {
         handle: &Handle,
         range: TextRange,
     ) -> Vec<TextRangeWithModule> {
-        self.overridden_declarations(handle, range, true, false).0
+        self.overridden_declarations(handle, range, true, false)
+            .0
+            .into_map(|(_, declaration)| declaration)
     }
 
     /// See `RdepTransaction::topmost_overridden_declarations`.
@@ -4077,12 +4092,14 @@ impl<'a> Transaction<'a> {
         let (declarations, _) = self.overridden_declarations(handle, range, false, true);
         declarations
             .into_iter()
+            .map(|(_, declaration)| declaration)
             .filter(|declaration| self.is_editable(&declaration.module, handle))
             .collect()
     }
 
-    /// The declarations that the class member at `range` overrides, and the ancestors of the
-    /// member's class. `object` and its declarations are included only if `include_object` is set.
+    /// The declarations that the class member at `range` overrides, each with its class, and the
+    /// ancestors of the member's class. `object` and its declarations are included only if
+    /// `include_object` is set.
     /// If `topmost_only` is set, a declaration that itself overrides another declaration of the
     /// name in its class's ancestors other than `object` is left out.
     fn overridden_declarations(
@@ -4091,7 +4108,7 @@ impl<'a> Transaction<'a> {
         range: TextRange,
         include_object: bool,
         topmost_only: bool,
-    ) -> (Vec<TextRangeWithModule>, HashSet<Class>) {
+    ) -> (Vec<(Class, TextRangeWithModule)>, HashSet<Class>) {
         let Some(answers) = self.get_answers(handle) else {
             return Default::default();
         };
@@ -4133,7 +4150,7 @@ impl<'a> Transaction<'a> {
                     let range = declaration_range(class)?;
                     let module = self.class_module(handle, class)?;
                     seen.insert((class.module_path().dupe(), range))
-                        .then(|| TextRangeWithModule::new(module, range))
+                        .then(|| (*class, TextRangeWithModule::new(module, range)))
                 })
                 .collect();
             let ancestor_classes = ancestors()
@@ -5165,7 +5182,11 @@ impl<'a> Transaction<'a> {
         paths
     }
 
-    pub(crate) fn prepare_rename(&self, handle: &Handle, position: TextSize) -> Option<TextRange> {
+    pub(crate) fn prepare_rename(
+        &self,
+        handle: &Handle,
+        position: TextSize,
+    ) -> Result<TextRange, RenameRefusal> {
         let identifier_context = self.identifier_at(handle, position);
         let symbol_literal_range = if identifier_context.is_none()
             && let Some(answers) = self.get_answers(handle)
@@ -5177,12 +5198,14 @@ impl<'a> Transaction<'a> {
                 .find(|entry| entry.range.contains_inclusive(position));
             // A string can be renamed only when it identifies an editable, resolved binding.
             if let Some(entry) = entry {
-                let key = bindings.dunder_all_binding(&entry.id)?;
+                let key = bindings
+                    .dunder_all_binding(&entry.id)
+                    .ok_or(RenameRefusal::NotRenamable)?;
                 if matches!(
                     bindings.get(bindings.key_to_idx(key)),
                     Binding::Any(AnyStyle::Error)
                 ) {
-                    return None;
+                    return Err(RenameRefusal::NotRenamable);
                 }
             }
             entry
@@ -5216,19 +5239,21 @@ impl<'a> Transaction<'a> {
             // string is renamed only with answers, so `symbol_literal_range` is `None` here.
             Err(EmptyResponseReason::AnswersNotFound) => Vec::new(),
             // Rename makes no edits for a name with no definition.
-            Err(_) => return None,
+            Err(_) => return Err(RenameRefusal::NotRenamable),
         };
 
         // Renaming a string rewrites its text, so each definition must spell that same text. A
         // field of a functional TypedDict is declared by a string literal, quotes included.
         if let Some(literal_range) = symbol_literal_range {
-            let module = self.get_module_info(handle)?;
+            let module = self
+                .get_module_info(handle)
+                .ok_or(RenameRefusal::NotRenamable)?;
             let literal = module.code_at(literal_range);
             if definitions.iter().any(|definition| {
                 definition.module.path().is_bundled()
                     || definition.module.code_at(definition.definition_range) != literal
             }) {
-                return None;
+                return Err(RenameRefusal::NotRenamable);
             }
         }
 
@@ -5239,7 +5264,7 @@ impl<'a> Transaction<'a> {
         } in definitions
         {
             if !self.is_editable(&module, handle) {
-                return None;
+                return Err(RenameRefusal::NotRenamable);
             }
 
             // A class member is renamed together with the members that it overrides, or it would
@@ -5248,11 +5273,14 @@ impl<'a> Transaction<'a> {
             let definition_handle = handle.for_module(module.name(), module.path().dupe());
             let (overridden, _) =
                 self.overridden_declarations(&definition_handle, definition_range, false, false);
-            if overridden
+            if let Some((class, _)) = overridden
                 .iter()
-                .any(|declaration| !self.is_editable(&declaration.module, handle))
+                .find(|(_, declaration)| !self.is_editable(&declaration.module, handle))
             {
-                return None;
+                return Err(RenameRefusal::OverridesUneditableMember {
+                    name: Name::new(module.code_at(definition_range)),
+                    class: class.name(&self.type_env(&definition_handle)).clone(),
+                });
             }
 
             // Also block rename if the stub that consumers are checked against cannot be edited,
@@ -5262,7 +5290,7 @@ impl<'a> Transaction<'a> {
                 &TextRangeWithModule::new(module, definition_range),
             ) && !self.is_editable(&interface.module, handle)
             {
-                return None;
+                return Err(RenameRefusal::NotRenamable);
             }
         }
 
@@ -5273,6 +5301,7 @@ impl<'a> Transaction<'a> {
                     .map(|(name, _)| name.range)
             })
             .or(symbol_literal_range)
+            .ok_or(RenameRefusal::NotRenamable)
     }
 
     pub(crate) fn find_local_references(
@@ -6556,7 +6585,11 @@ impl<'a> RdepTransaction for Transaction<'a> {
         handle: &Handle,
         range: TextRange,
     ) -> (Vec<TextRangeWithModule>, HashSet<Class>) {
-        self.overridden_declarations(handle, range, false, false)
+        let (declarations, ancestors) = self.overridden_declarations(handle, range, false, false);
+        (
+            declarations.into_map(|(_, declaration)| declaration),
+            ancestors,
+        )
     }
 
     fn topmost_overridden_declarations(
@@ -6636,7 +6669,7 @@ impl<'a> RdepTransaction for CancellableTransaction<'a> {
         range: TextRange,
     ) -> (Vec<TextRangeWithModule>, HashSet<Class>) {
         self.as_ref()
-            .overridden_declarations(handle, range, false, false)
+            .overridden_declarations_to_search(handle, range)
     }
 
     fn topmost_overridden_declarations(

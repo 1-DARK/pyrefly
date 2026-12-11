@@ -394,6 +394,7 @@ use crate::state::lsp::ImportBehavior;
 use crate::state::lsp::LocalRefactorCodeAction;
 use crate::state::lsp::OverriddenMembers;
 use crate::state::lsp::ReferenceOptions;
+use crate::state::lsp::RenameRefusal;
 use crate::state::notebook::LspNotebook;
 use crate::state::require::Require;
 use crate::state::semantic_tokens::SemanticTokensLegends;
@@ -876,6 +877,19 @@ fn escape_glob_path(path: &Path) -> String {
     Pattern::escape(&normalized)
         .replace('{', "[{]")
         .replace('}', "[}]")
+}
+
+/// The error response for a refused rename. The editor shows its message to the user.
+fn rename_refusal_response(id: RequestId, refusal: &RenameRefusal) -> Response {
+    Response {
+        id,
+        result: None,
+        error: Some(ResponseError {
+            code: ErrorCode::InvalidRequest as i32,
+            message: refusal.to_string(),
+            data: None,
+        }),
+    }
 }
 
 /// Escape markdown special characters in a diagnostic message, preserving
@@ -2662,13 +2676,17 @@ impl Server {
                         let response = match self
                             .prepare_rename(&transaction, params.text_document_position_params)
                         {
-                            Ok(response) => response,
+                            Ok(Ok(range)) => new_response(x.id, Ok(Some(range))),
+                            Ok(Err(RenameRefusal::NotRenamable)) => {
+                                new_response(x.id, Ok(None::<()>))
+                            }
+                            Ok(Err(refusal)) => rename_refusal_response(x.id, &refusal),
                             Err(reason) => {
                                 telemetry_event.set_empty_response_reason(reason);
-                                None
+                                new_response(x.id, Ok(None::<()>))
                             }
                         };
-                        self.send_response(new_response(x.id, Ok(response)));
+                        self.send_response(response);
                     }
                 } else if let Some(params) = as_request::<RenameRequest>(&x) {
                     if let Some(params) = self
@@ -2680,7 +2698,7 @@ impl Server {
                             &transaction,
                             params.text_document_position_params.clone(),
                         ) {
-                            Ok(Some(_range)) => {
+                            Ok(Ok(_range)) => {
                                 if let Err(reason) = self.rename(
                                     x.id.clone(),
                                     &transaction,
@@ -2691,16 +2709,8 @@ impl Server {
                                     telemetry_event.set_empty_response_reason(reason);
                                 }
                             }
-                            Ok(None) => {
-                                self.send_response(Response {
-                                    id: x.id,
-                                    result: None,
-                                    error: Some(ResponseError {
-                                        code: ErrorCode::InvalidRequest as i32,
-                                        message: "Third-party symbols cannot be renamed".to_owned(),
-                                        data: None,
-                                    }),
-                                });
+                            Ok(Err(refusal)) => {
+                                self.send_response(rename_refusal_response(x.id, &refusal));
                             }
                             Err(reason) => {
                                 self.send_response(new_response(x.id, Ok(None::<()>)));
@@ -6129,7 +6139,7 @@ impl Server {
         &self,
         transaction: &Transaction<'_>,
         params: TextDocumentPositionParams,
-    ) -> Result<Option<PrepareRenameResult>, EmptyResponseReason> {
+    ) -> Result<Result<PrepareRenameResult, RenameRefusal>, EmptyResponseReason> {
         let uri = &params.text_document.uri;
         let handle = self.make_handle_if_enabled(uri, Some(RenameRequest::METHOD.as_str()))?;
         let info = transaction

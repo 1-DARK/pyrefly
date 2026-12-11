@@ -179,8 +179,7 @@ fn test_rename_third_party_symbols_in_venv_is_not_allowed() {
 }
 
 /// Rename cannot edit the bundled stub of `dict`, so it refuses to rename `B.keys`, which overrides
-/// `dict.keys`. The refusal must tell the user which member blocks the rename.
-// Bug: prepare rename gives no reason, and rename says that `B.keys` is a third-party symbol.
+/// `dict.keys`. The refusal tells the user which member blocks the rename.
 #[test]
 fn test_rename_override_of_bundled_member_is_refused() {
     let root = TempDir::new().unwrap();
@@ -213,7 +212,11 @@ fn test_rename_override_of_bundled_member_is_refused() {
             "textDocument": text_document,
             "position": position,
         }))
-        .expect_response(serde_json::Value::Null)
+        .expect_response_error(json!({
+            "code": -32600,
+            "message": "Cannot rename `keys`: it overrides `dict.keys`, which is outside the project",
+            "data": null,
+        }))
         .unwrap();
     interaction
         .client
@@ -224,7 +227,50 @@ fn test_rename_override_of_bundled_member_is_refused() {
         }))
         .expect_response_error(json!({
             "code": -32600,
-            "message": "Third-party symbols cannot be renamed",
+            "message": "Cannot rename `keys`: it overrides `dict.keys`, which is outside the project",
+            "data": null,
+        }))
+        .unwrap();
+
+    interaction.shutdown().unwrap();
+}
+
+/// Rename refuses an override of `dict.keys` in `lib.py`, which the editor has not opened, from a
+/// use of it in `main.py`.
+#[test]
+fn test_rename_override_of_bundled_member_in_unopened_file() {
+    let root = TempDir::new().unwrap();
+    std::fs::write(
+        root.path().join("lib.py"),
+        "class B(dict):\n    def keys(self): return super().keys()\n",
+    )
+    .unwrap();
+    let main = root.path().join("main.py");
+    std::fs::write(&main, "from lib import B\nB().keys()\n").unwrap();
+
+    let mut interaction = LspInteraction::new();
+    interaction.set_root(root.path().to_path_buf());
+    interaction
+        .initialize(InitializeSettings {
+            workspace_folders: Some(vec![(
+                "test".to_owned(),
+                Uri::from_file_path(root.path()).unwrap(),
+            )]),
+            configuration: Some(Some(json!([{ "indexing_mode": "lazy_blocking" }]))),
+            ..Default::default()
+        })
+        .unwrap();
+    interaction.client.did_open("main.py");
+
+    interaction
+        .client
+        .send_request::<PrepareRenameRequest>(json!({
+            "textDocument": {"uri": Uri::from_file_path(&main).unwrap().to_string()},
+            "position": {"line": 1, "character": 5},
+        }))
+        .expect_response_error(json!({
+            "code": -32600,
+            "message": "Cannot rename `keys`: it overrides `dict.keys`, which is outside the project",
             "data": null,
         }))
         .unwrap();

@@ -26,6 +26,7 @@ use crate::state::lsp::FindPreference;
 use crate::state::lsp::ImportBehavior;
 use crate::state::lsp::OverriddenMembers;
 use crate::state::lsp::ReferenceOptions;
+use crate::state::lsp::RenameRefusal;
 use crate::state::require::Require;
 use crate::state::state::State;
 use crate::test::pydantic::util::pydantic_env;
@@ -307,10 +308,14 @@ fn rename_from_each_occurrence(files: &[(&str, &str)], name: &str) -> String {
                 TextSize::try_from(position).unwrap(),
                 TextSize::try_from(name.len()).unwrap(),
             );
-            let occurrence = if transaction.prepare_rename(handle, range.start()) == Some(range) {
-                format!("{file}:{line}:{column}")
-            } else {
-                format!("{file}:{line}:{column} (prepare rename refused)")
+            let occurrence = match transaction.prepare_rename(handle, range.start()) {
+                Ok(renamed) if renamed == range => format!("{file}:{line}:{column}"),
+                Ok(_) | Err(RenameRefusal::NotRenamable) => {
+                    format!("{file}:{line}:{column} (prepare rename refused)")
+                }
+                Err(refusal) => {
+                    format!("{file}:{line}:{column} (prepare rename refused: {refusal})")
+                }
             };
             let definitions = transaction.find_definition(
                 handle,
@@ -1044,7 +1049,7 @@ fn test_prepare_rename_identifier_without_answers() {
         let range = TextRange::at(TextSize::try_from(start).unwrap(), TextSize::of("value"));
         assert_eq!(
             transaction.prepare_rename(&handle, range.start()),
-            Some(range),
+            Ok(range),
         );
     }
 }
@@ -1061,7 +1066,7 @@ fn test_prepare_rename_ordinary_alias_of_bundled_symbol() {
         let range = TextRange::at(TextSize::try_from(start).unwrap(), TextSize::of("alias"));
         assert_eq!(
             state.transaction().prepare_rename(&handle, range.start()),
-            Some(range),
+            Ok(range),
         );
         assert_eq!(
             rename_local_symbol(source, start),
@@ -1087,14 +1092,14 @@ class C:
     let report = get_batched_lsp_operations_report(&[("main", code)], |state, handle, position| {
         let transaction = state.transaction();
         match transaction.prepare_rename(handle, position) {
-            Some(range) => {
+            Ok(range) => {
                 let module = transaction.get_module_info(handle).unwrap();
                 format!(
                     "Rename range:\n{}",
                     code_frame_of_source_at_range(module.contents(), range)
                 )
             }
-            None => "Rename range: None".to_owned(),
+            Err(_) => "Rename range: None".to_owned(),
         }
     });
     assert_eq!(
@@ -1129,7 +1134,7 @@ fn test_prepare_rename_dunder_all_entries() {
         for (start, text) in source.match_indices(name).skip(1) {
             let range = TextRange::at(TextSize::try_from(start).unwrap(), TextSize::of(text));
             for position in [range.start(), range.end()] {
-                assert_eq!(transaction.prepare_rename(&handle, position), Some(range));
+                assert_eq!(transaction.prepare_rename(&handle, position), Ok(range));
             }
             assert_eq!(
                 rename_local_symbol(&source, start),
@@ -1150,7 +1155,10 @@ fn test_prepare_rename_dunder_all_rejects_invalid_targets() {
         let (state, handle) = TestEnv::one("main", source).to_state();
         let handle = handle("main");
         let position = TextSize::try_from(source.rfind(literal).unwrap() + 1).unwrap();
-        assert_eq!(state.transaction().prepare_rename(&handle, position), None);
+        assert_eq!(
+            state.transaction().prepare_rename(&handle, position),
+            Err(RenameRefusal::NotRenamable)
+        );
     }
 }
 
@@ -1163,7 +1171,7 @@ fn test_prepare_rename_dunder_all_import_alias() {
     let range = TextRange::at(TextSize::try_from(position).unwrap(), TextSize::of("alias"));
     assert_eq!(
         state.transaction().prepare_rename(&handle, range.start()),
-        Some(range),
+        Ok(range),
     );
     assert_eq!(
         rename_local_symbol(source, position),
@@ -1207,7 +1215,7 @@ fn test_prepare_rename_dunder_slots_entries() {
             for position in [range.start(), range.end()] {
                 assert_eq!(
                     state.transaction().prepare_rename(&handle, position),
-                    Some(range)
+                    Ok(range)
                 );
             }
             assert_eq!(
@@ -1244,7 +1252,10 @@ fn test_prepare_rename_dunder_slots_rejects_invalid_targets() {
         let (state, handle) = TestEnv::one("main", source).to_state();
         let handle = handle("main");
         let position = TextSize::try_from(source.rfind(literal).unwrap() + 1).unwrap();
-        assert_eq!(state.transaction().prepare_rename(&handle, position), None);
+        assert_eq!(
+            state.transaction().prepare_rename(&handle, position),
+            Err(RenameRefusal::NotRenamable)
+        );
     }
 }
 
@@ -2372,7 +2383,7 @@ fn test_prepare_rename_setattr_literal() {
     let position = TextSize::try_from(source.find("\"x\"").unwrap() + 1).unwrap();
     let range = TextRange::at(position, TextSize::new(1));
     for position in [range.start(), range.end()] {
-        assert_eq!(transaction.prepare_rename(&handle, position), Some(range));
+        assert_eq!(transaction.prepare_rename(&handle, position), Ok(range));
     }
 }
 
@@ -2857,7 +2868,10 @@ fn test_prepare_rename_refuses_functional_typed_dict_key() {
     transaction.run(&[handle.dupe()], Require::Everything, None);
     for (position, _) in source.match_indices("\"x\"") {
         let position = TextSize::try_from(position + 1).unwrap();
-        assert_eq!(transaction.prepare_rename(&handle, position), None);
+        assert_eq!(
+            transaction.prepare_rename(&handle, position),
+            Err(RenameRefusal::NotRenamable)
+        );
     }
 }
 
@@ -3459,7 +3473,7 @@ fn test_rename_override_of_bundled_member() {
     let main = "class B(dict):\n    def keys(self): return super().keys()\n    def __repr__(self) -> str: return ''\nB().keys()\nB().__repr__()\n{}.keys()\nobject().__repr__()\n";
     assert_eq!(
         rename_from_each_occurrence(&[("main.py", main)], "keys"),
-        r#"From main.py:2:9 (prepare rename refused), main.py:4:5 (prepare rename refused):
+        r#"From main.py:2:9 (prepare rename refused: Cannot rename `keys`: it overrides `dict.keys`, which is outside the project), main.py:4:5 (prepare rename refused: Cannot rename `keys`: it overrides `dict.keys`, which is outside the project):
 main.py:2:     def renamed(self): return super().keys()
 main.py:4: B().renamed()
 
@@ -3556,7 +3570,7 @@ fn test_rename_override_of_third_party_member() {
 main.py:2: Model().renamed()
 site-packages/nn.py:2:     def renamed(self): pass
 
-From model.py:3:9 (prepare rename refused), main.py:2:9:
+From model.py:3:9 (prepare rename refused: Cannot rename `forward`: it overrides `Module.forward`, which is outside the project), main.py:2:9:
 main.py:2: Model().renamed()
 model.py:3:     def renamed(self): pass
 "#,
