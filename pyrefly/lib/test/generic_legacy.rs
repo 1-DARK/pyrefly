@@ -120,6 +120,131 @@ assert_type(c.x, int)
 );
 
 testcase!(
+    test_method_reuses_enclosing_legacy_typevar,
+    r#"
+from typing import Generic, TypeVar, assert_type
+
+T = TypeVar("T")
+
+class Box(Generic[T]):
+    value: T
+
+    def get(self) -> T:
+        return self.value
+
+def f(box: Box[int]):
+    assert_type(box.get(), int)
+    "#,
+);
+
+testcase!(
+    test_quoted_callable_field_reuses_enclosing_legacy_typevar,
+    r#"
+from typing import Callable, Generic, TypeVar, assert_type
+
+T = TypeVar("T")
+
+class Box(Generic[T]):
+    cb: "Callable[[], T]"
+
+def f(box: Box[int]):
+    assert_type(box.cb(), int)
+    "#,
+);
+
+testcase!(
+    test_callable_annotation_promotes_legacy_typevar,
+    r#"
+from typing import Callable, TypeVar, assert_type
+
+T = TypeVar("T")
+
+cb: Callable[[T], T]
+
+def f(i: int, s: str):
+    assert_type(cb(i), int)
+    assert_type(cb(s), str)
+    "#,
+);
+
+// A type alias cannot capture a type parameter of an enclosing class.
+testcase!(
+    test_callable_alias_in_class_body_captures_enclosing_legacy_typevar,
+    r#"
+from typing import Callable, Generic, TypeVar, assert_type
+
+T = TypeVar("T")
+
+class Box(Generic[T]):
+    Alias = Callable[[T], T]  # E: Type variable `T` is not in scope
+    cb: Alias
+
+def f(box: Box[int]):
+    assert_type(box.cb(1), int)
+    "#,
+);
+
+testcase!(
+    test_scoped_method_reuses_enclosing_legacy_typevar,
+    r#"
+from typing import Generic, TypeVar, assert_type
+
+T = TypeVar("T")
+
+class Box(Generic[T]):
+    def pair[U](self, x: T, y: U) -> tuple[T, U]: ...
+
+def f(box: Box[int]):
+    assert_type(box.pair(1, "x"), tuple[int, str])
+    "#,
+);
+
+testcase!(
+    test_scoped_method_reuses_enclosing_legacy_paramspec,
+    r#"
+from typing import Callable, Generic, ParamSpec
+
+P = ParamSpec("P")
+
+class Box(Generic[P]):
+    def wrap[U](self, f: Callable[P, U]) -> Callable[P, U]: ...
+    "#,
+);
+
+testcase!(
+    test_scoped_method_reuses_enclosing_legacy_typevartuple,
+    r#"
+from typing import Generic, TypeVarTuple
+
+Ts = TypeVarTuple("Ts")
+
+class Box(Generic[*Ts]):
+    def append[U](self, x: tuple[*Ts], y: U) -> tuple[*Ts, U]: ...
+    "#,
+);
+
+testcase!(
+    test_nested_function_reuses_enclosing_legacy_paramspec,
+    r#"
+from typing import Callable, ParamSpec, TypeVar, assert_type
+
+P = ParamSpec("P")
+R = TypeVar("R")
+
+def decorate(f: Callable[P, R]) -> Callable[P, R]:
+    def inner(*args: P.args, **kwargs: P.kwargs) -> R:
+        result: R = f(*args, **kwargs)
+        return result
+    return inner
+
+@decorate
+def g(x: int) -> str: ...
+
+assert_type(g(1), str)
+    "#,
+);
+
+testcase!(
     test_legacy_generic_syntax_inheritance,
     r#"
 from typing import Generic, TypeVar, assert_type

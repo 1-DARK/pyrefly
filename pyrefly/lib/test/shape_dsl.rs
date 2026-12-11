@@ -5495,6 +5495,25 @@ class LegacyBox(Generic[LegacyN]):
 );
 
 testcase!(
+    test_legacy_intvar_in_generic_class_body,
+    shape_extensions_env(),
+    r#"
+from shape_extensions import Int, IntVar
+from typing import Generic, assert_type
+
+N = IntVar("N")
+
+class Box(Generic[N]):
+    dim: Int[N]
+    shifted: Int[N + 1]
+
+def f(box: Box[3]) -> None:
+    assert_type(box.dim, Int[3])
+    assert_type(box.shifted, Int[4])
+"#,
+);
+
+testcase!(
     test_size_bounded_typevar_is_not_symbolic_dimension,
     shape_extensions_env(),
     r#"

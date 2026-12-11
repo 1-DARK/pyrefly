@@ -396,6 +396,83 @@ def f[X](
 );
 
 testcase!(
+    bug = "Only the spelling used in the bases makes `T` a type parameter of the class body",
+    test_legacy_tparam_spelled_two_ways,
+    TestEnv::one("foo", "from typing import TypeVar\nT = TypeVar('T')"),
+    r#"
+from typing import Generic, assert_type
+import foo
+from foo import T
+
+class C(Generic[foo.T]):
+    x: T  # E: Type variable `T` is not in scope
+    def get(self) -> T: ...
+
+def f(c: C[int]):
+    assert_type(c.x, int)  # E: assert_type(Unknown, int) failed
+    assert_type(c.get(), int)  # E: assert_type(Unknown, int) failed
+    "#,
+);
+
+testcase!(
+    bug = "A nested class reuses the outer class's type variable when it is spelled differently",
+    test_nested_class_reuses_legacy_tparam_spelled_differently,
+    TestEnv::one("foo", "from typing import TypeVar\nT = TypeVar('T')"),
+    r#"
+from typing import Generic
+import foo
+from foo import T
+
+class Outer(Generic[T]):
+    class Inner(Generic[foo.T]): ...
+    "#,
+);
+
+// A nested function reads a module-level variable as the join of every assignment to it.
+testcase!(
+    test_legacy_tparam_declared_twice,
+    r#"
+from typing import Callable, TypeVar, assert_type
+
+T = TypeVar("T")
+
+def f(x: T) -> T: ...
+
+T = TypeVar("T")
+
+def g(x: T) -> list[T]:
+    y: T = x
+    def inner() -> T:
+        return y
+    assert_type(inner, Callable[[], T])
+    return [y]
+
+assert_type(g(1), list[int])
+    "#,
+);
+
+testcase!(
+    test_legacy_paramspec_declared_twice,
+    r#"
+from typing import Callable, ParamSpec, TypeVar, assert_type
+
+P = ParamSpec("P")
+P = ParamSpec("P")
+R = TypeVar("R")
+
+def decorate(f: Callable[P, R]) -> Callable[P, R]:
+    def inner(*args: P.args, **kwargs: P.kwargs) -> R:
+        return f(*args, **kwargs)
+    return inner
+
+@decorate
+def g(x: int) -> str: ...
+
+assert_type(g(1), str)
+    "#,
+);
+
+testcase!(
     test_recover_gracefully_from_out_of_scope_typevartuple,
     r#"
 from typing import TypeVarTuple, reveal_type
