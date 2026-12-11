@@ -1980,11 +1980,19 @@ impl<'a> BindingsBuilder<'a> {
                         None => NarrowOps::from_expr(self, test.as_ref()),
                     };
                     negated_prev_ops.and_all(test_ops.negate());
-                    // The narrows that hold exactly when this suite runs, if there are any.
+                    // The narrows that hold exactly when this suite runs, if there are any. A stored
+                    // condition decides the suite through its own name: the narrows it carries for
+                    // other names follow from that name's test.
                     let guard_ops = match &test {
-                        Some(_) if previous_test.is_none() => {
-                            first_test_negated_ops = Some(test_ops.negate());
-                            Some(test_ops)
+                        Some(test) if previous_test.is_none() => {
+                            let mut false_ops = test_ops.negate();
+                            let mut true_ops = test_ops;
+                            if let Expr::Name(name) = test {
+                                true_ops.0.retain(|subject, _| *subject == name.id);
+                                false_ops.0.retain(|subject, _| *subject == name.id);
+                            }
+                            first_test_negated_ops = Some(false_ops);
+                            Some(true_ops)
                         }
                         Some(_) => {
                             first_test_negated_ops = None;

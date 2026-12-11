@@ -4176,6 +4176,20 @@ G = get()
 "#,
 );
 
+// An `if` whose test is a stored condition guards an initialization through the condition's own
+// name: the narrows the condition carries for its subject follow from that name's test.
+testcase!(
+    test_stored_condition_guards_initialization,
+    r#"
+def f(x: int | None) -> None:
+    ok = x is not None
+    if ok:
+        y = 1
+    if ok:
+        print(y)
+"#,
+);
+
 testcase!(
     test_local_var_in_complex_expression,
     r#"
