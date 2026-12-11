@@ -2653,6 +2653,93 @@ fn test_extended_config_change_reloads_config() {
     );
 }
 
+/// An import used several times in one module resolves anew after a file that shadows it is
+/// created or removed, or the search path changes.
+#[test]
+fn test_import_resolution_follows_search_path_changes() {
+    let temp_dir = TempDir::new().unwrap();
+    let root = temp_dir.path();
+    let config = root.join(ConfigFile::PYREFLY_FILE_NAME);
+    let write_config = |search_path: &str| {
+        fs::write(
+            &config,
+            format!("search-path = {search_path}\nskip-interpreter-query = true\n"),
+        )
+        .unwrap();
+    };
+    write_config(r#"["first", "second"]"#);
+    fs::create_dir_all(root.join("first")).unwrap();
+    fs::create_dir_all(root.join("second")).unwrap();
+    fs::write(root.join("second/foo.py"), "x: int = 1\n").unwrap();
+    let shadow = root.join("first/foo.py");
+    fs::write(
+        root.join("main.py"),
+        "import foo\nfrom foo import x\na: int = foo.x\nb: str = foo.x\nc: int = x\n",
+    )
+    .unwrap();
+
+    let state = State::new(default_config_finder(None), TEST_THREAD_COUNT);
+    let sys_info = SysInfo::new(PythonVersion::default(), PythonPlatform::linux());
+    let handle = Handle::new(
+        ModuleName::from_str("main"),
+        ModulePath::filesystem(root.join("main.py")),
+        sys_info,
+    );
+    let error_lines_after = |events: CategorizedEvents| {
+        let mut transaction = state.new_committable_transaction(Require::Everything, None);
+        transaction.as_mut().invalidate_events(&events);
+        transaction
+            .as_mut()
+            .run(&[handle.dupe()], Require::Everything, None);
+        let lines = transaction
+            .as_mut()
+            .get_errors([&handle])
+            .collect_display_errors()
+            .iter()
+            .map(|error| error.display_range().start.line_within_file().get())
+            .collect::<Vec<_>>();
+        state.commit_transaction(transaction, None);
+        lines
+    };
+    // `foo` from `second` has an `int`, and from `first` a `str`.
+    let from_second = vec![4];
+    let from_first = vec![3, 5];
+
+    assert_eq!(error_lines_after(CategorizedEvents::default()), from_second);
+    fs::write(&shadow, "x: str = ''\n").unwrap();
+    assert_eq!(
+        error_lines_after(CategorizedEvents {
+            created: vec![shadow.clone()],
+            ..Default::default()
+        }),
+        from_first
+    );
+    fs::remove_file(&shadow).unwrap();
+    assert_eq!(
+        error_lines_after(CategorizedEvents {
+            removed: vec![shadow.clone()],
+            ..Default::default()
+        }),
+        from_second
+    );
+    fs::write(&shadow, "x: str = ''\n").unwrap();
+    assert_eq!(
+        error_lines_after(CategorizedEvents {
+            created: vec![shadow],
+            ..Default::default()
+        }),
+        from_first
+    );
+    write_config(r#"["second", "first"]"#);
+    assert_eq!(
+        error_lines_after(CategorizedEvents {
+            modified: vec![config.clone()],
+            ..Default::default()
+        }),
+        from_second
+    );
+}
+
 /// Verify that stdlib computation is cached across transaction runs.
 ///
 /// The first run must compute the stdlib from bundled typeshed stubs (expensive,

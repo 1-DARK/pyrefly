@@ -3874,70 +3874,84 @@ impl<'a> TransactionHandle<'a> {
         )
     }
 
-    fn get_module(
+    /// The module with `key`, after recording the dependency that `dep` builds on it. `handle` builds
+    /// the module's handle and runs only when this handle has not looked the module up yet. `dep`
+    /// runs only when dependencies are tracked.
+    fn resolve_module(
         &self,
-        module: LookupModule,
-        dep: ModuleDep,
-    ) -> FindingOrError<&'a ArcId<ModuleDataMut>> {
-        // `handle` builds the target's handle. It runs only when the target has no entry yet.
-        let resolve = move |key: ModuleKey, handle: &dyn Fn() -> Handle| {
-            let mut deferred_deps = self.deferred_deps.borrow_mut();
-            let deferred = self.deferred_entry(&mut deferred_deps, key, handle);
-            if self.transaction.data.track_deps {
-                deferred.add_dep(dep);
-            }
-            deferred.module_data
-        };
-        match module {
-            // Explicit module — already resolved. Bypass imports entirely. Most lookups take this
-            // path, so it resolves directly rather than through a `FindingOrError`.
-            LookupModule::Exact(key) => {
-                FindingOrError::new_finding(resolve(key, &|| self.exact_handle(key)))
-            }
-            LookupModule::Import(module) => {
-                // Resolve the import with find_import, checking the imports cache first.
-                let imports_read = self.module_data.imports.read();
-                let handle = match imports_read.get(&module) {
-                    Some(handle) => handle.dupe(),
-                    None => {
-                        drop(imports_read);
-                        let fi_start = Timer::start();
-                        let config = self.module_data.config.read().dupe();
-                        let finding = self
-                            .transaction
-                            .get_cached_loader(
-                                &config,
-                                self.module_data.handle.importer_site_package_path(),
-                            )
-                            .find_import(
-                                module,
-                                Some(self.module_data.handle.path()),
-                                Some(self.transaction.timing()),
-                            )
-                            .map(|path| {
-                                self.transaction.data.state.imported_handle_with_config(
-                                    &self.module_data.handle,
-                                    &config,
-                                    ModuleKey::new(module, &path),
-                                )
-                            });
-                        let fi_ns = fi_start.elapsed().as_nanos() as u64;
-                        self.transaction
-                            .timing()
-                            .find_import_ns
-                            .fetch_add(fi_ns, Ordering::Relaxed);
-                        self.transaction
-                            .timing()
-                            .find_import_count
-                            .fetch_add(1, Ordering::Relaxed);
-                        let mut imports = self.module_data.imports.write();
-                        Arc::make_mut(&mut imports).insert(module, finding.dupe());
-                        finding
-                    }
-                };
-                handle.map(|handle| resolve(handle.key(), &|| handle.dupe()))
-            }
+        key: ModuleKey,
+        handle: &dyn Fn() -> Handle,
+        dep: impl FnOnce() -> ModuleDep,
+    ) -> &'a ArcId<ModuleDataMut> {
+        let mut deferred_deps = self.deferred_deps.borrow_mut();
+        let deferred = self.deferred_entry(&mut deferred_deps, key, handle);
+        if self.transaction.data.track_deps {
+            deferred.add_dep(dep());
         }
+        deferred.module_data
+    }
+
+    /// The module with `key`, after recording the dependency that `dep` builds on it. `dep` runs
+    /// only when dependencies are tracked.
+    fn exact_module(
+        &self,
+        key: ModuleKey,
+        dep: impl FnOnce() -> ModuleDep,
+    ) -> &'a ArcId<ModuleDataMut> {
+        self.resolve_module(key, &|| self.exact_handle(key), dep)
+    }
+
+    /// The module that `module` resolves to when imported from this handle's module, after
+    /// recording the dependency that `dep` builds on it. `dep` runs only when dependencies are
+    /// tracked.
+    fn import_module(
+        &self,
+        module: ModuleName,
+        dep: impl FnOnce() -> ModuleDep,
+    ) -> FindingOrError<&'a ArcId<ModuleDataMut>> {
+        self.import_handle(module)
+            .map(|handle| self.resolve_module(handle.key(), &|| handle.dupe(), dep))
+    }
+
+    /// The handle of the module that `module` resolves to when imported from this handle's module,
+    /// from the module's `imports` cache, which a miss fills. This is not generic, so that every
+    /// instance of `import_module` stays small.
+    fn import_handle(&self, module: ModuleName) -> FindingOrError<Handle> {
+        if let Some(handle) = self.module_data.imports.read().get(&module) {
+            return handle.dupe();
+        }
+        let fi_start = Timer::start();
+        let config = self.module_data.config.read().dupe();
+        let finding = self
+            .transaction
+            .get_cached_loader(
+                &config,
+                self.module_data.handle.importer_site_package_path(),
+            )
+            .find_import(
+                module,
+                Some(self.module_data.handle.path()),
+                Some(self.transaction.timing()),
+            )
+            .map(|path| {
+                self.transaction.data.state.imported_handle_with_config(
+                    &self.module_data.handle,
+                    &config,
+                    ModuleKey::new(module, &path),
+                )
+            });
+        let fi_ns = fi_start.elapsed().as_nanos() as u64;
+        self.transaction
+            .timing()
+            .find_import_ns
+            .fetch_add(fi_ns, Ordering::Relaxed);
+        self.transaction
+            .timing()
+            .find_import_count
+            .fetch_add(1, Ordering::Relaxed);
+        let mut imports = self.module_data.imports.write();
+        Arc::make_mut(&mut imports).insert(module, finding.dupe());
+        finding
     }
 
     /// Helper to get exports for a module with the correct lookup context.
@@ -3948,9 +3962,7 @@ impl<'a> TransactionHandle<'a> {
         dep: ModuleDep,
     ) -> Option<T> {
         let label = dep.demand_label();
-        let module_data = self
-            .get_module(LookupModule::Import(module), dep)
-            .finding()?;
+        let module_data = self.import_module(module, || dep).finding()?;
         self.transaction.record_demand_exports_event(
             self.module_data.handle.module(),
             module,
@@ -4015,15 +4027,16 @@ impl<'a> TransactionHandle<'a> {
         }
     }
 
-    /// Look up the value of `k` in `module`, recording `dep` as what the current module depends
-    /// on. `dep` must cover everything that the caller reads from the answer.
+    /// Look up the value of `k` in `module`, recording the dependency that `dep` builds as what the
+    /// current module depends on. `dep` must cover everything that the caller reads from the
+    /// answer, and runs only when dependencies are tracked.
     ///
     /// Return None if the file is undergoing concurrent modification.
     fn get_with_dep<'answer, K: Solve<Self> + Exported>(
         &self,
         module: LookupModule,
         k: &K,
-        dep: ModuleDep,
+        dep: impl FnOnce() -> ModuleDep,
         thread_state: &'answer ThreadState,
         answer_scope: &'answer AnswerScope,
     ) -> Option<&'answer K::Answer>
@@ -4032,9 +4045,12 @@ impl<'a> TransactionHandle<'a> {
         BindingTable: TableKeyed<K, Value = BindingEntry<K>>,
         SolutionsTable: TableKeyed<K, Value = SolutionsEntry<K>>,
     {
-        // The unwrap is safe because we must have said there were no exports,
-        // so no one can be trying to get at them
-        let module_data = self.get_module(module, dep).finding().unwrap();
+        let module_data = match module {
+            LookupModule::Exact(key) => self.exact_module(key, dep),
+            // The unwrap is safe because we must have said there were no exports,
+            // so no one can be trying to get at them
+            LookupModule::Import(name) => self.import_module(name, dep).finding().unwrap(),
+        };
         // Hold the span guard for the duration of the lookup so that a panic
         // inside `lookup_answer` still closes the span (keeping the per-thread
         // demand stack balanced on this worker for subsequent demands).
@@ -4135,7 +4151,7 @@ impl<'a> LookupExport for TransactionHandle<'a> {
         // the incremental change-detection path only kicks in for
         // modules that have a stored Load result, so we demand Load
         // here to keep file edits to the target observable.
-        self.get_module(LookupModule::Import(module), ModuleDep::Exists)
+        self.import_module(module, || ModuleDep::Exists)
             .map(|module_data| {
                 self.transaction.record_demand_load_event(
                     self.module_data.handle.module(),
@@ -4368,7 +4384,7 @@ impl<'a> LookupAnswer for TransactionHandle<'a> {
             .copied()
             .filter_map(|module| {
                 // The caller records the dependency on each module's relation index.
-                self.get_module(LookupModule::Import(module), ModuleDep::Exists)
+                self.import_module(module, || ModuleDep::Exists)
                     .finding()
                     .map(|module_data| module_data.handle.key())
             })
@@ -4407,7 +4423,7 @@ impl<'a> LookupAnswer for TransactionHandle<'a> {
         self.get_with_dep(
             module,
             k,
-            ModuleDep::Key(k.to_anykey()),
+            || ModuleDep::Key(k.to_anykey()),
             thread_state,
             answer_scope,
         )
@@ -4488,9 +4504,11 @@ impl<'a> LookupAnswer for TransactionHandle<'a> {
     where
         BindingTable: TableKeyed<K, Value = BindingEntry<K>>,
     {
-        let module_data = self
-            .get_module(module, ModuleDep::Key(k.to_anykey()))
-            .finding()?;
+        let dep = || ModuleDep::Key(k.to_anykey());
+        let module_data = match module {
+            LookupModule::Exact(key) => self.exact_module(key, dep),
+            LookupModule::Import(name) => self.import_module(name, dep).finding()?,
+        };
         let idx = module_data
             .state
             .get_answers()?
@@ -4528,7 +4546,7 @@ impl<'a> LookupAnswer for TransactionHandle<'a> {
         let fields = self.get_with_dep(
             LookupModule::Exact(cls.module_key()),
             &KeyClassSynthesizedFields(cls.index()),
-            ModuleDep::SynthesizedField(cls.index(), name.clone()),
+            || ModuleDep::SynthesizedField(cls.index(), name.clone()),
             thread_state,
             answer_scope,
         )?;
