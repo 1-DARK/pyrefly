@@ -510,3 +510,29 @@ standalone = models.Manager.from_queryset(Q)()
 standalone.active()
 "#,
 );
+
+django_testcase!(
+    test_manager_from_queryset_twice,
+    r#"
+from typing import assert_type
+from django.db import models
+
+class BookQuerySet(models.QuerySet["Book"]):
+    def published(self) -> "BookQuerySet":
+        return self
+
+class OtherQuerySet(models.QuerySet["Book"]):
+    def other(self) -> int:
+        return 1
+
+class SubclassedManager(models.Manager.from_queryset(BookQuerySet)): ...
+
+class Book(models.Model):
+    objects = SubclassedManager.from_queryset(OtherQuerySet)()
+
+assert_type(Book.objects.other(), int)
+assert_type(Book.objects.all(), OtherQuerySet)
+# At runtime, the inherited `published` method calls `OtherQuerySet.published`, which is missing.
+Book.objects.published()  # E: Object of class `SubclassedManager` has no attribute `published`
+"#,
+);

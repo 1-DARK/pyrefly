@@ -1178,8 +1178,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         };
         // A class that `from_queryset` returns carries its queryset: `Manager` on itself, which
         // is then also `base`, and a strict subclass on its effective base. A class that
-        // inherits from one finds it on `base`.
-        let queryset = [Some(&base), constructor.effective_base()]
+        // inherits from one finds it on `base`. The effective base comes first, because the
+        // latest `from_queryset` call sets the queryset that all manager methods use at runtime.
+        let queryset = [constructor.effective_base(), Some(&base)]
             .into_iter()
             .flatten()
             .find_map(ClassType::django_queryset)
