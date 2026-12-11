@@ -7645,3 +7645,38 @@ def conditional_after_operand(count: int, paging: int) -> str:
     return "" if paging == 0 else str(page)
 "#,
 );
+
+// A stored `and` is true, and a stored `or` false, only on the path through every operand, so a
+// test of the name it is stored in guards the names that the operands' walruses initialize.
+testcase!(
+    test_stored_bool_op_guards_walrus_initialization,
+    r#"
+def check(x: object) -> bool: ...
+def and_value(x: object) -> None:
+    ok = isinstance(x, int) and check(y := x) and bool(y)
+    if ok:
+        print(y)
+def in_loop(xs: list[object]) -> None:
+    for x in xs:
+        ok = isinstance(x, int) and check(y := x) and bool(y)
+        if ok:
+            print(y)
+def or_value(x: object) -> None:
+    missing = not isinstance(x, int) or not check(y := x) or not y
+    if not missing:
+        print(y)
+def guard_reassigned(x: object) -> None:
+    ok = isinstance(x, int) and check(y := x)
+    ok = True
+    if ok:
+        print(y)  # E: `y` may be uninitialized
+def wrong_polarity(x: object) -> None:
+    ok = isinstance(x, int) and check(y := x)
+    if not ok:
+        print(y)  # E: `y` may be uninitialized
+def nested_or(a: bool, b: bool) -> None:
+    ok = a and (b or (y := 1))
+    if ok:
+        print(y)  # E: `y` may be uninitialized
+"#,
+);

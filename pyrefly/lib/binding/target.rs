@@ -10,6 +10,7 @@ use pyrefly_python::ast::Ast;
 use pyrefly_python::short_identifier::ShortIdentifier;
 use pyrefly_types::class::AttrsFieldSpecifierKind;
 use pyrefly_types::quantified::QuantifiedAnchor;
+use ruff_python_ast::BoolOp;
 use ruff_python_ast::Expr;
 use ruff_python_ast::ExprAttribute;
 use ruff_python_ast::ExprBinOp;
@@ -46,6 +47,7 @@ use crate::binding::expr::Evaluation;
 use crate::binding::expr::StaticUsage;
 use crate::binding::expr::TypeExpressionContext;
 use crate::binding::expr::Usage;
+use crate::binding::narrow::AtomicNarrowOp;
 use crate::binding::narrow::identifier_and_chain_prefix_for_expr;
 use crate::binding::scope::FlowStyle;
 use crate::binding::scope::NameReadInfo;
@@ -768,6 +770,17 @@ impl<'a> BindingsBuilder<'a> {
             .last_value_or_narrow_for(&name.id)
             .map(|idx| self.flow_idx_key(&name.id, idx));
         let canonical_ann = self.bind_name(&name.id, scope_idx, style);
+        // A stored `and` or `or` guards the initializations of its operands by its own name.
+        if let Some((range, op, names)) = self.bool_op_initializations.take()
+            && range == value.range()
+        {
+            let test = match op {
+                BoolOp::And => AtomicNarrowOp::IsTruthy,
+                BoolOp::Or => AtomicNarrowOp::IsFalsy,
+            };
+            self.scopes
+                .guard_initializations_by_value(&name.id, test, names, range);
+        }
         let ann = match direct_ann {
             Some((_, idx)) => Some((AnnotationStyle::Direct, idx)),
             None => canonical_ann.map(|idx| (AnnotationStyle::Forwarded, idx)),

@@ -58,6 +58,7 @@ use pyrefly_util::gas::Gas;
 use pyrefly_util::suggest::Candidate;
 use pyrefly_util::suggest::Search;
 use pyrefly_util::visit::Visit;
+use ruff_python_ast::BoolOp;
 use ruff_python_ast::Expr;
 use ruff_python_ast::ExprAttribute;
 use ruff_python_ast::ExprName;
@@ -670,6 +671,9 @@ pub(crate) struct BindingsBuilder<'a> {
     /// For each boolean operation being bound, innermost last, the names that reads in it checked
     /// for initialization, with the range of the scope of each read.
     pub(crate) checked_reads: Vec<Vec<(TextRange, Name)>>,
+    /// The range of the boolean operation whose value was bound last, its operator, and the names
+    /// that its path through every operand initializes and the merge after it does not.
+    pub(crate) bool_op_initializations: Option<(TextRange, BoolOp, Vec<Name>)>,
     /// The `Key::PromotedRead` each promoted key's reads share, by the key it promotes.
     promoted_reads: SmallMap<Idx<Key>, Idx<Key>>,
     /// Yield and yield-from indices for lambdas that contain yields.
@@ -1293,6 +1297,7 @@ impl Bindings {
             deferred_bound_names: SmallMap::new(),
             deferred_captures: Vec::new(),
             checked_reads: Vec::new(),
+            bool_op_initializations: None,
             promoted_reads: SmallMap::new(),
             lambda_yield_keys: Vec::new(),
             owned_lambda_params: SmallMap::new(),

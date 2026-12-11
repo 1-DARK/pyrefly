@@ -3732,6 +3732,36 @@ impl Scopes {
     }
 
     /// Add initialization facts after merging the branches that established them.
+    /// Record that `names` are initialized wherever `guard`, just assigned a value at `range`, has
+    /// passed `test`.
+    pub(crate) fn guard_initializations_by_value(
+        &mut self,
+        guard: &Name,
+        test: AtomicNarrowOp,
+        names: Vec<Name>,
+        range: TextRange,
+    ) {
+        let scope = self.current_mut();
+        if scope.flow.facts.has_terminated || range.start() < scope.relations_start {
+            return;
+        }
+        let Some(guard_value) = scope.flow_value(Hashed::new(guard)).map(|value| value.idx) else {
+            return;
+        };
+        for name in names {
+            let fact = GuardedInitialization {
+                guard: guard.clone(),
+                test: test.clone(),
+                guard_value,
+                name,
+                active: false,
+            };
+            if fact.name != *guard && !scope.flow.facts.guarded_initializations.contains(&fact) {
+                scope.flow.facts.guarded_initializations.push(fact);
+            }
+        }
+    }
+
     pub(crate) fn add_guarded_initializations(&mut self, facts: Vec<GuardedInitialization>) {
         let scope = self.current_mut();
         for fact in facts {
@@ -7588,11 +7618,35 @@ impl<'a> BindingsBuilder<'a> {
     ) {
         let start = self.start_test();
         let (mut paths, _) = self.bind_bool_op_operands(op, values, usage, &start);
-        paths.push(self.scopes.current_mut().take_path(&start));
+        let through_every_operand = self.scopes.current_mut().take_path(&start);
+        let initialized: Vec<NameId> = through_every_operand
+            .entries
+            .iter()
+            .filter(|(_, info)| {
+                info.as_ref()
+                    .is_some_and(|info| info.initialized() == InitializationStatus::Initialized)
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        paths.push(through_every_operand);
         self.merge_test_paths(&start, paths, range);
         for name in self.finish_test(start) {
             self.scopes.assume_initialized(&name);
         }
+        // The value is true for `and`, or false for `or`, only on the path through every operand,
+        // so the names that path initializes, and the merge leaves uninitialized, are initialized
+        // wherever a name assigned the value has passed that test.
+        let scope = self.scopes.current();
+        let names: Vec<Name> = initialized
+            .into_iter()
+            .filter(|id| {
+                scope
+                    .flow_info_of(*id)
+                    .is_some_and(|info| info.initialized() != InitializationStatus::Initialized)
+            })
+            .map(|id| scope.flow.name(id).clone())
+            .collect();
+        self.bool_op_initializations = (!names.is_empty()).then_some((range, op, names));
     }
 
     /// Merge `paths`, each what a path changed since `start`, into the live flow, which must be
