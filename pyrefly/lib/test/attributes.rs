@@ -2849,6 +2849,50 @@ def test(x: A | B) -> None:
 );
 
 testcase!(
+    test_object_setattr_union_fallbacks,
+    r#"
+class Declared:
+    foo: int
+
+class SetInt:
+    def __setattr__(self, name: str, value: int) -> None: ...
+
+class SetStr:
+    def __setattr__(self, name: str, value: str) -> None: ...
+
+class DeclaredSetStr:
+    foo: int
+    def __setattr__(self, name: str, value: str) -> None: ...
+
+class GetAttrOnly:
+    def __getattr__(self, name: str) -> int: ...
+
+class GetAndSet:
+    def __getattr__(self, name: str) -> int: ...
+    def __setattr__(self, name: str, value: int) -> None: ...
+
+class Plain: ...
+
+def test(
+    both_set: SetInt | SetStr,
+    declared_and_set: Declared | SetInt,
+    declared_set_and_plain: DeclaredSetStr | Plain,
+    set_and_getattr_only: SetInt | GetAttrOnly,
+    getattr_and_plain: GetAndSet | Plain,
+    mixed: Declared | SetInt | SetStr | GetAttrOnly | Plain,
+) -> None:
+    both_set.foo = 1  # E: Argument `Literal[1]` is not assignable to parameter `value` with type `str`
+    both_set.foo = "a"  # E: Argument `Literal['a']` is not assignable to parameter `value` with type `int`
+    declared_and_set.foo = 1
+    declared_and_set.foo = "a"  # E: `Literal['a']` is not assignable to attribute `foo` with type `int`  # E: Argument `Literal['a']` is not assignable to parameter `value` with type `int`
+    declared_set_and_plain.foo = 1  # E: Object of class `Plain` has no attribute `foo`
+    set_and_getattr_only.foo = 1  # E: Object of class `GetAttrOnly` has no attribute `foo`
+    getattr_and_plain.foo = 1  # E: Object of class `Plain` has no attribute `foo`
+    mixed.foo = 1  # E: Argument `Literal[1]` is not assignable to parameter `value` with type `str`  # E: Object of class `GetAttrOnly` has no attribute `foo`  # E: Object of class `Plain` has no attribute `foo`
+    "#,
+);
+
+testcase!(
     test_object_delattr,
     r#"
 from typing import assert_type
@@ -2859,6 +2903,70 @@ class Foo:
 
 def test(foo: Foo) -> None:
     del foo.x
+    "#,
+);
+
+testcase!(
+    bug = "The `__delattr__` fallback for `A` looks up `__delattr__` on the whole union",
+    test_object_delattr_union,
+    r#"
+class A:
+    def __delattr__(self, name: str) -> None: ...
+
+class B: ...
+
+def test(x: A | B) -> None:
+    del x.foo  # E: Object of class `A` has no attribute `foo`  # E: Object of class `B` has no attribute `foo`
+    "#,
+);
+
+testcase!(
+    bug = "The `__delattr__` fallback looks up `__delattr__` on the whole union",
+    test_object_delattr_union_fallbacks,
+    r#"
+from typing import Literal
+
+class Declared:
+    foo: int
+
+class DelAny:
+    def __delattr__(self, name: str) -> None: ...
+
+class DelBar:
+    def __delattr__(self, name: Literal["bar"]) -> None: ...  # type: ignore[bad-override]
+
+class DeclaredDelBar:
+    foo: int
+    def __delattr__(self, name: Literal["bar"]) -> None: ...  # type: ignore[bad-override]
+
+class GetAttrOnly:
+    def __getattr__(self, name: str) -> int: ...
+
+class GetAndDel:
+    def __getattr__(self, name: str) -> int: ...
+    def __delattr__(self, name: str) -> None: ...
+
+class Plain: ...
+
+def test(
+    both_del: DelAny | DelBar,
+    declared_and_del: Declared | DelAny,
+    del_and_getattr_only: DelAny | GetAttrOnly,
+    getattr_and_plain: GetAndDel | Plain,
+    mixed: Declared | DelAny | DelBar | GetAttrOnly | Plain,
+    narrowed: DelBar | Plain,
+    narrowed_declared: DeclaredDelBar | Plain,
+) -> None:
+    del both_del.bar
+    del both_del.foo  # E: Argument `Literal['foo']` is not assignable to parameter `name` with type `Literal['bar']` in function `DelBar.__delattr__`
+    del declared_and_del.foo  # E: Object of class `DelAny` has no attribute `foo`
+    del del_and_getattr_only.foo  # E: Object of class `DelAny` has no attribute `foo`  # E: Object of class `GetAttrOnly` has no attribute `foo`
+    del getattr_and_plain.foo  # E: Object of class `Plain` has no attribute `foo`  # E: Object of class `GetAndDel` has no attribute `foo`
+    del mixed.foo  # E: Argument `Literal['foo']` is not assignable to parameter `name` with type `Literal['bar']` in function `DelBar.__delattr__`  # E: Object of class `DelAny` has no attribute `foo`  # E: Object of class `DelBar` has no attribute `foo`  # E: Object of class `Plain` has no attribute `foo`  # E: Object of class `GetAttrOnly` has no attribute `foo`
+    if hasattr(narrowed, "foo"):
+        del narrowed.foo  # E: Argument `Literal['foo']` is not assignable to parameter `name` with type `Literal['bar']` in function `DelBar.__delattr__`
+    if hasattr(narrowed_declared, "foo"):
+        del narrowed_declared.foo  # E: Argument `Literal['foo']` is not assignable to parameter `name` with type `Literal['bar']` in function `DeclaredDelBar.__delattr__`
     "#,
 );
 
