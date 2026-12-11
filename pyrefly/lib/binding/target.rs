@@ -155,15 +155,11 @@ impl<'a> BindingsBuilder<'a> {
         );
     }
 
-    /// Narrow a name to `Idx` if the name is defined in the current scope stack. Used
-    /// to handle attribute and subscript mutation narrows, which we want to allow whenever
-    /// the name was defined, but we don't want them to cause us to treat nonexistent names
-    /// as defined downstream.
-    pub(crate) fn narrow_if_name_is_defined(
-        &mut self,
-        identifier: Identifier,
-        narrowed_idx: Idx<Key>,
-    ) {
+    /// Record the write `idx` to an attribute or item of a name, which narrows the name to it, if
+    /// the name is defined in the current scope stack. We want to allow these narrows whenever the
+    /// name was defined, but we don't want them to cause us to treat nonexistent names as defined
+    /// downstream.
+    pub(crate) fn write_facet_if_name_is_defined(&mut self, identifier: Identifier, idx: Idx<Key>) {
         let name = Hashed::new(&identifier.id);
         let usage = Usage::Inspection;
         let name_is_defined = match self.look_up_name_for_read(name, &usage) {
@@ -177,7 +173,7 @@ impl<'a> BindingsBuilder<'a> {
             NameReadInfo::ImplicitBuiltin { .. } | NameReadInfo::NotFound => false,
         };
         if name_is_defined {
-            self.scopes.narrow_in_current_flow(name, narrowed_idx);
+            self.scopes.write_facet_in_current_flow(name, idx);
         }
     }
 
@@ -233,7 +229,7 @@ impl<'a> BindingsBuilder<'a> {
             })),
         );
         if let Some(identifier) = narrowing_identifier {
-            self.narrow_if_name_is_defined(identifier, idx);
+            self.write_facet_if_name_is_defined(identifier, idx);
         }
         value
     }
@@ -288,7 +284,7 @@ impl<'a> BindingsBuilder<'a> {
             Binding::AssignToSubscript(Box::new((subscript, Box::new(value)))),
         );
         if let Some(identifier) = narrowing_identifier {
-            self.narrow_if_name_is_defined(identifier, idx);
+            self.write_facet_if_name_is_defined(identifier, idx);
         }
     }
 

@@ -1290,7 +1290,7 @@ impl<'a> BindingsBuilder<'a> {
                         self.scopes.record_self_attr_delete(attribute);
                         if let Some((identifier, _)) = identifier_and_chain_prefix_for_expr(&target)
                         {
-                            self.narrow_if_name_is_defined(identifier, idx);
+                            self.write_facet_if_name_is_defined(identifier, idx);
                         }
                     }
                 }

@@ -10,8 +10,10 @@ mod flow;
 use std::borrow::Cow;
 use std::cmp::max;
 use std::fmt::Debug;
+use std::iter;
 use std::mem;
 use std::mem::Discriminant;
+use std::num::NonZeroU32;
 use std::slice;
 
 use itertools::Either;
@@ -715,6 +717,61 @@ struct FlowInfo {
     /// - Always set to our current inferred type when a flow info is created
     /// - Updated whenever we update the inferred type outside of all loops, but not inside
     loop_prior: FlowIdx,
+    /// The newest write to an attribute or item of the value on this path since the value was
+    /// bound, if any (see `FacetWrites`).
+    facet_writes: Option<FacetWriteId>,
+}
+
+/// An assignment to an attribute or item of a name's value, or a `del` of one: the binding of the
+/// write, and the write before it on the same path since the value was bound.
+#[derive(Debug, Clone)]
+struct FacetWrite {
+    write: Idx<Key>,
+    older: Option<FacetWriteId>,
+}
+
+/// A write in `FacetWrites`, by its position plus one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FacetWriteId(NonZeroU32);
+
+/// The writes to the attributes and items of the module's names, which only grow. The writes on a
+/// path since a name's value was bound are a list, newest first, which the name's entries on the
+/// path share. A path continues the list at its start, so the writes a branch made since its
+/// merge's base are the ones in front of the base's list.
+#[derive(Debug, Clone, Default)]
+struct FacetWrites(Vec<FacetWrite>);
+
+impl FacetWrites {
+    fn push(&mut self, write: Idx<Key>, older: Option<FacetWriteId>) -> FacetWriteId {
+        self.0.push(FacetWrite { write, older });
+        FacetWriteId(NonZeroU32::new(self.0.len() as u32).expect("the list has a write"))
+    }
+
+    fn get(&self, id: FacetWriteId) -> &FacetWrite {
+        &self.0[id.0.get() as usize - 1]
+    }
+
+    /// The list `older` continued with `writes`.
+    fn extend(
+        &mut self,
+        older: Option<FacetWriteId>,
+        writes: impl IntoIterator<Item = Idx<Key>>,
+    ) -> Option<FacetWriteId> {
+        writes
+            .into_iter()
+            .fold(older, |older, write| Some(self.push(write, older)))
+    }
+
+    /// The writes from `newest` back to `base`, which `newest` continues, newest first.
+    fn since(
+        &self,
+        newest: Option<FacetWriteId>,
+        base: Option<FacetWriteId>,
+    ) -> impl Iterator<Item = Idx<Key>> + '_ {
+        iter::successors(newest, |id| self.get(*id).older)
+            .take_while(move |id| Some(*id) != base)
+            .map(|id| self.get(id).write)
+    }
 }
 
 /// `name` is initialized whenever `test` holds for `guard`, as long as `guard` still has
@@ -850,6 +907,7 @@ impl FlowInfo {
             narrow: None,
             narrow_depth: 0,
             loop_prior: FlowIdx::Key(idx),
+            facet_writes: None,
         }
     }
 
@@ -861,6 +919,7 @@ impl FlowInfo {
             }),
             narrow_depth: 1,
             loop_prior: FlowIdx::Key(idx),
+            facet_writes: None,
         }
     }
 
@@ -878,6 +937,7 @@ impl FlowInfo {
             } else {
                 FlowIdx::Key(idx)
             },
+            facet_writes: None,
         }
     }
 
@@ -898,6 +958,7 @@ impl FlowInfo {
             } else {
                 FlowIdx::Key(idx)
             },
+            facet_writes: self.facet_writes,
         }
     }
 
@@ -2210,6 +2271,7 @@ pub(crate) struct Scopes {
     /// The module's labels so far, by `LabelId` (see `BindingsBuilder::new_label`); they move to
     /// the bindings when binding ends.
     labels: Vec<Label>,
+    facet_writes: FacetWrites,
 }
 
 impl Scopes {
@@ -2226,6 +2288,7 @@ impl Scopes {
             loop_heads: Vec::new(),
             closing_loop_head: None,
             labels: Vec::new(),
+            facet_writes: FacetWrites::default(),
         }
     }
 
@@ -3360,6 +3423,24 @@ impl Scopes {
                 None => FlowInfo::new_narrow(idx),
                 Some(info) => info.updated_narrow(idx, in_loop),
             })
+        });
+    }
+
+    /// Track a write to an attribute or item of a name in the current flow: an assignment, a `del`,
+    /// or a binding that forgets the narrows of some of them. The write narrows the name to its
+    /// binding `idx` and joins the name's facet writes.
+    ///
+    /// A caller of this function promises to create a binding for `idx`.
+    pub(crate) fn write_facet_in_current_flow(&mut self, name: Hashed<&Name>, idx: Idx<Key>) {
+        let in_loop = self.loop_depth() != 0;
+        let facet_writes = &mut self.facet_writes;
+        self.scopes.last_mut().scope.update_flow(name, |info| {
+            let mut info = match info {
+                None => FlowInfo::new_narrow(idx),
+                Some(info) => info.updated_narrow(idx, in_loop),
+            };
+            info.facet_writes = Some(facet_writes.push(idx, info.facet_writes));
+            Some(info)
         });
     }
 
@@ -5591,6 +5672,7 @@ impl<'a> BindingsBuilder<'a> {
             .base
             .as_ref()
             .and_then(|base| Some(base.value.as_ref()?.idx));
+        let base_facet_writes = merge_item.base.as_ref().and_then(|base| base.facet_writes);
         let mut merge_branches = merge_item.branches;
         // Track if base has a value for this name (for LoopDefinitelyRuns init check)
         let base_has_value = merge_item.base.as_ref().is_some_and(|b| b.value.is_some());
@@ -5640,6 +5722,7 @@ impl<'a> BindingsBuilder<'a> {
         // a narrow only when all the value idxs are the same.
         let mut value_idxs = SmallSet::with_capacity(merge_branches.len());
         let mut branch_idxs = SmallSet::with_capacity(merge_branches.len());
+        let mut branch_facet_writes = Vec::with_capacity(merge_branches.len());
         let mut branch_infos = Vec::with_capacity(merge_branches.len());
         let mut styles = Vec::with_capacity(merge_branches.len());
         // For each distinct value and style, the value, the position of its style, and the
@@ -5688,6 +5771,7 @@ impl<'a> BindingsBuilder<'a> {
                 continue;
             };
             let branch_idx = flow_info.idx();
+            branch_facet_writes.push(flow_info.facet_writes);
 
             // The BranchInfo always sees the branch_idx, which will be
             // a narrow if one exists, otherwise the value. Each branch may have a
@@ -5790,6 +5874,18 @@ impl<'a> BindingsBuilder<'a> {
             }
         };
 
+        // A join of narrows (of one value, or of none) needs the writes to the name's attributes and
+        // items that the branches made since the base: the writes in front of the base's, or, on
+        // a branch whose value is newer than the base, which is then the join's base, all of the
+        // branch's writes.
+        let facet_writes: SmallSet<Idx<Key>> = if value_idxs.len() <= 1 {
+            branch_facet_writes
+                .into_iter()
+                .flat_map(|newest| self.scopes.facet_writes.since(newest, base_facet_writes))
+                .collect()
+        } else {
+            SmallSet::new()
+        };
         match value_idxs.len() {
             // If there are no values, then this name isn't assigned at all
             // and is only narrowed (it's most likely a capture, but could be
@@ -5809,6 +5905,10 @@ impl<'a> BindingsBuilder<'a> {
                     narrow: Some(FlowNarrow { idx: merged_idx }),
                     narrow_depth: 1,
                     loop_prior: merged_loop_prior(merged_idx),
+                    facet_writes: self
+                        .scopes
+                        .facet_writes
+                        .extend(base_facet_writes, facet_writes),
                 }
             }
             // If there is exactly one value (after discarding the phi itself,
@@ -5840,6 +5940,10 @@ impl<'a> BindingsBuilder<'a> {
                     narrow: Some(FlowNarrow { idx: merged_idx }),
                     narrow_depth: 1,
                     loop_prior: merged_loop_prior(merged_idx),
+                    facet_writes: self
+                        .scopes
+                        .facet_writes
+                        .extend(base_facet_writes, facet_writes),
                 }
             }
             // If there are multiple values, then the phi should be treated
@@ -5855,6 +5959,7 @@ impl<'a> BindingsBuilder<'a> {
                     branch_infos,
                     label,
                 );
+                // The phi is a new value, whose facet writes start here.
                 FlowInfo {
                     value: Some(FlowValue {
                         idx: merged_idx,
@@ -5863,6 +5968,7 @@ impl<'a> BindingsBuilder<'a> {
                     narrow: None,
                     narrow_depth: 0,
                     loop_prior: merged_loop_prior(merged_idx),
+                    facet_writes: None,
                 }
             }
         }
@@ -6957,7 +7063,8 @@ impl<'a> BindingsBuilder<'a> {
         };
         flow.release(mark);
         for (name, idx) in cleared {
-            self.scopes.narrow_in_current_flow(Hashed::new(&name), idx);
+            self.scopes
+                .write_facet_in_current_flow(Hashed::new(&name), idx);
         }
     }
 
