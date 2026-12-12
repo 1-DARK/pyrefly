@@ -1890,3 +1890,29 @@ def operand(c: bool, y: int) -> None:
     print(x)
 "#,
 );
+
+// A function that writes an attribute of a global it does not declare, between two `break`s,
+// leaves the loop on the first `break` with the global's value at the loop's head.
+testcase!(
+    test_break_leaves_with_head_value_of_global_written_before_another_break,
+    r#"
+class Foo:
+    a: int = 0
+
+foo = Foo()
+
+def f(cond: bool) -> None:
+    while cond:
+        if cond:
+            break
+        foo.a += 1
+        break
+
+def g(cond: bool) -> None:
+    for _ in range(3):
+        if cond:
+            break
+        foo.a += 1
+        break
+"#,
+);

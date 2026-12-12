@@ -6468,22 +6468,7 @@ impl<'a> BindingsBuilder<'a> {
             .merge_table(deltas, &made, all_names);
         for (i, id) in candidates.into_iter().enumerate() {
             let entries = &mut table[i * n_flows..(i + 1) * n_flows];
-            let mut v = self.scopes.current().flow_info_of(id).map(Cow::into_owned);
-            // A scope that reads a name from an enclosing scope without seeding it (a
-            // comprehension, a lambda, a class body) has no entry for it on a path that did not
-            // narrow it, and such a path holds the enclosing value. It joins the paths that
-            // narrowed the name as that value, like them a narrow of it. A read falls through to
-            // the enclosing scope exactly when the name has no entry here and the scope does not
-            // own it: an eager read in a class body falls through even for a name the body binds
-            // later, as `look_up_name_for_read` does.
-            if v.is_none() {
-                let name = self.scopes.current().flow.name(id).clone();
-                if (self.scopes.in_class_body() || !self.scopes.current_static_contains(&name))
-                    && let Some(idx) = self.enclosing_read_idx(&name)
-                {
-                    v = Some(FlowInfo::new_narrow(idx));
-                }
-            }
+            let v = self.merge_base_entry(id);
             // A loop's merge leaves alone a name the loop leaves alone: one that every path
             // through the loop leaves with its entry at the head. It keeps the entry it had
             // entering the loop, and its phi, if it has a key, is that entry's value.
@@ -6925,9 +6910,32 @@ impl<'a> BindingsBuilder<'a> {
         self.scopes.loop_heads[finished.head.0 as usize].phis = None;
     }
 
+    /// A name's entry in the flow at a merge's mark, which a path that did not write the name
+    /// still holds. A scope that reads a name from an enclosing scope without seeding it (a
+    /// comprehension, a lambda, a class body, or a function reading a global) has no entry for it
+    /// on a path that did not narrow it, and such a path holds the enclosing value. It joins the
+    /// paths that narrowed the name as that value, like them a narrow of it. A read falls through
+    /// to the enclosing scope exactly when the name has no entry here and the scope does not own
+    /// it: an eager read in a class body falls through even for a name the body binds later, as
+    /// `look_up_name_for_read` does.
+    fn merge_base_entry(&mut self, id: NameId) -> Option<FlowInfo> {
+        if let Some(info) = self.scopes.current().flow_info_of(id) {
+            return Some(info.into_owned());
+        }
+        let name = self.scopes.current().flow.name(id).clone();
+        if self.scopes.in_class_body() || !self.scopes.current_static_contains(&name) {
+            self.enclosing_read_idx(&name).map(FlowInfo::new_narrow)
+        } else {
+            None
+        }
+    }
+
     /// Make the head's key for every name a `break` leaves with the head's value, and put it in
     /// place of that value in the `break`s' deltas. A `break` that did not write a name leaves
     /// with the name's head entry, whose value is the head's only if a back edge writes the name.
+    /// The keys are made before the merge at the head, which binds every key made by then, so
+    /// they cover each name the merge of the `break`s finds, including a name read from an
+    /// enclosing scope.
     fn make_break_keys(&mut self, closing: &Loop, breaks: &mut [Delta]) {
         let head = FlowIdx::LoopHead(closing.head);
         let mut in_breaks: SmallMap<NameId, usize> = SmallMap::new();
@@ -6938,7 +6946,6 @@ impl<'a> BindingsBuilder<'a> {
             self.key_head_values(&mut delta.entries, closing.head);
         }
         let n_breaks = breaks.len();
-        let scope = self.scopes.current();
         let mut ids: Vec<NameId> = closing
             .back_edge_writes
             .iter()
@@ -6946,22 +6953,21 @@ impl<'a> BindingsBuilder<'a> {
             .filter(|id| in_breaks.get(id).is_none_or(|n| *n < n_breaks))
             .collect();
         ids.sort_unstable();
-        let names: Vec<Name> = ids
-            .into_iter()
-            .filter_map(|id| {
-                let info = scope.flow_info_of(id)?.into_owned();
-                let name = scope.flow.name(id);
-                let entry = closing.head_entry(info, name, &scope.stat, head);
-                (entry.value.as_ref().is_some_and(|value| value.idx == head)
-                    || entry
-                        .narrow
-                        .as_ref()
-                        .is_some_and(|narrow| narrow.idx == head))
-                .then(|| name.clone())
-            })
-            .collect();
-        for name in names {
-            self.flow_idx_key(&name, head);
+        for id in ids {
+            let Some(info) = self.merge_base_entry(id) else {
+                continue;
+            };
+            let scope = self.scopes.current();
+            let name = scope.flow.name(id).clone();
+            let entry = closing.head_entry(info, &name, &scope.stat, head);
+            if entry.value.as_ref().is_some_and(|value| value.idx == head)
+                || entry
+                    .narrow
+                    .as_ref()
+                    .is_some_and(|narrow| narrow.idx == head)
+            {
+                self.flow_idx_key(&name, head);
+            }
         }
     }
 
