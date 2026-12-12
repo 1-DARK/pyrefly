@@ -18,9 +18,9 @@
 //! and comment-heavy source)
 //! and times a single in-memory check of it. `SHARED_STATE`
 //! pre-initializes the stdlib once, so only the snippet's check is measured, and
-//! each case asserts its expected error count up front so a scenario that stops
-//! exercising the intended path fails loudly instead of silently measuring
-//! nothing.
+//! each case asserts its expected error count before it is measured, so a scenario
+//! that stops exercising the intended path fails loudly instead of silently
+//! measuring nothing.
 //!
 //! Build mode matters: must be optimized. Buck requires `@fbcode//mode/opt`
 //! (or `opt-clang-thinlto` for final numbers); Cargo `cargo bench` builds the
@@ -38,6 +38,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::LazyLock;
 
+use criterion::Bencher;
 use criterion::Criterion;
 use criterion::criterion_group;
 use criterion::criterion_main;
@@ -520,10 +521,10 @@ fn pandas_method_calls(count: usize) -> String {
     )
 }
 
-/// Type-check `source` once to assert it produces `expected_errors`, then
-/// register a criterion benchmark that repeats the check. The up-front assertion
-/// guards against a scenario silently drifting to a different error count (and
-/// therefore measuring something other than intended).
+/// Register a criterion benchmark that repeats a check of `source`, after asserting
+/// once that the check produces `expected_errors`. The assertion guards against a
+/// scenario silently drifting to a different error count (and therefore measuring
+/// something other than intended).
 fn measure(c: &mut Criterion, name: &str, source: String, expected_errors: usize) {
     measure_module(c, name, source, expected_errors, "bench", BENCH_FILE);
 }
@@ -537,12 +538,34 @@ fn measure_module(
     path: &str,
 ) {
     let code = Arc::new(FileContents::from_source(source));
-    assert_eq!(
-        check_module(code.dupe(), module, path),
-        expected_errors,
-        "benchmark `{name}` produced an unexpected error count"
+    c.bench_function(
+        name,
+        checked(
+            || {
+                assert_eq!(
+                    check_module(code.dupe(), module, path),
+                    expected_errors,
+                    "benchmark `{name}` produced an unexpected error count"
+                )
+            },
+            || check_module(code.dupe(), module, path),
+        ),
     );
-    c.bench_function(name, |b| b.iter(|| check_module(code.dupe(), module, path)));
+}
+
+/// Run `check` on the benchmark's first run, then measure `routine`.
+///
+/// CodSpeed runs each benchmark in its own copy of this process, and every copy
+/// registers every benchmark, so a check made when a benchmark is registered would
+/// run once for every benchmark in the suite.
+fn checked<O>(check: impl FnOnce(), mut routine: impl FnMut() -> O) -> impl FnMut(&mut Bencher) {
+    let mut check = Some(check);
+    move |b| {
+        if let Some(check) = check.take() {
+            check();
+        }
+        b.iter(&mut routine);
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -599,10 +622,13 @@ fn attribute_initialization(c: &mut Criterion) {
             }
             let name = format!("{}_{attributes}_attributes_{joins}_joins", shape.name());
             let code = Arc::new(FileContents::from_source(source));
-            assert_eq!(check_module(code.dupe(), "bench", BENCH_FILE), 0, "{name}");
-            group.bench_function(name, |b| {
-                b.iter(|| check_module(code.dupe(), "bench", BENCH_FILE))
-            });
+            group.bench_function(
+                &name,
+                checked(
+                    || assert_eq!(check_module(code.dupe(), "bench", BENCH_FILE), 0, "{name}"),
+                    || check_module(code.dupe(), "bench", BENCH_FILE),
+                ),
+            );
         }
     }
     group.finish();
@@ -653,10 +679,13 @@ fn guarded_initialization(c: &mut Criterion) {
         ),
     ] {
         let code = Arc::new(FileContents::from_source(source));
-        assert_eq!(check_module(code.dupe(), "bench", BENCH_FILE), 0, "{name}");
-        group.bench_function(name, |b| {
-            b.iter(|| check_module(code.dupe(), "bench", BENCH_FILE))
-        });
+        group.bench_function(
+            name,
+            checked(
+                || assert_eq!(check_module(code.dupe(), "bench", BENCH_FILE), 0, "{name}"),
+                || check_module(code.dupe(), "bench", BENCH_FILE),
+            ),
+        );
     }
     group.finish();
 }
@@ -685,14 +714,19 @@ fn disabled_open_match_exhaustiveness_check(c: &mut Criterion) {
     let code = Arc::new(FileContents::from_source(
         disabled_open_match_exhaustiveness(MATCHES, 8),
     ));
-    assert_eq!(
-        check_module_error_counts(code.dupe(), "bench", BENCH_FILE, Require::Errors),
-        (0, MATCHES),
-        "benchmark should produce one disabled open-type diagnostic per match"
+    c.bench_function(
+        "disabled_open_match_exhaustiveness_256x8",
+        checked(
+            || {
+                assert_eq!(
+                    check_module_error_counts(code.dupe(), "bench", BENCH_FILE, Require::Errors),
+                    (0, MATCHES),
+                    "benchmark should produce one disabled open-type diagnostic per match"
+                )
+            },
+            || check_module(code.dupe(), "bench", BENCH_FILE),
+        ),
     );
-    c.bench_function("disabled_open_match_exhaustiveness_256x8", |b| {
-        b.iter(|| check_module(code.dupe(), "bench", BENCH_FILE))
-    });
 }
 
 fn protocol_mismatch(c: &mut Criterion) {
@@ -1060,14 +1094,19 @@ fn suggestion_whole_file(c: &mut Criterion) {
         let code = Arc::new(FileContents::from_source(unresolved_names(
             1000, 100, &shape,
         )));
-        assert_eq!(
-            check_module(code.dupe(), "bench", BENCH_FILE),
-            100,
-            "benchmark `{name}` produced an unexpected error count"
+        group.bench_function(
+            &name,
+            checked(
+                || {
+                    assert_eq!(
+                        check_module(code.dupe(), "bench", BENCH_FILE),
+                        100,
+                        "benchmark `{name}` produced an unexpected error count"
+                    )
+                },
+                || check_module(code.dupe(), "bench", BENCH_FILE),
+            ),
         );
-        group.bench_function(&name, |b| {
-            b.iter(|| check_module(code.dupe(), "bench", BENCH_FILE))
-        });
     }
     group.finish();
 }
@@ -1103,22 +1142,27 @@ fn suggestion_discarded_errors(c: &mut Criterion) {
         100,
         &ScopeShape::Long,
     )));
-    // Checked, the same source has to produce one error per unresolved name, or
-    // it no longer holds the names whose lookup this is here to measure.
-    assert_eq!(
-        check_module(code.dupe(), "bench", BENCH_FILE),
-        100,
-        "the source should hold one unresolved name per error"
-    );
-    assert_eq!(
-        check_module_at(code.dupe(), "bench", BENCH_FILE, Require::Exports),
-        0,
-        "a module below `Require::Errors` should report nothing"
-    );
     let mut group = c.benchmark_group("suggestion_whole_file");
-    group.bench_function("discarded_errors_1k_scope_100_missing", |b| {
-        b.iter(|| check_module_at(code.dupe(), "bench", BENCH_FILE, Require::Exports))
-    });
+    group.bench_function(
+        "discarded_errors_1k_scope_100_missing",
+        checked(
+            || {
+                // Checked, the same source has to produce one error per unresolved name, or
+                // it no longer holds the names whose lookup this is here to measure.
+                assert_eq!(
+                    check_module(code.dupe(), "bench", BENCH_FILE),
+                    100,
+                    "the source should hold one unresolved name per error"
+                );
+                assert_eq!(
+                    check_module_at(code.dupe(), "bench", BENCH_FILE, Require::Exports),
+                    0,
+                    "a module below `Require::Errors` should report nothing"
+                );
+            },
+            || check_module_at(code.dupe(), "bench", BENCH_FILE, Require::Exports),
+        ),
+    );
     group.finish();
 }
 
@@ -1136,11 +1180,14 @@ fn suggestion_search(c: &mut Criterion) {
     });
 
     // A genuine typo, so a match is found early and tightens the bound for
-    // every candidate after it.
-    let names = scope_names(100_000, &ScopeShape::Spread);
+    // every candidate after it. The names are built when the benchmark runs, so
+    // that the process CodSpeed starts for each other benchmark does not build
+    // them.
+    let names = LazyLock::new(|| scope_names(100_000, &ScopeShape::Spread));
     let typo = Name::new(format!("Cand{}0000123", "Q".repeat(12)));
     c.bench_function("suggestion_typo_100k", |b| {
-        b.iter(|| black_box(search(black_box(&typo), &names, &builtins)))
+        let names = &*names;
+        b.iter(|| black_box(search(black_box(&typo), names, &builtins)))
     });
 }
 
@@ -1250,48 +1297,51 @@ fn misspell(name: &Name) -> Name {
 }
 
 fn suggestion_real(c: &mut Criterion) {
-    let builtins = real_builtins();
-    let scope = real_scope(100_000);
+    // Built when a benchmark first runs, so that the process CodSpeed starts for
+    // each other benchmark does not read every bundled stub.
+    let corpus = LazyLock::new(|| (real_builtins(), real_scope(100_000)));
 
     // No candidate is close, so every one has to be rejected. This is the shape
     // production hits on a file full of names from an import that failed.
     let unknown = Name::new("Zqxjkvwmpfghbd");
-    assert!(
-        search(&unknown, &scope, &builtins).is_none(),
-        "`suggestion_real_unknown` found a match, so it no longer measures the rejection path"
-    );
     c.bench_function("suggestion_real_unknown", |b| {
-        b.iter(|| black_box(search(black_box(&unknown), &scope, &builtins)))
+        let (builtins, scope) = &*corpus;
+        assert!(
+            search(&unknown, scope, builtins).is_none(),
+            "`suggestion_real_unknown` found a match, so it no longer measures the rejection path"
+        );
+        b.iter(|| black_box(search(black_box(&unknown), scope, builtins)))
     });
 
     // An ordinary typo: the name it was meant to be is in scope, one edit away.
-    let target = scope[scope.len() / 2].0.clone();
-    let typo = misspell(&target);
-    assert_eq!(
-        search(&typo, &scope, &builtins).as_ref(),
-        Some(&target),
-        "`suggestion_real_typo` should recover the name it misspells"
-    );
     c.bench_function("suggestion_real_typo", |b| {
-        b.iter(|| black_box(search(black_box(&typo), &scope, &builtins)))
+        let (builtins, scope) = &*corpus;
+        let target = &scope[scope.len() / 2].0;
+        let typo = misspell(target);
+        assert_eq!(
+            search(&typo, scope, builtins).as_ref(),
+            Some(target),
+            "`suggestion_real_typo` should recover the name it misspells"
+        );
+        b.iter(|| black_box(search(black_box(&typo), scope, builtins)))
     });
 
     // The same, but misspelling one of the long generated names, which select a
     // wider distance tier and survive the length filter against more candidates.
-    let longest = scope
-        .iter()
-        .max_by_key(|(name, _, _)| name.as_str().len())
-        .expect("scope is not empty")
-        .0
-        .clone();
-    let long_typo = misspell(&longest);
-    assert_eq!(
-        search(&long_typo, &scope, &builtins).as_ref(),
-        Some(&longest),
-        "`suggestion_real_long_typo` should recover the name it misspells"
-    );
     c.bench_function("suggestion_real_long_typo", |b| {
-        b.iter(|| black_box(search(black_box(&long_typo), &scope, &builtins)))
+        let (builtins, scope) = &*corpus;
+        let longest = &scope
+            .iter()
+            .max_by_key(|(name, _, _)| name.as_str().len())
+            .expect("scope is not empty")
+            .0;
+        let long_typo = misspell(longest);
+        assert_eq!(
+            search(&long_typo, scope, builtins).as_ref(),
+            Some(longest),
+            "`suggestion_real_long_typo` should recover the name it misspells"
+        );
+        b.iter(|| black_box(search(black_box(&long_typo), scope, builtins)))
     });
 }
 
@@ -1326,15 +1376,20 @@ fn nested_scopes(depth: usize, per_scope: usize, missing: usize) -> String {
 
 fn suggestion_nested(c: &mut Criterion) {
     let code = Arc::new(FileContents::from_source(nested_scopes(16, 60, 20)));
-    assert_eq!(
-        check_module(code.dupe(), "bench", BENCH_FILE),
-        20,
-        "benchmark `suggestion_whole_file/nested_scopes` produced an unexpected error count"
-    );
     let mut group = c.benchmark_group("suggestion_whole_file");
-    group.bench_function("nested_scopes_16_deep", |b| {
-        b.iter(|| check_module(code.dupe(), "bench", BENCH_FILE))
-    });
+    group.bench_function(
+        "nested_scopes_16_deep",
+        checked(
+            || {
+                assert_eq!(
+                    check_module(code.dupe(), "bench", BENCH_FILE),
+                    20,
+                    "benchmark `suggestion_whole_file/nested_scopes` produced an unexpected error count"
+                )
+            },
+            || check_module(code.dupe(), "bench", BENCH_FILE),
+        ),
+    );
     group.finish();
 }
 
@@ -1437,14 +1492,19 @@ fn flow_merges(c: &mut Criterion) {
     let mut group = c.benchmark_group("flow_merges");
     for (name, source) in cases {
         let code = Arc::new(FileContents::from_source(source));
-        assert_eq!(
-            check_module(code.dupe(), "bench", BENCH_FILE),
-            0,
-            "benchmark `flow_merges/{name}` produced errors"
+        group.bench_function(
+            name,
+            checked(
+                || {
+                    assert_eq!(
+                        check_module(code.dupe(), "bench", BENCH_FILE),
+                        0,
+                        "benchmark `flow_merges/{name}` produced errors"
+                    )
+                },
+                || check_module(code.dupe(), "bench", BENCH_FILE),
+            ),
         );
-        group.bench_function(name, |b| {
-            b.iter(|| check_module(code.dupe(), "bench", BENCH_FILE))
-        });
     }
     group.finish();
 }
