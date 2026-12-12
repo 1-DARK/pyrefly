@@ -1549,6 +1549,9 @@ struct Loop {
     test_exit_narrows: NarrowOps,
     /// The relations the test's false path established.
     test_exit_pairs: ExcludedNonePairs,
+    /// The names the test read where they may be unset. The test reads them again on the path
+    /// out of the loop, which leaves right after it, so that path counts them as initialized.
+    test_exit_checked: Vec<Name>,
     /// The mark at the start of the loop's test, while it is being bound.
     test_start: Option<Mark>,
     /// For PEP 765: The depth of finally-blocks that this loop was created in
@@ -4119,7 +4122,7 @@ impl Scopes {
     /// A name the test assigned leaves with the entry the test gave it. A name the test only
     /// narrowed leaves with its entry after the loop's merge, narrowed the same way: that entry's
     /// value is the loop-head value the test's narrows were made from.
-    pub(crate) fn record_loop_test(&mut self, TestPath(false_path): TestPath) {
+    pub(crate) fn record_loop_test(&mut self, TestPath(false_path): TestPath, checked: Vec<Name>) {
         let scope = self.current_mut();
         let start = scope
             .loops
@@ -4174,6 +4177,7 @@ impl Scopes {
         innermost.test_exit = exit;
         innermost.test_exit_narrows = narrows;
         innermost.test_exit_pairs = pairs;
+        innermost.test_exit_checked = checked;
     }
 
     /// Add a loop exit point to the current innermost loop with the current flow.
@@ -6724,6 +6728,7 @@ impl<'a> BindingsBuilder<'a> {
             test_exit: Vec::new(),
             test_exit_narrows: NarrowOps::new(),
             test_exit_pairs: ExcludedNonePairs::default(),
+            test_exit_checked: Vec::new(),
             test_start: None,
             finally_depth,
             finally_exits_depth,
@@ -6789,6 +6794,7 @@ impl<'a> BindingsBuilder<'a> {
         let test_exit = mem::take(&mut finished.test_exit);
         let test_exit_narrows = mem::take(&mut finished.test_exit_narrows);
         let test_exit_pairs = mem::take(&mut finished.test_exit_pairs);
+        let test_exit_checked = mem::take(&mut finished.test_exit_checked);
         let scope = self.scopes.current_mut();
         let body = Delta {
             entries: scope.flow.take_since(finished.mark),
@@ -6875,6 +6881,9 @@ impl<'a> BindingsBuilder<'a> {
             .facts
             .excluded_none_pairs
             .insert_all(test_exit_pairs);
+        for name in &test_exit_checked {
+            self.scopes.assume_initialized(name);
+        }
         self.bind_narrow_ops(&test_exit_narrows, NarrowUseLocation::Span(other_range));
         self.stmts(orelse, parent);
         // Exiting from a break skips past any `else`, so we merge them after, and the
@@ -7435,10 +7444,17 @@ impl<'a> BindingsBuilder<'a> {
         let flow = &mut self.scopes.current_mut().flow;
         flow.facts.last_stmt_expr = start.last_stmt_expr;
         flow.release(start.mark);
+        self.pop_checked_reads()
+    }
+
+    /// Stop collecting the reads that check initialization, which a `checked_reads.push` started.
+    /// Returns the names in the current scope that they checked, and hands every read on to the
+    /// enclosing collection, if there is one.
+    pub(crate) fn pop_checked_reads(&mut self) -> Vec<Name> {
         let checked = self
             .checked_reads
             .pop()
-            .expect("a boolean operation pushes its reads when it starts");
+            .expect("checked reads are collected from a push");
         if let Some(enclosing) = self.checked_reads.last_mut() {
             enclosing.extend(checked.iter().cloned());
         }

@@ -1824,8 +1824,10 @@ impl<'a> BindingsBuilder<'a> {
                 // loop follows the one on which it is false.
                 self.scopes.start_loop_test();
                 let test_link = self.declare_current_idx(Key::UsageLink(x.test.range()));
+                self.checked_reads.push(Vec::new());
                 let bound = self.bind_test(&mut x.test, &mut Usage::Condition(test_link.idx()));
-                self.scopes.record_loop_test(bound.false_path);
+                let checked = self.pop_checked_reads();
+                self.scopes.record_loop_test(bound.false_path, checked);
                 let static_test = self.sys_info.evaluate_bool(&x.test);
                 let test_is_environment_independent = !SysInfo::depends_on_sys_info(&x.test);
                 let is_while_true = static_test == Some(true);

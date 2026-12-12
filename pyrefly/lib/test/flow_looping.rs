@@ -1847,3 +1847,46 @@ for y in [1, 2]:
 z = 1
     "#,
 );
+
+// The path out of a `while` loop leaves right after its test, which reads the names in it there,
+// so a name that the test read where it may be unset is reported once, whether or not the test
+// narrows it.
+testcase!(
+    test_while_test_reads_count_as_initialized_after_the_loop,
+    r#"
+def foo() -> bool: ...
+def bar(x: object) -> int: ...
+
+def narrowing_test(c: bool, y: int | None) -> None:
+    if c:
+        x = y
+    while x is None:  # E: `x` may be uninitialized
+        x = y
+    else:
+        print(x)
+    print(x)
+
+def narrowing_test_with_break(c: bool, y: int | None) -> None:
+    if c:
+        x = y
+    while x is None:  # E: `x` may be uninitialized
+        if foo():
+            break
+        x = y
+    print(x)
+
+def call_argument(c: bool, y: int) -> None:
+    if c:
+        x = y
+    while bar(x) == 0:  # E: `x` may be uninitialized
+        x = y
+    print(x)
+
+def operand(c: bool, y: int) -> None:
+    if c:
+        x = y
+    while x + 1 > 3:  # E: `x` may be uninitialized
+        x = y
+    print(x)
+"#,
+);

@@ -7680,3 +7680,68 @@ def nested_or(a: bool, b: bool) -> None:
         print(y)  # E: `y` may be uninitialized
 "#,
 );
+
+// Every narrow applies after a read of the name it narrows on the same path, which reports the
+// name if it may be unset and counts it as initialized from then on, so the narrow itself never
+// needs to check initialization.
+testcase!(
+    test_narrows_of_possibly_unset_names_follow_their_reads,
+    r#"
+from typing import assert_type
+
+def foo() -> bool: ...
+
+def test_narrow(c: bool, y: int | None) -> None:
+    if c:
+        x = y
+    if x is not None:  # E: `x` may be uninitialized
+        assert_type(x, int)
+    else:
+        assert_type(x, None)
+
+def operand_narrow(c: bool, y: int | None) -> None:
+    if c:
+        x = y
+    if foo() or x is None:  # E: `x` may be uninitialized
+        return
+    assert_type(x, int)
+
+def stored_condition_narrow(c: bool, y: int | None) -> None:
+    if c:
+        x = y
+    ok = x is not None  # E: `x` may be uninitialized
+    if ok:
+        assert_type(x, int)
+
+def implied_narrow(c: bool, y: int | None, z: int | None) -> None:
+    if c:
+        x = y
+    if x is None and z is None:  # E: `x` may be uninitialized
+        return
+    if x is None:
+        assert_type(z, int)
+
+def pattern_narrow(c: bool, y: int | str) -> None:
+    if c:
+        x = y
+    match x:  # E: `x` may be uninitialized
+        case int():
+            assert_type(x, int)
+        case _:
+            assert_type(x, str)
+
+def comprehension_narrow(c: bool, y: int | None, zs: list[int]) -> None:
+    if c:
+        x = y
+    print([assert_type(x, int) for _ in zs if x is not None])  # E: `x` may be uninitialized
+
+def fall_through_narrow(c: bool, y: int | None) -> None:
+    if c:
+        x = y
+    if foo():
+        return
+    elif x is None:  # E: `x` may be uninitialized
+        return
+    assert_type(x, int)
+"#,
+);

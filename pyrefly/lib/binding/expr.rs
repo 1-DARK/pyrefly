@@ -133,8 +133,12 @@ pub(crate) enum Usage {
     /// Like `CurrentIdx`, but for a condition, such as an `if` test, whose names are narrowed
     /// afterward and so should not pin partial types.
     Condition(Idx<Key>),
-    /// A name lookup that no binding owns, such as when a narrowing looks up the name it narrows.
+    /// A name lookup that no binding owns, such as the argument of `reveal_type`, which observes
+    /// a value without pinning its partial types.
     Inspection,
+    /// The lookup of the name that a narrow applies to. It is not a read: the test that the narrow
+    /// comes from read the name where it is evaluated, and checked its initialization there.
+    Narrow,
     /// Static type context that does not pin partial types.
     Static(StaticUsage, Evaluation),
     /// An expression that no binding type-checks, such as an invalid assignment target.
@@ -176,7 +180,7 @@ impl Usage {
     pub(crate) fn as_condition(&self) -> Self {
         match self {
             Self::CurrentIdx(idx) | Self::Condition(idx) => Self::Condition(*idx),
-            Self::Inspection | Self::Static(..) | Self::Unchecked => self.clone(),
+            Self::Inspection | Self::Narrow | Self::Static(..) | Self::Unchecked => self.clone(),
         }
     }
 
@@ -216,9 +220,11 @@ impl Usage {
     fn evaluation(&self) -> Evaluation {
         match self {
             Self::Static(_, evaluation) => *evaluation,
-            Self::CurrentIdx(_) | Self::Condition(_) | Self::Inspection | Self::Unchecked => {
-                Evaluation::Eager
-            }
+            Self::CurrentIdx(_)
+            | Self::Condition(_)
+            | Self::Inspection
+            | Self::Narrow
+            | Self::Unchecked => Evaluation::Eager,
         }
     }
 
@@ -231,7 +237,7 @@ impl Usage {
     pub(crate) fn current_idx(&self) -> Option<Idx<Key>> {
         match self {
             Usage::CurrentIdx(idx) | Usage::Condition(idx) => Some(*idx),
-            Usage::Inspection | Usage::Static(..) | Usage::Unchecked => None,
+            Usage::Inspection | Usage::Narrow | Usage::Static(..) | Usage::Unchecked => None,
         }
     }
 
@@ -246,7 +252,7 @@ impl Usage {
     }
 
     pub(crate) fn checks_initialization(&self) -> bool {
-        !self.is_static() && !matches!(self, Usage::Unchecked)
+        !self.is_static() && !matches!(self, Usage::Narrow | Usage::Unchecked)
     }
 }
 

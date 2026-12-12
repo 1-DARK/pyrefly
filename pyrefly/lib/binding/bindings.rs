@@ -2929,7 +2929,7 @@ impl<'a> BindingsBuilder<'a> {
             let idx = if let Some(idx) = self.scopes.current_fork_base_idx(name) {
                 self.flow_idx_key(name, idx)
             } else if let NameLookupResult::Found { idx, .. } =
-                self.lookup_name(Hashed::new(name), &mut Usage::Inspection)
+                self.lookup_name(Hashed::new(name), &mut Usage::Narrow)
             {
                 idx
             } else {
@@ -3771,7 +3771,7 @@ impl<'a> BindingsBuilder<'a> {
             // Narrowing operations should not pin partial types, but they also
             // should not permanently block pinning. Leave the first-use state
             // as Undetermined so a subsequent non-narrowing read can still pin.
-            if let Some(initial_idx) = self.lookup_name(name, &mut Usage::Inspection).found() {
+            if let Some(initial_idx) = self.lookup_name(name, &mut Usage::Narrow).found() {
                 let narrowed_idx = self.insert_binding(
                     Key::Narrow(Box::new((name.into_key().clone(), *op_range, use_location))),
                     Binding::Narrow(initial_idx, Box::new(op.clone()), use_location),
@@ -4117,6 +4117,7 @@ mod initialization_tests {
 
     use crate::binding::bindings::InitializationStatus;
     use crate::binding::bindings::UnsetNodes;
+    use crate::binding::expr::Usage;
 
     fn is_initialized(
         unset_nodes: &UnsetNodes,
@@ -4126,6 +4127,14 @@ mod initialization_tests {
         status.is_initialized(|latest| {
             unset_nodes.some_path_continues(latest, |key| never.contains(&key.idx()))
         })
+    }
+
+    // Binding a narrow looks up the name it narrows. The lookup is not a read, so it must not
+    // check the name's initialization, which would also mark the name initialized.
+    #[test]
+    fn test_narrow_lookup_does_not_check_initialization() {
+        assert!(!Usage::Narrow.checks_initialization());
+        assert!(Usage::Inspection.checks_initialization());
     }
 
     #[test]
