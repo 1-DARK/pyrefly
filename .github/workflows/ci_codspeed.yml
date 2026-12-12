@@ -42,6 +42,9 @@ jobs:
     # when the description changes.
     if: ${{ github.event.action != 'edited' }}
     runs-on: ubuntu-24.04
+    # The job normally takes well under an hour. Without a limit, a benchmark that
+    # hangs under Valgrind runs until GitHub cancels the job after six hours.
+    timeout-minutes: 60
     steps:
     - uses: actions/checkout@v6
     - uses: dtolnay/rust-toolchain@master
