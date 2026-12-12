@@ -5516,14 +5516,10 @@ impl Server {
                                         LspFile::Notebook(notebook) => {
                                             let cell_url =
                                                 notebook.get_code_cell_url(current_cell_idx)?;
-                                            let cell_range = notebook.ruff_notebook().cell_range(
-                                                OneIndexed::from_zero_indexed(current_cell_idx),
-                                            )?;
-                                            // Exclude Ruff's synthetic newline after the cell.
-                                            let cell_range = TextRange::new(
-                                                cell_range.start(),
-                                                cell_range.end() - TextSize::new(1),
-                                            );
+                                            let cell_range =
+                                                notebook.ruff_notebook().cell_content_range(
+                                                    OneIndexed::from_zero_indexed(current_cell_idx),
+                                                )?;
                                             Some((cell_url.clone(), cell_range))
                                         }
                                         _ => None,
