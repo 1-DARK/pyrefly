@@ -3731,10 +3731,17 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         if let Some(answer) = self.current().get_idx(idx) {
             return answer;
         }
-        // Create a recursive placeholder and store it only in SCC-local state.
+        // Create a placeholder and store it only in SCC-local state. A binding whose answer is
+        // partly known without the cycle gives that part back, and needs no recursive variable.
         let binding = self.bindings().get(idx);
-        let rec = K::create_recursive(self, binding);
-        let answer = AnswerBox::new(K::promote_recursive(self.heap, rec));
+        let (rec, answer) = match K::cold_placeholder(self, binding) {
+            Some(answer) => (Var::ZERO, answer),
+            None => {
+                let rec = K::create_recursive(self, binding);
+                (rec, K::promote_recursive(self.heap, rec))
+            }
+        };
+        let answer = AnswerBox::new(answer);
         self.stack()
             .set_iteration_placeholder(self.answer_scope, current, rec, AnyAnswer::new::<K>(answer))
             .downcast_ref::<K::Answer>()

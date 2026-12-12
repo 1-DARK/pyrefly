@@ -7735,18 +7735,24 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         if let Some(ty) = &res.target_type {
             self.record_type_trace(attr.range, ty);
         }
-        if let Some((identifier, unresolved_chain)) =
-            identifier_and_chain_for_expr(&Expr::Attribute(attr.clone()))
+        self.type_info_after_facet_store(&Expr::Attribute(attr.clone()), res.narrowed)
+    }
+
+    /// The value of the name that a store to the facet `target`, an attribute or an item, goes
+    /// through, once the store has narrowed the facet to `narrowed`, or has forgotten the facet's
+    /// narrow if `narrowed` is `None`.
+    fn type_info_after_facet_store(&self, target: &Expr, narrowed: Option<Type>) -> TypeInfo {
+        if let Some((identifier, unresolved_chain)) = identifier_and_chain_for_expr(target)
             && let Some(chain) = self.resolve_facet_chain(unresolved_chain)
         {
             // Note that the value we are doing `self.get` on is the same one we did in infer_expr, which is a bit sad.
             // But avoiding the duplicate get/clone would require us to duplicate some of infer_expr here, which might
             // fall out of sync.
             let mut type_info = self.get_read(ShortIdentifier::new(&identifier)).clone();
-            type_info.update_for_assignment(chain.facets(), res.narrowed);
+            type_info.update_for_assignment(chain.facets(), narrowed);
             type_info
         } else if let Some((identifier, unresolved_facets)) =
-            identifier_and_chain_prefix_for_expr(&Expr::Attribute(attr.clone()))
+            identifier_and_chain_prefix_for_expr(target)
         {
             // If the chain contains an unknown subscript index, we clear narrowing for
             // all indexes of its parent. If any facet in the prefix can't be resolved,
@@ -7766,6 +7772,25 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             // Placeholder: in this case, we're assigning to an anonymous base and the
             // type info will not propagate anywhere.
             TypeInfo::of_ty(self.heap.mk_never())
+        }
+    }
+
+    /// The answer that a store to an attribute or an item gives back, in the cold iteration of a
+    /// cycle, to a read that reaches it while it is being solved: the value the store goes
+    /// through, with the stored facet's narrow forgotten. That value is bound before the store,
+    /// so it does not depend on the cycle through the store. A recursive placeholder would be
+    /// forced to `Unknown`, which would spread to the value's type and to every facet of every
+    /// value derived from it, and would take an iteration to drain out for each read of a
+    /// previous answer on the way.
+    pub(crate) fn cold_placeholder_of_store(&self, binding: &Binding) -> Option<TypeInfo> {
+        match binding {
+            Binding::AssignToAttribute(x) => {
+                Some(self.type_info_after_facet_store(&Expr::Attribute(x.attr.clone()), None))
+            }
+            Binding::AssignToSubscript(x) => {
+                Some(self.type_info_after_facet_store(&Expr::Subscript(x.0.clone()), None))
+            }
+            _ => None,
         }
     }
 
@@ -7795,35 +7820,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 None
             }
         };
-        if let Some((identifier, unresolved_chain)) =
-            identifier_and_chain_for_expr(&Expr::Subscript(subscript.clone()))
-            && let Some(chain) = self.resolve_facet_chain(unresolved_chain)
-        {
-            let mut type_info = self.get_read(ShortIdentifier::new(&identifier)).clone();
-            type_info.update_for_assignment(chain.facets(), narrowed);
-            type_info
-        } else if let Some((identifier, unresolved_facets)) =
-            identifier_and_chain_prefix_for_expr(&Expr::Subscript(subscript.clone()))
-        {
-            // If the chain contains an unknown subscript index, we clear narrowing for
-            // all indexes of its parent. If any facet in the prefix can't be resolved,
-            // we give up on narrowing.
-            let mut facets = Vec::new();
-            for unresolved in unresolved_facets {
-                if let Some(resolved) = self.resolve_facet_kind(unresolved) {
-                    facets.push(resolved)
-                } else {
-                    break;
-                }
-            }
-            let mut type_info = self.get_read(ShortIdentifier::new(&identifier)).clone();
-            type_info.invalidate_all_indexes_for_assignment(&facets);
-            type_info
-        } else {
-            // Placeholder: in this case, we're assigning to an anonymous base and the
-            // type info will not propagate anywhere.
-            TypeInfo::of_ty(self.heap.mk_never())
-        }
+        self.type_info_after_facet_store(&Expr::Subscript(subscript.clone()), narrowed)
     }
 
     /// Whether post-assignment narrowing of `arm[k]` to the assigned value is

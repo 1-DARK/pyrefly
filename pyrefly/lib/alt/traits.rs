@@ -141,6 +141,16 @@ pub(crate) trait Solve<Ans: LookupAnswer>: Keyed {
     /// sufficient for now.
     fn promote_recursive(heap: &TypeHeap, x: Var) -> Self::Answer;
 
+    /// The answer that a cold iteration of a cycle gives back for this binding while it is being
+    /// solved, when part of its answer is known without the cycle; otherwise the cycle gives back
+    /// a recursive placeholder.
+    fn cold_placeholder(
+        _answers: &AnswersSolver<Ans>,
+        _binding: &Self::Value,
+    ) -> Option<Self::Answer> {
+        None
+    }
+
     /// We solved a binding, but during its execution we gave some people back a recursive value.
     /// Record that recursive value along with the answer.
     fn record_recursive(
@@ -190,6 +200,10 @@ impl<Ans: LookupAnswer> Solve<Ans> for Key {
         } else {
             answers.create_recursive(binding)
         }
+    }
+
+    fn cold_placeholder(answers: &AnswersSolver<Ans>, binding: &Binding) -> Option<TypeInfo> {
+        answers.cold_placeholder_of_store(binding)
     }
 
     fn promote_recursive(heap: &TypeHeap, x: Var) -> Self::Answer {

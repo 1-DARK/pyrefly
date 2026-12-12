@@ -5249,6 +5249,56 @@ def f(c: C):
     "#,
 );
 
+// The stores of two methods that read each other's attributes form one cycle with the class's
+// inferred attributes. A store that a read reaches while the store is solved in the cycle's
+// first iteration gives back the value the store goes through, so the facets of `self`, such as
+// `flag` after the `if`, never start out `Unknown`, and the iterations converge.
+testcase!(
+    test_attribute_stores_across_methods_converge,
+    r#"
+from typing import Any, assert_type
+
+def make(*args: Any) -> Any: ...
+
+class C:
+    source: Any
+    s0: Any
+    t0: Any
+    v0: Any
+    w0: Any
+    z0: Any
+    m: Any
+    a: Any
+    b: Any
+    c: Any
+
+    def __init__(self, flag: bool = False):
+        self.flag = flag
+
+    def first(self):
+        self.p = make(self.source)
+        self.s = self.s0
+        if self.flag:
+            pass
+        else:
+            self.u = make(self.t0)
+            self.v = make(self.v0)
+        self.q = self.r
+        self.w = self.r * self.w0
+        self.z = make(self.z0)
+        assert_type(self.flag, bool)
+
+    def second(self):
+        self.q = make()
+        self.p = make(self.source)
+        self.u = self.q
+        self.s = self.t0 * self.s0
+        self.z = (self.p - self.s) / self.m
+        self.r = self.w / self.w0
+        self.v = (self.r - self.a) / (self.b * self.c)
+    "#,
+);
+
 testcase!(
     test_unknown_attribute_type_untyped_call,
     TestEnv::new().enable_unknown_attribute_type_error(),
