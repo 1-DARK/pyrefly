@@ -1867,6 +1867,23 @@ def f(x: A) -> None:
     "#,
 );
 
+// https://github.com/pyrefly-org/pyrefly/issues/5963
+testcase!(
+    test_typeis_keeps_type_arguments_over_any,
+    r#"
+from collections.abc import Awaitable
+from typing import Any, TypeIs, assert_type, reveal_type
+
+def isawaitable(x: object) -> TypeIs[Awaitable[Any]]: ...
+
+def f(x: Awaitable[int] | int) -> None:
+    if isawaitable(x):
+        reveal_type(x)  # E: revealed type: Awaitable[int]
+    else:
+        assert_type(x, int)
+    "#,
+);
+
 testcase!(
     test_narrow_and,
     r#"
