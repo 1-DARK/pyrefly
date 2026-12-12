@@ -656,6 +656,19 @@ def f(value: str) -> None:
 "#,
 );
 
+// Every enclosing constructor retries the failing child under each hint, which must reuse the
+// child's failed inference and report its error once.
+testcase!(
+    test_deeply_nested_constructor_failure_reported_once,
+    r#"
+class Node[T]:
+    def __init__(self, value: T, child: "Node[int] | Node[str] | None" = None) -> None: ...
+
+def f(good: int, bad: int | str) -> None:
+    root: Node[int] | Node[str] = Node(good, Node(good, Node(good, Node(good, Node(good, Node(good, Node(good, Node(bad))))))))  # E: Argument `Node[int | str]` is not assignable to parameter `child`
+"#,
+);
+
 testcase!(
     test_generic_decorator_on_dunder_new,
     r#"

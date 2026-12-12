@@ -904,7 +904,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    /// Shares successful inference under the same closed hint, excluding first-use state.
+    /// Shares inference under the same closed hint, excluding first-use state.
     fn expr_infer_argument(
         &self,
         x: &Expr,
@@ -944,8 +944,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         });
         if !ty.has_facets()
             && !ty.ty().may_contain_placeholder_var()
-            && !local_errors.has_hard()
-            && !local_hint_errors.has_hard()
             && cache.outcomes.borrow().len() < MAX_HINT_WIDTH
         {
             let cached = CachedArgument {
