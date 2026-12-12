@@ -15,7 +15,7 @@
 //! resolution, nested generic
 //! construction, the
 //! Polars/pandas schema-tracking dispatch chain run against non-DataFrame receivers,
-//! and comment-heavy source)
+//! comment-heavy source, and a cycle of inferred return types)
 //! and times a single in-memory check of it. `SHARED_STATE`
 //! pre-initializes the stdlib once, so only the snippet's check is measured, and
 //! each case asserts its expected error count before it is measured, so a scenario
@@ -521,6 +521,15 @@ fn pandas_method_calls(count: usize) -> String {
     )
 }
 
+/// `count` functions without return annotations, each returning a call to the next and the last
+/// returning a call to the first. Their return types form one cycle that the solver resolves
+/// together, so most of the check goes to tracking which calculations are in progress; no errors.
+fn return_inference_cycle(count: usize) -> String {
+    joined(count, "\n", |i| {
+        format!("def f{i}(x):\n    return f{}(x)", (i + 1) % count)
+    })
+}
+
 /// Register a criterion benchmark that repeats a check of `source`, after asserting
 /// once that the check produces `expected_errors`. The assertion guards against a
 /// scenario silently drifting to a different error count (and therefore measuring
@@ -977,6 +986,15 @@ fn constructor_dispatch(c: &mut Criterion) {
         format!(
             "class Box[T]:\n    def __init__(self, value: T) -> None: ...\ndef make() -> int: ...\n{calls}"
         ),
+        0,
+    );
+}
+
+fn return_inference(c: &mut Criterion) {
+    measure(
+        c,
+        "return_inference_cycle_300",
+        return_inference_cycle(300),
         0,
     );
 }
@@ -1535,6 +1553,7 @@ criterion_group!(
     method_name_collision,
     constructor_dispatch,
     pandas_method_dispatch,
+    return_inference,
     comment_heavy_module,
     suggestion_search,
     suggestion_whole_file,
