@@ -1353,14 +1353,13 @@ def f(c: C, b: bool) -> None:
 );
 
 // The loop writes an attribute whose inferred type comes from that write, so the loop's head, the
-// write and the class field form a cycle with the writes before the loop. An attribute that the
-// head starts the cycle without is read from the class field, whose cold placeholder is `Unknown`,
-// and the back edge keeps that `Unknown` in the fixpoint.
+// write and the class field form a cycle with the writes before the loop. The head starts that
+// cycle with the attributes written before the loop: an attribute read from the class field instead
+// would take the `Unknown` of the field's cold placeholder, which the back edge would keep.
 testcase!(
-    bug = "the loop's head starts the cycle without `a`, so the class field keeps `Unknown`",
     test_attribute_written_before_and_in_loop_infers_field,
     r#"
-from typing import Any, assert_type
+from typing import assert_type
 
 class C:
     def m(self, n: int):
@@ -1371,24 +1370,23 @@ class C:
             n -= 1
 
 def f(c: C):
-    assert_type(c.a, int | Any)
+    assert_type(c.a, int)
     "#,
 );
 
 // A tuple that a loop's writes lengthen on each pass is widened at the loop's head, as a name's
 // tuple is, so the loop converges.
 testcase!(
-    bug = "the loop's head starts the cycle without `t`, so the class field keeps `Unknown`",
     test_tuple_attribute_lengthened_in_loop,
     r#"
-from typing import Any, assert_type
+from typing import assert_type
 
 class C:
     def m(self, xs: list[int]) -> None:
         self.t = ()
         for x in xs:
             self.t = self.t + (x,)
-        assert_type(self.t, tuple[int | Any, ...] | Any)
+        assert_type(self.t, tuple[int, ...])
     "#,
 );
 
