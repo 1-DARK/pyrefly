@@ -3142,21 +3142,24 @@ impl<'a> BindingsBuilder<'a> {
             deferred.usage,
             Usage::Static(StaticUsage::TypeExpression(_), _)
         ) {
-            self.maybe_insert_implicit_alias_check(read_range, deferred.lookup_result_idx);
+            // A narrow keeps the value that an assignment gave the name, so a read that sees a
+            // narrow is checked against that assignment too.
+            self.maybe_insert_implicit_alias_check(
+                read_range,
+                deferred.value_idx.unwrap_or(deferred.lookup_result_idx),
+            );
         }
     }
 
-    /// Check whether a name used in annotation position resolves to a
-    /// NameAssign with invalid annotation syntax. If so, insert a
+    /// Check whether a name used in annotation position, whose value is `value_idx`, resolves
+    /// to a NameAssign with invalid annotation syntax. If so, insert a
     /// `KeyExpect::ImplicitAliasCheck` binding.
     fn maybe_insert_implicit_alias_check(
         &mut self,
         bound_name_range: TextRange,
-        lookup_result_idx: Idx<Key>,
+        value_idx: Idx<Key>,
     ) {
-        if let Some((_, Some(Binding::NameAssign(na)))) =
-            self.get_original_binding(lookup_result_idx)
-        {
+        if let Some((_, Some(Binding::NameAssign(na)))) = self.get_original_binding(value_idx) {
             if na.annotation.is_some() || na.is_in_function_scope {
                 return;
             }

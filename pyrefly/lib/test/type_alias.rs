@@ -1305,6 +1305,27 @@ D: TypeAlias = BadOuter.Inner
 "#,
 );
 
+// A narrow keeps the value that an assignment gave a name, so a type expression that reads the
+// name through a narrow is checked against that assignment, as a read without a narrow is.
+testcase!(
+    test_implicit_type_alias_read_through_narrow,
+    r#"
+def foo() -> bool: ...
+Bar = int if foo() else str
+if Bar:
+    x: Bar  # E: `Bar` is not a valid type alias: If expression cannot be used in annotations
+assert Bar is not None
+y: Bar  # E: `Bar` is not a valid type alias: If expression cannot be used in annotations
+Baz = int if foo() else str
+if foo():
+    assert Baz
+z: Baz  # E: `Baz` is not a valid type alias: If expression cannot be used in annotations
+Qux = int
+if Qux:  # E: Class name `int` used as condition
+    w: Qux
+"#,
+);
+
 testcase!(
     test_bad_implicit_type_alias_in_type_parameters,
     r#"
