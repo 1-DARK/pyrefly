@@ -105,6 +105,112 @@ def f():
 "#,
 );
 
+// https://github.com/facebook/pyrefly/issues/5593
+testcase!(
+    test_version_gated_return_skips_unreachable_module_attribute,
+    TestEnv::new_with_version(PythonVersion::new(3, 10, 0)),
+    r#"
+import copy
+import sys
+
+def via_attribute(x: object) -> object:
+    if sys.version_info < (3, 13):
+        return x
+    return copy.replace(x)
+
+def via_else(x: object) -> object:
+    if sys.version_info < (3, 13):
+        return x
+    else:
+        return copy.replace(x)
+
+def nested(x: object, flag: bool) -> object:
+    if flag:
+        if sys.version_info < (3, 13):
+            return x
+        return copy.replace(x)
+    return copy.replace(x)  # E: No attribute `replace` in module `copy`
+
+def name_errors_are_kept(x: object) -> object:
+    if sys.version_info < (3, 13):
+        return x
+    return undefined_name  # E: Could not find name `undefined_name`
+"#,
+);
+
+testcase!(
+    test_version_gated_assert_skips_unreachable_module_attribute,
+    TestEnv::new_with_version(PythonVersion::new(3, 10, 0)),
+    r#"
+import copy
+import sys
+
+assert sys.version_info >= (3, 13)
+copy.replace(object())
+"#,
+);
+
+// https://github.com/pyrefly-org/pyrefly/issues/5580
+testcase!(
+    test_platform_gated_return_skips_unreachable_module_attribute,
+    TestEnv::new_with_platform(PythonPlatform::linux()),
+    r#"
+import asyncio
+import sys
+
+def f() -> None:
+    if sys.platform != "win32":
+        return
+    asyncio.WindowsSelectorEventLoopPolicy()
+"#,
+);
+
+// The `finally` suite runs even when the `try` suite returns, so it is still checked.
+testcase!(
+    test_version_gated_return_in_try_still_checks_finally,
+    TestEnv::new_with_version(PythonVersion::new(3, 10, 0)),
+    r#"
+import sys
+
+def f() -> int:
+    try:
+        if sys.version_info < (3, 13):
+            return 0
+    finally:
+        return 1 + "bad"  # E: `+` is not supported between `Literal[1]` and `Literal['bad']`
+"#,
+);
+
+// Python rejects these when compiling, so they are reported even in inactive code.
+testcase!(
+    test_version_gated_return_keeps_compile_time_errors,
+    TestEnv::new_with_version(PythonVersion::new(3, 10, 0)),
+    r#"
+import sys
+from typing import AsyncIterator
+
+async def items() -> AsyncIterator[int]:
+    yield 1
+    if sys.version_info < (3, 13):
+        return
+    return 42  # E: Return statement with value is not allowed in async generator
+"#,
+);
+
+testcase!(
+    test_version_gated_module_attribute_is_checked_on_newer_python,
+    TestEnv::new_with_version(PythonVersion::new(3, 13, 0)),
+    r#"
+import copy
+import sys
+
+def f(x: object) -> object:
+    if sys.version_info < (3, 13):
+        return x
+    return copy.nonexistent(x)  # E: No attribute `nonexistent` in module `copy`
+"#,
+);
+
 testcase!(
     test_version_gated_import_is_checked_on_newer_python,
     TestEnv::new_with_version(PythonVersion::new(3, 14, 0)),

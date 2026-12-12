@@ -7378,7 +7378,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // `__init__.py`-defined name and a submodule of the same name
         // exist, Python prefers the submodule).
         if !is_self_import && self.exports.export_exists(m, name) {
-            if self.exports.is_implicit_reexport(m, name) && !fallback.is_unreachable {
+            if self.exports.is_implicit_reexport(m, name) {
                 errors
                     .error_builder(
                         fallback.diagnostic.range,
@@ -7398,8 +7398,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             FindingOrError::Finding(finding) => {
                 // The statement's `Binding::Module` reports the parent's error. Suppress
                 // only the same diagnostic kind, not independent submodule failures.
-                if !fallback.is_unreachable
-                    && let Some(error) = &finding.error
+                if let Some(error) = &finding.error
                     && self
                         .exports
                         .module_exists(m)
@@ -7451,15 +7450,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             FindingOrError::Finding(_) => {}
         }
         if matches!(submodule_error, FindError::MissingImport(..)) {
-            if !fallback.is_unreachable {
-                errors
-                    .error_builder(
-                        fallback.diagnostic.range,
-                        ErrorKind::MissingModuleAttribute,
-                        format!("Could not import `{name}` from `{m}`"),
-                    )
-                    .emit();
-            }
+            errors
+                .error_builder(
+                    fallback.diagnostic.range,
+                    ErrorKind::MissingModuleAttribute,
+                    format!("Could not import `{name}` from `{m}`"),
+                )
+                .emit();
             self.heap.mk_any(AnyStyle::MissingImport)
         } else {
             self.heap.mk_any_implicit()
