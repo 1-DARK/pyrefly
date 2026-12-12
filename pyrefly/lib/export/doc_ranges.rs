@@ -15,6 +15,7 @@ use pyrefly_python::docstring::Docstring;
 use pyrefly_python::dunder;
 use ruff_python_ast::Expr;
 use ruff_python_ast::ExprName;
+use ruff_python_ast::Identifier;
 use ruff_python_ast::Parameters;
 use ruff_python_ast::Stmt;
 use ruff_python_ast::StmtClassDef;
@@ -39,6 +40,46 @@ pub(crate) fn visit_trailing_docstring(
         for target in targets {
             Ast::expr_lvalue(target, &mut |name| visit(name, docstring));
         }
+    }
+}
+
+/// Visits the attribute names assigned through a receiver, such as `self.x = ...` in `__init__`,
+/// by statements of `body` that are followed by a string literal.
+pub(crate) fn visit_trailing_attribute_docstrings(
+    body: &[Stmt],
+    mut visit: impl FnMut(&Identifier, TextRange),
+) {
+    for (i, stmt) in body.iter().enumerate() {
+        let targets = match stmt {
+            Stmt::Assign(assign) => assign.targets.as_slice(),
+            Stmt::AnnAssign(assign) => slice::from_ref(assign.target.as_ref()),
+            _ => continue,
+        };
+        let Some(docstring) = Docstring::range_from_stmts(&body[i + 1..]) else {
+            continue;
+        };
+        for target in targets {
+            visit_attribute_targets(target, &mut |attr| visit(attr, docstring));
+        }
+    }
+}
+
+/// Visits `attr` of each `<name>.<attr>` target, through tuple, list and starred unpacking.
+fn visit_attribute_targets(target: &Expr, visit: &mut impl FnMut(&Identifier)) {
+    match target {
+        Expr::Attribute(attribute) if matches!(&*attribute.value, Expr::Name(_)) => {
+            visit(&attribute.attr)
+        }
+        Expr::Tuple(tuple) => tuple
+            .elts
+            .iter()
+            .for_each(|x| visit_attribute_targets(x, visit)),
+        Expr::List(list) => list
+            .elts
+            .iter()
+            .for_each(|x| visit_attribute_targets(x, visit)),
+        Expr::Starred(starred) => visit_attribute_targets(&starred.value, visit),
+        _ => {}
     }
 }
 

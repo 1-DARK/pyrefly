@@ -99,6 +99,7 @@ use crate::binding::shape_type::ShapeDeclarationOwner;
 use crate::export::deprecation::parse_deprecation;
 use crate::export::doc_ranges::class_doc_ranges;
 use crate::export::doc_ranges::function_doc_ranges;
+use crate::export::doc_ranges::visit_trailing_attribute_docstrings;
 use crate::export::doc_ranges::visit_trailing_docstring;
 use crate::export::special::SpecialExport;
 
@@ -781,6 +782,10 @@ impl<'a> BindingsBuilder<'a> {
                     // while its documentation belongs to the implementation.
                     field_docstrings.insert(first_range, doc_ranges);
                 }
+                // A field defined in a method is keyed by its first assignment there.
+                visit_trailing_attribute_docstrings(&func_def.body, |attr, docstring| {
+                    field_docstrings.insert(attr.range, DocRanges::of_docstring(Some(docstring)));
+                });
             } else if let Stmt::ClassDef(class_def) = stmt {
                 let doc_ranges = class_doc_ranges(class_def);
                 if !doc_ranges.is_empty() {

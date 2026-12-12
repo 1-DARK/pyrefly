@@ -2028,6 +2028,78 @@ class Widget:
 }
 
 #[test]
+fn hover_shows_docstring_for_attribute_assigned_in_init() {
+    let code = r#"
+class Box:
+    def __init__(self) -> None:
+        self.width = 1.0
+        """Width of the box."""
+        self.height: float = 2.0
+        """Height of the box."""
+
+box = Box()
+box.width
+#   ^
+box.height
+#   ^
+"#;
+    let report = get_batched_lsp_operations_report(&[("main", code)], get_test_report);
+    assert!(report.contains("Width of the box."), "{report}");
+    assert!(report.contains("Height of the box."), "{report}");
+}
+
+#[test]
+fn hover_on_init_attribute_docstring_in_closed_library() {
+    let lib = r#"
+class Box:
+    def __init__(self, width: float) -> None:
+        self.width = width
+        """Width of the box."""
+"#;
+    let main = "from lib import Box\nBox(1.0).width\n#        ^\n";
+    let report = get_test_report_with_closed_library(lib, main);
+    assert!(report.contains("Width of the box."), "{report}");
+}
+
+#[test]
+fn hover_on_unpacked_attributes_assigned_in_init_shows_docstring() {
+    let code = r#"
+class Box:
+    def __init__(self) -> None:
+        self.width, [self.height, *self.rest] = 1.0, [2.0, 3.0]
+        """Size of the box."""
+
+box = Box()
+box.width
+#   ^
+box.rest
+#   ^
+"#;
+    let report = get_batched_lsp_operations_report(&[("main", code)], get_test_report);
+    assert_eq!(report.matches("Size of the box.").count(), 2, "{report}");
+}
+
+#[test]
+fn hover_on_init_attribute_ignores_string_after_assignment_to_another_object() {
+    let code = r#"
+class Lid:
+    width: float = 0.0
+
+class Box:
+    def __init__(self, lid: Lid) -> None:
+        lid.width = 1.0
+        """Not the docs of Box.width."""
+        self.width = 2.0
+
+Box(Lid()).width
+#          ^
+"#;
+    let report = get_batched_lsp_operations_report(&[("main", code)], get_test_report);
+    assert!(report.contains("(attribute) width: float"), "{report}");
+    assert!(!report.contains("Not the docs of Box.width."), "{report}");
+}
+
+#[test]
 fn hover_parameter_doc_with_complex_types() {
     let code = r#"
 from typing import Optional, List, Dict
