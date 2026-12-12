@@ -189,6 +189,7 @@ use crate::binding::binding::LastPath;
 use crate::binding::binding::LastStmt;
 use crate::binding::binding::LegacyTypeParamsSignature;
 use crate::binding::binding::LinkedKey;
+use crate::binding::binding::LoopPhi;
 use crate::binding::binding::ModuleDiagnostic;
 use crate::binding::binding::MultiTargetReceiver;
 use crate::binding::binding::NoneIfRecursive;
@@ -7562,12 +7563,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 .collect(),
             join_style.map(|idx| self.get_idx(*idx)),
             written_facets,
+            &|ts| self.unions(ts),
         )
     }
 
     /// Join the answers of a phi's branches, given the answer of its base and the writes to the
     /// facets of its name that the branches made since the base. The facets the writes wrote, with
     /// their chains resolved as the writes' own answers resolve them, join as reassignments.
+    /// `union_types` joins each type, so a loop's head can widen the tuples that grow on each pass.
     /// The `#[inline(never)]` annotation is intentional: solving a phi solves the phis before it,
     /// so the stack frame of `binding_to_type_info_phi` repeats down long chains of phis.
     #[inline(never)]
@@ -7576,6 +7579,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         answers: Vec<TypeInfo>,
         base: JoinStyle<&TypeInfo>,
         written_facets: Option<WrittenFacetsId>,
+        union_types: &dyn Fn(Vec<Type>) -> Type,
     ) -> TypeInfo {
         let written_facets = written_facets.map(|id| {
             let mut written = WrittenFacets::default();
@@ -7623,7 +7627,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         };
         TypeInfo::join(
             answers,
-            &|ts| self.unions(ts),
+            &union_types,
             &|got, want| self.is_subset_eq(got, want),
             self,
             base.map(|info| JoinBase {
@@ -7662,13 +7666,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Handle `Binding::LoopPhi` in binding_to_type_info - join loop branches.
     /// The `#[inline(never)]` annotation is intentional to reduce stack frame size.
     #[inline(never)]
-    fn binding_to_type_info_loop_phi(
-        &self,
-        default: Idx<Key>,
-        ks: &SmallSet<Idx<Key>>,
-    ) -> TypeInfo {
+    fn binding_to_type_info_loop_phi(&self, phi: &LoopPhi) -> TypeInfo {
         // We force the default first so that if we hit a recursive case it is already available
-        self.get_idx(default);
+        self.get_idx(phi.prior);
+        let ks = &phi.branches;
         // Then solve the phi like a regular Phi binding
         if ks.len() == 1 {
             self.get_idx(*ks.first().unwrap()).clone()
@@ -7688,9 +7689,19 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     }
                 })
                 .collect::<Vec<_>>();
+            let union_types = |ts| widen_loop_tuples(self.unions(ts), self, self.heap);
+            if let Some(written_facets) = phi.written_facets {
+                // Every back edge keeps the value entering the loop, so the phi narrows it.
+                return self.join_phi_answers(
+                    type_infos,
+                    JoinStyle::NarrowOf(self.get_idx(phi.entering)),
+                    Some(written_facets),
+                    &union_types,
+                );
+            }
             TypeInfo::join(
                 type_infos,
-                &|ts| widen_loop_tuples(self.unions(ts), self, self.heap),
+                &union_types,
                 &|got, want| self.is_subset_eq(got, want),
                 self,
                 JoinStyle::SimpleMerge,
@@ -7961,7 +7972,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Binding::Phi(join_style, branches, written_facets) => {
                 self.binding_to_type_info_phi(join_style, branches, *written_facets)
             }
-            Binding::LoopPhi(phi) => self.binding_to_type_info_loop_phi(phi.prior, &phi.branches),
+            Binding::LoopPhi(phi) => self.binding_to_type_info_loop_phi(phi),
             Binding::NameAssign(x) => {
                 // Receiver-constrained class assignments behave like
                 // annotated names: the implicit class receiver pins the

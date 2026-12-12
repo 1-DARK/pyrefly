@@ -3201,6 +3201,15 @@ impl<'a> BindingsBuilder<'a> {
                 Some(Binding::NameAssign(na)) if na.def_idx.is_some() => {
                     return (current, Some((current, na.first_use.clone())));
                 }
+                // The head of a loop whose back edges only wrote facets of the value entering the
+                // loop holds that value, so a read there is a use of it, as it is of a head that
+                // joins no back edge.
+                Some(Binding::LoopPhi(phi)) if phi.written_facets.is_some() => {
+                    return match self.follow_to_partial_type(phi.entering) {
+                        (def_idx, Some(partial)) => (def_idx, Some(partial)),
+                        (_, None) => (current, None),
+                    };
+                }
                 _ => {
                     return (current, None);
                 }

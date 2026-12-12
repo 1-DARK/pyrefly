@@ -5526,6 +5526,62 @@ impl<'a> BindingsBuilder<'a> {
         }
     }
 
+    /// Whether the type information at `idx`, an entry of `name`, may have facets: narrows and
+    /// writes of attributes and items make them, and a join keeps only those that every branch
+    /// has. So the head of a loop has no facets that the entry entering the loop lacks.
+    fn may_have_facets(&self, name: &Name, idx: FlowIdx, depth: usize) -> bool {
+        if depth > MAX_FLOW_NARROW_DEPTH {
+            return true;
+        }
+        let head = match idx {
+            FlowIdx::LoopHead(head) => head,
+            FlowIdx::Key(mut idx) => loop {
+                match self.idx_to_binding(idx) {
+                    Some(Binding::Forward(next)) => idx = *next,
+                    Some(Binding::Phi(_, branches, _)) => {
+                        return branches.iter().all(|branch| {
+                            self.may_have_facets(name, FlowIdx::Key(branch.value_key), depth + 1)
+                        });
+                    }
+                    Some(Binding::LoopPhi(phi)) => {
+                        return self.may_have_facets(name, FlowIdx::Key(phi.entering), depth + 1);
+                    }
+                    Some(
+                        Binding::Narrow(..)
+                        | Binding::AssignToAttribute(_)
+                        | Binding::AssignToSubscript(_)
+                        | Binding::Delete(_)
+                        | Binding::ClearFacets(_),
+                    ) => return true,
+                    Some(_) => return false,
+                    // A key without a binding yet is the head phi of an open loop, which the loop
+                    // binds when it closes, or a key whose binding we cannot see yet.
+                    None => {
+                        match self.scopes.current().loops.iter().find(|open| {
+                            self.scopes.loop_heads[open.head.0 as usize]
+                                .phis()
+                                .get(name)
+                                .is_some_and(|phi| *phi == idx)
+                        }) {
+                            Some(open) => break open.head,
+                            None => return true,
+                        }
+                    }
+                }
+            },
+        };
+        let scope = self.scopes.current();
+        let entering = scope
+            .loops
+            .iter()
+            .find(|open| open.head == head)
+            .and_then(|open| {
+                let id = scope.flow.id(Hashed::new(name))?;
+                Some(scope.flow.get_at(open.mark, id)?.0.idx())
+            });
+        entering.is_some_and(|entering| self.may_have_facets(name, entering, depth + 1))
+    }
+
     /// The key of a name's phi at a loop's head, made the first time it is needed.
     fn loop_head_phi(&mut self, name: &Name, head: LoopHeadId) -> Idx<Key> {
         let loop_head = &self.scopes.loop_heads[head.0 as usize];
@@ -5677,6 +5733,17 @@ impl<'a> BindingsBuilder<'a> {
                     self.idx_for_promise(Key::Phi(Box::new((name.clone(), phi_key.range))))
                 }
             };
+            // Only a join of narrows of a base needs the writes, which it joins as reassignments of
+            // the base's attributes and items. At a loop's head, that is a join of back edges that
+            // keep the value entering the loop and wrote some of its facets.
+            let written_facets = (matches!(join_style, JoinStyle::NarrowOf(_))
+                && !facet_writes.is_empty())
+            .then(|| {
+                self.scopes
+                    .written_facets
+                    .push(facet_writes.iter().copied().collect());
+                WrittenFacetsId::new(self.scopes.written_facets.len() - 1)
+            });
             let binding = match loop_phi {
                 Some((prior, entering)) => {
                     let prior = self.flow_idx_key(name, prior);
@@ -5688,35 +5755,23 @@ impl<'a> BindingsBuilder<'a> {
                         prior,
                         entering: self.flow_idx_key(name, entering),
                         branches,
+                        written_facets,
                     }))
                 }
-                None => {
-                    // Only a join of narrows of a base needs the writes, which it joins as
-                    // reassignments of the base's attributes and items.
-                    let written_facets = (matches!(join_style, JoinStyle::NarrowOf(_))
-                        && !facet_writes.is_empty())
-                    .then(|| {
-                        self.scopes
-                            .written_facets
-                            .push(facet_writes.iter().copied().collect());
-                        WrittenFacetsId::new(self.scopes.written_facets.len() - 1)
-                    });
-                    Binding::Phi(
-                        join_style.map(|idx| self.flow_idx_key(name, *idx)),
-                        branch_infos
-                            .into_iter()
-                            .map(|(idx, path)| BranchInfo {
-                                value_key: self.flow_idx_key(name, idx),
-                                reach: path.map(|path| LabelPath {
-                                    label: label
-                                        .expect("a path with a termination key has a label"),
-                                    path,
-                                }),
-                            })
-                            .collect(),
-                        written_facets,
-                    )
-                }
+                None => Binding::Phi(
+                    join_style.map(|idx| self.flow_idx_key(name, *idx)),
+                    branch_infos
+                        .into_iter()
+                        .map(|(idx, path)| BranchInfo {
+                            value_key: self.flow_idx_key(name, idx),
+                            reach: path.map(|path| LabelPath {
+                                label: label.expect("a path with a termination key has a label"),
+                                path,
+                            }),
+                        })
+                        .collect(),
+                    written_facets,
+                ),
             };
             self.insert_binding_idx(phi_idx, binding);
             FlowIdx::Key(phi_idx)
@@ -5749,6 +5804,7 @@ impl<'a> BindingsBuilder<'a> {
             .as_ref()
             .and_then(|base| Some(base.value.as_ref()?.idx));
         let base_facet_writes = merge_item.base.as_ref().and_then(|base| base.facet_writes);
+        let base_entry_idx = merge_item.base.as_ref().map(FlowInfo::idx);
         let mut merge_branches = merge_item.branches;
         // Track if base has a value for this name (for LoopDefinitelyRuns init check)
         let base_has_value = merge_item.base.as_ref().is_some_and(|b| b.value.is_some());
@@ -5782,8 +5838,8 @@ impl<'a> BindingsBuilder<'a> {
         };
         // Collect the idxs.
         //
-        // Skip over all branches whose value is the phi - this is only possible
-        // in loops, and it benefits us by:
+        // Skip over all branches whose value is the phi, unless they wrote to its attributes or
+        // items - this is only possible in loops, and it benefits us by:
         // - Allowing us to skip over branches that either don't change the binding
         //   at all or only perform narrow operations. In many cases, this can
         //   allow us to avoid the loop recursion altogether.
@@ -5867,6 +5923,21 @@ impl<'a> BindingsBuilder<'a> {
                     n_values += 1;
                 }
                 if phi_key.is_phi(v.idx) {
+                    // A back edge that keeps the loop-head value adds nothing to the phi if it
+                    // only narrowed the value. Writes to the value's attributes and items are not
+                    // narrows, so a back edge that made one joins the phi, unless the entry
+                    // entering the loop has no facets that the writes could change: the join
+                    // keeps only the facets that every branch has.
+                    if self
+                        .scopes
+                        .facet_writes
+                        .since(flow_info.facet_writes, base_facet_writes)
+                        .next()
+                        .is_some()
+                        && base_entry_idx.is_some_and(|idx| self.may_have_facets(name, idx, 0))
+                    {
+                        branch_idxs.insert(branch_idx);
+                    }
                     continue;
                 }
                 value_idxs.insert(v.idx);

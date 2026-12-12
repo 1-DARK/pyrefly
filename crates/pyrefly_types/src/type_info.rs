@@ -174,6 +174,13 @@ impl WrittenFacets {
             (None, false) => (style, None),
         }
     }
+
+    /// Whether the branches wrote `facet` or a facet below it.
+    fn writes(&self, facet: &FacetKind) -> bool {
+        self.all
+            || (self.items && facet.invalidate_on_unknown_assignment())
+            || self.facets.contains_key(facet)
+    }
 }
 
 /// The `TypeInfo` datatype represents type information associated with a
@@ -316,7 +323,17 @@ impl TypeInfo {
                         join_style.map(|base| base.info.ty.clone()),
                     ),
                 };
-                let branches = facets_branches.into_iter().flatten().collect::<Vec<_>>();
+                // In a join of narrows whose writes are known, a branch without facets lacks only
+                // facets that the base can stand in for (see `NarrowedFacets::join`).
+                let branches = if matches!(join_style, JoinStyle::NarrowOf(_)) && written.is_some()
+                {
+                    facets_branches
+                        .into_iter()
+                        .map(Option::unwrap_or_default)
+                        .collect::<Vec<_>>()
+                } else {
+                    facets_branches.into_iter().flatten().collect::<Vec<_>>()
+                };
                 let facets = if branches.len() == n {
                     NarrowedFacets::join(
                         branches,
@@ -683,44 +700,61 @@ impl NarrowedFacets {
         match branches.len() {
             0 => None,
             1 => Some(branches.pop().unwrap()),
-            n => {
-                let first = branches[0].clone();
-                let tail = &branches[1..];
+            _ => {
+                // In a join of narrows of a base whose writes are known, a branch that lacks a
+                // facet of the base that no branch wrote holds the base's facet, since the branches
+                // only narrowed it. A branch can lack it when its value comes from an answer that a
+                // cycle computed before the facet was known, such as the first answer of a loop's
+                // head.
+                let base = match (&join_style, written) {
+                    (
+                        JoinStyle::NarrowOf(FacetsBase {
+                            narrowed: Some(base),
+                            ..
+                        }),
+                        Some(written),
+                    ) => Some((base, written)),
+                    _ => None,
+                };
+                let first = &branches[0];
                 let facets: SmallMap<_, _> = first
                     .0
-                    .into_iter()
-                    .filter_map(|(facet, narrowed_facet)| {
-                        let mut facet_branches = Vec::with_capacity(n);
-                        facet_branches.push(narrowed_facet);
-                        facet_branches
-                            .extend(tail.iter().filter_map(|facets| facets.get(&facet).cloned()));
-                        // If any map lacked this facet, we just drop it. Only join if all maps have it.
-                        if facet_branches.len() == n {
-                            let facet_style = join_style.map(|base| FacetBase {
-                                narrowed: base
-                                    .narrowed
-                                    .as_ref()
-                                    .and_then(|f| f.get(&facet))
-                                    .cloned(),
-                                flow: base.flow,
-                            });
-                            let (facet_style, written) = match written {
-                                Some(written) => written.at(&facet, facet_style),
-                                None => (facet_style, None),
-                            };
-                            NarrowedFacet::join(
-                                facet_branches,
-                                union_types,
-                                is_subset_eq,
-                                env,
-                                facet_style,
-                                written,
-                                Vec1::from_vec_push(prefix.to_vec(), facet.clone()),
-                            )
-                            .map(move |narrowed_facet| (facet, narrowed_facet))
-                        } else {
-                            None
-                        }
+                    .keys()
+                    .chain(base.iter().flat_map(|(base, _)| {
+                        base.0.keys().filter(|facet| !first.0.contains_key(*facet))
+                    }))
+                    .filter_map(|facet| {
+                        let base_facet = base.and_then(|(base, written)| {
+                            if written.writes(facet) {
+                                None
+                            } else {
+                                base.get(facet)
+                            }
+                        });
+                        // If a branch lacks this facet and the base cannot stand in for it, the
+                        // join drops it.
+                        let facet_branches = branches
+                            .iter()
+                            .map(|facets| facets.get(facet).or(base_facet).cloned())
+                            .collect::<Option<Vec<_>>>()?;
+                        let facet_style = join_style.map(|base| FacetBase {
+                            narrowed: base.narrowed.as_ref().and_then(|f| f.get(facet)).cloned(),
+                            flow: base.flow,
+                        });
+                        let (facet_style, written) = match written {
+                            Some(written) => written.at(facet, facet_style),
+                            None => (facet_style, None),
+                        };
+                        NarrowedFacet::join(
+                            facet_branches,
+                            union_types,
+                            is_subset_eq,
+                            env,
+                            facet_style,
+                            written,
+                            Vec1::from_vec_push(prefix.to_vec(), facet.clone()),
+                        )
+                        .map(|narrowed_facet| (facet.clone(), narrowed_facet))
                     })
                     .collect();
                 if facets.is_empty() {

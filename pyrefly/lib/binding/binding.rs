@@ -2606,6 +2606,11 @@ pub(crate) struct LoopPhi {
     /// The values that reach the loop's head: the one entering it and those its back edges
     /// carry.
     pub(crate) branches: SmallSet<Idx<Key>>,
+    /// The writes to the name's attributes and items that the back edges made, when every back
+    /// edge holds the value entering the loop and only its facets changed: the phi then joins as
+    /// a narrow of the entering value, with the facets the writes wrote as reassignments, the way
+    /// a `Phi` of narrows joins.
+    pub(crate) written_facets: Option<WrittenFacetsId>,
 }
 
 /// Information about a branch in a Phi node.
