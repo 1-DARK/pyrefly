@@ -346,7 +346,8 @@ fn defaulted_type_params(functions: usize, errors: bool) -> String {
 
 /// `overloads` `@overload` signatures, each with a distinct parameter type, plus
 /// `calls` calls that rotate through matching argument literals so every branch
-/// is resolved. Exercises overload dispatch; no errors.
+/// is resolved. Exercises overload dispatch; one error, because the `bool` signature is shadowed
+/// by the `int` signature.
 fn overload_resolution(overloads: usize, calls: usize) -> String {
     const TYPES: [&str; 10] = [
         "int",
@@ -783,7 +784,7 @@ fn overloads(c: &mut Criterion) {
         c,
         "overload_resolution_10x20",
         overload_resolution(10, 20),
-        0,
+        1,
     );
 }
 
