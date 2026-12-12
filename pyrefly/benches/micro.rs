@@ -15,7 +15,8 @@
 //! resolution, nested generic
 //! construction, the
 //! Polars/pandas schema-tracking dispatch chain run against non-DataFrame receivers,
-//! comment-heavy source, and a cycle of inferred return types)
+//! comment-heavy source, a cycle of inferred return types, and a module that
+//! mixes common patterns)
 //! and times a single in-memory check of it. `SHARED_STATE`
 //! pre-initializes the stdlib once, so only the snippet's check is measured, and
 //! each case asserts its expected error count before it is measured, so a scenario
@@ -530,6 +531,64 @@ fn return_inference_cycle(count: usize) -> String {
     })
 }
 
+/// `count` functions in the style of a numeric library, each mixing patterns that ordinary code
+/// combines: ordering comparisons of attributes and subscripts, one of which guards an
+/// initialization, dict and set literals with literal keys, calls to an overloaded function, a
+/// generic class whose legacy type parameters have defaults, and a call into a cycle of functions
+/// without return annotations. Each function makes two bad assignments whose errors display that
+/// class, so `2 * count` errors.
+fn numeric_library_module(count: usize) -> String {
+    let functions = joined(count, "\n", |i| {
+        let keys = joined(8, ", ", |j| format!("\"k{i}_{j}\": {j}"));
+        format!(
+            r#"
+def norm{i}(a, depth):
+    return norm{next}(a, depth) if depth else a
+
+def clip{i}(a: Array, b: Array[int], c: Array) -> float:
+    if a.lo < a.hi and a.data[0] <= a.data[1]:
+        lo = a.lo
+    elif b.lo >= b.hi or a[0] > b[1] > {i}:
+        lo = b.hi
+    else:
+        lo = scale(a.lo, 2.0)
+    if lo < {i}:
+        result = scale(a, lo)
+    table = {{{keys}, {i}: "n", ({i}, "t"): None}}
+    names = {{"lo", "hi", "name{i}", {i}}}
+    wrong: Array[str] = scale(b, 2.0)
+    other: Array[bytes] = c
+    if lo < {i}:
+        return result.hi
+    return norm{i}(lo, {i})
+"#,
+            next = (i + 1) % count
+        )
+    });
+    format!(
+        r#"
+from typing import Generic, TypeVar, overload
+
+T = TypeVar("T", default=float)
+S = TypeVar("S", default=T)
+
+class Array(Generic[T, S]):
+    lo: float
+    hi: float
+    data: list[float]
+    def __getitem__(self, i: int) -> float: ...
+
+@overload
+def scale(x: int, f: int) -> int: ...
+@overload
+def scale(x: float, f: float) -> float: ...
+@overload
+def scale(x: Array[T, S], f: float) -> Array[T, S]: ...
+def scale(x, f): return x
+{functions}"#
+    )
+}
+
 /// Register a criterion benchmark that repeats a check of `source`, after asserting
 /// once that the check produces `expected_errors`. The assertion guards against a
 /// scenario silently drifting to a different error count (and therefore measuring
@@ -996,6 +1055,15 @@ fn return_inference(c: &mut Criterion) {
         "return_inference_cycle_300",
         return_inference_cycle(300),
         0,
+    );
+}
+
+fn numeric_library(c: &mut Criterion) {
+    measure(
+        c,
+        "numeric_library_module_40",
+        numeric_library_module(40),
+        80,
     );
 }
 
@@ -1554,6 +1622,7 @@ criterion_group!(
     constructor_dispatch,
     pandas_method_dispatch,
     return_inference,
+    numeric_library,
     comment_heavy_module,
     suggestion_search,
     suggestion_whole_file,
