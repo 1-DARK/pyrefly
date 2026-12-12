@@ -120,6 +120,7 @@ use crate::binding::scope::Scope;
 use crate::binding::scope::SelfAttrAssignTarget;
 use crate::binding::scope::TerminationKind;
 use crate::binding::scope::TestPath;
+use crate::binding::target::Store;
 use crate::export::definitions::Definitions;
 use crate::export::definitions::MutableCaptureKind;
 use crate::export::special::SpecialExport;
@@ -1617,11 +1618,12 @@ impl<'a> BindingsBuilder<'a> {
                     );
                     let has_value = x.value.is_some();
                     let value = match x.value {
-                        Some(mut assigned) => {
-                            self.bind_attr_assign(attr.clone(), &mut assigned, |_attr, value, _| {
-                                ExprOrBinding::Expr(value.clone())
-                            })
-                        }
+                        Some(mut assigned) => self.bind_attr_assign(
+                            attr.clone(),
+                            &mut assigned,
+                            |_attr, value, _| ExprOrBinding::Expr(value.clone()),
+                            Store::Plain,
+                        ),
                         _ => {
                             self.ensure_expr(&mut attr.value, &mut Usage::Unchecked);
                             ExprOrBinding::Binding(Binding::Any(AnyStyle::Implicit))
@@ -1695,6 +1697,7 @@ impl<'a> BindingsBuilder<'a> {
                                 *x_cloned.value = value.clone();
                                 ExprOrBinding::Binding(Binding::AugAssign(ann, Box::new(x_cloned)))
                             },
+                            Store::Augmented,
                         );
                     }
                     Expr::Subscript(subscr) => {
@@ -1707,6 +1710,7 @@ impl<'a> BindingsBuilder<'a> {
                                 *x_cloned.value = value.clone();
                                 ExprOrBinding::Binding(Binding::AugAssign(ann, Box::new(x_cloned)))
                             },
+                            Store::Augmented,
                         );
                     }
                     illegal_target => {

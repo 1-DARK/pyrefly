@@ -58,7 +58,47 @@ use crate::binding::scope::FlowStyle;
 use crate::binding::scope::NameReadInfo;
 use crate::export::special::SpecialExport;
 
+/// Where the value stored to a target comes from, which decides whether Python evaluates it
+/// before or after the target's own subexpressions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Store {
+    /// The value of an assignment, or the item that a `for` loop or a `with` statement stores.
+    Plain,
+    /// An augmented assignment's operator, applied to the target's value.
+    Augmented,
+}
+
 impl<'a> BindingsBuilder<'a> {
+    /// Bind the value stored to an attribute or item target, if `ensure_assigned`, and the
+    /// target's own subexpressions (`ensure_target`: an attribute's object, or an item's object
+    /// and then its index), in the order Python evaluates them. A store evaluates its value
+    /// before its target, so a walrus in the target is not visible to the value. An augmented
+    /// assignment instead evaluates its target and reads it before it evaluates the value.
+    fn ensure_store(
+        &mut self,
+        assigned: Option<&mut Expr>,
+        usage: &mut Usage,
+        ensure_assigned: bool,
+        store: Store,
+        ensure_target: impl FnOnce(&mut Self, &mut Usage),
+    ) {
+        let assigned = assigned.filter(|_| ensure_assigned);
+        match store {
+            Store::Plain => {
+                if let Some(assigned) = assigned {
+                    self.ensure_expr(assigned, usage);
+                }
+                ensure_target(self, usage);
+            }
+            Store::Augmented => {
+                ensure_target(self, usage);
+                if let Some(assigned) = assigned {
+                    self.ensure_expr(assigned, usage);
+                }
+            }
+        }
+    }
+
     /// Bind one level of an unpacked LHS target, for example in `x, (y, [*z]), q = foo`
     /// - one level handles `x`, `(y, [*z])`, and `q`
     /// - another level (called recursively via `bind_target`) handles `y` and `[*z]`
@@ -197,6 +237,7 @@ impl<'a> BindingsBuilder<'a> {
             Option<Idx<KeyAnnotation>>,
         ) -> ExprOrBinding,
         ensure_assigned: bool,
+        store: Store,
     ) -> ExprOrBinding {
         let narrowing_identifier =
             identifier_and_chain_prefix_for_expr(&Expr::Attribute(attr.clone()))
@@ -212,16 +253,21 @@ impl<'a> BindingsBuilder<'a> {
         let metadata_write = self.track_classmethod_uses
             && attr.attr.id.as_str() == "__doc__"
             && matches!(attr.value.as_ref(), Expr::Name(_));
-        if metadata_write {
-            self.track_classmethod_uses = false;
-        }
-        self.ensure_expr(&mut attr.value, user.usage());
-        if metadata_write {
-            self.track_classmethod_uses = true;
-        }
-        if ensure_assigned && let Some(assigned) = &mut assigned {
-            self.ensure_expr(assigned, user.usage());
-        }
+        self.ensure_store(
+            assigned.as_deref_mut(),
+            user.usage(),
+            ensure_assigned,
+            store,
+            |this, usage| {
+                if metadata_write {
+                    this.track_classmethod_uses = false;
+                }
+                this.ensure_expr(&mut attr.value, usage);
+                if metadata_write {
+                    this.track_classmethod_uses = true;
+                }
+            },
+        );
         let value = make_assigned_value(&attr, assigned.as_deref(), None);
         let idx = self.insert_binding_current(
             user,
@@ -248,12 +294,14 @@ impl<'a> BindingsBuilder<'a> {
             &Expr,
             Option<Idx<KeyAnnotation>>,
         ) -> ExprOrBinding,
+        store: Store,
     ) -> ExprOrBinding {
         self.bind_attr_assign_impl(
             attr,
             Some(assigned),
             |attr, value, ann| make_assigned_value(attr, value.unwrap(), ann),
             true,
+            store,
         )
     }
 
@@ -269,6 +317,7 @@ impl<'a> BindingsBuilder<'a> {
             Option<Idx<KeyAnnotation>>,
         ) -> ExprOrBinding,
         ensure_assigned: bool,
+        store: Store,
     ) {
         let narrowing_identifier =
             identifier_and_chain_prefix_for_expr(&Expr::Subscript(subscript.clone()))
@@ -278,11 +327,16 @@ impl<'a> BindingsBuilder<'a> {
         } else {
             self.declare_current_idx(Key::Anon(subscript.range))
         };
-        self.ensure_expr(&mut subscript.slice, user.usage());
-        self.ensure_expr(&mut subscript.value, user.usage());
-        if ensure_assigned && let Some(assigned) = &mut assigned {
-            self.ensure_expr(assigned, user.usage());
-        }
+        self.ensure_store(
+            assigned.as_deref_mut(),
+            user.usage(),
+            ensure_assigned,
+            store,
+            |this, usage| {
+                this.ensure_expr(&mut subscript.value, usage);
+                this.ensure_expr(&mut subscript.slice, usage);
+            },
+        );
         let value = make_assigned_value(&subscript, assigned.as_deref(), None);
         let idx = self.insert_binding_current(
             user,
@@ -302,12 +356,14 @@ impl<'a> BindingsBuilder<'a> {
             &Expr,
             Option<Idx<KeyAnnotation>>,
         ) -> ExprOrBinding,
+        store: Store,
     ) {
         self.bind_subscript_assign_impl(
             subscript,
             Some(assigned),
             |subscr, value, ann| make_assigned_value(subscr, value.unwrap(), ann),
             true,
+            store,
         )
     }
 
@@ -353,6 +409,7 @@ impl<'a> BindingsBuilder<'a> {
                     assigned,
                     |_attr, value, ann| make_assigned_value(value, ann),
                     ensure_assigned,
+                    Store::Plain,
                 );
                 // If this is a self-assignment, record it because we may use it to infer
                 // the existence of an instance-only attribute.
@@ -366,6 +423,7 @@ impl<'a> BindingsBuilder<'a> {
                     assigned,
                     |_subscr, value, ann| make_assigned_value(value, ann),
                     ensure_assigned,
+                    Store::Plain,
                 );
             }
             Expr::Tuple(tup) => {
@@ -396,14 +454,18 @@ impl<'a> BindingsBuilder<'a> {
                 //
                 // We ignore such names for first-usage-tracking purposes, since
                 // we are not going to analyze the code at all.
-                self.ensure_expr(illegal_target, &mut Usage::Unchecked);
+                //
                 // Make sure the RHS is properly bound, so that we can report errors there.
-                // `ensure_expr` may itself create a `Key::Anon` for this range (for example,
+                // Ensuring the target may itself create a `Key::Anon` for its range (for example,
                 // functional NamedTuple syntax recovered as an invalid `for` target).
                 let mut user = self.declare_current_idx(Key::InvalidTarget(illegal_target.range()));
-                if ensure_assigned && let Some(assigned) = &mut assigned {
-                    self.ensure_expr(assigned, user.usage());
-                }
+                self.ensure_store(
+                    assigned.as_deref_mut(),
+                    user.usage(),
+                    ensure_assigned,
+                    Store::Plain,
+                    |this, _| this.ensure_expr(illegal_target, &mut Usage::Unchecked),
+                );
                 let binding = binding_of(make_assigned_value(assigned.as_deref(), None), None);
                 self.insert_binding_current(user, binding);
             }

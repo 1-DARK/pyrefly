@@ -1644,3 +1644,104 @@ Real("example.com", port=443)
 assert_type(Real, type[Real])
 "#,
 );
+
+// An assignment evaluates its value first, then each target from left to right, a target's object
+// before its index, so a walrus in a target is not visible to the value.
+testcase!(
+    test_store_evaluates_value_before_target,
+    r#"
+from typing import Any, Literal, assert_type
+
+def get(x: object) -> Any: ...
+
+def subscript_index(d: dict[int, int]) -> None:
+    d[(x := 1)] = (x := 2)
+    assert_type(x, Literal[1])
+
+def subscript_object() -> None:
+    get((x := 1))[0] = (x := 2)
+    assert_type(x, Literal[1])
+
+def subscript_object_then_index(d: Any) -> None:
+    d[(x := 1)][(x := 2)] = 0
+    assert_type(x, Literal[2])
+
+def attribute() -> None:
+    get((x := 1)).a = (x := 2)
+    assert_type(x, Literal[1])
+
+def annotated(d: dict[int, int]) -> None:
+    d[(x := 1)]: int = (x := 2)  # E: Subscripts should not be annotated
+    assert_type(x, Literal[1])
+
+def starred(d: dict[int, list[int]]) -> None:
+    a, *d[(x := 1)] = [0, 0, (x := 2)]
+    assert_type(x, Literal[1])
+
+def nested(d: dict[int, int]) -> None:
+    (a, d[(x := 1)]), b = ([0, 0], (x := 2))
+    assert_type(x, Literal[1])
+
+def chained(d: dict[int, int]) -> None:
+    d[(x := 1)] = d[(x := 2)] = (x := 3)
+    assert_type(x, Literal[2])
+
+def chained_with_name(d: dict[int, int]) -> None:
+    y = d[(x := 1)] = (x := 2)
+    assert_type(x, Literal[1])
+"#,
+);
+
+// An augmented assignment evaluates its target and reads it before it evaluates the value.
+testcase!(
+    test_augmented_store_evaluates_target_before_value,
+    r#"
+from typing import Any, Literal, assert_type
+
+def get(x: object) -> Any: ...
+
+def subscript(d: dict[int, int]) -> None:
+    d[(x := 1)] += (x := 2)
+    assert_type(x, Literal[2])
+
+def attribute() -> None:
+    get((x := 1)).a += (x := 2)
+    assert_type(x, Literal[2])
+"#,
+);
+
+// A `for` loop fetches its item, and a `with` statement enters its context, before the target's
+// object and index are evaluated.
+testcase!(
+    test_loop_and_with_targets_evaluated_after_their_value,
+    r#"
+from typing import Any, Literal, assert_type
+
+def ctx(x: object) -> Any: ...
+
+def loop(d: dict[int, int]) -> None:
+    for d[(x := 1)] in [(x := 2)]:
+        assert_type(x, Literal[1])
+
+def with_target(d: dict[int, int]) -> None:
+    with ctx((x := 2)) as d[(x := 1)]:
+        assert_type(x, Literal[1])
+"#,
+);
+
+// A name that a walrus in an assignment's value defines can be read by the target, and a name that
+// a walrus in the target defines cannot be read by the value.
+testcase!(
+    test_walrus_visibility_between_value_and_target,
+    r#"
+def value_defines_name_target_reads(d: dict[int, int]) -> None:
+    d[x] = (x := 1)
+
+def target_defines_name_value_reads(d: dict[int, int]) -> None:
+    d[(x := 1)] = x  # E: `x` is uninitialized
+
+def loop_value_defines_name_target_reads(d: dict[int, int]) -> None:
+    for d[x] in [(x := 1)]:
+        pass
+"#,
+);
