@@ -379,17 +379,8 @@ impl CallSpeculation {
         match expr {
             Expr::Lambda(lambda) => {
                 self.contextual_ranges.push(expr.range());
-                if let Some(parameters) = &lambda.parameters {
-                    self.lambda_params.extend(
-                        parameters
-                            .iter_non_variadic_params()
-                            .map(|param| answers.bindings().get_lambda_param_id(param.name())),
-                    );
-                    for param in parameters.vararg.iter().chain(parameters.kwarg.iter()) {
-                        self.lambda_params
-                            .push(answers.bindings().get_lambda_param_id(&param.name));
-                    }
-                }
+                self.lambda_params
+                    .extend(answers.bindings().lambda_param_ids(lambda));
             }
             Expr::ListComp(_) | Expr::SetComp(_) | Expr::DictComp(_) | Expr::Generator(_) => {
                 self.contextual_ranges.push(expr.range());

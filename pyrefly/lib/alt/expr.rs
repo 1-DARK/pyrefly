@@ -132,6 +132,8 @@ use crate::binding::binding::Key;
 use crate::binding::binding::KeyClassMetadata;
 use crate::binding::binding::KeyYield;
 use crate::binding::binding::KeyYieldFrom;
+use crate::binding::binding::LambdaParamId;
+use crate::binding::bindings::Bindings;
 use crate::binding::narrow::AtomicNarrowOp;
 use crate::binding::narrow::int_from_slice;
 use crate::binding::shape_type::ShapeCommentMode;
@@ -162,6 +164,16 @@ struct CachedArgument {
     errors: ModuleDiagnostics,
     hint_errors: ModuleDiagnostics,
     traces: Option<TraceSideEffects>,
+    /// The contextual types that the inference gave the parameters of the argument's lambdas.
+    lambda_types: Vec<(LambdaParamId, Type)>,
+}
+
+/// Add the parameters of the lambdas in `x` to `params`.
+fn collect_lambda_params(bindings: &Bindings, x: &Expr, params: &mut Vec<LambdaParamId>) {
+    if let Expr::Lambda(lambda) = x {
+        params.extend(bindings.lambda_param_ids(lambda));
+    }
+    x.recurse(&mut |child: &Expr| collect_lambda_params(bindings, child, params));
 }
 
 enum PreparedExprCall<'a> {
@@ -934,6 +946,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             if let Some(traces) = &cached.traces {
                 self.trace_state().replay_traces(traces);
             }
+            for (id, ty) in &cached.lambda_types {
+                self.set_lambda_param_type(*id, ty.clone());
+            }
             return cached.ty.clone();
         }
         let local_errors = self.error_collector();
@@ -942,8 +957,18 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let (ty, traces) = self.trace_state().capture_traces(|| {
             self.expr_infer_impl(x, local_hint, &local_errors, type_form_context)
         });
+        let mut lambda_params = Vec::new();
+        collect_lambda_params(self.bindings(), x, &mut lambda_params);
+        let lambda_types = self
+            .snapshot_lambda_param_types(&lambda_params)
+            .into_iter()
+            .filter_map(|(id, ty)| Some((id, self.solver().expand(ty?, self))))
+            .collect::<Vec<_>>();
         if !ty.has_facets()
             && !ty.ty().may_contain_placeholder_var()
+            && !lambda_types
+                .iter()
+                .any(|(_, ty)| ty.may_contain_placeholder_var())
             && cache.outcomes.borrow().len() < MAX_HINT_WIDTH
         {
             let cached = CachedArgument {
@@ -951,6 +976,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 errors: local_errors.finish(),
                 hint_errors: local_hint_errors.finish(),
                 traces,
+                lambda_types,
             };
             cached.errors.replay(errors);
             if let Some(errors) = hint.as_ref().and_then(HintRef::errors) {

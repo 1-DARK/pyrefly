@@ -61,6 +61,7 @@ use pyrefly_util::visit::Visit;
 use ruff_python_ast::BoolOp;
 use ruff_python_ast::Expr;
 use ruff_python_ast::ExprAttribute;
+use ruff_python_ast::ExprLambda;
 use ruff_python_ast::ExprName;
 use ruff_python_ast::Identifier;
 use ruff_python_ast::ModModule;
@@ -1284,6 +1285,29 @@ impl Bindings {
                 self.module().path(),
             ),
         }
+    }
+
+    /// The ids of the parameters of `lambda`, including `*args` and `**kwargs`.
+    pub(crate) fn lambda_param_ids(
+        &self,
+        lambda: &ExprLambda,
+    ) -> impl Iterator<Item = LambdaParamId> {
+        lambda
+            .parameters
+            .iter()
+            .flat_map(|parameters| {
+                parameters
+                    .iter_non_variadic_params()
+                    .map(|param| param.name())
+                    .chain(
+                        parameters
+                            .vararg
+                            .iter()
+                            .chain(parameters.kwarg.iter())
+                            .map(|param| &param.name),
+                    )
+            })
+            .map(|name| self.get_lambda_param_id(name))
     }
 
     /// Whether `name` is bound as an experimental `MapIntTuples` mapper parameter.

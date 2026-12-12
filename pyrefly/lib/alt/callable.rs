@@ -207,18 +207,25 @@ pub(crate) struct ConstructorArguments(Option<OnceCell<Box<Owner<ArgumentCache>>
 
 /// Lambda and comprehension bindings must be checked again under each parameter context.
 pub(crate) fn contains_argument_bindings(expr: &Expr) -> bool {
-    if matches!(
+    contains(expr, |expr| {
+        matches!(expr, Expr::Lambda(_)) || is_comprehension(expr)
+    })
+}
+
+fn is_comprehension(expr: &Expr) -> bool {
+    matches!(
         expr,
-        Expr::Lambda(_)
-            | Expr::ListComp(_)
-            | Expr::SetComp(_)
-            | Expr::DictComp(_)
-            | Expr::Generator(_)
-    ) {
+        Expr::ListComp(_) | Expr::SetComp(_) | Expr::DictComp(_) | Expr::Generator(_)
+    )
+}
+
+/// Whether `expr` or any expression nested in it satisfies `matches`.
+fn contains(expr: &Expr, matches: fn(&Expr) -> bool) -> bool {
+    if matches(expr) {
         return true;
     }
     let mut found = false;
-    expr.recurse(&mut |child: &Expr| found = found || contains_argument_bindings(child));
+    expr.recurse(&mut |child: &Expr| found = found || contains(child, matches));
     found
 }
 
@@ -227,7 +234,9 @@ impl ConstructorArguments {
         Self(hint.map(|_| OnceCell::new()))
     }
 
-    /// Retains expressions and shares only closed inference of nested calls.
+    /// Retains expressions and shares only closed inference of nested calls. A nested call's
+    /// cached inference includes the contextual types of its lambdas' parameters, but
+    /// comprehension bindings must be checked again under each parameter context.
     pub(crate) fn prepare<'a, 'b: 'a>(
         &'a self,
         args: &'a [CallArg<'b>],
@@ -238,7 +247,7 @@ impl ConstructorArguments {
         };
         let prepare = |value| match value {
             CallValue::Plain(TypeOrExpr::Expr(expr @ Expr::Call(_)))
-                if !contains_argument_bindings(expr) =>
+                if !contains(expr, is_comprehension) =>
             {
                 let caches = caches.get_or_init(|| Box::new(Owner::new()));
                 Some(CallValue::Prepared(

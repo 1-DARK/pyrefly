@@ -669,6 +669,21 @@ def f(good: int, bad: int | str) -> None:
 "#,
 );
 
+// The enclosing constructors retry the failing child under each hint, reusing its inference,
+// which includes the contextual types of its lambdas' parameters.
+testcase!(
+    test_nested_constructor_lambdas_keep_their_context,
+    r#"
+from typing import Callable, assert_type
+
+class Node[T]:
+    def __init__(self, cb: Callable[[T], object], value: T, child: "Node[int] | Node[str] | None" = None) -> None: ...
+
+def f(good: int, bad: int | str) -> None:
+    root: Node[int] | Node[str] = Node(lambda a: assert_type(a, int), good, Node(lambda b: assert_type(b, int), good, Node(lambda c: assert_type(c, int), good, Node(lambda d: assert_type(d, int | str), bad))))  # E: Argument `Node[int | str]` is not assignable to parameter `child`
+"#,
+);
+
 testcase!(
     test_generic_decorator_on_dunder_new,
     r#"
