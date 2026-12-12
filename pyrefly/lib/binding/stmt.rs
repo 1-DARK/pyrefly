@@ -447,6 +447,10 @@ impl<'a> BindingsBuilder<'a> {
         let test_link = self.declare_current_idx(Key::UsageLink(test.range()));
         let bound = self.bind_test(&mut test, &mut Usage::Condition(test_link.idx()));
         let static_test = self.sys_info.evaluate_bool(&test);
+        if let Some(false) = static_test {
+            // Cleanup sees the exceptional exit, not the narrowing from a successful assert.
+            self.scopes.record_try_exit(true);
+        }
         let idx = self.insert_binding(KeyExpect::Bool(test.range()), BindingExpect::Assert(test));
         self.insert_binding_current(test_link, Binding::UsageLink(LinkedKey::Expect(idx)));
         // The message is evaluated on the path on which the test is false, and the assertion
