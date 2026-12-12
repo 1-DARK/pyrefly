@@ -579,9 +579,9 @@ pub(crate) struct SolverConfig {
 }
 
 /// Solve the restrictions and defaults of `qs` now. Solving one may need this solver's
-/// variables lock, which is not reentrant, so the two functions that create quantified variables
-/// (`fresh_quantified_vars_with` and `freshen_class_targs`) call this before taking the lock, and
-/// code that later reads them while holding it finds cached answers. An unsolved variable becomes
+/// variables lock, which is not reentrant, so the functions that create quantified variables
+/// (`fresh_quantified_vars_with`, `freshen_class_targs` and `finish_class_targs`) call this before
+/// taking the lock, and code that later reads them while holding it finds cached answers. An unsolved variable becomes
 /// its parameter's gradual form, which reads the defaults of the type variables that its default
 /// names too, so this computes that form. Variables that ignore their parameters' defaults never
 /// read them, so their defaults are not solved.
@@ -2952,10 +2952,10 @@ impl Solver {
                     // The default can refer to a tparam from earlier in the list.
                     Substitution::for_prefix(tparams, &args[..i]).substitute_into(default)
                 } else if self.config.infer_with_first_use {
+                    force_declarations([param], false, env);
+                    let variable = Variable::finished(q, env);
                     let v = Var::new(uniques);
-                    self.variables
-                        .lock()
-                        .insert_fresh(v, Variable::finished(q, env));
+                    self.variables.lock().insert_fresh(v, variable);
                     v.to_type(&self.heap)
                 } else {
                     quantified_gradual_type(q, env)

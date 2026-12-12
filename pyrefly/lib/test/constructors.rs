@@ -2543,3 +2543,23 @@ assert_type(I[str]("x"), I[str])
 bare: Callable[[str], I[str]] = I
     "#,
 );
+
+// Pinning a type parameter left for first-use inference reads its bound, which must already be
+// solved: the solver holds its variables lock while pinning.
+testcase!(
+    test_first_use_inference_of_bounded_param_with_any_base,
+    r#"
+from typing import Any, assert_type
+
+class A: ...
+B: Any = object
+
+class C[T: A](B):
+    pass
+
+def f():
+    return C()
+
+assert_type(f(), C[Any])
+    "#,
+);
