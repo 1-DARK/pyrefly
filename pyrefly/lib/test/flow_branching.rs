@@ -181,6 +181,23 @@ def f() -> int:
 "#,
 );
 
+testcase!(
+    bug = "A statically failing assertion suppresses diagnostics in the finally suite",
+    test_version_gated_assert_in_try_still_checks_finally,
+    TestEnv::new_with_version(PythonVersion::new(3, 10, 0)),
+    r#"
+import sys
+
+def f() -> None:
+    try:
+        assert sys.version_info >= (3, 13)
+        1 + "inactive try tail"
+    finally:
+        1 + "live finally"
+    1 + "inactive after try"
+"#,
+);
+
 // Python rejects these when compiling, so they are reported even in inactive code.
 testcase!(
     test_version_gated_return_keeps_compile_time_errors,
