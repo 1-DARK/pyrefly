@@ -3748,9 +3748,9 @@ dependencies = [
 
 [[package]]
 name = "uv-cache-key"
-version = "0.0.106"
+version = "0.0.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ad8a2d4e3fe51ffa6d112efbb939577e37ff732bdd5d766cd516853fe4d3e53a"
+checksum = "d2e87dcad8463ee340a7754ef3feedee8774a424503da72d082cd5451f72c382"
 dependencies = [
  "hex",
  "memchr",
@@ -3761,9 +3761,9 @@ dependencies = [
 
 [[package]]
 name = "uv-pep440"
-version = "0.0.106"
+version = "0.0.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "10613f6c9b7e0611b553add3570224411f79967f217cf5cee48ad9657c8cd0d1"
+checksum = "91da1ce952c5818d3409d91a0a1e3ac2e41cc5b5ce2fa3b26dd1be671c17c5b6"
 dependencies = [
  "astral-version-ranges",
  "serde",
@@ -3774,9 +3774,9 @@ dependencies = [
 
 [[package]]
 name = "uv-redacted"
-version = "0.0.106"
+version = "0.0.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fd879020ac84704789843eb23434c20c55f91f620c338dc3ca7cc5774ce7821c"
+checksum = "172ebcba4c08df86bab1219c68b770f8c3af131c0af33dde8fa753868802d6fa"
 dependencies = [
  "ref-cast",
  "serde",
