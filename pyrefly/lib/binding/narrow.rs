@@ -48,6 +48,7 @@ use starlark_map::small_set::SmallSet;
 use vec1::Vec1;
 
 use crate::binding::binding::Binding;
+use crate::binding::binding::BranchInfo;
 use crate::binding::binding::Key;
 use crate::binding::bindings::BindingsBuilder;
 use crate::binding::polars::PolarsMutationKind;
@@ -166,6 +167,29 @@ pub(crate) enum NarrowOp {
     Atomic(Option<FacetSubject>, AtomicNarrowOp),
     And(Vec<NarrowOp>),
     Or(Vec<NarrowOp>),
+    /// A narrow that a condition stored in a name makes, read where the name's value is a join
+    /// that holds the condition on one of its branches (see `JoinBranchNarrow`).
+    JoinBranch(Box<JoinBranchNarrow>),
+}
+
+/// The narrow `op` of the condition that the branches of the `Binding::Phi` at `phi` whose values
+/// are `branches` hold, which applies only where one of them is live and no other branch of the
+/// join is, and narrows nothing otherwise.
+#[derive(Clone, Debug)]
+pub(crate) struct JoinBranchNarrow {
+    pub(crate) phi: Idx<Key>,
+    pub(crate) branches: Box<[Idx<Key>]>,
+    pub(crate) op: NarrowOp,
+}
+
+impl JoinBranchNarrow {
+    fn map(&self, f: impl FnOnce(&NarrowOp) -> NarrowOp) -> NarrowOp {
+        NarrowOp::JoinBranch(Box::new(Self {
+            phi: self.phi,
+            branches: self.branches.clone(),
+            op: f(&self.op),
+        }))
+    }
 }
 
 impl NarrowOp {
@@ -341,6 +365,7 @@ impl DisplayWith<Module> for NarrowOp {
                     commas_iter(|| ops.iter().map(|op| op.display_with(ctx)))
                 )
             }
+            Self::JoinBranch(narrow) => write!(f, "JoinBranch({})", narrow.op.display_with(ctx)),
         }
     }
 }
@@ -625,6 +650,7 @@ impl NarrowOp {
                     Some(parts.join(" or "))
                 }
             }
+            Self::JoinBranch(narrow) => narrow.op.as_python_snippet(base_name, snippet),
         }
     }
 
@@ -643,6 +669,7 @@ impl NarrowOp {
             }
             Self::And(ops) => Self::Or(ops.map(|op| op.negate())),
             Self::Or(ops) => Self::And(ops.map(|op| op.negate())),
+            Self::JoinBranch(narrow) => narrow.map(Self::negate),
         }
     }
 
@@ -653,6 +680,7 @@ impl NarrowOp {
         match self {
             Self::Atomic(Some(facet_subject), _) => facet_subject.allow_never_collapse = true,
             Self::Atomic(None, _) => {}
+            Self::JoinBranch(narrow) => narrow.op.set_allow_never_collapse(),
             Self::And(ops) | Self::Or(ops) => {
                 for op in ops.iter_mut() {
                     op.set_allow_never_collapse();
@@ -667,6 +695,7 @@ impl NarrowOp {
         match self {
             Self::Atomic(_, AtomicNarrowOp::Placeholder) => true,
             Self::Atomic(..) => false,
+            Self::JoinBranch(narrow) => narrow.op.is_placeholder(),
             Self::And(ops) => ops.iter().all(Self::is_placeholder),
             Self::Or(ops) => ops.iter().any(Self::is_placeholder),
         }
@@ -760,6 +789,7 @@ impl NarrowOp {
             }
             Self::And(ops) => Self::And(ops.map(|op| op.for_subject(subject))),
             Self::Or(ops) => Self::Or(ops.map(|op| op.for_subject(subject))),
+            Self::JoinBranch(narrow) => narrow.map(|op| op.for_subject(subject)),
         }
     }
 
@@ -830,6 +860,10 @@ impl NarrowOp {
                         .map(|prop| Self::Atomic(prop, op.clone())),
                 },
             },
+            Self::JoinBranch(narrow) => {
+                let op = narrow.op.rebase_onto_subject(subject)?;
+                Some(narrow.map(|_| op))
+            }
             Self::And(ops) => {
                 // Note that for `And`, we drop any operations not relevant to the subject
                 // but keep the remainder.
@@ -914,6 +948,8 @@ impl NarrowOp {
         match self {
             Self::Atomic(None, op) => op.is_same_value_test(test),
             Self::Atomic(Some(_), _) => false,
+            // The branch may not be the only live one, where the op narrows nothing.
+            Self::JoinBranch(_) => false,
             Self::And(ops) => ops.iter().any(|op| op.implies(test)),
             Self::Or(ops) => !ops.is_empty() && ops.iter().all(|op| op.implies(test)),
         }
@@ -1499,13 +1535,22 @@ impl NarrowOps {
                 if !seen.insert(name.id()) {
                     Self::new()
                 } else {
-                    // Look up the definition of `name`.
-                    let (original_idx, original_expr) =
+                    // Look up the definition of `name`, or the branch of a join of its values that
+                    // holds a condition (see `JoinBranchNarrow`).
+                    let (original_idx, original_expr, join_branch) =
                         match Self::get_original_binding(builder, name) {
                             Some((idx, Some(Binding::NameAssign(name_assign)))) => {
-                                (Some(idx), Some(&*name_assign.expr))
+                                (Some(idx), Some(&*name_assign.expr), None)
                             }
-                            _ => (None, None),
+                            Some((phi, Some(Binding::Phi(_, branches, _)))) => {
+                                match Self::condition_branches(builder, branches, &seen) {
+                                    Some((holding, idx, expr)) => {
+                                        (Some(idx), Some(expr), Some((phi, holding)))
+                                    }
+                                    None => (None, None, None),
+                                }
+                            }
+                            _ => (None, None, None),
                         };
                     let condition_end =
                         original_expr.map_or(TextSize::default(), |e| e.range().end());
@@ -1524,6 +1569,16 @@ impl NarrowOps {
                                 condition_end,
                                 written_after_read.is_some_and(|names| names.contains(&name)),
                             )?;
+                            let op = match &join_branch {
+                                Some((phi, branches)) => {
+                                    NarrowOp::JoinBranch(Box::new(JoinBranchNarrow {
+                                        phi: *phi,
+                                        branches: branches.clone(),
+                                        op,
+                                    }))
+                                }
+                                None => op,
+                            };
                             Some((name, (op, op_range)))
                         })
                         .collect();
@@ -1575,6 +1630,42 @@ impl NarrowOps {
         Some((&comprehension.iter, op))
     }
 
+    /// The values of the branches of a join of a name's values that hold the only stored condition
+    /// among them that narrows, with that condition's binding and expression, if there is one.
+    fn condition_branches<'a>(
+        builder: &'a BindingsBuilder,
+        branches: &[BranchInfo],
+        seen: &SmallSet<&'a Name>,
+    ) -> Option<(Box<[Idx<Key>]>, Idx<Key>, &'a Expr)> {
+        let mut found: Option<(Idx<Key>, &'a Expr)> = None;
+        let mut holding = Vec::new();
+        for branch in branches {
+            let Some((idx, Some(Binding::NameAssign(name_assign)))) =
+                builder.get_original_binding(branch.value_key)
+            else {
+                continue;
+            };
+            match found {
+                Some((condition, _)) if condition == idx => {}
+                _ => {
+                    if Self::from_expr_helper(builder, Some(&name_assign.expr), seen.clone())
+                        .0
+                        .is_empty()
+                    {
+                        continue;
+                    }
+                    if found.is_some() {
+                        return None;
+                    }
+                    found = Some((idx, &*name_assign.expr));
+                }
+            }
+            holding.push(branch.value_key);
+        }
+        let (idx, expr) = found?;
+        Some((holding.into_boxed_slice(), idx, expr))
+    }
+
     fn get_original_binding<'a>(
         builder: &'a BindingsBuilder,
         name: &ExprName,
@@ -1623,6 +1714,15 @@ impl NarrowOps {
         match op {
             NarrowOp::And(ops) => without_stale_subtests(ops).map(NarrowOp::And),
             NarrowOp::Or(ops) => without_stale_subtests(ops).map(NarrowOp::Or),
+            NarrowOp::JoinBranch(narrow) => Self::without_stale_tests(
+                builder,
+                name,
+                narrow.op.clone(),
+                op_range,
+                condition_end,
+                written_in_condition,
+            )
+            .map(|op| narrow.map(|_| op)),
             // Writing or deleting an attribute of `name` binds `name` again, which the check sees,
             // but deleting an item does not, so a facet is checked only if it is a chain of
             // attributes.

@@ -5413,6 +5413,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             NarrowOp::And(ops) | NarrowOp::Or(ops) => {
                 ops.iter().find_map(Self::extract_facet_from_op)
             }
+            NarrowOp::JoinBranch(narrow) => Self::extract_facet_from_op(&narrow.op),
         }
     }
 
@@ -7645,6 +7646,22 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             }),
             written_facets.as_ref(),
         )
+    }
+
+    /// Whether some branch of the `Binding::Phi` at `phi` whose value is one of `values` reaches its
+    /// join, and no other branch does, deciding reach as `phi_branch_answers` does.
+    pub(crate) fn only_live_branches(&self, phi: Idx<Key>, values: &[Idx<Key>]) -> bool {
+        let Binding::Phi(_, branches, _) = self.bindings().get(phi) else {
+            unreachable!("a narrow through a join's branches names a phi")
+        };
+        let filtered = branches.len() > 1;
+        let reaches = |info: &&BranchInfo| {
+            !filtered || info.reach.is_none_or(|path| self.label_path_reaches(path))
+        };
+        let (holding, others): (Vec<_>, Vec<_>) = branches
+            .iter()
+            .partition(|info| values.contains(&info.value_key));
+        holding.iter().any(reaches) && !others.iter().any(reaches)
     }
 
     /// The answers of the branches that a `Phi` joins, each with its branch. A single branch is

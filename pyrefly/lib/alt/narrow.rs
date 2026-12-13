@@ -2684,6 +2684,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     type_info.clone()
                 }
             }
+            NarrowOp::JoinBranch(narrow) => {
+                if self.only_live_branches(narrow.phi, &narrow.branches) {
+                    self.narrow(type_info, &narrow.op, range, errors)
+                } else {
+                    type_info.clone()
+                }
+            }
             NarrowOp::Or(ops) => TypeInfo::join(
                 ops.map(|op| self.narrow(type_info, op, range, errors)),
                 &|tys| self.unions(tys),

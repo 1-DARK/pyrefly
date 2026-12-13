@@ -6730,3 +6730,115 @@ def equal_then_identical(x: int | None, y: int | None) -> None:
         assert_type(y, None)
     "#,
 );
+
+// A condition stored in a name narrows where the name's value is a join of the stored condition
+// and values whose branches are dead at solve time, as when they end in a `NoReturn` call. Where
+// another value is live, or the narrowed name is rebound after the condition, nothing narrows.
+testcase!(
+    test_stored_condition_through_join_with_dead_branches,
+    r#"
+from typing import NoReturn, TypeGuard, assert_type
+
+class A:
+    def a_only(self) -> None: ...
+
+class B: ...
+
+def stop() -> NoReturn: ...
+
+def is_a(x: object) -> TypeGuard[A]: ...
+
+def isinstance_condition(c: A | B, flag: bool) -> None:
+    ok = False
+    if flag:
+        ok = isinstance(c, A)
+    else:
+        ok = True
+        stop()
+    if ok:
+        c.a_only()
+        assert_type(c, A)
+    if not ok:
+        assert_type(c, B)
+
+def negated_condition(c: A | B, flag: bool) -> None:
+    ok = True
+    if flag:
+        ok = not isinstance(c, A)
+    else:
+        stop()
+    if ok:
+        assert_type(c, B)
+
+def none_condition(c: A | None, flag: bool) -> None:
+    ok = False
+    if flag:
+        ok = c is not None
+    else:
+        stop()
+    if ok:
+        assert_type(c, A)
+
+def type_guard_condition(c: A | B, flag: bool) -> None:
+    ok = False
+    if flag:
+        ok = is_a(c)
+    else:
+        stop()
+    if ok:
+        assert_type(c, A)
+
+def live_branch(c: A | B, flag: bool) -> None:
+    ok = True
+    if flag:
+        ok = isinstance(c, A)
+    if ok:
+        assert_type(c, A | B)
+
+def subject_rebound(c: A | B, d: A | B, flag: bool) -> None:
+    ok = False
+    if flag:
+        ok = isinstance(c, A)
+        c = d
+    else:
+        stop()
+    if ok:
+        assert_type(c, A | B)
+    "#,
+);
+
+// In code that is dead only at solve time, a stored condition read through a join whose other
+// branch is dead narrows as the condition stored directly does, which can leave a name `Never`.
+testcase!(
+    test_stored_condition_through_join_in_dead_code,
+    r#"
+from typing import Literal, NoReturn
+
+class T:
+    a: "T"
+    def __bool__(self) -> Literal[True]: ...
+
+def make() -> T: ...
+
+def stop() -> NoReturn: ...
+
+def direct(p: T) -> None:
+    y = p
+    if (x := 14):  # E: Integer literal used as condition
+        return
+    elif (x := 16):  # E: Integer literal used as condition
+        assert (y or (x := 17)) is y  # E: This code is unreachable
+    p.a = p  # E: Assigning to attribute `a` on an object with type `Never` # E: This code is unreachable
+
+def through_join(p: T, flag: bool) -> None:
+    y = p
+    if flag:
+        y = make()
+        stop()
+    if (x := 14):  # E: Integer literal used as condition
+        return
+    elif (x := 16):  # E: Integer literal used as condition
+        assert (y or (x := 17)) is y  # E: This code is unreachable
+    p.a = p  # E: Assigning to attribute `a` on an object with type `Never` # E: This code is unreachable
+    "#,
+);
