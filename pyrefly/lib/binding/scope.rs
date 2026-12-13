@@ -1326,8 +1326,9 @@ fn is_attribute_defining_method(method_name: &Name, class_name: &Name) -> bool {
     {
         true
     } else {
-        (class_name.contains("Test") || class_name.contains("test"))
-            && is_test_setup_method(method_name)
+        // The method name is cheaper to check than the class name is to search.
+        is_test_setup_method(method_name)
+            && (class_name.contains("Test") || class_name.contains("test"))
     }
 }
 

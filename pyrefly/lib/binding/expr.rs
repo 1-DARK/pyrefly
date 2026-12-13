@@ -660,37 +660,34 @@ impl<'a> BindingsBuilder<'a> {
     // The logic is intentionally syntax-based as we want to avoid checking whether the base type
     // is `unittest.TestCase` on every single method invocation.
     fn as_assert_in_test(&self, func: &Expr) -> Option<TestAssertion> {
-        if let Some(class_name) = self.scopes.enclosing_class_name() {
-            let class_name_str = class_name.as_str();
-            if !(class_name_str.contains("test") || class_name_str.contains("Test")) {
-                return None;
-            }
-            match func {
-                Expr::Attribute(ExprAttribute { value, attr, .. })
-                    if let Expr::Name(base_name) = &**value
-                        && base_name.id.as_str() == "self" =>
-                {
-                    match attr.id.as_str() {
-                        "assertTrue" => Some(TestAssertion::AssertTrue),
-                        "assertFalse" => Some(TestAssertion::AssertFalse),
-                        "assertIsNone" => Some(TestAssertion::AssertIsNone),
-                        "assertIsNotNone" => Some(TestAssertion::AssertIsNotNone),
-                        "assertIsInstance" => Some(TestAssertion::AssertIsInstance),
-                        "assertNotIsInstance" => Some(TestAssertion::AssertNotIsInstance),
-                        "assertIs" => Some(TestAssertion::AssertIs),
-                        "assertIsNot" => Some(TestAssertion::AssertIsNot),
-                        "assertEqual" => Some(TestAssertion::AssertEqual),
-                        "assertNotEqual" => Some(TestAssertion::AssertNotEqual),
-                        "assertIn" => Some(TestAssertion::AssertIn),
-                        "assertNotIn" => Some(TestAssertion::AssertNotIn),
-                        _ => None,
-                    }
-                }
-                _ => None,
-            }
-        } else {
-            None
+        // Match the call first: it is cheap, and few calls are `self.assertXXX()`, so the class
+        // name is searched only for those.
+        let Expr::Attribute(ExprAttribute { value, attr, .. }) = func else {
+            return None;
+        };
+        let Expr::Name(base_name) = &**value else {
+            return None;
+        };
+        if base_name.id.as_str() != "self" {
+            return None;
         }
+        let assertion = match attr.id.as_str() {
+            "assertTrue" => TestAssertion::AssertTrue,
+            "assertFalse" => TestAssertion::AssertFalse,
+            "assertIsNone" => TestAssertion::AssertIsNone,
+            "assertIsNotNone" => TestAssertion::AssertIsNotNone,
+            "assertIsInstance" => TestAssertion::AssertIsInstance,
+            "assertNotIsInstance" => TestAssertion::AssertNotIsInstance,
+            "assertIs" => TestAssertion::AssertIs,
+            "assertIsNot" => TestAssertion::AssertIsNot,
+            "assertEqual" => TestAssertion::AssertEqual,
+            "assertNotEqual" => TestAssertion::AssertNotEqual,
+            "assertIn" => TestAssertion::AssertIn,
+            "assertNotIn" => TestAssertion::AssertNotIn,
+            _ => return None,
+        };
+        let class_name = self.scopes.enclosing_class_name()?.as_str();
+        (class_name.contains("test") || class_name.contains("Test")).then_some(assertion)
     }
 
     /// Synthesize a NamedTuple class from a functional call like `NamedTuple("X", ...)`
