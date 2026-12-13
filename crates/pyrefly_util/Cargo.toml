@@ -10,7 +10,7 @@ repository = "https://github.com/pyrefly-org/pyrefly"
 license = "MIT"
 
 [dependencies]
-anstream = "1.0.0"
+anstream = "1.0.1"
 anyhow = "1.0.105"
 append-only-vec = "0.1.10"
 argfile = "1.0.0"

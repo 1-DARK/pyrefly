@@ -51,7 +51,7 @@ harness = false
 
 [dependencies]
 annotate-snippets = "0.12.17"
-anstream = "1.0.0"
+anstream = "1.0.1"
 anyhow = "1.0.105"
 append-only-vec = "0.1.10"
 arc-swap = { version = "1.9.4", features = ["weak"] }

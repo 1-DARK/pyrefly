@@ -10,7 +10,7 @@ license = "MIT"
 publish = false
 
 [dependencies]
-anstream = "1.0.0"
+anstream = "1.0.1"
 anyhow = "1.0.105"
 crossbeam-channel = "0.5.17"
 lsp-server = "0.10.0"
