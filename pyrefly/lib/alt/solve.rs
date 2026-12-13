@@ -7567,14 +7567,24 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         if let [branch] = branches {
             return self.get_idx(branch.value_key).clone();
         }
-        self.join_phi_answers(
-            self.phi_branch_answers(branches)
-                .map(|(_, answer)| answer.clone())
-                .collect(),
-            join_style.map(|idx| self.get_idx(*idx)),
-            written_facets,
-            &|ts| self.unions(ts),
-        )
+        let answers: Vec<TypeInfo> = self
+            .phi_branch_answers(branches)
+            .map(|(_, answer)| answer.clone())
+            .collect();
+        // A join leaves out the answers whose type is `Never`, and with one answer left, that
+        // answer is the join whatever the base and the writes are, so they are solved only for a
+        // join of two answers or more.
+        let (base, written_facets) = if answers
+            .iter()
+            .filter(|answer| !answer.ty().is_never())
+            .count()
+            < 2
+        {
+            (JoinStyle::SimpleMerge, None)
+        } else {
+            (join_style.map(|idx| self.get_idx(*idx)), written_facets)
+        };
+        self.join_phi_answers(answers, base, written_facets, &|ts| self.unions(ts))
     }
 
     /// Join the answers of a phi's branches, given the answer of its base and the writes to the

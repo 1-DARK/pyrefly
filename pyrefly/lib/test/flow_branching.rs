@@ -7867,3 +7867,75 @@ def fall_through_narrow(c: bool, y: int | None) -> None:
     assert_type(x, int)
 "#,
 );
+
+// A join leaves out a branch that does not reach it, such as one that ends in a `NoReturn` call,
+// and a value whose type is `Never`, such as one narrowed to `Never`. The attributes and items
+// that the branch left wrote are the join's, whether the base narrowed them or not.
+testcase!(
+    test_join_leaves_out_dead_branches,
+    r#"
+from typing import Literal, NoReturn, assert_type
+
+class A: ...
+class B: ...
+
+def stop() -> NoReturn: ...
+
+def no_return_branch(x: A | B, flag: bool) -> None:
+    y = x
+    if flag:
+        y = None
+        stop()
+    assert_type(y, A | B)
+
+def exhaustive_match(x: A | B) -> None:
+    y = None
+    match x:
+        case A():
+            y = 1
+        case B():
+            y = "s"
+    assert_type(y, Literal["s", 1])
+
+def never_branch(x: A) -> None:
+    y = None
+    if isinstance(x, A):
+        y = 1
+    else:
+        y = x
+    assert_type(y, Literal[1])
+
+class C:
+    x: int | None
+
+def attribute_written_on_branch_left(o: C, flag: bool) -> None:
+    if flag:
+        o.x = None
+        stop()
+    else:
+        o.x = 1
+    assert_type(o.x, Literal[1])
+
+def attribute_narrowed_by_base(o: C, flag: bool) -> None:
+    o.x = 1
+    if flag:
+        o.x = None
+        stop()
+    assert_type(o.x, Literal[1])
+
+def item_written_on_branch_left(d: dict[str, int | None], flag: bool) -> None:
+    if flag:
+        d["k"] = None
+        stop()
+    else:
+        d["k"] = 1
+    assert_type(d["k"], Literal[1])
+
+def item_narrowed_by_base(d: dict[str, int | None], flag: bool) -> None:
+    d["k"] = 1
+    if flag:
+        d["k"] = None
+        stop()
+    assert_type(d["k"], Literal[1])
+    "#,
+);

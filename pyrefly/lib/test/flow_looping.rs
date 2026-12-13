@@ -1916,3 +1916,49 @@ def g(cond: bool) -> None:
         break
 "#,
 );
+
+// A loop's joins leave out a branch that does not reach them, such as one that ends in a
+// `NoReturn` call or a `case` that cannot match.
+testcase!(
+    test_loop_join_leaves_out_dead_branches,
+    r#"
+from typing import Literal, NoReturn, assert_type
+
+class A: ...
+class B: ...
+
+def stop() -> NoReturn: ...
+
+def cond() -> bool: ...
+
+def no_return_branch(xs: list[A | B]) -> None:
+    y = None
+    for x in xs:
+        if isinstance(x, A):
+            y = x
+        else:
+            y = 1
+            stop()
+    assert_type(y, A | None)
+
+def growing_value() -> None:
+    y = 0
+    while cond():
+        if cond():
+            y = y + 1
+        else:
+            y = "s"
+            stop()
+    assert_type(y, int)
+
+def exhaustive_match(xs: list[A | B]) -> None:
+    y = None
+    for x in xs:
+        match x:
+            case A():
+                y = 1
+            case B():
+                y = "s"
+    assert_type(y, Literal["s", 1] | None)
+    "#,
+);
