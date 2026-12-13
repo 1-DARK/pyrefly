@@ -119,6 +119,8 @@ pub struct Stdlib {
     /// Moved from `_typeshed` to `types` in 3.10.
     none_type: StdlibResult<ClassType>,
     function_type: StdlibResult<ClassType>,
+    /// The class of the values that `typing.NewType` returns.
+    new_type: StdlibResult<ClassType>,
     method_type: StdlibResult<ClassType>,
     module_type: StdlibResult<ClassType>,
     enum_meta: StdlibResult<ClassType>,
@@ -298,6 +300,7 @@ impl Stdlib {
             },
             traceback_type: lookup_concrete(types, "TracebackType"),
             function_type: lookup_concrete(types, "FunctionType"),
+            new_type: lookup_concrete(typing, "NewType"),
             method_type: lookup_concrete(types, "MethodType"),
             module_type: lookup_concrete(types, "ModuleType"),
             mapping: lookup_generic(typing, "Mapping", 2),
@@ -655,6 +658,10 @@ impl Stdlib {
 
     pub fn function_type(&self) -> &ClassType {
         Self::primitive(&self.function_type)
+    }
+
+    pub fn new_type(&self) -> &ClassType {
+        Self::primitive(&self.new_type)
     }
 
     pub fn method_type(&self) -> &ClassType {

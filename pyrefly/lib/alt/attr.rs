@@ -2280,10 +2280,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         // See `lookup_magic_dunder_attr()`.
                         let metadata = self.get_metadata_for_class(class.class_object());
                         if metadata.is_new_type() {
-                            // NewType values are runtime Python objects (functions). They should behave like ordinary
-                            // objects for attribute access even though they don't expose class-level APIs such as `mro`.
+                            // At runtime, a NewType is an instance of `typing.NewType`, not a class, so it has
+                            // that instance's attributes, such as `__name__` and `__supertype__`, but not
+                            // class-level APIs such as `mro`.
                             self.lookup_attr_static1(
-                                AttributeBase1::ClassInstance(self.stdlib.object().clone()),
+                                AttributeBase1::ClassInstance(self.stdlib.new_type().clone()),
                                 attr_name,
                                 acc,
                             );

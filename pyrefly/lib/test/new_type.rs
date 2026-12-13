@@ -187,14 +187,29 @@ func(Thing)  # E: Argument `type[Thing]` is not assignable to parameter `x` with
     "#,
 );
 
+// A NewType is an instance of `typing.NewType` at runtime, whose stub declares `__name__` and
+// `__supertype__`, but not `__qualname__`, which CPython sets too.
 testcase!(
     test_new_type_runtime_attrs,
     r#"
-from typing import NewType
+from typing import NewType, assert_type
 Foo = NewType("Foo", int)
 Foo.__getattribute__
 Foo.__repr__
-Foo.mro()  # E: Object of class `object` has no attribute `mro`
+assert_type(Foo.__name__, str)
+assert_type(Foo.__module__, str)
+assert_type(Foo.__supertype__, type | NewType)
+Foo.__qualname__  # E: Object of class `NewType` has no attribute `__qualname__`
+Foo.mro()  # E: Object of class `NewType` has no attribute `mro`
+
+def make() -> None:
+    Bar = NewType("Bar", str)
+    assert_type(Bar.__name__, str)
+
+class Holder:
+    Baz = NewType("Baz", bytes)
+
+assert_type(Holder.Baz.__supertype__, type | NewType)
     "#,
 );
 
