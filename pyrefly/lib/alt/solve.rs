@@ -2830,34 +2830,46 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    fn context_value_exit(
+    /// The types `__exit__` is called with for an exception: its class, the exception and its
+    /// traceback.
+    fn context_exit_exception_types(&self) -> [Type; 3] {
+        [
+            self.heap.mk_type_of(
+                self.heap
+                    .mk_class_type(self.stdlib.base_exception().clone()),
+            ),
+            self.heap
+                .mk_class_type(self.stdlib.base_exception().clone()),
+            self.heap
+                .mk_class_type(self.stdlib.traceback_type().clone()),
+        ]
+    }
+
+    /// Call `__exit__` or `__aexit__` of `context_manager_type` with `args`, and unwrap the result
+    /// if async. `call_errors` gets the errors of the call itself, and `errors` the error of an
+    /// `__aexit__` whose result is not awaitable.
+    fn call_context_exit(
         &self,
         context_manager_type: &Type,
         kind: IsAsync,
         range: TextRange,
+        args: &[CallArg],
+        call_errors: &ErrorCollector,
         errors: &ErrorCollector,
         context: Option<&dyn Fn() -> ErrorContext>,
-    ) -> ContextExit {
-        // Call `__exit__` or `__aexit__` and unwrap the results if async, swallowing any errors from the call itself
-        let call_exit = |exit_arg_types, swallow_errors| match kind {
-            IsAsync::Sync => self.call_method_or_error(
-                context_manager_type,
-                &kind.context_exit_dunder(),
-                range,
-                exit_arg_types,
-                &[],
-                swallow_errors,
-                context,
-            ),
-            IsAsync::Async => match self.unwrap_awaitable(&self.call_method_or_error(
-                context_manager_type,
-                &kind.context_exit_dunder(),
-                range,
-                exit_arg_types,
-                &[],
-                swallow_errors,
-                context,
-            )) {
+    ) -> Type {
+        let result = self.call_method_or_error(
+            context_manager_type,
+            &kind.context_exit_dunder(),
+            range,
+            args,
+            &[],
+            call_errors,
+            context,
+        );
+        match kind {
+            IsAsync::Sync => result,
+            IsAsync::Async => match self.unwrap_awaitable(&result) {
                 Some(ty) => ty,
                 // We emit this error directly, since it's different from type checking the arguments
                 None => self.error_with_context(
@@ -2868,18 +2880,29 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     context,
                 ),
             },
+        }
+    }
+
+    fn context_value_exit(
+        &self,
+        context_manager_type: &Type,
+        kind: IsAsync,
+        range: TextRange,
+        errors: &ErrorCollector,
+        context: Option<&dyn Fn() -> ErrorContext>,
+    ) -> ContextExit {
+        let call_exit = |exit_arg_types, swallow_errors| {
+            self.call_context_exit(
+                context_manager_type,
+                kind,
+                range,
+                exit_arg_types,
+                swallow_errors,
+                errors,
+                context,
+            )
         };
-        let base_exception_class_type = self.heap.mk_type_of(
-            self.heap
-                .mk_class_type(self.stdlib.base_exception().clone()),
-        );
-        let arg1 = base_exception_class_type;
-        let arg2 = self
-            .heap
-            .mk_class_type(self.stdlib.base_exception().clone());
-        let arg3 = self
-            .heap
-            .mk_class_type(self.stdlib.traceback_type().clone());
+        let [arg1, arg2, arg3] = self.context_exit_exception_types();
         let exit_with_error_args = [
             CallArg::ty(&arg1, range),
             CallArg::ty(&arg2, range),
@@ -4169,14 +4192,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 // Everything from the first gate that cannot be passed is dead, so report from
                 // there; later gates describe code that region already covers.
                 let closed = |gate: &SuiteGate| match &gate.condition {
-                    GateCondition::ManagerSuppresses { contexts, kind } => {
-                        contexts.iter().all(|context| {
-                            self.context_manager_definitely_does_not_suppress(
-                                self.get_idx(*context).ty(),
-                                *kind,
-                            )
-                        })
-                    }
+                    GateCondition::ManagerSuppresses { exits } => exits
+                        .iter()
+                        .all(|exit| self.exit_never_suppresses(self.get_idx(*exit).ty())),
                     GateCondition::ExpressionReturns { result } => self.statement_diverges(*result),
                     GateCondition::SomePathReturns { last_exprs } => last_exprs
                         .iter()
@@ -6191,49 +6209,47 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         );
     }
 
-    /// Whether an exception raised inside a `with` body may be suppressed by the
-    /// context manager, per
+    /// What the `__exit__` (`__aexit__` if async) of `context_manager_type` returns when called
+    /// with an exception, with any errors from the call swallowed.
+    fn context_exit_with_exception(&self, context_manager_type: &Type, kind: IsAsync) -> Type {
+        let range = TextRange::default();
+        let [arg1, arg2, arg3] = self.context_exit_exception_types();
+        self.call_context_exit(
+            context_manager_type,
+            kind,
+            range,
+            &[
+                CallArg::ty(&arg1, range),
+                CallArg::ty(&arg2, range),
+                CallArg::ty(&arg3, range),
+            ],
+            &self.error_swallower(),
+            &self.error_swallower(),
+            None,
+        )
+    }
+
+    /// Whether an exception raised inside a `with` body may be suppressed by the context manager
+    /// whose `__exit__` returns `exit` for it (see `Binding::ContextExit`), per
     /// https://typing.python.org/en/latest/spec/exceptions.html#context-managers.
-    fn context_manager_suppresses(&self, context_manager_type: &Type, kind: IsAsync) -> bool {
-        let exit = self
-            .context_value_exit(
-                context_manager_type,
-                kind,
-                TextRange::default(),
-                &self.error_swallower(),
-                None,
-            )
-            .with_exception;
-        match &exit {
+    fn exit_may_suppress(&self, exit: &Type) -> bool {
+        match exit {
             Type::Literal(lit) if let Lit::Bool(b) = lit.value => b,
             Type::ClassType(cls) => cls == self.stdlib.bool(),
             _ => false, // Default to assuming exceptions are not suppressed
         }
     }
 
-    /// Whether `__exit__` is known not to suppress exceptions.
+    /// Whether an `__exit__` that returns `exit` for an exception is known not to suppress it.
     ///
-    /// This is deliberately not the negation of `context_manager_suppresses`. That predicate
+    /// This is deliberately not the negation of `exit_may_suppress`. That predicate
     /// answers "definitely suppresses" and treats everything it cannot interpret as
     /// non-suppressing, which is the right default when inferring an implicit return but the
     /// wrong one for claiming code is dead: a gradual, erroneous, or merely unusual `__exit__`
     /// would then be read as proof. Here anything we cannot interpret answers `false`, so both
     /// predicates default to "cannot tell" and a diagnostic never rests on an unread type.
-    fn context_manager_definitely_does_not_suppress(
-        &self,
-        context_manager_type: &Type,
-        kind: IsAsync,
-    ) -> bool {
-        let exit = self
-            .context_value_exit(
-                context_manager_type,
-                kind,
-                TextRange::default(),
-                &self.error_swallower(),
-                None,
-            )
-            .with_exception;
-        match &exit {
+    fn exit_never_suppresses(&self, exit: &Type) -> bool {
+        match exit {
             Type::None => true,
             Type::Literal(lit) if let Lit::Bool(b) = lit.value => !b,
             Type::ClassType(cls) => cls == self.stdlib.none_type(),
@@ -6312,13 +6328,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             DivergenceQuestion::DeadCode => self.statement_is_a_diverging_call(k),
                         }
                 }
-                LastStmt::With(kind) => match question {
-                    DivergenceQuestion::ImplicitReturn => {
-                        !self.context_manager_suppresses(e.ty(), *kind)
-                    }
-                    DivergenceQuestion::DeadCode => {
-                        self.context_manager_definitely_does_not_suppress(e.ty(), *kind)
-                    }
+                LastStmt::With(_) => match question {
+                    DivergenceQuestion::ImplicitReturn => !self.exit_may_suppress(e.ty()),
+                    DivergenceQuestion::DeadCode => self.exit_never_suppresses(e.ty()),
                 },
                 // A `match` with no irrefutable case is passed only when some value escapes
                 // every pattern. That is the proof behind `unreachable-match-case` and the
@@ -8490,9 +8502,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Binding::SuppressedException(x) => {
                 let body_terminates = x.body.is_none_or(|body| self.get_idx(body).ty().is_never());
                 if body_terminates
-                    && !x.contexts.iter().any(|context| {
-                        self.context_manager_suppresses(self.get_idx(*context).ty(), x.kind)
-                    })
+                    && !x
+                        .exits
+                        .iter()
+                        .any(|exit| self.exit_may_suppress(self.get_idx(*exit).ty()))
                 {
                     self.heap.mk_never()
                 } else {
@@ -8666,6 +8679,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             }
             Binding::ContextValue(ann, e, range, kind, _) => {
                 self.binding_to_type_context_value(*ann, *e, *range, *kind, errors)
+            }
+            Binding::ContextExit(context, kind) => {
+                self.context_exit_with_exception(self.get_idx(*context).ty(), *kind)
             }
             Binding::UnpackedValue(value) => self.binding_to_type_unpacked_value(
                 value.annotation,

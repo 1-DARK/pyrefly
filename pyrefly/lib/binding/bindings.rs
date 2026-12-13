@@ -99,6 +99,7 @@ use crate::binding::binding::FunctionParameter;
 use crate::binding::binding::GateCondition;
 use crate::binding::binding::ImportAlias;
 use crate::binding::binding::ImportBinding;
+use crate::binding::binding::IsAsync;
 use crate::binding::binding::Key;
 use crate::binding::binding::KeyAnnotation;
 use crate::binding::binding::KeyClass;
@@ -2090,17 +2091,38 @@ impl<'a> BindingsBuilder<'a> {
         self.subsequently_initialized.insert(ann_idx);
     }
 
+    /// The `Key::ContextExit` of the `with` item whose context expression is at `range`, bound
+    /// the first time something asks whether the item may suppress an exception.
+    pub(crate) fn context_exit(&mut self, range: TextRange, kind: IsAsync) -> Idx<Key> {
+        let key = Key::ContextExit(range);
+        if let Some(idx) = self.promised_idx(&key) {
+            return idx;
+        }
+        let context = self.idx_for_promise(Key::ContextExpr(range));
+        self.insert_binding(key, Binding::ContextExit(context, kind))
+    }
+
+    /// The `Key::ContextExit` of the `with` items whose context expressions are at `ranges`.
+    pub(crate) fn context_exits(&mut self, ranges: &[TextRange], kind: IsAsync) -> Box<[Idx<Key>]> {
+        ranges
+            .iter()
+            .map(|range| self.context_exit(*range, kind))
+            .collect()
+    }
+
     /// Allow access to the keys of a path coming from a scan of a function body or of a statement.
     /// These indices will not be dangling under two assumptions:
     /// - we bind the function body (note that this isn't true for, e.g. a `@no_type_check` function!)
     /// - our scan of the function body is consistent with our traversal when binding
     pub(crate) fn last_path(&mut self, path: LastPathExpr) -> LastPath {
-        let key = self.idx_for_promise(match path.last {
-            LastStmt::Expr => Key::StmtExpr(path.expr.range()),
-            LastStmt::With(_) => Key::ContextExpr(path.expr.range()),
-            LastStmt::Exhaustive(range) => Key::Exhaustive(ExhaustivenessKind::Match, range),
-            LastStmt::BranchEnd(range) => Key::BranchEnd(range),
-        });
+        let key = match path.last {
+            LastStmt::Expr => self.idx_for_promise(Key::StmtExpr(path.expr.range())),
+            LastStmt::With(kind) => self.context_exit(path.expr.range(), kind),
+            LastStmt::Exhaustive(range) => {
+                self.idx_for_promise(Key::Exhaustive(ExhaustivenessKind::Match, range))
+            }
+            LastStmt::BranchEnd(range) => self.idx_for_promise(Key::BranchEnd(range)),
+        };
         let guards = path
             .guards
             .iter()

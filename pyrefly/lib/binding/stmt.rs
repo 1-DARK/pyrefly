@@ -2196,18 +2196,18 @@ impl<'a> BindingsBuilder<'a> {
                     }
                 }
                 let mut entry = None;
-                let mut contexts = Vec::with_capacity(x.items.len());
+                let mut context_ranges = Vec::with_capacity(x.items.len());
                 let in_class_body = self.scopes.in_class_body();
                 for mut item in x.items {
                     let item_range = item.range();
                     let expr_range = item.context_expr.range();
+                    context_ranges.push(expr_range);
                     let mut context = self.declare_current_idx(Key::ContextExpr(expr_range));
                     self.ensure_expr(&mut item.context_expr, context.usage());
                     let context_idx = self.insert_binding_current(
                         context,
                         Binding::Expr(None, Box::new(item.context_expr)),
                     );
-                    contexts.push(context_idx);
                     if let Some(mut opts) = item.optional_vars {
                         let make_binding = |ann| {
                             Binding::ContextValue(ann, context_idx, expr_range, kind, in_class_body)
@@ -2240,7 +2240,7 @@ impl<'a> BindingsBuilder<'a> {
                 self.scopes.enter_with();
                 self.stmts(x.body, parent);
                 let body_may_raise = self.scopes.exit_with();
-                if body_may_raise || contexts.len() > 1 {
+                if body_may_raise || context_ranges.len() > 1 {
                     // Suppression can bypass guards after an earlier write or exception.
                     self.scopes.clear_relational_facts();
                 }
@@ -2265,7 +2265,7 @@ impl<'a> BindingsBuilder<'a> {
                 // `with A(), B():` enters B inside A's dynamic extent, so an exception from
                 // evaluating or entering any manager after the first can be suppressed by an
                 // earlier one, leaving the body — and its jump — unexecuted.
-                let entering_may_raise = contexts.len() > 1;
+                let entering_may_raise = context_ranges.len() > 1;
                 let suppressible = if terminated {
                     self.scopes.terminated_by_raise() || body_may_raise || entering_may_raise
                 } else {
@@ -2278,26 +2278,22 @@ impl<'a> BindingsBuilder<'a> {
                             || entering_may_raise)
                         && !facet_roots.unknown
                     {
+                        let exits = self.context_exits(&context_ranges, kind);
                         self.merge_with_narrows(
                             &entry,
                             &facet_roots.names,
                             with_range,
-                            SuppressedException {
-                                contexts: contexts.clone().into_boxed_slice(),
-                                kind,
-                                body: None,
-                            },
+                            SuppressedException { exits, body: None },
                         );
                     }
                     self.scopes.release(entry);
                 }
                 if reachable && suppressible {
-                    let contexts = contexts.into_boxed_slice();
+                    let exits = self.context_exits(&context_ranges, kind);
                     let key = self.insert_binding(
                         Key::SuppressedException(with_range),
                         Binding::SuppressedException(Box::new(SuppressedException {
-                            contexts: contexts.clone(),
-                            kind,
+                            exits: exits.clone(),
                             body,
                         })),
                     );
@@ -2305,8 +2301,7 @@ impl<'a> BindingsBuilder<'a> {
                     if definitely_terminated {
                         // The flow is now live again, but only conditionally. Let `stmts()`
                         // ask the solver whether the code that follows can really run.
-                        self.pending_gate =
-                            Some(GateCondition::ManagerSuppresses { contexts, kind });
+                        self.pending_gate = Some(GateCondition::ManagerSuppresses { exits });
                     }
                 }
             }

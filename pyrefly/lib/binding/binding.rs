@@ -951,6 +951,9 @@ pub(crate) enum Key {
     ContextExpr(TextRange),
     /// I am the context manager value for a `with` item without an assignment target.
     ContextValue(TextRange),
+    /// I am what the `__exit__` of the context manager at this range, a `with` item's context
+    /// expression, returns for an exception, which decides whether the manager may suppress it.
+    ContextExit(TextRange),
     /// I am the subject value of a `match` statement.
     MatchSubject(TextRange),
     /// I am the result of joining several branches.
@@ -1027,6 +1030,7 @@ impl Ranged for Key {
             Self::StmtExpr(r) => *r,
             Self::ContextExpr(r) => *r,
             Self::ContextValue(r) => *r,
+            Self::ContextExit(r) => *r,
             Self::MatchSubject(r) => *r,
             Self::Phi(x) => x.1,
             Self::Narrow(x) => x.1,
@@ -1073,6 +1077,7 @@ impl DisplayWith<Module> for Key {
             Self::StmtExpr(r) => write!(f, "Key::StmtExpr({})", ctx.display(r)),
             Self::ContextExpr(r) => write!(f, "Key::ContextExpr({})", ctx.display(r)),
             Self::ContextValue(r) => write!(f, "Key::ContextValue({})", ctx.display(r)),
+            Self::ContextExit(r) => write!(f, "Key::ContextExit({})", ctx.display(r)),
             Self::MatchSubject(r) => write!(f, "Key::MatchSubject({})", ctx.display(r)),
             Self::Phi(x) => write!(f, "Key::Phi({} {})", x.0, ctx.display(&x.1)),
             Self::Narrow(x) => {
@@ -2782,10 +2787,7 @@ pub(crate) enum GateCondition {
     /// A `with` whose body ended in a jump. Control continues past it only if one of these
     /// managers suppresses the exception that reached it, so the code after is dead when every
     /// one of them is known not to.
-    ManagerSuppresses {
-        contexts: Box<[Idx<Key>]>,
-        kind: IsAsync,
-    },
+    ManagerSuppresses { exits: Box<[Idx<Key>]> },
     /// An expression statement. Control continues past it only if evaluating it returned, so
     /// the code after is dead when its type is `Never`.
     ExpressionReturns { result: Idx<Key> },
@@ -2799,10 +2801,9 @@ pub(crate) enum GateCondition {
 /// raised, or may have raised before executing a terminating jump.
 #[derive(Clone, Debug)]
 pub(crate) struct SuppressedException {
-    /// The context expressions of the `with` items, outermost first. Any one of them
-    /// suppressing the exception is enough for control flow to resume.
-    pub(crate) contexts: Box<[Idx<Key>]>,
-    pub(crate) kind: IsAsync,
+    /// The `Key::ContextExit` of each `with` item, outermost first. Any one of them suppressing
+    /// the exception is enough for control flow to resume.
+    pub(crate) exits: Box<[Idx<Key>]>,
     /// Set when the body did not syntactically terminate but ended in an expression
     /// that may have type `Never` (e.g. a `NoReturn` call or a nested `with`). The body
     /// only terminates if this solves to `Never`.
@@ -2990,6 +2991,10 @@ pub(crate) enum Binding {
         IsAsync,
         bool,
     ),
+    /// What the `__exit__` (`__aexit__` if async) of a `with` item's context manager, the
+    /// expression's key, returns when called with an exception. Every check of whether the item
+    /// may suppress an exception reads it, so the call is solved once per item.
+    ContextExit(Idx<Key>, IsAsync),
     /// A value at a specific position in an unpacked iterable expression.
     /// Example: UnpackedValue(('a', 'b')), 1) represents 'b'.
     /// The optional `MultiTargetReceiver` carries the canonical class identity
@@ -3251,6 +3256,7 @@ impl DisplayWith<Bindings> for Binding {
             Self::ContextValue(a, x, _, kind, _) => {
                 write!(f, "ContextValue({}, {}, {kind:?})", ann(a), ctx.display(*x))
             }
+            Self::ContextExit(x, kind) => write!(f, "ContextExit({}, {kind:?})", ctx.display(*x)),
             Self::UnpackedValue(value) => {
                 let pos = match &value.position {
                     UnpackedPosition::ExactIndex(i, _) | UnpackedPosition::Index(i, _) => {
@@ -3493,13 +3499,13 @@ impl DisplayWith<Bindings> for Binding {
             }
             Self::SuppressedException(x) => {
                 write!(f, "SuppressedException([")?;
-                for (i, idx) in x.contexts.iter().enumerate() {
+                for (i, idx) in x.exits.iter().enumerate() {
                     if i > 0 {
                         write!(f, ", ")?;
                     }
                     write!(f, "{}", ctx.display(*idx))?;
                 }
-                write!(f, "], {:?}, ", x.kind)?;
+                write!(f, "], ")?;
                 match x.body {
                     Some(body) => write!(f, "{})", ctx.display(body)),
                     None => write!(f, "terminated)"),
@@ -3602,6 +3608,7 @@ impl Binding {
             | Binding::Exhaustive(_)
             | Binding::ExceptionClass(_, _)
             | Binding::SuppressedException(_)
+            | Binding::ContextExit(..)
             | Binding::BranchTest(_)
             | Binding::BranchEnd(_)
             | Binding::FunctoolsWrapperMutation(_) => None,

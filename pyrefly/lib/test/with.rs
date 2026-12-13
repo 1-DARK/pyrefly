@@ -41,9 +41,9 @@ def unchanged(x: str | bytes) -> None:
             let key = bindings.idx_to_key(idx);
             let Binding::SuppressedException(query) = bindings.get(idx) else { panic!("suppression-only query data") };
             assert!(query.body.is_none());
-            assert_eq!(query.contexts.len(), 1);
-            let context = query.contexts[0];
-            assert!(matches!(bindings.idx_to_key(context), Key::ContextExpr(_)), "exit comes from the original manager, not its as value");
+            assert_eq!(query.exits.len(), 1);
+            let context = query.exits[0];
+            assert!(matches!(bindings.idx_to_key(context), Key::ContextExit(_)), "exit comes from the original manager, not its as value");
             assert!(bindings.idx_to_key(context).range().start() > key.range().start());
             let known_false = bindings.module().code_at(bindings.idx_to_key(context).range()).starts_with("nullcontext");
             assert_eq!(answers.get_idx(idx).ty().is_never(), known_false);
@@ -682,6 +682,21 @@ class Envoy(Generic[T]):
 def use(e: Envoy) -> None:
     with e:  # E: `__exit__` must be callable with the argument types (type[BaseException], BaseException, TracebackType)\n  `__exit__` must be callable with the argument types (None, None, None)
         pass
+    "#,
+);
+
+// A body that ends in a `raise` makes the binder ask whether the manager may suppress the
+// exception, which calls `__exit__` again: its errors are still reported once, at the manager.
+testcase!(
+    test_exit_error_reported_once_when_suppression_is_checked,
+    r#"
+class Bad:
+    def __enter__(self) -> None: ...
+    def __exit__(self) -> bool: ...
+
+def use(b: Bad) -> None:
+    with b:  # E: Cannot use `Bad` as a context manager\n  Expected 0 positional arguments, got 3 in function `Bad.__exit__`
+        raise ValueError
     "#,
 );
 
