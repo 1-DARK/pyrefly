@@ -27,6 +27,8 @@ use vec1::Vec1;
 
 use crate::display::TypeDisplayContext;
 use crate::env::TypeEnv;
+use crate::equality::TypeEq;
+use crate::equality::TypeEqCtx;
 use crate::facet::FacetKind;
 use crate::quantified::TypeVarLike;
 use crate::type_var::RestrictionKind;
@@ -548,8 +550,22 @@ impl<'e> DisplayWith<dyn TypeEnv + 'e> for TypeInfo {
 const NARROWED_FACETS_LIMIT: usize = 50;
 
 /// The facets one level down, bounded by [NARROWED_FACETS_LIMIT].
-#[derive(Debug, Clone, PartialEq, Eq, TypeEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct NarrowedFacets(SmallMap<FacetKind, NarrowedFacet>);
+
+/// Facets are kept in the order they were narrowed in, which follows the order in which the
+/// bindings that narrow them are solved, so they compare equal in any order, as `PartialEq` does.
+impl TypeEq for NarrowedFacets {
+    fn type_eq(&self, other: &Self, ctx: &mut TypeEqCtx) -> bool {
+        self.0.len() == other.0.len()
+            && self.0.iter().all(|(facet, narrowed)| {
+                other
+                    .0
+                    .get(facet)
+                    .is_some_and(|other| narrowed.type_eq(other, ctx))
+            })
+    }
+}
 
 impl Default for NarrowedFacets {
     fn default() -> Self {
@@ -1226,6 +1242,8 @@ mod tests {
 
     use crate::class::ClassType;
     use crate::display::tests::fake_class;
+    use crate::equality::TypeEq;
+    use crate::equality::TypeEqCtx;
     use crate::facet::FacetKind;
     use crate::test_type_env::TestTypeEnv;
     use crate::type_info::JoinBase;
@@ -1240,6 +1258,38 @@ mod tests {
             fake_class(env, class_name, "class_defs_module", 5),
             TArgs::default(),
         ))
+    }
+
+    #[test]
+    fn test_type_eq_ignores_facet_order() {
+        let env = TestTypeEnv::new();
+        let x = || FacetKind::Attribute(Name::new_static("x"));
+        let y = || FacetKind::Attribute(Name::new_static("y"));
+        let z = || FacetKind::Attribute(Name::new_static("z"));
+        let narrowed = |order: &[Vec1<FacetKind>]| {
+            order.iter().fold(
+                TypeInfo::of_ty(fake_class_type(&env, "Foo")),
+                |info, facets| info.with_narrow(facets, fake_class_type(&env, "Bar")),
+            )
+        };
+        let xy = Vec1::from_vec_push(vec![x()], y());
+        let xz = Vec1::from_vec_push(vec![x()], z());
+        let one = narrowed(&[Vec1::new(x()), Vec1::new(y()), xy.clone(), xz.clone()]);
+        let other = narrowed(&[Vec1::new(y()), xz, Vec1::new(x()), xy]);
+        assert_ne!(
+            one.display_with(&env).to_string(),
+            other.display_with(&env).to_string(),
+            "the facets should be kept in different orders, at the top level and one level down"
+        );
+        assert!(
+            one.type_eq(&other, &mut TypeEqCtx::default()),
+            "the same facets in different orders should be equal"
+        );
+        let fewer = narrowed(&[Vec1::new(y()), Vec1::new(x())]);
+        assert!(
+            !one.type_eq(&fewer, &mut TypeEqCtx::default()),
+            "facets that differ should not be equal"
+        );
     }
 
     #[test]
