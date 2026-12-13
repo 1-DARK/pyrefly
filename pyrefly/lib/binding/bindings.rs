@@ -1461,6 +1461,7 @@ impl Bindings {
             }
         }
         builder.inject_shadowed_implicit_builtins();
+        builder.inject_nested_globals();
         builder.inject_globals();
         builder.stmts(x.body, &NestingContext::toplevel());
         assert_eq!(builder.scopes.loop_depth(), 0);
@@ -1682,18 +1683,23 @@ impl BindingTable {
         idx
     }
 
-    /// Record the binding of a value to a variable in an Anywhere binding (which
-    /// will take the phi of all values bound at different points). If necessary, we
-    /// insert the Anywhere.
-    fn record_bind_in_anywhere(&mut self, name: Name, range: TextRange, idx: Idx<Key>) {
+    /// The binding of the Anywhere of `name` at `range`, which takes the phi of all values bound
+    /// at different points, inserting it with no values if necessary.
+    fn anywhere_binding(&mut self, name: Name, range: TextRange) -> &mut Binding {
         let phi_idx = self.types.0.insert(Key::Anywhere(Box::new((name, range))));
+        self.types.1.insert_if_missing(phi_idx, || {
+            Binding::Phi(JoinStyle::SimpleMerge, Box::new([]), None)
+        })
+    }
+
+    /// Record the binding of a value to a variable in an Anywhere binding (see
+    /// `anywhere_binding`).
+    fn record_bind_in_anywhere(&mut self, name: Name, range: TextRange, idx: Idx<Key>) {
         let new_branch = BranchInfo {
             value_key: idx,
             reach: None,
         };
-        match self.types.1.insert_if_missing(phi_idx, || {
-            Binding::Phi(JoinStyle::SimpleMerge, Box::new([]), None)
-        }) {
+        match self.anywhere_binding(name, range) {
             Binding::Phi(_, branches, _) => {
                 let mut v = std::mem::take(branches).into_vec();
                 v.push(new_branch);
@@ -2003,6 +2009,15 @@ impl<'a> BindingsBuilder<'a> {
             let idx = self.idx_for_promise(Key::Import(Box::new((name.clone(), range))));
             self.insert_implicit_builtin_binding(idx, module, &name);
             self.bind_name(&name, idx, FlowStyle::Import(module, name.clone()));
+        }
+    }
+
+    /// Bind the Anywhere of each name of the module that only function or class bodies bind,
+    /// through `global`, so that a read of it has a binding even if no such body is bound, as in
+    /// unreachable code. Each binding in such a body joins it (see `record_bind_in_anywhere`).
+    fn inject_nested_globals(&mut self) {
+        for (name, range) in self.scopes.module_nested_globals() {
+            self.table.anywhere_binding(name, range);
         }
     }
 
@@ -2740,22 +2755,24 @@ impl<'a> BindingsBuilder<'a> {
                 return;
             }
             Err(error) => {
-                let should_suppress = (matches!(kind, MutableCaptureKind::Nonlocal)
-                    && in_module_scope)
-                    || (matches!(kind, MutableCaptureKind::Global)
-                        && matches!(error, MutableCaptureError::NotFound)
-                        && self
-                            .scopes
-                            .global_capture_self_defined(Hashed::new(&name.id)));
+                let should_suppress =
+                    matches!(kind, MutableCaptureKind::Nonlocal) && in_module_scope;
                 if !should_suppress {
                     self.error(name.range, ErrorKind::UnknownName, error.message(name));
                 }
                 Binding::Any(AnyStyle::Error)
             }
         };
-        // Insert that type into the current flow.
+        // Insert that type into the current flow. A name that only this body binds, through this
+        // declaration, is unset here unless an earlier run of the body bound it, so it may be unset
+        // until the body binds it.
+        let style = if self.scopes.binds_nested_global_alone(&name.id) {
+            FlowStyle::PossiblyUninitialized
+        } else {
+            FlowStyle::Other
+        };
         let idx = self.insert_binding(Key::MutableCapture(ShortIdentifier::new(name)), binding);
-        self.bind_name(&name.id, idx, FlowStyle::Other);
+        self.bind_name(&name.id, idx, style);
     }
 
     /// For names that are read but not locally-defined (implicit captures),
@@ -3497,7 +3514,11 @@ impl<'a> BindingsBuilder<'a> {
                     self.module_info.name(),
                 )
             });
-        if let Some(range) = write_info.anywhere_range {
+        // A `global` declaration binds the name to the module's value of it, which is not a value
+        // that the declaring body gives the name.
+        if let Some(range) = write_info.anywhere_range
+            && !matches!(self.idx_to_key(idx), Key::MutableCapture(_))
+        {
             self.table
                 .record_bind_in_anywhere(name.into_key().clone(), range, idx);
         }

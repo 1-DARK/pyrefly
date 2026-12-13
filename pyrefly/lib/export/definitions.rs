@@ -235,6 +235,97 @@ impl Definition {
     }
 }
 
+/// A walk of a module for `Definitions::nested_globals`.
+struct NestedGlobals {
+    module_name: ModuleName,
+    is_init: bool,
+    sys_info: SysInfo,
+    /// The names that a function or class body declares `global` and binds, with the range of the
+    /// first such declaration, and whether only one body binds the name.
+    found: SmallMap<Name, (TextRange, bool)>,
+}
+
+impl NestedGlobals {
+    /// Walk the statements of a body, and return whether they include a `global` statement of the
+    /// body's own. A `global` statement applies wherever it is in the body, but a definition in a
+    /// suite that this configuration rules out never runs, as for the binder: `live` says whether
+    /// the statements can run.
+    fn body(&mut self, body: &[Stmt], live: bool) -> bool {
+        body.iter()
+            .fold(false, |has_global, stmt| self.stmt(stmt, live) | has_global)
+    }
+
+    fn stmt(&mut self, stmt: &Stmt, live: bool) -> bool {
+        match stmt {
+            Stmt::Global(_) => true,
+            Stmt::FunctionDef(x) => {
+                if live {
+                    self.scope(&x.body);
+                }
+                false
+            }
+            Stmt::ClassDef(x) => {
+                if live {
+                    self.scope(&x.body);
+                }
+                false
+            }
+            Stmt::If(x) => {
+                let sys_info = self.sys_info;
+                let mut live_branches = sys_info
+                    .pruned_if_branches(x)
+                    .map(|(range, ..)| range)
+                    .peekable();
+                Ast::if_branches(x).fold(false, |has_global, (range, _, body)| {
+                    let live = live && live_branches.next_if_eq(&range).is_some();
+                    self.body(body, live) | has_global
+                })
+            }
+            Stmt::For(x) => self.body(&x.body, live) | self.body(&x.orelse, live),
+            Stmt::While(x) => self.body(&x.body, live) | self.body(&x.orelse, live),
+            Stmt::With(x) => self.body(&x.body, live),
+            Stmt::Try(x) => {
+                let handlers = x.handlers.iter().fold(false, |has_global, handler| {
+                    let ExceptHandler::ExceptHandler(handler) = handler;
+                    self.body(&handler.body, live) | has_global
+                });
+                self.body(&x.body, live)
+                    | handlers
+                    | self.body(&x.orelse, live)
+                    | self.body(&x.finalbody, live)
+            }
+            Stmt::Match(x) => x.cases.iter().fold(false, |has_global, case| {
+                self.body(&case.body, live) | has_global
+            }),
+            // The other statements contain no statements.
+            _ => false,
+        }
+    }
+
+    /// Walk the body of a function or a class, and record the names it declares `global` and binds.
+    fn scope(&mut self, body: &[Stmt]) {
+        if !self.body(body, true) {
+            return;
+        }
+        let definitions =
+            Definitions::new(body, self.module_name, self.is_init, false, self.sys_info);
+        for (name, definition) in definitions.definitions {
+            if matches!(
+                definition.style,
+                DefinitionStyle::MutableCapture(MutableCaptureKind::Global)
+            ) && definition.sites.binds_value()
+            {
+                match self.found.entry(name) {
+                    Entry::Vacant(e) => {
+                        e.insert((definition.range, true));
+                    }
+                    Entry::Occupied(mut e) => e.get_mut().1 = false,
+                }
+            }
+        }
+    }
+}
+
 /// What the export step records about a name marked `Final`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FinalName {
@@ -503,6 +594,25 @@ impl Definitions {
                 },
             );
         }
+    }
+
+    /// The names that a function or class body anywhere in the module `x` declares `global` and
+    /// binds, with the range of the first such declaration of each, and whether only one body
+    /// binds the name. Running that body binds the name in the module.
+    pub(crate) fn nested_globals(
+        x: &[Stmt],
+        module_name: ModuleName,
+        is_init: bool,
+        sys_info: SysInfo,
+    ) -> SmallMap<Name, (TextRange, bool)> {
+        let mut walk = NestedGlobals {
+            module_name,
+            is_init,
+            sys_info,
+            found: SmallMap::new(),
+        };
+        walk.body(x, true);
+        walk.found
     }
 
     /// Ensure that `dunder_all` is populated, synthesising it if `__all__` isn't present

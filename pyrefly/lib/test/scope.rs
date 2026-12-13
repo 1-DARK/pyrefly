@@ -606,11 +606,124 @@ global a  # E: `a` was assigned in the current scope before the global declarati
 );
 
 testcase!(
-    test_global_assign_in_class_body_still_errors,
+    test_global_assign_in_class_body,
     r#"
+from typing import assert_type
 class C:
-    global cx  # E: Could not find name `cx`
+    global cx
     cx = 1
+def f() -> None:
+    assert_type(cx, int)
+"#,
+);
+
+// A `global` declaration and a binding in a function or class body, at any depth, bind the name
+// in the module. A read in a function sees every value that those bodies bind, and a read at the
+// module's top level may run before or after them.
+testcase!(
+    test_global_bound_only_in_nested_bodies,
+    r#"
+from typing import assert_type
+
+def f() -> None:
+    class C:
+        global c
+        c = 3
+    assert_type(c, int)
+
+def g() -> None:
+    class D:
+        def m(self) -> None:
+            global d
+            d = "d"
+
+def h() -> None:
+    assert_type(d, str)
+
+def set_w() -> None:
+    global w
+    w = 1
+
+def set_w_again() -> None:
+    global w
+    w = "w"
+
+def read_w() -> None:
+    assert_type(w, int | str)
+
+if False:
+    def unreachable() -> None:  # E: This code is unreachable
+        global u
+        u = 1
+
+def read_u() -> None:
+    print(u)  # E: Could not find name `u`
+
+def binds_only_in_ruled_out_code() -> None:
+    global v  # E: Could not find name `v`
+    if False:
+        v = 1  # E: This code is unreachable
+
+def read_v() -> None:
+    print(v)  # E: Could not find name `v`
+
+m = 0
+
+def set_m() -> None:
+    global m
+    m = "m"
+
+def read_m() -> None:
+    assert_type(m, int)
+
+def set_len() -> None:
+    global len
+    len = 0
+
+def use_len() -> int:
+    return len("abc")
+
+print(c)  # E: `c` may be uninitialized
+print(w)  # E: `w` may be uninitialized
+"#,
+);
+
+// In the only body that binds a name through `global`, with no binding in the module's own
+// statements, the name is unset where the body has not bound it, unless an earlier run of the body
+// bound it. A read in another body is taken to run after the binding body has.
+testcase!(
+    test_global_read_in_its_only_binding_body,
+    r#"
+def class_body() -> None:
+    class C:
+        global x
+        print(x)  # E: `x` may be uninitialized
+        x = 1
+        print(x)
+
+def function_body() -> None:
+    global y
+    print(y)  # E: `y` may be uninitialized
+    y = 1
+    print(y)
+
+def conditional_binding(cond: bool) -> None:
+    global v
+    if cond:
+        v = 1
+    print(v)  # E: `v` may be uninitialized
+
+def reader() -> None:
+    print(y)
+
+def binds_too() -> None:
+    global z
+    print(z)
+    z = 1
+
+def binds_also() -> None:
+    global z
+    z = 2
 "#,
 );
 

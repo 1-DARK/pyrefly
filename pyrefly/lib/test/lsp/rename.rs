@@ -3433,19 +3433,18 @@ main.py:8: f(renamed=1)
     );
 }
 
-// Bug: the names in the `global` statements find no definition, and rename from `cache = {}`
-// renames only that assignment.
-/// Each function declares `global cache`, and the module has no definition of `cache`.
+/// Each function declares `global cache`, and the module has no definition of `cache`: the
+/// assignment in `init` binds it in the module, so rename from any occurrence renames all of them.
 #[test]
 fn test_rename_global_without_module_definition() {
     let source = "def init():\n    global cache\n    cache = {}\ndef get():\n    global cache\n    return cache\n";
     assert_eq!(
         rename_from_each_occurrence(&[("main.py", source)], "cache"),
-        r#"From main.py:2:12 (prepare rename refused), main.py:5:12 (prepare rename refused), main.py:6:12 (prepare rename refused):
-No definition
-
-From main.py:3:5:
+        r#"From main.py:2:12, main.py:3:5, main.py:5:12, main.py:6:12:
+main.py:2:     global renamed
 main.py:3:     renamed = {}
+main.py:5:     global renamed
+main.py:6:     return renamed
 "#,
     );
 }

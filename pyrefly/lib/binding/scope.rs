@@ -312,6 +312,11 @@ enum StaticStyle {
     MergeableImport,
     /// I am an implicit fallback import from `builtins` or `__builtins__`.
     ImplicitBuiltinImport(ModuleName),
+    /// I am a name of the module that the module's own statements do not define, but that a
+    /// function or class body declares `global` and binds (see `Definitions::nested_globals`).
+    /// Lookups are anywhere-style, and the `Anywhere` joins every value that those bodies bind.
+    /// `one_body` says whether only one body binds me.
+    NestedGlobal { one_body: bool },
 }
 
 /// Information about a mutable capture.
@@ -326,9 +331,6 @@ enum StaticStyle {
 struct MutableCapture {
     kind: MutableCaptureKind,
     original: Result<Box<StaticInfo>, MutableCaptureError>,
-    /// Does the declaring scope itself give the name a value (e.g. `global x; x = 1`)?
-    /// Such a capture creates the outer-scope name instead of requiring one to exist.
-    has_value_definition: bool,
 }
 
 impl MutableCapture {
@@ -367,7 +369,8 @@ impl StaticStyle {
             | Self::ImplicitGlobal
             | Self::MergeableImport
             | Self::ImplicitBuiltinImport(_)
-            | Self::ScopedTypeParam => None,
+            | Self::ScopedTypeParam
+            | Self::NestedGlobal { .. } => None,
         }
     }
 
@@ -397,7 +400,6 @@ impl StaticStyle {
                     Self::MutableCapture(MutableCapture {
                         kind: *kind,
                         original,
-                        has_value_definition: definition.sites.binds_value(),
                     })
                 }
                 DefinitionStyle::Annotated(.., ann) => {
@@ -430,7 +432,9 @@ impl StaticInfo {
             })
         };
         match self.style {
-            StaticStyle::Anywhere(..) => Key::Anywhere(Box::new((name.clone(), self.range))),
+            StaticStyle::Anywhere(..) | StaticStyle::NestedGlobal { .. } => {
+                Key::Anywhere(Box::new((name.clone(), self.range)))
+            }
             StaticStyle::Delete => Key::Delete(self.range),
             StaticStyle::MutableCapture(..) => Key::MutableCapture(short_identifier()),
             StaticStyle::MergeableImport | StaticStyle::ImplicitBuiltinImport(_) => {
@@ -453,10 +457,16 @@ impl StaticInfo {
     fn as_name_write_info(&self) -> NameWriteInfo {
         NameWriteInfo {
             annotation: self.annotation(),
-            anywhere_range: if matches!(self.style, StaticStyle::Anywhere(..)) {
-                Some(self.range)
-            } else {
-                None
+            anywhere_range: match &self.style {
+                StaticStyle::Anywhere(..) => Some(self.range),
+                // A body that declares a name of the module `global` binds it in the module.
+                StaticStyle::MutableCapture(MutableCapture {
+                    kind: MutableCaptureKind::Global,
+                    original: Ok(original),
+                }) if matches!(original.style, StaticStyle::NestedGlobal { .. }) => {
+                    Some(original.range)
+                }
+                _ => None,
             },
         }
     }
@@ -628,6 +638,28 @@ impl Static {
                     range,
                     DefinitionSites::SomeValue,
                 )
+            }
+        }
+        if top_level {
+            for (name, (range, one_body)) in Definitions::nested_globals(
+                x,
+                module_info.name(),
+                module_info.path().is_init(),
+                sys_info,
+            ) {
+                // A builtin needs no definition to exist.
+                if !self.0.contains_key(&name)
+                    && builtin_module_for_name(lookup, module_info.name(), &name).is_none()
+                {
+                    self.upsert(
+                        Hashed::new(name),
+                        range,
+                        StaticStyle::NestedGlobal { one_body },
+                        range,
+                        range,
+                        DefinitionSites::SomeValue,
+                    );
+                }
             }
         }
         let final_names = d.final_names.keys().cloned().collect();
@@ -3379,26 +3411,6 @@ impl Scopes {
         self.current().loops.len()
     }
 
-    /// Does a `global` declaration of `name` in the current function/method scope
-    /// come with a value definition in that same scope (e.g. `global x; x = 1`)?
-    /// Such a declaration legally creates the module-level name at runtime, so it
-    /// must not be reported as referencing a missing outer definition.
-    pub(crate) fn global_capture_self_defined(&self, name: Hashed<&Name>) -> bool {
-        let current = self.current();
-        matches!(current.kind, ScopeKind::Function(_) | ScopeKind::Method(_))
-            && matches!(
-                current.stat.0.get_hashed(name),
-                Some(StaticInfo {
-                    style: StaticStyle::MutableCapture(MutableCapture {
-                        kind: MutableCaptureKind::Global,
-                        has_value_definition: true,
-                        ..
-                    }),
-                    ..
-                })
-            )
-    }
-
     /// Check if we're currently in a comprehension scope (not a generator expression).
     pub(crate) fn in_comprehension(&self) -> bool {
         matches!(self.current().kind, ScopeKind::Comprehension)
@@ -3505,6 +3517,36 @@ impl Scopes {
             .shadowed_implicit_builtins
             .iter()
             .map(|(name, module)| (name.clone(), *module))
+            .collect()
+    }
+
+    /// Whether the current scope declares `name` `global` and is the only body that binds it, with
+    /// no binding of it in the module's own statements (see `StaticStyle::NestedGlobal`).
+    pub(crate) fn binds_nested_global_alone(&self, name: &Name) -> bool {
+        self.current().stat.0.get(name).is_some_and(|info| {
+            info.sites.binds_value()
+                && matches!(
+                    &info.style,
+                    StaticStyle::MutableCapture(MutableCapture {
+                        kind: MutableCaptureKind::Global,
+                        original: Ok(original),
+                    }) if matches!(original.style, StaticStyle::NestedGlobal { one_body: true })
+                )
+        })
+    }
+
+    /// The names of the module and the ranges of their `Anywhere` keys whose only bindings are in
+    /// function or class bodies that declare them `global` (see `StaticStyle::NestedGlobal`).
+    pub(crate) fn module_nested_globals(&self) -> Vec<(Name, TextRange)> {
+        let module_scope = self.scopes.first();
+        assert!(matches!(module_scope.scope.kind, ScopeKind::Module));
+        module_scope
+            .scope
+            .stat
+            .0
+            .iter()
+            .filter(|(_, info)| matches!(info.style, StaticStyle::NestedGlobal { .. }))
+            .map(|(name, info)| (name.clone(), info.range))
             .collect()
     }
 
@@ -3983,7 +4025,9 @@ impl Scopes {
                 ..
             }) if matches!(
                 original.style,
-                StaticStyle::Anywhere(_) | StaticStyle::SingleDef(_)
+                StaticStyle::Anywhere(_)
+                    | StaticStyle::SingleDef(_)
+                    | StaticStyle::NestedGlobal { .. }
             ) =>
             {
                 Some(original.range)
@@ -5089,13 +5133,20 @@ impl Scopes {
                     return Some(NameReadInfo::Anywhere {
                         key: forward_ref_key,
                         // If we look up static info from a non-barrier scope because we didn't find
-                        // flow, it is not initialized. A class-scope entry is only found by a
-                        // postponed read, which runs after the class body.
+                        // flow, it is not initialized, unless a function or class body that binds
+                        // it through `global` has run by then. A read across a barrier, from a
+                        // function or a class body in one, is deferred: it is taken to run after the
+                        // module has been initialized, so it finds the names that the module binds,
+                        // and likewise after some body that binds a `NestedGlobal` has run, which
+                        // Pyrefly cannot know. A class-scope entry is only found by a postponed
+                        // read, which runs after the class body.
                         initialized: if static_info.implicit_builtin_module().is_some()
                             || is_class
                             || flow_barrier > FlowBarrier::AllowFlowChecked
                         {
                             InitializationStatus::Initialized
+                        } else if matches!(static_info.style, StaticStyle::NestedGlobal { .. }) {
+                            InitializationStatus::PossiblyUninitialized
                         } else {
                             InitializationStatus::Uninitialized
                         },

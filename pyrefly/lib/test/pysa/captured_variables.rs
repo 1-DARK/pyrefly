@@ -390,3 +390,27 @@ def foo():
         vec![(create_captured_variable("g"), "test.__top_level__")]
     ),]),
 );
+
+// A name that only a function binds, through `global`, is a global of the module: a read of it in
+// another function, and the declaring function's own `global` statement, capture the global, not a
+// variable of the declaring function.
+exported_captured_variables_testcase!(
+    test_export_capture_global_without_module_definition,
+    r#"
+def setter():
+    global g
+    g = 1
+def reader():
+    print(g)
+"#,
+    HashMap::from([
+        (
+            "setter".into(),
+            vec![(create_captured_variable("g"), "test.__top_level__")]
+        ),
+        (
+            "reader".into(),
+            vec![(create_captured_variable("g"), "test.__top_level__")]
+        ),
+    ]),
+);

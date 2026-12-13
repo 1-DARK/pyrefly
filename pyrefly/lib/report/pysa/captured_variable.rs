@@ -93,25 +93,45 @@ static SCOPE_EXPORTED_FUNCTION_FLAGS: ScopeExportedFunctionFlags = ScopeExported
 
 struct DefinitionToFunctionMapVisitor<'a> {
     definition_to_function_map: &'a mut HashMap<Idx<Key>, FunctionRef>,
+    /// The names that each function declares `global`, whose definitions in it define the
+    /// module's globals.
+    global_names: HashMap<FunctionRef, SmallSet<Name>>,
     module_context: &'a ModuleContext<'a>,
 }
 
 impl<'a> DefinitionToFunctionMapVisitor<'a> {
-    fn bind_name(&mut self, key: Key, scopes: &Scopes) {
+    fn current_function(&self, scopes: &Scopes) -> Option<FunctionRef> {
+        scopes.current_exported_function(
+            self.module_context.answers_context.module_id,
+            self.module_context.answers_context.module_info.name(),
+            &SCOPE_EXPORTED_FUNCTION_FLAGS,
+        )
+    }
+
+    fn bind_name(&mut self, name: &Name, key: Key, scopes: &Scopes) {
         if let Some(idx) = self
             .module_context
             .answers_context
             .bindings()
             .key_to_idx_hashed_opt(Hashed::new(&key))
-            && let Some(current_function) = scopes.current_exported_function(
-                self.module_context.answers_context.module_id,
-                self.module_context.answers_context.module_info.name(),
-                &SCOPE_EXPORTED_FUNCTION_FLAGS,
-            )
+            && let Some(current_function) = self.current_function(scopes)
         {
+            let defining_function = if self
+                .global_names
+                .get(&current_function)
+                .is_some_and(|names| names.contains(name))
+            {
+                FunctionRef {
+                    function_id: FunctionId::ModuleTopLevel,
+                    function_name: Name::from("$toplevel"),
+                    ..current_function
+                }
+            } else {
+                current_function
+            };
             assert!(
                 self.definition_to_function_map
-                    .insert(idx, current_function)
+                    .insert(idx, defining_function)
                     .is_none(),
                 "Found multiple definitions for {:?}",
                 key,
@@ -121,7 +141,11 @@ impl<'a> DefinitionToFunctionMapVisitor<'a> {
 
     fn bind_assign_target(&mut self, target: &Expr, scopes: &Scopes) {
         Ast::expr_lvalue(target, &mut |name: &ExprName| {
-            self.bind_name(Key::Definition(ShortIdentifier::expr_name(name)), scopes);
+            self.bind_name(
+                &name.id,
+                Key::Definition(ShortIdentifier::expr_name(name)),
+                scopes,
+            );
         });
     }
 }
@@ -136,6 +160,15 @@ impl<'a> AstScopedVisitor for DefinitionToFunctionMapVisitor<'a> {
             }
             Stmt::AnnAssign(x) => self.bind_assign_target(&x.target, scopes),
             Stmt::AugAssign(x) => self.bind_assign_target(&x.target, scopes),
+            // A `global` declaration precedes every definition of its names in the function.
+            Stmt::Global(x) => {
+                if let Some(current_function) = self.current_function(scopes) {
+                    self.global_names
+                        .entry(current_function)
+                        .or_default()
+                        .extend(x.names.iter().map(|name| name.id.clone()));
+                }
+            }
             _ => (),
         }
     }
@@ -143,15 +176,24 @@ impl<'a> AstScopedVisitor for DefinitionToFunctionMapVisitor<'a> {
     fn enter_function_scope(&mut self, function_def: &StmtFunctionDef, scopes: &Scopes) {
         for p in function_def.parameters.iter_non_variadic_params() {
             self.bind_name(
+                &p.parameter.name.id,
                 Key::Definition(ShortIdentifier::new(&p.parameter.name)),
                 scopes,
             );
         }
         if let Some(args) = &function_def.parameters.vararg {
-            self.bind_name(Key::Definition(ShortIdentifier::new(&args.name)), scopes);
+            self.bind_name(
+                &args.name.id,
+                Key::Definition(ShortIdentifier::new(&args.name)),
+                scopes,
+            );
         }
         if let Some(kwargs) = &function_def.parameters.kwarg {
-            self.bind_name(Key::Definition(ShortIdentifier::new(&kwargs.name)), scopes);
+            self.bind_name(
+                &kwargs.name.id,
+                Key::Definition(ShortIdentifier::new(&kwargs.name)),
+                scopes,
+            );
         }
     }
 
@@ -164,6 +206,7 @@ fn build_definition_to_function_map(context: &ModuleContext) -> HashMap<Idx<Key>
     let mut definition_to_function_map = HashMap::new();
     let mut visitor = DefinitionToFunctionMapVisitor {
         definition_to_function_map: &mut definition_to_function_map,
+        global_names: HashMap::new(),
         module_context: context,
     };
     visit_module_ast(&mut visitor, context);
