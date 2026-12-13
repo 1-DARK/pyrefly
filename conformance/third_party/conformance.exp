@@ -5337,10 +5337,10 @@
     {
       "code": -2,
       "column": 19,
-      "concise_description": "Could not find name `val3`",
-      "description": "Could not find name `val3`\n  Did you mean `val1`?",
+      "concise_description": "`val3` is uninitialized",
+      "description": "`val3` is uninitialized",
       "line": 33,
-      "name": "unknown-name",
+      "name": "unbound-name",
       "severity": "error",
       "stop_column": 23,
       "stop_line": 33
@@ -5348,10 +5348,10 @@
     {
       "code": -2,
       "column": 19,
-      "concise_description": "Could not find name `val6`",
-      "description": "Could not find name `val6`\n  Did you mean `val1`?",
+      "concise_description": "`val6` is uninitialized",
+      "description": "`val6` is uninitialized",
       "line": 50,
-      "name": "unknown-name",
+      "name": "unbound-name",
       "severity": "error",
       "stop_column": 23,
       "stop_line": 50
@@ -5359,10 +5359,10 @@
     {
       "code": -2,
       "column": 19,
-      "concise_description": "Could not find name `val9`",
-      "description": "Could not find name `val9`\n  Did you mean `val1`?",
+      "concise_description": "`val9` is uninitialized",
+      "description": "`val9` is uninitialized",
       "line": 59,
-      "name": "unknown-name",
+      "name": "unbound-name",
       "severity": "error",
       "stop_column": 23,
       "stop_line": 59
@@ -5370,10 +5370,10 @@
     {
       "code": -2,
       "column": 19,
-      "concise_description": "Could not find name `val10`",
-      "description": "Could not find name `val10`\n  Did you mean `val1`?",
+      "concise_description": "`val10` is uninitialized",
+      "description": "`val10` is uninitialized",
       "line": 66,
-      "name": "unknown-name",
+      "name": "unbound-name",
       "severity": "error",
       "stop_column": 24,
       "stop_line": 66
@@ -5381,10 +5381,10 @@
     {
       "code": -2,
       "column": 19,
-      "concise_description": "Could not find name `val13`",
-      "description": "Could not find name `val13`\n  Did you mean `val1`?",
+      "concise_description": "`val13` is uninitialized",
+      "description": "`val13` is uninitialized",
       "line": 75,
-      "name": "unknown-name",
+      "name": "unbound-name",
       "severity": "error",
       "stop_column": 24,
       "stop_line": 75

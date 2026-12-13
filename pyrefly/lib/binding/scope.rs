@@ -42,11 +42,14 @@ use ruff_python_ast::ExprUnaryOp;
 use ruff_python_ast::ExprYield;
 use ruff_python_ast::ExprYieldFrom;
 use ruff_python_ast::Identifier;
+use ruff_python_ast::Parameters;
 use ruff_python_ast::Stmt;
 use ruff_python_ast::StmtReturn;
 use ruff_python_ast::UnaryOp;
 use ruff_python_ast::comparable::ComparableExpr;
 use ruff_python_ast::name::Name;
+use ruff_python_ast::visitor::Visitor;
+use ruff_python_ast::visitor::walk_stmt;
 use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
@@ -331,6 +334,9 @@ enum StaticStyle {
 struct MutableCapture {
     kind: MutableCaptureKind,
     original: Result<Box<StaticInfo>, MutableCaptureError>,
+    /// Is the captured name an enclosing function's local that never has a value (see
+    /// `Scope::unbound_locals`)?
+    target_never_bound: bool,
 }
 
 impl MutableCapture {
@@ -388,18 +394,21 @@ impl StaticStyle {
             match &definition.style {
                 DefinitionStyle::Delete => Self::Delete,
                 DefinitionStyle::MutableCapture(kind) => {
-                    let original =
-                        scopes.map_or(Result::Err(MutableCaptureError::NotFound), |scopes| {
+                    let (original, target_never_bound) = scopes.map_or(
+                        (Result::Err(MutableCaptureError::NotFound), false),
+                        |scopes| {
                             scopes.look_up_name_for_mutable_capture(
                                 name,
                                 *kind,
                                 lookup,
                                 current_module,
                             )
-                        });
+                        },
+                    );
                     Self::MutableCapture(MutableCapture {
                         kind: *kind,
                         original,
+                        target_never_bound,
                     })
                 }
                 DefinitionStyle::Annotated(.., ann) => {
@@ -463,6 +472,7 @@ impl StaticInfo {
                 StaticStyle::MutableCapture(MutableCapture {
                     kind: MutableCaptureKind::Global,
                     original: Ok(original),
+                    ..
                 }) if matches!(original.style, StaticStyle::NestedGlobal { .. }) => {
                     Some(original.range)
                 }
@@ -556,6 +566,11 @@ impl Static {
     /// Returns the set of implicit captures (names read but not locally defined),
     /// the fallback builtins shadowed by module definitions, the set of all Final
     /// names, Final string values, and the last statement containing finally or a class scope.
+    ///
+    /// For a function body, `unreachable_locals` collects the names that only the `if` suites
+    /// this configuration rules out bind, with the range of a definition and whether they never
+    /// have a value: they are local, but have no binding, and unless a nested function declares
+    /// them `nonlocal`, nothing ever gives them a value, so a read reports them as uninitialized.
     fn stmts(
         &mut self,
         x: &[Stmt],
@@ -565,6 +580,7 @@ impl Static {
         sys_info: SysInfo,
         get_annotation_idx: &mut impl FnMut(ShortIdentifier) -> Idx<KeyAnnotation>,
         scopes: Option<&Scopes>,
+        unreachable_locals: Option<&mut Vec<(Name, TextRange, bool)>>,
     ) -> (
         SmallSet<Name>,
         SmallMap<Name, ModuleName>,
@@ -572,18 +588,28 @@ impl Static {
         SmallMap<Name, String>,
         Option<TextRange>,
     ) {
-        let mut d = Definitions::new(
-            x,
-            module_info.name(),
-            module_info.path().is_init(),
-            top_level,
-            sys_info,
-        );
+        // Only a function body that runs has locals that only ruled-out code binds.
+        let mut d = if unreachable_locals.is_some() && !module_info.path().is_interface() {
+            Definitions::new_function_body(
+                x,
+                module_info.name(),
+                module_info.path().is_init(),
+                sys_info,
+            )
+        } else {
+            Definitions::new(
+                x,
+                module_info.name(),
+                module_info.path().is_init(),
+                top_level,
+                sys_info,
+            )
+        };
         if top_level {
             d.inject_implicit_globals();
         }
 
-        let implicit_captures = d.implicit_captures();
+        let mut implicit_captures = d.implicit_captures();
         let mut shadowed_implicit_builtins = SmallMap::new();
 
         let mut all_wildcards = Vec::with_capacity(d.import_all.len());
@@ -620,6 +646,32 @@ impl Static {
                 get_annotation_idx,
             );
             self.upsert(name, range, style, first_range, last_range, sites);
+        }
+        if let Some(unreachable_locals) = unreachable_locals
+            && let Some(ruled_out) = d.ruled_out
+            && !ruled_out.unreachable_names.is_empty()
+        {
+            // A nested function that declares the name `nonlocal` and binds it may give it a
+            // value.
+            let nonlocal_names = nested_nonlocal_writes(x, module_info, sys_info);
+            for (name, range) in ruled_out.unreachable_names {
+                let name = Hashed::new(name);
+                // A parameter or a reachable definition already makes the name local.
+                if self.0.get_hashed(name.as_ref()).is_some() {
+                    continue;
+                }
+                implicit_captures.shift_remove(name.key());
+                let never_bound = !nonlocal_names.contains(name.key());
+                unreachable_locals.push((name.key().clone(), range, never_bound));
+                self.upsert(
+                    name,
+                    range,
+                    StaticStyle::SingleDef(None),
+                    range,
+                    range,
+                    DefinitionSites::NoValue,
+                );
+            }
         }
         for (module, range, wildcard) in all_wildcards {
             // Builtins are a fallback, so they should never shadow an existing definition.
@@ -690,6 +742,95 @@ impl Static {
         };
         Ast::expr_lvalue(x, &mut add);
     }
+}
+
+/// The names of `body`'s scope that a function or a class nested in it may give a value: those it
+/// declares `nonlocal` and binds, directly or through a scope nested in it.
+fn nested_nonlocal_writes(
+    body: &[Stmt],
+    module_info: &Module,
+    sys_info: SysInfo,
+) -> SmallSet<Name> {
+    /// The bodies of the functions and classes nested directly in a body, with the parameters
+    /// of each function.
+    #[derive(Default)]
+    struct ScopeFinder<'a> {
+        scopes: Vec<(&'a [Stmt], Option<&'a Parameters>)>,
+    }
+    impl<'a> Visitor<'a> for ScopeFinder<'a> {
+        fn visit_stmt(&mut self, stmt: &'a Stmt) {
+            match stmt {
+                Stmt::FunctionDef(x) => self.scopes.push((&x.body, Some(&x.parameters))),
+                Stmt::ClassDef(x) => self.scopes.push((&x.body, None)),
+                _ => walk_stmt(self, stmt),
+            }
+        }
+
+        // Only a statement declares a name `nonlocal`.
+        fn visit_expr(&mut self, _: &'a Expr) {}
+    }
+    let mut finder = ScopeFinder::default();
+    finder.visit_body(body);
+    let mut writes = SmallSet::new();
+    for (scope_body, parameters) in finder.scopes {
+        // A function's locals include those that only a suite the configuration rules out binds.
+        let Definitions {
+            definitions,
+            ruled_out,
+            ..
+        } = if parameters.is_some() {
+            Definitions::new_function_body(
+                scope_body,
+                module_info.name(),
+                module_info.path().is_init(),
+                sys_info,
+            )
+        } else {
+            Definitions::new(
+                scope_body,
+                module_info.name(),
+                module_info.path().is_init(),
+                false,
+                sys_info,
+            )
+        };
+        // A declaration in a suite the configuration rules out applies to the whole body too.
+        let declares_nonlocal = |name: &Name| {
+            definitions.get(name).is_some_and(|definition| {
+                matches!(
+                    definition.style,
+                    DefinitionStyle::MutableCapture(MutableCaptureKind::Nonlocal)
+                )
+            }) || ruled_out.as_ref().is_some_and(|ruled_out| {
+                ruled_out.declarations.get(name) == Some(&MutableCaptureKind::Nonlocal)
+            })
+        };
+        writes.extend(
+            definitions
+                .iter()
+                .filter(|(name, definition)| {
+                    declares_nonlocal(name) && definition.sites.binds_value()
+                })
+                .map(|(name, _)| name.clone()),
+        );
+        // A deeper `nonlocal` declaration refers to this scope's name if this scope is a function
+        // that has the name as a local; a class scope is skipped.
+        writes.extend(
+            nested_nonlocal_writes(scope_body, module_info, sys_info)
+                .into_iter()
+                .filter(|name| {
+                    parameters.is_none_or(|parameters| {
+                        !parameters.includes(name.as_str())
+                            && (declares_nonlocal(name)
+                                || !(definitions.contains_key(name)
+                                    || ruled_out.as_ref().is_some_and(|ruled_out| {
+                                        ruled_out.unreachable_names.contains_key(name)
+                                    })))
+                    })
+                }),
+        );
+    }
+    writes
 }
 
 /// How control flow left a point in the program. Only an exception can be swallowed
@@ -1894,6 +2035,10 @@ pub(crate) struct Scope {
     final_string_values: SmallMap<Name, String>,
     /// Names removed by a `del NAME` statement in this scope.
     deleted_names: SmallSet<Name>,
+    /// For a function, its locals that only the `if` suites the configuration rules out bind
+    /// and no nested function declares `nonlocal` (see `Static::stmts`), which never have a value,
+    /// if it has any.
+    unbound_locals: Option<Box<SmallSet<Name>>>,
 }
 
 impl Scope {
@@ -1920,6 +2065,7 @@ impl Scope {
             final_names: SmallSet::new(),
             final_string_values: SmallMap::new(),
             deleted_names: SmallSet::new(),
+            unbound_locals: None,
         }
     }
 
@@ -2876,6 +3022,9 @@ impl Scopes {
         Self::collect_unused_imports(module_scope.scope.imports.clone())
     }
 
+    /// Initialize the current scope's static definitions from its statements, returning the
+    /// names that are local to a function body but have no binding, with the range of a
+    /// definition (see `Static::stmts`).
     pub(crate) fn init_current_static(
         &mut self,
         x: &[Stmt],
@@ -2884,8 +3033,10 @@ impl Scopes {
         lookup: &dyn LookupExport,
         sys_info: SysInfo,
         get_annotation_idx: &mut impl FnMut(ShortIdentifier) -> Idx<KeyAnnotation>,
-    ) {
+    ) -> Vec<(Name, TextRange)> {
+        let mut unreachable_locals = Vec::new();
         let mut initialize = |scope: &mut Scope, myself: Option<&Self>| {
+            let is_function = matches!(scope.kind, ScopeKind::Function(_) | ScopeKind::Method(_));
             let (
                 implicit_captures,
                 shadowed_implicit_builtins,
@@ -2900,7 +3051,14 @@ impl Scopes {
                 sys_info,
                 get_annotation_idx,
                 myself,
+                is_function.then_some(&mut unreachable_locals),
             );
+            let unbound_locals: SmallSet<Name> = unreachable_locals
+                .iter()
+                .filter(|(_, _, never_bound)| *never_bound)
+                .map(|(name, _, _)| name.clone())
+                .collect();
+            scope.unbound_locals = (!unbound_locals.is_empty()).then(|| Box::new(unbound_locals));
             scope.implicit_captures = implicit_captures;
             scope.shadowed_implicit_builtins = shadowed_implicit_builtins;
             scope.final_names = final_names;
@@ -2926,6 +3084,10 @@ impl Scopes {
             initialize(&mut current.scope, Some(self));
             self.scopes.push(current);
         }
+        unreachable_locals
+            .into_iter()
+            .map(|(name, range, _)| (name, range))
+            .collect()
     }
 
     /// Check if a name is declared as `Final` at module scope.
@@ -3531,6 +3693,7 @@ impl Scopes {
                     StaticStyle::MutableCapture(MutableCapture {
                         kind: MutableCaptureKind::Global,
                         original: Ok(original),
+                        ..
                     }) if matches!(original.style, StaticStyle::NestedGlobal { one_body: true })
                 )
         })
@@ -5141,7 +5304,22 @@ impl Scopes {
                         // and likewise after some body that binds a `NestedGlobal` has run, which
                         // Pyrefly cannot know. A class-scope entry is only found by a postponed
                         // read, which runs after the class body.
-                        initialized: if static_info.implicit_builtin_module().is_some()
+                        // A local that nothing reachable binds has no value, even for a nested
+                        // scope that reads it later, and nor does a `nonlocal` capture of one.
+                        initialized: if scope
+                            .unbound_locals
+                            .as_ref()
+                            .is_some_and(|locals| locals.contains_hashed(name))
+                            || matches!(
+                                static_info.style,
+                                StaticStyle::MutableCapture(MutableCapture {
+                                    kind: MutableCaptureKind::Nonlocal,
+                                    target_never_bound: true,
+                                    ..
+                                })
+                            ) {
+                            InitializationStatus::Uninitialized
+                        } else if static_info.implicit_builtin_module().is_some()
                             || is_class
                             || flow_barrier > FlowBarrier::AllowFlowChecked
                         {
@@ -5171,13 +5349,15 @@ impl Scopes {
     ///
     /// Returns either a `StaticInfo` that we found, or an error indicating why we
     /// failed to find a match.
+    /// The definition that a `global` or `nonlocal` declaration of `name` refers to, and whether
+    /// it is an enclosing function's local that never has a value.
     fn look_up_name_for_mutable_capture(
         &self,
         name: Hashed<&Name>,
         kind: MutableCaptureKind,
         lookup: &dyn LookupExport,
         current_module: ModuleName,
-    ) -> Result<Box<StaticInfo>, MutableCaptureError> {
+    ) -> (Result<Box<StaticInfo>, MutableCaptureError>, bool) {
         let found = match kind {
             MutableCaptureKind::Global => self
                 .scopes
@@ -5202,7 +5382,8 @@ impl Scopes {
                         })
                     },
                     |static_info| Some(Ok(Box::new(static_info.clone()))),
-                ),
+                )
+                .map(|found| (found, false)),
             MutableCaptureKind::Nonlocal => self.iter_rev().find_map(|scope| {
                 if matches!(scope.kind, ScopeKind::Class(..)) {
                     None
@@ -5215,26 +5396,36 @@ impl Scopes {
                             // If the enclosing name is a capture, look through it and also catch
                             // any mismatches between `nonlocal` and `global`.
                             StaticStyle::MutableCapture(MutableCapture {
-                                kind, original, ..
+                                kind,
+                                original,
+                                target_never_bound,
                             }) => match kind {
-                                MutableCaptureKind::Nonlocal => original.clone(),
+                                MutableCaptureKind::Nonlocal => {
+                                    (original.clone(), *target_never_bound)
+                                }
                                 MutableCaptureKind::Global => {
-                                    Result::Err(MutableCaptureError::NonlocalScope)
+                                    (Result::Err(MutableCaptureError::NonlocalScope), false)
                                 }
                             },
                             // Otherwise, the enclosing name *is* the original, but we need
                             // to check whether we fell all the way back to the global scope.
                             _ => match scope.kind {
                                 ScopeKind::Module => {
-                                    Result::Err(MutableCaptureError::NonlocalScope)
+                                    (Result::Err(MutableCaptureError::NonlocalScope), false)
                                 }
-                                _ => Result::Ok(Box::new(static_info.clone())),
+                                _ => (
+                                    Result::Ok(Box::new(static_info.clone())),
+                                    scope
+                                        .unbound_locals
+                                        .as_ref()
+                                        .is_some_and(|locals| locals.contains_hashed(name)),
+                                ),
                             },
                         })
                 }
             }),
         };
-        found.unwrap_or(Result::Err(MutableCaptureError::NotFound))
+        found.unwrap_or((Result::Err(MutableCaptureError::NotFound), false))
     }
 
     pub(crate) fn validate_mutable_capture_and_get_key(
@@ -5263,6 +5454,22 @@ impl Scopes {
             }
             Some(_) | None => Err(MutableCaptureError::NotFound),
         }
+    }
+
+    /// Whether a `nonlocal` declaration of `name` in the current scope refers to an enclosing
+    /// function's local that never has a value (see `Scope::unbound_locals`).
+    pub(crate) fn nonlocal_target_never_bound(&self, name: &Name) -> bool {
+        matches!(
+            self.current().stat.0.get(name),
+            Some(StaticInfo {
+                style: StaticStyle::MutableCapture(MutableCapture {
+                    kind: MutableCaptureKind::Nonlocal,
+                    target_never_bound: true,
+                    ..
+                }),
+                ..
+            })
+        )
     }
 
     pub(crate) fn last_value_or_narrow_for(&self, name: &Name) -> Option<FlowIdx> {

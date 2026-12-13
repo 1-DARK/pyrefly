@@ -337,6 +337,24 @@ pub(crate) struct FinalName {
     pub(crate) has_declared_type: bool,
 }
 
+/// What the `if` suites the configuration rules out in a function body bind and declare.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct RuledOutNames {
+    /// The names that these suites define, other than by a `global` or `nonlocal` declaration,
+    /// each with the range of a definition, unless a suite that runs at runtime (see
+    /// `runtime_names`) defines them too, or such a suite declares them (see `declarations`).
+    /// Python decides a function's locals from every binding in its body, so such a name is local
+    /// in a function even if nothing reachable binds it.
+    pub(crate) unreachable_names: SmallMap<Name, TextRange>,
+    /// The names that a `global` or `nonlocal` declaration in these suites declares, with its
+    /// kind. Python applies a declaration to the whole body, so such a name is not local.
+    pub(crate) declarations: SmallMap<Name, MutableCaptureKind>,
+    /// The names that the suites a test reading `TYPE_CHECKING` rules out define, other than by a
+    /// `global` or `nonlocal` declaration, each with the range of a definition. Such a suite runs
+    /// at runtime unless a suite enclosing it never runs.
+    runtime_names: SmallMap<Name, TextRange>,
+}
+
 /// Find the definitions available in a scope. Does not traverse inside classes/functions,
 /// since they are separate scopes.
 #[derive(Debug, Clone, Default)]
@@ -362,6 +380,9 @@ pub(crate) struct Definitions {
     /// Modules imported with `from ... import *` inside an `if` whose tests depend on the
     /// environment, so that every name they bring in is chosen by the environment.
     pub(crate) environment_import_all: SmallSet<ModuleName>,
+    /// What the `if` suites this configuration rules out bind and declare, collected only for a
+    /// function body that runs, and only if it has such a suite.
+    pub(crate) ruled_out: Option<Box<RuledOutNames>>,
     /// Special exports defined in this module
     pub(crate) special_exports: SmallMap<Name, SpecialExport>,
     /// Names that are read (not just defined) in this scope.
@@ -475,6 +496,8 @@ struct DefinitionsBuilder {
     is_init: bool,
     /// Whether the statements are in a module's top-level scope, where `global` does nothing.
     is_module_scope: bool,
+    /// Whether to collect `ruled_out`, which only a function body that runs needs.
+    collects_unreachable_names: bool,
     sys_info: SysInfo,
     inner: Definitions,
     in_main_guard: bool,
@@ -485,6 +508,20 @@ struct DefinitionsBuilder {
     submodule_import_roots: SmallMap<Name, TextRange>,
     /// Names bound by `import foo as <alias>` in this scope, keyed by `foo`.
     module_aliases: SmallMap<Name, Vec<Name>>,
+}
+
+/// Whether `test` reads `TYPE_CHECKING`, which is true when type checking but false at runtime, so
+/// a suite that it rules out may still run.
+fn reads_type_checking(test: &Expr) -> bool {
+    match test {
+        Expr::Name(name) => SysInfo::is_type_checking_constant_name(name.id()),
+        Expr::Attribute(x) if SysInfo::is_type_checking_constant_name(x.attr.as_str()) => true,
+        _ => {
+            let mut reads = false;
+            test.recurse(&mut |x| reads |= reads_type_checking(x));
+            reads
+        }
+    }
 }
 
 fn is_private_name(name: &Name) -> bool {
@@ -545,11 +582,33 @@ impl Definitions {
         is_module_scope: bool,
         sys_info: SysInfo,
     ) -> Self {
+        Self::build(x, module_name, is_init, is_module_scope, false, sys_info)
+    }
+
+    /// The definitions of a function body that runs, with its `ruled_out` names.
+    pub(crate) fn new_function_body(
+        x: &[Stmt],
+        module_name: ModuleName,
+        is_init: bool,
+        sys_info: SysInfo,
+    ) -> Self {
+        Self::build(x, module_name, is_init, false, true, sys_info)
+    }
+
+    fn build(
+        x: &[Stmt],
+        module_name: ModuleName,
+        is_init: bool,
+        is_module_scope: bool,
+        collects_unreachable_names: bool,
+        sys_info: SysInfo,
+    ) -> Self {
         let mut builder = DefinitionsBuilder {
             module_name,
             sys_info,
             is_init,
             is_module_scope,
+            collects_unreachable_names,
             inner: Definitions::default(),
             in_main_guard: false,
             in_environment_branch: false,
@@ -557,6 +616,18 @@ impl Definitions {
             module_aliases: SmallMap::new(),
         };
         builder.stmts(x);
+        // A suite that runs at runtime may bind a name that only a suite that never runs binds
+        // too, and a ruled-out suite may declare it.
+        if let Some(ruled_out) = &mut builder.inner.ruled_out {
+            let RuledOutNames {
+                unreachable_names,
+                declarations,
+                runtime_names,
+            } = &mut **ruled_out;
+            unreachable_names.retain(|name, _| {
+                !runtime_names.contains_key(name) && !declarations.contains_key(name)
+            });
+        }
         // An `import foo.bar` rebinds a name that is bound by `import foo as <alias>` at
         // that point in the same scope, so it is a definition site of the alias: reads from
         // an enclosed scope need an `Anywhere` to see the rebinding, and the import counts
@@ -1349,16 +1420,74 @@ impl DefinitionsBuilder {
                 // Another configuration walks the suites this one rules out instead, so the names
                 // they define or star-import are chosen by the environment too.
                 for (range, _, body) in Ast::if_branches(x) {
-                    if !walked.contains(&range) && chosen_by_environment(range) {
-                        let skipped = Definitions::new(
-                            body,
-                            self.module_name,
-                            self.is_init,
-                            self.is_module_scope,
-                            sys_info,
-                        );
-                        // The scan rules out nested suites by the configuration too, and
-                        // records what they define.
+                    if walked.contains(&range)
+                        || !(self.collects_unreachable_names || chosen_by_environment(range))
+                    {
+                        continue;
+                    }
+                    let skipped = Definitions::build(
+                        body,
+                        self.module_name,
+                        self.is_init,
+                        self.is_module_scope,
+                        self.collects_unreachable_names,
+                        sys_info,
+                    );
+                    // The scan rules out nested suites by the configuration too, and records
+                    // what they define. A suite inside one that never runs never runs either,
+                    // whatever its test reads.
+                    if self.collects_unreachable_names {
+                        // A suite that a test reading `TYPE_CHECKING` rules out may run at
+                        // runtime, and so may every later one.
+                        let runs_at_runtime = Ast::if_branches(x)
+                            .take_while(|(earlier, _, _)| earlier.start() <= range.start())
+                            .any(|(_, test, _)| test.is_some_and(reads_type_checking));
+                        let declares = |definition: &Definition| {
+                            matches!(definition.style, DefinitionStyle::MutableCapture(_))
+                        };
+                        let skipped_ruled_out = skipped.ruled_out.as_deref();
+                        let ruled_out = self.inner.ruled_out.get_or_insert_default();
+                        for (name, kind) in skipped
+                            .definitions
+                            .iter()
+                            .filter_map(|(name, definition)| match definition.style {
+                                DefinitionStyle::MutableCapture(kind) => Some((name, kind)),
+                                _ => None,
+                            })
+                            .chain(
+                                skipped_ruled_out
+                                    .into_iter()
+                                    .flat_map(|x| &x.declarations)
+                                    .map(|(name, kind)| (name, *kind)),
+                            )
+                        {
+                            ruled_out.declarations.entry(name.clone()).or_insert(kind);
+                        }
+                        let defined = skipped
+                            .definitions
+                            .iter()
+                            .filter(|(_, definition)| !declares(definition))
+                            .map(|(name, definition)| (name, &definition.range))
+                            .chain(skipped_ruled_out.into_iter().flat_map(|x| &x.runtime_names));
+                        let names = if runs_at_runtime {
+                            &mut ruled_out.runtime_names
+                        } else {
+                            &mut ruled_out.unreachable_names
+                        };
+                        for (name, range) in defined {
+                            names.entry(name.clone()).or_insert(*range);
+                        }
+                        for (name, range) in skipped_ruled_out
+                            .into_iter()
+                            .flat_map(|x| &x.unreachable_names)
+                        {
+                            ruled_out
+                                .unreachable_names
+                                .entry(name.clone())
+                                .or_insert(*range);
+                        }
+                    }
+                    if chosen_by_environment(range) {
                         self.inner.environment_names.extend(
                             skipped
                                 .definitions

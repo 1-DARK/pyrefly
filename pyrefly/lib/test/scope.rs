@@ -7,6 +7,8 @@
 
 // @lint-ignore-every SPELL deliberately testing bad spelling
 
+use pyrefly_python::sys_info::PythonPlatform;
+
 use crate::test::util::TestEnv;
 use crate::testcase;
 
@@ -2151,7 +2153,6 @@ def test_2(cond: bool):
 
 // https://github.com/pyrefly-org/pyrefly/issues/2930
 testcase!(
-    bug = "del in dead code should still make the variable local, hiding the outer binding",
     test_del_in_dead_code_makes_local,
     r#"
 x = 1
@@ -2159,7 +2160,7 @@ x = 1
 def f():
     # Even though the del is in unreachable code, Python's compiler
     # still marks x as local in f's scope.
-    print(x)
+    print(x)  # E: `x` is uninitialized
     if False:
         del x  # E: This code is unreachable
 "#,
@@ -2575,7 +2576,7 @@ def pruned_nonlocal_target():
     if False:
         value = 1  # E: This code is unreachable
     def inner():
-        nonlocal value  # E: Could not find name `value`
+        nonlocal value
 
 # Valid captures remain valid, including in pruned code.
 def valid_captures(value):
@@ -2607,4 +2608,325 @@ class C:
     x: X  # E: `X` is not a valid type alias
     X = int if True else str
     "#,
+);
+
+// Python decides a function's locals from every binding in its body, so a name that only an `if`
+// suite this configuration rules out binds is still local: reading it raises instead of reading the
+// enclosing scope's value.
+testcase!(
+    test_unreachable_binding_makes_local,
+    r#"
+import sys
+from typing import TYPE_CHECKING, Literal, assert_type
+
+def outer() -> None:
+    x = 1
+    def if_false() -> None:
+        print(x)  # E: `x` is uninitialized
+        if False:
+            x = 2  # E: This code is unreachable
+    def version_guard() -> None:
+        print(x)  # E: `x` is uninitialized
+        if sys.version_info < (3, 0):
+            x = 3
+    def else_of_true_guard() -> None:
+        if sys.version_info >= (3, 0):
+            pass
+        else:
+            x = 4
+        print(x)  # E: `x` is uninitialized
+    def after_return() -> None:
+        print(x)  # E: `x` is uninitialized
+        return
+        x = 5  # E: This code is unreachable
+    def no_binding() -> None:
+        assert_type(x, Literal[1])
+    def parameter(x: str) -> None:
+        if False:
+            x = 6  # E: This code is unreachable
+        assert_type(x, str)
+    def reachable_binding() -> None:
+        if False:
+            x = 7  # E: This code is unreachable
+        x = 8
+        assert_type(x, Literal[8])
+    # `TYPE_CHECKING` is false at runtime, so the suites it rules out run there, unless a suite
+    # that never runs encloses them.
+    def runtime_only() -> None:
+        if not TYPE_CHECKING:
+            x = 9
+        assert_type(x, Literal[1])
+    def type_checking_else() -> None:
+        if TYPE_CHECKING:
+            pass
+        else:
+            x = 10
+        assert_type(x, Literal[1])
+    # A nested scope's read of such a local raises too, since nothing ever binds it, as in the
+    # idiom `if False: cell = None` followed by `(lambda: cell).__closure__`.
+    def closure() -> None:
+        if False:
+            x = 11  # E: This code is unreachable
+        def inner() -> None:
+            print(x)  # E: `x` is uninitialized
+        print(lambda: x)  # E: `x` is uninitialized
+    # A nested function that declares it `nonlocal` and binds it may give it a value.
+    def nonlocal_writer() -> None:
+        if False:
+            x = 12  # E: This code is unreachable
+        def writer() -> None:
+            nonlocal x
+            x = 13
+        def reader() -> None:
+            print(x)
+    def nonlocal_without_binding() -> None:
+        if False:
+            x = 14  # E: This code is unreachable
+        def declares() -> None:
+            nonlocal x
+            print(x)  # E: `x` is uninitialized
+        def reader() -> None:
+            print(x)  # E: `x` is uninitialized
+    def nonlocal_read_then_write() -> None:
+        if False:
+            x = 15  # E: This code is unreachable
+        def declares() -> None:
+            nonlocal x
+            print(x)
+            x = 16
+        def reader() -> None:
+            print(x)
+"#,
+);
+
+// Whether a name is local, and whether anything ever binds it, follows nested suites and scopes.
+testcase!(
+    test_unreachable_binding_nested,
+    r#"
+from typing import TYPE_CHECKING
+
+def outer() -> None:
+    x = 1
+    # A suite inside one that never runs never runs either, whatever its test reads.
+    def type_checking_in_if_false() -> None:
+        if False:
+            if TYPE_CHECKING:  # E: This code is unreachable
+                pass
+            else:
+                x = 2
+        print(x)  # E: `x` is uninitialized
+    def if_false_in_runtime_only() -> None:
+        if not TYPE_CHECKING:
+            if False:
+                x = 3
+        print(x)  # E: `x` is uninitialized
+    def runtime_only_in_if_false() -> None:
+        if False:
+            if not TYPE_CHECKING:  # E: This code is unreachable
+                x = 4
+        print(x)  # E: `x` is uninitialized
+    # A `nonlocal` declaration refers to the nearest enclosing function that has the name as a
+    # local, so a deeper scope's write gives a value to an intermediate function's local.
+    def deeper_write_to_intermediate_local() -> None:
+        if False:
+            x = 4  # E: This code is unreachable
+        def middle() -> None:
+            x = 5
+            def inner() -> None:
+                nonlocal x
+                x = 6
+        def reader() -> None:
+            print(x)  # E: `x` is uninitialized
+    # A local that only a ruled-out binding creates counts when resolving a `nonlocal` declaration.
+    def deeper_write_to_intermediate_ruled_out_local() -> None:
+        if False:
+            x = 18  # E: This code is unreachable
+        def middle() -> None:
+            if False:
+                x = 19  # E: This code is unreachable
+            def inner() -> None:
+                nonlocal x
+                x = 20
+            def middle_reader() -> None:
+                print(x)
+        def reader() -> None:
+            print(x)  # E: `x` is uninitialized
+    def deeper_write_past_intermediate() -> None:
+        if False:
+            x = 21  # E: This code is unreachable
+        def middle() -> None:
+            def inner() -> None:
+                nonlocal x
+                x = 22
+        def reader() -> None:
+            print(x)
+    def chained_write_to_intermediate_ruled_out_local() -> None:
+        if False:
+            x = 23  # E: This code is unreachable
+        def middle() -> None:
+            if False:
+                x = 24  # E: This code is unreachable
+            def inner() -> None:
+                nonlocal x
+                def innermost() -> None:
+                    nonlocal x
+                    x = 25
+            def middle_reader() -> None:
+                print(x)
+        def reader() -> None:
+            print(x)  # E: `x` is uninitialized
+    # A `nonlocal` declaration in a ruled-out suite applies to the whole body.
+    def ruled_out_nonlocal_writer() -> None:
+        if False:
+            x = 26  # E: This code is unreachable
+        def writer() -> None:
+            if False:
+                nonlocal x  # E: This code is unreachable
+            x = 27
+        def reader() -> None:
+            print(x)
+    def ruled_out_nonlocal_without_write() -> None:
+        if False:
+            x = 28  # E: This code is unreachable
+        def writer() -> None:
+            if False:
+                nonlocal x  # E: This code is unreachable
+                x = 29
+        def reader() -> None:
+            print(x)  # E: `x` is uninitialized
+    def deeper_write_to_intermediate_parameter() -> None:
+        if False:
+            x = 7  # E: This code is unreachable
+        def middle(x: int) -> None:
+            def inner() -> None:
+                nonlocal x
+                x = 8
+        def reader() -> None:
+            print(x)  # E: `x` is uninitialized
+    def deeper_write_through_nonlocal() -> None:
+        if False:
+            x = 9  # E: This code is unreachable
+        def middle() -> None:
+            nonlocal x
+            def inner() -> None:
+                nonlocal x
+                x = 10
+        def reader() -> None:
+            print(x)
+    def deeper_write_through_class() -> None:
+        if False:
+            x = 11  # E: This code is unreachable
+        class Foo:
+            x = 12
+            def method(self) -> None:
+                nonlocal x
+                x = 13
+        def reader() -> None:
+            print(x)
+    def chained_nonlocal_read() -> None:
+        if False:
+            x = 14  # E: This code is unreachable
+        def middle() -> None:
+            nonlocal x
+            def inner() -> None:
+                nonlocal x
+                print(x)  # E: `x` is uninitialized
+    # A read from a scope nested in a function that declares the name `nonlocal` refers to the
+    # same local.
+    def read_under_nonlocal() -> None:
+        if False:
+            x = 15  # E: This code is unreachable
+        def middle() -> None:
+            nonlocal x
+            def inner() -> None:
+                print(x)  # E: `x` is uninitialized
+                def innermost() -> None:
+                    print(x)  # E: `x` is uninitialized
+    def read_under_nonlocal_writer() -> None:
+        if False:
+            x = 16  # E: This code is unreachable
+        def middle() -> None:
+            nonlocal x
+            def inner() -> None:
+                print(x)
+            x = 17
+"#,
+);
+
+// Only a function's locals come from every binding in its body: module and class bodies look names
+// up as they run.
+testcase!(
+    test_unreachable_binding_module_and_class,
+    r#"
+from typing import Literal, assert_type
+
+x = 1
+if False:
+    x = 2  # E: This code is unreachable
+assert_type(x, Literal[1])
+
+class Foo:
+    y = 1
+    if False:
+        y = 2  # E: This code is unreachable
+    assert_type(y, Literal[1])
+"#,
+);
+
+// Python applies a `global` or `nonlocal` declaration to the whole body, even in a suite the
+// configuration rules out, so a binding in another ruled-out suite does not make the name local.
+testcase!(
+    test_unreachable_binding_declared,
+    TestEnv::new_with_platform(PythonPlatform::linux()),
+    r#"
+import sys
+from typing import Literal, assert_type
+
+x = 1
+
+def declared_in_sibling() -> None:
+    if sys.platform == "win32":
+        global x
+    elif sys.platform == "darwin":
+        x = 2
+    assert_type(x, int)
+
+def declared_in_nested_suite() -> None:
+    if sys.platform == "win32":
+        if sys.version_info >= (3, 0):
+            global x
+    if sys.platform == "darwin":
+        x = 3
+    assert_type(x, int)
+
+def declared_reachably() -> None:
+    global x
+    if sys.platform == "win32":
+        x = 4
+    print(x)
+
+def not_declared() -> None:
+    if sys.platform == "win32":
+        x = 5
+    print(x)  # E: `x` is uninitialized
+
+def declared_nonlocal_in_nested_function() -> None:
+    if sys.platform == "win32":
+        x = 6
+    def writer() -> None:
+        if sys.platform == "win32":
+            nonlocal x
+        x = 7
+    def reader() -> None:
+        print(x)
+
+def outer() -> None:
+    y = "foo"
+    def declared_nonlocal() -> None:
+        if sys.platform == "win32":
+            nonlocal y
+        elif sys.platform == "darwin":
+            y = "bar"
+        assert_type(y, Literal["foo"])
+"#,
 );

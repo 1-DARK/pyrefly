@@ -58,6 +58,7 @@ use pyrefly_util::gas::Gas;
 use pyrefly_util::suggest::Candidate;
 use pyrefly_util::suggest::Search;
 use pyrefly_util::visit::Visit;
+use ruff_python_ast::AtomicNodeIndex;
 use ruff_python_ast::BoolOp;
 use ruff_python_ast::Expr;
 use ruff_python_ast::ExprAttribute;
@@ -2245,7 +2246,7 @@ impl<'a> BindingsBuilder<'a> {
     }
 
     pub(crate) fn init_static_scope(&mut self, x: &[Stmt], top_level: bool) {
-        self.scopes.init_current_static(
+        let unreachable_locals = self.scopes.init_current_static(
             x,
             &self.module_info,
             top_level,
@@ -2258,6 +2259,18 @@ impl<'a> BindingsBuilder<'a> {
                     .insert(KeyAnnotation::Annotation(x))
             },
         );
+        // A local that only unreachable code binds has no value: a read raises.
+        for (name, range) in unreachable_locals {
+            let identifier = Identifier {
+                node_index: AtomicNodeIndex::default(),
+                id: name,
+                range,
+            };
+            self.insert_binding(
+                Key::Definition(ShortIdentifier::new(&identifier)),
+                Binding::Any(AnyStyle::Implicit),
+            );
+        }
     }
 
     /// The range to blame when this body turns out to be dead, or `None` when there is nothing to
@@ -2785,15 +2798,20 @@ impl<'a> BindingsBuilder<'a> {
                 Binding::Any(AnyStyle::Error)
             }
         };
-        // Insert that type into the current flow. A name that only this body binds, through this
-        // declaration, is unset here unless an earlier run of the body bound it, so it may be unset
-        // until the body binds it.
-        let style = if self.scopes.binds_nested_global_alone(&name.id) {
+        // Insert that type into the current flow. A `nonlocal` capture of a local that never has
+        // a value has none either. A name that only this body binds, through this declaration, is
+        // unset here unless an earlier run of the body bound it, so it may be unset until the body
+        // binds it.
+        let idx = self.insert_binding(Key::MutableCapture(ShortIdentifier::new(name)), binding);
+        let style = if matches!(kind, MutableCaptureKind::Nonlocal)
+            && self.scopes.nonlocal_target_never_bound(&name.id)
+        {
+            FlowStyle::Uninitialized
+        } else if self.scopes.binds_nested_global_alone(&name.id) {
             FlowStyle::PossiblyUninitialized
         } else {
             FlowStyle::Other
         };
-        let idx = self.insert_binding(Key::MutableCapture(ShortIdentifier::new(name)), binding);
         self.bind_name(&name.id, idx, style);
     }
 
@@ -2814,9 +2832,11 @@ impl<'a> BindingsBuilder<'a> {
             // includes already-materialized builtins. A not-yet-materialized builtin
             // (`ImplicitBuiltin`), a flow value, or a missing name are resolved when the inner
             // function actually reads the name, so there is nothing to seed here.
+            // A capture of a local that never has a value is not seeded, so a read reports it.
             if let NameReadInfo::Anywhere {
                 key,
                 implicit_builtin_module,
+                initialized: InitializationStatus::Initialized,
                 ..
             } = name_read_info
             {
