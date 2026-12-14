@@ -66,6 +66,28 @@ def test_ndarray_properties_and_shape_preserving_methods() -> None:
         a.imag = np.zeros((2, 3))
 
 
+def test_array_protocol_keeps_dtype() -> None:
+    # NumPy's own stubs type these functions with `_ArrayLike[ScalarT]`, which reads
+    # the scalar type from the result of `__array__`.
+    vector = np.zeros(3)
+
+    assert_type(vector.__array__(), np.ndarray[[3], np.dtype[np.float64]])
+    assert_type(vector.__array__(np.float32), np.ndarray[[3]])
+    assert vector.__array__().dtype == np.float64
+    differences = np.ediff1d(vector)
+    assert_shape(differences.shape, (int,), runtime=(2,))
+    assert_type(differences.dtype, np.dtype[np.float64])
+    assert differences.dtype == np.float64
+    repeated = np.repeat(vector, 2)
+    assert_shape(repeated.shape, (int,), runtime=(6,))
+    assert_type(repeated.dtype, np.dtype[np.float64])
+    assert repeated.dtype == np.float64
+    joined = np.concatenate([vector, vector])
+    assert_shape(joined.shape, IntTuple, runtime=(6,))
+    assert_type(joined.dtype, np.dtype[np.float64])
+    assert joined.dtype == np.float64
+
+
 def test_ndarray_reduction_methods() -> None:
     a = np.ones((2, 3))
 

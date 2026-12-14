@@ -740,8 +740,15 @@ class ndarray(Generic[_ShapeT_co, _DTypeT_co]):
     strides: tuple[int, ...]
     @property
     def __array_interface__(self) -> Any: ...
+    # Without a dtype the array keeps its own, which NumPy's `_ArrayLike[ScalarT]`
+    # parameters read through `__array__`.
+    @overload
     def __array__(
-        self, dtype: Any = None, copy: py_bool | None = None
+        self, dtype: None = None, copy: py_bool | None = None
+    ) -> ndarray[_ShapeT_co, _DTypeT_co]: ...
+    @overload
+    def __array__(
+        self, dtype: Any, copy: py_bool | None = None
     ) -> ndarray[_ShapeT_co]: ...
     @property
     def __array_priority__(self) -> float: ...
