@@ -1057,14 +1057,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     fn narrow_isinstance(
         &self,
         left: &Type,
-        right_expr: &Expr,
+        right: &Type,
         range: TextRange,
         errors: &ErrorCollector,
     ) -> Type {
         let (definite, has_dynamic_alternative) =
             self.strip_any_for_narrowing(left, &mut SmallSet::new(), range, errors);
         let mut res = Vec::new();
-        for (right, _) in self.expr_as_class_info(right_expr, errors) {
+        for right in self.as_class_info(right.clone()) {
             if let Some(definite) = &definite {
                 res.push(self.narrow_isinstance_from_definite(definite, &right));
             }
@@ -1176,7 +1176,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// exactly `Y`, so members whose class is a proper subclass of `Y` are impossible.
     fn narrow_type_eq(&self, left: &Type, right_expr: &Expr, errors: &ErrorCollector) -> Type {
         let right = self.expr_infer(right_expr, errors);
-        let narrowed = self.narrow_isinstance(left, right_expr, right_expr.range(), errors);
+        let narrowed = self.narrow_isinstance(left, &right, right_expr.range(), errors);
         let Type::ClassDef(cls) = &right else {
             return narrowed;
         };
@@ -1600,7 +1600,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         {
             match op {
                 AtomicNarrowOp::Is(v) | AtomicNarrowOp::Eq(v) => {
-                    return Some(self.narrow_isinstance(base, v, range, errors));
+                    let right = self.expr_infer(v, errors);
+                    return Some(self.narrow_isinstance(base, &right, range, errors));
                 }
                 AtomicNarrowOp::IsNot(v) | AtomicNarrowOp::NotEq(v) => {
                     return Some(self.narrow_type_not_eq(base, v, errors));
@@ -2019,10 +2020,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 self.narrow_is_not(ty, &right)
             }
             AtomicNarrowOp::IsInstance(v, source) => {
+                let right = self.expr_infer(v, errors);
                 // For patterns, validation happens here since there's no call site.
                 // For calls, validation already happened in special_calls.rs.
                 if matches!(source, NarrowSource::Pattern) {
-                    let right = self.expr_infer(v, errors);
                     let mut contains_subscript = false;
                     v.visit(&mut |e| {
                         if matches!(e, Expr::Subscript(_)) {
@@ -2031,7 +2032,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     });
                     self.check_type_is_class_object(
                         Some(ty.clone()),
-                        right,
+                        right.clone(),
                         contains_subscript,
                         v.range(),
                         &FunctionKind::IsInstance,
@@ -2039,7 +2040,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         ErrorKind::InvalidPattern,
                     );
                 }
-                self.narrow_isinstance(ty, v, v.range(), errors)
+                self.narrow_isinstance(ty, &right, v.range(), errors)
             }
             AtomicNarrowOp::IsNotInstance(v, source) => {
                 self.narrow_is_not_instance(ty, v, *source, errors)

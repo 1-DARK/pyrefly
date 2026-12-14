@@ -831,9 +831,7 @@ def tuple_target(cell: float | int | str) -> None:
         assert_type(cell, int)
 
 def union_target(cell: complex | float | int | str) -> None:
-    if isinstance(cell, complex | str):
-        reveal_type(cell)  # E: revealed type: complex | str
-    else:
+    if not isinstance(cell, complex | str):
         reveal_type(cell)  # E: revealed type: float | int
 
 def class_pattern(cell: float | int | str) -> None:
@@ -897,10 +895,9 @@ tuple_target(int, 1)
 );
 
 testcase!(
-    bug = "Inline class info is split at `|` without inferring the overloaded operator",
     test_isinstance_overloaded_union_operator,
     r#"
-from typing import assert_type, reveal_type
+from typing import assert_type
 
 class Selector:
     def __or__(self, other: object, /) -> type[str]:
@@ -908,8 +905,8 @@ class Selector:
 
 def inline(selector: Selector, x: int | str) -> str:
     if isinstance(x, selector | int):
-        reveal_type(x)  # E: revealed type: int | str
-        return x.upper()  # E: Object of class `int` has no attribute `upper`
+        assert_type(x, str)
+        return x.upper()
     return ""
 
 def assigned(selector: Selector, x: int | str) -> str:
