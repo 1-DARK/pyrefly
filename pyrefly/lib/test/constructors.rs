@@ -948,6 +948,73 @@ class Child(Base, abstract=True): ...
     "#,
 );
 
+// https://github.com/pyrefly-org/pyrefly/issues/5917
+testcase!(
+    bug = "No `__init_subclass__` check when the metaclass passes keywords on to `type`",
+    test_init_subclass_metaclass_forwards_keywords,
+    r#"
+from abc import ABC, ABCMeta
+from typing import Protocol, dataclass_transform
+
+class Foo(ABC):
+    def __init_subclass__(cls, asdf: int) -> None:
+        pass
+
+class Bar(Protocol):
+    def __init_subclass__(cls, asdf: int) -> None:
+        pass
+
+class Meta(type): ...
+
+class Baz(metaclass=Meta):
+    def __init_subclass__(cls, asdf: int) -> None:
+        pass
+
+class InitMeta(type):
+    def __init__(cls, name, bases, namespace) -> None:
+        super().__init__(name, bases, namespace)
+
+class Quux(metaclass=InitMeta):
+    def __init_subclass__(cls, asdf: int) -> None:
+        pass
+
+class A(Foo, asdfasdf=1): ...
+class B(Foo, asdf=""): ...
+class C(Bar, asdfasdf=1): ...
+class D(Bar, asdf=""): ...
+class E(Baz, asdf=""): ...
+class F(Foo, asdf=1): ...
+class G(Quux, asdf=""): ...
+
+class AbstractMeta(ABCMeta):
+    def __new__(cls, name, bases, namespace, abstract: bool = False):
+        return super().__new__(cls, name, bases, namespace)
+
+class Qux(metaclass=AbstractMeta):
+    def __init_subclass__(cls) -> None:
+        pass
+
+class H(Qux, abstract=True): ...
+
+class SubAbstractMeta(AbstractMeta): ...
+
+class Corge(metaclass=SubAbstractMeta):
+    def __init_subclass__(cls) -> None:
+        pass
+
+class I(Corge, abstract=True): ...
+
+@dataclass_transform()
+class TransformMeta(type): ...
+
+class Model(metaclass=TransformMeta):
+    def __init_subclass__(cls) -> None:
+        pass
+
+class J(Model, frozen=True): ...
+    "#,
+);
+
 testcase!(
     test_init_subclass_metaclass_without_keywords_still_checked,
     r#"
