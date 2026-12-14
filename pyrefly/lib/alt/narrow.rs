@@ -1739,6 +1739,48 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
+    /// Mutable objects and user-defined comparisons can change a repeated test's result.
+    fn is_stable_guard(&self, ty: &Type) -> bool {
+        ty.as_unions().iter().all(|ty| {
+            let cls = match ty {
+                Type::None | Type::LiteralString(_) => return true,
+                Type::Literal(lit) => match &lit.value {
+                    Lit::Enum(lit_enum) => lit_enum.class.class_object(),
+                    _ => return true,
+                },
+                Type::ClassType(cls) => cls.class_object(),
+                _ => return false,
+            };
+            if matches!(
+                cls.known(),
+                Some(KnownClass::Bool | KnownClass::Int | KnownClass::Str | KnownClass::Bytes)
+            ) {
+                return true;
+            }
+            self.get_enum_from_class(cls).is_some()
+                && [&dunder::BOOL, &dunder::LEN]
+                    .into_iter()
+                    .chain(dunder::RICH_CMPS)
+                    .all(|method| {
+                        self.get_class_member_with_defining_class(cls, method)
+                            .is_none_or(|member| {
+                                matches!(
+                                    member.defining_class.known(),
+                                    Some(
+                                        KnownClass::Object
+                                            | KnownClass::Enum
+                                            | KnownClass::Bool
+                                            | KnownClass::Int
+                                            | KnownClass::Str
+                                            | KnownClass::Bytes
+                                    )
+                                ) || &member.defining_class
+                                    == self.stdlib.enum_flag().class_object()
+                            })
+                    })
+        })
+    }
+
     pub(crate) fn atomic_narrow(
         &self,
         ty: &Type,
@@ -1757,6 +1799,18 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 self.intersect_with_fallback(ty, &element, IntersectFallback::Right)
             }
             AtomicNarrowOp::WalrusValue(value) => self.get_idx(*value).ty().clone(),
+            AtomicNarrowOp::GuardedValue { guard, value } => {
+                if !self.is_stable_guard(self.get_idx(*guard).ty()) {
+                    return ty.clone();
+                }
+                let value = self.get_idx(*value);
+                // Preserve existing narrows, including those that reduce `Any | None` to `Any`.
+                if self.is_subset_eq(ty, value.ty()) {
+                    ty.clone()
+                } else {
+                    self.intersect_with_fallback(ty, value.ty(), IntersectFallback::Right)
+                }
+            }
             AtomicNarrowOp::ClassCoverageGate(_) => ty.clone(),
             AtomicNarrowOp::ClassCoverageGateNeg(keys) => {
                 // Subtract the class only when every positional slot's sub-pattern exhausts its
