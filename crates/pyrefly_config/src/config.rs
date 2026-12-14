@@ -2279,7 +2279,7 @@ impl ConfigFile {
             "Python version {python_version} is older than the oldest version described by the bundled typeshed stubs ({TYPESHED_OLDEST_SUPPORTED_PYTHON}). The bundled stubs no longer include the version-specific branches and guards for older versions, so the standard library may be modeled inaccurately for this target. If the project must keep targeting {python_version}, provide compatible custom stubs with `typeshed-path`; otherwise raise `python-version` to {TYPESHED_OLDEST_SUPPORTED_PYTHON} or newer."
         ));
         Some(match &self.source {
-            ConfigSource::File(path) => warning.context(format!("{}", path.display())),
+            ConfigSource::File(path) => warning.with_location(path.clone(), None),
             _ => warning,
         })
     }
@@ -2757,8 +2757,7 @@ fn toml_error_span_in_table<T: DeserializeOwned>(
     })
 }
 
-/// Retain the parser's source excerpt for the terminal and build a short,
-/// located diagnostic for editors.
+/// Build an error located at the TOML syntax error or invalid value that `err` reports.
 fn toml_parse_config_error<T: DeserializeOwned>(
     config_str: &str,
     err: anyhow::Error,
@@ -2768,16 +2767,7 @@ fn toml_parse_config_error<T: DeserializeOwned>(
     let range = toml_error_span_in_table::<T>(config_str, &err, table_path).map(|span| {
         LinedBuffer::new(Arc::new(config_str.to_owned())).to_lsp_range_from_bytes(span)
     });
-    let msg = err
-        .chain()
-        .map(|cause| match cause.downcast_ref::<toml_edit::de::Error>() {
-            Some(toml_err) => toml_err.message().to_owned(),
-            None => cause.to_string(),
-        })
-        .join(": ");
-    ConfigError::error(err)
-        .with_diagnostic_message(msg)
-        .with_location(config_path.to_path_buf(), range)
+    ConfigError::error(err).with_location(config_path.to_path_buf(), range)
 }
 
 /// A path to a leaf value within a TOML document: table keys interleaved with
@@ -3140,6 +3130,20 @@ mod tests {
                 .contains("older than the oldest version described by the bundled typeshed stubs")),
             "expected a warning about an outdated Python version, got: {messages:?}"
         );
+    }
+
+    #[test]
+    fn test_bundled_typeshed_version_warning_is_located_at_config_file() {
+        let root = TempDir::new().unwrap();
+        let path = root.path().join(ConfigFile::PYREFLY_FILE_NAME);
+        fs::write(&path, "python-version = \"3.9\"\n").unwrap();
+
+        let (config, _) = ConfigFile::from_file(&path);
+        let warning = config
+            .bundled_typeshed_version_warning()
+            .expect("expected a warning for Python 3.9");
+
+        assert_eq!(warning.location().unwrap().path, path.absolutize());
     }
 
     #[test]
@@ -6880,6 +6884,25 @@ bad-override = "error"
             config.extended_config_paths,
             vec![root.path().join("base.toml")]
         );
+    }
+
+    #[test]
+    fn test_extends_reports_broken_base_on_one_line() {
+        let root = TempDir::new().unwrap();
+        let child = root.path().join(ConfigFile::PYREFLY_FILE_NAME);
+        fs::write(&child, "extends = \"base.toml\"\n").unwrap();
+        fs::write(root.path().join("base.toml"), "[broken\n").unwrap();
+
+        let (_, errors) = ConfigFile::from_file(&child);
+
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].location().unwrap().path, child.absolutize());
+        let message = errors[0].get_message();
+        assert!(
+            !message.contains('\n') && message.contains("unclosed table"),
+            "{message}"
+        );
+        assert!(errors[0].to_string().contains("\n1 | [broken\n"));
     }
 
     #[test]

@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use dupe::Dupe;
+use itertools::Itertools;
 use lsp_types::Range;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_name::ModuleNameWithKind;
@@ -44,8 +45,10 @@ pub struct ConfigErrorLocation {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConfigError {
     severity: Severity,
+    /// The message for the terminal, including the source excerpt of any TOML error.
     msg: String,
-    diagnostic_message: Option<String>,
+    /// The message for editors, which show the error at its location rather than in an excerpt.
+    diagnostic_message: String,
     location: Option<ConfigErrorLocation>,
     /// Whether the error reports that the running Pyrefly is not the version that the project
     /// requires, which the CLI check reports with its own exit code.
@@ -62,43 +65,39 @@ impl fmt::Display for ConfigError {
 }
 
 impl ConfigError {
-    pub fn error(msg: anyhow::Error) -> Self {
-        Self::error_message(format!("{msg:#}"))
+    fn new(severity: Severity, msg: anyhow::Error, is_version_mismatch: bool) -> Self {
+        // A TOML error's `Display` appends a multi-line source excerpt, but its `message` doesn't.
+        let diagnostic_message = msg
+            .chain()
+            .map(|cause| {
+                if let Some(error) = cause.downcast_ref::<toml_edit::de::Error>() {
+                    error.message().to_owned()
+                } else if let Some(error) = cause.downcast_ref::<toml::de::Error>() {
+                    error.message().to_owned()
+                } else {
+                    cause.to_string()
+                }
+            })
+            .join(": ");
+        Self {
+            severity,
+            msg: format!("{msg:#}"),
+            diagnostic_message,
+            location: None,
+            is_version_mismatch,
+        }
     }
 
-    fn error_message(msg: String) -> Self {
-        Self {
-            severity: Severity::Error,
-            msg,
-            diagnostic_message: None,
-            location: None,
-            is_version_mismatch: false,
-        }
+    pub fn error(msg: anyhow::Error) -> Self {
+        Self::new(Severity::Error, msg, false)
     }
 
     pub fn warn(msg: anyhow::Error) -> Self {
-        Self {
-            severity: Severity::Warn,
-            msg: format!("{msg:#}"),
-            diagnostic_message: None,
-            location: None,
-            is_version_mismatch: false,
-        }
+        Self::new(Severity::Warn, msg, false)
     }
 
     pub(crate) fn version_mismatch(msg: anyhow::Error) -> Self {
-        Self {
-            severity: Severity::Error,
-            msg: format!("{msg:#}"),
-            diagnostic_message: None,
-            location: None,
-            is_version_mismatch: true,
-        }
-    }
-
-    pub(crate) fn with_diagnostic_message(mut self, message: String) -> Self {
-        self.diagnostic_message = Some(message);
-        self
+        Self::new(Severity::Error, msg, true)
     }
 
     pub(crate) fn with_location(mut self, path: PathBuf, range: Option<Range>) -> Self {
@@ -131,14 +130,6 @@ impl ConfigError {
         }
     }
 
-    pub(crate) fn context(mut self, context: String) -> Self {
-        self.msg = format!("{context}: {}", self.msg);
-        if let Some(message) = &mut self.diagnostic_message {
-            *message = format!("{context}: {message}");
-        }
-        self
-    }
-
     pub fn severity(&self) -> Severity {
         self.severity
     }
@@ -152,10 +143,7 @@ impl ConfigError {
     }
 
     pub fn get_message(&self) -> String {
-        self.diagnostic_message
-            .as_ref()
-            .unwrap_or(&self.msg)
-            .clone()
+        self.diagnostic_message.clone()
     }
 }
 
@@ -407,6 +395,7 @@ impl ConfigFinder {
 mod tests {
     use std::fs;
 
+    use anyhow::anyhow;
     use tempfile::TempDir;
 
     use crate::finder::*;
@@ -419,7 +408,7 @@ mod tests {
             fs::create_dir_all(dir).unwrap();
             fs::write(dir.join(ConfigFile::PYREFLY_FILE_NAME), "").unwrap();
         }
-        let shared_error = ConfigError::error_message("broken".to_owned())
+        let shared_error = ConfigError::error(anyhow!("broken"))
             .with_location(root.path().join("workspace.toml"), None);
         let err = shared_error.clone();
         let finder = ConfigFinder::new(
