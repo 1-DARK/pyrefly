@@ -1508,6 +1508,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "itertools"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "de7aab33a5f321dcd218eee5771b2b5fab21fcc09c39b40b7e2adb8fd882bfe8"
+dependencies = [
+ "either",
+]
+
+[[package]]
 name = "itoa"
 version = "0.4.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2236,7 +2245,7 @@ dependencies = [
  "gen-lsp-types",
  "glob",
  "indicatif",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "lsp-server",
  "mimalloc",
  "num-traits",
@@ -2302,7 +2311,7 @@ dependencies = [
  "anyhow",
  "derive_more",
  "dupe",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "pretty_assertions",
  "pyrefly_python",
  "pyrefly_util",
@@ -2339,7 +2348,7 @@ dependencies = [
  "derivative",
  "dupe",
  "enum-iterator",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "parse-display",
  "pretty_assertions",
  "pulldown-cmark",
@@ -2416,7 +2425,7 @@ dependencies = [
  "enum-iterator",
  "equivalent",
  "gen-lsp-types",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "pathdiff",
  "pyrefly_util",
  "regex",
@@ -2452,7 +2461,7 @@ dependencies = [
  "append-only-vec",
  "compact_str",
  "dupe",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "num-bigint",
  "num-traits",
  "parse-display",
@@ -2485,7 +2494,7 @@ dependencies = [
  "human_bytes",
  "ignore",
  "index_vec",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "lock_free_hashtable",
  "memory-stats",
  "notify",
