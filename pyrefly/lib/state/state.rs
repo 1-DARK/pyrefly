@@ -2534,16 +2534,7 @@ impl<'a> Transaction<'a> {
             }
             ExportLocation::OtherModule(other_module, alias) => {
                 let actual_name = alias.as_ref().unwrap_or(name);
-                let config = module_data.config.read().dupe();
-                let other_path = self
-                    .get_cached_loader(&config, handle.importer_site_package_path())
-                    .find_import(*other_module, Some(handle.path()), Some(&self.timing))
-                    .finding()?;
-                let other_handle = self.data.state.imported_handle_with_config(
-                    handle,
-                    &config,
-                    ModuleKey::new(*other_module, &other_path),
-                );
+                let other_handle = self.import_handle(handle, *other_module, None).finding()?;
                 self.lookup_export_location(&other_handle, actual_name)
             }
         }
