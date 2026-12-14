@@ -1949,8 +1949,7 @@ impl<'a> Transaction<'a> {
                     self.data.inputs_changed.store(true, Ordering::Relaxed);
                 }
                 guard.store_load(Some(Arc::new(Load::load_from_data(
-                    module_data.handle.module(),
-                    module_data.handle.path().dupe(),
+                    module_data.handle.key(),
                     old_load.error_style,
                     file_contents,
                     self_error,
@@ -2153,8 +2152,7 @@ impl<'a> Transaction<'a> {
                 });
             let ctx = Context {
                 require,
-                module: module_data.handle.module(),
-                path: module_data.handle.path(),
+                key: module_data.handle.key(),
                 sys_info: module_data.handle.sys_info(),
                 memory: &self.memory_lookup(),
                 uniques: &self.data.state.uniques,
@@ -3410,8 +3408,7 @@ impl<'a> Transaction<'a> {
             let config = m.config.read();
             let ctx = Context {
                 require,
-                module: m.handle.module(),
-                path: m.handle.path(),
+                key: m.handle.key(),
                 sys_info: m.handle.sys_info(),
                 memory: &self.memory_lookup(),
                 uniques: &self.data.state.uniques,

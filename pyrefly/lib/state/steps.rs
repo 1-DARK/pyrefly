@@ -20,8 +20,7 @@ use pyrefly_config::base::ClassDecoratorBehavior;
 use pyrefly_config::base::InferReturnTypes;
 use pyrefly_config::base::RecursionLimitConfig;
 use pyrefly_python::ignore::PhysicalLines;
-use pyrefly_python::module_name::ModuleName;
-use pyrefly_python::module_path::ModulePath;
+use pyrefly_python::module_key::ModuleKey;
 use pyrefly_python::sys_info::SysInfo;
 use pyrefly_types::stdlib::Stdlib;
 use pyrefly_util::uniques::UniqueFactory;
@@ -57,8 +56,7 @@ pub(crate) struct PysaContext<'a> {
 
 pub(crate) struct Context<'a, Lookup> {
     pub(crate) require: Require,
-    pub(crate) module: ModuleName,
-    pub(crate) path: &'a ModulePath,
+    pub(crate) key: ModuleKey,
     pub(crate) sys_info: &'a SysInfo,
     pub(crate) memory: &'a MemoryFilesLookup<'a>,
     pub(crate) uniques: &'a UniqueFactory,
@@ -512,10 +510,10 @@ impl Step {
         } else {
             ErrorStyle::Never
         };
-        let (file_contents, self_error) = Load::load_from_path(ctx.path, ctx.memory, ctx.timing);
+        let (file_contents, self_error) =
+            Load::load_from_path(ctx.key.path(), ctx.memory, ctx.timing);
         Arc::new(Load::load_from_data(
-            ctx.module,
-            ctx.path.dupe(),
+            ctx.key,
             error_style,
             file_contents,
             self_error,
