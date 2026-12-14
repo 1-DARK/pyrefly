@@ -12,7 +12,9 @@ use std::time::Instant;
 
 use lsp_server::RequestId;
 use lsp_types::ConfigurationRequest;
+use lsp_types::DiagnosticSeverity;
 use lsp_types::InitializeRequest;
+use lsp_types::Message as DiagnosticMessage;
 use lsp_types::Notification as _;
 use lsp_types::PublishDiagnosticsNotification;
 use lsp_types::PublishDiagnosticsParams;
@@ -30,6 +32,7 @@ use pyrefly_lsp_test::object_model::LspMessageError;
 use pyrefly_util::stdlib::register_stdlib_paths;
 use serde_json::Value;
 use serde_json::json;
+use tempfile::TempDir;
 
 use crate::test::util::get_test_files_root;
 
@@ -2803,4 +2806,258 @@ fn test_unused_type_ignore_diagnostic_default_severity() {
         .unwrap();
 
     interaction.shutdown().unwrap();
+}
+
+fn expect_single_config_diagnostic(
+    interaction: &LspInteraction,
+    uri: &Uri,
+    description: &str,
+    expected_severity: DiagnosticSeverity,
+    expected_line: u32,
+    expected_col_range: Option<(u32, u32)>,
+    expected_message_substring: &str,
+) {
+    interaction
+        .client
+        .expect_message(description, |msg| match msg {
+            Message::Notification(n)
+                if n.method == PublishDiagnosticsNotification::METHOD.as_str() =>
+            {
+                let params: PublishDiagnosticsParams = serde_json::from_value(n.params).unwrap();
+                if params.uri != *uri {
+                    return None;
+                }
+                assert_eq!(params.diagnostics.len(), 1);
+                let diag = &params.diagnostics[0];
+                assert_eq!(diag.severity, Some(expected_severity));
+                assert_eq!(diag.source.as_deref(), Some("Pyrefly"));
+                assert_eq!(diag.range.start.line, expected_line);
+                if let Some((start_col, end_col)) = expected_col_range {
+                    assert_eq!(diag.range.start.character, start_col);
+                    assert_eq!(diag.range.end.line, expected_line);
+                    assert_eq!(diag.range.end.character, end_col);
+                }
+                match &diag.message {
+                    DiagnosticMessage::String(text) => assert!(
+                        text.contains(expected_message_substring),
+                        "expected {expected_message_substring:?} in {text:?}"
+                    ),
+                    other => panic!("expected plain string diagnostic message, got {other:?}"),
+                }
+                Some(Ok(()))
+            }
+            _ => None,
+        })
+        .unwrap();
+}
+
+#[test]
+fn test_config_diagnostics_pyproject_toml_lifecycle() {
+    let root = TempDir::new().unwrap();
+    let root_path = root.path();
+    let pyproject_path = root_path.join("pyproject.toml");
+    let pyproject_uri = Uri::from_file_path(&pyproject_path).unwrap();
+    fs::write(
+        &pyproject_path,
+        "[project]\nname = \"demo\"\n[tool.pyrefly\n",
+    )
+    .unwrap();
+    fs::write(root_path.join("main.py"), "if True:\n").unwrap();
+
+    let mut interaction = LspInteraction::new();
+    interaction.set_root(root_path.to_path_buf());
+    let scope_uri = Uri::from_file_path(root_path).unwrap();
+    interaction
+        .initialize(InitializeSettings {
+            workspace_folders: Some(vec![("test".to_owned(), scope_uri)]),
+            file_watch: true,
+            configuration: Some(Some(json!([{
+                "pyrefly": {"diagnosticMode": "openFilesOnly"}
+            }]))),
+            ..Default::default()
+        })
+        .unwrap();
+
+    interaction.client.did_open("main.py");
+    expect_single_config_diagnostic(
+        &interaction,
+        &pyproject_uri,
+        "broken pyproject.toml syntax",
+        DiagnosticSeverity::Error,
+        2,
+        None,
+        "unclosed table",
+    );
+    interaction
+        .client
+        .expect_publish_diagnostics_eventual_error_count(root_path.join("main.py"), 1)
+        .unwrap();
+
+    fs::write(
+        &pyproject_path,
+        "[tool.pyrefly]\npython-version = \"3.1\"\n",
+    )
+    .unwrap();
+    interaction.client.file_modified("pyproject.toml");
+    expect_single_config_diagnostic(
+        &interaction,
+        &pyproject_uri,
+        "invalid pyproject.toml value",
+        DiagnosticSeverity::Error,
+        1,
+        Some((17, 22)),
+        "minimum supported version is 3.5.0",
+    );
+
+    fs::write(
+        &pyproject_path,
+        "[tool.pyrefly]\npython-version = \"3.12\"\n",
+    )
+    .unwrap();
+    interaction.client.file_modified("pyproject.toml");
+    interaction
+        .client
+        .expect_publish_diagnostics_uri(&pyproject_uri, 0)
+        .unwrap();
+
+    fs::write(&pyproject_path, "[tool.pyrefly\n").unwrap();
+    interaction.client.file_modified("pyproject.toml");
+    interaction
+        .client
+        .expect_publish_diagnostics_uri(&pyproject_uri, 1)
+        .unwrap();
+
+    interaction.client.did_close("main.py");
+    interaction
+        .client
+        .expect_publish_diagnostics_eventual_error_count(root_path.join("main.py"), 0)
+        .unwrap();
+
+    fs::remove_file(&pyproject_path).unwrap();
+    interaction.client.file_deleted("pyproject.toml");
+    interaction
+        .client
+        .expect_publish_diagnostics_uri(&pyproject_uri, 0)
+        .unwrap();
+
+    interaction.shutdown().unwrap();
+}
+
+#[test]
+fn test_config_diagnostics_pyrefly_toml_error_warning_and_clear() {
+    let root = TempDir::new().unwrap();
+    let root_path = root.path();
+    let config_path = root_path.join("pyrefly.toml");
+    let config_uri = Uri::from_file_path(&config_path).unwrap();
+    fs::write(&config_path, "check-unannotated-defs = \"yes\"\n").unwrap();
+    fs::write(root_path.join("main.py"), "x: int = 1\n").unwrap();
+
+    let mut interaction = LspInteraction::new();
+    interaction.set_root(root_path.to_path_buf());
+    let scope_uri = Uri::from_file_path(root_path).unwrap();
+    interaction
+        .initialize(InitializeSettings {
+            workspace_folders: Some(vec![("test".to_owned(), scope_uri)]),
+            file_watch: true,
+            ..Default::default()
+        })
+        .unwrap();
+
+    interaction.client.did_open("main.py");
+    expect_single_config_diagnostic(
+        &interaction,
+        &config_uri,
+        "broken pyrefly.toml",
+        DiagnosticSeverity::Error,
+        0,
+        Some((25, 30)),
+        "expected a boolean",
+    );
+
+    fs::write(
+        &config_path,
+        "python-version = \"3.12\"\nunknown-setting = true\n",
+    )
+    .unwrap();
+    interaction.client.file_modified("pyrefly.toml");
+    expect_single_config_diagnostic(
+        &interaction,
+        &config_uri,
+        "unknown key warning in pyrefly.toml",
+        DiagnosticSeverity::Warning,
+        0,
+        Some((0, 0)),
+        "Extra keys found in config: unknown-setting",
+    );
+
+    fs::write(&config_path, "python-version = \"3.12\"\n").unwrap();
+    interaction.client.file_modified("pyrefly.toml");
+    interaction
+        .client
+        .expect_publish_diagnostics_uri(&config_uri, 0)
+        .unwrap();
+
+    interaction.shutdown().unwrap();
+}
+
+#[test]
+fn test_config_diagnostics_ignores_valid_and_site_packages_pyproject() {
+    let root = TempDir::new().unwrap();
+    let root_path = root.path();
+    let root_pyproject = root_path.join("pyproject.toml");
+    let root_pyproject_uri = Uri::from_file_path(&root_pyproject).unwrap();
+    let dep_dir = root_path.join("vendor/third_party_pkg");
+    fs::create_dir_all(&dep_dir).unwrap();
+    let dep_pyproject = dep_dir.join("pyproject.toml");
+    let dep_pyproject_uri = Uri::from_file_path(&dep_pyproject).unwrap();
+    fs::write(&dep_pyproject, "[tool.pyrefly\n").unwrap();
+    fs::write(dep_dir.join("__init__.py"), "VALUE: int = 1\n").unwrap();
+    fs::write(
+        &root_pyproject,
+        "[tool.pyrefly]\npython-version = \"3.12\"\nsite-packages-path = [\"vendor\"]\n",
+    )
+    .unwrap();
+    fs::write(
+        root_path.join("main.py"),
+        "import third_party_pkg\nx: int = third_party_pkg.VALUE\n",
+    )
+    .unwrap();
+
+    let mut interaction = LspInteraction::new();
+    interaction.set_root(root_path.to_path_buf());
+    interaction
+        .initialize(InitializeSettings::default())
+        .unwrap();
+
+    interaction.client.did_open("main.py");
+    interaction
+        .client
+        .expect_publish_diagnostics_eventual_error_count(root_path.join("main.py"), 0)
+        .unwrap();
+
+    let shutdown_id = interaction.client.send_shutdown().id().clone();
+    interaction
+        .client
+        .expect_message(
+            "shutdown response with no unexpected pyproject.toml diagnostics",
+            |msg| match msg {
+                Message::Notification(n)
+                    if n.method == PublishDiagnosticsNotification::METHOD.as_str() =>
+                {
+                    let params: PublishDiagnosticsParams =
+                        serde_json::from_value(n.params).unwrap();
+                    assert!(
+                        params.uri != root_pyproject_uri && params.uri != dep_pyproject_uri,
+                        "unexpected config diagnostics for {}: {:?}",
+                        params.uri,
+                        params.diagnostics
+                    );
+                    None
+                }
+                Message::Response(r) if r.id == shutdown_id => Some(Ok(())),
+                _ => None,
+            },
+        )
+        .unwrap();
+    interaction.client.send_exit();
 }

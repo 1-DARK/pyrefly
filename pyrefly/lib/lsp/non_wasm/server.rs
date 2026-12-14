@@ -235,6 +235,7 @@ use pyrefly_config::config::ConfigFile;
 use pyrefly_config::config::ConfigScope;
 use pyrefly_config::config::ConfigSource;
 use pyrefly_config::error_kind::Severity;
+use pyrefly_config::error_kind::ShownSeverity;
 use pyrefly_python::PYTHON_EXTENSIONS;
 use pyrefly_python::ast::Ast;
 use pyrefly_python::folding::FoldKind;
@@ -1252,6 +1253,10 @@ pub(crate) struct Server {
     files_saved_pending_baseline_prune: Mutex<HashMap<PathBuf, Arc<LspFile>>>,
     /// Last published fingerprint for unversioned file-backed workspace diagnostics.
     published_workspace_diagnostics: Mutex<HashMap<Uri, u64>>,
+    /// Last published fingerprint per config file URI, kept separate from
+    /// `published_workspace_diagnostics` so clearing workspace diagnostics does
+    /// not prevent config diagnostics from clearing.
+    published_config_diagnostics: Mutex<SmallMap<Uri, u64>>,
     /// Tracks URIs (including virtual/untitled ones) to synthetic on-disk paths so we can
     /// treat them like regular files throughout the server.
     unsaved_file_tracker: UnsavedFileTracker,
@@ -2077,6 +2082,111 @@ impl Server {
                         Err(_) => eprint!("Unable to convert path to uri: {path:?}"),
                     }
                 }
+            }
+        }
+    }
+
+    fn publish_config_diagnostics(&self) {
+        let mut published = self.published_config_diagnostics.lock();
+        let errors = self.state.config_finder().clone_errors();
+        if errors.is_empty() && published.is_empty() {
+            return;
+        }
+
+        let site_package_paths: Vec<PathBuf> = if errors.is_empty() {
+            Vec::new()
+        } else {
+            self.workspaces
+                .loaded_configs
+                .clean_and_get_configs()
+                .into_iter()
+                .flat_map(|c| {
+                    c.site_package_path_excluding_editable()
+                        .map(|p| p.canonicalize().unwrap_or_else(|_| p.absolutize()))
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        };
+
+        let source = DiagnosticSource::CommittingTransaction;
+        let mut config_diags: SmallMap<Uri, Vec<Diagnostic>> = SmallMap::new();
+        for error in errors {
+            let Some(location) = error.location() else {
+                continue;
+            };
+            let Some(severity) = error.severity().shown() else {
+                continue;
+            };
+            let canonical = location
+                .path
+                .canonicalize()
+                .unwrap_or_else(|_| location.path.absolutize());
+            let is_third_party = site_package_paths
+                .iter()
+                .any(|sp| canonical.starts_with(sp))
+                || canonical
+                    .components()
+                    .any(|c| c.as_os_str() == "site-packages" || c.as_os_str() == "dist-packages");
+            if is_third_party {
+                continue;
+            }
+            let Ok(uri) = Uri::from_file_path(location.path.absolutize()) else {
+                continue;
+            };
+            let range = match &location.range {
+                Some(r) => Range::new(
+                    Position::new(
+                        r.start.line_within_file().to_zero_indexed(),
+                        r.start.column().get() - 1,
+                    ),
+                    Position::new(
+                        r.end.line_within_file().to_zero_indexed(),
+                        r.end.column().get() - 1,
+                    ),
+                ),
+                None => Range::default(),
+            };
+            let severity = match severity {
+                ShownSeverity::Error => DiagnosticSeverity::Error,
+                ShownSeverity::Warn => DiagnosticSeverity::Warning,
+                ShownSeverity::Info | ShownSeverity::Hint => DiagnosticSeverity::Information,
+            };
+            config_diags.entry(uri).or_default().push(Diagnostic {
+                range,
+                severity: Some(severity),
+                source: Some("Pyrefly".to_owned()),
+                message: error.get_message().into(),
+                data: serde_json::to_value(source).ok(),
+                ..Default::default()
+            });
+        }
+
+        let stale_uris: Vec<Uri> = published
+            .keys()
+            .filter(|uri| !config_diags.contains_key(*uri))
+            .cloned()
+            .collect();
+        for uri in stale_uris {
+            published.shift_remove(&uri);
+            self.connection.publish_diagnostics_for_uri(
+                uri,
+                Vec::new(),
+                None,
+                source,
+                self.diagnostic_markdown_support,
+            );
+        }
+        for (uri, diags) in config_diags {
+            let fingerprint = Self::workspace_diagnostics_fingerprint(&diags);
+            if published.get(&uri) != Some(&fingerprint) {
+                published.insert(uri.clone(), fingerprint);
+                self.connection.publish_diagnostics_for_uri(
+                    uri,
+                    diags,
+                    None,
+                    source,
+                    self.diagnostic_markdown_support,
+                );
             }
         }
     }
@@ -3234,6 +3344,7 @@ impl Server {
             open_files: OpenFiles::default(),
             files_saved_pending_baseline_prune: Mutex::new(HashMap::new()),
             published_workspace_diagnostics: Mutex::new(HashMap::new()),
+            published_config_diagnostics: Mutex::new(SmallMap::new()),
             unsaved_file_tracker: UnsavedFileTracker::new(),
             indexed_configs: Mutex::new(HashSet::new()),
             indexed_workspaces: Mutex::new(HashSet::new()),
@@ -3741,6 +3852,7 @@ impl Server {
         transaction: CommittingTransaction<'a>,
         telemetry: &mut TelemetryEvent,
     ) {
+        self.publish_config_diagnostics();
         let _lens_pause = self.pause_reference_code_lenses();
         self.state.commit_transaction(transaction, Some(telemetry));
     }
@@ -3752,6 +3864,7 @@ impl Server {
         telemetry: &mut TelemetryEvent,
         default_require: Require,
     ) -> Transaction<'a> {
+        self.publish_config_diagnostics();
         let _lens_pause = self.pause_reference_code_lenses();
         self.state
             .commit_transaction_downgrade(transaction, Some(telemetry), default_require)

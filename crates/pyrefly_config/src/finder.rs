@@ -6,9 +6,11 @@
  */
 
 use std::ffi::OsString;
+use std::fmt;
 use std::iter;
 use std::mem;
 use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use dupe::Dupe;
@@ -18,6 +20,7 @@ use pyrefly_python::module_path::ModulePath;
 use pyrefly_python::module_path::ModulePathDetails;
 use pyrefly_util::absolutize::Absolutize as _;
 use pyrefly_util::arc_id::ArcId;
+use pyrefly_util::lined_buffer::DisplayRange;
 use pyrefly_util::lock::Mutex;
 use pyrefly_util::upward_search::FileGroup;
 use pyrefly_util::upward_search::UpwardSearch;
@@ -32,19 +35,43 @@ use crate::config::ConfigFile;
 use crate::config::ConfigSource;
 use crate::error_kind::Severity;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConfigErrorLocation {
+    pub path: PathBuf,
+    pub range: Option<DisplayRange>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConfigError {
     severity: Severity,
-    msg: anyhow::Error,
+    msg: String,
+    diagnostic_message: Option<String>,
+    location: Option<ConfigErrorLocation>,
     /// Whether the error reports that the running Pyrefly is not the version that the project
     /// requires, which the CLI check reports with its own exit code.
     is_version_mismatch: bool,
 }
 
+impl fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.location {
+            Some(location) => write!(f, "{}: {}", location.path.display(), self.msg),
+            None => f.write_str(&self.msg),
+        }
+    }
+}
+
 impl ConfigError {
     pub fn error(msg: anyhow::Error) -> Self {
+        Self::error_message(format!("{msg:#}"))
+    }
+
+    fn error_message(msg: String) -> Self {
         Self {
             severity: Severity::Error,
             msg,
+            diagnostic_message: None,
+            location: None,
             is_version_mismatch: false,
         }
     }
@@ -52,7 +79,9 @@ impl ConfigError {
     pub fn warn(msg: anyhow::Error) -> Self {
         Self {
             severity: Severity::Warn,
-            msg,
+            msg: format!("{msg:#}"),
+            diagnostic_message: None,
+            location: None,
             is_version_mismatch: false,
         }
     }
@@ -60,36 +89,62 @@ impl ConfigError {
     pub(crate) fn version_mismatch(msg: anyhow::Error) -> Self {
         Self {
             severity: Severity::Error,
-            msg,
+            msg: format!("{msg:#}"),
+            diagnostic_message: None,
+            location: None,
             is_version_mismatch: true,
         }
+    }
+
+    pub(crate) fn with_diagnostic_message(mut self, message: String) -> Self {
+        self.diagnostic_message = Some(message);
+        self
+    }
+
+    pub(crate) fn with_location(mut self, path: PathBuf, range: Option<DisplayRange>) -> Self {
+        self.location = Some(ConfigErrorLocation { path, range });
+        self
+    }
+
+    pub(crate) fn with_default_path(mut self, path: &Path) -> Self {
+        if self.location.is_none() {
+            self.location = Some(ConfigErrorLocation {
+                path: path.to_path_buf(),
+                range: None,
+            });
+        }
+        self
     }
 
     pub fn print(&self) {
         match self.severity {
             Severity::Error => {
-                error!("{:#}", self.msg);
+                error!("{self}");
             }
             Severity::Warn => {
-                warn!("{:#}", self.msg);
+                warn!("{self}");
             }
             Severity::Hint | Severity::Info => {
-                info!("{:#}", self.msg);
+                info!("{self}");
             }
             Severity::Ignore => {}
         }
     }
 
-    pub(crate) fn context(self, context: String) -> Self {
-        ConfigError {
-            severity: self.severity,
-            msg: self.msg.context(context),
-            is_version_mismatch: self.is_version_mismatch,
+    pub(crate) fn context(mut self, context: String) -> Self {
+        self.msg = format!("{context}: {}", self.msg);
+        if let Some(message) = &mut self.diagnostic_message {
+            *message = format!("{context}: {message}");
         }
+        self
     }
 
     pub fn severity(&self) -> Severity {
         self.severity
+    }
+
+    pub fn location(&self) -> Option<&ConfigErrorLocation> {
+        self.location.as_ref()
     }
 
     pub fn is_version_mismatch(&self) -> bool {
@@ -97,7 +152,18 @@ impl ConfigError {
     }
 
     pub fn get_message(&self) -> String {
-        self.msg.to_string()
+        self.diagnostic_message
+            .as_ref()
+            .unwrap_or(&self.msg)
+            .clone()
+    }
+}
+
+fn push_unique_errors(accumulated: &mut Vec<ConfigError>, errors: Vec<ConfigError>) {
+    for error in errors {
+        if !accumulated.contains(&error) {
+            accumulated.push(error);
+        }
     }
 }
 
@@ -105,7 +171,7 @@ impl ConfigError {
 pub fn debug_log(errors: Vec<ConfigError>) {
     if enabled!(Level::DEBUG) {
         for e in errors {
-            debug!("{:#}", e.msg);
+            debug!("{e}");
         }
     }
 }
@@ -243,7 +309,7 @@ impl ConfigFinder {
                 ],
                 move |x| {
                     let (v, errors) = load(x);
-                    errors2.lock().extend(errors);
+                    push_unique_errors(&mut errors2.lock(), errors);
                     v
                 },
             ),
@@ -267,8 +333,13 @@ impl ConfigFinder {
         mem::take(&mut self.errors.lock())
     }
 
+    /// Return a snapshot of all currently retained errors without clearing them.
+    pub fn clone_errors(&self) -> Vec<ConfigError> {
+        self.errors.lock().clone()
+    }
+
     pub fn add_errors(&self, errors: Vec<ConfigError>) {
-        self.errors.lock().extend(errors);
+        push_unique_errors(&mut self.errors.lock(), errors);
     }
 
     /// Print and clear all accumulated config errors.
@@ -292,7 +363,7 @@ impl ConfigFinder {
             Ok(Some(x)) => return (self.file)(x, path),
             Ok(None) => {}
             Err(e) => {
-                self.errors.lock().push(ConfigError::error(e));
+                push_unique_errors(&mut self.errors.lock(), vec![ConfigError::error(e)]);
             }
         }
 
@@ -318,17 +389,7 @@ impl ConfigFinder {
         };
         // One run can synthesize configs for several module paths, and the same user-facing
         // warning may be produced for more than one of them; report it once.
-        {
-            let mut accumulated = self.errors.lock();
-            for error in errors {
-                if !accumulated
-                    .iter()
-                    .any(|existing| existing.get_message() == error.get_message())
-                {
-                    accumulated.push(error);
-                }
-            }
-        }
+        push_unique_errors(&mut self.errors.lock(), errors);
         (self.file)(config, path)
     }
 
@@ -339,5 +400,43 @@ impl ConfigFinder {
             self.print_errors();
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use tempfile::TempDir;
+
+    use crate::finder::*;
+
+    #[test]
+    fn test_clone_errors_deduplicates_without_draining() {
+        let root = TempDir::new().unwrap();
+        let (dir_a, dir_b) = (root.path().join("a"), root.path().join("b"));
+        for dir in [&dir_a, &dir_b] {
+            fs::create_dir_all(dir).unwrap();
+            fs::write(dir.join(ConfigFile::PYREFLY_FILE_NAME), "").unwrap();
+        }
+        let shared_error = ConfigError::error_message("broken".to_owned())
+            .with_location(root.path().join("workspace.toml"), None);
+        let err = shared_error.clone();
+        let finder = ConfigFinder::new(
+            Box::new(move |p| {
+                let config = ConfigFile {
+                    source: ConfigSource::FailedParse(p.to_path_buf()),
+                    ..Default::default()
+                };
+                (ArcId::new(config), vec![err.clone()])
+            }),
+            Box::new(|_, _| (ArcId::new(ConfigFile::default()), Vec::new())),
+            Box::new(|| {}),
+        );
+        let _ = finder.directory(&dir_a);
+        let _ = finder.directory(&dir_b);
+        assert_eq!(finder.clone_errors(), vec![shared_error.clone()]);
+        assert_eq!(finder.errors(), vec![shared_error]);
+        assert!(finder.clone_errors().is_empty());
     }
 }
