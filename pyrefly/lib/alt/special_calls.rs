@@ -14,6 +14,7 @@
 use std::iter;
 
 use pyrefly_config::error_kind::ErrorKind;
+use pyrefly_python::ast::Ast;
 use pyrefly_python::dunder;
 use pyrefly_types::callable::Param;
 use pyrefly_types::callable::Params;
@@ -23,6 +24,7 @@ use pyrefly_types::display::TypeDisplayContext;
 use pyrefly_types::env::TypeEnv;
 use pyrefly_types::function::FunctionKind;
 use pyrefly_types::known_class::KnownClass;
+use pyrefly_types::literal::Lit;
 use pyrefly_types::shaped_array::IntTuple;
 use pyrefly_types::shaped_array::IntTupleView;
 use pyrefly_types::shaped_array::is_tuple_carrier_shape_middle;
@@ -209,7 +211,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         &self,
         obj_arg: CallValue,
         name_arg: CallValue,
-        attr_name: &Name,
         default_arg: Option<CallValue>,
         callee_ty: Type,
         func_range: TextRange,
@@ -218,18 +219,41 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         errors: &ErrorCollector,
     ) -> Type {
         // Infer each argument once and reuse its type for validation and lookup.
-        // The receiver parameter is `object`, while the default contributes to
-        // the result and needs the call's contextual hint.
         let obj_ty = obj_arg.infer(self, errors);
         let name_ty = name_arg.infer(self, errors);
-        let default = default_arg.map(|arg| (arg.infer_with_hint(self, hint, errors), arg.range()));
         let attr_range = name_arg.range();
+        // The attribute is known when the name's type is a string literal, whether the name is
+        // written as one or comes from a `Final` constant or a `Literal` annotation.
+        let attr_ty = match &name_ty {
+            Type::Literal(lit)
+                if let Lit::Str(name) = &lit.value
+                    && matches!(obj_ty, Type::ClassType(_))
+                    && let attr_name = Name::new(name.as_str())
+                    && !Ast::is_mangled_attr(&attr_name) =>
+            {
+                // Hook or descriptor errors make refinement unavailable, but do not invalidate
+                // the call.
+                let lookup_errors = self.error_collector();
+                let attr_ty =
+                    self.attr_infer_for_type(&obj_ty, &attr_name, attr_range, &lookup_errors, None);
+                (lookup_errors.is_empty() && !attr_ty.is_error()).then_some(attr_ty)
+            }
+            _ => None,
+        };
         let mut args = vec![
             CallArg::ty(&obj_ty, obj_arg.range()),
             CallArg::ty(&name_ty, attr_range),
         ];
-        if let Some((ty, range)) = &default {
-            args.push(CallArg::ty(ty, *range));
+        // A default that contributes to the refined result needs the call's contextual hint.
+        // Otherwise it is an ordinary argument, inferred against the overloads' parameters.
+        let default_ty = default_arg
+            .filter(|_| attr_ty.is_some())
+            .map(|arg| arg.infer_with_hint(self, hint, errors));
+        if let Some(arg) = default_arg {
+            args.push(match &default_ty {
+                Some(ty) => CallArg::ty(ty, arg.range()),
+                None => CallArg::Arg(arg),
+            });
         }
         let fallback = self
             .freeform_call_infer(
@@ -242,20 +266,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 errors,
             )
             .ty;
-        if !matches!(obj_ty, Type::ClassType(_)) {
-            return fallback;
-        }
-        // Hook or descriptor errors make refinement unavailable, but do not invalidate the call.
-        let lookup_errors = self.error_collector();
-        let attr_ty =
-            self.attr_infer_for_type(&obj_ty, attr_name, attr_range, &lookup_errors, None);
-        if !lookup_errors.is_empty() || attr_ty.is_error() {
-            return fallback;
-        }
-        if let Some((default_ty, _)) = default {
-            self.unions(vec![attr_ty, default_ty])
-        } else {
-            attr_ty
+        match (attr_ty, default_ty) {
+            (Some(attr_ty), Some(default_ty)) => self.unions(vec![attr_ty, default_ty]),
+            (Some(attr_ty), None) => attr_ty,
+            (None, _) => fallback,
         }
     }
 

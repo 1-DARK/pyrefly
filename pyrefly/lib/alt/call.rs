@@ -11,7 +11,6 @@ use std::sync::Arc;
 
 use itertools::Itertools;
 use pyrefly_config::error_kind::ErrorKind;
-use pyrefly_python::ast::Ast;
 use pyrefly_python::dunder;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModuleStyle;
@@ -4019,10 +4018,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 }
                 Some(CalleeKind::Function(FunctionKind::Def(func)))
                     if func.has_toplevel_qname(self, "builtins", "getattr")
-                        && callee.expr.arguments.keywords.is_empty()
-                        && let Some(Expr::StringLiteral(attr_literal)) = callee.expr.arguments.args.get(1)
-                        && let attr_name = Name::new(attr_literal.value.to_string())
-                        && !Ast::is_mangled_attr(&attr_name) =>
+                        && callee.expr.arguments.keywords.is_empty() =>
                 {
                     let (obj, name, default) = match args.as_slice() {
                         [CallArg::Arg(obj), CallArg::Arg(name)] => (*obj, *name, None),
@@ -4035,7 +4031,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     self.call_getattr(
                         obj,
                         name,
-                        &attr_name,
                         default,
                         ty.clone(),
                         callee.expr.func.range(),

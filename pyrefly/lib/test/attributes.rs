@@ -2677,6 +2677,44 @@ def test(foo: Foo, attr_name: str) -> None:
 );
 
 testcase!(
+    test_builtin_getattr_literal_typed_attribute_name,
+    r#"
+from typing import Any, Final, Literal, assert_type
+
+X: Final = "x"
+MANGLED: Final = "__x"
+
+class Foo:
+    x: int
+    y: str
+    __x: int
+
+    def __init__(self) -> None:
+        pass
+
+def test(foo: Foo, x: Literal["x"], x_or_y: Literal["x", "y"]) -> None:
+    assert_type(getattr(foo, X), int)
+    assert_type(getattr(foo, x, None), int | None)
+    assert_type(getattr(foo, x_or_y), Any)
+    assert_type(getattr(foo, MANGLED), Any)
+    "#,
+);
+
+testcase!(
+    test_builtin_getattr_unrefined_default_is_plain_argument,
+    TestEnv::new().enable_partially_unknown_type_error(),
+    r#"
+from typing import Collection
+
+class Foo:
+    pass
+
+def test(foo: Foo, name: str) -> None:
+    x: Collection = getattr(foo, name, [])
+    "#,
+);
+
+testcase!(
     test_builtin_getattr_mangled_attribute_name,
     r#"
 from typing import Any, assert_type
