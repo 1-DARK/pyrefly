@@ -15,3 +15,4 @@
   9:12-16: builtins.int
     unnarrowed: typing.Optional[builtins.int] (mismatch)
   9:12-13: typing.Tuple[typing.Optional[builtins.int], builtins.str]
+  9:14-15: Literal[0] -> builtins.int

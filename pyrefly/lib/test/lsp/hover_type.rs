@@ -864,3 +864,54 @@ fn lambda_body_records_its_type() {
         .map(|t| t.display_with(&transaction.type_env(handle)).to_string());
     assert_eq!(body.as_deref(), Some("int"));
 }
+
+/// The types recorded for each occurrence of `needle` in `code`, in order.
+fn traced_types(code: &'static str, needle: &str) -> Vec<Option<String>> {
+    let (handles, state) =
+        mk_multi_file_state_assert_no_errors(&[("main", code)], Require::Everything);
+    let handle = handles.get("main").unwrap();
+    let transaction = state.transaction();
+    code.match_indices(needle)
+        .map(|(start, _)| {
+            let range = TextRange::at(
+                TextSize::new(start as u32),
+                TextSize::new(needle.len() as u32),
+            );
+            transaction
+                .get_type_trace(handle, range)
+                .map(|t| t.display_with(&transaction.type_env(handle)).to_string())
+        })
+        .collect()
+}
+
+#[test]
+fn narrowed_literal_index_records_its_type() {
+    // A narrowed facet answers without the index, which still records its type.
+    let code = r#"
+def f(d: dict[str, int | None], t: tuple[object, ...]) -> None:
+    if d["k"] is not None:
+        d["k"]
+    if isinstance(t[-1], int):
+        t[-1]
+"#;
+    assert_eq!(
+        traced_types(code, "\"k\""),
+        vec![Some("Literal['k']".to_owned()); 2]
+    );
+    assert_eq!(
+        traced_types(code, "-1"),
+        vec![Some("Literal[-1]".to_owned()); 2]
+    );
+}
+
+#[test]
+fn getattr_literal_name_records_its_type() {
+    let code = r#"
+def f(o: object) -> None:
+    getattr(o, "name", None)
+"#;
+    assert_eq!(
+        traced_types(code, "\"name\""),
+        vec![Some("Literal['name']".to_owned())]
+    );
+}

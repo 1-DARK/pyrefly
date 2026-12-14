@@ -4024,9 +4024,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         && let attr_name = Name::new(attr_literal.value.to_string())
                         && !Ast::is_mangled_attr(&attr_name) =>
                 {
-                    let (obj, default) = match args.as_slice() {
-                        [CallArg::Arg(obj), CallArg::Arg(_)] => (*obj, None),
-                        [CallArg::Arg(obj), CallArg::Arg(_), CallArg::Arg(default)] => (*obj, Some(*default)),
+                    let (obj, name, default) = match args.as_slice() {
+                        [CallArg::Arg(obj), CallArg::Arg(name)] => (*obj, *name, None),
+                        [CallArg::Arg(obj), CallArg::Arg(name), CallArg::Arg(default)] => (*obj, *name, Some(*default)),
                         _ => return self.freeform_call_infer(
                             ty.clone(), &args, &kws, callee.expr.func.range(),
                             callee.expr.arguments.range(), hint, errors,
@@ -4034,8 +4034,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     };
                     self.call_getattr(
                         obj,
+                        name,
                         &attr_name,
-                        attr_literal.range(),
                         default,
                         ty.clone(),
                         callee.expr.func.range(),

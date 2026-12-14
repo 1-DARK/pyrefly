@@ -3347,6 +3347,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         type_form_context: TypeFormContext<'_>,
         errors: &ErrorCollector,
     ) -> TypeInfo {
+        // A narrowed facet answers without looking at a literal index, which still records its
+        // type like any other expression.
+        if int_from_slice(slice).is_some() || matches!(slice, Expr::StringLiteral(_)) {
+            self.expr_infer(slice, errors);
+        }
         if let Some(idx) = int_from_slice(slice) {
             TypeInfo::at_facet(base, &FacetKind::Index(idx), || {
                 self.subscript_infer_for_type_with_key_present(

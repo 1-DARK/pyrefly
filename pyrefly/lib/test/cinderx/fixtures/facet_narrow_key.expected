@@ -14,3 +14,4 @@
   15:12-18: builtins.int
     unnarrowed: typing.Optional[builtins.int] (mismatch)
   15:12-13: facet_narrow_key.MyDict
+  15:14-17: Literal['x'] -> builtins.str

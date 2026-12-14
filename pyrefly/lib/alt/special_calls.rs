@@ -23,7 +23,6 @@ use pyrefly_types::display::TypeDisplayContext;
 use pyrefly_types::env::TypeEnv;
 use pyrefly_types::function::FunctionKind;
 use pyrefly_types::known_class::KnownClass;
-use pyrefly_types::literal::Lit;
 use pyrefly_types::shaped_array::IntTuple;
 use pyrefly_types::shaped_array::IntTupleView;
 use pyrefly_types::shaped_array::is_tuple_carrier_shape_middle;
@@ -209,8 +208,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     pub(crate) fn call_getattr(
         &self,
         obj_arg: CallValue,
+        name_arg: CallValue,
         attr_name: &Name,
-        attr_range: TextRange,
         default_arg: Option<CallValue>,
         callee_ty: Type,
         func_range: TextRange,
@@ -222,8 +221,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // The receiver parameter is `object`, while the default contributes to
         // the result and needs the call's contextual hint.
         let obj_ty = obj_arg.infer(self, errors);
+        let name_ty = name_arg.infer(self, errors);
         let default = default_arg.map(|arg| (arg.infer_with_hint(self, hint, errors), arg.range()));
-        let name_ty = Lit::Str(attr_name.as_str().into()).to_implicit_type();
+        let attr_range = name_arg.range();
         let mut args = vec![
             CallArg::ty(&obj_ty, obj_arg.range()),
             CallArg::ty(&name_ty, attr_range),
