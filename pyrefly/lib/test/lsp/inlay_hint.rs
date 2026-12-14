@@ -393,6 +393,56 @@ def wrapper() -> None:
 }
 
 #[test]
+fn test_annotation_edit_with_function_local_type() {
+    for (code, expected_label) in [
+        (
+            r#"
+from typing import Self
+
+def outer() -> None:
+    class Local:
+        def echo(self, value: Self):
+            return value
+    obj = Local()
+    obj.echo(obj)
+"#,
+            " -> Self",
+        ),
+        (
+            r#"
+from typing import TypeAlias
+
+def outer() -> None:
+    class Local: ...
+    Choice: TypeAlias = Local | int
+    def echo(value: Choice):
+        return value
+    echo(Local())
+"#,
+            " -> Choice",
+        ),
+    ] {
+        let (handles, state) =
+            mk_multi_file_state_assert_no_errors(&[("main", code)], Require::Exports);
+        let hints = state
+            .transaction()
+            .inlay_hints(&handles["main"], Default::default(), Default::default())
+            .unwrap();
+        let [hint] = hints.as_slice() else {
+            panic!("expected one hint for {code}");
+        };
+        let label: String = hint
+            .label_parts
+            .iter()
+            .map(|(text, _)| text.as_str())
+            .collect();
+        assert_eq!(label, expected_label, "label for {code}");
+        // The inferred type contains a local class, but the annotation does not need its name.
+        assert!(hint.edits.is_none(), "edits for {code}");
+    }
+}
+
+#[test]
 fn test_constructor_inlay_hint() {
     let code = r#"
 x = int()
