@@ -30,11 +30,17 @@ struct ModuleIdentity {
     path: ModulePath,
 }
 
+impl ModuleIdentity {
+    /// The fields that `ModuleKey` compares, in the order it compares them.
+    fn key_eq(&self) -> (ModuleName, ModulePath) {
+        (self.name, self.path.to_key_eq())
+    }
+}
+
 /// Hashes only what `ModuleKey` compares, so that keys that compare equal have the same hash.
 impl Hash for ModuleIdentity {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        self.name.hash(state);
-        self.path.to_key_eq().hash(state);
+        self.key_eq().hash(state);
     }
 }
 
@@ -90,8 +96,7 @@ impl Hash for ModuleKey {
 
 impl PartialEq for ModuleKey {
     fn eq(&self, other: &Self) -> bool {
-        self.0 == other.0
-            || (self.name() == other.name() && self.path().to_key_eq() == other.path().to_key_eq())
+        self.0 == other.0 || self.0.key_eq() == other.0.key_eq()
     }
 }
 
@@ -108,9 +113,7 @@ impl Ord for ModuleKey {
         if self.0 == other.0 {
             return Ordering::Equal;
         }
-        self.name()
-            .cmp(&other.name())
-            .then_with(|| self.path().to_key_eq().cmp(&other.path().to_key_eq()))
+        self.0.key_eq().cmp(&other.0.key_eq())
     }
 }
 
