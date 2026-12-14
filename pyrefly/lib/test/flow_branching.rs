@@ -7939,3 +7939,22 @@ def item_narrowed_by_base(d: dict[str, int | None], flag: bool) -> None:
     assert_type(d["k"], Literal[1])
     "#,
 );
+
+// https://github.com/pyrefly-org/pyrefly/issues/5763
+testcase!(
+    test_walrus_in_later_and_operand_keeps_earlier_narrow,
+    r#"
+from typing import assert_type
+
+class C: ...
+def find() -> C | None: ...
+
+def f(flag: bool) -> None:
+    c = find()
+    if c is None:
+        return
+    if flag and (c := find()) is None:
+        return
+    assert_type(c, C)
+    "#,
+);
