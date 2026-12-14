@@ -980,7 +980,7 @@ impl ArgMap {
         self.arg_to_param.get(&argument)?.name.as_ref()
     }
 
-    fn insert(
+    pub(crate) fn insert(
         &mut self,
         argument: ArgumentKey,
         ty: Type,

@@ -2591,3 +2591,55 @@ def f():
 assert_type(f(), C[Any])
     "#,
 );
+
+// A constructor that no method checks still accepts any arguments, but they must be inferred.
+testcase!(
+    test_constructor_arguments_inferred_without_checked_constructor,
+    r#"
+from typing import Any, Callable
+
+Base: Any = object
+
+class Foo(Base):
+    pass
+
+class Meta(type):
+    def __call__(cls, *args, **kwargs): ...
+
+class Bar(Base, metaclass=Meta):
+    pass
+
+class Baz:
+    __init__: Callable[..., None]
+
+Foo(1 + "a")  # E: `+` is not supported between `Literal[1]` and `Literal['a']`
+Foo(x=1 + "a")  # E: `+` is not supported between `Literal[1]` and `Literal['a']`
+Foo(*1)  # E: Type `Literal[1]` is not iterable
+Foo(**1)  # E: Expected argument after ** to be a mapping, got: Literal[1]
+Bar(1 + "a")  # E: `+` is not supported between `Literal[1]` and `Literal['a']`
+Baz(1 + "a")  # E: `+` is not supported between `Literal[1]` and `Literal['a']`
+
+def f(cls: type[Foo]) -> None:
+    cls(1 + "a")  # E: `+` is not supported between `Literal[1]` and `Literal['a']`
+    "#,
+);
+
+// Like a call to `Any`, a constructor that no method checks accepts arguments of unknown type.
+testcase!(
+    test_unchecked_constructor_accepts_unknown_arguments,
+    TestEnv::new().enable_unknown_argument_type_error(),
+    r#"
+from typing import Any
+
+Base: Any = object
+
+class Foo(Base):
+    pass
+
+def untyped(x):
+    return x
+
+Foo(untyped(1))
+Foo(x=untyped(1))
+    "#,
+);

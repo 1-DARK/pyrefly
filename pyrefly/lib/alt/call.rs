@@ -97,6 +97,7 @@ use crate::error::collector::ModuleDiagnostics;
 use crate::error::context::ErrorContext;
 use crate::error::context::TypeCheckContext;
 use crate::error::context::TypeCheckKind;
+use crate::solver::solver::ArgumentKey;
 use crate::solver::solver::OverloadTable;
 use crate::solver::solver::QuantifiedHandle;
 use crate::solver::solver::TypeVarSpecializationError;
@@ -2071,32 +2072,34 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 self.record_resolved_trace(arguments_range, &init_method);
             }
         }
+        // When no constructor method checked the arguments, the constructor is unknown (for
+        // example, it is inherited from an `Any` base), so the arguments are inferred as for a
+        // call to `Any`, which reports errors inside them and records their types.
+        let constructor_argmap = constructor_argmap.unwrap_or_else(|| {
+            self.call_infer_with_callee_range(
+                CallTarget::Any(AnyStyle::Implicit),
+                args,
+                keywords,
+                arguments_range,
+                None,
+                &arg_errors,
+                &errors,
+                &return_errors,
+                context,
+                None,
+                None,
+            )
+            .argmap
+        });
         if class_metadata.is_pydantic_model()
             && let Some(dataclass) = class_metadata.dataclass_metadata()
         {
-            // Without a checked constructor call, an erased initializer needs one gradual pass.
-            let argmap = constructor_argmap.get_or_insert_with(|| {
-                self.call_infer(
-                    CallTarget::Callable(TargetWithTParams(
-                        None,
-                        Callable::list(ParamList::everything(), self.heap.mk_none()),
-                    )),
-                    args,
-                    keywords,
-                    arguments_range,
-                    &self.error_swallower(),
-                    None,
-                    None,
-                    None,
-                )
-                .argmap
-            });
             self.check_pydantic_argument_constraints(
                 cls.class_object(),
                 dataclass,
                 args,
                 keywords,
-                argmap,
+                &constructor_argmap,
                 &errors,
             );
         }
@@ -2792,10 +2795,17 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             ),
             CallTarget::Any(style) => {
                 // Any callees validate splat shape without applying argument-quality policy.
-                for arg in args {
+                let mut argmap = ArgMap::new();
+                for (index, arg) in args.iter().enumerate() {
                     match arg {
                         CallArg::Arg(value) => {
-                            value.infer(self, errors);
+                            let ty = value.infer(self, errors);
+                            argmap.insert(
+                                ArgumentKey::Positional(index),
+                                Type::Any(style),
+                                None,
+                                Some(ty),
+                            );
                         }
                         CallArg::Star(value, range) => {
                             let ty = value.infer(self, errors);
@@ -2803,9 +2813,16 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         }
                     }
                 }
-                for keyword in keywords {
+                for (index, keyword) in keywords.iter().enumerate() {
                     let ty = keyword.value.infer(self, errors);
-                    if keyword.arg.is_none() {
+                    if keyword.arg.is_some() {
+                        argmap.insert(
+                            ArgumentKey::Keyword(index),
+                            Type::Any(style),
+                            None,
+                            Some(ty),
+                        );
+                    } else {
                         self.unpack_keyword_argument(
                             &ty,
                             keyword.value.range(),
@@ -2815,7 +2832,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         );
                     }
                 }
-                CallOutcome::of_ty(Type::Any(style))
+                CallOutcome {
+                    ty: Type::Any(style),
+                    overload_table: OverloadTable::default(),
+                    argmap,
+                }
             }
         };
         let CallOutcome {
