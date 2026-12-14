@@ -700,7 +700,6 @@ impl TArgs {
                 // An alias reference's only type payload is its stored arguments; replace them
                 // with this access's arguments for deferred substitution.
                 if let TypeAliasData::Ref(r) = &mut **ta {
-                    // Store targs so they can be applied when the value is looked up.
                     r.args = Some(self.clone().without_specialization());
                 } else {
                     unreachable!("guarded by matches! above");
@@ -1066,8 +1065,12 @@ pub enum Forallable {
 
 impl Forallable {
     pub fn forall(mut self, tparams: Arc<TParams>) -> Type {
-        if let Self::Function(func) = &mut self {
-            func.initialize_unresolved_imports(Some(tparams.as_ref()));
+        match &mut self {
+            Self::Function(func) => func.initialize_unresolved_imports(Some(tparams.as_ref())),
+            Self::TypeAlias(TypeAliasData::Value(alias)) => {
+                alias.is_generic.0 |= !tparams.is_empty();
+            }
+            Self::Callable(_) | Self::TypeAlias(TypeAliasData::Ref(_)) => {}
         }
         if tparams.is_empty() {
             self.as_type()

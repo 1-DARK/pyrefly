@@ -23,6 +23,7 @@ use crate::types::Type;
 /// in equality, hashing, ordering, and type-equality comparisons.
 /// `IdentityIgnored<T>` always compares as equal, hashes as a no-op, and
 /// orders as `Equal` — making it transparent to all identity checks.
+/// Type visitors do not traverse this data.
 ///
 /// This is useful for attaching auxiliary data (e.g. closure caches) to
 /// types that derive `PartialEq`, `Hash`, `Ord`, etc. without affecting
