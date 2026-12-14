@@ -188,15 +188,18 @@ from numpy._core.shape_base import (
     unstack as unstack,
     vstack as vstack,
 )
+from numpy._globals import _NoValueType
 from numpy._pytesttester import PytestTester
 from numpy._shapes import (
     compress_shape,
     diag_extent,
     diag_matrix_shape,
     diagonal_shape,
+    diff_shape,
     dot_shape,
     expand_dims_shape,
     flatten_shape,
+    gradual_extents,
     matmul_shape,
     matvec_shape,
     nonzero_shapes,
@@ -214,7 +217,14 @@ from numpy._shapes import (
     vecdot_shape,
     vecmat_shape,
 )
-from numpy._typing import _ArrayLikeInt_co, _ScalarLike_co, ArrayLike, DTypeLike
+from numpy._typing import (
+    _ArrayLike,
+    _ArrayLikeInt_co,
+    _ScalarLike_co,
+    ArrayLike,
+    DTypeLike,
+    NDArray,
+)
 from numpy._typing._extended_precision import (
     complex256 as complex256,
     float128 as float128,
@@ -249,7 +259,6 @@ from numpy.lib._function_base_impl import (
     corrcoef as corrcoef,
     cov as cov,
     delete as delete,
-    diff as diff,
     digitize as digitize,
     extract as extract,
     flip as flip,
@@ -2245,6 +2254,153 @@ def diag[T: _ScalarLike_co](
 def diag(
     v: Sequence[_ScalarLike_co] | Sequence[Sequence[_ScalarLike_co]], k: int = 0
 ) -> ndarray: ...
+@overload
+def diff[T](
+    a: T,
+    n: Literal[0],
+    axis: SupportsIndex = -1,
+    prepend: ArrayLike | _NoValueType = ...,
+    append: ArrayLike | _NoValueType = ...,
+) -> T: ...
+@overload
+def diff[
+    S: _Shape,
+    Scalar: number | bool_ | timedelta64 | object_,
+    N: Int = 1,
+    Axis: Flag[int] = -1,
+](
+    a: ndarray[S, dtype[Scalar]],
+    n: N = 1,
+    axis: Axis = -1,
+    prepend: _NoValueType = ...,
+    append: _NoValueType = ...,
+) -> ndarray[diff_shape(S, N, Axis), dtype[Scalar]]: ...
+@overload
+def diff[S: _Shape, N: Int = 1, Axis: Flag[int] = -1](
+    a: ndarray[S, dtype[datetime64]],
+    n: N = 1,
+    axis: Axis = -1,
+    prepend: _NoValueType = ...,
+    append: _NoValueType = ...,
+) -> ndarray[diff_shape(S, N, Axis), dtype[timedelta64]]: ...
+@overload
+def diff[S: _Shape, Scalar: number | bool_ | timedelta64 | object_](
+    a: ndarray[S, dtype[Scalar]],
+    n: int = 1,
+    axis: SupportsIndex = -1,
+    prepend: _NoValueType = ...,
+    append: _NoValueType = ...,
+) -> ndarray[gradual_extents(S), dtype[Scalar]]: ...
+@overload
+def diff[S: _Shape](
+    a: ndarray[S, dtype[datetime64]],
+    n: int = 1,
+    axis: SupportsIndex = -1,
+    prepend: _NoValueType = ...,
+    append: _NoValueType = ...,
+) -> ndarray[gradual_extents(S), dtype[timedelta64]]: ...
+
+# Unlike `diag`, these keep a gradual parameter shape: without them, arrays of
+# unknown rank such as `npt.NDArray[np.float64]` lose their dtype.
+@overload
+def diff[Scalar: number | bool_ | timedelta64 | object_](
+    a: ndarray[IntTuple, dtype[Scalar]],
+    n: int = 1,
+    axis: SupportsIndex = -1,
+    prepend: _NoValueType = ...,
+    append: _NoValueType = ...,
+) -> ndarray[IntTuple, dtype[Scalar]]: ...
+@overload
+def diff(
+    a: ndarray[IntTuple, dtype[datetime64]],
+    n: int = 1,
+    axis: SupportsIndex = -1,
+    prepend: _NoValueType = ...,
+    append: _NoValueType = ...,
+) -> ndarray[IntTuple, dtype[timedelta64]]: ...
+@overload
+def diff[S: _Shape](
+    a: ndarray[S],
+    n: int = 1,
+    axis: SupportsIndex = -1,
+    prepend: ArrayLike | _NoValueType = ...,
+    append: ArrayLike | _NoValueType = ...,
+) -> ndarray[gradual_extents(S)]: ...
+
+# These restate NumPy's own fallbacks, including its approximation that a
+# dynamic order is nonzero.
+@overload
+def diff[Scalar: inexact | timedelta64 | object_](
+    a: _ArrayLike[Scalar],
+    n: int = 1,
+    axis: SupportsIndex = -1,
+    prepend: ArrayLike | _NoValueType = ...,
+    append: ArrayLike | _NoValueType = ...,
+) -> NDArray[Scalar]: ...
+@overload
+def diff(
+    a: _ArrayLike[datetime64],
+    n: int = 1,
+    axis: SupportsIndex = -1,
+    prepend: ArrayLike | _NoValueType = ...,
+    append: ArrayLike | _NoValueType = ...,
+) -> NDArray[timedelta64]: ...
+@overload
+def diff(
+    a: Sequence[int],
+    n: int = 1,
+    axis: SupportsIndex = -1,
+    prepend: ArrayLike | _NoValueType = ...,
+    append: ArrayLike | _NoValueType = ...,
+) -> ndarray[[int], dtype[intp]]: ...
+@overload
+def diff(
+    a: Sequence[Sequence[int]],
+    n: int = 1,
+    axis: SupportsIndex = -1,
+    prepend: ArrayLike | _NoValueType = ...,
+    append: ArrayLike | _NoValueType = ...,
+) -> ndarray[[int, int], dtype[intp]]: ...
+@overload
+def diff(
+    a: list[float],
+    n: int = 1,
+    axis: SupportsIndex = -1,
+    prepend: ArrayLike | _NoValueType = ...,
+    append: ArrayLike | _NoValueType = ...,
+) -> ndarray[[int], dtype[float64]]: ...
+@overload
+def diff(
+    a: Sequence[list[float]],
+    n: int = 1,
+    axis: SupportsIndex = -1,
+    prepend: ArrayLike | _NoValueType = ...,
+    append: ArrayLike | _NoValueType = ...,
+) -> ndarray[[int, int], dtype[float64]]: ...
+@overload
+def diff(
+    a: list[complex],
+    n: int = 1,
+    axis: SupportsIndex = -1,
+    prepend: ArrayLike | _NoValueType = ...,
+    append: ArrayLike | _NoValueType = ...,
+) -> ndarray[[int], dtype[complex128]]: ...
+@overload
+def diff(
+    a: Sequence[list[complex]],
+    n: int = 1,
+    axis: SupportsIndex = -1,
+    prepend: ArrayLike | _NoValueType = ...,
+    append: ArrayLike | _NoValueType = ...,
+) -> ndarray[[int, int], dtype[complex128]]: ...
+@overload
+def diff(
+    a: ArrayLike,
+    n: int = 1,
+    axis: SupportsIndex = -1,
+    prepend: ArrayLike | _NoValueType = ...,
+    append: ArrayLike | _NoValueType = ...,
+) -> NDArray[Any]: ...
 @overload
 def arange[N: IntVar](
     stop: Int[N],

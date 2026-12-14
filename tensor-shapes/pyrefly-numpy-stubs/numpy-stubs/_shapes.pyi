@@ -27,6 +27,41 @@ def diag_extent(n: Int, k: Int) -> Int:
     return n + abs(k)
 
 @type_shape_dsl_function
+def diff_shape(shape: IntTuple, order: Int, axis: int) -> IntTuple:
+    if dsl.is_concrete_int(order):
+        if order == 0:
+            return shape
+        if order < 0:
+            return dsl.Invalid("diff order must be non-negative")
+
+    rank = len(shape)
+    if axis < 0 - rank or axis >= rank:
+        if dsl.is_concrete_int(order):
+            return dsl.Invalid("diff axis out of bounds")
+        # A zero order returns the input before NumPy inspects the axis.
+        return shape
+    if axis < 0:
+        normalized_axis = axis + rank
+    else:
+        normalized_axis = axis
+
+    extent = shape[normalized_axis]
+    if dsl.is_concrete_int(extent) and dsl.is_concrete_int(order):
+        if extent < order:
+            length = extent - extent
+        else:
+            length = extent - order
+    else:
+        length = dsl.Int.gradual()
+    return dsl.IntTuple(
+        length if index == normalized_axis else shape[index] for index in range(rank)
+    )
+
+@type_shape_dsl_function
+def gradual_extents(shape: IntTuple) -> IntTuple:
+    return dsl.IntTuple((dsl.Int.gradual() for _ in range(len(shape))))
+
+@type_shape_dsl_function
 def repeat_shape(shape: IntTuple, repeats: Int, axis: int | None) -> IntTuple:
     if dsl.is_concrete_int(repeats) and repeats < 0:
         return dsl.Invalid("repeats may not contain negative values")
