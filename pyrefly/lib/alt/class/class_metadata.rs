@@ -5,6 +5,8 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use std::iter;
+
 use dupe::Dupe;
 use dupe::IterDupedExt;
 use itertools::Itertools;
@@ -695,7 +697,30 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 })
             })
             .collect::<Vec<_>>();
-        if !keywords.is_empty() && metaclass.is_some() {
+        // A metaclass can consume class keywords only through its own `__new__` (or a
+        // `@dataclass_transform` metaclass stub that omits `__new__`, or an `Any`/unresolved
+        // metaclass base). `type.__new__` passes all class keywords to `__init_subclass__`, and
+        // `ABCMeta.__new__` forwards them to `type`.
+        if !keywords.is_empty()
+            && metaclass.is_some_and(|metaclass| {
+                let metaclass_metadata = self.get_metadata_for_class(metaclass.class_object());
+                metaclass_metadata.has_base_any()
+                    || metaclass_metadata.dataclass_transform_metadata().is_some()
+                    || iter::once(metaclass)
+                        .chain(
+                            self.get_mro_for_class(metaclass.class_object())
+                                .ancestors_no_object(),
+                        )
+                        .map(ClassType::class_object)
+                        .take_while(|cls| !cls.is(KnownClass::Type))
+                        .any(|cls| {
+                            !cls.is(KnownClass::AbcMeta)
+                                && self
+                                    .get_class_fields(cls)
+                                    .is_some_and(|fields| fields.contains(&dunder::NEW))
+                        })
+            })
+        {
             return;
         }
         // `__init_subclass__` runs as `super().__init_subclass__` from the class

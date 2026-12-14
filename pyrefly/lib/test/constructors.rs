@@ -950,11 +950,10 @@ class Child(Base, abstract=True): ...
 
 // https://github.com/pyrefly-org/pyrefly/issues/5917
 testcase!(
-    bug = "No `__init_subclass__` check when the metaclass passes keywords on to `type`",
     test_init_subclass_metaclass_forwards_keywords,
     r#"
 from abc import ABC, ABCMeta
-from typing import Protocol, dataclass_transform
+from typing import Any, Protocol, dataclass_transform
 
 class Foo(ABC):
     def __init_subclass__(cls, asdf: int) -> None:
@@ -978,13 +977,13 @@ class Quux(metaclass=InitMeta):
     def __init_subclass__(cls, asdf: int) -> None:
         pass
 
-class A(Foo, asdfasdf=1): ...
-class B(Foo, asdf=""): ...
-class C(Bar, asdfasdf=1): ...
-class D(Bar, asdf=""): ...
-class E(Baz, asdf=""): ...
+class A(Foo, asdfasdf=1): ...  # E: Missing argument `asdf`  # E: Unexpected keyword argument `asdfasdf`
+class B(Foo, asdf=""): ...  # E: Argument `Literal['']` is not assignable to parameter `asdf` with type `int`
+class C(Bar, asdfasdf=1): ...  # E: Missing argument `asdf`  # E: Unexpected keyword argument `asdfasdf`
+class D(Bar, asdf=""): ...  # E: Argument `Literal['']` is not assignable to parameter `asdf` with type `int`
+class E(Baz, asdf=""): ...  # E: Argument `Literal['']` is not assignable to parameter `asdf` with type `int`
 class F(Foo, asdf=1): ...
-class G(Quux, asdf=""): ...
+class G(Quux, asdf=""): ...  # E: Argument `Literal['']` is not assignable to parameter `asdf` with type `int`
 
 class AbstractMeta(ABCMeta):
     def __new__(cls, name, bases, namespace, abstract: bool = False):
@@ -1012,6 +1011,14 @@ class Model(metaclass=TransformMeta):
         pass
 
 class J(Model, frozen=True): ...
+
+class AnyMeta(Any): ...
+
+class AnyBase(metaclass=AnyMeta):
+    def __init_subclass__(cls) -> None:
+        pass
+
+class K(AnyBase, foo=1): ...
     "#,
 );
 
