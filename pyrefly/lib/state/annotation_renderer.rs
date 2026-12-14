@@ -77,14 +77,7 @@ impl<'a, 'state> AnnotationRenderer<'a, 'state> {
 
     pub(crate) fn render(&self, ty: &Type) -> Option<RenderedAnnotation> {
         let env = self.transaction.type_env(self.handle);
-        // Function-local definitions have no valid module-qualified source name.
-        if ty.any(|ty| {
-            ty.qname(&env)
-                .is_some_and(|qname| qname.parent().has_function_ancestor())
-        }) {
-            return None;
-        }
-        self.render_parts(&ty.get_annotation_parts(&env))
+        self.render_parts(&ty.get_annotation_parts_for_edit(&env)?)
     }
 
     /// Returns `None` for ambiguous references or dependencies on stub-only modules.

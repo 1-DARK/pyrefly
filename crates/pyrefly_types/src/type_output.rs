@@ -110,13 +110,18 @@ pub enum AnnotationPart {
 pub(crate) struct AnnotationOutput<'a> {
     parts: Vec<AnnotationPart>,
     context: &'a TypeDisplayContext<'a>,
+    reject_function_local_qnames: bool,
 }
 
 impl<'a> AnnotationOutput<'a> {
-    pub(crate) fn new(context: &'a TypeDisplayContext<'a>) -> Self {
+    pub(crate) fn new(
+        context: &'a TypeDisplayContext<'a>,
+        reject_function_local_qnames: bool,
+    ) -> Self {
         Self {
             parts: Vec::new(),
             context,
+            reject_function_local_qnames,
         }
     }
 
@@ -152,6 +157,9 @@ impl TypeOutput for AnnotationOutput<'_> {
     }
 
     fn write_qname(&mut self, qname: &QName) -> fmt::Result {
+        if self.reject_function_local_qnames && qname.parent().has_function_ancestor() {
+            return Err(fmt::Error);
+        }
         let name = qname.name_relative_to_module();
         if self.context.qname_needs_module(qname) {
             self.write_reference(qname.module_name(), &name)

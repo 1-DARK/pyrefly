@@ -437,8 +437,12 @@ def outer() -> None:
             .map(|(text, _)| text.as_str())
             .collect();
         assert_eq!(label, expected_label, "label for {code}");
-        // The inferred type contains a local class, but the annotation does not need its name.
-        assert!(hint.edits.is_none(), "edits for {code}");
+        let edits = hint.edits.as_ref().expect("the hint is insertable");
+        assert_eq!(edits.annotation, expected_label, "annotation for {code}");
+        assert!(edits.imports.is_empty(), "imports for {code}");
+        let mut annotated = code.to_owned();
+        annotated.insert_str(usize::from(hint.position), &edits.annotation);
+        mk_multi_file_state_assert_no_errors(&[("main", &annotated)], Require::Exports);
     }
 }
 

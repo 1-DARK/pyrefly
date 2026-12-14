@@ -2004,12 +2004,27 @@ impl Type {
 
     /// Render an annotation while preserving semantic module references.
     pub fn get_annotation_parts(&self, env: &dyn TypeEnv) -> Vec<AnnotationPart> {
+        self.format_annotation_parts(env, false)
+            .expect("unrestricted annotation output accepts all qualified names")
+    }
+
+    /// Like `get_annotation_parts`, but decline to emit function-local qualified
+    /// names, which do not identify importable module members.
+    pub fn get_annotation_parts_for_edit(&self, env: &dyn TypeEnv) -> Option<Vec<AnnotationPart>> {
+        self.format_annotation_parts(env, true).ok()
+    }
+
+    fn format_annotation_parts(
+        &self,
+        env: &dyn TypeEnv,
+        reject_function_local_qnames: bool,
+    ) -> Result<Vec<AnnotationPart>, fmt::Error> {
         let mut ctx = annotation_context(env, self);
         ctx.render_source_annotation = true;
         ctx.always_display_module_name_except_builtins();
-        let mut output = AnnotationOutput::new(&ctx);
-        ctx.fmt_helper_generic(self, false, &mut output).unwrap();
-        output.into_parts()
+        let mut output = AnnotationOutput::new(&ctx, reject_function_local_qnames);
+        ctx.fmt_helper_generic(self, false, &mut output)?;
+        Ok(output.into_parts())
     }
 }
 
