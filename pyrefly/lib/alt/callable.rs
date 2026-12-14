@@ -2854,87 +2854,80 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 argmap
             }
             Params::ParamSpec(concatenate, p) => {
+                // A gradual tail accepts any arguments after the prefix, but the arguments are
+                // still inferred and the prefix is still checked.
+                let gradual = || {
+                    Cow::Owned(
+                        ParamList::everything()
+                            .prepend_types(&concatenate)
+                            .into_owned(),
+                    )
+                };
                 let p = self.solver().expand(p, self);
-                match p {
-                    Type::ParamSpecValue(params) => self.callable_infer_params(
-                        callable_name,
-                        &params.prepend_types(&concatenate),
-                        None,
-                        self_arg,
-                        &mut self_qs,
-                        args,
-                        keywords,
-                        arguments_range,
-                        arg_errors,
-                        call_errors,
-                        context,
-                        &call_context,
-                    ),
+                let (params, paramspec, args, keywords) = match &p {
+                    Type::ParamSpecValue(params) => {
+                        (params.prepend_types(&concatenate), None, args, keywords)
+                    }
                     // This can happen with a signature like `(f: Callable[P, None], *args: P.args, **kwargs: P.kwargs)`.
                     // Before we match an argument to `f`, we don't know what `P` is, so we don't have an answer for the Var yet.
                     // Use to_subset_param to preserve Pos vs PosOnly: prefix params from a
                     // function definition should remain keyword-passable in direct calls.
-                    Type::Var(var) => self.callable_infer_params(
-                        callable_name,
-                        &ParamList::new(
+                    Type::Var(var) => (
+                        Cow::Owned(ParamList::new(
                             concatenate
                                 .iter()
                                 .map(|p| p.to_param_preserve_name())
                                 .collect(),
-                        ),
-                        Some(var),
-                        self_arg,
-                        &mut self_qs,
+                        )),
+                        Some(*var),
+                        args,
+                        keywords,
+                    ),
+                    Type::Quantified(q) => match self.paramspec_forwarding(
+                        q,
+                        None,
                         args,
                         keywords,
                         arguments_range,
                         arg_errors,
                         call_errors,
                         context,
-                        &call_context,
-                    ),
-                    Type::Quantified(q) => {
-                        if let Some((args, keywords)) = self.paramspec_forwarding(
-                            &q,
+                    ) {
+                        Some((args, keywords)) => (
+                            Cow::Owned(ParamList::new_types(concatenate.to_vec())),
                             None,
                             args,
                             keywords,
-                            arguments_range,
-                            arg_errors,
-                            call_errors,
-                            context,
-                        ) {
-                            self.callable_infer_params(
-                                callable_name,
-                                &ParamList::new_types(concatenate.into_vec()),
-                                None,
-                                self_arg,
-                                &mut self_qs,
-                                args,
-                                keywords,
-                                arguments_range,
-                                arg_errors,
-                                call_errors,
-                                context,
-                                &call_context,
-                            )
-                        } else {
-                            ArgMap::new()
-                        }
-                    }
-                    Type::Any(_) | Type::Ellipsis => ArgMap::new(),
+                        ),
+                        None => (gradual(), None, args, keywords),
+                    },
+                    Type::Any(_) | Type::Ellipsis => (gradual(), None, args, keywords),
                     _ => {
                         // This could well be our error, but not really sure
                         self.error_with_context(
                             call_errors,
                             arguments_range,
                             ErrorKind::InvalidParamSpec,
-                            format!("Unexpected ParamSpec type: `{}`", self.display(p)),
+                            format!("Unexpected ParamSpec type: `{}`", self.display(p.clone())),
                             context,
                         );
-                        ArgMap::new()
+                        (gradual(), None, args, keywords)
                     }
-                }
+                };
+                self.callable_infer_params(
+                    callable_name,
+                    &params,
+                    paramspec,
+                    self_arg,
+                    &mut self_qs,
+                    args,
+                    keywords,
+                    arguments_range,
+                    arg_errors,
+                    call_errors,
+                    context,
+                    &call_context,
+                )
             }
         };
         argmap.positional_offset = implicit_receiver_count;

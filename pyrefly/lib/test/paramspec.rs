@@ -297,7 +297,7 @@ P = ParamSpec("P")
 def decorator(f: Callable[P, int]) -> Callable[P, None]:
   def foo(*args: P.args, **kwargs: P.kwargs) -> None:
     assert_type(f(*args, **kwargs), int)    # Accepted, should resolve to int
-    f(*kwargs, **args)    # Rejected # E: Expected *-unpacked P.args and **-unpacked P.kwargs
+    f(*kwargs, **args)    # Rejected # E: Expected *-unpacked P.args and **-unpacked P.kwargs # E: Expected argument after ** to be a mapping, got: Args[P]
     f(1, *args, **kwargs) # Rejected # E: Expected 0 positional arguments, got 1
 
   # Allow tuple[Any, ...] to match P.args, and dict[str, Any] to match P.kwargs
@@ -1111,5 +1111,63 @@ R = TypeVar("R")
 
 def defer(*args: P.args, **kwargs: P.kwargs) -> Callable[[Callable[P, R]], R]:  # E: Expected a type form, got instance of `ParamSpecArgs` # E: Expected a type form, got instance of `ParamSpecKwargs`
     ...
+"#,
+);
+
+testcase!(
+    test_concatenate_ellipsis_call_checks_arguments,
+    r#"
+from typing import Any, Callable, Concatenate, reveal_type
+
+def f(cb: Callable[Concatenate[int, ...], Any]) -> None:
+    cb(1 + "a")  # E: `+` is not supported between `Literal[1]` and `Literal['a']`
+    cb("wrong")  # E: Argument `Literal['wrong']` is not assignable to parameter with type `int`
+    cb(1, reveal_type("x"), y=reveal_type(2))  # E: revealed type: Literal['x'] # E: revealed type: Literal[2]
+    cb()  # E: Expected 1 more positional argument
+"#,
+);
+
+testcase!(
+    test_paramspec_ellipsis_call_checks_arguments,
+    r#"
+from typing import Concatenate, Generic, ParamSpec
+
+P = ParamSpec("P")
+
+class A(Generic[P]):
+    def __call__(self, x: int, *args: P.args, **kwargs: P.kwargs) -> None: ...
+
+def f(a: A[...], b: A[Concatenate[str, ...]]) -> None:
+    a(1, 1 + "a")  # E: `+` is not supported between `Literal[1]` and `Literal['a']`
+    a("wrong", 1, y=2)  # E: Argument `Literal['wrong']` is not assignable to parameter `x` with type `int`
+    b(1, "foo", 2, y=3)
+    b(1, 2)  # E: Argument `Literal[2]` is not assignable to parameter with type `str`
+"#,
+);
+
+testcase!(
+    test_paramspec_any_call_infers_arguments,
+    r#"
+from typing import Any, reveal_type
+
+def f(x: Any) -> None:
+    class A:
+        m = staticmethod(x)
+    reveal_type(A.m)  # E: revealed type: (ParamSpec(Any)) -> Any
+    A.m(1 + "a")  # E: `+` is not supported between `Literal[1]` and `Literal['a']`
+    A.m(reveal_type(1), y=reveal_type(2))  # E: revealed type: Literal[1] # E: revealed type: Literal[2]
+"#,
+);
+
+testcase!(
+    test_paramspec_forwarding_error_infers_arguments,
+    r#"
+from typing import Callable, Concatenate, ParamSpec
+
+P = ParamSpec("P")
+
+def f(cb: Callable[Concatenate[int, P], None], *args: P.args, **kwargs: P.kwargs) -> None:
+    cb(1 + "a")  # E: Expected *-unpacked P.args and **-unpacked P.kwargs # E: `+` is not supported between `Literal[1]` and `Literal['a']`
+    cb("wrong")  # E: Expected *-unpacked P.args and **-unpacked P.kwargs # E: Argument `Literal['wrong']` is not assignable to parameter with type `int`
 "#,
 );
