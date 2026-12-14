@@ -897,6 +897,31 @@ tuple_target(int, 1)
 );
 
 testcase!(
+    bug = "Inline class info is split at `|` without inferring the overloaded operator",
+    test_isinstance_overloaded_union_operator,
+    r#"
+from typing import assert_type, reveal_type
+
+class Selector:
+    def __or__(self, other: object, /) -> type[str]:
+        return str
+
+def inline(selector: Selector, x: int | str) -> str:
+    if isinstance(x, selector | int):
+        reveal_type(x)  # E: revealed type: int | str
+        return x.upper()  # E: Object of class `int` has no attribute `upper`
+    return ""
+
+def assigned(selector: Selector, x: int | str) -> str:
+    classinfo = selector | int
+    if isinstance(x, classinfo):
+        assert_type(x, str)
+        return x.upper()
+    return ""
+    "#,
+);
+
+testcase!(
     test_isinstance_any_union_consumed,
     r#"
 from typing import Any, assert_type
