@@ -4232,7 +4232,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     errors,
                     Some(&|| ErrorContext::Index(self.for_display(base.clone()))),
                 ),
-                Type::Any(style) => Type::Any(style),
+                Type::Any(style) => {
+                    // The result is `Any` whatever the index is, but the index is still an
+                    // ordinary expression whose errors must be reported.
+                    LazyCell::force(&slice_ty);
+                    Type::Any(style)
+                }
                 Type::Literal(ref lit) if let Lit::Bytes(ref bytes) = lit.value => self.subscript_bytes_literal(
                     bytes,
                     slice,
@@ -4241,6 +4246,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     Some(&|| ErrorContext::Index(self.for_display(base.clone()))),
                 ),
                 Type::LiteralString(_) if xs.len() <= 3 => {
+                    LazyCell::force(&slice_ty);
                     // We could have a more precise type here, but this matches Pyright.
                     self.heap.mk_class_type(self.stdlib.str().clone())
                 }
@@ -4585,12 +4591,15 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         result
                     }
                 }
-                t => self.error(
-                    errors,
-                    range,
-                    ErrorKind::UnsupportedOperation,
-                    format!("`{}` is not subscriptable", self.display(t)),
-                ),
+                t => {
+                    LazyCell::force(&slice_ty);
+                    self.error(
+                        errors,
+                        range,
+                        ErrorKind::UnsupportedOperation,
+                        format!("`{}` is not subscriptable", self.display(t)),
+                    )
+                }
             }
         })
     }

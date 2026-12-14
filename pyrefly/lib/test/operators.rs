@@ -2460,3 +2460,29 @@ def f[V](x: type[V]) -> None:
     x.__class__ == int
     "#,
 );
+
+testcase!(
+    test_index_is_checked_when_subject_is_any,
+    r#"
+from typing import Any
+def f(x: Any, n: int) -> None:
+    x[n + "a"]  # E: `+` is not supported between `int` and `Literal['a']`
+"#,
+);
+
+testcase!(
+    test_index_is_checked_when_subject_is_literal_string,
+    r#"
+from typing import LiteralString
+def f(s: LiteralString, n: int) -> None:
+    s[n + "a"]  # E: `+` is not supported between `int` and `Literal['a']`
+"#,
+);
+
+testcase!(
+    test_index_is_checked_when_subject_is_not_subscriptable,
+    r#"
+def f(x: None, n: int) -> None:
+    x[n + "a"]  # E: `None` is not subscriptable  # E: `+` is not supported between `int` and `Literal['a']`
+"#,
+);
