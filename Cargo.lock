@@ -2348,6 +2348,7 @@ dependencies = [
  "derivative",
  "dupe",
  "enum-iterator",
+ "gen-lsp-types",
  "itertools 0.16.0",
  "parse-display",
  "pretty_assertions",

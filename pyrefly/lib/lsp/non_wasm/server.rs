@@ -2133,26 +2133,13 @@ impl Server {
             let Ok(uri) = Uri::from_file_path(location.path.absolutize()) else {
                 continue;
             };
-            let range = match &location.range {
-                Some(r) => Range::new(
-                    Position::new(
-                        r.start.line_within_file().to_zero_indexed(),
-                        r.start.column().get() - 1,
-                    ),
-                    Position::new(
-                        r.end.line_within_file().to_zero_indexed(),
-                        r.end.column().get() - 1,
-                    ),
-                ),
-                None => Range::default(),
-            };
             let severity = match severity {
                 ShownSeverity::Error => DiagnosticSeverity::Error,
                 ShownSeverity::Warn => DiagnosticSeverity::Warning,
                 ShownSeverity::Info | ShownSeverity::Hint => DiagnosticSeverity::Information,
             };
             config_diags.entry(uri).or_default().push(Diagnostic {
-                range,
+                range: location.range.unwrap_or_default(),
                 severity: Some(severity),
                 source: Some("Pyrefly".to_owned()),
                 message: error.get_message().into(),

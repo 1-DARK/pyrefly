@@ -14,13 +14,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use dupe::Dupe;
+use lsp_types::Range;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_name::ModuleNameWithKind;
 use pyrefly_python::module_path::ModulePath;
 use pyrefly_python::module_path::ModulePathDetails;
 use pyrefly_util::absolutize::Absolutize as _;
 use pyrefly_util::arc_id::ArcId;
-use pyrefly_util::lined_buffer::DisplayRange;
 use pyrefly_util::lock::Mutex;
 use pyrefly_util::upward_search::FileGroup;
 use pyrefly_util::upward_search::UpwardSearch;
@@ -38,7 +38,7 @@ use crate::error_kind::Severity;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConfigErrorLocation {
     pub path: PathBuf,
-    pub range: Option<DisplayRange>,
+    pub range: Option<Range>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -101,7 +101,7 @@ impl ConfigError {
         self
     }
 
-    pub(crate) fn with_location(mut self, path: PathBuf, range: Option<DisplayRange>) -> Self {
+    pub(crate) fn with_location(mut self, path: PathBuf, range: Option<Range>) -> Self {
         self.location = Some(ConfigErrorLocation { path, range });
         self
     }

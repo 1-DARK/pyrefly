@@ -2766,7 +2766,7 @@ fn toml_parse_config_error<T: DeserializeOwned>(
     table_path: &[&str],
 ) -> ConfigError {
     let range = toml_error_span_in_table::<T>(config_str, &err, table_path).map(|span| {
-        LinedBuffer::new(Arc::new(config_str.to_owned())).display_range_from_bytes(span)
+        LinedBuffer::new(Arc::new(config_str.to_owned())).to_lsp_range_from_bytes(span)
     });
     let msg = err
         .chain()
@@ -2920,6 +2920,8 @@ mod tests {
     use std::sync::atomic::Ordering;
 
     use enum_iterator::all;
+    use lsp_types::Position;
+    use lsp_types::Range;
     use pretty_assertions::assert_eq;
     use pyrefly_build::source_db::LiveSourceDatabase;
     use pyrefly_python::module_path::ModuleStyle;
@@ -3935,10 +3937,7 @@ mod tests {
         assert_eq!(errors.len(), 1);
         let loc = errors[0].location().expect("expected error location");
         assert_eq!(loc.path, path.absolutize());
-        assert_eq!(
-            loc.range.as_ref().unwrap().start.line_within_file().get(),
-            3
-        );
+        assert_eq!(loc.range.unwrap().start.line, 2);
         let msg = errors[0].get_message();
         assert!(
             !msg.contains("  |") && msg.contains("unclosed table"),
@@ -3955,9 +3954,25 @@ mod tests {
         .unwrap();
         let (_, errors) = ConfigFile::from_file(&path);
         assert_eq!(errors.len(), 1);
-        let range = errors[0].location().unwrap().range.as_ref().unwrap();
-        assert_eq!(range.to_string(), "3:28-34");
+        assert_eq!(
+            errors[0].location().unwrap().range,
+            Some(Range::new(Position::new(2, 27), Position::new(2, 33)))
+        );
         assert!(errors[0].get_message().contains("expected a boolean"));
+    }
+
+    #[test]
+    fn test_from_file_error_range_uses_utf16_columns() {
+        let root = TempDir::new().unwrap();
+        let path = root.path().join(ConfigFile::PYREFLY_FILE_NAME);
+        // LSP columns count UTF-16 code units, and the emoji takes two of them.
+        fs::write(&path, "check-unannotated-defs = \"\u{1F600}\"\n").unwrap();
+        let (_, errors) = ConfigFile::from_file(&path);
+        assert_eq!(errors.len(), 1);
+        assert_eq!(
+            errors[0].location().unwrap().range,
+            Some(Range::new(Position::new(0, 25), Position::new(0, 29)))
+        );
     }
 
     #[test]

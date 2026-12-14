@@ -224,13 +224,13 @@ impl LinedBuffer {
         lsp_types::Range::new(start, end)
     }
 
-    /// Translates a byte range into a `DisplayRange`, clamping offsets and ensuring `end >= start`.
-    pub fn display_range_from_bytes(&self, range: Range<usize>) -> DisplayRange {
+    /// Translates a byte range into an LSP range, clamping offsets and ensuring `end >= start`.
+    pub fn to_lsp_range_from_bytes(&self, range: Range<usize>) -> lsp_types::Range {
         let start = TextSize::try_from(range.start).unwrap_or(TextSize::new(u32::MAX));
         let end = TextSize::try_from(range.end)
             .unwrap_or(TextSize::new(u32::MAX))
             .max(start);
-        self.display_range(TextRange::new(start, end), None)
+        self.to_lsp_range(TextRange::new(start, end), None)
     }
 
     /// Translates a text size to a LSP position.
