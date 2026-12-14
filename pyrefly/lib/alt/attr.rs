@@ -3271,6 +3271,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Type::SpecialForm(SpecialForm::Type) => acc.push(AttributeBase1::ClassObject(
                 ClassBase::ClassDef(self.stdlib.builtins_type().clone()),
             )),
+            // Typeshed declares the other special forms as instances of `typing._SpecialForm`.
+            Type::SpecialForm(_) => acc.push(AttributeBase1::ClassInstance(
+                self.stdlib.special_form().clone(),
+            )),
             Type::Type(inner) => match *inner {
                 Type::Any(_) => acc.push(AttributeBase1::ClassObject(ClassBase::ClassDef(
                     self.stdlib.builtins_type().clone(),

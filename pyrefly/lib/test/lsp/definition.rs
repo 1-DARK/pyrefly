@@ -5574,7 +5574,8 @@ Definition Result:
 #[test]
 fn goto_def_ignores_strings_that_are_not_type_expressions() {
     // Only strings the checker parsed as type expressions resolve: ordinary strings,
-    // `Literal` values, and malformed annotations stay plain text.
+    // `Literal` values, and malformed annotations stay plain text. A `Literal` value is still
+    // the index of a subscript, so it navigates to `__getitem__` like any other index.
     let code = r#"
 from typing import Literal
 
@@ -5597,7 +5598,9 @@ Definition Result: None
 
 8 | y: Literal["Model"]
                 ^
-Definition Result: None
+Definition Result:
+251 |     def __getitem__(self, parameters: Any) -> object: ...
+              ^^^^^^^^^^^
 
 10 | z: "list[Model"
                 ^

@@ -6774,3 +6774,24 @@ class NoFallback:
             self.value = 1  # E: Attribute `value` may be uninitialized
 "#,
 );
+
+// Special forms that typeshed declares as `_SpecialForm` instances get their attributes from
+// that class.
+testcase!(
+    test_special_form_instance_attributes,
+    r#"
+from typing import Annotated, ClassVar, Final, Literal, Optional, Self, TypeAlias, Union
+from typing_extensions import Required, TypeIs
+Annotated.__getitem__
+Optional.__or__
+Annotated._getitem  # E: Object of class `_SpecialForm` has no attribute `_getitem`
+ClassVar._getitem  # E: Object of class `_SpecialForm` has no attribute `_getitem`
+Final._getitem  # E: Object of class `_SpecialForm` has no attribute `_getitem`
+Literal._getitem  # E: Object of class `_SpecialForm` has no attribute `_getitem`
+Self._getitem  # E: Object of class `_SpecialForm` has no attribute `_getitem`
+TypeAlias._getitem  # E: Object of class `_SpecialForm` has no attribute `_getitem`
+Union._getitem  # E: Object of class `_SpecialForm` has no attribute `_getitem`
+Required._getitem  # E: Object of class `_SpecialForm` has no attribute `_getitem`
+TypeIs._getitem  # E: Object of class `_SpecialForm` has no attribute `_getitem`
+    "#,
+);
