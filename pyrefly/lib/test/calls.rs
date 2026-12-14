@@ -411,6 +411,19 @@ old_function()  # E: `old_function` is deprecated
     "#,
 );
 
+testcase!(
+    test_deprecated_call_result_in_lambda_body,
+    r#"
+from warnings import deprecated
+@deprecated("function is deprecated")
+def old_function() -> None: ...
+def get():
+    return old_function  # E: `old_function` is deprecated
+get()  # E: `old_function` is deprecated
+f = lambda: get()  # E: `old_function` is deprecated
+    "#,
+);
+
 fn test_env_3_12() -> TestEnv {
     TestEnv::new_with_version(PythonVersion {
         major: 3,

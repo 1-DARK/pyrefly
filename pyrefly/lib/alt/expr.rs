@@ -1444,13 +1444,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                                 hint.and_then(|hint| hint.errors().map(|_| callable_errors)),
                             )
                         });
-                        let ret = self.expr_infer_impl_helper(
-                            &lambda.body,
-                            return_hint,
-                            callable_errors,
-                            None,
-                            None,
-                        );
+                        let ret = self
+                            .expr_infer_impl(&lambda.body, return_hint, callable_errors, None)
+                            .into_ty();
                         match ret {
                             Type::Any(AnyStyle::Implicit) => {
                                 self.error(

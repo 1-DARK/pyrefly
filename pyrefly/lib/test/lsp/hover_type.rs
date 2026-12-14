@@ -8,11 +8,14 @@
 use pretty_assertions::assert_eq;
 use pyrefly_build::handle::Handle;
 use pyrefly_util::display::DisplayWithCtx;
+use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
 
+use crate::state::require::Require;
 use crate::state::state::State;
 use crate::test::util::get_batched_lsp_operations_report;
 use crate::test::util::get_batched_lsp_operations_report_allow_error;
+use crate::test::util::mk_multi_file_state_assert_no_errors;
 
 fn get_test_report(state: &State, handle: &Handle, position: TextSize) -> String {
     let transaction = state.transaction();
@@ -845,4 +848,19 @@ Hover Result: `list[int]`
         .trim(),
         report.trim(),
     );
+}
+
+#[test]
+fn lambda_body_records_its_type() {
+    // The body of a lambda records its type like any other expression.
+    let code = "def foo() -> int: ...\nf = lambda: foo()\n";
+    let (handles, state) =
+        mk_multi_file_state_assert_no_errors(&[("main", code)], Require::Everything);
+    let handle = handles.get("main").unwrap();
+    let transaction = state.transaction();
+    let start = TextSize::new(code.rfind("foo()").unwrap() as u32);
+    let body = transaction
+        .get_type_trace(handle, TextRange::at(start, TextSize::new(5)))
+        .map(|t| t.display_with(&transaction.type_env(handle)).to_string());
+    assert_eq!(body.as_deref(), Some("int"));
 }
