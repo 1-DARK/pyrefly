@@ -759,14 +759,7 @@ impl Error {
         // This requires constructing a Uri from the module path, which may not always succeed.
         Some(Diagnostic {
             range: self.module.to_lsp_range(self.range()),
-            severity: Some(match severity {
-                ShownSeverity::Error => DiagnosticSeverity::Error,
-                ShownSeverity::Warn => DiagnosticSeverity::Warning,
-                ShownSeverity::Hint if tag.is_some() => DiagnosticSeverity::Hint,
-                // VS Code draws an untagged LSP hint as three small dots under its first
-                // characters, with no underline, so a hint without a tag is shown like `info`.
-                ShownSeverity::Info | ShownSeverity::Hint => DiagnosticSeverity::Information,
-            }),
+            severity: Some(lsp_severity(severity, tag.is_some())),
             source: Some("Pyrefly".to_owned()),
             message: self.msg().to_owned().into(),
             code: Some(lsp_types::Code::String(code)),
@@ -782,6 +775,18 @@ impl Error {
 
     pub(crate) fn module(&self) -> &Module {
         &self.module
+    }
+}
+
+/// The LSP severity for a diagnostic shown with `severity`, given whether it has a tag.
+pub(crate) fn lsp_severity(severity: ShownSeverity, has_tag: bool) -> DiagnosticSeverity {
+    match severity {
+        ShownSeverity::Error => DiagnosticSeverity::Error,
+        ShownSeverity::Warn => DiagnosticSeverity::Warning,
+        ShownSeverity::Hint if has_tag => DiagnosticSeverity::Hint,
+        // VS Code draws an untagged LSP hint as three small dots under its first
+        // characters, with no underline, so a hint without a tag is shown like `info`.
+        ShownSeverity::Info | ShownSeverity::Hint => DiagnosticSeverity::Information,
     }
 }
 

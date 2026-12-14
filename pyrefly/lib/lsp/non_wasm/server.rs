@@ -235,7 +235,6 @@ use pyrefly_config::config::ConfigFile;
 use pyrefly_config::config::ConfigScope;
 use pyrefly_config::config::ConfigSource;
 use pyrefly_config::error_kind::Severity;
-use pyrefly_config::error_kind::ShownSeverity;
 use pyrefly_python::PYTHON_EXTENSIONS;
 use pyrefly_python::ast::Ast;
 use pyrefly_python::folding::FoldKind;
@@ -303,6 +302,7 @@ use crate::error::baseline::StaleRowScope;
 use crate::error::baseline::write_baseline_file;
 use crate::error::collector::CollectedDiagnostic;
 use crate::error::error::Error;
+use crate::error::error::lsp_severity;
 use crate::lsp::module_helpers::to_real_path;
 use crate::lsp::non_wasm::build_system::should_requery_build_system;
 use crate::lsp::non_wasm::call_hierarchy::convert_external_references_to_incoming_calls;
@@ -1256,7 +1256,7 @@ pub(crate) struct Server {
     /// Last published fingerprint per config file URI, kept separate from
     /// `published_workspace_diagnostics` so clearing workspace diagnostics does
     /// not prevent config diagnostics from clearing.
-    published_config_diagnostics: Mutex<SmallMap<Uri, u64>>,
+    published_config_diagnostics: Mutex<HashMap<Uri, u64>>,
     /// Tracks URIs (including virtual/untitled ones) to synthetic on-disk paths so we can
     /// treat them like regular files throughout the server.
     unsaved_file_tracker: UnsavedFileTracker,
@@ -2086,6 +2086,10 @@ impl Server {
         }
     }
 
+    /// Publish the config finder's errors as diagnostics on their config files, and clear the
+    /// diagnostics of config files that no longer have errors. The finder keeps the errors of the
+    /// configs that it has loaded until a config change clears it, so at each commit, the errors
+    /// describe the configs that are currently in use.
     fn publish_config_diagnostics(&self) {
         let mut published = self.published_config_diagnostics.lock();
         let errors = self.state.config_finder().clone_errors();
@@ -2093,6 +2097,8 @@ impl Server {
             return;
         }
 
+        // Checking a dependency loads the config file that it ships, if any. The user can't fix
+        // that config, so we don't report its errors.
         let site_package_paths: Vec<PathBuf> = if errors.is_empty() {
             Vec::new()
         } else {
@@ -2133,14 +2139,9 @@ impl Server {
             let Ok(uri) = Uri::from_file_path(location.path.absolutize()) else {
                 continue;
             };
-            let severity = match severity {
-                ShownSeverity::Error => DiagnosticSeverity::Error,
-                ShownSeverity::Warn => DiagnosticSeverity::Warning,
-                ShownSeverity::Info | ShownSeverity::Hint => DiagnosticSeverity::Information,
-            };
             config_diags.entry(uri).or_default().push(Diagnostic {
                 range: location.range.unwrap_or_default(),
-                severity: Some(severity),
+                severity: Some(lsp_severity(severity, false)),
                 source: Some("Pyrefly".to_owned()),
                 message: error.get_message().into(),
                 data: serde_json::to_value(source).ok(),
@@ -2154,7 +2155,7 @@ impl Server {
             .cloned()
             .collect();
         for uri in stale_uris {
-            published.shift_remove(&uri);
+            published.remove(&uri);
             self.connection.publish_diagnostics_for_uri(
                 uri,
                 Vec::new(),
@@ -3331,7 +3332,7 @@ impl Server {
             open_files: OpenFiles::default(),
             files_saved_pending_baseline_prune: Mutex::new(HashMap::new()),
             published_workspace_diagnostics: Mutex::new(HashMap::new()),
-            published_config_diagnostics: Mutex::new(SmallMap::new()),
+            published_config_diagnostics: Mutex::new(HashMap::new()),
             unsaved_file_tracker: UnsavedFileTracker::new(),
             indexed_configs: Mutex::new(HashSet::new()),
             indexed_workspaces: Mutex::new(HashSet::new()),
