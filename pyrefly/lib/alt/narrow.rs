@@ -2707,53 +2707,65 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 {
                     return type_info.clone().with_ty(ty);
                 }
-                let mut narrowed = type_info.with_narrow(resolved_chain.facets(), ty);
-                // For certain types of narrows, we can also narrow the parent of the current subject
+                let facets = resolved_chain.facets();
+                let mut narrowed = type_info.with_narrow(facets, ty);
+                let last = facets.last();
                 // If `.get()` on a dict or TypedDict is falsy, the key may not be present at all
                 // We should invalidate any existing narrows
-                if let Some((last, prefix)) = resolved_chain.facets().split_last() {
-                    match Vec1::try_from(prefix) {
-                        Ok(prefix_facets) => {
-                            let prefix_chain = FacetChain::new(prefix_facets);
-                            let base_ty =
-                                self.get_facet_chain_type(type_info, &prefix_chain, range);
-                            let dict_get_key_falsy =
-                                matches!(op_for_narrow, AtomicNarrowOp::IsFalsy)
-                                    && matches!(last, FacetKind::Key(_));
-                            if dict_get_key_falsy {
-                                narrowed.update_for_assignment(resolved_chain.facets(), None);
-                            } else if let Some(narrowed_ty) = self.atomic_narrow_for_facet(
-                                &base_ty,
-                                last,
-                                &op_for_narrow,
-                                facet_subject.allow_never_collapse,
-                                range,
-                                errors,
-                            ) && narrowed_ty != base_ty
-                            {
-                                narrowed = narrowed.with_narrow(prefix_chain.facets(), narrowed_ty);
-                            }
+                if matches!(op_for_narrow, AtomicNarrowOp::IsFalsy)
+                    && matches!(last, FacetKind::Key(_))
+                {
+                    narrowed.update_for_assignment(facets, None);
+                    return narrowed;
+                }
+                // For certain types of narrows, we can also narrow the parent of the current subject
+                let prefix_chain = Vec1::try_from(&facets[..facets.len() - 1])
+                    .ok()
+                    .map(FacetChain::new);
+                let prefix_ty;
+                let base_ty = match &prefix_chain {
+                    Some(prefix_chain) => {
+                        prefix_ty = self.get_facet_chain_type(type_info, prefix_chain, range);
+                        &prefix_ty
+                    }
+                    None => type_info.ty(),
+                };
+                if let Some(narrowed_ty) = self.atomic_narrow_for_facet(
+                    base_ty,
+                    last,
+                    &op_for_narrow,
+                    facet_subject.allow_never_collapse,
+                    range,
+                    errors,
+                ) {
+                    // `x.get("key")` returns `None` when `x` lacks the key, so a narrow that `None`
+                    // passes holds for every member of `x` that may lack the key.
+                    let narrowed_ty = match (facet_subject.origin, last) {
+                        (FacetOrigin::GetMethod, FacetKind::Key(key))
+                            if !self
+                                .atomic_narrow(
+                                    &self.heap.mk_none(),
+                                    &op_for_narrow,
+                                    range,
+                                    &self.error_swallower(),
+                                )
+                                .is_never() =>
+                        {
+                            self.union(
+                                narrowed_ty,
+                                self.narrow_key_membership(base_ty, &Name::new(key), false),
+                            )
                         }
-                        _ => {
-                            let base_ty = type_info.ty();
-                            let dict_get_key_falsy =
-                                matches!(op_for_narrow, AtomicNarrowOp::IsFalsy)
-                                    && matches!(last, FacetKind::Key(_));
-                            if dict_get_key_falsy {
-                                narrowed.update_for_assignment(resolved_chain.facets(), None);
-                            } else if let Some(narrowed_ty) = self.atomic_narrow_for_facet(
-                                base_ty,
-                                last,
-                                &op_for_narrow,
-                                facet_subject.allow_never_collapse,
-                                range,
-                                errors,
-                            ) && narrowed_ty != *base_ty
-                            {
-                                narrowed = narrowed.clone().with_ty(narrowed_ty);
-                            }
-                        }
+                        _ => narrowed_ty,
                     };
+                    if narrowed_ty != *base_ty {
+                        narrowed = match &prefix_chain {
+                            Some(prefix_chain) => {
+                                narrowed.with_narrow(prefix_chain.facets(), narrowed_ty)
+                            }
+                            None => narrowed.with_ty(narrowed_ty),
+                        };
+                    }
                 }
                 narrowed
             }

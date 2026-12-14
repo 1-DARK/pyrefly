@@ -514,6 +514,54 @@ def use2(mapping: TD) -> None:
 );
 
 testcase!(
+    test_get_narrow_when_key_may_be_absent,
+    r#"
+from typing import Never, NotRequired, TypedDict, assert_type
+
+class Foo(TypedDict):
+    k: NotRequired[int]
+
+class Bar(TypedDict):
+    k: int
+
+def f(foo: Foo, v: int) -> None:
+    if foo.get("k") is not None:
+        assert_type(foo.get("k"), int)
+    else:
+        assert_type(foo, Foo)
+        foo["k"] = v.oops  # E: Object of class `int` has no attribute `oops`
+        foo["k"] = "x"  # E: `Literal['x']` is not assignable to TypedDict key `k` with type `int`
+
+def g(foo: Foo) -> None:
+    if foo.get("k") is None:
+        assert_type(foo, Foo)
+        foo["k"] = "x"  # E: `Literal['x']` is not assignable to TypedDict key `k` with type `int`
+    if foo.get("k") == None:
+        assert_type(foo, Foo)
+
+def h(d: dict[str, int]) -> None:
+    if d.get("k") is None:
+        assert_type(d, dict[str, int])
+
+def length(d: dict[str, str]) -> None:
+    # `len` fails on `None`, so the value is present afterwards.
+    assert len(d.get("k")) <= 3  # E: Argument `str | None` is not assignable to parameter `obj`
+    assert_type(d.get("k"), str)
+
+class Baz:
+    foo: Foo
+
+def nested(baz: Baz) -> None:
+    if baz.foo.get("k") is None:
+        assert_type(baz.foo, Foo)
+
+def required(bar: Bar) -> None:
+    if bar.get("k") is None:
+        assert_type(bar, Never)
+"#,
+);
+
+testcase!(
     test_typeddict_contains_not_required_key_basic,
     TestEnv::new().enable_not_required_key_access_error(),
     r#"
