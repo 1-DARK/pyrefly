@@ -42,6 +42,7 @@ use pyrefly_types::types::BoundMethodType;
 use pyrefly_types::types::CalleeKind;
 use pyrefly_types::types::Forall;
 use pyrefly_types::types::Forallable;
+use pyrefly_types::types::NeverStyle;
 use pyrefly_types::types::Overload;
 use pyrefly_types::types::OverloadType;
 use pyrefly_types::types::TArgs;
@@ -169,6 +170,8 @@ pub(crate) enum CallTarget {
     Intersect(Vec1<IntersectionCallTarget>),
     /// Any, as a call target.
     Any(AnyStyle),
+    /// Never, as a call target. Like `Any`, it accepts every argument, but the call is `Never`.
+    Never(NeverStyle),
 }
 
 /// One callable view and the return identities justified by its constructor.
@@ -1027,6 +1030,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 }
             }
             Type::Any(style) => CallTargetLookup::Ok(Box::new(CallTarget::Any(style))),
+            Type::Never(style) => CallTargetLookup::Ok(Box::new(CallTarget::Never(style))),
             Type::TypeAlias(ta) => {
                 let body = self.get_type_alias(&ta).as_value(self.stdlib);
                 match body {
@@ -2365,6 +2369,58 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
+    /// Infers the arguments of a call to a callee that accepts every argument, such as `Any` or
+    /// `Never`. Splat shapes are still validated, but no argument-quality policy applies. Each
+    /// non-splat argument is recorded against an `Any` parameter of the given style.
+    fn infer_args_without_signature(
+        &self,
+        style: AnyStyle,
+        args: &[CallArg],
+        keywords: &[CallKeyword],
+        errors: &ErrorCollector,
+        call_errors: &ErrorCollector,
+        context: Option<&dyn Fn() -> ErrorContext>,
+    ) -> ArgMap {
+        let mut argmap = ArgMap::new();
+        for (index, arg) in args.iter().enumerate() {
+            match arg {
+                CallArg::Arg(value) => {
+                    let ty = value.infer(self, errors);
+                    argmap.insert(
+                        ArgumentKey::Positional(index),
+                        Type::Any(style),
+                        None,
+                        Some(ty),
+                    );
+                }
+                CallArg::Star(value, range) => {
+                    let ty = value.infer(self, errors);
+                    self.iterate(&ty, *range, errors, None);
+                }
+            }
+        }
+        for (index, keyword) in keywords.iter().enumerate() {
+            let ty = keyword.value.infer(self, errors);
+            if keyword.arg.is_some() {
+                argmap.insert(
+                    ArgumentKey::Keyword(index),
+                    Type::Any(style),
+                    None,
+                    Some(ty),
+                );
+            } else {
+                self.unpack_keyword_argument(
+                    &ty,
+                    keyword.value.range(),
+                    call_errors,
+                    context,
+                    None,
+                );
+            }
+        }
+        argmap
+    }
+
     pub(crate) fn call_infer_with_callee_range(
         &self,
         call_target: CallTarget,
@@ -2793,46 +2849,31 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 ctor_targs,
             ),
             CallTarget::Any(style) => {
-                // Any callees validate splat shape without applying argument-quality policy.
-                let mut argmap = ArgMap::new();
-                for (index, arg) in args.iter().enumerate() {
-                    match arg {
-                        CallArg::Arg(value) => {
-                            let ty = value.infer(self, errors);
-                            argmap.insert(
-                                ArgumentKey::Positional(index),
-                                Type::Any(style),
-                                None,
-                                Some(ty),
-                            );
-                        }
-                        CallArg::Star(value, range) => {
-                            let ty = value.infer(self, errors);
-                            self.iterate(&ty, *range, errors, None);
-                        }
-                    }
-                }
-                for (index, keyword) in keywords.iter().enumerate() {
-                    let ty = keyword.value.infer(self, errors);
-                    if keyword.arg.is_some() {
-                        argmap.insert(
-                            ArgumentKey::Keyword(index),
-                            Type::Any(style),
-                            None,
-                            Some(ty),
-                        );
-                    } else {
-                        self.unpack_keyword_argument(
-                            &ty,
-                            keyword.value.range(),
-                            call_errors,
-                            context,
-                            None,
-                        );
-                    }
-                }
+                let argmap = self.infer_args_without_signature(
+                    style,
+                    args,
+                    keywords,
+                    errors,
+                    call_errors,
+                    context,
+                );
                 CallOutcome {
                     ty: Type::Any(style),
+                    overload_table: OverloadTable::default(),
+                    argmap,
+                }
+            }
+            CallTarget::Never(style) => {
+                let argmap = self.infer_args_without_signature(
+                    AnyStyle::Implicit,
+                    args,
+                    keywords,
+                    errors,
+                    call_errors,
+                    context,
+                );
+                CallOutcome {
+                    ty: Type::Never(style),
                     overload_table: OverloadTable::default(),
                     argmap,
                 }
@@ -3839,7 +3880,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         } else {
             self.check_unittest_mock_patch_target(&callee.ty, &callee.expr.arguments, errors);
 
-            let result = self.distribute_over_union(&callee.ty, |ty| {
+            let result = self.distribute_over_union_or_never(&callee.ty, |ty| {
                 // NotImplemented is a singleton constant, not a callable class.
                 if matches!(ty, Type::ClassType(cls) if cls.is(KnownClass::NotImplementedType) || cls.is(KnownClass::TypesNotImplementedType))
                 {

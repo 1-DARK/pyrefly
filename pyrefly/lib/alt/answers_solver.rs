@@ -4422,6 +4422,22 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         self.unions(res)
     }
 
+    /// Like `distribute_over_union`, but also calls `f` on `Never`, which `distribute_over_union`
+    /// treats as an empty union. Use this when `f` infers the other operands of an expression, so
+    /// that they are checked even when this operand is `Never`. The result for `Never` is `Never`.
+    pub(crate) fn distribute_over_union_or_never(
+        &self,
+        ty: &Type,
+        mut f: impl FnMut(&Type) -> Type,
+    ) -> Type {
+        if ty.is_never() {
+            f(ty);
+            ty.clone()
+        } else {
+            self.distribute_over_union(ty, f)
+        }
+    }
+
     pub(crate) fn map_over_union(&self, ty: &Type, f: impl FnMut(&Type)) {
         struct Data<'ctx, 'answer, 'solver, Ans: LookupAnswer, F: FnMut(&Type)> {
             /// The `self` of `AnswersSolver`

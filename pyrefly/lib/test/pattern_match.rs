@@ -96,7 +96,7 @@ testcase!(
     r#"
 # Used to crash, see https://github.com/pyrefly-org/pyrefly/issues/490
 match None: # E: Missing cases: None
-    case {a: 1}: # E: # E: # E:
+    case {a: 1}: # E: # E:
         pass
 "#,
 );

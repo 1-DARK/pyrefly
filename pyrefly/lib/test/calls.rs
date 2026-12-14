@@ -2199,3 +2199,59 @@ choose("ok")
 choose(1)  # E: Only int is deprecated
 "#,
 );
+
+// Operations on a `Never` value are allowed and evaluate to `Never`, but their other operands are
+// still ordinary expressions that need to be checked.
+testcase!(
+    test_never_receiver_checks_operands,
+    r#"
+from typing import Never, TypedDict, assert_type
+class TD(TypedDict):
+    foo: int
+def f(n: Never, d: dict[str, int], td: TD) -> None:
+    assert_type(n(1 + "a"), Never)  # E: `+` is not supported between `Literal[1]` and `Literal['a']`
+    assert_type(n.foo(x=1 + "a"), Never)  # E: `+` is not supported between `Literal[1]` and `Literal['a']`
+    n(lambda: 1 + "a")  # E: `+` is not supported between `Literal[1]` and `Literal['a']`
+    assert_type(n[1 + "a"], Never)  # E: `+` is not supported between `Literal[1]` and `Literal['a']`
+    n["a"] = 1 + "a"  # E: `+` is not supported between `Literal[1]` and `Literal['a']`
+    d[n] = 1 + "a"  # E: `+` is not supported between `Literal[1]` and `Literal['a']`
+    d[n] = "a"  # E: Argument `Literal['a']` is not assignable to parameter `value` with type `int`
+    n[0] += 1 + "a"  # E: `+` is not supported between `Literal[1]` and `Literal['a']`
+    td[n] = 1 + "a"  # E: `+` is not supported between `Literal[1]` and `Literal['a']`
+    td[n] = 1
+def g(x: int, d: dict[str, int]) -> None:
+    if isinstance(x, str):
+        d[x] = "a"  # E: Argument `Literal['a']` is not assignable to parameter `value` with type `int`
+        x.foo(1 + "a")  # E: `+` is not supported between `Literal[1]` and `Literal['a']`
+"#,
+);
+
+// Calling a `Never` value is allowed, including the implicit dunder calls of a subscript.
+testcase!(
+    test_never_is_callable,
+    r#"
+from typing import Never, assert_type
+def f(n: Never, m: Never) -> None:
+    assert_type(n(), Never)
+    n[0] = 1
+    match m:
+        case {"foo": 1}:
+            pass
+"#,
+);
+
+// The implicit `__getattr__` call of an attribute lookup is inferred like an explicit call, so a
+// `__getattr__` that only recurses into itself returns `Never`, like any self-recursive function.
+testcase!(
+    test_never_from_recursive_getattr,
+    r#"
+from typing import Never, assert_type
+class A:
+    def __getattr__(self, name: str):
+        return self.foo
+    def method(self):
+        return self.method()
+assert_type(A().bar, Never)
+assert_type(A().method(), Never)
+"#,
+);

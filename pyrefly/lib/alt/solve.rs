@@ -8160,8 +8160,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let base = self.expr_infer(&subscript.value, errors);
         self.record_typed_dict_key_index(&base, &subscript.slice);
         let slice_ty = self.expr_infer(&subscript.slice, errors);
-        let assigned_ty = self.distribute_over_union(&base, |base| {
-            self.distribute_over_union(&slice_ty, |key| {
+        let assigned_ty = self.distribute_over_union_or_never(&base, |base| {
+            self.distribute_over_union_or_never(&slice_ty, |key| {
                 match (base, key) {
                     (Type::ClassType(typed_dict), key)
                         if self.is_typed_dict_class(typed_dict.class_object())
@@ -8196,6 +8196,18 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             subscript.range(),
                             errors,
                         )
+                    }
+                    // A `Never` key does not determine a field, so only the value's own errors
+                    // are reported.
+                    (Type::ClassType(typed_dict), Type::Never(_))
+                        if self.is_typed_dict_class(typed_dict.class_object()) =>
+                    {
+                        match value {
+                            ExprOrBinding::Expr(e) => self.expr_infer(e, errors),
+                            ExprOrBinding::Binding(b) => {
+                                self.solve_binding(b, subscript.range, errors).into_ty()
+                            }
+                        }
                     }
                     // An anonymous TypedDict has no required or read-only keys, and its extra
                     // items type is the union of its field types, so any string key can be

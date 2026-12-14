@@ -3873,7 +3873,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             }
             _ => None,
         });
-        self.distribute_over_union(target.base, |base| {
+        self.distribute_over_union_or_never(target.base, |base| {
             let mut base = base.clone();
             if let Type::Var(v) = base {
                 base = self.solver().force_var(v, self);
@@ -4233,11 +4233,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     errors,
                     Some(&|| ErrorContext::Index(self.for_display(base.clone()))),
                 ),
-                Type::Any(style) => {
-                    // The result is `Any` whatever the index is, but the index is still an
+                base @ (Type::Any(_) | Type::Never(_)) => {
+                    // The result is the base whatever the index is, but the index is still an
                     // ordinary expression whose errors must be reported.
                     LazyCell::force(&slice_ty);
-                    Type::Any(style)
+                    base
                 }
                 Type::Literal(ref lit) if let Lit::Bytes(ref bytes) = lit.value => self.subscript_bytes_literal(
                     bytes,
