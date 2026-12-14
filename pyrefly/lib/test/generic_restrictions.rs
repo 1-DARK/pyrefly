@@ -72,6 +72,16 @@ constrained(1.5)  # E: While checking parameter `value`: `float` is not assignab
 );
 
 testcase!(
+    test_generic_function_assignment_explains_bound_violation,
+    r#"
+from typing import Callable
+
+def bounded[T: int](x: T) -> T: ...
+f: Callable[[str], str] = bounded  # E: `[T: int](x: T) -> T` is not assignable to `(str) -> str`\n  `str` is not assignable to upper bound `int` of type variable `T`
+"#,
+);
+
+testcase!(
     test_quantified_subtyping_no_constraint,
     r#"
 def test[T](x: T) -> None:
