@@ -959,6 +959,20 @@ impl ArgMap {
         self
     }
 
+    /// Read the inferred input matched to a named parameter, including an implicit receiver.
+    pub(crate) fn argument_type_for_parameter(&self, name: &str) -> Option<&Type> {
+        self.arg_to_param.iter().find_map(|(argument, param)| {
+            if self
+                .parameter_name(*argument)
+                .is_some_and(|param| param.as_str() == name)
+            {
+                param.arg_ty.as_ref()
+            } else {
+                None
+            }
+        })
+    }
+
     pub(crate) fn parameter_name(&self, argument: ArgumentKey) -> Option<&Name> {
         if self.ambiguous_arguments.contains(&argument) {
             return None;

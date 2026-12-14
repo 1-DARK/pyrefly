@@ -9,7 +9,7 @@ from typing import assert_type, TYPE_CHECKING
 
 import torch
 import torch.nn as nn
-from shape_extensions import assert_shape, IntTuple
+from shape_extensions import assert_shape
 from torch import Tensor
 
 
@@ -19,7 +19,7 @@ def test_sequential_concatenation() -> None:
     x = torch.ones((2, 3))
     combined = first + second
     assert len(combined) == 3
-    assert_shape(combined(x).shape, IntTuple, runtime=(2, 5))
+    assert_shape(combined(x).shape, (2, 5))
     assert_shape(first(x).shape, (2, 4))
 
 
@@ -29,8 +29,8 @@ def test_sequential_inplace_concatenation() -> None:
     x = torch.ones((2, 3))
     receiver = first
     receiver += second
-    assert_shape(receiver(x).shape, IntTuple, runtime=(2, 5))
-    assert receiver is first
+    assert_shape(receiver(x).shape, (2, 5))
+    assert id(receiver) == id(first)
     # TODO: BUG: The shape of the mutated container is stale through an alias.
     assert_shape(first(x).shape, (2, 4), runtime=(2, 5))
 
@@ -41,12 +41,12 @@ if TYPE_CHECKING:
         first = nn.Sequential(nn.Linear(3, 4))
         second = nn.Sequential(nn.Linear(4, 5))
         x = torch.ones((2, 3))
-        assert_shape(first.__add__(other=second)(x).shape, IntTuple)
-        assert_shape(nn.Sequential.__iadd__(first, second)(x).shape, IntTuple)
+        assert_shape(first.__add__(other=second)(x).shape, (2, 5))
+        assert_shape(nn.Sequential.__iadd__(first, second)(x).shape, (2, 5))
 
     def check_incompatible_layers() -> None:
         model = nn.Sequential(nn.Linear(3, 4)) + nn.Sequential(nn.Linear(7, 5))
-        assert_type(model(torch.ones((2, 3))), Tensor)
+        model(torch.ones((2, 3)))  # E: not assignable
 
     def check_gradual_modules(unknown: nn.Sequential) -> None:
         model = nn.Sequential(nn.Linear(3, 4)) + unknown

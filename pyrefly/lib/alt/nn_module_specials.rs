@@ -22,6 +22,7 @@ use pyrefly_python::dunder;
 use pyrefly_types::callable::Params;
 use pyrefly_types::class::Class;
 use pyrefly_types::class::ClassType;
+use pyrefly_types::function::FunctionKind;
 use pyrefly_types::known_class::KnownClass;
 use pyrefly_types::literal::Lit;
 use pyrefly_types::tuple::Tuple;
@@ -36,6 +37,7 @@ use starlark_map::small_map::SmallMap;
 use crate::alt::answers::LookupAnswer;
 use crate::alt::answers_solver::AnswersSolver;
 use crate::alt::call::CallStyle;
+use crate::alt::callable::ArgMap;
 use crate::alt::callable::CallArg;
 use crate::alt::class::class_field::ClassAttribute;
 use crate::alt::types::class_metadata::ClassSynthesizedField;
@@ -51,6 +53,13 @@ pub(crate) fn is_nn_module_dict(cls: &ClassType) -> bool {
 
 pub(crate) fn is_nn_sequential(cls: &ClassType) -> bool {
     cls.class_object().is(KnownClass::TorchSequential)
+}
+
+fn sequential_modules(cls: &ClassType) -> Option<&[Type]> {
+    match cls.targs().as_slice() {
+        [Type::Tuple(Tuple::Concrete(types))] => Some(types),
+        _ => None,
+    }
 }
 
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
@@ -139,6 +148,55 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         Some(ClassSynthesizedFields::new(fields))
     }
 
+    /// Refine the return of the shape-aware `Sequential` concatenation methods after
+    /// ordinary argument matching succeeds. Both methods produce the same ordered pack.
+    pub(crate) fn refine_nn_sequential_concatenation(
+        &self,
+        function: Option<&FunctionKind>,
+        argmap: &ArgMap,
+        result: &mut ClassType,
+    ) {
+        if !self.solver().config.tensor_shapes
+            || !result
+                .tparams()
+                .iter()
+                .any(|param| param.is_type_var_tuple())
+        {
+            return;
+        }
+        let Some(def) = function
+            .and_then(FunctionKind::as_func_def_id)
+            .map(|id| id.def(self))
+        else {
+            return;
+        };
+        if def.cls.as_ref() != Some(result.class_object())
+            || !matches!(def.qname.id().as_str(), "__add__" | "__iadd__")
+        {
+            return;
+        }
+        let (Some(Type::ClassType(left)), Some(Type::ClassType(right))) = (
+            argmap.argument_type_for_parameter("self"),
+            argmap.argument_type_for_parameter("other"),
+        ) else {
+            return;
+        };
+        if left.class_object() != result.class_object()
+            || right.class_object() != result.class_object()
+        {
+            return;
+        }
+        if let (Some(left), Some(right), [pack]) = (
+            sequential_modules(left),
+            sequential_modules(right),
+            result.targs_mut().as_mut(),
+        ) {
+            *pack = self
+                .heap
+                .mk_concrete_tuple(left.iter().chain(right).cloned().collect());
+        }
+    }
+
     /// Chain input through each module in an `nn.Sequential`.
     ///
     /// When `Sequential[M1, M2, M3]` is called with input `x`, threads `x` through
@@ -163,12 +221,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         range: TextRange,
         errors: &ErrorCollector,
     ) -> Option<Type> {
-        // Extract module types from *Ms targ — stored as Tuple::Concrete([...])
-        let targs = cls.targs().as_slice();
-        let module_types = match targs.first()? {
-            Type::Tuple(Tuple::Concrete(types)) => types,
-            _ => return None,
-        };
+        let module_types = sequential_modules(cls)?;
 
         if module_types.is_empty() {
             return None;

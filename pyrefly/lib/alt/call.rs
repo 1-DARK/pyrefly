@@ -3279,6 +3279,15 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     res_no_hint,
                 )
             };
+        let (mut ty, specialization_errors, return_type_errors, argmap, _, overload_table) =
+            chosen_res;
+        if let Type::ClassType(cls) = &mut ty
+            && is_nn_sequential(cls)
+            && !chosen_call_errors.has_hard()
+            && specialization_errors.is_empty()
+        {
+            self.refine_nn_sequential_concatenation(callable_name, &argmap, cls);
+        }
         call_errors.extend(chosen_call_errors);
         arg_errors.extend(chosen_arg_errors);
         if let Some(targs) = ctor_targs
@@ -3286,7 +3295,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         {
             *targs = chosen_targs;
         }
-        let (ty, specialization_errors, return_type_errors, argmap, _, overload_table) = chosen_res;
         self.add_specialization_errors(
             specialization_errors,
             Some(&argmap),
