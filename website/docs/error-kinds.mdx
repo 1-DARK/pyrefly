@@ -3247,6 +3247,24 @@ if isinstance(c, P):
     pass
 ```
 
+<Since version="1.6.0">
+
+## unsafe-sequential-mutation
+
+With the PyTorch shape stubs, Pyrefly checks which modules a `Sequential` contains. `+=` mutates that list in place, so another name for the same container can still have its old type. Pyrefly infers the concatenated type for the assignment target, but does not update aliases.
+
+```python
+from torch import nn
+
+model = nn.Sequential(nn.Linear(3, 4))
+extra = nn.Sequential(nn.Linear(4, 5))
+model += extra  # unsafe-sequential-mutation
+```
+
+Use `model = model + extra` if aliases do not need to see the change. If the mutation is intentional, suppress `unsafe-sequential-mutation` on that line.
+
+</Since>
+
 ## unsupported
 
 This error indicates that pyrefly does not currently support a typing feature.

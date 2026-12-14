@@ -3286,7 +3286,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             && !chosen_call_errors.has_hard()
             && specialization_errors.is_empty()
         {
-            self.refine_nn_sequential_concatenation(callable_name, &argmap, cls);
+            self.refine_nn_sequential_concatenation(
+                callable_name,
+                &argmap,
+                cls,
+                arguments_range,
+                return_errors,
+            );
         }
         call_errors.extend(chosen_call_errors);
         arg_errors.extend(chosen_arg_errors);

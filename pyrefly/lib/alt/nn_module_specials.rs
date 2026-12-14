@@ -155,6 +155,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         function: Option<&FunctionKind>,
         argmap: &ArgMap,
         result: &mut ClassType,
+        range: TextRange,
+        errors: &ErrorCollector,
     ) {
         if !self.solver().config.tensor_shapes
             || !result
@@ -170,10 +172,22 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         else {
             return;
         };
-        if def.cls.as_ref() != Some(result.class_object())
-            || !matches!(def.qname.id().as_str(), "__add__" | "__iadd__")
-        {
+        if def.cls.as_ref() != Some(result.class_object()) {
             return;
+        }
+        match def.qname.id().as_str() {
+            "__add__" => {}
+            "__iadd__" => {
+                self.error(
+                    errors,
+                    range,
+                    ErrorKind::UnsafeSequentialMutation,
+                    "In-place `nn.Sequential` concatenation can leave aliases with stale shapes. \
+                     Use `seq = seq + other` if you do not need to mutate the original container."
+                        .to_owned(),
+                );
+            }
+            _ => return,
         }
         let (Some(Type::ClassType(left)), Some(Type::ClassType(right))) = (
             argmap.argument_type_for_parameter("self"),

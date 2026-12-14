@@ -180,6 +180,7 @@
     "unresolvable-dunder-all": ["legacy", "default", "strict", "all"],
     "unsafe-multiple-inheritance": ["all"],
     "unsafe-overlap": ["legacy", "default", "strict", "all"],
+    "unsafe-sequential-mutation": ["legacy", "default", "strict", "all"],
     "unsupported": ["legacy", "default", "strict", "all"],
     "unsupported-delete": ["legacy", "default", "strict", "all"],
     "unsupported-dynamic-base": ["all"],

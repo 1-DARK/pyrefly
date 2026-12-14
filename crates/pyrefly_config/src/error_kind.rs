@@ -587,6 +587,8 @@ pub enum ErrorKind {
     /// The runtime only checks that an attribute with that name is present, so the
     /// type checker must warn if the types are not compatible.
     UnsafeOverlap,
+    /// In-place `nn.Sequential` concatenation can leave aliases with stale shapes.
+    UnsafeSequentialMutation,
     /// Attempting to use a feature that is not yet supported.
     Unsupported,
     /// Attempting to `del` something that cannot be deleted
