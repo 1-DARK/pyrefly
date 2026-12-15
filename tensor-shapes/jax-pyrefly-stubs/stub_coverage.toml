@@ -1,5 +1,5 @@
 runtime_package = "jax"
-stub_directory = "jax-stubs"
+stub_directory = "jax-shape-stubs"
 skip_modules = ["jax._array", "jax._shapes"]
 
 [[member_targets]]

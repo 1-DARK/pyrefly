@@ -177,8 +177,8 @@ notes unless the user asks for the full audit:
 ## Gate 1: Ops audit
 | Op | Stub location | Shape function in the return annotation (or "none") | Status |
 |----|---------------|------------------------------|--------|
-| nn.Conv2d | tensor-shapes/pyrefly-torch-stubs/torch-stubs/nn/__init__.pyi — generic [InC,OutC,K,S,P,D] | none (generic signature) | tracked-stub |
-| F.adaptive_avg_pool2d | tensor-shapes/pyrefly-torch-stubs/torch-stubs/nn/functional.pyi — `Tensor[adaptive_pool2d_shape(Shape, OH, OW)]` | `adaptive_pool2d_shape`, defined in `_shapes.pyi` | tracked-DSL |
+| nn.Conv2d | tensor-shapes/pyrefly-torch-stubs/torch-shape-stubs/nn/__init__.pyi — generic [InC,OutC,K,S,P,D] | none (generic signature) | tracked-stub |
+| F.adaptive_avg_pool2d | tensor-shapes/pyrefly-torch-stubs/torch-shape-stubs/nn/functional.pyi — `Tensor[adaptive_pool2d_shape(Shape, OH, OW)]` | `adaptive_pool2d_shape`, defined in `_shapes.pyi` | tracked-DSL |
 | ...
 ```
 
@@ -756,16 +756,16 @@ check mirrors `tensor-shapes/pyrefly-torch-stubs/run_pyrefly.py`:
 
 ```bash
 pyrefly check --config /dev/null --python-version 3.13 \
-    --search-path <root containing torch-stubs> \
+    --search-path <root containing torch-shape-stubs> \
     --search-path <root containing shape_extensions> \
     --site-packages-path <site-packages containing real torch> \
     path/to/your/port.py
 # If the model imports einops, also pass:
-#   --search-path <root containing the shape-aware einops-stubs>
+#   --search-path <root containing einops-shape-stubs>
 ```
 
 The core search roots are `tensor-shapes/pyrefly-torch-stubs` (the
-`torch-stubs` package) and `tensor-shapes/pyrefly-shape-extensions` (the
+`torch-shape-stubs` package) and `tensor-shapes/pyrefly-shape-extensions` (the
 `shape_extensions` package). The partial overlay still needs the installed
 Torch package for names it does not declare. For einops models, add
 `tensor-shapes/pyrefly-einops-stubs`; omitting it can make a transform appear to

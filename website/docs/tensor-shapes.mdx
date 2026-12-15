@@ -144,7 +144,7 @@ a small DSL. For example, NumPy's `expand_dims` inserts a dimension at an axis
 chosen by the caller:
 
 ```python
-# Abridged from pyrefly-numpy-stubs/numpy-stubs/_shapes.pyi
+# Abridged from pyrefly-numpy-stubs/numpy-shape-stubs/_shapes.pyi
 @shape_transform
 def expand_dims_shape(shape: IntTuple, axis: int) -> IntTuple:
     output_rank = len(shape) + 1

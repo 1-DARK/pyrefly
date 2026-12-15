@@ -1,5 +1,5 @@
 runtime_package = "einops"
-stub_directory = "einops-stubs"
+stub_directory = "einops-shape-stubs"
 skip_modules = ["einops._shapes"]
 
 [module_excludes]

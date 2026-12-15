@@ -85,7 +85,7 @@ def main() -> int:
     failed = 0
     for project in args.project or available:
         # These are module excerpts, not PEP 561 packages. Their .pyi files are
-        # the first explicit suite, instead of check_suites' *-stubs convention.
+        # the first explicit suite, instead of check_suites' *-shape-stubs convention.
         result = check_suites(
             pyrefly=pyrefly,
             package_root=CORPUS_ROOT / project,

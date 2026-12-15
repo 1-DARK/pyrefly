@@ -32,10 +32,7 @@ homepage = "https://pyrefly.org"
 documentation = "https://pyrefly.org/en/docs/"
 
 [tool.hatch.build.targets.wheel]
-only-include = ["einops-stubs"]
-
-[tool.hatch.build.targets.wheel.sources]
-"einops-stubs" = "einops-shape-stubs"
+only-include = ["einops-shape-stubs"]
 
 [tool.hatch.build.targets.sdist]
-include = ["einops-stubs/", "README.md", "LICENSE"]
+include = ["einops-shape-stubs/", "README.md", "LICENSE"]

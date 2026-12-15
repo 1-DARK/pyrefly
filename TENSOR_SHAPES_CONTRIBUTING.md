@@ -15,7 +15,7 @@ Shape tracking uses three complementary mechanisms:
 1. **Fixture stubs**: `.pyi` files with shape-generic type signatures. These
    cover modules like `nn.Linear`, `nn.Conv2d`, and functions like `torch.mm`.
 2. **Type-level shape DSL functions**: shape transforms written in a small
-   Python subset in `tensor-shapes/pyrefly-torch-stubs/torch-stubs/_shapes.pyi`,
+   Python subset in `tensor-shapes/pyrefly-torch-stubs/torch-shape-stubs/_shapes.pyi`,
    decorated with `@shape_transform`, and called directly from public
    return annotations. These cover operations with computed shape logic like
    reductions, padding, pooling, and convolution.
@@ -33,7 +33,7 @@ as kernel work.
 ### Where They Live
 
 ```text
-tensor-shapes/pyrefly-torch-stubs/torch-stubs/
+tensor-shapes/pyrefly-torch-stubs/torch-shape-stubs/
 |-- __init__.pyi
 |-- _shapes.pyi
 |-- nn/
@@ -83,7 +83,7 @@ parameter, unpacked with `Elements[...]`, for the batch dimensions.
    an `IntTuple`-bound parameter with a bare `*Bs` splat for batch dimensions
    under deferred evaluation; use `*Elements[Bs]` only when annotations evaluate
    eagerly at runtime.
-4. Add the stub to the appropriate `.pyi` file in `tensor-shapes/pyrefly-torch-stubs/torch-stubs`.
+4. Add the stub to the appropriate `.pyi` file in `tensor-shapes/pyrefly-torch-stubs/torch-shape-stubs`.
 5. Add or update focused tests under `tensor-shapes/pyrefly-torch-stubs/test/`.
 
 ### Example: Adding a New Module
@@ -117,7 +117,7 @@ remains supported for backward compatibility.
 DSL functions live in:
 
 ```text
-tensor-shapes/pyrefly-torch-stubs/torch-stubs/_shapes.pyi
+tensor-shapes/pyrefly-torch-stubs/torch-shape-stubs/_shapes.pyi
 ```
 
 Public stubs call a type-level DSL function directly in their return annotation.
@@ -249,7 +249,7 @@ then calls `reduce_shape(...)` in the return annotation.
 
 ### Adding a New DSL Function
 
-1. Write the shape transform in `tensor-shapes/pyrefly-torch-stubs/torch-stubs/_shapes.pyi`.
+1. Write the shape transform in `tensor-shapes/pyrefly-torch-stubs/torch-shape-stubs/_shapes.pyi`.
 2. Decorate it with `@shape_transform`.
 3. Bind the relevant public arguments with `Int`, `IntVar`, `IntTuple`, or
    `Flag[...]` type parameters and call the DSL function from the return

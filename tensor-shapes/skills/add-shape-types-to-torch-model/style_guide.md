@@ -30,7 +30,7 @@ pyrefly's type system. Patterns and methodology drawn from
 ### Setup
 
 Shape checking has no dedicated flag or config toggle. It is enabled when the
-shape-aware `torch-stubs` and `shape_extensions` roots are on Pyrefly's search
+`torch-shape-stubs` and `shape_extensions` roots are on Pyrefly's search
 path. Because the Torch stubs are a partial overlay, Pyrefly must also see a real
 Torch installation through the selected interpreter or `--site-packages-path`.
 Add the shape-aware einops root when the model imports einops:
@@ -53,7 +53,7 @@ to preserve its input shape.
 Once the stubs are on the path, Pyrefly infers shapes for `Tensor`, including
 subscript syntax (`Tensor[[B, C, H, W]]`), algebraic dimension arithmetic, and
 shape-aware dispatch for operations like `conv2d`, `view`, and `cat`. The
-shape-aware `torch-stubs` package overlays the real `torch` package—for example,
+`torch-shape-stubs` package overlays the real `torch` package—for example,
 `nn.Conv2d.__init__` captures kernel size, stride, and padding as type-level
 values, and its `forward` computes output spatial dimensions.
 

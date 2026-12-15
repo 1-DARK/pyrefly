@@ -209,9 +209,9 @@ def resolve_executable(path: Path) -> Path:
 # for the files it is asked to check, so a stub reached through `--search-path`
 # stays silent: a stub that fails to compile does not report anything, it just
 # stops contributing types, and every call site quietly infers `Unknown`. Checking
-# the stubs directly turns that into a located error. `*-stubs` is the PEP 561
-# layout every package here uses.
-STUB_SUITE: Suite = Suite(name="stubs", patterns=("*-stubs/**/*.pyi",))
+# the stubs directly turns that into a located error. Every package here keeps its
+# stubs in a `*-shape-stubs` directory, the layout that its wheel installs.
+STUB_SUITE: Suite = Suite(name="stubs", patterns=("*-shape-stubs/**/*.pyi",))
 
 
 def check_suites(

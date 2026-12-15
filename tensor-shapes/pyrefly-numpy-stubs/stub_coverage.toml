@@ -1,5 +1,5 @@
 runtime_package = "numpy"
-stub_directory = "numpy-stubs"
+stub_directory = "numpy-shape-stubs"
 skip_modules = ["numpy._shapes"]
 
 [[member_targets]]

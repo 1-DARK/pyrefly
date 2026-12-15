@@ -66,7 +66,9 @@ class ShapeStubPackagingTest(unittest.TestCase):
                 project.mkdir()
                 for filename in ("pyproject.toml", "README.md", "LICENSE"):
                     shutil.copyfile(source / filename, project / filename)
-                shutil.copytree(source / f"{module}-stubs", project / f"{module}-stubs")
+                shutil.copytree(
+                    source / f"{module}-shape-stubs", project / f"{module}-shape-stubs"
+                )
                 wheel = self.build(project, work / "wheel", "wheel")
                 sdist = self.build(project, work / "sdist", "sdist")
                 unpacked = work / "unpacked"

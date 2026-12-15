@@ -1,5 +1,5 @@
 runtime_package = "torch"
-stub_directory = "torch-stubs"
+stub_directory = "torch-shape-stubs"
 skip_modules = ["torch._shapes"]
 
 [[member_targets]]

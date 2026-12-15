@@ -13,7 +13,7 @@ uphold (add a unit test).
 ## How the DSL works (the 30-second version)
 
 A shape rule is a Python function in
-`tensor-shapes/pyrefly-torch-stubs/torch-stubs/_shapes.pyi`, decorated with
+`tensor-shapes/pyrefly-torch-stubs/torch-shape-stubs/_shapes.pyi`, decorated with
 `@type_shape_dsl_function`, that computes a type-level value using a restricted
 Python subset. Public stubs call the function directly in return annotations,
 for example `Tensor[reshape(Shape, Target)]`. The checker validates and

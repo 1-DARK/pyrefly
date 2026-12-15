@@ -28,7 +28,7 @@ get type params — derived dims use expressions (`D // NHead`, not a separate
 ## The three shape-tracking mechanisms
 
 Paths below are shown relative to the **stub root** — the directory Pyrefly
-resolves the `torch` stubs from. It is `tensor-shapes/pyrefly-torch-stubs/torch-stubs/` in an fbsource
+resolves the `torch` stubs from. It is `tensor-shapes/pyrefly-torch-stubs/torch-shape-stubs/` in an fbsource
 checkout; in other environments (a clone, or stubs installed into a virtualenv)
 it lives elsewhere. `pyrefly dump-config` reports the resolved location.
 
@@ -71,9 +71,9 @@ may still need a precise local cast.
 ### 2. Type-level shape functions
 
 **Location:** stub declarations call them directly in their return annotations,
-in `tensor-shapes/pyrefly-torch-stubs/torch-stubs/**/*.pyi`; the functions live in
-`tensor-shapes/pyrefly-torch-stubs/torch-stubs/_shapes.pyi` and are imported from stubs as
-`torch._shapes` because `torch-stubs` provides the `torch` package for type
+in `tensor-shapes/pyrefly-torch-stubs/torch-shape-stubs/**/*.pyi`; the functions live in
+`tensor-shapes/pyrefly-torch-stubs/torch-shape-stubs/_shapes.pyi` and are imported from stubs as
+`torch._shapes` because `torch-shape-stubs` provides the `torch` package for type
 checking.
 
 Python-like shape functions evaluated at type-check time. Two parts:
@@ -153,7 +153,7 @@ not the problem. Trace back:
    shape. If stub work is in scope, refine the signature or add a shape function;
    otherwise record the gap.
 7. **Shape function missing?** When shape-logic work is in scope, add it in
-   `tensor-shapes/pyrefly-torch-stubs/torch-stubs/_shapes.pyi`, decorate it with
+   `tensor-shapes/pyrefly-torch-stubs/torch-shape-stubs/_shapes.pyi`, decorate it with
    `@type_shape_dsl_function`, and call it from the stub's return annotation.
 
 ## What remains gradual
