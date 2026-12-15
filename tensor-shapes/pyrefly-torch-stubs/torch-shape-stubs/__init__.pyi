@@ -5083,6 +5083,8 @@ def cross[B: IntTuple](
     """Cross product of two tensors along a dimension of size 3."""
     ...
 
+def broadcast_shapes(*shapes: Sequence[builtins.int] | builtins.int) -> Size: ...
+
 # Context managers
 # Define the top-level API directly because older Torch versions lack torch.compiler.
 @overload

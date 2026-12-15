@@ -22,6 +22,4 @@ def test_broadcast_shapes() -> None:
 if TYPE_CHECKING:
 
     def check_broadcast_shapes(x: Tensor, y: Tensor) -> None:
-        # E: assert_type
-        # E: No attribute `broadcast_shapes` in module `torch`
         assert_type(torch.broadcast_shapes(x.shape, y.shape), torch.Size)
