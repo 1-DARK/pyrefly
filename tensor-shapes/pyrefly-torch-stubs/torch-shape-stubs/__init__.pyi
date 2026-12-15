@@ -1933,16 +1933,34 @@ class Tensor[Shape: _Shape = _Shape](_TensorBase):
         """Standard deviation along dimension(s). Shape inference via meta-shape: torch.std"""
         ...
 
+    @overload
+    def var(self, unbiased: builtins.bool = True) -> Tensor[[]]: ...
+    @overload
     def var[
         Shape: IntTuple,
         Dim: Flag[builtins.int | tuple[builtins.int, ...] | None],
         Keepdim: Flag[builtins.bool],
     ](
-        self: Tensor[Shape], dim: Dim = None, keepdim: Keepdim = False
+        self: Tensor[Shape],
+        dim: Dim = None,
+        *,
+        correction: builtins.float | builtins.complex | None = None,
+        keepdim: Keepdim = False,
     ) -> Tensor[reduce_shape(Shape, Dim, Keepdim)]:
-        """Variance along dimension(s). Shape inference via meta-shape: torch.var"""
+        """Variance along dimension(s). Shape inference via meta-shape: torch.Tensor.var"""
         ...
 
+    @overload
+    def var[
+        Shape: IntTuple,
+        Dim: Flag[builtins.int | tuple[builtins.int, ...] | None],
+        Keepdim: Flag[builtins.bool],
+    ](
+        self: Tensor[Shape],
+        dim: Dim,
+        unbiased: builtins.bool = True,
+        keepdim: Keepdim = False,
+    ) -> Tensor[reduce_shape(Shape, Dim, Keepdim)]: ...
     def argmax[
         Shape: IntTuple,
         Dim: Flag[builtins.int | None],
@@ -3224,16 +3242,34 @@ def std[
     """Standard deviation. Shape inference via meta-shape: torch.std"""
     ...
 
+@overload
+def var(input: Tensor, unbiased: builtins.bool = True) -> Tensor[[]]: ...
+@overload
 def var[
     Shape: IntTuple,
     Dim: Flag[builtins.int | tuple[builtins.int, ...] | None],
     Keepdim: Flag[builtins.bool],
 ](
-    input: Tensor[Shape], dim: Dim = None, keepdim: Keepdim = False
+    input: Tensor[Shape],
+    dim: Dim = None,
+    *,
+    correction: builtins.float | builtins.complex | None = None,
+    keepdim: Keepdim = False,
 ) -> Tensor[reduce_shape(Shape, Dim, Keepdim)]:
-    """Variance. Shape inference via meta-shape: torch.var"""
+    """Variance along dimension(s). Shape inference via meta-shape: torch.var"""
     ...
 
+@overload
+def var[
+    Shape: IntTuple,
+    Dim: Flag[builtins.int | tuple[builtins.int, ...] | None],
+    Keepdim: Flag[builtins.bool],
+](
+    input: Tensor[Shape],
+    dim: Dim,
+    unbiased: builtins.bool = True,
+    keepdim: Keepdim = False,
+) -> Tensor[reduce_shape(Shape, Dim, Keepdim)]: ...
 def argmax[
     Shape: IntTuple,
     Dim: Flag[builtins.int | None],
