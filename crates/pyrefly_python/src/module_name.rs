@@ -38,6 +38,10 @@ static MODULE_NAME_INTERNER: Interner<String> = Interner::new();
 /// no import statement can spell it.
 const PROJECT_ROOT: &str = "<project>";
 
+/// The first component of a [`ModuleName::upstream`] name. It is not an identifier, so no import
+/// statement can spell it.
+const UPSTREAM: &str = "<upstream>";
+
 /// The name of a python module. Examples: `foo.bar.baz`, `.foo.bar`.
 #[derive(Clone, Dupe, Copy, Hash, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ModuleName(Intern<String>);
@@ -310,6 +314,23 @@ impl ModuleName {
             "" => Some(Self::from_str("")),
             rest => rest.strip_prefix('.').map(Self::from_str),
         }
+    }
+
+    /// The name of the module beneath a partial shape-stub file for `name`: the module that `name`
+    /// resolves to without shape stubs. For example, `<upstream>.torch.nn` refers to the upstream
+    /// `torch.nn` beneath `torch-shape-stubs/nn/__init__.pyi`. Appending a component to this name
+    /// gives the name of the module beneath the submodule.
+    pub fn upstream(name: ModuleName) -> Self {
+        Self::from_string(format!("{UPSTREAM}.{name}"))
+    }
+
+    /// Inverts [`ModuleName::upstream`]: `torch.nn` for `<upstream>.torch.nn`, and `None` for a
+    /// name that is not an upstream name.
+    pub fn strip_upstream(self) -> Option<Self> {
+        self.as_str()
+            .strip_prefix(UPSTREAM)?
+            .strip_prefix('.')
+            .map(Self::from_str)
     }
 
     pub fn from_str(x: &str) -> Self {
@@ -631,6 +652,23 @@ mod tests {
             ModuleName::from_str("a").first_component(),
             Name::new_static("a")
         );
+    }
+
+    #[test]
+    fn test_upstream() {
+        let name = ModuleName::from_str("torch.nn");
+        let upstream = ModuleName::upstream(name);
+        assert_eq!(upstream, ModuleName::from_str("<upstream>.torch.nn"));
+        assert_eq!(upstream.strip_upstream(), Some(name));
+        assert_eq!(
+            upstream
+                .append(&Name::new_static("functional"))
+                .strip_upstream(),
+            Some(ModuleName::from_str("torch.nn.functional")),
+            "appending to an upstream name gives the upstream name of the submodule"
+        );
+        assert_eq!(name.strip_upstream(), None);
+        assert_eq!(ModuleName::from_str("<upstream>").strip_upstream(), None);
     }
 
     #[test]
