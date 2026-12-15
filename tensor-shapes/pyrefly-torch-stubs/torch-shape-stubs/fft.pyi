@@ -21,10 +21,19 @@ if TYPE_CHECKING:
     from shape_extensions import Int as _Int
 
 # 1D FFT operations
+@overload
 def fft[Shape: IntTuple, N: _Int | None, Dim: Flag[int]](
     input: Tensor[Shape],
     n: N = None,
     dim: Dim = -1,
+    norm: str | None = None,
+) -> Tensor[fft_shape(Shape, N, Dim)]: ...
+@overload
+def fft[Shape: IntTuple, N: _Int | None, Dim: Flag[int]](
+    input: Tensor[Shape],
+    n: N = None,
+    *,
+    axis: Dim,
     norm: str | None = None,
 ) -> Tensor[fft_shape(Shape, N, Dim)]: ...
 def ifft[Shape: IntTuple, N: _Int | None, Dim: Flag[int]](

@@ -11,5 +11,4 @@ from shape_extensions import assert_shape
 
 def test_fft_axis_keyword() -> None:
     x = torch.ones(4, 3)
-    # E: Unexpected keyword argument `axis` in function `torch.fft.fft`
     assert_shape(torch.fft.fft(x, axis=0).shape, (4, 3))
