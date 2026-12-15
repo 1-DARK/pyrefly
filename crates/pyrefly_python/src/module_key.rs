@@ -22,18 +22,24 @@ use crate::module_path::ModulePath;
 /// never freed, so it grows with the number of distinct modules seen, not with edits.
 static MODULE_KEY_INTERNER: Interner<ModuleIdentity> = Interner::new();
 
-/// The interner deduplicates by exact name and path, so a file open in memory and the same file on
+/// The interner deduplicates by exact name and paths, so a file open in memory and the same file on
 /// disk are separate entries.
 #[derive(PartialEq, Eq)]
 struct ModuleIdentity {
     name: ModuleName,
     path: ModulePath,
+    /// If this module is loaded as the module beneath a partial shape-stub file, that file.
+    overlay: Option<ModulePath>,
 }
 
 impl ModuleIdentity {
     /// The fields that `ModuleKey` compares, in the order it compares them.
-    fn key_eq(&self) -> (ModuleName, ModulePath) {
-        (self.name, self.path.to_key_eq())
+    fn key_eq(&self) -> (ModuleName, ModulePath, Option<ModulePath>) {
+        (
+            self.name,
+            self.path.to_key_eq(),
+            self.overlay.as_ref().map(ModulePath::to_key_eq),
+        )
     }
 }
 
@@ -46,8 +52,9 @@ impl Hash for ModuleIdentity {
 
 /// Identifies a module by its name and the path it was loaded from, so that it tells apart two
 /// files with the same module name, such as a stub on the search path and the typeshed module it
-/// shadows, and the two module names of one file. It is interned, so it is one word, `Copy`, and
-/// usually compared by pointer.
+/// shadows, and the two module names of one file. The module beneath a partial shape-stub file also
+/// records that file, since its bindings refer to the file and differ from those of the same file
+/// loaded normally. It is interned, so it is one word, `Copy`, and usually compared by pointer.
 ///
 /// Two keys are equal when their names are equal and their paths are equal after
 /// `ModulePath::to_key_eq`, as for `Class`: a file open in memory and the same file on disk are
@@ -71,6 +78,17 @@ impl ModuleKey {
         Self(MODULE_KEY_INTERNER.intern(ModuleIdentity {
             name,
             path: path.dupe(),
+            overlay: None,
+        }))
+    }
+
+    /// The key of module `name` loaded from `path` as the module beneath the partial shape-stub
+    /// file at `overlay`.
+    pub fn upstream(name: ModuleName, path: &ModulePath, overlay: &ModulePath) -> Self {
+        Self(MODULE_KEY_INTERNER.intern(ModuleIdentity {
+            name,
+            path: path.dupe(),
+            overlay: Some(overlay.dupe()),
         }))
     }
 
@@ -80,6 +98,11 @@ impl ModuleKey {
 
     pub fn path(self) -> &'static ModulePath {
         &self.0.deref_static().path
+    }
+
+    /// If this module is loaded as the module beneath a partial shape-stub file, that file.
+    pub fn overlay(self) -> Option<&'static ModulePath> {
+        self.0.deref_static().overlay.as_ref()
     }
 
     pub fn exact(self) -> ExactModuleKey {
@@ -123,7 +146,7 @@ impl PartialOrd for ExactModuleKey {
     }
 }
 
-/// Orders by name and then by exact path, which is the same in every run. Unlike `ModuleKey`, the
+/// Orders by name and then by exact paths, which is the same in every run. Unlike `ModuleKey`, the
 /// in-memory and on-disk versions of a file are ordered apart.
 impl Ord for ExactModuleKey {
     fn cmp(&self, other: &Self) -> Ordering {
@@ -131,18 +154,18 @@ impl Ord for ExactModuleKey {
             return Ordering::Equal;
         }
         let (this, other) = (self.0.deref_static(), other.0.deref_static());
-        this.name
-            .cmp(&other.name)
-            .then_with(|| this.path.cmp(&other.path))
+        (this.name, &this.path, &this.overlay).cmp(&(other.name, &other.path, &other.overlay))
     }
 }
 
 impl Debug for ModuleKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("ModuleKey")
-            .field(&self.name().as_str())
-            .field(self.path())
-            .finish()
+        let mut f = f.debug_tuple("ModuleKey");
+        f.field(&self.name().as_str()).field(self.path());
+        if let Some(overlay) = self.overlay() {
+            f.field(overlay);
+        }
+        f.finish()
     }
 }
 
@@ -198,6 +221,29 @@ mod tests {
             disk.exact(),
             ModuleKey::new(name, &ModulePath::filesystem(PathBuf::from("a/foo.py"))).exact()
         );
+    }
+
+    #[test]
+    fn test_upstream_module_key() {
+        // The module beneath a partial file is a different module from the same file loaded
+        // normally, and from the same file beneath another partial file.
+        let name = ModuleName::from_str("foo");
+        let path = ModulePath::filesystem(PathBuf::from("site/foo/__init__.py"));
+        let overlay = ModulePath::filesystem(PathBuf::from("site/foo-shape-stubs/__init__.pyi"));
+        let other_overlay =
+            ModulePath::filesystem(PathBuf::from("lib/foo-shape-stubs/__init__.pyi"));
+        let upstream = ModuleKey::upstream(name, &path, &overlay);
+        let normal = ModuleKey::new(name, &path);
+        assert_eq!(upstream.name(), name);
+        assert_eq!(upstream.path(), &path);
+        assert_eq!(upstream.overlay(), Some(&overlay));
+        assert_eq!(normal.overlay(), None);
+        assert_ne!(upstream, normal);
+        assert_ne!(upstream.exact(), normal.exact());
+        assert_ne!(upstream, ModuleKey::upstream(name, &path, &other_overlay));
+        // As for other keys, the in-memory and on-disk versions of the files are the same module.
+        let memory_overlay = ModulePath::memory(PathBuf::from("site/foo-shape-stubs/__init__.pyi"));
+        assert_eq!(upstream, ModuleKey::upstream(name, &path, &memory_overlay));
     }
 
     #[test]
