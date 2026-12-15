@@ -608,6 +608,7 @@ from torch._higher_order_ops import cond as cond
 from torch._lobpcg import lobpcg as lobpcg
 from torch._prims_common import DeviceLikeType
 from torch._shapes import (
+    addmm_shape,
     arange_extent,
     arange_step_extent,
     cat_shape,
@@ -5063,14 +5064,14 @@ def stft[
     """Compute an STFT for an unbatched or batched signal."""
     ...
 
-def addmm[N: IntVar, K: IntVar, M: IntVar](
-    input: Tensor[[N, M]],
+def addmm[N: IntVar, K: IntVar, M: IntVar, Bias: IntTuple](
+    input: Tensor[Bias],
     mat1: Tensor[[N, K]],
     mat2: Tensor[[K, M]],
     *,
     beta: builtins.float = 1,
     alpha: builtins.float = 1,
-) -> Tensor[[N, M]]:
+) -> Tensor[addmm_shape(Bias, _Int[N], _Int[M])]:
     """Matrix multiply with add: beta * input + alpha * (mat1 @ mat2)."""
     ...
 

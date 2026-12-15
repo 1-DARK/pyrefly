@@ -25,6 +25,11 @@ def inplace_broadcast_shape(receiver: IntTuple, other: IntTuple) -> IntTuple:
     return receiver
 
 @type_shape_dsl_function
+def addmm_shape(bias: IntTuple, rows: Int, columns: Int) -> IntTuple:
+    output = dsl.IntTuple((rows, columns))
+    return inplace_broadcast_shape(output, bias)
+
+@type_shape_dsl_function
 def distribution_sample_shape(
     sample_shape: IntTuple, batch_and_event_shape: IntTuple
 ) -> IntTuple:
