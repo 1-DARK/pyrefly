@@ -2200,7 +2200,7 @@ class Tensor[Shape: _Shape = _Shape](_TensorBase):
         """Element-wise ceiling. Shape inference via generic fixture signature."""
         ...
 
-    def round(self) -> Self:
+    def round(self, *, decimals: builtins.int = 0) -> Self:
         """Element-wise rounding. Shape inference via generic fixture signature."""
         ...
 
@@ -4139,7 +4139,9 @@ def ceil[Shape: IntTuple](input: Tensor[Shape]) -> Tensor[Shape]:
     """Element-wise ceiling. Shape inference via generic fixture signature."""
     ...
 
-def round[Shape: IntTuple](input: Tensor[Shape]) -> Tensor[Shape]:
+def round[Shape: IntTuple](
+    input: Tensor[Shape], *, decimals: builtins.int = 0, out: Tensor | None = None
+) -> Tensor[Shape]:
     """Element-wise rounding. Shape inference via generic fixture signature."""
     ...
 

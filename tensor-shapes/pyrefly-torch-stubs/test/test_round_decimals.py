@@ -11,7 +11,5 @@ from shape_extensions import assert_shape
 
 def test_round_decimals() -> None:
     x = torch.ones(4)
-    # E: Unexpected keyword argument `decimals`
     assert_shape(torch.round(x, decimals=2).shape, (4,))
-    # E: Unexpected keyword argument `decimals`
     assert_shape(x.round(decimals=2).shape, (4,))
