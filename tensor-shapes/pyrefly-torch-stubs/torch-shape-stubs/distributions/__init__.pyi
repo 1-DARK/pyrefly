@@ -167,7 +167,12 @@ class Beta(Distribution):
     """Beta distribution."""
 
     mean: Tensor
-    def __init__(self, concentration1: Tensor, concentration0: Tensor) -> None: ...
+    def __init__(
+        self,
+        concentration1: Tensor | float,
+        concentration0: Tensor | float,
+        validate_args: bool | None = None,
+    ) -> None: ...
 
 class TransformedDistribution[EventShape: IntTuple](Distribution[EventShape]):
     """Distribution transformed by a sequence of transforms."""
