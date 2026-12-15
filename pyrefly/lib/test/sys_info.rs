@@ -714,6 +714,103 @@ while sys.version_info < (3, 0):
 "#,
 );
 
+// A test that the configuration decides is false still runs, so it is checked even though
+// its suite is skipped. Operands after one that decides the test, and tests after a suite
+// that the configuration chooses, do not run under this configuration, so they stay
+// unchecked, as the operands of a conditional expression do.
+testcase!(
+    test_statically_false_test_is_checked,
+    TestEnv::new_with_platform(PythonPlatform::linux()),
+    r#"
+import sys
+from typing import TYPE_CHECKING
+
+def foo() -> int: ...
+
+if undefined_a and sys.platform == "win32":  # E: Could not find name `undefined_a`
+    pass
+elif undefined_b and sys.platform == "darwin":  # E: Could not find name `undefined_b`
+    pass
+if foo(1) and sys.version_info < (3, 0):  # E: Expected 0 positional arguments
+    pass
+if sys.platform == "win32":
+    pass
+elif foo(2) and not TYPE_CHECKING:  # E: Expected 0 positional arguments
+    pass
+
+def bar() -> None:
+    if undefined_c and sys.platform == "win32":  # E: Could not find name `undefined_c`
+        pass
+
+class Baz:
+    if undefined_d and not TYPE_CHECKING:  # E: Could not find name `undefined_d`
+        x = 1
+
+if sys.platform == "win32" and undefined_e:
+    pass
+if sys.platform == "linux":
+    pass
+elif undefined_f:
+    pass
+
+assert undefined_h or sys.version_info >= (3, 0)  # E: Could not find name `undefined_h`
+"#,
+);
+
+// An operand that the configuration decides short-circuits a boolean operation, so the
+// operands after it, which never run under this configuration, are not checked.
+testcase!(
+    test_operand_decided_by_environment_short_circuits,
+    TestEnv::new_with_platform(PythonPlatform::linux()),
+    r#"
+import subprocess
+import sys
+from typing import Literal, assert_type
+
+def foo() -> bool: ...
+
+if sys.platform == "win32" and subprocess.CREATE_NO_WINDOW:
+    pass
+x = 1 if sys.platform == "win32" and subprocess.CREATE_NO_WINDOW else 2
+assert_type(sys.platform == "win32" and subprocess.CREATE_NO_WINDOW, Literal[False])
+assert_type(sys.platform == "linux" or subprocess.CREATE_NO_WINDOW, Literal[True])
+assert_type((sys.platform == "win32" and "foo") or "bar", Literal["bar"])
+assert_type(foo() and sys.platform == "win32" and subprocess.CREATE_NO_WINDOW, Literal[False])
+foo() and subprocess.CREATE_NO_WINDOW  # E: No attribute `CREATE_NO_WINDOW` in module `subprocess`
+"#,
+);
+
+// The environment idioms themselves are neither redundant conditions nor implicit `bool`s.
+testcase!(
+    test_statically_false_environment_idioms,
+    TestEnv::new_with_platform(PythonPlatform::linux())
+        .enable_implicit_bool_error()
+        .enable_inactive_code_error(),
+    r#"
+import os
+import sys
+import typing
+from typing import TYPE_CHECKING
+
+if sys.platform == "win32":
+    pass  # E: inactive
+elif sys.platform.startswith("darwin"):
+    pass  # E: inactive
+if sys.platform in ("win32", "cygwin"):
+    pass  # E: inactive
+if os.name == "nt":
+    pass  # E: inactive
+if sys.version_info < (3, 0):
+    pass  # E: inactive
+if sys.version_info[0] == 2:
+    pass  # E: inactive
+if not typing.TYPE_CHECKING:
+    pass  # E: inactive
+if not TYPE_CHECKING:
+    pass  # E: inactive
+"#,
+);
+
 testcase!(
     test_inactive_code_in_unreachable_code,
     TestEnv::new().enable_inactive_code_error(),

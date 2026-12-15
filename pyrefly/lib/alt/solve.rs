@@ -4223,7 +4223,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         .emit();
                 }
             }
-            BindingExpect::BranchSuiteReachability(branches) => {
+            BindingExpect::BranchSuiteReachability {
+                suites,
+                skipped_tests,
+            } => {
+                for test in skipped_tests {
+                    self.check_bool_expr(test, false, errors);
+                }
                 // An `if` or `elif` suite runs when its own test is true, and an `else` suite
                 // when the latest test is false. A chain whose first test has type `Never` is in
                 // code that control never reaches or that narrowing rules out, so none of its
@@ -4232,7 +4238,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 // being reported.
                 let mut chain_reached = None;
                 let mut previous = None;
-                for branch in branches {
+                for branch in suites {
                     if let Some(test) = branch.test {
                         let ty = match self.bindings().get(test) {
                             Binding::BranchTest(x) => self.check_bool_expr(&x.test, false, errors),

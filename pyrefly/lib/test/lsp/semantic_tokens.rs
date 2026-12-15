@@ -1070,7 +1070,7 @@ line: 3, column: 3, length: 3, text: sys
 token-type: namespace
 
 line: 3, column: 7, length: 12, text: version_info
-token-type: property
+token-type: variable
 
 line: 4, column: 10, length: 6, text: Legacy
 token-type: class, token-modifiers: [declaration, definition]

@@ -3175,7 +3175,16 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 t = self.force_for_narrowing(&t, value.range(), errors);
                 self.check_implicit_bool(&t, value.range(), errors);
             }
-            if i < last_index && should_shortcircuit(&t, value.range()) {
+            // An operand whose value the configuration decides, such as `sys.platform == "win32"`,
+            // can short-circuit the operation without having a literal type. As in binding, the
+            // operands after it never run, so they are not checked, and the operand only
+            // contributes the values that short-circuit.
+            let decided =
+                i < last_index && self.bindings().sys_info().evaluate_bool(value) == Some(target);
+            if decided {
+                t = self.atomic_narrow(&t, &result_narrow, value.range(), errors);
+            }
+            if i < last_index && (decided || should_shortcircuit(&t, value.range())) {
                 t_acc = self.union(t_acc, t);
                 break;
             }

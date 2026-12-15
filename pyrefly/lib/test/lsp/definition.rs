@@ -84,6 +84,18 @@ def f(value: X | Y) -> None:
     assert!(report.contains("def meth(self) -> str"), "{report}");
 }
 
+#[test]
+fn goto_def_in_statically_false_if_test() {
+    let code = r#"
+import sys
+if sys.platform == "win32":
+#       ^
+    pass
+"#;
+    let report = get_batched_lsp_operations_report(&[("main", code)], get_test_report);
+    assert!(report.contains("platform: "), "{report}");
+}
+
 fn get_test_report_do_not_jump_through_renamed_import(
     state: &State,
     handle: &Handle,

@@ -1883,6 +1883,7 @@ impl<'a> BindingsBuilder<'a> {
                 // continues on.
                 let mut latest_false_path = TestPath::default();
                 let mut branch_suites = Vec::new();
+                let mut skipped_tests = Vec::new();
                 // The `BranchTest` of the latest clause bound so far, which decides whether
                 // control reaches the next clause.
                 let mut previous_test = None;
@@ -1968,6 +1969,8 @@ impl<'a> BindingsBuilder<'a> {
                         if Ast::body_contains_yield(&body) {
                             self.scopes.mark_has_yield_in_dead_code();
                         }
+                        // The test itself still runs, so it is checked with the others.
+                        skipped_tests.push(test.expect("an `else` clause is always chosen"));
                         self.abandon_branch();
                         continue;
                     } else {
@@ -2107,7 +2110,10 @@ impl<'a> BindingsBuilder<'a> {
                 }
                 self.insert_binding_idx(
                     reachability_idx,
-                    BindingExpect::BranchSuiteReachability(branch_suites.into_boxed_slice()),
+                    BindingExpect::BranchSuiteReachability {
+                        suites: branch_suites.into_boxed_slice(),
+                        skipped_tests: skipped_tests.into_boxed_slice(),
+                    },
                 );
                 self.insert_binding_current(
                     tests_link,

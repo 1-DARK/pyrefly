@@ -3659,11 +3659,11 @@ testcase!(
     test_implicit_bool_literal_conditions,
     implicit_bool_env(),
     r#"
-if 0:
+if 0:  # E: Implicit conversion of `Literal[0]` to `bool` is not allowed # E: Integer literal used as condition
     ...  # E: This code is unreachable
 if 1:  # E: Implicit conversion of `Literal[1]` to `bool` is not allowed # E: Integer literal used as condition
     ...
-if []:
+if []:  # E: Implicit conversion of `list[@_]` to `bool` is not allowed
     ...  # E: This code is unreachable
 if [1]:  # E: Implicit conversion of `list[int]` to `bool` is not allowed
     ...

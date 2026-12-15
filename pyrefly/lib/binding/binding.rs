@@ -1517,7 +1517,15 @@ pub(crate) enum BindingExpect {
     /// Narrowing never makes a suite dead. `if x is None:` on a `str` narrows to `Never` too, but
     /// reporting that would condemn a defensive check that a wrong annotation makes real, and such
     /// checks are everywhere.
-    BranchSuiteReachability(Box<[BranchSuite]>),
+    ///
+    /// This binding also checks every test that control reaches, including those of the clauses
+    /// whose suites binding skips because the configuration decides their tests are false: such a
+    /// test still runs, though its suite does not.
+    BranchSuiteReachability {
+        suites: Box<[BranchSuite]>,
+        /// The tests of the clauses whose suites binding skips, which are not in `suites`.
+        skipped_tests: Box<[Expr]>,
+    },
     /// An `except` clause that earlier clauses in the same `try` statement may already
     /// catch everything for. Only emitted when there is at least one earlier clause.
     ExceptClauseReachability {
@@ -1695,8 +1703,16 @@ impl DisplayWith<Bindings> for BindingExpect {
                     ))
                 )
             }
-            Self::BranchSuiteReachability(branches) => {
-                write!(f, "BranchSuiteReachability({})", branches.len())
+            Self::BranchSuiteReachability {
+                suites,
+                skipped_tests,
+            } => {
+                write!(
+                    f,
+                    "BranchSuiteReachability({}, {})",
+                    suites.len(),
+                    skipped_tests.len()
+                )
             }
             Self::ExceptClauseReachability {
                 catches,
