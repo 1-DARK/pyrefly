@@ -1994,6 +1994,24 @@ def f(x: Awaitable[int] | int) -> None:
 );
 
 testcase!(
+    test_typeis_union_keeps_typevar_member,
+    r#"
+from collections.abc import Awaitable
+from typing import Any, TypeIs, reveal_type
+
+def isawaitable(x: object) -> TypeIs[Awaitable[Any]]: ...
+
+def f[V](x: Awaitable[V] | V) -> None:
+    if isawaitable(x):
+        reveal_type(x)  # E: revealed type: (Awaitable[Any] & V) | Awaitable[V]
+
+def g[B: int](x: int | B) -> None:
+    if isawaitable(x):
+        reveal_type(x)  # E: revealed type: Awaitable[Any] & B
+    "#,
+);
+
+testcase!(
     test_narrow_and,
     r#"
 from typing import assert_type
@@ -6404,6 +6422,18 @@ def checked_cast[T](value: int | str, cls: type[T]) -> T:
     if isinstance(value, cls):
         return value
     raise TypeError()
+    "#,
+);
+
+testcase!(
+    test_isinstance_union_with_typevar_member,
+    r#"
+from collections.abc import Awaitable
+from typing import reveal_type
+
+def f[V](x: int | V) -> None:
+    if isinstance(x, Awaitable):
+        reveal_type(x)  # E: revealed type: Awaitable[Unknown] & V
     "#,
 );
 

@@ -1073,9 +1073,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     // We want to narrow x to just `list[int]`, rather than `(int & Iterable[Unknown]) | list[int]`
                     // A type variable target (`cls: type[T]`) is unrelated to every concrete
                     // member, so the hack would narrow the whole union to `Never`; overlap
-                    // with the TypeVar's bound is still checked when intersecting.
+                    // with the TypeVar's bound is still checked when intersecting. Likewise,
+                    // a type variable member can be solved to a subclass of the target.
                     let fallback = if left.is_union()
                         && !matches!(&right, Type::Quantified(q) if q.is_type_var())
+                        && !matches!(l, Type::Quantified(q) if q.is_type_var())
                     {
                         IntersectFallback::Never
                     } else {
@@ -1132,12 +1134,18 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             // calling an intersection type would then lead to the type of `x()`
             // being `object | int`. This is a surprising and unhelpful type, so we
             // use Never as the fallback for now.
-            let fallback = if left.is_union() {
-                IntersectFallback::Never
-            } else {
-                IntersectFallback::Right
-            };
-            self.intersect_with_fallback(left, right, fallback)
+            // A type variable member can be solved to a subtype of `right`, so keep its
+            // intersection instead of dropping it.
+            let is_union = left.is_union();
+            self.distribute_over_union(left, |member| {
+                let fallback =
+                    if is_union && !matches!(member, Type::Quantified(q) if q.is_type_var()) {
+                        IntersectFallback::Never
+                    } else {
+                        IntersectFallback::Right
+                    };
+                self.intersect_with_fallback(member, right, fallback)
+            })
         }
     }
 
