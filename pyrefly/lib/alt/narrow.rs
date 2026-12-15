@@ -1926,7 +1926,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             AtomicNarrowOp::AnyElementIsNone => ty.clone(),
             AtomicNarrowOp::NoElementIsNone => self.narrow_tuple_elements_not_none(ty),
             AtomicNarrowOp::IsSequence => {
-                self.is_type_for_pattern(ty, |t| self.is_sequence_for_pattern(t))
+                let sequence = self
+                    .heap
+                    .mk_class_type(self.stdlib.sequence(self.heap.mk_any_implicit()));
+                self.is_type_for_pattern(ty, &sequence, |t| self.is_sequence_for_pattern(t))
             }
             AtomicNarrowOp::IsNotSequence => {
                 self.is_not_type_for_pattern(ty, |t| self.is_sequence_for_pattern(t))
@@ -1936,7 +1939,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     self.stdlib
                         .mapping(self.heap.mk_any_implicit(), self.heap.mk_any_implicit()),
                 );
-                self.is_type_for_pattern(ty, |t| self.is_subset_eq(t, &mapping))
+                self.is_type_for_pattern(ty, &mapping, |t| self.is_subset_eq(t, &mapping))
             }
             AtomicNarrowOp::IsNotMapping => {
                 let mapping = self.heap.mk_class_type(
@@ -2308,11 +2311,20 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    /// Narrow for pattern matching
-    fn is_type_for_pattern(&self, ty: &Type, is_type: impl Fn(&Type) -> bool) -> Type {
+    /// Narrow for pattern matching. `pattern_ty` is the structural type the pattern
+    /// requires (`Sequence[Any]` or `Mapping[Any, Any]`); an `object` member narrows to
+    /// it, like `isinstance` would, since a value of type `object` may well be one.
+    fn is_type_for_pattern(
+        &self,
+        ty: &Type,
+        pattern_ty: &Type,
+        is_type: impl Fn(&Type) -> bool,
+    ) -> Type {
         self.distribute_over_union(ty, |t| {
             if is_type(t) {
                 t.clone()
+            } else if t.is_object() {
+                pattern_ty.clone()
             } else {
                 self.heap.mk_never()
             }

@@ -2144,6 +2144,36 @@ def exhaustive(value: MyUnion) -> str:
 "#,
 );
 
+// https://github.com/pyrefly-org/pyrefly/issues/5840
+testcase!(
+    test_match_structural_pattern_on_object,
+    r#"
+from typing import Any, Mapping, Sequence, assert_type
+
+def mapping_pattern(value: object) -> None:
+    match value:
+        case {"id": str(x)}:
+            assert_type(x, str)
+            assert_type(value, Mapping[Any, Any])
+        case {"id": 1, **rest}:
+            assert_type(rest, Mapping[Any, Any])
+        case {}:
+            assert_type(value, Mapping[Any, Any])
+        case _:
+            assert_type(value, object)
+
+def sequence_pattern(value: object) -> None:
+    match value:
+        case [str(first), *rest]:
+            assert_type(first, str)
+            assert_type(value, Sequence[Any])
+        case ("a", 1):
+            assert_type(value, Sequence[Any])
+        case _:
+            assert_type(value, object)
+"#,
+);
+
 // https://github.com/pyrefly-org/pyrefly/issues/2474
 testcase!(
     test_match_mapping_pattern_else_narrow,
