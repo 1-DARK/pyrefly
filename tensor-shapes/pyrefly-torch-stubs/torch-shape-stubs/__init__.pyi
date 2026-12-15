@@ -4984,10 +4984,12 @@ def view_as_real[S: IntTuple](input: Tensor[S]) -> Tensor[[*S, 2]]:
 
 def hann_window[N: IntVar](
     window_length: _Int[N],
-    periodic: bool = True,
+    periodic: builtins.bool = True,
     *,
     dtype: Any = None,
+    layout: layout | None = None,
     device: Any = None,
+    requires_grad: builtins.bool = False,
 ) -> Tensor[[N]]:
     """Create a Hann window tensor of size (window_length,)."""
     ...

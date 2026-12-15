@@ -10,8 +10,6 @@ from shape_extensions import assert_shape
 
 
 def test_hann_window_options() -> None:
-    # E: Unexpected keyword argument `layout`
-    # E: Unexpected keyword argument `requires_grad`
     window = torch.hann_window(4, layout=torch.strided, requires_grad=True)
     assert window.requires_grad
     assert_shape(window.shape, (4,))
