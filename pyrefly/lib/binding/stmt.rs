@@ -506,13 +506,7 @@ impl<'a> BindingsBuilder<'a> {
                     for name in wildcards.iter_hashed() {
                         let key = Key::Import(Box::new((name.into_key().clone(), func_name_range)));
                         let val = if self.lookup.export_exists(m, &name) {
-                            Binding::Import(Box::new(ImportBinding {
-                                module: m,
-                                name: name.into_key().clone(),
-                                alias: ImportAlias::NoAlias,
-                                check_deprecated: None,
-                                fallback: None,
-                            }))
+                            Binding::synthetic_import(m, name.into_key().clone())
                         } else {
                             Binding::Any(AnyStyle::Error)
                         };
@@ -1313,15 +1307,7 @@ impl<'a> BindingsBuilder<'a> {
                 // assignments "as if" they were imports of the aliased name.
                 //
                 // For example, we treat `typing.List` as if it were an import of `builtins.list`.
-                self.bind_static_assignment(name, |_| {
-                    Binding::Import(Box::new(ImportBinding {
-                        module,
-                        name: forward,
-                        alias: ImportAlias::NoAlias,
-                        check_deprecated: None,
-                        fallback: None,
-                    }))
-                })
+                self.bind_static_assignment(name, |_| Binding::synthetic_import(module, forward))
             }
             Stmt::Assign(mut x) => {
                 if let [Expr::Name(name)] = x.targets.as_slice() {
@@ -2924,13 +2910,7 @@ impl<'a> BindingsBuilder<'a> {
                 for name in wildcards.iter_hashed() {
                     let key = Key::Import(Box::new((name.into_key().clone(), x.range)));
                     let val = if self.lookup.export_exists(m, &name) {
-                        Binding::Import(Box::new(ImportBinding {
-                            module: m,
-                            name: name.into_key().clone(),
-                            alias: ImportAlias::NoAlias,
-                            check_deprecated: None,
-                            fallback: None,
-                        }))
+                        Binding::synthetic_import(m, name.into_key().clone())
                     } else {
                         if !self.scopes.is_unreachable_from_static_test() {
                             self.error(

@@ -99,7 +99,6 @@ use crate::binding::binding::ExhaustivenessKind;
 use crate::binding::binding::FirstUse;
 use crate::binding::binding::FunctionParameter;
 use crate::binding::binding::GateCondition;
-use crate::binding::binding::ImportAlias;
 use crate::binding::binding::ImportBinding;
 use crate::binding::binding::IsAsync;
 use crate::binding::binding::Key;
@@ -1949,16 +1948,7 @@ impl<'a> BindingsBuilder<'a> {
 
     fn insert_implicit_builtin_binding(&mut self, idx: Idx<Key>, module: ModuleName, name: &Name) {
         if self.idx_to_binding(idx).is_none() {
-            self.insert_binding_idx(
-                idx,
-                Binding::Import(Box::new(ImportBinding {
-                    module,
-                    name: name.clone(),
-                    alias: ImportAlias::NoAlias,
-                    check_deprecated: None,
-                    fallback: None,
-                })),
-            );
+            self.insert_binding_idx(idx, Binding::synthetic_import(module, name.clone()));
         }
     }
 

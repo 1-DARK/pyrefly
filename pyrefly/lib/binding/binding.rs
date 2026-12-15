@@ -3530,6 +3530,17 @@ impl DisplayWith<Bindings> for Binding {
 }
 
 impl Binding {
+    /// An implicit synthetic import of `name` from `module`, which exists there.
+    pub(crate) fn synthetic_import(module: ModuleName, name: Name) -> Self {
+        Self::Import(Box::new(ImportBinding {
+            module,
+            name,
+            alias: ImportAlias::NoAlias,
+            check_deprecated: None,
+            fallback: None,
+        }))
+    }
+
     /// Return the best guess for the kind of a symbol X, if this binding is pointed to by
     /// a definition key of X.
     pub(crate) fn symbol_kind(&self) -> Option<SymbolKind> {
