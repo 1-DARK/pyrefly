@@ -37,7 +37,7 @@ If your project uses Pyrefly, [create an issue](https://github.com/pyrefly-org/p
 
 - **Fast.** Pyrefly checks over 1.85 million lines of code per second, type checking projects like PyTorch 15x faster than Mypy and Pyright. In the IDE, rechecks typically complete in under 10 milliseconds after saving a file.
 - **Full-featured language server.** Go-to-definition, autocomplete, hover, inlay hints, semantic highlighting, and more, with consistent results across the CLI and your editor.
-- **Editor support.** [VS Code](https://marketplace.visualstudio.com/items?itemName=meta.pyrefly), [Neovim](https://pyrefly.org/en/docs/IDE/#neovim), [Zed](https://zed.dev/extensions/pyrefly), and [more](https://pyrefly.org/en/docs/IDE/).
+- **Editor support.** [VS Code](https://marketplace.visualstudio.com/items?itemName=meta.pyrefly), [Neovim](https://pyrefly.org/en/docs/IDE/#neovim), [Zed](https://pyrefly.org/en/docs/IDE/#zed), and [more](https://pyrefly.org/en/docs/IDE/).
 - **Understands real-world Python.** Built-in support for [Pydantic](https://pyrefly.org/en/docs/pydantic/), [Django](https://pyrefly.org/en/docs/django/), and [pytest](https://pyrefly.org/en/docs/pytest/).
 - **Tensor shape checking.** Experimental [tensor shape checking](https://pyrefly.org/en/docs/tensor-shapes/) finds shape mismatches in PyTorch code.
 - **Adoption-ready.** Migrate from Mypy or Pyright with `pyrefly init`, silence existing errors with `pyrefly suppress`, and add annotations with `pyrefly infer`. Start with one file and grow at your own pace.

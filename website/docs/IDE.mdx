@@ -840,33 +840,15 @@ Out of the box, Jupyter Lab's go-to-definition will not navigate to dependencies
 
 ### Zed
 
-Zed users can install the Pyrefly extension from [here](https://zed.dev/extensions/pyrefly) or by visiting the extensions marketplace:
-
-<video
-  src="/videos/zed.mov"
-  width="720"
-  muted
-  loop
-  autoPlay
-  playsInline
-  preload="metadata"
-/>
-
-Here's an example of a Zed config with Pyrefly integration:
+Zed has built-in Pyrefly support, so no extension is needed. Pyrefly uses the Python environment you select in Zed. To enable it, add it to `language_servers` in your Zed `settings.json`:
 
 ```json
 {
-  "lsp": {
-    "pyrefly": {
-      "binary": {
-        "path": ".venv/bin/pyrefly",
-        "arguments": ["lsp"]
-      }
-    }
-  },
   "languages": {
     "Python": {
-      "language_servers": ["pyrefly"],
+      // This list replaces Zed's default language servers for Python.
+      // Add every other language server that you want to keep enabled.
+      "language_servers": ["pyrefly"]
     }
   }
 }
