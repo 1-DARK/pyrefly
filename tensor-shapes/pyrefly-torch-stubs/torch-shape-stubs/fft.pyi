@@ -42,11 +42,29 @@ def ifft[Shape: IntTuple, N: _Int | None, Dim: Flag[int]](
     dim: Dim = -1,
     norm: str | None = None,
 ) -> Tensor[fft_shape(Shape, N, Dim)]: ...
+@overload
 def rfft[Shape: IntTuple, N: _Int | None, Dim: Flag[int]](
     input: Tensor[Shape], n: N = None, dim: Dim = -1, norm: str = None
 ) -> Tensor[rfft_shape(Shape, N, Dim)]: ...
+@overload
+def rfft[Shape: IntTuple, N: _Int | None, Dim: Flag[int]](
+    input: Tensor[Shape],
+    n: N = None,
+    *,
+    axis: Dim,
+    norm: str | None = None,
+) -> Tensor[rfft_shape(Shape, N, Dim)]: ...
+@overload
 def irfft[Shape: IntTuple, N: _Int | None, Dim: Flag[int]](
     input: Tensor[Shape], n: N = None, dim: Dim = -1, norm: str = None
+) -> Tensor[irfft_shape(Shape, N, Dim)]: ...
+@overload
+def irfft[Shape: IntTuple, N: _Int | None, Dim: Flag[int]](
+    input: Tensor[Shape],
+    n: N = None,
+    *,
+    axis: Dim,
+    norm: str | None = None,
 ) -> Tensor[irfft_shape(Shape, N, Dim)]: ...
 def hfft[Shape: IntTuple, N: _Int | None, Dim: Flag[int]](
     input: Tensor[Shape], n: N = None, dim: Dim = -1, norm: str = None
