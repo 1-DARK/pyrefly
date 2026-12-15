@@ -1802,19 +1802,8 @@ impl<'a> Transaction<'a> {
         module: ModuleName,
         path: Option<&ModulePath>,
     ) -> FindingOrError<Handle> {
-        let config = self.get_module(handle).config.read().dupe();
-        let path = match path {
-            Some(path) => FindingOrError::new_finding(path.dupe()),
-            None => self
-                .get_cached_loader(&config, handle.importer_site_package_path())
-                .find_import(module, Some(handle.path()), Some(&self.timing)),
-        };
-        path.map(|path| {
-            self.data.state.imported_handle_with_config(
-                handle,
-                &config,
-                ModuleKey::new(module, &path),
-            )
+        self.import_handle_with(handle, module, path, |loader| {
+            loader.find_import(module, Some(handle.path()), Some(&self.timing))
         })
     }
 
@@ -1827,9 +1816,8 @@ impl<'a> Transaction<'a> {
         fallback_style: Option<ModuleStyle>,
         include_interpreter_stdlib: bool,
     ) -> FindingOrError<Handle> {
-        let config = self.get_module(handle).config.read().dupe();
-        self.get_cached_loader(&config, handle.importer_site_package_path())
-            .find_import_including_replaced(
+        self.import_handle_with(handle, module, None, |loader| {
+            loader.find_import_including_replaced(
                 module,
                 Some(handle.path()),
                 preferred_style,
@@ -1837,13 +1825,7 @@ impl<'a> Transaction<'a> {
                 include_interpreter_stdlib,
                 Some(&self.timing),
             )
-            .map(|path| {
-                self.data.state.imported_handle_with_config(
-                    handle,
-                    &config,
-                    ModuleKey::new(module, &path),
-                )
-            })
+        })
     }
 
     /// Create a handle for import `module` within the handle `handle`, preferring `.py` over `.pyi`
@@ -1854,25 +1836,46 @@ impl<'a> Transaction<'a> {
         path: Option<&ModulePath>,
         include_interpreter_stdlib: bool,
     ) -> FindingOrError<Handle> {
+        self.import_handle_with(handle, module, path, |loader| {
+            loader.find_import_prefer_executable(
+                module,
+                Some(handle.path()),
+                include_interpreter_stdlib,
+                Some(&self.timing),
+            )
+        })
+    }
+
+    /// Create a handle for import `module` within the handle `handle`, of the module at `path` if
+    /// one is given, or otherwise of the module that `find` finds with the importer's loader.
+    fn import_handle_with(
+        &self,
+        handle: &Handle,
+        module: ModuleName,
+        path: Option<&ModulePath>,
+        find: impl FnOnce(&LoaderFindCache) -> FindingOrError<ModulePath>,
+    ) -> FindingOrError<Handle> {
         let config = self.get_module(handle).config.read().dupe();
         let path = match path {
             Some(path) => FindingOrError::new_finding(path.dupe()),
-            None => self
-                .get_cached_loader(&config, handle.importer_site_package_path())
-                .find_import_prefer_executable(
-                    module,
-                    Some(handle.path()),
-                    include_interpreter_stdlib,
-                    Some(&self.timing),
-                ),
+            None => find(&self.get_cached_loader(&config, handle.importer_site_package_path())),
         };
-        path.map(|path| {
-            self.data.state.imported_handle_with_config(
-                handle,
-                &config,
-                ModuleKey::new(module, &path),
-            )
-        })
+        path.map(|path| self.import_handle_at(handle, &config, module, &path))
+    }
+
+    /// The handle of the module that the import of `module` from `importer` finds at `path`.
+    fn import_handle_at(
+        &self,
+        importer: &Handle,
+        importer_config: &ConfigFile,
+        module: ModuleName,
+        path: &ModulePath,
+    ) -> Handle {
+        self.data.state.imported_handle_with_config(
+            importer,
+            importer_config,
+            ModuleKey::new(module, path),
+        )
     }
 
     /// Create a handle for import `module` within the handle `handle`
@@ -1990,11 +1993,7 @@ impl<'a> Transaction<'a> {
                         Some(&self.timing),
                     )
                     .map(|path| {
-                        self.data.state.imported_handle_with_config(
-                            &module_data.handle,
-                            &config,
-                            ModuleKey::new(*module_name, &path),
-                        )
+                        self.import_handle_at(&module_data.handle, &config, *module_name, &path)
                     });
                 if *cached != fresh {
                     is_dirty = true;
@@ -3973,11 +3972,8 @@ impl<'a> TransactionHandle<'a> {
                 Some(self.transaction.timing()),
             )
             .map(|path| {
-                self.transaction.data.state.imported_handle_with_config(
-                    &self.module_data.handle,
-                    &config,
-                    ModuleKey::new(module, &path),
-                )
+                self.transaction
+                    .import_handle_at(&self.module_data.handle, &config, module, &path)
             });
         let fi_ns = fi_start.elapsed().as_nanos() as u64;
         self.transaction
