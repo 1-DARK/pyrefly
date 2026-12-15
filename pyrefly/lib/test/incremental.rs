@@ -1531,6 +1531,25 @@ fn test_transitive_export_addition_clears_error() {
     );
 }
 
+/// A name that moves out of, or into, `if __name__ == "__main__":` is added to, or removed from,
+/// the module's exports.
+#[test]
+fn test_main_guard_change_updates_importer() {
+    let mut i = Incremental::new();
+    i.set("foo", "if __name__ == \"__main__\":\n    x = 1");
+    i.set(
+        "main",
+        "from foo import x # E: Could not import `x` from `foo`",
+    );
+    i.check(&["main"], &["main", "foo"]);
+
+    i.set("foo", "x = 1");
+    i.check_matches_clean(&["main"]);
+
+    i.set("foo", "if __name__ == \"__main__\":\n    x = 1");
+    i.check_matches_clean(&["main"]);
+}
+
 /// Test that when a type is used via inference (not explicitly imported),
 /// changes to that type still trigger recomputation.
 ///

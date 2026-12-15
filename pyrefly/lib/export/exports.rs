@@ -330,6 +330,11 @@ impl Exports {
         // Single pass over old definitions: detect removals and metadata changes.
         for (name, self_def) in self_defs.definitions.iter() {
             match other_defs.definitions.get(name) {
+                Some(other_def) if self_def.main_guard_only != other_def.main_guard_only => {
+                    // `exports()` skips names defined only under `if __name__ == "__main__":`, so
+                    // the name was added or removed. Existence change.
+                    changed.0.names.entry(name.clone()).or_default();
+                }
                 Some(other_def) => {
                     // Name exists in both. Check metadata.
                     if self_def.style.is_import() != other_def.style.is_import()
@@ -342,7 +347,6 @@ impl Exports {
                         || self_defs.deprecated.get(name) != other_defs.deprecated.get(name)
                         || self_defs.special_exports.get(name)
                             != other_defs.special_exports.get(name)
-                        || self_def.main_guard_only != other_def.main_guard_only
                         || self.partially_known_dunder_all.contains(name)
                             != other.partially_known_dunder_all.contains(name)
                         || self
