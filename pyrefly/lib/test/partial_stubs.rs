@@ -10,11 +10,13 @@
 use std::path::Path;
 use std::path::PathBuf;
 
+use dupe::Dupe;
 use pyrefly_build::handle::Handle;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModulePath;
 use tempfile::TempDir;
 
+use crate::state::require::Require;
 use crate::state::state::Transaction;
 use crate::test::util::TestEnv;
 
@@ -34,6 +36,37 @@ fn env_with_main(site: &Path, main: &str) -> TestEnv {
     let mut env = TestEnv::new().with_site_package_paths(vec![site.to_path_buf()]);
     env.add_with_path("main", "main.py", main);
     env
+}
+
+/// Check `main.py` against the site-package directory `site`, as its `# E:` comments expect.
+fn check_main(site: &Path, main: &str) {
+    let (state, handle) = env_with_main(site, main).to_state();
+    state
+        .transaction()
+        .get_errors([&handle("main")])
+        .check_against_expectations()
+        .unwrap();
+}
+
+/// Check the file at `path` in the site-package directory `site`, which provides `module`, as its
+/// `# E:` comments expect.
+fn check_site_file(site: &Path, module: &str, path: &str) {
+    let env = env_with_main(site, "");
+    let handle = Handle::new(
+        ModuleName::from_str(module),
+        ModulePath::filesystem(site.join(path)),
+        env.sys_info(),
+    );
+    let (state, _) = env.to_state();
+    let mut transaction = state.new_committable_transaction(Require::Errors, None);
+    transaction
+        .as_mut()
+        .run(&[handle.dupe()], Require::Errors, None);
+    transaction
+        .as_ref()
+        .get_errors([&handle])
+        .check_against_expectations()
+        .unwrap();
 }
 
 /// The errors in the in-memory module `module` at `path`, as `line: message`.
@@ -158,5 +191,109 @@ fn test_upstream_module_is_separate_from_normal_load() {
     assert_eq!(
         transaction.get_or_load(&upstream).module_info.key(),
         upstream.key()
+    );
+}
+
+#[test]
+fn test_overlay_class_extends_upstream_original() {
+    let site = site_packages(&[
+        (
+            "foo/__init__.py",
+            r#"
+class C:
+    def upstream_method(self) -> int:
+        return 0
+    def shaped(self) -> object:
+        return 0
+"#,
+        ),
+        (
+            "foo-shape-stubs/__init__.pyi",
+            r#"# pyrefly: partial
+from __upstream__ import C as _UpstreamC
+
+class C(_UpstreamC):
+    def shaped(self) -> str: ...
+"#,
+        ),
+    ]);
+    check_main(
+        site.path(),
+        r#"
+from typing import assert_type
+import foo
+assert_type(foo.C().upstream_method(), int)
+assert_type(foo.C().shaped(), str)
+"#,
+    );
+}
+
+#[test]
+fn test_plain_upstream_imports() {
+    let site = site_packages(&[
+        (
+            "foo/__init__.py",
+            r#"
+class C:
+    def upstream_method(self) -> int:
+        return 0
+"#,
+        ),
+        ("foo/sub.py", "Y: int = 0\n"),
+        (
+            "foo-shape-stubs/__init__.pyi",
+            r#"# pyrefly: partial
+import __upstream__
+import __upstream__ as up
+import __upstream__.sub as sub
+import __upstream__.sub  # E: `import __upstream__.sub` needs an alias
+
+class C(__upstream__.C): ...
+class D(up.C): ...
+Y = sub.Y
+"#,
+        ),
+    ]);
+    check_site_file(site.path(), "foo", "foo-shape-stubs/__init__.pyi");
+    check_main(
+        site.path(),
+        r#"
+from typing import assert_type
+import foo
+assert_type(foo.C().upstream_method(), int)
+assert_type(foo.D().upstream_method(), int)
+assert_type(foo.Y, int)
+"#,
+    );
+}
+
+#[test]
+fn test_partial_initializer_imports_overlay_submodule() {
+    // `from . import sub` imports from the file's own package, which is the overlay, not upstream.
+    let site = site_packages(&[
+        ("foo/__init__.py", ""),
+        ("foo/sub.py", "X: int = 0\n"),
+        (
+            "foo-shape-stubs/__init__.pyi",
+            "# pyrefly: partial\nfrom . import sub as sub\n",
+        ),
+        ("foo-shape-stubs/sub.pyi", "X: str\n"),
+    ]);
+    check_main(
+        site.path(),
+        r#"
+from typing import assert_type
+import foo
+assert_type(foo.sub.X, str)
+"#,
+    );
+}
+
+#[test]
+fn test_upstream_import_outside_partial_file() {
+    let site = site_packages(&[]);
+    check_main(
+        site.path(),
+        "from __upstream__ import x  # E: Cannot find module `__upstream__`\n",
     );
 }

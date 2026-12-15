@@ -38,6 +38,7 @@ use crate::export::exports::Exports;
 use crate::export::exports::LookupExport;
 use crate::module::parse::module_parse;
 use crate::module::partial::check_partial_directives;
+use crate::module::partial::resolve_upstream_imports;
 use crate::solver::solver::Solver;
 use crate::solver::solver::SolverConfig;
 use crate::state::errors::ModuleRanges;
@@ -525,7 +526,7 @@ impl Step {
     fn step_ast<Lookup>(ctx: &Context<Lookup>, load: Arc<Load>) -> Arc<ParsedModule> {
         let errors = ErrorCollector::new(load.module_info.dupe(), load.error_style);
         let lines = PhysicalLines::new(load.module_info.contents());
-        let (module, tokens, ignore) = module_parse(
+        let (mut module, tokens, ignore) = module_parse(
             &lines,
             ctx.sys_info.version(),
             load.module_info.source_type(),
@@ -533,7 +534,9 @@ impl Step {
             ctx.require.keep_ast(),
         );
         load.module_info.initialize_ignore(ignore);
-        check_partial_directives(&module.body, &load.module_info, &errors);
+        if check_partial_directives(&module.body, &load.module_info, &errors) {
+            resolve_upstream_imports(&mut module, load.module_info.name(), &errors);
+        }
         // The ranges serve only to collate the module's diagnostics, so a module whose
         // diagnostics are not computed, such as a dependency, skips the work.
         let module_ranges = (load.error_style != ErrorStyle::Never).then(|| {
