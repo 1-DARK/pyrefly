@@ -8628,6 +8628,16 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     None,
                 )
             }
+            Binding::PatternMatchMappingRest(subject) => {
+                // A member of the subject that is not a mapping does not match the pattern.
+                let subject = self.get_idx(*subject);
+                self.distribute_over_union(subject.ty(), |mapping| {
+                    self.unwrap_mapping(mapping).map_or_else(
+                        || self.heap.mk_never(),
+                        |(key, value)| self.heap.mk_class_type(self.stdlib.dict(key, value)),
+                    )
+                })
+            }
             Binding::PatternMatchClassPositional(pattern) => self
                 .binding_to_type_pattern_match_class_positional(
                     pattern.1, pattern.2, pattern.3, errors,

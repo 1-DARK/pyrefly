@@ -753,7 +753,7 @@ impl<'a> BindingsBuilder<'a> {
                 {
                     self.bind_definition(
                         &rest,
-                        Binding::PatternCapture(subject_idx),
+                        Binding::PatternMatchMappingRest(subject_idx),
                         FlowStyle::Other,
                     );
                 }

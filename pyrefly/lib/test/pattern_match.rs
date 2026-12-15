@@ -2156,7 +2156,7 @@ def mapping_pattern(value: object) -> None:
             assert_type(x, str)
             assert_type(value, Mapping[Any, Any])
         case {"id": 1, **rest}:
-            assert_type(rest, Mapping[Any, Any])
+            assert_type(rest, dict[Any, Any])
         case {}:
             assert_type(value, Mapping[Any, Any])
         case _:
@@ -2914,5 +2914,45 @@ def f(p: Pair | Other) -> None:
             pass
         case _:
             reveal_type(p)  # E: revealed type: Other | Pair
+"#,
+);
+
+// A mapping pattern's `**rest` capture is always a new `dict` of the entries that the pattern does
+// not extract, with the key and value types of the mapping it matched.
+testcase!(
+    test_match_mapping_rest_is_dict,
+    r#"
+from typing import Any, Mapping, TypedDict, assert_type
+
+class Movie(TypedDict):
+    title: str
+    year: int
+
+def mapping(m: Mapping[str, int]) -> None:
+    match m:
+        case {"a": 1, **rest}:
+            assert_type(rest, dict[str, int])
+            rest["b"] = 2
+
+def object_subject(o: object) -> None:
+    match o:
+        case {**rest}:
+            assert_type(rest, dict[Any, Any])
+
+def union(u: dict[str, int] | Mapping[bytes, str] | int) -> None:
+    match u:
+        case {**rest}:
+            assert_type(rest, dict[str, int] | dict[bytes, str])
+
+def typed_dict(m: Movie) -> None:
+    match m:
+        case {"title": _, **rest}:
+            assert_type(rest, dict[str, object])
+            rest["extra"] = 1
+
+def gradual(a: Any) -> None:
+    match a:
+        case {**rest}:
+            assert_type(rest, dict[Any, Any])
 "#,
 );

@@ -3106,6 +3106,9 @@ pub(crate) enum Binding {
     TypeAliasRef(Box<TypeAliasRefBinding>),
     /// An entry in a MatchMapping. The Key looks up the value being matched, the Expr is the key we're extracting.
     PatternMatchMapping(Box<Expr>, Idx<Key>),
+    /// The `**rest` capture of a MatchMapping, a new `dict` of the entries that the pattern does
+    /// not extract. The Key looks up the value being matched.
+    PatternMatchMappingRest(Idx<Key>),
     /// An entry in a MatchClass. The Key looks up the value being matched, the Expr is the class name.
     /// Positional patterns index into __match_args__, and keyword patterns match an attribute name.
     PatternMatchClassPositional(Box<(Box<Expr>, usize, Idx<Key>, TextRange)>),
@@ -3401,6 +3404,9 @@ impl DisplayWith<Bindings> for Binding {
                     ctx.display(*binding_key),
                 )
             }
+            Self::PatternMatchMappingRest(k) => {
+                write!(f, "PatternMatchMappingRest({})", ctx.display(*k))
+            }
             Self::PatternMatchClassPositional(pattern) => {
                 let (class, idx, key, range) = pattern.as_ref();
                 write!(
@@ -3594,7 +3600,9 @@ impl Binding {
             | Binding::StaticLambdaParameter(_)
             | Binding::TypeLevelLambdaParameter(_)
             | Binding::FunctionParameter(_) => Some(SymbolKind::Parameter),
-            Binding::PatternCapture(_) => Some(SymbolKind::Variable),
+            Binding::PatternCapture(_) | Binding::PatternMatchMappingRest(_) => {
+                Some(SymbolKind::Variable)
+            }
             Binding::IterableValueComprehension(..) | Binding::IterableValueLoop(..) => {
                 Some(SymbolKind::Variable)
             }
