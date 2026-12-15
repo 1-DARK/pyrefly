@@ -311,16 +311,9 @@ class Embedding[NUM_EMB: IntVar, EMB_DIM: IntVar](Module):
         scale_grad_by_freq: bool = False,
         sparse: bool = False,
     ) -> Embedding[N, D]: ...
-
-    # 1D input: [T] -> [T, EMB_DIM]
-    @overload
-    def forward[T: IntVar](self, input: Tensor[[T]]) -> Tensor[[T, EMB_DIM]]: ...
-
-    # 2D input: [B, T] -> [B, T, EMB_DIM]
-    @overload
-    def forward[B: IntVar, T: IntVar](
-        self, input: Tensor[[B, T]]
-    ) -> Tensor[[B, T, EMB_DIM]]: ...
+    def forward[Shape: IntTuple](
+        self, input: Tensor[Shape]
+    ) -> Tensor[[*Shape, EMB_DIM]]: ...
 
 # ModuleDict
 class ModuleDict[T](Module):
