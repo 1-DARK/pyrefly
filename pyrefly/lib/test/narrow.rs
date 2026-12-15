@@ -2320,6 +2320,64 @@ class IsInstance:
 );
 
 testcase!(
+    test_typeis_bound_typevar_callable_object,
+    r#"
+from typing import TypeIs, assert_type
+
+class IsInt:
+    def __call__(self, value: object) -> TypeIs[int]: ...
+
+def f[T: IsInt](is_int: T, value: int | str):
+    if is_int(value):
+        assert_type(value, int)
+    else:
+        assert_type(value, str)
+    "#,
+);
+
+testcase!(
+    test_typeis_union_of_callable_objects,
+    r#"
+from typing import TypeIs, assert_type
+
+class IsInt1:
+    def __call__(self, value: object) -> TypeIs[int]: ...
+
+class IsInt2:
+    def __call__(self, value: object) -> TypeIs[int]: ...
+
+def f(is_int: IsInt1 | IsInt2, value: int | str):
+    if is_int(value):
+        assert_type(value, int)
+    else:
+        assert_type(value, str)
+    "#,
+);
+
+testcase!(
+    test_overload_mixing_typeis_and_typeguard,
+    r#"
+from typing import TypeGuard, TypeIs, assert_type, overload
+
+@overload
+def check(value: object, kind: type[int]) -> TypeIs[int]: ...
+@overload
+def check(value: object, kind: type[str]) -> TypeGuard[str]: ...
+def check(value: object, kind: type) -> bool: ...
+
+def f(value: int | str):
+    if check(value, str):
+        assert_type(value, str)
+    else:
+        assert_type(value, int | str)
+    if check(value, int):
+        assert_type(value, int)
+    else:
+        assert_type(value, str)
+    "#,
+);
+
+testcase!(
     test_implicit_else,
     r#"
 from typing import assert_type

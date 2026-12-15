@@ -721,10 +721,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         })
     }
 
+    /// Resolves a call in a condition to the narrowing it implies, if any. A call narrows when the
+    /// call itself, resolved like any other call, returns `TypeIs[T]` or `TypeGuard[T]`.
     fn resolve_narrowing_call(
         &self,
         func: &Expr,
         args: &Arguments,
+        range: TextRange,
         errors: &ErrorCollector,
     ) -> Option<AtomicNarrowOp> {
         let func_ty = self.expr_infer(func, errors);
@@ -743,18 +746,38 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 return op;
             }
         }
-        // Callable instances carry their narrowing annotation on `__call__`.
-        let func_ty = match func_ty {
-            Type::ClassType(cls) => self.instance_as_dunder_call(&cls)?,
-            Type::SelfType(cls) => self.self_as_dunder_call(&cls)?,
-            ty => ty,
+        let is_builtin_callable =
+            func_ty.callee_kind(self) == Some(CalleeKind::Function(FunctionKind::Callable));
+        let CallTargetLookup::Ok(call_target) = self.as_call_target(func_ty) else {
+            return None;
         };
-        if func_ty.is_typeis() {
-            Some(AtomicNarrowOp::TypeIs(func_ty.clone(), args.clone()))
-        } else if func_ty.is_typeguard() {
-            Some(AtomicNarrowOp::TypeGuard(func_ty.clone(), args.clone()))
-        } else {
-            None
+        let call_args = args.args.map(CallArg::expr_maybe_starred);
+        let kws = args.keywords.map(CallKeyword::new);
+        // This error is raised elsewhere, swallow here to avoid duplicate errors
+        let swallowed_errors = self.error_swallower();
+        let ret = self
+            .call_infer(
+                *call_target,
+                &call_args,
+                &kws,
+                range,
+                &swallowed_errors,
+                None,
+                None,
+                None,
+            )
+            .ty;
+        match ret {
+            // `callable` is annotated as `TypeIs[Callable[..., object]]` which is
+            // too conservative and prone to false positives, see
+            // https://github.com/pyrefly-org/pyrefly/issues/911
+            Type::TypeIs(_) if is_builtin_callable => Some(AtomicNarrowOp::TypeIs(
+                self.heap.mk_callable_ellipsis(self.heap.mk_any_implicit()),
+                args.clone(),
+            )),
+            Type::TypeIs(t) => Some(AtomicNarrowOp::TypeIs(*t, args.clone())),
+            Type::TypeGuard(t) => Some(AtomicNarrowOp::TypeGuard(*t, args.clone())),
+            _ => None,
         }
     }
 
@@ -2141,89 +2164,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             AtomicNarrowOp::NotHasKey(_) => ty.clone(),
             AtomicNarrowOp::GetAttr(_, _) => ty.clone(),
             AtomicNarrowOp::NotGetAttr(_, _) => ty.clone(),
-            AtomicNarrowOp::TypeGuard(t, arguments) => {
-                if let CallTargetLookup::Ok(call_target) = self.as_call_target(t.clone()) {
-                    let args = arguments.args.map(CallArg::expr_maybe_starred);
-                    let kws = arguments.keywords.map(CallKeyword::new);
-                    // This error is raised elsewhere, swallow here to avoid duplicate errors
-                    let swallowed_errors = self.error_swallower();
-                    let ret = self
-                        .call_infer(
-                            *call_target,
-                            &args,
-                            &kws,
-                            range,
-                            &swallowed_errors,
-                            None,
-                            None,
-                            None,
-                        )
-                        .ty;
-                    if let Type::TypeGuard(t) = ret {
-                        return *t;
-                    }
-                }
-                ty.clone()
-            }
+            AtomicNarrowOp::TypeGuard(t, _) => t.clone(),
             AtomicNarrowOp::NotTypeGuard(_, _) => ty.clone(),
-            AtomicNarrowOp::TypeIs(t, arguments) => {
-                let is_builtin_callable =
-                    t.callee_kind(self) == Some(CalleeKind::Function(FunctionKind::Callable));
-                if let CallTargetLookup::Ok(call_target) = self.as_call_target(t.clone()) {
-                    let args = arguments.args.map(CallArg::expr_maybe_starred);
-                    let kws = arguments.keywords.map(CallKeyword::new);
-                    // This error is raised elsewhere, swallow here to avoid duplicate errors
-                    let swallowed_errors = self.error_swallower();
-                    let ret = self
-                        .call_infer(
-                            *call_target,
-                            &args,
-                            &kws,
-                            range,
-                            &swallowed_errors,
-                            None,
-                            None,
-                            None,
-                        )
-                        .ty;
-                    if let Type::TypeIs(t) = ret {
-                        let target = if is_builtin_callable {
-                            // `callable` is annotated as `TypeIs[Callable[..., object]]` which is
-                            // too conservative and prone to false positives, see
-                            // https://github.com/pyrefly-org/pyrefly/issues/911
-                            self.heap.mk_callable_ellipsis(self.heap.mk_any_implicit())
-                        } else {
-                            *t
-                        };
-                        return self.narrow_typeis(ty, &target, range, errors);
-                    }
-                }
-                ty.clone()
-            }
-            AtomicNarrowOp::NotTypeIs(t, arguments) => {
-                if let CallTargetLookup::Ok(call_target) = self.as_call_target(t.clone()) {
-                    let args = arguments.args.map(CallArg::expr_maybe_starred);
-                    let kws = arguments.keywords.map(CallKeyword::new);
-                    // This error is raised elsewhere, swallow here to avoid duplicate errors
-                    let swallowed_errors = self.error_swallower();
-                    let ret = self
-                        .call_infer(
-                            *call_target,
-                            &args,
-                            &kws,
-                            range,
-                            &swallowed_errors,
-                            None,
-                            None,
-                            None,
-                        )
-                        .ty;
-                    if let Type::TypeIs(t) = ret {
-                        return self.subtract(ty, &t);
-                    }
-                }
-                ty.clone()
-            }
+            AtomicNarrowOp::TypeIs(t, _) => self.narrow_typeis(ty, t, range, errors),
+            AtomicNarrowOp::NotTypeIs(t, _) => self.subtract(ty, t),
             AtomicNarrowOp::IsTruthy | AtomicNarrowOp::IsFalsy => {
                 let boolval = matches!(op, AtomicNarrowOp::IsTruthy);
                 // Do not emit errors here: the narrowed range doesn't always correspond to a valid expression
@@ -2313,7 +2257,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 }
             }
             AtomicNarrowOp::Call(func, args) | AtomicNarrowOp::NotCall(func, args) => {
-                if let Some(resolved_op) = self.resolve_narrowing_call(func, args, errors) {
+                if let Some(resolved_op) = self.resolve_narrowing_call(func, args, range, errors) {
                     if matches!(op, AtomicNarrowOp::Call(..)) {
                         self.atomic_narrow(ty, &resolved_op, range, errors)
                     } else {
@@ -2681,10 +2625,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 };
                 let Some(op_for_narrow) = (match op {
                     AtomicNarrowOp::Call(func, args) => {
-                        self.resolve_narrowing_call(func.as_ref(), args, errors)
+                        self.resolve_narrowing_call(func.as_ref(), args, range, errors)
                     }
                     AtomicNarrowOp::NotCall(func, args) => self
-                        .resolve_narrowing_call(func.as_ref(), args, errors)
+                        .resolve_narrowing_call(func.as_ref(), args, range, errors)
                         .map(|resolved_op| resolved_op.negate()),
                     _ => Some(op.clone()),
                 }) else {
