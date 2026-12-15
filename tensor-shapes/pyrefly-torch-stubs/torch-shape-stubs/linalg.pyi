@@ -476,10 +476,19 @@ def vander[Batch: IntTuple, N: IntVar, Columns: IntVar](
 ) -> Tensor[[*Batch, N, Columns]]: ...
 
 # Vector/matrix norm
+@overload
 def norm[Shape: IntTuple, Dim: Flag[int | tuple[int, ...] | None], Keepdim: Flag[bool]](
     A: Tensor[Shape],
     ord: int | float | str | None = None,
     dim: Dim = None,
+    keepdim: Keepdim = False,
+) -> Tensor[reduce_shape(Shape, Dim, Keepdim)]: ...
+@overload
+def norm[Shape: IntTuple, Dim: Flag[int | tuple[int, ...] | None], Keepdim: Flag[bool]](
+    A: Tensor[Shape],
+    ord: int | float | str | None = None,
+    *,
+    axis: Dim,
     keepdim: Keepdim = False,
 ) -> Tensor[reduce_shape(Shape, Dim, Keepdim)]: ...
 def vector_norm(

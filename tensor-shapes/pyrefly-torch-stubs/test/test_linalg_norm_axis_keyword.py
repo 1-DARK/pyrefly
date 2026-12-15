@@ -11,6 +11,4 @@ from shape_extensions import assert_shape
 
 def test_linalg_norm_axis_keyword() -> None:
     x = torch.ones(4, 3)
-    # E: assert_shape
-    # E: Unexpected keyword argument `axis` in function `torch.linalg.norm`
     assert_shape(torch.linalg.norm(x, axis=1).shape, (4,))
