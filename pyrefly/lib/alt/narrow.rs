@@ -743,6 +743,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 return op;
             }
         }
+        // Callable instances carry their narrowing annotation on `__call__`.
+        let func_ty = match func_ty {
+            Type::ClassType(cls) => self.instance_as_dunder_call(&cls)?,
+            Type::SelfType(cls) => self.self_as_dunder_call(&cls)?,
+            ty => ty,
+        };
         if func_ty.is_typeis() {
             Some(AtomicNarrowOp::TypeIs(func_ty.clone(), args.clone()))
         } else if func_ty.is_typeguard() {

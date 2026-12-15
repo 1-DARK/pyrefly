@@ -2204,6 +2204,122 @@ def g(x: int | str):
 );
 
 testcase!(
+    test_typeguard_callable_object,
+    r#"
+from typing import TypeGuard, assert_type
+
+class IsInt:
+    def __call__(self, value: object) -> TypeGuard[int]:
+        return isinstance(value, int)
+
+is_int = IsInt()
+
+def f(value: object):
+    if is_int(value):
+        assert_type(value, int)
+    else:
+        assert_type(value, object)
+
+def g(value: int | str):
+    if not is_int(value):
+        assert_type(value, int | str)
+    else:
+        assert_type(value, int)
+    "#,
+);
+
+testcase!(
+    test_typeis_callable_object,
+    r#"
+from typing import TypeIs, assert_type
+
+class IsInt:
+    def __call__(self, value: object) -> TypeIs[int]:
+        return isinstance(value, int)
+
+is_int = IsInt()
+
+def f(value: object):
+    if is_int(value):
+        assert_type(value, int)
+
+def g(value: int | str):
+    if not is_int(value):
+        assert_type(value, str)
+    else:
+        assert_type(value, int)
+    "#,
+);
+
+testcase!(
+    test_callable_object_generic_predicates,
+    r#"
+from typing import Protocol, TypeGuard, TypeIs, assert_type
+
+class IsInstance[T]:
+    def __call__(self, value: object) -> TypeIs[T]: ...
+
+class IsInt(IsInstance[int]):
+    pass
+
+class Predicate[T](Protocol):
+    def __call__(self, value: object) -> TypeGuard[T]: ...
+
+def f(value: int | str, is_str: Predicate[str]):
+    if IsInt()(value):
+        assert_type(value, int)
+    else:
+        assert_type(value, str)
+    if is_str(value):
+        assert_type(value, str)
+    else:
+        assert_type(value, int | str)
+    "#,
+);
+
+testcase!(
+    test_callable_object_overloaded_typeis,
+    r#"
+from typing import TypeIs, assert_type, overload
+
+class IsInstance:
+    @overload
+    def __call__(self, value: object, kind: type[int]) -> TypeIs[int]: ...
+    @overload
+    def __call__(self, value: object, kind: type[str]) -> TypeIs[str]: ...
+    def __call__(self, value: object, kind: type) -> bool:
+        return isinstance(value, kind)
+
+def f(value: int | str, is_instance: IsInstance):
+    if is_instance(value, int):
+        assert_type(value, int)
+    else:
+        assert_type(value, str)
+    if is_instance(value, str):
+        assert_type(value, str)
+    else:
+        assert_type(value, int)
+    "#,
+);
+
+testcase!(
+    test_callable_object_generic_self,
+    r#"
+from typing import Self, TypeIs, assert_type
+
+class IsInstance:
+    def __call__[T](self, value: object, kind: type[T]) -> TypeIs[T]:
+        return isinstance(value, kind)
+
+    def check(self: Self, value: int | str):
+        if self(value, int):
+            assert_type(value, int)
+        else:
+            assert_type(value, str)
+    "#,
+);
+
+testcase!(
     test_implicit_else,
     r#"
 from typing import assert_type
