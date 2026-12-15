@@ -2209,7 +2209,7 @@ class Redefined:
         return self
     g = f
 
-    def f(cls):
+    def f(cls):  # E: Redefinition of `f`
         return cls
     f = classmethod(f)
 
@@ -2471,7 +2471,7 @@ class A:
         return self.helper()
     g = f
     f = classmethod(f)
-    def helper(self) -> str:
+    def helper(self) -> str:  # E: Redefinition of `helper`
         return "instance"
 
 assert_type(A().g(), str)
@@ -2528,7 +2528,7 @@ class A:
     def f(self):
         return self.helper()
     g = f
-    def helper(self) -> str:
+    def helper(self) -> str:  # E: Redefinition of `helper`
         return "instance"
     f = classmethod(f)
 

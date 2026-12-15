@@ -1879,7 +1879,7 @@ testcase!(
 from typing import assert_type
 class C:
     def p(self) -> int: ...
-    def p(self) -> str: ...
+    def p(self) -> str: ...  # E: Redefinition of `p`
 
 assert_type(C().p(), str)
 "#,
@@ -2576,9 +2576,9 @@ def g(x: Any):
     if x: ...
 
 # We always allow `Never` to be used as a bool
-def g() -> Never:
+def h() -> Never:
     raise Exception()
-if g(): ...
+if h(): ...
 
 # We don't treat `__getattr__` as implying a `__bool__`
 class C:

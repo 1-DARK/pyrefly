@@ -62,7 +62,7 @@ def foo(member: str) -> None:
 def bar(member: int) -> None:
     MyEnum[member] # E: Enum `MyEnum` can only be indexed by strings
 
-def foo(member: MyEnum) -> None:
+def baz(member: MyEnum) -> None:
     assert_type(member.name, str)
     assert_type(member.value, Literal[1, 2])
     assert_type(member._value_, Literal[1, 2])

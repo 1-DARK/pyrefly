@@ -1344,7 +1344,10 @@ fn test_incremental_rdeps() {
     i.check(&["foo"], &["foo", "bar"]);
 
     // A class with the same name added before `C` changes the id of `C`, which `bar` refers to.
-    i.set("foo", "import bar\nclass C: pass\nx = bar.z\nclass C: pass");
+    i.set(
+        "foo",
+        "import bar\nclass C: pass\nx = bar.z\nclass C: pass  # E: Redefinition of `C`",
+    );
     i.check(&["foo"], &["bar", "bar", "foo", "foo"]);
 
     i.check(&["foo", "bar"], &[]); // Nothing appears dirty
@@ -3064,7 +3067,10 @@ fn test_function_added_before_another_function_with_the_same_name() {
     i.set("bar", "from foo import f\nx = f(1)");
     i.check(&["bar"], &["foo", "bar"]);
 
-    i.set("foo", "def f(x: int) -> int: ...\ndef f[T](x: T) -> T: ...");
+    i.set(
+        "foo",
+        "def f(x: int) -> int: ...\ndef f[T](x: T) -> T: ...  # E: Redefinition of `f`",
+    );
     i.check(&["foo"], &["foo", "bar"]);
 }
 
@@ -4655,10 +4661,11 @@ fn test_class_edits_recompute_only_modules_that_read_the_changed_classes() {
     i.set("foo", &format!("{b}{a2}{nested_moved}"));
     i.check(&["main", "foo"], &["foo", "main"]);
     // An earlier class named `B` makes the `B` that `main` reads the second class named `B`.
-    i.set("foo", &format!("class B: ...\n{b}{a2}{nested_moved}"));
+    let b_redef = "class B:  # E: Redefinition of `B`\n    y: int = 0\n";
+    i.set("foo", &format!("class B: ...\n{b_redef}{a2}{nested_moved}"));
     i.check(&["main", "foo"], &["foo", "main"]);
     // A field of `B` changes.
-    let b_bool = "class B:\n    y: bool = False\n";
+    let b_bool = "class B:  # E: Redefinition of `B`\n    y: bool = False\n";
     i.set("foo", &format!("class B: ...\n{b_bool}{a2}{nested_moved}"));
     i.check(&["main", "foo"], &["foo", "main"]);
 }

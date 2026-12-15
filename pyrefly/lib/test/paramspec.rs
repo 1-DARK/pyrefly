@@ -128,12 +128,12 @@ from typing import Callable, Concatenate, ParamSpec
 
 P = ParamSpec("P")
 
-def foo(x: P) -> P: ...                           # E: `P` is not allowed in this context # E: `P` is not allowed in this context
-def foo(x: Concatenate[int, P]) -> int: ...       # E: `Concatenate[int, P]` is not allowed in this context
-def foo(x: Callable[Concatenate[P, P], int]) -> int: ...  # E: `P` is not allowed in this context
-def foo(x: list[P]) -> None: ...                  # E: `ParamSpec` cannot be used for type parameter
-def foo(x: Callable[[int, str], P]) -> None: ...  # E: `P` is not allowed in this context
-def foo(x: Callable[[P, str], int]) -> None: ...  # E: `P` is not allowed in this context
+def foo1(x: P) -> P: ...                           # E: `P` is not allowed in this context # E: `P` is not allowed in this context
+def foo2(x: Concatenate[int, P]) -> int: ...       # E: `Concatenate[int, P]` is not allowed in this context
+def foo3(x: Callable[Concatenate[P, P], int]) -> int: ...  # E: `P` is not allowed in this context
+def foo4(x: list[P]) -> None: ...                  # E: `ParamSpec` cannot be used for type parameter
+def foo5(x: Callable[[int, str], P]) -> None: ...  # E: `P` is not allowed in this context
+def foo6(x: Callable[[P, str], int]) -> None: ...  # E: `P` is not allowed in this context
 "#,
 );
 
@@ -175,7 +175,7 @@ class Z(Generic[P]):
   f: Callable[P, int]
 
 def f(x: Z[[int, str, bool]]) -> str: ...
-def f(x: Z[int, str, bool]) -> str: ...
+def g(x: Z[int, str, bool]) -> str: ...
 "#,
 );
 

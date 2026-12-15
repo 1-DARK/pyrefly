@@ -1398,7 +1398,7 @@ class D2:
 @dataclass(order=True)
 class D3:
     x: int
-def f(d: D2, e: D2, f: D3):
+def g(d: D2, e: D2, f: D3):
     if d < e: ...  # OK
     if e < f: ...  # E: `<` is not supported between `D2` and `D3`\n  Argument `D3` is not assignable to parameter `other` with type `D2`
     if e != f: ...  # OK: `==` and `!=` never error regardless
