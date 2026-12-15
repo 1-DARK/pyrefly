@@ -732,8 +732,14 @@ pub(crate) fn find_import_with_mode(
     let style_filter = lookup_mode.style_filter();
     let mut namespaces_found = vec![];
     let origin = options.origin;
+    // The module beneath a partial shape-stub file is what its name resolves to without shape
+    // stubs.
+    let (module, is_upstream) = match module.strip_upstream() {
+        Some(module) => (module, true),
+        None => (module, false),
+    };
     // Source database mappings are explicit, so shape stub discovery does not apply to them.
-    let include_shape_stubs = config.use_shape_comments_and_stubs();
+    let include_shape_stubs = !is_upstream && config.use_shape_comments_and_stubs();
     let bundled_typeshed_origin =
         origin.is_some_and(|path| matches!(path.details(), ModulePathDetails::BundledTypeshed(_)));
     let origin_path = origin.map(|p| p.as_path());
@@ -2410,6 +2416,19 @@ mod tests {
         );
         // Like `-stubs` directories, shape stub directories are listed under their own name.
         assert!(lists_shape_stubs(&config));
+        // An upstream name resolves as its module does without shape stubs.
+        assert_eq!(
+            find(&config, "<upstream>.foo", ImportLookupMode::TypeChecking),
+            found("foo-stubs/__init__.pyi"),
+        );
+        assert_eq!(
+            find(
+                &config,
+                "<upstream>.foo.bar",
+                ImportLookupMode::TypeChecking
+            ),
+            found("foo-stubs/bar.pyi"),
+        );
 
         assert_eq!(
             find(&opted_out, "foo", ImportLookupMode::TypeChecking),
