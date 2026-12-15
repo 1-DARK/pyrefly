@@ -4154,6 +4154,17 @@ def f(v):
     "#,
 );
 
+// An operand after one that always decides a test never runs, so neither does its walrus.
+testcase!(
+    test_walrus_after_deciding_operand,
+    r#"
+def f(v):
+    if True or (c := v):
+        pass
+    print(c)  # E: `c` is uninitialized
+    "#,
+);
+
 // Regression tests for https://github.com/pyrefly-org/pyrefly/issues/2382
 // Walrus operator in ternary test expression
 

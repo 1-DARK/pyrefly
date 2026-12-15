@@ -7985,11 +7985,15 @@ impl<'a> BindingsBuilder<'a> {
         // rules that path out.
         let mut decided = Vec::with_capacity(values.len());
         let mut atomic_ops = Vec::with_capacity(values.len());
+        // Whether an earlier operand always decides the operation, so that evaluation never
+        // reaches this one.
+        let mut decided_earlier = false;
         for value in values.iter_mut() {
             let (false_path, ops) = self.bind_test_from(value, &mut usage.as_condition(), start);
             atomic_ops.push(ops);
             let static_value = self.sys_info.evaluate_bool(value);
-            let ruled_out = static_value.is_some() && static_value != short_circuit;
+            let ruled_out =
+                decided_earlier || (static_value.is_some() && static_value != short_circuit);
             match op {
                 BoolOp::And => decided.push((false_path, ruled_out)),
                 BoolOp::Or => {
@@ -8001,6 +8005,7 @@ impl<'a> BindingsBuilder<'a> {
             // An operand that always decides the operation makes the rest of it unreachable.
             if static_value == short_circuit {
                 self.scopes.set_definitely_unreachable(true);
+                decided_earlier = true;
             }
         }
         let decided = if decided.iter().all(|(_, ruled_out)| *ruled_out) {

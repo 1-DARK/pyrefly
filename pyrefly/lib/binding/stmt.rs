@@ -1969,8 +1969,11 @@ impl<'a> BindingsBuilder<'a> {
                         if Ast::body_contains_yield(&body) {
                             self.scopes.mark_has_yield_in_dead_code();
                         }
-                        // The test itself still runs, so it is checked with the others.
+                        // The test itself still runs, so it is checked with the others, and control
+                        // continues past it on the path on which it is false, which keeps what it
+                        // assigned.
                         skipped_tests.push(test.expect("an `else` clause is always chosen"));
+                        latest_false_path = bound.unwrap_or_default().false_path;
                         self.abandon_branch();
                         continue;
                     } else {

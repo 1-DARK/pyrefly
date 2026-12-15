@@ -684,6 +684,47 @@ w = [(s := 5) if sys.version_info >= (3, 99) else 6 for _ in range(1)]
 "#,
 );
 
+// A test that the configuration rules out still runs, and control continues past it on the
+// path on which it is false, which keeps what the test assigned.
+testcase!(
+    test_walrus_in_ruled_out_if_test,
+    TestEnv::new_with_platform(PythonPlatform::linux()),
+    r#"
+import sys
+from typing import assert_type
+def foo() -> int: ...
+
+if sys.platform == "win32":
+    pass
+elif (n := foo()) and sys.platform == "darwin":
+    pass
+assert_type(n, int)
+
+if (k := foo()) and sys.platform == "win32":
+    pass
+assert_type(k, int)
+
+if sys.platform == "win32":
+    pass
+elif (j := foo()) and sys.platform == "darwin":
+    pass
+else:
+    assert_type(j, int)
+
+def f(c: bool, d: bool) -> None:
+    if c:
+        return
+    elif (m := foo()) and sys.platform == "darwin":
+        pass
+    assert_type(m, int)
+    if c:
+        return
+    elif (p := foo()) and d:
+        pass
+    assert_type(p, int)
+"#,
+);
+
 testcase!(
     test_inactive_code,
     TestEnv::new().enable_inactive_code_error(),
