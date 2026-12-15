@@ -656,6 +656,7 @@ from torch._shapes import (
     take_shape,
     tensordot_shape,
     tile_shape,
+    tile_variadic_shape,
     topk_shape,
     transpose_shape,
     unbind_shape,
@@ -1521,6 +1522,10 @@ class Tensor[Shape: _Shape = _Shape](_TensorBase):
         """Tile tensor. Shape inference via type-level DSL."""
         ...
 
+    @overload
+    def tile[Shape: IntTuple, First: IntVar, Rest: IntTuple](
+        self: Tensor[Shape], first: _Int[First], /, *dims: *Rest
+    ) -> Tensor[tile_variadic_shape(Shape, _Int[First], Rest)]: ...
     @overload
     def tile(self, dims: list[builtins.int]) -> Tensor:
         """Tile tensor by a list of repeats. The result shape is not tracked."""

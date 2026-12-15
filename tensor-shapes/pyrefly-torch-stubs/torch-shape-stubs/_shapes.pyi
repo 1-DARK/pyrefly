@@ -621,6 +621,12 @@ def tile_shape(shape: IntTuple, repeats: IntTuple) -> IntTuple:
     )
 
 @type_shape_dsl_function
+def tile_variadic_shape(shape: IntTuple, first: Int, rest: IntTuple) -> IntTuple:
+    prefix = dsl.IntTuple((first,))
+    repeats = dsl.concat(prefix, rest)
+    return tile_shape(shape, repeats)
+
+@type_shape_dsl_function
 def select_shape(shape: IntTuple, dim: int, index: Int) -> IntTuple:
     if dim == -1:
         if len(shape) == 0:
