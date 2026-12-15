@@ -579,6 +579,10 @@ impl Stdlib {
         Self::apply(&self.sequence, vec![x])
     }
 
+    pub fn sequence_object(&self) -> &Class {
+        &Self::unwrap(&self.sequence).0
+    }
+
     pub fn generator(&self, yield_ty: Type, send_ty: Type, return_ty: Type) -> ClassType {
         Self::apply(&self.generator, vec![yield_ty, send_ty, return_ty])
     }

@@ -1931,21 +1931,30 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             }
             AtomicNarrowOp::AnyElementIsNone => ty.clone(),
             AtomicNarrowOp::NoElementIsNone => self.narrow_tuple_elements_not_none(ty),
+            // A sequence pattern also requires that the subject is not a `str`, `bytes`, or
+            // `bytearray` (PEP 634). The exclusion is applied after narrowing so that
+            // `narrow_isinstance` sees the whole union and drops its members that cannot be
+            // sequences.
             AtomicNarrowOp::IsSequence => {
-                let sequence = self
-                    .heap
-                    .mk_class_type(self.stdlib.sequence(self.heap.mk_any_implicit()));
-                self.is_type_for_pattern(ty, &sequence, |t| self.is_sequence_for_pattern(t))
+                let narrowed = self.narrow_for_structural_pattern(
+                    ty,
+                    *self.stdlib.sequence_object(),
+                    range,
+                    errors,
+                );
+                self.distribute_over_union(&narrowed, |t| {
+                    if self.is_excluded_from_sequence_pattern(t) {
+                        self.heap.mk_never()
+                    } else {
+                        t.clone()
+                    }
+                })
             }
             AtomicNarrowOp::IsNotSequence => {
                 self.is_not_type_for_pattern(ty, |t| self.is_sequence_for_pattern(t))
             }
             AtomicNarrowOp::IsMapping => {
-                let mapping = self.heap.mk_class_type(
-                    self.stdlib
-                        .mapping(self.heap.mk_any_implicit(), self.heap.mk_any_implicit()),
-                );
-                self.is_type_for_pattern(ty, &mapping, |t| self.is_subset_eq(t, &mapping))
+                self.narrow_for_structural_pattern(ty, *self.stdlib.mapping_object(), range, errors)
             }
             AtomicNarrowOp::IsNotMapping => {
                 let mapping = self.heap.mk_class_type(
@@ -2317,24 +2326,29 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    /// Narrow for pattern matching. `pattern_ty` is the structural type the pattern
-    /// requires (`Sequence[Any]` or `Mapping[Any, Any]`); an `object` member narrows to
-    /// it, like `isinstance` would, since a value of type `object` may well be one.
-    fn is_type_for_pattern(
+    /// Narrow for a sequence or mapping pattern, which matches exactly when
+    /// `isinstance(subject, class)` holds (PEP 634). Unlike `isinstance` narrowing, this keeps
+    /// `Any` members of the subject as they are, so that values captured from an explicit `Any`
+    /// or an `Any` that comes from an error are not reported as implicit `Any`s.
+    fn narrow_for_structural_pattern(
         &self,
         ty: &Type,
-        pattern_ty: &Type,
-        is_type: impl Fn(&Type) -> bool,
+        class: Class,
+        range: TextRange,
+        errors: &ErrorCollector,
     ) -> Type {
-        self.distribute_over_union(ty, |t| {
-            if is_type(t) {
-                t.clone()
-            } else if t.is_object() {
-                pattern_ty.clone()
+        let mut anys = Vec::new();
+        let mut definites = Vec::new();
+        self.map_over_union(ty, |t| {
+            if t.is_any() {
+                anys.push(t.clone());
             } else {
-                self.heap.mk_never()
+                definites.push(t.clone());
             }
-        })
+        });
+        let class = self.heap.mk_class_def(class);
+        anys.push(self.narrow_isinstance(&self.unions(definites), &class, range, errors));
+        self.unions(anys)
     }
 
     /// Narrow to exclude a type for pattern matching

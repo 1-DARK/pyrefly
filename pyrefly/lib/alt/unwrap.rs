@@ -246,21 +246,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ///
     /// Warning: this returns `true` if the type is `Any` or a class that extends `Any`
     pub(crate) fn is_sequence_for_pattern(&self, ty: &Type) -> bool {
-        // Handle special exclusions first - str, bytes, bytearray are NOT sequences
-        // for pattern matching per PEP 634
-        match ty {
-            Type::ClassType(cls)
-                if cls.is(KnownClass::Str)
-                    || cls.is(KnownClass::Bytes)
-                    || cls.is(KnownClass::ByteArray) =>
-            {
-                return false;
-            }
-            Type::Literal(lit) if matches!(lit.value, Lit::Str(_) | Lit::Bytes(_)) => return false,
-            Type::LiteralString(_) => return false,
-            // Tuples are always sequences for pattern matching
-            Type::Tuple(_) => return true,
-            _ => {}
+        if self.is_excluded_from_sequence_pattern(ty) {
+            return false;
+        }
+        // Tuples are always sequences for pattern matching
+        if matches!(ty, Type::Tuple(_)) {
+            return true;
         }
 
         // Check if the type is a subtype of Sequence
@@ -268,6 +259,21 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             .heap
             .mk_class_type(self.stdlib.sequence(self.heap.mk_any_implicit()));
         self.is_subset_eq(ty, &sequence_ty)
+    }
+
+    /// Check if a type is `str`, `bytes`, or `bytearray`, which PEP 634 excludes from
+    /// sequence patterns even though they are sequences in other contexts.
+    pub(crate) fn is_excluded_from_sequence_pattern(&self, ty: &Type) -> bool {
+        match ty {
+            Type::ClassType(cls) => {
+                cls.is(KnownClass::Str)
+                    || cls.is(KnownClass::Bytes)
+                    || cls.is(KnownClass::ByteArray)
+            }
+            Type::Literal(lit) => matches!(lit.value, Lit::Str(_) | Lit::Bytes(_)),
+            Type::LiteralString(_) => true,
+            _ => false,
+        }
     }
 
     /// Warning: this returns `Some` if the type is `Any` or a class that extends `Any`

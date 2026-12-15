@@ -2174,6 +2174,63 @@ def sequence_pattern(value: object) -> None:
 "#,
 );
 
+testcase!(
+    test_match_structural_pattern_narrows_like_isinstance,
+    r#"
+from typing import Any, Collection, Iterable, Mapping, Never, Sequence, Sized, assert_type, reveal_type
+
+class Base: ...
+
+def iterable(value: Iterable[int]) -> None:
+    match value:
+        case [a, b]:
+            assert_type(value, Sequence[int])
+            assert_type(a, int)
+
+def collection(value: Collection[str]) -> None:
+    match value:
+        case {"k": v}:
+            assert_type(value, Mapping[str, Any])
+
+def sized(value: Sized) -> None:
+    match value:
+        case [x]:
+            assert_type(value, Sequence[Any])
+
+def base(value: Base) -> None:
+    match value:
+        case {"k": v}:
+            reveal_type(value)  # E: revealed type: Base & Mapping[Unknown, Unknown]
+        case [x]:
+            reveal_type(value)  # E: revealed type: Base & Sequence[Unknown]
+
+def typevar[T](value: T) -> None:
+    match value:
+        case {"k": v}:
+            reveal_type(value)  # E: revealed type: Mapping[Unknown, Unknown] & T
+
+# An `Any` subject stays `Any`, so captured values are explicit `Any`s rather than implicit ones.
+def any_subject(value: Any, mixed: Any | Iterable[int]) -> None:
+    match value:
+        case [x]:
+            reveal_type(x)  # E: revealed type: Any
+        case {"k": y}:
+            reveal_type(y)  # E: revealed type: Any
+    match mixed:
+        case [z]:
+            reveal_type(mixed)  # E: revealed type: Sequence[int] | Any
+
+def str_excluded(value: str | list[int], other: str | int) -> None:
+    match value:
+        case [x]:
+            assert_type(value, list[int])
+            assert_type(x, int)
+    match other:
+        case [y]:
+            assert_type(other, Never)
+"#,
+);
+
 // https://github.com/pyrefly-org/pyrefly/issues/2474
 testcase!(
     test_match_mapping_pattern_else_narrow,
