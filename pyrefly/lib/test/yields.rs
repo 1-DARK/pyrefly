@@ -935,3 +935,35 @@ def managed():
     yield
 "#,
 );
+
+// A function whose only `yield` is in a suite that never runs is still a generator, which never
+// yields a value.
+testcase!(
+    test_unannotated_generator_yield_only_in_skipped_suite,
+    r#"
+from typing import AsyncGenerator, Generator, Never, assert_type
+
+def foo():
+    if False:
+        yield 1
+
+def bar():
+    while False:
+        yield None
+
+async def baz():
+    while False:
+        yield None
+
+class Foo:
+    def __iter__(self):
+        while False:
+            yield None
+
+assert_type(foo(), Generator[Never, object, None])
+assert_type(bar(), Generator[Never, object, None])
+assert_type(baz(), AsyncGenerator[Never, object])
+for x in Foo():
+    assert_type(x, Never)
+"#,
+);

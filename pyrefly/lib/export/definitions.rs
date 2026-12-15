@@ -282,7 +282,10 @@ impl NestedGlobals {
                 })
             }
             Stmt::For(x) => self.body(&x.body, live) | self.body(&x.orelse, live),
-            Stmt::While(x) => self.body(&x.body, live) | self.body(&x.orelse, live),
+            Stmt::While(x) => {
+                let live_body = live && self.sys_info.evaluate_bool(&x.test) != Some(false);
+                self.body(&x.body, live_body) | self.body(&x.orelse, live)
+            }
             Stmt::With(x) => self.body(&x.body, live),
             Stmt::Try(x) => {
                 let handlers = x.handlers.iter().fold(false, |has_global, handler| {
@@ -918,6 +921,92 @@ impl DefinitionsBuilder {
         }
     }
 
+    /// Record what a suite that the configuration rules out defines, which the binder does not
+    /// bind. `chosen_by_environment` says whether a test of the environment rules the suite out,
+    /// so that another configuration may run it, and `runs_at_runtime` whether a test reading
+    /// `TYPE_CHECKING` does, so that it may run at runtime.
+    fn ruled_out_suite(
+        &mut self,
+        body: &[Stmt],
+        chosen_by_environment: bool,
+        runs_at_runtime: bool,
+    ) {
+        if !(self.collects_unreachable_names || chosen_by_environment) {
+            return;
+        }
+        let skipped = Definitions::build(
+            body,
+            self.module_name,
+            self.is_init,
+            self.is_module_scope,
+            self.collects_unreachable_names,
+            self.sys_info,
+        );
+        // The scan rules out nested suites by the configuration too, and records
+        // what they define. A suite inside one that never runs never runs either,
+        // whatever its test reads.
+        if self.collects_unreachable_names {
+            let declares = |definition: &Definition| {
+                matches!(definition.style, DefinitionStyle::MutableCapture(_))
+            };
+            let skipped_ruled_out = skipped.ruled_out.as_deref();
+            let ruled_out = self.inner.ruled_out.get_or_insert_default();
+            for (name, kind) in skipped
+                .definitions
+                .iter()
+                .filter_map(|(name, definition)| match definition.style {
+                    DefinitionStyle::MutableCapture(kind) => Some((name, kind)),
+                    _ => None,
+                })
+                .chain(
+                    skipped_ruled_out
+                        .into_iter()
+                        .flat_map(|x| &x.declarations)
+                        .map(|(name, kind)| (name, *kind)),
+                )
+            {
+                ruled_out.declarations.entry(name.clone()).or_insert(kind);
+            }
+            let defined = skipped
+                .definitions
+                .iter()
+                .filter(|(_, definition)| !declares(definition))
+                .map(|(name, definition)| (name, &definition.range))
+                .chain(skipped_ruled_out.into_iter().flat_map(|x| &x.runtime_names));
+            let names = if runs_at_runtime {
+                &mut ruled_out.runtime_names
+            } else {
+                &mut ruled_out.unreachable_names
+            };
+            for (name, range) in defined {
+                names.entry(name.clone()).or_insert(*range);
+            }
+            for (name, range) in skipped_ruled_out
+                .into_iter()
+                .flat_map(|x| &x.unreachable_names)
+            {
+                ruled_out
+                    .unreachable_names
+                    .entry(name.clone())
+                    .or_insert(*range);
+            }
+        }
+        if chosen_by_environment {
+            self.inner.environment_names.extend(
+                skipped
+                    .definitions
+                    .into_keys()
+                    .chain(skipped.environment_names),
+            );
+            self.inner.environment_import_all.extend(
+                skipped
+                    .import_all
+                    .into_keys()
+                    .chain(skipped.environment_import_all),
+            );
+        }
+    }
+
     fn stmt(&mut self, x: &Stmt) {
         match x {
             Stmt::Import(x) => {
@@ -1420,92 +1509,30 @@ impl DefinitionsBuilder {
                 // Another configuration walks the suites this one rules out instead, so the names
                 // they define or star-import are chosen by the environment too.
                 for (range, _, body) in Ast::if_branches(x) {
-                    if walked.contains(&range)
-                        || !(self.collects_unreachable_names || chosen_by_environment(range))
-                    {
+                    if walked.contains(&range) {
                         continue;
                     }
-                    let skipped = Definitions::build(
-                        body,
-                        self.module_name,
-                        self.is_init,
-                        self.is_module_scope,
-                        self.collects_unreachable_names,
-                        sys_info,
-                    );
-                    // The scan rules out nested suites by the configuration too, and records
-                    // what they define. A suite inside one that never runs never runs either,
-                    // whatever its test reads.
-                    if self.collects_unreachable_names {
-                        // A suite that a test reading `TYPE_CHECKING` rules out may run at
-                        // runtime, and so may every later one.
-                        let runs_at_runtime = Ast::if_branches(x)
-                            .take_while(|(earlier, _, _)| earlier.start() <= range.start())
-                            .any(|(_, test, _)| test.is_some_and(reads_type_checking));
-                        let declares = |definition: &Definition| {
-                            matches!(definition.style, DefinitionStyle::MutableCapture(_))
-                        };
-                        let skipped_ruled_out = skipped.ruled_out.as_deref();
-                        let ruled_out = self.inner.ruled_out.get_or_insert_default();
-                        for (name, kind) in skipped
-                            .definitions
-                            .iter()
-                            .filter_map(|(name, definition)| match definition.style {
-                                DefinitionStyle::MutableCapture(kind) => Some((name, kind)),
-                                _ => None,
-                            })
-                            .chain(
-                                skipped_ruled_out
-                                    .into_iter()
-                                    .flat_map(|x| &x.declarations)
-                                    .map(|(name, kind)| (name, *kind)),
-                            )
-                        {
-                            ruled_out.declarations.entry(name.clone()).or_insert(kind);
-                        }
-                        let defined = skipped
-                            .definitions
-                            .iter()
-                            .filter(|(_, definition)| !declares(definition))
-                            .map(|(name, definition)| (name, &definition.range))
-                            .chain(skipped_ruled_out.into_iter().flat_map(|x| &x.runtime_names));
-                        let names = if runs_at_runtime {
-                            &mut ruled_out.runtime_names
-                        } else {
-                            &mut ruled_out.unreachable_names
-                        };
-                        for (name, range) in defined {
-                            names.entry(name.clone()).or_insert(*range);
-                        }
-                        for (name, range) in skipped_ruled_out
-                            .into_iter()
-                            .flat_map(|x| &x.unreachable_names)
-                        {
-                            ruled_out
-                                .unreachable_names
-                                .entry(name.clone())
-                                .or_insert(*range);
-                        }
-                    }
-                    if chosen_by_environment(range) {
-                        self.inner.environment_names.extend(
-                            skipped
-                                .definitions
-                                .into_keys()
-                                .chain(skipped.environment_names),
-                        );
-                        self.inner.environment_import_all.extend(
-                            skipped
-                                .import_all
-                                .into_keys()
-                                .chain(skipped.environment_import_all),
-                        );
-                    }
+                    // A suite that a test reading `TYPE_CHECKING` rules out may run at runtime,
+                    // and so may every later one.
+                    let runs_at_runtime = Ast::if_branches(x)
+                        .take_while(|(earlier, _, _)| earlier.start() <= range.start())
+                        .any(|(_, test, _)| test.is_some_and(reads_type_checking));
+                    self.ruled_out_suite(body, chosen_by_environment(range), runs_at_runtime);
                 }
                 return; // We went through the relevant branches already
             }
             Stmt::While(x) => {
                 self.named_in_expr(&x.test);
+                // The binder skips a body that the test rules out, as it does an `if` suite.
+                if self.sys_info.evaluate_bool(&x.test) == Some(false) {
+                    self.ruled_out_suite(
+                        &x.body,
+                        SysInfo::depends_on_sys_info(&x.test),
+                        reads_type_checking(&x.test),
+                    );
+                    self.stmts(&x.orelse);
+                    return;
+                }
             }
             Stmt::Assert(x) => {
                 self.named_in_expr(&x.test);

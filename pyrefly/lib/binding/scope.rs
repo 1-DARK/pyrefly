@@ -4513,7 +4513,7 @@ impl Scopes {
     /// Both flags must move together: `is_unreachable_from_static_test` is defined as
     /// terminated-but-not-definitely-unreachable, so restoring only one of them puts the
     /// flow in a state that suppresses diagnostics meant for version-gated code.
-    pub(crate) fn save_termination(&self) -> (bool, bool) {
+    fn save_termination(&self) -> (bool, bool) {
         let flow = &self.current().flow;
         (
             flow.facts.has_terminated,

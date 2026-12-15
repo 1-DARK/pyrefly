@@ -1826,25 +1826,19 @@ impl<'a> BindingsBuilder<'a> {
                 let test_is_environment_independent = !SysInfo::depends_on_sys_info(&x.test);
                 let is_while_true = static_test == Some(true);
                 self.insert_bool_condition(test_link, *x.test);
-                // An environment-dependent condition is false only under the configuration
-                // being checked, so its body stays ordinary live code: binding it as dead
-                // would silence real diagnostics in it, such as an undefined name.
-                if static_test == Some(false) && test_is_environment_independent {
-                    // Both termination flags must be restored, not just one:
-                    // `is_unreachable_from_static_test` is defined in terms of the pair, and
-                    // a body ending in `return` leaves `has_terminated` set behind it.
-                    let termination = self.scopes.save_termination();
-                    self.scopes.set_definitely_unreachable(true);
-                    let owns_unreachable_suite = !self.in_unreachable_suite;
-                    if owns_unreachable_suite {
+                // A body that the test rules out is skipped like an `if` suite that its test
+                // rules out. Python decides from its syntax whether a function is a generator,
+                // so a `yield` in the skipped body still makes it one.
+                if static_test == Some(false) {
+                    if test_is_environment_independent {
                         self.report_unreachable_body(&x.body);
-                        self.in_unreachable_suite = true;
+                    } else {
+                        self.report_inactive_body(&x.body);
+                        self.record_environment_names(&x.body);
                     }
-                    self.stmts(x.body, parent);
-                    if owns_unreachable_suite {
-                        self.in_unreachable_suite = false;
+                    if Ast::body_contains_yield(&x.body) {
+                        self.scopes.mark_has_yield_in_dead_code();
                     }
-                    self.scopes.restore_termination(termination);
                 } else {
                     self.write_test_path(bound.true_path, NarrowUseLocation::Span(x.range));
                     self.stmts(x.body, parent);

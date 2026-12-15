@@ -2497,11 +2497,12 @@ pub(crate) enum ReturnTypeKind {
         /// The returns from the function.
         returns: Box<[Idx<Key>]>,
         implicit_return: Idx<Key>,
-        /// The `yield`s and `yield from`s. If either of these are nonempty, this is a generator function.
-        /// We don't need to store `is_generator` flag in this case, as we can deduce that info by checking
-        /// whether these two fields are empty or not.
+        /// The `yield`s and `yield from`s that are bound.
         yields: Box<[Idx<KeyYield>]>,
         yield_froms: Box<[Idx<KeyYieldFrom>]>,
+        /// Whether the function is a generator. Python decides this from the syntax, so a
+        /// `yield` in a suite that the binder skips makes it one even with no `yields` bound.
+        is_generator: bool,
     },
 }
 

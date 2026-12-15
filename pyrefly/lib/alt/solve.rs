@@ -5838,8 +5838,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 implicit_return,
                 yields,
                 yield_froms,
+                is_generator,
             } => {
-                let is_generator = !(yields.is_empty() && yield_froms.is_empty());
                 let returns = returns.iter().map(|k| self.get_idx(*k).ty().clone());
                 let implicit_return = self.get_idx(*implicit_return);
                 // TODO: It should always be a no-op to include a `Type::Never` in unions, but
@@ -5884,7 +5884,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         &any,
                     )
                 };
-                if is_generator {
+                if *is_generator {
                     let yield_ty = self.unions({
                         let yield_tys =
                             yields.iter().map(|idx| self.get_idx(*idx).yield_ty.clone());

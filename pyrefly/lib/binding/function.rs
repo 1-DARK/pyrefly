@@ -1142,6 +1142,7 @@ impl<'a> BindingsBuilder<'a> {
                         implicit_return,
                         yields: yield_keys,
                         yield_froms: yield_from_keys,
+                        is_generator,
                     }
                 }
                 (None, _, _) => {

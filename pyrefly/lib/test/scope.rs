@@ -2554,7 +2554,7 @@ def assignments_before_directives():
     def dead_declaration():
         x = 1
         while False:
-            global x  # E: This code is unreachable  # E: `x` was assigned in the current scope before the global declaration
+            global x  # E: This code is unreachable
 
 # A pruned declaration can lack a valid enclosing target.
 def missing_nonlocal_targets():

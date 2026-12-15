@@ -64,15 +64,15 @@ assert_type(y, Literal[7, 100])
 "#,
 );
 
-// A `while` disabled by the environment is live under another configuration, so its body
-// is bound as ordinary code and keeps reporting real problems.
+// A `while` body that the configuration rules out is not checked, like an `if` suite that it
+// rules out.
 testcase!(
-    test_environment_gated_while_body_still_checked,
+    test_environment_gated_while_body_not_checked,
     r#"
 import sys
 
 while sys.version_info >= (3, 99):
-    undefined_helper()  # E: Could not find name `undefined_helper`
+    undefined_helper()
 
 while False:
     also_undefined  # E: This code is unreachable
