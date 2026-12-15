@@ -13,5 +13,4 @@ from torch import nn
 def test_initialization_generator() -> None:
     x = torch.empty(2, 3)
     generator = torch.Generator().manual_seed(0)
-    # E: Unexpected keyword argument `generator`
     assert_shape(nn.init.kaiming_uniform_(x, generator=generator).shape, (2, 3))

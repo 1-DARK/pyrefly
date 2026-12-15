@@ -15,7 +15,7 @@ to maintain shape information through initialization calls.
 from typing import Literal, overload
 
 from shape_extensions import IntTuple
-from torch import Tensor
+from torch import Generator, Tensor
 
 __all__ = [
     # Uniform initializations
@@ -76,6 +76,7 @@ def kaiming_uniform_[Shape: IntTuple](
     a: float = 0,
     mode: Literal["fan_in", "fan_out"] = "fan_in",
     nonlinearity: str = "leaky_relu",
+    generator: Generator | None = None,
 ) -> Tensor[Shape]:
     """Kaiming uniform initialization."""
     ...
