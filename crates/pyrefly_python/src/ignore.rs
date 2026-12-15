@@ -41,6 +41,7 @@ use dupe::Dupe;
 use enum_iterator::Sequence;
 use pyrefly_util::lined_buffer::LineNumber;
 use pyrefly_util::lined_buffer::LinedBuffer;
+use ruff_python_ast::Stmt;
 use ruff_python_ast::token::TokenKind;
 use ruff_python_ast::token::Tokens;
 use ruff_python_parser::Mode;
@@ -53,6 +54,8 @@ use serde::Serialize;
 use starlark_map::small_map::SmallMap;
 use starlark_map::small_set::SmallSet;
 use starlark_map::smallset;
+
+use crate::docstring::Docstring;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Comment {
@@ -862,6 +865,14 @@ fn is_in_multiline_string(
     }
 }
 
+/// The start of the first statement of a module with statements `body` other than its docstring,
+/// which ends the module's preamble: a directive for the whole file must come before it. `None`
+/// if the module has no such statement, so that the whole file is its preamble.
+pub fn preamble_end(body: &[Stmt]) -> Option<TextSize> {
+    let docstring_len = usize::from(Docstring::range_from_stmts(body).is_some());
+    body.get(docstring_len).map(|stmt| stmt.start())
+}
+
 /// Parse top-level `ignore-errors` / `ignore-all-errors` / `type: ignore` directives.
 ///
 /// Scans the beginning of the file for comment-only lines (including blank lines
@@ -1066,8 +1077,10 @@ pub fn misplaced_ignore_errors(
 mod tests {
     use enum_iterator::all;
     use pyrefly_util::prelude::SliceExt;
+    use ruff_python_ast::PySourceType;
 
     use super::*;
+    use crate::ast::Ast;
 
     #[test]
     fn test_tool_name_round_trip() {
@@ -1511,6 +1524,30 @@ x = """
             ),
             SuppressionEffect::Suppress
         );
+    }
+
+    #[test]
+    fn test_preamble_end() {
+        fn f(code: &str, expect: Option<u32>) {
+            let (module, _, _) = Ast::parse(code, PySourceType::Python);
+            assert_eq!(
+                preamble_end(&module.body),
+                expect.map(TextSize::new),
+                "{code:?}"
+            );
+        }
+
+        f("x = 5\n", Some(0));
+        f("# comment\nx = 5\n", Some(10));
+        // The docstring, in any quotes, belongs to the preamble.
+        f("\"\"\"Doc.\"\"\"\nx = 5\n", Some(11));
+        f("'Doc.'\nx = 5\n", Some(7));
+        f("r\"\"\"Doc.\"\"\"\nx = 5\n", Some(12));
+        // Only the first statement can be the docstring.
+        f("\"Doc.\"\n\"More.\"\n", Some(7));
+        // A module with only a docstring and comments is all preamble.
+        f("\"Doc.\"\n# comment\n", None);
+        f("", None);
     }
 
     #[test]
