@@ -125,6 +125,28 @@ y: int = "y"
 "#,
 );
 
+// A directive after the module docstring is still at the top of the file, whatever the
+// docstring's quotes.
+testcase!(
+    test_pyrefly_ignore_errors_after_one_line_docstring,
+    r#"
+"Docstring."
+# pyrefly: ignore-errors
+x: int = "x"
+"#,
+);
+
+// Only the first statement is the docstring, so a directive after a second string is misplaced.
+testcase!(
+    test_pyrefly_misplaced_ignore_errors_after_second_string,
+    r#"
+"Docstring."
+"Not a docstring."
+# pyrefly: ignore-errors  # E: has no effect here
+x: int = "x"  # E:
+"#,
+);
+
 testcase!(
     test_pyrefly_top_level_ignore_wrong_same_line,
     r#"

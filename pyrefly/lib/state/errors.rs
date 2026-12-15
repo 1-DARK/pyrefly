@@ -277,8 +277,8 @@ impl ModuleRanges {
             module_info.ignore(),
         ));
         multi_line.sort();
-        let ignore_all = parse_ignore_all(lines, &multi_line);
-        let misplaced_ignore_all = misplaced_ignore_errors(lines, &multi_line);
+        let ignore_all = parse_ignore_all(lines, module_info.ignore(), &ast.body);
+        let misplaced_ignore_all = misplaced_ignore_errors(lines, module_info.ignore(), &ast.body);
         Self {
             multi_line,
             ignore_all,
