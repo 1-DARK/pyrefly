@@ -145,14 +145,14 @@ pub(crate) enum NameReadInfo {
         /// Whether the name is a member of an enclosing class. Only a postponed read finds a
         /// class member this way.
         is_class_scope: bool,
-        implicit_builtin_module: Option<ModuleName>,
+        implicit_import_module: Option<ModuleName>,
     },
-    /// No such name is defined in the current scope stack, but it resolves to an implicit
-    /// builtin defined by `module` (e.g. `len` from `builtins`). The binding has not been
+    /// No such name is defined in the current scope stack, but it resolves to an implicit import
+    /// of a builtin defined by `module` (e.g. `len` from `builtins`). The binding has not been
     /// materialized yet; a caller that wants to use it must do so explicitly (see
-    /// `BindingsBuilder::materialize_implicit_builtin_name`). Callers that only care about
+    /// `BindingsBuilder::materialize_implicit_import`). Callers that only care about
     /// lexically-defined names should treat this the same as `NotFound`.
-    ImplicitBuiltin { module: ModuleName },
+    ImplicitImport { module: ModuleName },
     /// No such name is defined in the current scope stack, and it is not a builtin.
     NotFound,
 }
@@ -315,7 +315,7 @@ enum StaticStyle {
     /// I am either a module import, like `import foo`, or a name defined by a wildcard import
     MergeableImport,
     /// I am an implicit fallback import from `builtins` or `__builtins__`.
-    ImplicitBuiltinImport(ModuleName),
+    ImplicitImport(ModuleName),
     /// I am a name of the module that the module's own statements do not define, but that a
     /// function or class body declares `global` and binds (see `Definitions::nested_globals`).
     /// Lookups are anywhere-style, and the `Anywhere` joins every value that those bodies bind.
@@ -375,7 +375,7 @@ impl StaticStyle {
             Self::Delete
             | Self::ImplicitGlobal
             | Self::MergeableImport
-            | Self::ImplicitBuiltinImport(_)
+            | Self::ImplicitImport(_)
             | Self::ScopedTypeParam
             | Self::NestedGlobal { .. } => None,
         }
@@ -447,7 +447,7 @@ impl StaticInfo {
             }
             StaticStyle::Delete => Key::Delete(self.range),
             StaticStyle::MutableCapture(..) => Key::MutableCapture(short_identifier()),
-            StaticStyle::MergeableImport | StaticStyle::ImplicitBuiltinImport(_) => {
+            StaticStyle::MergeableImport | StaticStyle::ImplicitImport(_) => {
                 Key::Import(Box::new((name.clone(), self.range)))
             }
             StaticStyle::ImplicitGlobal => Key::ImplicitGlobal(Box::new(name.clone())),
@@ -457,9 +457,9 @@ impl StaticInfo {
         }
     }
 
-    fn implicit_builtin_module(&self) -> Option<ModuleName> {
+    fn implicit_import_module(&self) -> Option<ModuleName> {
         match self.style {
-            StaticStyle::ImplicitBuiltinImport(module) => Some(module),
+            StaticStyle::ImplicitImport(module) => Some(module),
             _ => None,
         }
     }
@@ -1819,7 +1819,7 @@ fn is_stable_import(info: &FlowInfo, name: &Name, stat: &Static, range: TextRang
             FlowStyle::Import(..) | FlowStyle::ImportAs(_) | FlowStyle::MergeableImport(_)
         ) && stat.0.get(name).is_none_or(|decl| {
             let eligible = match decl.style {
-                StaticStyle::SingleDef(_) | StaticStyle::ImplicitBuiltinImport(_) => true,
+                StaticStyle::SingleDef(_) | StaticStyle::ImplicitImport(_) => true,
                 // Wildcard symbols also have this static style, but their declaration
                 // ranges can collapse multiple imports. Only real module values qualify.
                 StaticStyle::MergeableImport => {
@@ -3690,12 +3690,22 @@ impl Scopes {
         Some(static_info.as_name_write_info())
     }
 
+    /// The module that a name absent from lexical scope implicitly imports, if any.
+    fn implicit_module_for_name(
+        &self,
+        lookup: &dyn LookupExport,
+        current_module: ModuleName,
+        name: &Name,
+    ) -> Option<ModuleName> {
+        builtin_module_for_name(lookup, current_module, name)
+    }
+
     /// Add a lazily-discovered builtin to the module's static scope.
     ///
     /// The binding is represented as an import so post-binding consumers that
     /// only inspect bindings can resolve it, but the implicit style lets export
     /// collection distinguish fallback builtins from real module definitions.
-    pub(crate) fn add_implicit_builtin_to_module_static(
+    pub(crate) fn add_implicit_import_to_module_static(
         &mut self,
         name: Hashed<&Name>,
         module: ModuleName,
@@ -3706,7 +3716,7 @@ impl Scopes {
         module_scope.stat.upsert(
             name.cloned(),
             range,
-            StaticStyle::ImplicitBuiltinImport(module),
+            StaticStyle::ImplicitImport(module),
             range,
             range,
             DefinitionSites::SomeValue,
@@ -4132,12 +4142,10 @@ impl Scopes {
                 // An already-materialized builtin, or a fresh builtin fallback: check whether the
                 // resolving builtin module makes it a special export.
                 NameReadInfo::Anywhere {
-                    implicit_builtin_module: Some(module),
+                    implicit_import_module: Some(module),
                     ..
                 }
-                | NameReadInfo::ImplicitBuiltin { module } => {
-                    lookup.is_special_export(module, name)
-                }
+                | NameReadInfo::ImplicitImport { module } => lookup.is_special_export(module, name),
                 NameReadInfo::Flow { .. }
                 | NameReadInfo::Anywhere { .. }
                 | NameReadInfo::NotFound => None,
@@ -5280,9 +5288,9 @@ impl Scopes {
     /// in the current scope stack.
     ///
     /// When the name is not found in any lexical scope, this falls back to implicit builtins and
-    /// reports `NameReadInfo::ImplicitBuiltin` (the builtin is not materialized here; the caller
+    /// reports `NameReadInfo::ImplicitImport` (the builtin is not materialized here; the caller
     /// decides what to do with it). This is the single name-read entry point: callers match on
-    /// the returned `NameReadInfo` and must consider the `ImplicitBuiltin` case explicitly, so a
+    /// the returned `NameReadInfo` and must consider the `ImplicitImport` case explicitly, so a
     /// new read site cannot silently forget builtins.
     pub(crate) fn look_up_name_for_read(
         &self,
@@ -5379,7 +5387,7 @@ impl Scopes {
                                 })
                             ) {
                             InitializationStatus::Uninitialized
-                        } else if static_info.implicit_builtin_module().is_some()
+                        } else if static_info.implicit_import_module().is_some()
                             || is_class
                             || flow_barrier > FlowBarrier::AllowFlowChecked
                         {
@@ -5391,15 +5399,15 @@ impl Scopes {
                         },
                         is_module_scope: matches!(scope.kind, ScopeKind::Module),
                         is_class_scope: is_class,
-                        implicit_builtin_module: static_info.implicit_builtin_module(),
+                        implicit_import_module: static_info.implicit_import_module(),
                     });
                 }
                 None
             },
         )
         .unwrap_or_else(|| {
-            match builtin_module_for_name(lookup, current_module, name.key()) {
-                Some(module) => NameReadInfo::ImplicitBuiltin { module },
+            match self.implicit_module_for_name(lookup, current_module, name.key()) {
+                Some(module) => NameReadInfo::ImplicitImport { module },
                 None => NameReadInfo::NotFound,
             }
         })
@@ -5428,18 +5436,19 @@ impl Scopes {
                 .get_hashed(name)
                 .map_or_else(
                     || {
-                        builtin_module_for_name(lookup, current_module, name.key()).map(|module| {
-                            let (char_len, char_mask) = suggestion_keys(name.key());
-                            Ok(Box::new(StaticInfo {
-                                range: TextRange::default(),
-                                style: StaticStyle::ImplicitBuiltinImport(module),
-                                first_range: TextRange::default(),
-                                last_range: TextRange::default(),
-                                char_len,
-                                char_mask,
-                                sites: DefinitionSites::SomeValue,
-                            }))
-                        })
+                        self.implicit_module_for_name(lookup, current_module, name.key())
+                            .map(|module| {
+                                let (char_len, char_mask) = suggestion_keys(name.key());
+                                Ok(Box::new(StaticInfo {
+                                    range: TextRange::default(),
+                                    style: StaticStyle::ImplicitImport(module),
+                                    first_range: TextRange::default(),
+                                    last_range: TextRange::default(),
+                                    char_len,
+                                    char_mask,
+                                    sites: DefinitionSites::SomeValue,
+                                }))
+                            })
                     },
                     |static_info| Some(Ok(Box::new(static_info.clone()))),
                 )
@@ -5505,12 +5514,12 @@ impl Scopes {
                 ..
             }) => {
                 let key = capture.key_or_error(name.into_key(), kind)?;
-                let implicit_builtin_module = capture
+                let implicit_import_module = capture
                     .original
                     .as_ref()
                     .ok()
-                    .and_then(|static_info| static_info.implicit_builtin_module());
-                Ok((key, implicit_builtin_module))
+                    .and_then(|static_info| static_info.implicit_import_module());
+                Ok((key, implicit_import_module))
             }
             Some(_) | None => Err(MutableCaptureError::NotFound),
         }
@@ -5564,7 +5573,7 @@ impl ScopeTrace {
             if name.as_str() == "" {
                 continue;
             }
-            if static_info.implicit_builtin_module().is_some() {
+            if static_info.implicit_import_module().is_some() {
                 continue;
             }
 
@@ -5869,7 +5878,7 @@ impl<'a> BindingsBuilder<'a> {
             NameReadInfo::Flow { idx, .. } => Some(self.flow_idx_key(name, idx)),
             NameReadInfo::Anywhere {
                 key,
-                implicit_builtin_module: None,
+                implicit_import_module: None,
                 ..
             } => Some(self.idx_for_promise(key)),
             _ => None,

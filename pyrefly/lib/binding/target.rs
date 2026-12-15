@@ -215,7 +215,7 @@ impl<'a> BindingsBuilder<'a> {
             // implicit builtin, binding the assigned expression has already materialized it. A still
             // unmaterialized builtin here is indistinguishable from any other name that is absent
             // from local flow, so leave it un-narrowed.
-            NameReadInfo::ImplicitBuiltin { .. } | NameReadInfo::NotFound => false,
+            NameReadInfo::ImplicitImport { .. } | NameReadInfo::NotFound => false,
         };
         if name_is_defined {
             self.scopes.write_facet_in_current_flow(name, idx);

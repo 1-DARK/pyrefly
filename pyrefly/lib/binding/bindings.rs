@@ -1946,7 +1946,7 @@ impl<'a> BindingsBuilder<'a> {
         }
     }
 
-    fn insert_implicit_builtin_binding(&mut self, idx: Idx<Key>, module: ModuleName, name: &Name) {
+    fn insert_implicit_import_binding(&mut self, idx: Idx<Key>, module: ModuleName, name: &Name) {
         if self.idx_to_binding(idx).is_none() {
             self.insert_binding_idx(idx, Binding::synthetic_import(module, name.clone()));
         }
@@ -1979,16 +1979,16 @@ impl<'a> BindingsBuilder<'a> {
     /// to resolve later reads (via `NameReadInfo::Anywhere`), and keeping builtins out of the
     /// flow avoids them being lifted into a fork base and merged into a degenerate Phi (which
     /// would silently break later uses, e.g. an `isinstance` call that stops narrowing).
-    fn materialize_implicit_builtin_name(&mut self, name: &Name, module: ModuleName) -> Idx<Key> {
+    fn materialize_implicit_import(&mut self, name: &Name, module: ModuleName) -> Idx<Key> {
         let key = self
             .scopes
-            .add_implicit_builtin_to_module_static(Hashed::new(name), module);
+            .add_implicit_import_to_module_static(Hashed::new(name), module);
         let idx = self.idx_for_promise(key);
-        self.insert_implicit_builtin_binding(idx, module, name);
+        self.insert_implicit_import_binding(idx, module, name);
         idx
     }
 
-    /// Look up a name for reading, returning the `NameReadInfo` including the `ImplicitBuiltin`
+    /// Look up a name for reading, returning the `NameReadInfo` including the `ImplicitImport`
     /// fallback. Thin wrapper over `Scopes::look_up_name_for_read` that supplies the builtin
     /// context (the `lookup` and current module) so call sites don't repeat it.
     pub(crate) fn look_up_name_for_read(&self, name: Hashed<&Name>, usage: &Usage) -> NameReadInfo {
@@ -2000,7 +2000,7 @@ impl<'a> BindingsBuilder<'a> {
         for (name, module) in self.scopes.module_shadowed_implicit_builtins() {
             let range = TextRange::default();
             let idx = self.idx_for_promise(Key::Import(Box::new((name.clone(), range))));
-            self.insert_implicit_builtin_binding(idx, module, &name);
+            self.insert_implicit_import_binding(idx, module, &name);
             self.bind_name(&name, idx, FlowStyle::Import(module, name.clone()));
         }
     }
@@ -2766,10 +2766,10 @@ impl<'a> BindingsBuilder<'a> {
             .scopes
             .validate_mutable_capture_and_get_key(Hashed::new(&name.id), kind)
         {
-            Ok((key, implicit_builtin_module)) => {
+            Ok((key, implicit_import_module)) => {
                 let idx = self.idx_for_promise(key);
-                if let Some(module) = implicit_builtin_module {
-                    self.insert_implicit_builtin_binding(idx, module, &name.id);
+                if let Some(module) = implicit_import_module {
+                    self.insert_implicit_import_binding(idx, module, &name.id);
                 }
                 Binding::Forward(idx)
             }
@@ -2821,12 +2821,12 @@ impl<'a> BindingsBuilder<'a> {
             let name_read_info = self.look_up_name_for_read(hashed_name, &Usage::Inspection);
             // We only seed captures that resolve to an enclosing static entry (`Anywhere`), which
             // includes already-materialized builtins. A not-yet-materialized builtin
-            // (`ImplicitBuiltin`), a flow value, or a missing name are resolved when the inner
+            // (`ImplicitImport`), a flow value, or a missing name are resolved when the inner
             // function actually reads the name, so there is nothing to seed here.
             // A capture of a local that never has a value is not seeded, so a read reports it.
             if let NameReadInfo::Anywhere {
                 key,
-                implicit_builtin_module,
+                implicit_import_module,
                 initialized: InitializationStatus::Initialized,
                 ..
             } = name_read_info
@@ -2839,13 +2839,13 @@ impl<'a> BindingsBuilder<'a> {
                         // enclosing scope reassigns after this function, is captured with the
                         // values the body can see (see `DeferredCapture`).
                         let several = matches!(key, Key::Anywhere(_));
-                        let deferred = implicit_builtin_module.is_none()
+                        let deferred = implicit_import_module.is_none()
                             && (several
                                 || (capture_info.reassigned_after
                                     && matches!(key, Key::Definition(_))));
                         let idx = self.idx_for_promise(key);
-                        if let Some(module) = implicit_builtin_module {
-                            self.insert_implicit_builtin_binding(idx, module, &name);
+                        if let Some(module) = implicit_import_module {
+                            self.insert_implicit_import_binding(idx, module, &name);
                         }
                         // A builtin that the module's definitions shadow is not a value the
                         // module gives the name.
@@ -2882,7 +2882,7 @@ impl<'a> BindingsBuilder<'a> {
                         }
                     }
                 };
-                let style = implicit_builtin_module
+                let style = implicit_import_module
                     .map(|module| FlowStyle::Import(module, name.clone()))
                     .or_else(|| {
                         self.scopes
@@ -2966,14 +2966,14 @@ impl<'a> BindingsBuilder<'a> {
                 initialized,
                 is_module_scope,
                 is_class_scope,
-                implicit_builtin_module,
+                implicit_import_module,
             } => {
                 self.scopes.mark_parameter_used(name.key());
                 self.scopes.mark_import_used(name.key());
                 self.scopes.mark_variable_used(name.key(), None);
                 let idx = self.idx_for_promise(key);
-                if let Some(module) = implicit_builtin_module {
-                    self.insert_implicit_builtin_binding(idx, module, name.key());
+                if let Some(module) = implicit_import_module {
+                    self.insert_implicit_import_binding(idx, module, name.key());
                 }
                 // NameReadInfo::Anywhere can only be Initialized or Uninitialized
                 if usage.checks_initialization()
@@ -3000,8 +3000,8 @@ impl<'a> BindingsBuilder<'a> {
                     class_scope_fallback,
                 }
             }
-            NameReadInfo::ImplicitBuiltin { module } => {
-                let idx = self.materialize_implicit_builtin_name(name.key(), module);
+            NameReadInfo::ImplicitImport { module } => {
+                let idx = self.materialize_implicit_import(name.key(), module);
                 NameLookupResult::Found {
                     idx,
                     value_idx: None,
