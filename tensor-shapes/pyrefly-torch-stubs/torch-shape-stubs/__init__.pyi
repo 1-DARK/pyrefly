@@ -4546,13 +4546,18 @@ def fmin[Shape: IntTuple, OtherShape: IntTuple = []](
 # Advanced matmul operations
 @overload
 def tensordot[Left: IntTuple, Right: IntTuple, Dims: Flag[builtins.int]](
-    self: Tensor[Left], other: Tensor[Right], dims: Dims = 2
+    a: Tensor[Left], b: Tensor[Right], dims: Dims = 2, out: Tensor | None = None
 ) -> Tensor[tensordot_shape(Left, Right, Dims)]:
     """Tensor contraction over specified dimensions. Shape inference via meta-shape: torch.tensordot"""
     ...
 
 @overload
-def tensordot(self: Tensor, other: Tensor, dims: tuple[list[int], list[int]]) -> Tensor:
+def tensordot[Axes: Sequence[builtins.int]](
+    a: Tensor,
+    b: Tensor,
+    dims: tuple[Sequence[builtins.int], Sequence[builtins.int]] | list[Axes] | Tensor,
+    out: Tensor | None = None,
+) -> Tensor:
     """Tensor contraction over explicit axis lists.
 
     TODO(stroxler): Preserve the result shape once the V2 DSL accepts structured axis lists.
