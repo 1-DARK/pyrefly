@@ -201,8 +201,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 // with `(...) -> object` via `builtins.callable`, so we return the original
                 // callable type.
                 left.clone()
-            } else {
+            } else if right.is_any() {
                 right.clone()
+            } else {
+                // `right` may only be assignable because of gradual type arguments, as in
+                // `Awaitable[int] & Awaitable[Any]`, so keep the static arguments of `left`.
+                self.refine_gradual_intersection(left, right)
+                    .unwrap_or_else(|| right.clone())
             }
         } else if self.is_typed_dict(left) != self.is_typed_dict(right) {
             // Use runtime representation of TypedDict for intersections w/ non-TypedDicts
