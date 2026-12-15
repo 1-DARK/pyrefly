@@ -984,6 +984,21 @@ f(x=["a", "bad"])  # E: `list[str]` is not assignable to parameter `x`
     "#,
 );
 
+testcase!(
+    bug = "A starred item should be checked against one Iterable over the element union",
+    test_unpack_narrower_union_into_display,
+    r#"
+from typing import Literal
+values: list[Literal[1, 2]] = [1, 2]
+unpacked: list[Literal[1, 2, 3]] = [*values]  # E: `list[Literal[1, 2]]` is not assignable
+constructed: list[Literal[1, 2, 3]] = list(values)
+as_set: set[Literal[1, 2, 3]] = {*values}  # E: `set[Literal[1, 2]]` is not assignable
+mixed: list[int | str] = [1, "a"]
+wider: list[int | str | bytes] = [*mixed]  # E: `list[int | str]` is not assignable
+outside: list[Literal[1, 3]] = [*values]  # E: `list[Literal[1, 2]]` is not assignable
+    "#,
+);
+
 // Regression: a generic call's return TypeVar solved against a wide Literal hint used to
 // discard the hint entirely, falling back to the argument's own widened type (e.g. `str`
 // instead of the Literal). Wide call hints are tried as a combined union rather than by
