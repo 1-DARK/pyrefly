@@ -3568,3 +3568,30 @@ def f(lists: list[list[int]], dicts: list[dict[str, bytes]]):
     assert_type((*l for l in lists), Generator[int, None, None])  # E: Cannot use iterable unpacking
 "#,
 );
+
+testcase!(
+    test_redefine_class_and_function,
+    r#"
+from typing import overload
+class Foo: ...
+class Foo: ...  # E: Redefinition of `Foo`
+
+def fn() -> None: ...
+def fn() -> None: ...  # E: Redefinition of `fn`
+
+def _() -> None: ...
+def _() -> None: ...
+
+@overload
+def ov(x: int) -> int: ...
+@overload
+def ov(x: str) -> str: ...
+def ov(x: int | str) -> int | str: ...
+
+class C:
+    @property
+    def p(self) -> int: ...
+    @p.setter
+    def p(self, v: int) -> None: ...
+    "#,
+);

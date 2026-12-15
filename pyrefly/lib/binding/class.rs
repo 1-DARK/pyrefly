@@ -677,6 +677,7 @@ impl<'a> BindingsBuilder<'a> {
         if !decorators.is_empty() {
             self.scopes.raise_point(Op::Decorator);
         }
+        self.check_for_definition_redefinition(&x.name);
         self.bind_current_as(
             &x.name,
             class_object,

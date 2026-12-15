@@ -3722,6 +3722,32 @@ impl<'a> BindingsBuilder<'a> {
         }
     }
 
+    /// Reports a class or function definition that directly replaces an earlier class or
+    /// non-overload function definition of the same name in the same flow. Definitions in
+    /// different branches never reach this check because their flow is merged, and the
+    /// placeholder name `_` is exempt.
+    pub(crate) fn check_for_definition_redefinition(&self, name: &Identifier) {
+        if name.id == "_" {
+            return;
+        }
+        if matches!(
+            self.scopes.current_flow_style(&name.id),
+            Some(
+                FlowStyle::ClassDef { .. }
+                    | FlowStyle::FunctionDef {
+                        is_overload: false,
+                        ..
+                    }
+            )
+        ) {
+            self.error(
+                name.range,
+                ErrorKind::Redefinition,
+                format!("Redefinition of `{}`", name.id),
+            );
+        }
+    }
+
     /// Returns `true` if an error was reported for this reassignment.
     fn check_for_type_alias_redefinition(&self, name: &Name, idx: Idx<Key>) -> bool {
         // A loop-head phi has no binding until its loop ends.

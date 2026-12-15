@@ -1220,7 +1220,7 @@ def f(x):
     x = "None"
     assert_type(x, Literal['None'])
 
-def f(x):
+def g(x):
     x = 3
     x = "None"
     "#,
@@ -1750,7 +1750,7 @@ class Dummy: ...
 def b() -> bool: ...
 
 if b():
-    class Real:
+    class Real:  # E: Redefinition of `Real`
         def fresh_only(self) -> int: ...
 else:
     Real = Dummy  # E: `type[Dummy]` is not assignable to variable `Real` with type `type[Real]`

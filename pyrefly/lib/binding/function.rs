@@ -1589,9 +1589,12 @@ impl<'a> BindingsBuilder<'a> {
             );
         }
 
-        // The decorators are applied once the function is created, before its name is bound.
         if is_decorated {
+            // The decorators are applied once the function is created, before its name is bound.
             self.scopes.raise_point(Op::Decorator);
+        } else {
+            // Decorators such as `@x.setter` or `@register` legitimately reuse a name.
+            self.check_for_definition_redefinition(&func_name);
         }
         self.bind_current_as(
             &func_name,

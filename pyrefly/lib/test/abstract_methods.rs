@@ -355,7 +355,7 @@ def err(cls: type[FinalBase]):
 def ok(cls: type[NotFinalBase]):
     cls.build()  # OK
 
-def ok(cls: type[FinalProtocol]):
+def ok_protocol(cls: type[FinalProtocol]):
     cls.build()  # OK
 "#,
 );
