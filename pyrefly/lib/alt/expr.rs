@@ -3680,10 +3680,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ) -> Vec<Type> {
         let star_hint = LazyCell::new(|| {
             elt_hint.map(|hint| {
-                Type::union(
-                    hint.types()
-                        .map(|hint| self.heap.mk_class_type(self.stdlib.iterable(hint.clone()))),
-                )
+                self.heap
+                    .mk_class_type(self.stdlib.iterable(Type::union(hint.types().to_vec())))
             })
         });
         let mut iteration_types = iteration_element.map(|_| Vec::with_capacity(elts.len()));
