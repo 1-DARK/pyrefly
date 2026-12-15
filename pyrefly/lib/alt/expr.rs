@@ -3347,13 +3347,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         type_form_context: TypeFormContext<'_>,
         errors: &ErrorCollector,
     ) -> TypeInfo {
-        // A narrowed facet answers without looking at a literal index, which still records its
-        // type like any other expression.
-        if int_from_slice(slice).is_some() || matches!(slice, Expr::StringLiteral(_)) {
-            self.expr_infer(slice, errors);
-        }
         if let Some(idx) = int_from_slice(slice) {
-            TypeInfo::at_facet(base, &FacetKind::Index(idx), || {
+            self.index_at_facet(base, &FacetKind::Index(idx), slice, errors, || {
                 self.subscript_infer_for_type_with_key_present(
                     base.ty(),
                     slice,
@@ -3418,7 +3413,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 type_form_context,
             ))
         } else {
-            TypeInfo::at_facet(base, &facet, || {
+            self.index_at_facet(base, &facet, slice, errors, || {
                 self.subscript_infer_for_type_with_key_present(
                     base.ty(),
                     slice,
@@ -3429,6 +3424,29 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 )
             })
         }
+    }
+
+    /// The value of `base` at `facet`, the facet that the index `slice` names. `fallback`
+    /// computes it from the type of `base`, inferring `slice` as it does. A narrowed facet answers
+    /// without calling `fallback`, so `slice` is inferred here instead, to record its type like
+    /// any other expression.
+    fn index_at_facet(
+        &self,
+        base: &TypeInfo,
+        facet: &FacetKind,
+        slice: &Expr,
+        errors: &ErrorCollector,
+        fallback: impl Fn() -> Type,
+    ) -> TypeInfo {
+        let fallback_ran = Cell::new(false);
+        let value = TypeInfo::at_facet(base, facet, || {
+            fallback_ran.set(true);
+            fallback()
+        });
+        if !fallback_ran.get() {
+            self.expr_infer(slice, errors);
+        }
+        value
     }
 
     /// When interpreted as static types (as opposed to when accounting for runtime
