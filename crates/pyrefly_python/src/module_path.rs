@@ -223,6 +223,18 @@ impl ModulePath {
     ///   - because `a` can't match `a-stubs` if we're not looking at the first
     ///     component of the `ModuleName`
     pub fn root_of(&self, name: ModuleName) -> Option<PathBuf> {
+        self.match_root(name).map(|(root, _)| root)
+    }
+
+    /// Whether this is a module of the `{package}-shape-stubs` package that provides module
+    /// `name`.
+    pub fn is_shape_stub(&self, name: ModuleName) -> bool {
+        matches!(self.match_root(name), Some((_, "-shape-stubs")))
+    }
+
+    /// The import root for `name`, as in [`ModulePath::root_of`], and the suffix (empty, `-stubs`
+    /// or `-shape-stubs`) of the directory or file that matches the first component of `name`.
+    fn match_root(&self, name: ModuleName) -> Option<(PathBuf, &'static str)> {
         if matches!(self.details(), ModulePathDetails::BundledTypeshed(_)) {
             return None;
         }
@@ -235,25 +247,28 @@ impl ModulePath {
 
         let components = name.components();
         let mut components = components.iter().rev().peekable();
+        // The components are matched last to first, so this ends as the first component's suffix.
+        let mut suffix = "";
         while let Some(part) = components.next() {
             let file_name = path.file_name();
 
-            // does this `part` match the next part of the `path`?
-            let direct_match = file_name == Some(part.as_str().as_ref());
-            // if we're looking at the first component (import root) of the
-            // `ModuleName`, does it match the `part` if we postfix `-stubs` or
-            // `-shape-stubs`?
-            let stubs_match = components.peek().is_none()
-                && ["-stubs", "-shape-stubs"]
-                    .iter()
-                    .any(|suffix| file_name == Some(OsStr::new(&format!("{part}{suffix}"))));
-
-            if !(direct_match || stubs_match) {
+            // does this `part` match the next part of the `path`? If we're looking at the first
+            // component (import root) of the `ModuleName`, it also matches with the `-stubs` or
+            // `-shape-stubs` postfix.
+            suffix = if file_name == Some(part.as_str().as_ref()) {
+                ""
+            } else if components.peek().is_none()
+                && let Some(stubs_suffix) = ["-stubs", "-shape-stubs"]
+                    .into_iter()
+                    .find(|suffix| file_name == Some(OsStr::new(&format!("{part}{suffix}"))))
+            {
+                stubs_suffix
+            } else {
                 return None;
-            }
+            };
             path.pop();
         }
-        Some(path)
+        Some((path, suffix))
     }
 
     /// Convert to a path, that may not exist on disk.
@@ -377,5 +392,22 @@ mod tests {
             path.root_of(ModuleName::from_str("foo.bar.baz")),
             Some(PathBuf::from("hello")),
         );
+    }
+
+    #[test]
+    fn test_is_shape_stub() {
+        let name = ModuleName::from_str("foo.bar");
+        let shape_stub = ModulePath::filesystem(PathBuf::from("site/foo-shape-stubs/bar.pyi"));
+        assert!(shape_stub.is_shape_stub(name));
+        assert!(
+            !ModulePath::filesystem(PathBuf::from("site/foo-stubs/bar.pyi")).is_shape_stub(name)
+        );
+        assert!(!ModulePath::filesystem(PathBuf::from("site/foo/bar.pyi")).is_shape_stub(name));
+        assert!(
+            ModulePath::filesystem(PathBuf::from("site/foo-shape-stubs.pyi"))
+                .is_shape_stub(ModuleName::from_str("foo"))
+        );
+        // The package must provide the module, not just contain the file.
+        assert!(!shape_stub.is_shape_stub(ModuleName::from_str("bar")));
     }
 }

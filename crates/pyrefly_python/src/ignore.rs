@@ -985,16 +985,33 @@ fn is_directive_end(rest: &str) -> bool {
 /// care whether the directive is present. Other tools and the line-level
 /// `# pyrefly: ignore` form are intentionally excluded.
 fn is_pyrefly_ignore_errors(comment: &str) -> bool {
+    let Some(mut lex) = pyrefly_directive(comment) else {
+        return false;
+    };
+    parse_ignore_errors_body(&mut lex).is_some()
+}
+
+/// Returns `true` if `comment` (a single `#…` comment, starting at its leading `#`)
+/// is the `# pyrefly: partial` directive, which makes a shape-stub file patch the
+/// module beneath it instead of replacing it.
+pub fn is_partial_directive(comment: &str) -> bool {
+    pyrefly_directive(comment)
+        .is_some_and(|mut lex| lex.starts_with("partial") && is_directive_end(lex.0))
+}
+
+/// If `comment` (a single `#…` comment, starting at its leading `#`) is a pyrefly directive, the
+/// rest of it after `# pyrefly:` and any following whitespace.
+fn pyrefly_directive(comment: &str) -> Option<Lexer<'_>> {
     let mut lex = Lexer(comment);
     if !lex.starts_with("#") {
-        return false;
+        return None;
     }
     lex.trim_start();
     if lex.starts_with_tool() != Some(Tool::Pyrefly) {
-        return false;
+        return None;
     }
     lex.trim_start();
-    parse_ignore_errors_body(&mut lex).is_some()
+    Some(lex)
 }
 
 /// Find the lines of pyrefly `ignore-errors` directives on comment-only lines after the preamble
@@ -1725,6 +1742,16 @@ x = """
         f("x = 5\n# pyrefly: ignore-errors because I want to", &[]);
         // A same-line trailing directive is not on a comment-only line.
         f("x = 5  # pyrefly: ignore-errors", &[]);
+    }
+
+    #[test]
+    fn test_is_partial_directive() {
+        assert!(is_partial_directive("# pyrefly: partial"));
+        assert!(is_partial_directive("#pyrefly:partial  "));
+        assert!(!is_partial_directive("# pyrefly: partially"));
+        assert!(is_partial_directive("# pyrefly: partial  # note"));
+        assert!(!is_partial_directive("# type: partial"));
+        assert!(!is_partial_directive("# pyrefly partial"));
     }
 
     #[test]
