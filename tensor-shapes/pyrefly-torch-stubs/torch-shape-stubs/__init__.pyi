@@ -1451,7 +1451,12 @@ class Tensor[Shape: _Shape = _Shape](_TensorBase):
         """Convert tensor to same dtype as other tensor. Shape-preserving operation."""
         ...
 
-    def cuda(self, device: Any = None) -> Self:
+    def cuda(
+        self,
+        device: Any = None,
+        non_blocking: builtins.bool = False,
+        memory_format: memory_format = preserve_format,
+    ) -> Self:
         """Move tensor to CUDA device. Shape-preserving operation."""
         ...
 

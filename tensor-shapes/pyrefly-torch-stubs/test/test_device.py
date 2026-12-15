@@ -45,6 +45,4 @@ if TYPE_CHECKING:
         assert_type(tensor.type(dtype), Tensor[Shape])
 
     def check_cuda_options(x: Tensor[[2, 3]]) -> Tensor[[2, 3]]:
-        # E: Unexpected keyword argument `non_blocking`
-        # E: Unexpected keyword argument `memory_format`
         return x.cuda(non_blocking=True, memory_format=torch.preserve_format)
