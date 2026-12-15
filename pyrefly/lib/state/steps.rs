@@ -37,6 +37,7 @@ use crate::error::style::ErrorStyle;
 use crate::export::exports::Exports;
 use crate::export::exports::LookupExport;
 use crate::module::parse::module_parse;
+use crate::module::partial::check_partial_directives;
 use crate::solver::solver::Solver;
 use crate::solver::solver::SolverConfig;
 use crate::state::errors::ModuleRanges;
@@ -532,6 +533,7 @@ impl Step {
             ctx.require.keep_ast(),
         );
         load.module_info.initialize_ignore(ignore);
+        check_partial_directives(&module.body, &load.module_info, &errors);
         // The ranges serve only to collate the module's diagnostics, so a module whose
         // diagnostics are not computed, such as a dependency, skips the work.
         let module_ranges = (load.error_style != ErrorStyle::Never).then(|| {

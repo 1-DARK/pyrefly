@@ -374,6 +374,9 @@ pub enum ErrorKind {
     /// appears after the first line of code, where it is silently inert. File-level
     /// suppressions are only honored in the preamble, at the top of the file.
     MisplacedIgnore,
+    /// A `# pyrefly: partial` directive appears after the first statement other than the module
+    /// docstring, or outside a shape-stub package, where it has no effect.
+    MisplacedPartial,
     /// An error caused by calling a function without all the required arguments.
     /// Should be used when we can name the specific arguments that are missing.
     MissingArgument,
@@ -852,16 +855,18 @@ impl ErrorKind {
         matches!(self, ErrorKind::UnusedIgnore | ErrorKind::UnusedTypeIgnore)
     }
 
-    /// Diagnostics about ignore comments themselves. They cannot be silenced by
-    /// an ignore comment (only by their configured severity), so they must also
-    /// be excluded from automatic suppression-comment insertion — writing a
-    /// `# pyrefly: ignore[...]` for one would produce a comment that can never
-    /// take effect.
+    /// Diagnostics about ignore comments themselves, and misplaced `# pyrefly: partial`
+    /// directives, which a file-level suppression in a shape-stub file would otherwise hide.
+    /// They cannot be silenced by an ignore comment (only by their configured severity), so they
+    /// must also be excluded from automatic suppression-comment insertion — writing a
+    /// `# pyrefly: ignore[...]` for one would produce a comment that can never take effect.
     pub fn is_unsuppressable(self) -> bool {
         self.is_unused_ignore()
             || matches!(
                 self,
-                ErrorKind::InvalidIgnoreComment | ErrorKind::IgnoreWithoutCode
+                ErrorKind::InvalidIgnoreComment
+                    | ErrorKind::IgnoreWithoutCode
+                    | ErrorKind::MisplacedPartial
             )
     }
 

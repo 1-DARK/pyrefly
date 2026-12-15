@@ -1775,6 +1775,23 @@ x: int = "not an int"  # this error is still reported
 
 </Since>
 
+<Since version="1.6.0">
+
+## misplaced-partial
+
+A `# pyrefly: partial` directive, which makes a shape-stub file patch the module beneath it,
+only takes effect before the first statement other than the module docstring, in a file of a
+`{package}-shape-stubs` package. Anywhere else it has no effect, so Pyrefly flags it. An ignore
+comment cannot suppress this error.
+
+```python
+from torch import Tensor
+
+# pyrefly: partial  # misplaced-partial: the file replaces `torch` instead of patching it
+```
+
+</Since>
+
 ## missing-argument
 
 An error caused by calling a function without all the required arguments.

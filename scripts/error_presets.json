@@ -99,6 +99,7 @@
     "invalid-yield": ["legacy", "default", "strict", "all"],
     "method-assign": ["strict", "all"],
     "misplaced-ignore": ["legacy", "default", "strict", "all"],
+    "misplaced-partial": ["legacy", "default", "strict", "all"],
     "missing-argument": ["legacy", "default", "strict", "all"],
     "missing-attribute": ["legacy", "default", "strict", "all"],
     "missing-attribute-patch-target": ["legacy", "default", "strict", "all"],

@@ -70,6 +70,7 @@ mod overload;
 mod pandas;
 mod paramspec;
 mod paramspec_variance;
+mod partial_stubs;
 mod pattern_match;
 mod perf;
 mod polars;
