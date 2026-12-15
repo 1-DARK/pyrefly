@@ -29,7 +29,6 @@ use pyrefly_types::type_alias::TypeAliasData;
 use pyrefly_types::type_info::JoinBase;
 use pyrefly_types::type_info::JoinStyle;
 use pyrefly_types::type_info::TypeInfo;
-use pyrefly_types::type_var::Restriction;
 use pyrefly_types::typed_dict::ExtraItems;
 use pyrefly_types::types::CalleeKind;
 use pyrefly_types::types::TParams;
@@ -159,9 +158,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Return the most specific disjoint base for a type per PEP 800.
     ///
-    /// `Self` and bounded type variables inherit the representative of their
-    /// class/bound, since every value they can denote is constrained by it.
-    /// Falls back to `object` for anything not explicitly disjoint.
+    /// `Self` inherits the representative of its class, since every value it can
+    /// denote is an instance of that class. Falls back to `object` for anything
+    /// not explicitly disjoint.
     fn disjoint_base(&self, t: &Type) -> Class {
         match t {
             Type::ClassType(cls) | Type::SelfType(cls) => {
@@ -171,15 +170,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     .copied()
                     .unwrap_or_else(|| self.stdlib.object().class_object().dupe())
             }
-            Type::Quantified(q) if q.is_type_var() => match q.restriction(self) {
-                Restriction::Bound(bound) => self.disjoint_base(bound),
-                Restriction::ShapeExtension(extension) => {
-                    self.disjoint_base(&extension.upper_bound(self, self.heap))
-                }
-                Restriction::Constraints(_) | Restriction::Unrestricted => {
-                    self.stdlib.object().class_object().dupe()
-                }
-            },
             Type::Tuple(_) => *self.stdlib.tuple_object(),
             _ => *self.stdlib.object().class_object(),
         }
@@ -260,31 +250,44 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 IntersectFallback::Right if right.is_never() => return right.clone(),
                 IntersectFallback::Right => right,
             };
-            if let Type::ClassType(left_cls) = left
-                && let Type::ClassType(right_cls) = right
-                && (!self.is_subclassable(left_cls.class_object())
-                    || !self.is_subclassable(right_cls.class_object()))
-            {
-                // The only way for `left & right` to exist is if it is an instance of a class that
-                // multiply inherits from both `left` and `right`'s classes. But at least one of
-                // the classes cannot be subclassed, so such a class does not exist.
+            let is_empty = match (left, right) {
+                (Type::Quantified(q), other) | (other, Type::Quantified(q)) if q.is_type_var() => {
+                    // Every value of a type variable is a value of its bound or of one of its
+                    // constraints.
+                    self.intersect_with_fallback(
+                        &q.upper_bound(self, self.heap),
+                        other,
+                        IntersectFallback::Right,
+                    )
+                    .is_never()
+                }
+                (Type::ClassType(left_cls), Type::ClassType(right_cls))
+                    if !self.is_subclassable(left_cls.class_object())
+                        || !self.is_subclassable(right_cls.class_object()) =>
+                {
+                    // The only way for `left & right` to exist is if it is an instance of a class that
+                    // multiply inherits from both `left` and `right`'s classes. But at least one of
+                    // the classes cannot be subclassed, so such a class does not exist.
+                    true
+                }
+                _ => {
+                    // A common subclass of these two classes cannot exist if neither disjoint base
+                    // inherits from the other.
+                    let left_base = self.disjoint_base(left);
+                    let right_base = self.disjoint_base(right);
+                    !self.has_superclass(&left_base, &right_base)
+                        && !self.has_superclass(&right_base, &left_base)
+                }
+            };
+            if is_empty {
                 self.heap.mk_never()
             } else {
-                let left_base = self.disjoint_base(left);
-                let right_base = self.disjoint_base(right);
-                if self.has_superclass(&left_base, &right_base)
-                    || self.has_superclass(&right_base, &left_base)
-                {
-                    intersect(
-                        vec![left.clone(), right.clone()],
-                        fallback.clone(),
-                        self,
-                        self.heap,
-                    )
-                } else {
-                    // A common subclass of these two classes cannot exist.
-                    self.heap.mk_never()
-                }
+                intersect(
+                    vec![left.clone(), right.clone()],
+                    fallback.clone(),
+                    self,
+                    self.heap,
+                )
             }
         }
     }

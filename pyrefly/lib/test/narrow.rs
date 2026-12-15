@@ -6438,6 +6438,22 @@ def f[V](x: int | V) -> None:
 );
 
 testcase!(
+    test_isinstance_typevar_disjoint_from_final_class,
+    r#"
+from re import Pattern
+from typing import assert_type, reveal_type
+
+def f[S: (str, bytes)](x: S | Pattern[S]) -> None:
+    if isinstance(x, Pattern):
+        assert_type(x, Pattern[S])
+
+def g[T: str](x: T) -> None:
+    if isinstance(x, Pattern):
+        reveal_type(x)  # E: revealed type: Never
+    "#,
+);
+
+testcase!(
     test_issubclass_narrows_union,
     r#"
 from typing import assert_type
