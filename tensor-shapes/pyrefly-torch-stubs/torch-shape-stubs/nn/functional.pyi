@@ -240,7 +240,7 @@ def conv2d[
     Padding: Flag[builtins.int | tuple[builtins.int, builtins.int]],
     Dilation: Flag[builtins.int | tuple[builtins.int, builtins.int]],
 ](
-    self: Tensor[InputShape],
+    input: Tensor[InputShape],
     weight: Tensor[WeightShape],
     bias: Tensor | None = None,
     stride: Stride = 1,
