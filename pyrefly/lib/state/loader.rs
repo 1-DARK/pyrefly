@@ -20,6 +20,7 @@ use pyrefly_config::config::ImportLookupPathPart;
 use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_config::finder::ConfigError;
 use pyrefly_config::finder::ConfigFinder;
+use pyrefly_python::module_key::ModuleKey;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModulePath;
 use pyrefly_python::module_path::ModuleStyle;
@@ -506,6 +507,30 @@ impl LoaderFindCache {
         }
 
         result
+    }
+
+    /// The key of the module that `module` resolves to at `path` when imported from the module with
+    /// key `importer`. The module beneath a partial shape-stub file keeps the name of the module
+    /// that it is beneath, and its key records the partial file, which is what that name resolves
+    /// to from `importer`.
+    pub(crate) fn import_key(
+        &self,
+        module: ModuleName,
+        path: &ModulePath,
+        importer: ModuleKey,
+        timing: Option<&TransactionTimingCounters>,
+    ) -> ModuleKey {
+        let Some(name) = module.strip_upstream() else {
+            return ModuleKey::new(module, path);
+        };
+        match self
+            .find_import(name, Some(importer.path()), timing)
+            .finding()
+        {
+            Some(overlay) if overlay != *path => ModuleKey::upstream(name, path, &overlay),
+            // Without shape stubs, or if `name` has none, the module beneath is the module itself.
+            _ => ModuleKey::new(name, path),
+        }
     }
 
     pub(crate) fn find_import_for_tensor_shapes(

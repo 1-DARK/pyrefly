@@ -1856,25 +1856,28 @@ impl<'a> Transaction<'a> {
         find: impl FnOnce(&LoaderFindCache) -> FindingOrError<ModulePath>,
     ) -> FindingOrError<Handle> {
         let config = self.get_module(handle).config.read().dupe();
+        let loader = self.get_cached_loader(&config, handle.importer_site_package_path());
         let path = match path {
             Some(path) => FindingOrError::new_finding(path.dupe()),
-            None => find(&self.get_cached_loader(&config, handle.importer_site_package_path())),
+            None => find(&loader),
         };
-        path.map(|path| self.import_handle_at(handle, &config, module, &path))
+        path.map(|path| self.import_handle_at(handle, &config, &loader, module, &path))
     }
 
-    /// The handle of the module that the import of `module` from `importer` finds at `path`.
+    /// The handle of the module that the import of `module` from `importer` finds at `path` with
+    /// the importer's `loader`.
     fn import_handle_at(
         &self,
         importer: &Handle,
         importer_config: &ConfigFile,
+        loader: &LoaderFindCache,
         module: ModuleName,
         path: &ModulePath,
     ) -> Handle {
         self.data.state.imported_handle_with_config(
             importer,
             importer_config,
-            ModuleKey::new(module, path),
+            loader.import_key(module, path, importer.key(), Some(&self.timing)),
         )
     }
 
@@ -1993,7 +1996,13 @@ impl<'a> Transaction<'a> {
                         Some(&self.timing),
                     )
                     .map(|path| {
-                        self.import_handle_at(&module_data.handle, &config, *module_name, &path)
+                        self.import_handle_at(
+                            &module_data.handle,
+                            &config,
+                            &loader,
+                            *module_name,
+                            &path,
+                        )
                     });
                 if *cached != fresh {
                     is_dirty = true;
@@ -3960,20 +3969,24 @@ impl<'a> TransactionHandle<'a> {
         }
         let fi_start = Timer::start();
         let config = self.module_data.config.read().dupe();
-        let finding = self
-            .transaction
-            .get_cached_loader(
-                &config,
-                self.module_data.handle.importer_site_package_path(),
-            )
+        let loader = self.transaction.get_cached_loader(
+            &config,
+            self.module_data.handle.importer_site_package_path(),
+        );
+        let finding = loader
             .find_import(
                 module,
                 Some(self.module_data.handle.path()),
                 Some(self.transaction.timing()),
             )
             .map(|path| {
-                self.transaction
-                    .import_handle_at(&self.module_data.handle, &config, module, &path)
+                self.transaction.import_handle_at(
+                    &self.module_data.handle,
+                    &config,
+                    &loader,
+                    module,
+                    &path,
+                )
             });
         let fi_ns = fi_start.elapsed().as_nanos() as u64;
         self.transaction
