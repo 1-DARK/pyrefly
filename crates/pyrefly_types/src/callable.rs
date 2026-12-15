@@ -831,26 +831,6 @@ impl Callable {
         }
     }
 
-    pub(crate) fn is_typeguard(&self) -> bool {
-        matches!(
-            self,
-            Self {
-                params: _,
-                ret: Type::TypeGuard(_)
-            }
-        )
-    }
-
-    pub(crate) fn is_typeis(&self) -> bool {
-        matches!(
-            self,
-            Self {
-                params: _,
-                ret: Type::TypeIs(_),
-            }
-        )
-    }
-
     pub fn arg_counts(&self) -> ArgCounts {
         self.params.arg_counts()
     }

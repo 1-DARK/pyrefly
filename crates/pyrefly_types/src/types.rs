@@ -941,22 +941,6 @@ impl BoundMethodType {
         }
     }
 
-    fn is_typeguard(&self) -> bool {
-        match self {
-            Self::Function(func) => func.signature.is_typeguard(),
-            Self::Forall(forall) => forall.body.signature.is_typeguard(),
-            Self::Overload(overload) => overload.is_typeguard(),
-        }
-    }
-
-    fn is_typeis(&self) -> bool {
-        match self {
-            Self::Function(func) => func.signature.is_typeis(),
-            Self::Forall(forall) => forall.body.signature.is_typeis(),
-            Self::Overload(overload) => overload.is_typeis(),
-        }
-    }
-
     fn transform(self, f: &mut impl FnMut(&mut Callable, &mut Option<Arc<TParams>>)) -> Self {
         match self {
             BoundMethodType::Function(function) => {
@@ -988,16 +972,6 @@ pub struct Overload {
     pub metadata: Box<FuncMetadata>,
 }
 
-impl Overload {
-    fn is_typeguard(&self) -> bool {
-        self.signatures.iter().any(|t| t.is_typeguard())
-    }
-
-    fn is_typeis(&self) -> bool {
-        self.signatures.iter().any(|t| t.is_typeis())
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[derive(Visit, VisitMut, TypeEq, TypeOrd)]
 pub enum OverloadType {
@@ -1012,20 +986,6 @@ impl OverloadType {
             Self::Forall(forall) => {
                 Forallable::Function(forall.body.clone()).forall(forall.tparams.clone())
             }
-        }
-    }
-
-    fn is_typeguard(&self) -> bool {
-        match self {
-            Self::Function(f) => f.signature.is_typeguard(),
-            Self::Forall(forall) => forall.body.signature.is_typeguard(),
-        }
-    }
-
-    fn is_typeis(&self) -> bool {
-        match self {
-            Self::Function(f) => f.signature.is_typeis(),
-            Self::Forall(forall) => forall.body.signature.is_typeis(),
         }
     }
 
@@ -1098,22 +1058,6 @@ impl Forallable {
             }
             Self::Callable(callable) => Type::Callable(Box::new(callable)),
             Self::TypeAlias(ta) => Type::TypeAlias(Box::new(ta)),
-        }
-    }
-
-    fn is_typeguard(&self) -> bool {
-        match self {
-            Self::Function(func) => func.signature.is_typeguard(),
-            Self::Callable(callable) => callable.is_typeguard(),
-            Self::TypeAlias(_) => false,
-        }
-    }
-
-    fn is_typeis(&self) -> bool {
-        match self {
-            Self::Function(func) => func.signature.is_typeis(),
-            Self::Callable(callable) => callable.is_typeis(),
-            Self::TypeAlias(_) => false,
         }
     }
 
@@ -2033,28 +1977,6 @@ impl Type {
             | Type::ParamSpecValue(_)
             | Type::Concatenate(_, _) => true,
             Type::Quantified(q) if q.is_param_spec() => true,
-            _ => false,
-        }
-    }
-
-    pub fn is_typeguard(&self) -> bool {
-        match self {
-            Type::Callable(c) => c.is_typeguard(),
-            Type::Function(f) => f.signature.is_typeguard(),
-            Type::Forall(forall) => forall.body.is_typeguard(),
-            Type::BoundMethod(method) => method.func.is_typeguard(),
-            Type::Overload(overload) => overload.is_typeguard(),
-            _ => false,
-        }
-    }
-
-    pub fn is_typeis(&self) -> bool {
-        match self {
-            Type::Callable(c) => c.is_typeis(),
-            Type::Function(f) => f.signature.is_typeis(),
-            Type::Forall(forall) => forall.body.is_typeis(),
-            Type::BoundMethod(method) => method.func.is_typeis(),
-            Type::Overload(overload) => overload.is_typeis(),
             _ => false,
         }
     }

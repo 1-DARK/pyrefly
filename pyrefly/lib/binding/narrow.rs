@@ -95,6 +95,8 @@ pub(crate) enum AtomicNarrowOp {
     NotHasAttr(Name),
     GetAttr(Name, Option<Box<Expr>>),
     NotGetAttr(Name, Option<Box<Expr>>),
+    // In these four ops, the `Type` is the `T` in the call's `TypeGuard[T]` or `TypeIs[T]` return
+    // type. Only the solver creates them, when it resolves a `Call` op.
     TypeGuard(Type, Arguments),
     NotTypeGuard(Type, Arguments),
     TypeIs(Type, Arguments),
