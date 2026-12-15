@@ -914,11 +914,8 @@ pub fn parse_ignore_all(lines: &PhysicalLines, ignore: &Ignore, body: &[Stmt]) -
         } else if let Some(tool) = lex.starts_with_tool() {
             lex.trim_start();
             if lex.0.starts_with("ignore-errors") {
-                // A file-level directive must have nothing after it (unlike the
-                // misplaced-directive scan, which tolerates a trailing comment).
                 // Only Pyrefly honors specific codes; other tools are blanket-only.
-                if let Some((kind, tail)) = parse_ignore_errors_body(&mut lex)
-                    && Lexer(tail).blank()
+                if let Some(kind) = parse_ignore_errors_body(&mut lex)
                     && (tool == Tool::Pyrefly || kind.is_empty())
                 {
                     res.push(Suppression {
@@ -950,28 +947,34 @@ fn parse_error_codes(inside: &str) -> Vec<String> {
 
 /// Recognize an `ignore-errors` / `ignore-errors[code]` directive body, with the
 /// leading `#` and `<tool>:` already consumed. Returns the error codes it names
-/// (empty = blanket) together with the unparsed remainder after the directive,
-/// or `None` if this is not an `ignore-errors` directive or its `[` bracket is
-/// unclosed. The caller decides whether the remainder is acceptable — the
-/// file-level parser requires it blank, while the misplaced-directive scan
-/// tolerates a trailing comment.
-fn parse_ignore_errors_body<'a>(lex: &mut Lexer<'a>) -> Option<(Vec<String>, &'a str)> {
+/// (empty = blanket), or `None` if this is not an `ignore-errors` directive, its
+/// `[` bracket is unclosed, or anything other than an explanatory `# …` comment
+/// follows it.
+fn parse_ignore_errors_body(lex: &mut Lexer) -> Option<Vec<String>> {
     if !lex.starts_with("ignore-errors") {
         return None;
     }
     lex.trim_start();
-    if lex.starts_with("[") {
+    let codes = if lex.starts_with("[") {
         // Drop empty entries so `[]`/trailing commas act as a blanket ignore
         // rather than a directive that matches nothing.
         let (inside, after) = lex.0.split_once(']')?;
-        let codes = parse_error_codes(inside)
+        lex.0 = after;
+        parse_error_codes(inside)
             .into_iter()
             .filter(|code| !code.is_empty())
-            .collect();
-        Some((codes, after))
+            .collect()
     } else {
-        Some((Vec::new(), lex.0))
-    }
+        Vec::new()
+    };
+    is_directive_end(lex.0).then_some(codes)
+}
+
+/// Whether `rest`, the text after a directive in its comment, ends the directive: it is blank, or
+/// an explanatory `# …` comment.
+fn is_directive_end(rest: &str) -> bool {
+    let rest = rest.trim_start();
+    rest.is_empty() || rest.starts_with('#')
 }
 
 /// Returns `true` if `comment` (a single `#…` comment, starting at its leading
@@ -979,9 +982,7 @@ fn parse_ignore_errors_body<'a>(lex: &mut Lexer<'a>) -> Option<(Vec<String>, &'a
 ///
 /// Shares directive recognition with `parse_ignore_all` via
 /// `parse_ignore_errors_body`; the parsed codes are discarded since callers only
-/// care whether the directive is present. A trailing explanatory `# …` comment
-/// is tolerated (so tests can append `# E:` markers); any other trailing content
-/// (e.g. prose) is not a directive. Other tools and the line-level
+/// care whether the directive is present. Other tools and the line-level
 /// `# pyrefly: ignore` form are intentionally excluded.
 fn is_pyrefly_ignore_errors(comment: &str) -> bool {
     let mut lex = Lexer(comment);
@@ -993,11 +994,7 @@ fn is_pyrefly_ignore_errors(comment: &str) -> bool {
         return false;
     }
     lex.trim_start();
-    let Some((_, tail)) = parse_ignore_errors_body(&mut lex) else {
-        return false;
-    };
-    let tail = tail.trim_start();
-    tail.is_empty() || tail.starts_with('#')
+    parse_ignore_errors_body(&mut lex).is_some()
 }
 
 /// Find the lines of pyrefly `ignore-errors` directives on comment-only lines after the preamble
@@ -1590,12 +1587,15 @@ x = """
             &[(Tool::Pyrefly, 2, &[])],
         );
 
-        // Anything else on the line (other than space) makes it invalid
+        // Anything else on the line, other than space or an explanatory comment, makes it invalid.
         f("# pyrefly: ignore-errors because I want to\nx = 5", &[]);
-        f("# pyrefly: ignore-errors # because I want to\nx = 5", &[]);
+        f(
+            "# pyrefly: ignore-errors # because I want to\nx = 5",
+            &[(Tool::Pyrefly, 1, &[])],
+        );
         f(
             "# pyrefly: ignore-errors[bad-assignment] # because I want to\nx = 5",
-            &[],
+            &[(Tool::Pyrefly, 1, &["bad-assignment"])],
         );
         f(
             "# pyrefly: ignore-errors \nx = 5",

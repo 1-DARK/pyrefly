@@ -125,6 +125,15 @@ y: int = "y"
 "#,
 );
 
+// A file-level directive may carry an explanatory comment.
+testcase!(
+    test_pyrefly_ignore_errors_with_trailing_comment,
+    r#"
+# pyrefly: ignore-errors  # This module predates type annotations.
+x: int = "x"
+"#,
+);
+
 // A directive after the module docstring is still at the top of the file, whatever the
 // docstring's quotes.
 testcase!(
