@@ -92,6 +92,7 @@ use crate::binding::expr::Usage;
 use crate::binding::function::constructor_helper_attributes;
 use crate::binding::metadata::ClassMetadata;
 use crate::binding::pydantic::PydanticConfigDict;
+use crate::binding::raises::Op;
 use crate::binding::scope::ClassIndices;
 use crate::binding::scope::FlowStyle;
 use crate::binding::scope::Scope;
@@ -448,6 +449,10 @@ impl<'a> BindingsBuilder<'a> {
                 keywords.push(keyword.clone());
             });
         }
+        // Once its bases and keywords are evaluated, a class statement runs its body and calls its
+        // metaclass, either of which may raise before the class's name is bound. The body runs in
+        // the state here, since it stores its names in a namespace of its own.
+        self.scopes.raise_point(Op::MetaclassCall);
         if !is_generic {
             self.scopes.push(Scope::annotation(x.range));
         }
@@ -674,6 +679,10 @@ impl<'a> BindingsBuilder<'a> {
         }
         self.record_django_relation_class(class_indices.class_idx, django_relation_fields);
 
+        // The decorators are applied once the class is created, before its name is bound.
+        if !decorators.is_empty() {
+            self.scopes.raise_point(Op::Decorator);
+        }
         self.bind_current_as(
             &x.name,
             class_object,

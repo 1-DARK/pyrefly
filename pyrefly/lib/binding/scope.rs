@@ -107,6 +107,8 @@ use crate::binding::narrow::ExcludedNonePair;
 use crate::binding::narrow::ExcludedNonePairs;
 use crate::binding::narrow::NarrowOp;
 use crate::binding::narrow::NarrowOps;
+use crate::binding::raises::Op;
+use crate::binding::raises::raise_flags;
 use crate::binding::scope::flow::Delta;
 use crate::binding::scope::flow::Mark;
 use crate::binding::scope::flow::NameId;
@@ -1762,6 +1764,27 @@ struct Loop {
     /// head, set when the loop is torn down. The loop-head phi of any other name joins only its
     /// entering entry, so a `break` that does not write such a name leaves with that entry.
     back_edge_writes: SmallSet<NameId>,
+    /// The first raise point recorded in the loop, whose head values are keyed when the loop is
+    /// torn down.
+    first_raise_point: u32,
+    /// What testing the loop's condition again, or fetching its next item, may raise on a path
+    /// back to its head.
+    retest: Retest,
+    /// The number of the scope's `raise_regions` open when the loop started. The retest runs at
+    /// the loop's head, outside any `try` statement in the loop.
+    raise_regions_depth: usize,
+    /// The number of the scope's `with` bodies open when the loop started. A `break` or a
+    /// `continue` leaves the ones opened since.
+    with_depth: usize,
+}
+
+/// What testing a loop's condition again, or fetching its next item, may raise on a path back to
+/// its head (see `Scopes::record_retest`).
+#[derive(Clone, Debug)]
+pub(crate) struct Retest {
+    /// Whether an operation of the test or the fetch may raise, or testing the truth of the
+    /// condition may.
+    pub(crate) may_raise: bool,
 }
 
 impl Loop {
@@ -1866,6 +1889,25 @@ struct FinallyExit {
     delta: Delta,
 }
 
+/// A `try` statement whose body, `else` clause or `except` clauses we're in, whose `except` and
+/// `finally` blocks see the states where those may raise (see `RaisePoint`).
+#[derive(Clone, Debug)]
+struct RaiseRegion {
+    /// The mark at the start of the statement's fork.
+    #[expect(
+        dead_code,
+        reason = "The `except` and `finally` joins read it in a later diff."
+    )]
+    mark: Mark,
+    /// The length of the undo log when the outermost open statement started.
+    start: usize,
+    /// The first raise point recorded in the statement.
+    first: u32,
+    /// The first raise point recorded after the statement's body, once the body is bound.
+    body_end: Option<u32>,
+    has_finally: bool,
+}
+
 /// A `try` statement with a `finally` body whose body, `else` clause or `except` clauses we're
 /// in.
 #[derive(Clone, Debug)]
@@ -1892,11 +1934,13 @@ fn forget_facts_about_deleted(facts: &mut PathFacts, name: &Name) {
 }
 
 /// How many flows had left the innermost loop and the innermost `try` statement with a `finally`
-/// body when an `except ... as name` clause started, so that its end can delete the name in the
-/// flows that left the clause (see `Scopes::delete_handler_name`).
+/// body, and how many raise points were recorded, when an `except ... as name` clause started,
+/// so that its end can delete the name in the flows that left the clause (see
+/// `Scopes::delete_handler_name`).
 pub(crate) struct HandlerExitsStart {
     loop_exits: usize,
     finally_exits: usize,
+    raise_points: u32,
 }
 
 /// The flows at the start of a `finally` body whose `try` statement has flows that left it
@@ -2003,6 +2047,16 @@ fn captured_writes(body: &[Stmt]) -> SmallSet<Name> {
     visitor.0
 }
 
+/// An active `with` body.
+#[derive(Clone, Debug)]
+struct WithBlock {
+    /// Whether the body has encountered a live statement that may raise.
+    may_raise: bool,
+    /// The number of the scope's `raise_regions` open when the body started. Only the `try`
+    /// statements outside the body see its managers' exits raise.
+    raise_regions_depth: usize,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Scope {
     range: TextRange,
@@ -2045,9 +2099,8 @@ pub(crate) struct Scope {
     try_depth: usize,
     /// The first source position where relations cannot feed future cleanup or eager scopes.
     relations_start: TextSize,
-    /// Stack of active `with` bodies, recording whether each has encountered a live
-    /// statement that may raise. Resets in new function scopes.
-    with_may_raise: Vec<bool>,
+    /// Stack of active `with` bodies. Resets in new function scopes.
+    with_blocks: Vec<WithBlock>,
     /// Stack of active `try` bodies, recording the names bound by each one's `except`
     /// clauses. Resets in a new scope.
     try_fallbacks: Vec<SmallSet<Name>>,
@@ -2055,6 +2108,9 @@ pub(crate) struct Scope {
     /// `except` clauses we're in. Each one records the flows that leave it early, which its
     /// `finally` body also runs on. Resets in a new scope.
     finally_exits: Vec<FinallyExits>,
+    /// The `try` statements we're in whose blocks see the states where they may raise, innermost
+    /// last. Resets in a new scope.
+    raise_regions: Vec<RaiseRegion>,
     /// Names that are read but not locally defined in this scope — implicit captures
     /// from enclosing scopes. Populated during `init_current_static` from the
     /// `Definitions` phase. Used to seed flow entries for captured variables.
@@ -2095,9 +2151,10 @@ impl Scope {
             finally_depth: 0,
             try_depth: 0,
             relations_start: TextSize::new(0),
-            with_may_raise: Vec::new(),
+            with_blocks: Vec::new(),
             try_fallbacks: Vec::new(),
             finally_exits: Vec::new(),
+            raise_regions: Vec::new(),
             implicit_captures: SmallSet::new(),
             captured_writes: SmallSet::new(),
             shadowed_implicit_builtins: SmallMap::new(),
@@ -2141,7 +2198,7 @@ impl Scope {
     fn record_finally_exit(&mut self, stays_inside: usize, is_raise: bool) {
         let depth = self.finally_exits.len();
         let catching_depth = self.try_fallbacks.len();
-        let with_depth = self.with_may_raise.len();
+        let with_depth = self.with_blocks.len();
         let Some(innermost) = self.finally_exits.last() else {
             return;
         };
@@ -2514,6 +2571,9 @@ pub(crate) struct Scopes {
     /// In the module beneath a partial shape-stub file, the names that the file also defines, with
     /// the bindings of the file's definitions, which reads of the names from module scope see.
     overlay_imports: SmallMap<Name, Idx<Key>>,
+    /// The number of `try` statements with raise points open in any scope, so that code outside
+    /// them skips looking for one.
+    open_raise_regions: usize,
 }
 
 impl Scopes {
@@ -2533,6 +2593,7 @@ impl Scopes {
             facet_writes: FacetWrites::default(),
             written_facets: Vec::new(),
             overlay_imports: SmallMap::new(),
+            open_raise_regions: 0,
         }
     }
 
@@ -2739,7 +2800,7 @@ impl Scopes {
         self.in_class_body()
             && self.current().forks.is_empty()
             && self.current().loops.is_empty()
-            && self.current().with_may_raise.is_empty()
+            && self.current().with_blocks.is_empty()
             && self.current().finally_depth == 0
     }
 
@@ -2857,15 +2918,23 @@ impl Scopes {
 
     /// Enter a with block.
     pub(crate) fn enter_with(&mut self) {
-        self.current_mut().with_may_raise.push(false);
+        let scope = self.current_mut();
+        let raise_regions_depth = scope.raise_regions.len();
+        scope.with_blocks.push(WithBlock {
+            may_raise: false,
+            raise_regions_depth,
+        });
     }
 
-    /// Exit a with block and return whether an operation in its body may have raised.
+    /// Exit a with block, whose managers' exits may raise once its body is done, and return
+    /// whether an operation in its body may have raised.
     pub(crate) fn exit_with(&mut self) -> bool {
+        self.raise_point(Op::WithExit);
         self.current_mut()
-            .with_may_raise
+            .with_blocks
             .pop()
             .expect("exit_with must match an active with body")
+            .may_raise
     }
 
     /// Record a live statement that may raise in every active `with` body. An exception
@@ -2874,7 +2943,9 @@ impl Scopes {
         if self.current().flow.facts.has_terminated {
             return;
         }
-        self.current_mut().with_may_raise.fill(true);
+        for block in &mut self.current_mut().with_blocks {
+            block.may_raise = true;
+        }
     }
 
     /// Enter a finally block (PEP 765).
@@ -2901,7 +2972,7 @@ impl Scopes {
     pub(crate) fn enter_try_with_finally(&mut self) {
         let scope = self.current_mut();
         let catching_depth = scope.try_fallbacks.len();
-        let with_depth = scope.with_may_raise.len();
+        let with_depth = scope.with_blocks.len();
         let loops_depth = scope.loops.len();
         let mark = scope.flow.mark();
         scope.finally_exits.push(FinallyExits {
@@ -2913,10 +2984,168 @@ impl Scopes {
         });
     }
 
-    /// Record that the current flow leaves every `try` statement it is in, through a `return`
-    /// or, if `is_raise`, an exception.
+    /// Record that the current flow leaves every `try` statement and `with` body it is in,
+    /// through a `return` or, if `is_raise`, an exception.
     pub(crate) fn record_try_exit(&mut self, is_raise: bool) {
+        self.record_with_exits(0);
         self.current_mut().record_finally_exit(0, is_raise);
+    }
+
+    /// Start keeping the raise points of a `try` statement whose fork has just started.
+    pub(crate) fn enter_raise_region(&mut self, has_finally: bool) {
+        let scope = self.current_mut();
+        let mark = scope
+            .forks
+            .last()
+            .expect("the fork of the `try` statement is open")
+            .mark;
+        let start = match scope.raise_regions.first() {
+            Some(outermost) => outermost.start,
+            None => scope.flow.start_raise_points(mark),
+        };
+        let first = scope.flow.raise_point_count();
+        self.open_raise_regions += 1;
+        let scope = self.current_mut();
+        scope.raise_regions.push(RaiseRegion {
+            mark,
+            start,
+            first,
+            body_end: None,
+            has_finally,
+        });
+    }
+
+    /// Note that the body of the innermost `try` statement with raise points is bound: its
+    /// `except` clauses do not catch what its `else` and `except` clauses raise.
+    pub(crate) fn finish_raise_region_body(&mut self) {
+        let scope = self.current_mut();
+        let count = scope.flow.raise_point_count();
+        scope
+            .raise_regions
+            .last_mut()
+            .expect("`finish_raise_region_body` must match `enter_raise_region`")
+            .body_end = Some(count);
+    }
+
+    /// Stop keeping the raise points of the innermost `try` statement.
+    pub(crate) fn exit_raise_region(&mut self) {
+        self.open_raise_regions -= 1;
+        let scope = self.current_mut();
+        scope
+            .raise_regions
+            .pop()
+            .expect("`exit_raise_region` must match `enter_raise_region`");
+        if scope.raise_regions.is_empty() {
+            scope.flow.clear_raise_points();
+        }
+    }
+
+    /// The index of the scope whose flow an exception raised here leaves: the current one or, for
+    /// code that runs in place in a scope of its own, the nearest enclosing scope that is not such
+    /// a scope. A comprehension runs in place, and so do the defaults of a `def` statement and the
+    /// keywords of a `class` statement in their annotation scope. The body of a generator
+    /// expression runs when the generator is iterated, which is taken to be where the expression
+    /// is, as its walrus targets are.
+    fn raising_scope_index(&self) -> usize {
+        (0..self.scopes.len())
+            .rev()
+            .find(|i| match self.scopes[*i].scope.kind {
+                ScopeKind::Comprehension | ScopeKind::Annotation => false,
+                ScopeKind::Class(_)
+                | ScopeKind::Function(_)
+                | ScopeKind::Method(_)
+                | ScopeKind::Module
+                | ScopeKind::TypeAlias => true,
+            })
+            .expect("the module scope encloses every scope that runs in place")
+    }
+
+    /// The scope whose flow an exception raised here leaves (see `raising_scope_index`).
+    fn raising_scope(&self) -> &Scope {
+        &self.scopes[self.raising_scope_index()].scope
+    }
+
+    /// Whether an exception raised here reaches a `try` statement whose blocks see the states
+    /// where it may raise.
+    #[inline]
+    pub(crate) fn in_raise_region(&self) -> bool {
+        self.open_raise_regions > 0 && !self.raising_scope().raise_regions.is_empty()
+    }
+
+    /// Record the raise point of `op` where it runs, if it records one (see `Op::records`).
+    pub(crate) fn raise_point(&mut self, op: Op) {
+        if self.open_raise_regions > 0 && op.records() {
+            self.record_raise_point(None);
+        }
+    }
+
+    /// Record the raise point of `op`, which runs after a jump leaves the `try` statements open
+    /// from depth `depth` on: only the ones outside it see it (see `raise_point`).
+    fn raise_point_after_jump(&mut self, op: Op, depth: usize) {
+        if op.records() {
+            self.record_raise_point(Some(depth));
+        }
+    }
+
+    /// Record a point where an exception may be raised, for the enclosing `try` statements whose
+    /// blocks see the state there (see `RaisePoint`): all of them, or those open outside depth
+    /// `jump_depth` for an operation that runs once a jump has left the ones from there on.
+    /// Unreachable code raises nothing.
+    fn record_raise_point(&mut self, jump_depth: Option<usize>) {
+        let i = self.raising_scope_index();
+        let scope = &mut self.scopes[i].scope;
+        let open = scope.raise_regions.len();
+        let reach_end = jump_depth.unwrap_or(open);
+        let regions = &scope.raise_regions[..reach_end];
+        let (Some(outermost), Some(innermost)) = (regions.first(), regions.last()) else {
+            return;
+        };
+        let facts = &scope.flow.facts;
+        if facts.has_terminated || facts.is_definitely_unreachable {
+            return;
+        }
+        let start = outermost.start;
+        let first = innermost.first;
+        // The exception passes the `finally` bodies of the statements it reaches, and not those
+        // of the statements the jump left, which ran before it.
+        let reach = regions
+            .iter()
+            .rposition(|region| region.has_finally)
+            .unwrap_or(0) as u32;
+        scope
+            .flow
+            .record_raise_point(start, first, reach..reach_end as u32, reach_end < open);
+    }
+
+    /// Record the raise point of testing the innermost loop's condition again, or fetching its
+    /// next item, on a path back to its head: the end of its body, or a `continue`. The retest
+    /// runs at the loop's head, so only the `try` statements outside the loop see it.
+    fn record_retest(&mut self) {
+        let scope = self.current();
+        let Some(innermost) = scope.loops.last() else {
+            return;
+        };
+        if innermost.retest.may_raise {
+            let depth = innermost.raise_regions_depth;
+            self.raise_point_after_jump(Op::LoopRetest, depth);
+        }
+    }
+
+    /// Record the raise point of exiting the context managers of the `with` bodies from `depth`
+    /// on, which a flow leaving through a `return`, a `raise`, a `break` or a `continue` passes:
+    /// their `__exit__` runs in the state the flow leaves. Only the `try` statements outside the
+    /// innermost of those bodies see the innermost manager's exit, and the outer managers exit
+    /// in the same state for fewer of them.
+    fn record_with_exits(&mut self, depth: usize) {
+        if let Some(innermost) = self
+            .current()
+            .with_blocks
+            .get(depth..)
+            .and_then(|blocks| blocks.last())
+        {
+            let depth = innermost.raise_regions_depth;
+            self.raise_point_after_jump(Op::WithExit, depth);
+        }
     }
 
     /// Enter the body of a `try` statement whose `except` clauses bind `fallbacks`.
@@ -3831,7 +4060,8 @@ impl Scopes {
     }
 
     /// Count the flows that have left the innermost loop and the innermost `try` statement with
-    /// a `finally` body so far, at the start of an `except ... as name` clause.
+    /// a `finally` body so far, and the raise points recorded, at the start of an
+    /// `except ... as name` clause.
     pub(crate) fn handler_exits_start(&self) -> HandlerExitsStart {
         let scope = self.current();
         HandlerExitsStart {
@@ -3843,14 +4073,16 @@ impl Scopes {
                 .finally_exits
                 .last()
                 .map_or(0, |innermost| innermost.exits.len()),
+            raise_points: scope.flow.raise_point_count(),
         }
     }
 
     /// Delete `name` when control leaves the `except ... as name` clause that started at
-    /// `start`, as Python does however it leaves: at the clause's end, and in the flows that
-    /// left it through `return`, `raise`, `break` or `continue`. Those are the newest exits of
-    /// the innermost loop and the innermost `try` statement with a `finally` body, the same ones
-    /// as at the clause's start, since the clause closed any it opened.
+    /// `start`, as Python does however it leaves: at the clause's end, in the flows that left it
+    /// through `return`, `raise`, `break` or `continue`, and at the raise points recorded in it.
+    /// The flows are the newest exits of the innermost loop and the innermost `try` statement
+    /// with a `finally` body, the same ones as at the clause's start, since the clause closed
+    /// any it opened. A `finally` body inside the clause has already joined its raise points.
     pub(crate) fn delete_handler_name(&mut self, start: HandlerExitsStart, name: &Name) {
         self.mark_as_deleted(name);
         let scope = self.current_mut();
@@ -3869,15 +4101,21 @@ impl Scopes {
             .into_iter()
             .flat_map(|innermost| &mut innermost.exits[start.finally_exits..])
             .map(|exit| &mut exit.delta);
-        for delta in loop_exits.chain(finally_exits) {
-            forget_facts_about_deleted(&mut delta.facts, name);
-            for (entry_id, info) in &mut delta.entries {
+        let delete_in = |entries: &mut Vec<(NameId, Option<FlowInfo>)>| {
+            for (entry_id, info) in entries {
                 if *entry_id == id
                     && let Some(value) = info.as_mut().and_then(|info| info.value.as_mut())
                 {
                     value.style = FlowStyle::Uninitialized;
                 }
             }
+        };
+        for delta in loop_exits.chain(finally_exits) {
+            forget_facts_about_deleted(&mut delta.facts, name);
+            delete_in(&mut delta.entries);
+        }
+        for point in scope.flow.raise_points_from_mut(start.raise_points) {
+            delete_in(&mut point.delta);
         }
     }
 
@@ -4482,10 +4720,25 @@ impl Scopes {
     ///
     /// Return a bool indicating whether we were in a loop (if we weren't, we do nothing).
     fn add_loop_exit(&mut self, exit: LoopExit) -> bool {
-        let scope = self.current_mut();
-        let Some(innermost) = scope.loops.last_mut() else {
+        let Some(with_depth) = self
+            .current()
+            .loops
+            .last()
+            .map(|innermost| innermost.with_depth)
+        else {
             return false;
         };
+        // The flow leaves the `with` bodies opened in the loop, and a `continue` goes back to the
+        // loop's head, which tests its condition again or fetches its next item.
+        self.record_with_exits(with_depth);
+        if matches!(exit, LoopExit::Continue) {
+            self.record_retest();
+        }
+        let scope = self.current_mut();
+        let innermost = scope
+            .loops
+            .last_mut()
+            .expect("the innermost loop is still open");
         let finally_exits_depth = innermost.finally_exits_depth;
         let delta = Delta {
             entries: scope.flow.snapshot_since(innermost.mark),
@@ -7088,11 +7341,14 @@ impl<'a> BindingsBuilder<'a> {
     ///
     /// Names in `loop_header_targets` will not get phi keys - this is used for loop
     /// variables that are unconditionally reassigned in `for` loop headers
+    /// Start a loop whose condition test or item fetch on a path back to its head may raise as
+    /// `retest` says.
     pub(crate) fn setup_loop(
         &mut self,
         range: TextRange,
         loop_header_targets: &SmallSet<Name>,
         mentioned: &SmallSet<Name>,
+        retest: Retest,
     ) {
         let finally_depth = self.scopes.finally_depth();
         let head = self.scopes.new_loop_head(range);
@@ -7110,6 +7366,7 @@ impl<'a> BindingsBuilder<'a> {
             })
             .collect();
         let mark = scope.flow.mark();
+        let first_raise_point = scope.flow.raise_point_count();
         scope.loops.push(Loop {
             mark,
             base,
@@ -7128,6 +7385,10 @@ impl<'a> BindingsBuilder<'a> {
             carried_phis: SmallSet::new(),
             carried_reads: SmallSet::new(),
             back_edge_writes: SmallSet::new(),
+            first_raise_point,
+            retest,
+            raise_regions_depth: scope.raise_regions.len(),
+            with_depth: scope.with_blocks.len(),
         });
         scope.set_loop_floor();
         let mut phis = SmallSet::new();
@@ -7182,6 +7443,8 @@ impl<'a> BindingsBuilder<'a> {
         is_while_true: bool,
         loop_definitely_runs: bool,
     ) {
+        // The end of the body goes back to the loop's head.
+        self.scopes.record_retest();
         let loop_raises = self.scopes.terminated_by_raise();
         let mut finished = self.scopes.finish_loop();
         let test_exit = mem::take(&mut finished.test_exit);
@@ -7218,6 +7481,28 @@ impl<'a> BindingsBuilder<'a> {
             self.key_head_values(&mut exit.delta.entries, finished.head);
         }
         self.scopes.current_mut().finally_exits = finally_exits;
+        // So does an exception raised in the loop, for a `try` statement outside it.
+        let mut deltas: Vec<_> = self
+            .scopes
+            .current_mut()
+            .flow
+            .raise_points_from_mut(finished.first_raise_point)
+            .iter_mut()
+            .map(|point| mem::take(&mut point.delta))
+            .collect();
+        for delta in &mut deltas {
+            self.key_head_values(delta, finished.head);
+        }
+        for (point, delta) in self
+            .scopes
+            .current_mut()
+            .flow
+            .raise_points_from_mut(finished.first_raise_point)
+            .iter_mut()
+            .zip(deltas)
+        {
+            point.delta = delta;
+        }
         // We associate a range to the non-`break` exits from the loop; it doesn't matter much what
         // it is as long as it's different from the loop's range.
         let other_range = TextRange::new(range.start(), range.start());
@@ -7773,10 +8058,11 @@ impl<'a> BindingsBuilder<'a> {
         self.finish_exhaustive_fork();
     }
 
-    /// Bind `test` on the current path, and return the paths on which it is true and false, for
-    /// the construct to continue on. A single test's own reads and writes, which both of its paths
-    /// share, stay on the current path. A boolean operation's operands are bound as tests from the
-    /// paths on which evaluation reaches them, and the current path is back where it started.
+    /// Bind `test` on the current path, with the raise points of evaluating it and testing its
+    /// truth, and return the paths on which it is true and false, for the construct to continue
+    /// on. A single test's own reads and writes, which both of its paths share, stay on the
+    /// current path. A boolean operation's operands are bound as tests from the paths on which
+    /// evaluation reaches them, and the current path is back where it started.
     pub(crate) fn bind_test(&mut self, test: &mut Expr, usage: &mut Usage) -> BoundTest {
         match test {
             // A negation's paths are its operand's, swapped.
@@ -7796,7 +8082,7 @@ impl<'a> BindingsBuilder<'a> {
             }
             Expr::BoolOp(_) => {
                 let start = self.start_test();
-                let (mut false_path, _) = self.bind_test_from(test, usage, &start);
+                let (mut false_path, _) = self.bind_test_from(test, usage, &start, true);
                 let mut true_path = self.scopes.current_mut().take_path(&start);
                 let checked = self.finish_test(start);
                 let scope = self.scopes.current();
@@ -7811,6 +8097,9 @@ impl<'a> BindingsBuilder<'a> {
             }
             _ => {
                 self.ensure_expr(test, usage);
+                if self.scopes.in_raise_region() && raise_flags(test).truth_test {
+                    self.scopes.raise_point(Op::TruthTest);
+                }
                 let ops = NarrowOps::from_expr(self, Some(test));
                 BoundTest {
                     false_path: TestPath(PathChange::Narrows(ops.negate())),
@@ -7884,12 +8173,15 @@ impl<'a> BindingsBuilder<'a> {
     /// continued from `start`, whose mark is the innermost open mark. Afterwards the live flow is
     /// the path on which `test` is true, and `start`'s mark is the innermost open mark again.
     /// Returns what the path on which `test` is false changed since `start`, and the narrows of
-    /// `test` if it is a single test.
+    /// `test` if it is a single test. `tested` says whether the operation tests the truth of
+    /// `test`'s value, which the last operand of a boolean operation whose value is used leaves to
+    /// the code that uses it.
     fn bind_test_from(
         &mut self,
         test: &mut Expr,
         usage: &mut Usage,
         start: &TestStart,
+        tested: bool,
     ) -> (Delta, Option<NarrowOps>) {
         if !matches!(
             test,
@@ -7899,7 +8191,7 @@ impl<'a> BindingsBuilder<'a> {
                     ..
                 })
         ) {
-            return self.bind_atomic_test(test, usage, start);
+            return self.bind_atomic_test(test, usage, start, tested);
         }
         // A boolean operation or a negation merges or swaps its paths at its own start: what its
         // operands narrow is the flow there, which a merge of their paths takes as its base.
@@ -7915,7 +8207,8 @@ impl<'a> BindingsBuilder<'a> {
                 op, values, range, ..
             }) => {
                 let (op, range) = (*op, *range);
-                let (decided, excluded) = self.bind_bool_op_operands(op, values, usage, &own);
+                let (decided, excluded) =
+                    self.bind_bool_op_operands(op, values, usage, &own, tested);
                 let false_path = match op {
                     // The live flow is the path on which every operand was true.
                     BoolOp::And => {
@@ -7944,8 +8237,9 @@ impl<'a> BindingsBuilder<'a> {
                 };
                 (false_path, None)
             }
+            // A negation tests the truth of its operand.
             Expr::UnaryOp(ExprUnaryOp { operand, .. }) => {
-                let (negated, ops) = self.bind_test_from(operand, usage, &own);
+                let (negated, ops) = self.bind_test_from(operand, usage, &own, true);
                 let scope = self.scopes.current_mut();
                 let true_path = scope.take_path(&own);
                 scope.write_path(negated);
@@ -7964,15 +8258,19 @@ impl<'a> BindingsBuilder<'a> {
     }
 
     /// Bind a test that is neither a boolean operation nor a negation from the live flow, as for
-    /// `bind_test_from`: its own reads and writes, which both of its paths share, then its narrows
-    /// on each path.
+    /// `bind_test_from`: its own reads and writes, which both of its paths share, the raise point
+    /// of testing its truth if `tested`, then its narrows on each path.
     fn bind_atomic_test(
         &mut self,
         test: &mut Expr,
         usage: &mut Usage,
         start: &TestStart,
+        tested: bool,
     ) -> (Delta, Option<NarrowOps>) {
         self.ensure_expr(test, usage);
+        if tested && self.scopes.in_raise_region() && raise_flags(test).truth_test {
+            self.scopes.raise_point(Op::TruthTest);
+        }
         // A missing expression from parse-error recovery shares its empty range with others,
         // which would give their narrows the same key, and reads no names anyway.
         let ops = if matches!(test, Expr::Name(name) if Ast::is_synthesized_empty_name(name)) {
@@ -8001,12 +8299,15 @@ impl<'a> BindingsBuilder<'a> {
     /// operation, which are the false paths of an `and` and the true paths of an `or`, and,
     /// for an `and` of two `is None` tests of distinct names, the relation its false path
     /// establishes. The live flow is the path on which the last operand let evaluation continue.
+    /// The operation tests the truth of every operand but the last, and of the last if
+    /// `last_tested`.
     fn bind_bool_op_operands(
         &mut self,
         op: BoolOp,
         values: &mut [Expr],
         usage: &mut Usage,
         start: &TestStart,
+        last_tested: bool,
     ) -> (Vec<Delta>, Option<ExcludedNonePair>) {
         let short_circuit = match op {
             BoolOp::And => Some(false),
@@ -8019,8 +8320,11 @@ impl<'a> BindingsBuilder<'a> {
         // Whether an earlier operand always decides the operation, so that evaluation never
         // reaches this one.
         let mut decided_earlier = false;
-        for value in values.iter_mut() {
-            let (false_path, ops) = self.bind_test_from(value, &mut usage.as_condition(), start);
+        let last = values.len().saturating_sub(1);
+        for (i, value) in values.iter_mut().enumerate() {
+            let tested = i < last || last_tested;
+            let (false_path, ops) =
+                self.bind_test_from(value, &mut usage.as_condition(), start, tested);
             atomic_ops.push(ops);
             let static_value = self.sys_info.evaluate_bool(value);
             let ruled_out =
@@ -8065,7 +8369,8 @@ impl<'a> BindingsBuilder<'a> {
         usage: &mut Usage,
     ) {
         let start = self.start_test();
-        let (mut paths, _) = self.bind_bool_op_operands(op, values, usage, &start);
+        // The code that uses the value tests the truth of the last operand, if anything does.
+        let (mut paths, _) = self.bind_bool_op_operands(op, values, usage, &start, false);
         let through_every_operand = self.scopes.current_mut().take_path(&start);
         let initialized: Vec<NameId> = through_every_operand
             .entries

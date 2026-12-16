@@ -22,6 +22,7 @@ pub(crate) mod pattern;
 pub(crate) mod polars;
 pub(crate) mod pydantic;
 pub(crate) mod pytest;
+pub(crate) mod raises;
 pub(crate) mod scope;
 mod shape_comments;
 pub(crate) mod shape_type;

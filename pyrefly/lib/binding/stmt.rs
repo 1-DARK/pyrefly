@@ -43,7 +43,6 @@ use ruff_python_ast::ExprStarred;
 use ruff_python_ast::ExprTuple;
 use ruff_python_ast::ExprUnaryOp;
 use ruff_python_ast::Identifier;
-use ruff_python_ast::Pattern;
 use ruff_python_ast::Stmt;
 use ruff_python_ast::StmtAssign;
 use ruff_python_ast::StmtFor;
@@ -113,9 +112,16 @@ use crate::binding::narrow::NarrowOp;
 use crate::binding::narrow::NarrowOps;
 use crate::binding::narrow::identifier_and_chain_prefix_for_expr;
 use crate::binding::polars::polars_column_mutation;
+use crate::binding::raises::Op;
+use crate::binding::raises::Raise;
+use crate::binding::raises::condition_may_raise;
+use crate::binding::raises::iteration_cannot_raise;
+use crate::binding::raises::pattern_may_raise;
+use crate::binding::raises::raise_flags;
 use crate::binding::scope::FinallyWrites;
 use crate::binding::scope::FlowStyle;
 use crate::binding::scope::LoopExit;
+use crate::binding::scope::Retest;
 use crate::binding::scope::Scope;
 use crate::binding::scope::SelfAttrAssignTarget;
 use crate::binding::scope::TerminationKind;
@@ -242,20 +248,6 @@ fn expr_may_raise(x: &Expr) -> bool {
             | Expr::NoneLiteral(_)
             | Expr::EllipsisLiteral(_)
     )
-}
-
-/// Whether matching this pattern could raise.
-///
-/// A capture or wildcard binds without inspecting the subject, and a singleton pattern compares
-/// with `is`. Every other pattern can run user code — `__eq__` for a value, `isinstance` and
-/// attribute reads for a class pattern — and so can raise.
-fn pattern_may_raise(x: &Pattern) -> bool {
-    match x {
-        Pattern::MatchAs(x) => x.pattern.as_deref().is_some_and(pattern_may_raise),
-        Pattern::MatchSingleton(_) => false,
-        Pattern::MatchOr(x) => x.patterns.iter().any(pattern_may_raise),
-        _ => true,
-    }
 }
 
 /// The names each loop mentions anywhere in its code (its body and `else`, and for a `while`
@@ -453,20 +445,28 @@ impl<'a> BindingsBuilder<'a> {
         }
         let idx = self.insert_binding(KeyExpect::Bool(test.range()), BindingExpect::Assert(test));
         self.insert_binding_current(test_link, Binding::UsageLink(LinkedKey::Expect(idx)));
-        // The message is evaluated on the path on which the test is false, and the assertion
-        // continues on the one on which it is true.
-        if let Some(mut msg_expr) = msg {
-            let checkpoint = self.scopes.checkpoint();
-            self.write_test_path(bound.false_path, NarrowUseLocation::Span(msg_expr.range()));
-            let mut msg = self.declare_current_idx(Key::UsageLink(msg_expr.range()));
-            self.ensure_expr(&mut msg_expr, msg.usage());
-            let idx = self.insert_binding(
-                KeyExpect::TypeCheckExpr(msg_expr.range()),
-                BindingExpect::TypeCheckExpr(msg_expr),
-            );
-            self.insert_binding_current(msg, Binding::UsageLink(LinkedKey::Expect(idx)));
-            self.scopes.restore(checkpoint);
+        // The message is evaluated on the path on which the test is false, and a failing
+        // assertion raises there after it, unless the test is statically true. The assertion
+        // continues on the path on which the test is true.
+        let checkpoint = self.scopes.checkpoint();
+        let on_false_path = match msg {
+            Some(mut msg_expr) => {
+                self.write_test_path(bound.false_path, NarrowUseLocation::Span(msg_expr.range()));
+                let mut msg = self.declare_current_idx(Key::UsageLink(msg_expr.range()));
+                self.ensure_expr(&mut msg_expr, msg.usage());
+                let idx = self.insert_binding(
+                    KeyExpect::TypeCheckExpr(msg_expr.range()),
+                    BindingExpect::TypeCheckExpr(msg_expr),
+                );
+                self.insert_binding_current(msg, Binding::UsageLink(LinkedKey::Expect(idx)));
+                true
+            }
+            None => false,
         };
+        if on_false_path && static_test != Some(true) {
+            self.scopes.raise_point(Op::FailingAssert);
+        }
+        self.scopes.restore(checkpoint);
         self.write_test_path(bound.true_path, NarrowUseLocation::Span(assert_range));
         if let Some(false) = static_test {
             self.scopes
@@ -1315,6 +1315,12 @@ impl<'a> BindingsBuilder<'a> {
                         && let Some(special) = self.as_special_export(&call.func)
                     {
                         self.infer_special_export_callee(&call.func);
+                        // A special form's own binder binds its call, whose arguments are literals
+                        // and types, so the call raises in the state before them.
+                        self.scopes.raise_point(Op::SpecialFormCall);
+                        let Expr::Call(call) = &mut *x.value else {
+                            unreachable!("the value is the call matched above")
+                        };
                         if let Some(kind) = special_type_var_kind(special) {
                             self.assign_type_var(name, call, kind);
                             return;
@@ -1481,6 +1487,18 @@ impl<'a> BindingsBuilder<'a> {
                         && let Some(special) = self.as_special_export(&call.func)
                     {
                         self.infer_special_export_callee(&call.func);
+                        match special {
+                            SpecialExport::TypeVar
+                            | SpecialExport::IntVar
+                            | SpecialExport::ParamSpec
+                            | SpecialExport::TypeVarTuple
+                            | SpecialExport::Sentinel
+                            | SpecialExport::BuiltinsSentinel => {
+                                // See the matching comment for an assignment without annotation.
+                                self.scopes.raise_point(Op::SpecialFormCall);
+                            }
+                            _ => {}
+                        }
                         match special {
                             SpecialExport::TypeVar
                             | SpecialExport::IntVar
@@ -1673,6 +1691,8 @@ impl<'a> BindingsBuilder<'a> {
                         // Make sure the name is already initialized - it's current value is part of AugAssign semantics.
                         self.ensure_expr_name(name, assigned.usage());
                         self.ensure_expr(&mut x.value, assigned.usage());
+                        // The operator runs once the value is evaluated.
+                        self.scopes.raise_point(Op::AugmentedOperator);
                         let ann = self.bind_current(&name.id, &assigned, FlowStyle::Other);
                         let binding = Binding::AugAssign(ann, Box::new(x.clone()));
                         self.insert_binding_current(assigned, binding);
@@ -1785,22 +1805,38 @@ impl<'a> BindingsBuilder<'a> {
                 let loop_definitely_runs = self.is_definitely_nonempty_iterable(&x.iter);
                 let is_unpacking = matches!(&*x.target, Expr::Tuple(_) | Expr::List(_));
                 let in_class_body = self.scopes.in_class_body();
-                self.bind_target_with_expr(&mut x.target, &mut x.iter, &|expr, ann| {
-                    Binding::IterableValueLoop(
-                        ann,
-                        Box::new(expr.clone()),
-                        IsAsync::new(x.is_async),
-                        is_unpacking,
-                        in_class_body,
-                    )
-                });
+                // Fetching an item may raise before the target is stored, the first time and on
+                // every path back to the loop's head, and so may storing it.
+                let iteration_may_raise = !iteration_cannot_raise(x.is_async, &x.iter);
+                let store_may_raise = raise_flags(&x.target).operation != Raise::Never;
+                self.bind_loop_target(
+                    &mut x.target,
+                    &mut x.iter,
+                    &|expr, ann| {
+                        Binding::IterableValueLoop(
+                            ann,
+                            Box::new(expr.clone()),
+                            IsAsync::new(x.is_async),
+                            is_unpacking,
+                            in_class_body,
+                        )
+                    },
+                    iteration_may_raise,
+                );
                 // Note that we set up the loop *after* the header is fully bound, because the
                 // loop iterator is only evaluated once before the loop begins. But the loop header
                 // targets - which get re-bound each iteration - are excluded from the loop Phi logic.
                 let mentioned = self
                     .loop_mentions
                     .take(x.range, |mentions| mentions.walk_for(&x));
-                self.setup_loop(x.range, &loop_header_targets, &mentioned);
+                self.setup_loop(
+                    x.range,
+                    &loop_header_targets,
+                    &mentioned,
+                    Retest {
+                        may_raise: iteration_may_raise || store_may_raise,
+                    },
+                );
                 self.stmts(x.body, parent);
                 self.teardown_loop(x.range, x.orelse, parent, false, loop_definitely_runs);
             }
@@ -1817,7 +1853,15 @@ impl<'a> BindingsBuilder<'a> {
                 let mentioned = self
                     .loop_mentions
                     .take(x.range, |mentions| mentions.walk_while(&x));
-                self.setup_loop(x.range, &SmallSet::new(), &mentioned);
+                // The test is evaluated again after each pass through the body.
+                self.setup_loop(
+                    x.range,
+                    &SmallSet::new(),
+                    &mentioned,
+                    Retest {
+                        may_raise: condition_may_raise(&x.test),
+                    },
+                );
                 // Note that it is important we ensure *after* we set up the loop, so that both the
                 // narrowing and type checking are aware that the test might be impacted by changes
                 // made in the loop (e.g. if we reassign the test variable).
@@ -2177,6 +2221,8 @@ impl<'a> BindingsBuilder<'a> {
                         context,
                         Binding::Expr(None, Box::new(item.context_expr)),
                     );
+                    // Entering the manager may raise before its target is bound.
+                    self.scopes.raise_point(Op::WithEnter);
                     if let Some(mut opts) = item.optional_vars {
                         let make_binding = |ann| {
                             Binding::ContextValue(ann, context_idx, expr_range, kind, in_class_body)
@@ -2298,6 +2344,7 @@ impl<'a> BindingsBuilder<'a> {
                 } else {
                     // If there's no exception raised, don't bother checking the cause.
                 }
+                self.scopes.raise_point(Op::Raise);
                 self.scopes.record_try_exit(true);
                 self.scopes.mark_flow_termination(TerminationKind::Raise);
             }
@@ -2313,6 +2360,7 @@ impl<'a> BindingsBuilder<'a> {
                     self.scopes.enter_try_with_finally();
                 }
                 self.start_fork_and_branch(x.range);
+                self.scopes.enter_raise_region(has_finally);
 
                 // We branch before the body, conservatively assuming that any statement can fail
                 // entry -> try -> else -> finally
@@ -2346,6 +2394,7 @@ impl<'a> BindingsBuilder<'a> {
                     self.scopes.enter_try_body(fallbacks);
                 }
                 self.stmts(x.body, parent);
+                self.scopes.finish_raise_region_body();
                 if has_handlers {
                     self.scopes.exit_try_body();
                 }
@@ -2438,6 +2487,7 @@ impl<'a> BindingsBuilder<'a> {
 
                     self.finish_branch();
                 }
+                self.scopes.exit_raise_region();
 
                 let finally_start = if has_finally {
                     self.finish_try_fork_with_finally()
@@ -2498,6 +2548,8 @@ impl<'a> BindingsBuilder<'a> {
             }
             Stmt::Import(x) => {
                 for x in x.names {
+                    // Each module is imported after the names before it are bound.
+                    self.scopes.raise_point(Op::Import);
                     let m = ModuleName::from_name(&x.name.id);
                     let bound_name = x
                         .asname
@@ -2587,6 +2639,7 @@ impl<'a> BindingsBuilder<'a> {
                 }
             }
             Stmt::ImportFrom(x) => {
+                self.scopes.raise_point(Op::Import);
                 if let Some(m) = self.module_info.name().new_maybe_relative(
                     self.module_info.path().is_init(),
                     x.level,
@@ -2886,7 +2939,12 @@ impl<'a> BindingsBuilder<'a> {
                 self.module_diagnostic(m, module_range, is_optional_import, is_relative_import),
             ))),
         );
-        for x in x.names {
+        for (i, x) in x.names.into_iter().enumerate() {
+            // The module is imported before any name is bound, and each name after the ones
+            // before it.
+            if i > 0 {
+                self.scopes.raise_point(Op::FromImportName);
+            }
             if &x.name == "*" {
                 let Some(wildcards) = self.lookup.get_wildcard(m) else {
                     continue;

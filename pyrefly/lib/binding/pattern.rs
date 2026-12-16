@@ -46,6 +46,8 @@ use crate::binding::narrow::NarrowOps;
 use crate::binding::narrow::NarrowSource;
 use crate::binding::narrow::NarrowingSubject;
 use crate::binding::narrow::expr_to_subjects;
+use crate::binding::raises::Op;
+use crate::binding::raises::pattern_may_raise;
 use crate::binding::scope::FlowStyle;
 use crate::export::special::SpecialExport;
 
@@ -1057,6 +1059,9 @@ impl<'a> BindingsBuilder<'a> {
                 exhaustive = true;
             }
             self.bind_narrow_ops(&negated_prev_ops, NarrowUseLocation::Start(case_range));
+            if pattern_may_raise(&pattern) {
+                self.scopes.raise_point(Op::Pattern);
+            }
             // First try to project previous narrows directly onto the already-evaluated
             // match subject. This is required for cases like `match self.a`, where the
             // carried narrow is stored as a facet on `self` but the branch-local subject

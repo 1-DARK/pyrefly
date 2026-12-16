@@ -90,6 +90,7 @@ use crate::binding::expr::StaticUsage;
 use crate::binding::expr::TypeExpressionContext;
 use crate::binding::expr::Usage;
 use crate::binding::pattern::match_case_always_matches;
+use crate::binding::raises::Op;
 use crate::binding::scope::FlowStyle;
 use crate::binding::scope::InstanceAttribute;
 use crate::binding::scope::MethodAttribute;
@@ -1547,6 +1548,7 @@ impl<'a> BindingsBuilder<'a> {
         self.scopes
             .record_self_assignments_if_applicable(self_assignments);
         self.record_classmethod_function(undecorated_idx, decorators.decorator_kind, receiver_uses);
+        let is_decorated = !decorators.decorators.is_empty();
         let undecorated_idx = self.insert_binding_idx(
             undecorated_idx,
             BindingUndecoratedFunction {
@@ -1585,6 +1587,10 @@ impl<'a> BindingsBuilder<'a> {
             );
         }
 
+        // The decorators are applied once the function is created, before its name is bound.
+        if is_decorated {
+            self.scopes.raise_point(Op::Decorator);
+        }
         self.bind_current_as(
             &func_name,
             def_idx,

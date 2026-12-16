@@ -16,6 +16,7 @@
 //! opposite to the one they were taken in, and a rollback only returns to the innermost open mark.
 
 use std::mem;
+use std::ops::Range;
 
 use pyrefly_graph::index::Idx;
 use ruff_python_ast::name::Name;
@@ -68,6 +69,30 @@ struct Undo {
 pub(super) struct Mark {
     log: usize,
     time: u32,
+    /// The latest raise point on the path at the mark, which a rollback returns to.
+    last_raise: Option<u32>,
+}
+
+/// A point where an exception may be raised inside a `try` statement, kept for the `except` and
+/// `finally` blocks that see the state there. A point records only what changed since the
+/// previous one on its path, so a long `try` body costs no more than its writes.
+#[derive(Debug, Clone)]
+pub(super) struct RaisePoint {
+    /// The previous raise point on the path, if one was recorded since the outermost open `try`
+    /// statement with raise points started.
+    #[expect(
+        dead_code,
+        reason = "The `except` and `finally` joins read it in a later diff."
+    )]
+    pub(super) parent: Option<u32>,
+    /// The length of the undo log when the point was recorded.
+    log: usize,
+    /// The entries of the names written since `parent`, or since the outermost statement started.
+    pub(super) delta: Vec<(NameId, Option<FlowInfo>)>,
+    /// The open statements the exception reaches, by depth: from the outermost one, since it
+    /// passes a statement with a `finally` body only through that body, up to those that a jump
+    /// left before the exception was raised.
+    pub(super) reach: Range<u32>,
 }
 
 /// The facts about a path that are not about a name.
@@ -125,6 +150,11 @@ pub(super) struct ScopeFlow {
     loop_floor: u32,
     /// Scratch space for `merge_table`, by name: `u32::MAX` between uses.
     scratch: Vec<u32>,
+    /// The raise points of the open `try` statements, in the order they were recorded (see
+    /// `RaisePoint`).
+    raise_points: Vec<RaisePoint>,
+    /// The latest raise point on the current path.
+    last_raise: Option<u32>,
     pub(super) facts: PathFacts,
 }
 
@@ -193,6 +223,7 @@ impl ScopeFlow {
         let mark = Mark {
             log: self.log.len(),
             time: self.time,
+            last_raise: self.last_raise,
         };
         self.marks.push(mark);
         mark
@@ -221,6 +252,7 @@ impl ScopeFlow {
             let undo = self.log.pop().expect("the log is longer than the mark");
             self.put(undo.id, undo.old);
         }
+        self.last_raise = mark.last_raise;
     }
 
     /// A name's raw entry at `mark`, an open mark, and the time it was written.
@@ -243,10 +275,99 @@ impl ScopeFlow {
     /// The names written since `mark`, each once, in the order of their last writes.
     pub(super) fn written_since(&self, mark: Mark) -> impl Iterator<Item = NameId> + '_ {
         debug_assert!(self.marks.contains(&mark), "the mark is open");
-        self.log[mark.log..]
+        self.written_since_log(mark.log)
+    }
+
+    /// The names written since the undo log had length `log`, each once, in the order of their
+    /// last writes.
+    fn written_since_log(&self, log: usize) -> impl Iterator<Item = NameId> + '_ {
+        self.log[log..]
             .iter()
             .filter(|undo| self.slots[undo.id.index()].stamp == undo.time)
             .map(|undo| undo.id)
+    }
+
+    /// Start recording the raise points of an outermost `try` statement, which `mark`, an open
+    /// mark, starts: writes are logged until it ends.
+    pub(super) fn start_raise_points(&mut self, mark: Mark) -> usize {
+        debug_assert!(self.marks.contains(&mark), "the mark is open");
+        self.last_raise = None;
+        mark.log
+    }
+
+    /// Stop recording raise points once the outermost `try` statement ends.
+    pub(super) fn clear_raise_points(&mut self) {
+        self.raise_points.clear();
+        self.last_raise = None;
+    }
+
+    /// Record a raise point on the current path, where the outermost statement started with the
+    /// undo log at length `start` and the innermost one with raise point `first`, and the
+    /// exception reaches the open statements in `reach`. A point that would repeat the latest
+    /// one on the path, of the same statement, is not recorded.
+    ///
+    /// The exception of an operation that runs `after_jump` left the statements past `reach`,
+    /// whose points on the path may be hidden from the statements it reaches. Its point is a root
+    /// (see `RaisePoint::parent`), which has every name its path wrote since the outermost
+    /// statement started, and the next point on the path does not descend from it.
+    pub(super) fn record_raise_point(
+        &mut self,
+        start: usize,
+        first: u32,
+        reach: Range<u32>,
+        after_jump: bool,
+    ) {
+        if after_jump {
+            let delta = self
+                .written_since_log(start)
+                .map(|id| (id, self.slots[id.index()].info.clone()))
+                .collect();
+            self.raise_points.push(RaisePoint {
+                parent: None,
+                log: self.log.len(),
+                delta,
+                reach,
+            });
+            return;
+        }
+        if let Some(latest) = self.last_raise
+            && latest >= first
+        {
+            // The latest point is on the current path, so a rollback since it went back no
+            // further than it, and an unchanged log length means nothing was written since.
+            let latest = &self.raise_points[latest as usize];
+            if latest.log == self.log.len() && latest.reach == reach {
+                return;
+            }
+        }
+        let log = self
+            .last_raise
+            .map_or(start, |parent| self.raise_points[parent as usize].log);
+        let delta = self
+            .written_since_log(log)
+            .map(|id| (id, self.slots[id.index()].info.clone()))
+            .collect();
+        self.raise_points.push(RaisePoint {
+            parent: self.last_raise,
+            log: self.log.len(),
+            delta,
+            reach,
+        });
+        self.last_raise = Some((self.raise_points.len() - 1) as u32);
+    }
+
+    /// The number of raise points recorded so far.
+    pub(super) fn raise_point_count(&self) -> u32 {
+        self.raise_points.len() as u32
+    }
+
+    /// The raise points recorded from `start` on, for the loop that started then to key its head
+    /// values in them.
+    pub(super) fn raise_points_from_mut(&mut self, start: u32) -> &mut [RaisePoint] {
+        // The points of an outermost statement that started in the loop are gone once it ends.
+        self.raise_points
+            .get_mut(start as usize..)
+            .unwrap_or_default()
     }
 
     /// The entry each name written since `mark` had at the mark, and when it was written, in the

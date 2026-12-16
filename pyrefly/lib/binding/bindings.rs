@@ -147,6 +147,7 @@ use crate::binding::narrow::NarrowOp;
 use crate::binding::narrow::NarrowOps;
 use crate::binding::pytest::PytestBindingInfo;
 use crate::binding::pytest::is_pytest_fixture_function;
+use crate::binding::raises::Op;
 use crate::binding::scope::Exportable;
 use crate::binding::scope::FlowIdx;
 use crate::binding::scope::FlowStyle;
@@ -3626,6 +3627,10 @@ impl<'a> BindingsBuilder<'a> {
             {
                 self.parameter_definitions.insert(idx);
             }
+        }
+        // A class body stores the name in its namespace, whose `__setitem__` may raise.
+        if self.scopes.in_class_body() {
+            self.scopes.raise_point(Op::ClassNamespaceStore);
         }
         let name = Hashed::new(name);
         let write_info = self

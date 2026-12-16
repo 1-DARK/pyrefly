@@ -63,6 +63,10 @@ use crate::binding::bindings::NameLookupResult;
 use crate::binding::narrow::AtomicNarrowOp;
 use crate::binding::narrow::NarrowOps;
 use crate::binding::narrow::NarrowSource;
+use crate::binding::raises::Op;
+use crate::binding::raises::Raise;
+use crate::binding::raises::iteration_cannot_raise;
+use crate::binding::raises::raise_flags;
 use crate::binding::scope::FlowIdx;
 use crate::binding::scope::FlowStyle;
 use crate::binding::scope::Scope;
@@ -385,6 +389,16 @@ impl TestAssertion {
     }
 }
 
+/// What an expression's operation does to the flow once it is evaluated, after its raise point.
+enum AfterOperation {
+    /// The flow continues.
+    Continue,
+    /// The flow continues with these narrows, as after a test helper such as `assertIsNotNone`.
+    Narrow(NarrowOps, TextRange),
+    /// The flow ends, as after `sys.exit()`.
+    Terminate(TerminationKind),
+}
+
 impl<'a> BindingsBuilder<'a> {
     /// Ensure the name in an `ExprName`. Note that unlike `ensure_expr`, it
     /// does not require a mutable ref.
@@ -543,6 +557,12 @@ impl<'a> BindingsBuilder<'a> {
             // This is necessary so that, e.g. `[x for x in x]` correctly uses the outer scope for
             // the `in x` lookup.
             self.ensure_expr(&mut comp.iter, usage);
+            // Iterating may raise. A comprehension runs in place, so its raise points are those of
+            // the enclosing scope, and so does a generator expression (see
+            // `Scopes::raising_scope_index`).
+            if !iteration_cannot_raise(comp.is_async, &comp.iter) {
+                self.scopes.raise_point(Op::Fetch);
+            }
             if i == 0 {
                 self.scopes.push(Scope::comprehension(range));
             }
@@ -568,6 +588,17 @@ impl<'a> BindingsBuilder<'a> {
             for x in comp.ifs.iter_mut() {
                 let bound = self.bind_test(x, &mut usage.as_condition());
                 self.write_test_path(bound.true_path, NarrowUseLocation::Span(comp.range));
+            }
+        }
+    }
+
+    /// Record the raise points of fetching the next items of a comprehension's clauses once its
+    /// element is evaluated: each iteration after the first fetches in the state the one before it
+    /// leaves.
+    fn record_comprehension_retests(&mut self, comprehensions: &[Comprehension]) {
+        for comp in comprehensions {
+            if !iteration_cannot_raise(comp.is_async, &comp.iter) {
+                self.scopes.raise_point(Op::Fetch);
             }
         }
     }
@@ -786,7 +817,29 @@ impl<'a> BindingsBuilder<'a> {
     }
 
     /// Execute through the expr, ensuring every name has a binding.
+    /// Bind the expression `x`, and record the raise point of its own operation, which runs once
+    /// its operands are evaluated (see `raise_flags`). An annotation whose evaluation is
+    /// postponed raises nothing here.
     pub(crate) fn ensure_expr(&mut self, x: &mut Expr, usage: &mut Usage) {
+        let raise = if self.scopes.in_raise_region() && !usage.is_postponed() {
+            raise_flags(x).operation
+        } else {
+            Raise::Never
+        };
+        let after = self.ensure_expr_and_operands(x, usage);
+        self.scopes.raise_point(Op::Expression(raise));
+        match after {
+            AfterOperation::Continue => {}
+            AfterOperation::Narrow(ops, range) => {
+                self.bind_narrow_ops(&ops, NarrowUseLocation::Span(range))
+            }
+            AfterOperation::Terminate(kind) => self.scopes.mark_flow_termination(kind),
+        }
+    }
+
+    /// Bind the expression `x` and the expressions in it, returning what its operation does to
+    /// the flow once it is evaluated.
+    fn ensure_expr_and_operands(&mut self, x: &mut Expr, usage: &mut Usage) -> AfterOperation {
         match x {
             Expr::Attribute(attr) => {
                 self.ensure_expr(&mut attr.value, usage);
@@ -928,7 +981,7 @@ impl<'a> BindingsBuilder<'a> {
                     ) if matches!(call.arguments.args.first(), Some(Expr::StringLiteral(_))) => {
                         let kind = special.expect("guard already matched");
                         self.bind_inline_functional_named_tuple(call, kind);
-                        return;
+                        return AfterOperation::Continue;
                     }
                     Some(SpecialExport::AssertType) if call.arguments.args.len() > 1 => {
                         // Forward-reference support in the second argument to an `assert_type` call.
@@ -943,7 +996,7 @@ impl<'a> BindingsBuilder<'a> {
                         for kw in call.arguments.keywords.iter_mut() {
                             self.ensure_expr(&mut kw.value, usage);
                         }
-                        return;
+                        return AfterOperation::Continue;
                     }
                     Some(SpecialExport::Cast) if !call.arguments.is_empty() => {
                         // Forward-reference support in the first argument to a `cast` call.
@@ -963,7 +1016,7 @@ impl<'a> BindingsBuilder<'a> {
                                 self.ensure_expr(&mut kw.value, usage);
                             }
                         }
-                        return;
+                        return AfterOperation::Continue;
                     }
                     Some(SpecialExport::TypeForm) if !call.arguments.is_empty() => {
                         // `TypeForm(expr)` — treat the argument as a type expression.
@@ -977,7 +1030,7 @@ impl<'a> BindingsBuilder<'a> {
                         for kw in call.arguments.keywords.iter_mut() {
                             self.ensure_expr(&mut kw.value, usage);
                         }
-                        return;
+                        return AfterOperation::Continue;
                     }
                     Some(SpecialExport::Super) => {
                         self.ensure_expr(&mut call.func, usage);
@@ -1036,7 +1089,7 @@ impl<'a> BindingsBuilder<'a> {
                             Key::SuperInstance(call_range),
                             Binding::SuperInstance(Box::new((style, call_range))),
                         );
-                        return;
+                        return AfterOperation::Continue;
                     }
                     _ => {}
                 }
@@ -1068,7 +1121,7 @@ impl<'a> BindingsBuilder<'a> {
                     for kw in call.arguments.keywords.iter_mut() {
                         self.ensure_expr(&mut kw.value, usage);
                     }
-                    return;
+                    return AfterOperation::Continue;
                 }
                 // `as_assert_in_test` is *not* a SpecialExport — it is a
                 // different classification of the callee. Its relative
@@ -1084,8 +1137,7 @@ impl<'a> BindingsBuilder<'a> {
                     for kw in call.arguments.keywords.iter_mut() {
                         self.ensure_expr(&mut kw.value, usage);
                     }
-                    self.bind_narrow_ops(&narrow_op, NarrowUseLocation::Span(call_range));
-                    return;
+                    return AfterOperation::Narrow(narrow_op, call_range);
                 }
                 if matches!(
                     special,
@@ -1095,13 +1147,11 @@ impl<'a> BindingsBuilder<'a> {
                     // Control flow doesn't proceed after sys.exit(),
                     // exit(), quit(), or os._exit(). The first three raise `SystemExit`,
                     // which an enclosing `with` can swallow; `os._exit()` does not.
-                    let kind = if special == Some(SpecialExport::OsExit) {
+                    return AfterOperation::Terminate(if special == Some(SpecialExport::OsExit) {
                         TerminationKind::Jump
                     } else {
                         TerminationKind::Raise
-                    };
-                    self.scopes.mark_flow_termination(kind);
-                    return;
+                    });
                 }
                 // Default: recurse into children as for any other expr.
                 x.recurse_mut(&mut |x| self.ensure_expr(x, usage));
@@ -1132,11 +1182,13 @@ impl<'a> BindingsBuilder<'a> {
             Expr::ListComp(x) => {
                 self.bind_comprehensions(x.range, &mut x.generators, usage);
                 self.ensure_expr(&mut x.elt, usage);
+                self.record_comprehension_retests(&x.generators);
                 self.scopes.pop();
             }
             Expr::SetComp(x) => {
                 self.bind_comprehensions(x.range, &mut x.generators, usage);
                 self.ensure_expr(&mut x.elt, usage);
+                self.record_comprehension_retests(&x.generators);
                 self.scopes.pop();
             }
             Expr::DictComp(x) => {
@@ -1145,11 +1197,13 @@ impl<'a> BindingsBuilder<'a> {
                     self.ensure_expr(key, usage);
                 }
                 self.ensure_expr(&mut x.value, usage);
+                self.record_comprehension_retests(&x.generators);
                 self.scopes.pop();
             }
             Expr::Generator(x) => {
                 self.bind_comprehensions(x.range, &mut x.generators, usage);
                 self.ensure_expr(&mut x.elt, usage);
+                self.record_comprehension_retests(&x.generators);
                 self.scopes.pop();
             }
             Expr::Name(x) => {
@@ -1166,6 +1220,7 @@ impl<'a> BindingsBuilder<'a> {
                 x.recurse_mut(&mut |x| self.ensure_expr(x, usage));
             }
         }
+        AfterOperation::Continue
     }
 
     fn check_private_attribute_usage(&mut self, attr: &ExprAttribute) {
