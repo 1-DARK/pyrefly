@@ -2003,6 +2003,98 @@ def bound_in_comprehension(rows: list[list[int]], flag: bool) -> None:
 "#,
 );
 
+// A `break` leaves a loop with the one value that the loop's back edges carry of a name unset
+// entering it, as a loop that ends without a `break` does: an empty container's first use, a stored
+// condition and a `TypeVar` declared in the loop work through it after the loop.
+testcase!(
+    test_break_leaves_with_carried_value_of_name_unset_entering_loop,
+    r#"
+from typing import TypeVar, assert_type
+
+def for_break(y: int | str) -> None:
+    for i in (0, 1):
+        if i:
+            break
+        x = []
+        ok = isinstance(y, int)
+        T = TypeVar("T")
+    x.append(1)  # E: `x` may be uninitialized
+    assert_type(x, list[int])
+    if ok:  # E: `ok` may be uninitialized
+        assert_type(y, int)
+    def ident(z: T) -> T:  # E: `T` may be uninitialized # E: `T` may be uninitialized
+        return z
+    assert_type(ident(1), int)
+
+def while_else(n: int) -> None:
+    while n:
+        if n > 3:
+            break
+        x = []
+        n -= 1
+    else:
+        pass
+    x.append(1)  # E: `x` may be uninitialized
+    assert_type(x, list[int])
+
+def continue_only(xs: list[int]) -> None:
+    for i in xs:
+        if i:
+            continue
+        x = []
+    x.append(1)  # E: `x` may be uninitialized
+    assert_type(x, list[int])
+"#,
+);
+
+// Where no path goes back to a loop's head, a name that the path entering the loop left unset has
+// no value at the head: a `break` before the name's binding leaves the loop with the name unset, as
+// it entered the loop, and one after the binding with the binding.
+testcase!(
+    test_break_before_binding_leaves_name_unset_when_body_ends_in_break,
+    r#"
+from typing import TypeVar, assert_type
+
+def break_last(xs: list[int], c: bool, y: int | str) -> None:
+    for i in xs:
+        if c:
+            break
+        x = []
+        ok = isinstance(y, int)
+        T = TypeVar("T")
+        break
+    x.append(1)  # E: `x` may be uninitialized
+    assert_type(x, list[int])
+    if ok:  # E: `ok` may be uninitialized
+        assert_type(y, int)
+    def ident(z: T) -> T:  # E: `T` may be uninitialized # E: `T` may be uninitialized
+        return z
+    assert_type(ident(1), int)
+
+def return_after_binding(xs: list[int], c: bool, d: bool) -> None:
+    for i in xs:
+        if c:
+            break
+        x = []
+        if d:
+            return
+        break
+    x.append(1)  # E: `x` may be uninitialized
+    assert_type(x, list[int])
+
+def continue_after_binding(xs: list[int], c: bool, d: bool) -> None:
+    for i in xs:
+        if c:
+            break
+        x = []
+        if d:
+            continue
+        break
+    x.append(1)  # E: `x` may be uninitialized
+    assert_type(x, list[int])
+"#,
+);
+
 // A name that the path entering a loop left unset holds, at the loop's head, the value that the
 // loop's back edges carry, and is unset on the first pass. Merges and reads in the loop see that
 // value, as they see the head's value of any other name.

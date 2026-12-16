@@ -1836,6 +1836,10 @@ struct Loop {
     /// The first raise point recorded in the loop, whose head values are keyed when the loop is
     /// torn down.
     first_raise_point: u32,
+    /// The value at the head of each name whose head phi is one value, set when the loop is torn
+    /// down (see `BindingsBuilder::head_values`), and whether it is the one value that the back
+    /// edges carry of a name that the path entering the loop left unset.
+    head_values: SmallMap<NameId, (FlowIdx, bool)>,
     /// What testing the loop's condition again, or fetching its next item, may raise on a path
     /// back to its head.
     retest: Retest,
@@ -2759,6 +2763,9 @@ pub(crate) struct Scopes {
     loop_heads: Vec<LoopHead>,
     /// The head of the loop being torn down, for the merge at its head.
     closing_loop_head: Option<LoopHeadId>,
+    /// The values that the merge at the head of the loop being closed gave the flow after the
+    /// loop in place of a head phi (see `BindingsBuilder::merge_names`).
+    head_phi_values: SmallMap<Idx<Key>, FlowIdx>,
     /// The module's labels so far, by `LabelId` (see `BindingsBuilder::new_label`); they move to
     /// the bindings when binding ends.
     labels: Vec<Label>,
@@ -2787,6 +2794,7 @@ impl Scopes {
             unset_nodes: UnsetNodes::default(),
             loop_heads: Vec::new(),
             closing_loop_head: None,
+            head_phi_values: SmallMap::new(),
             labels: Vec::new(),
             facet_writes: FacetWrites::default(),
             written_facets: Vec::new(),
@@ -6445,6 +6453,7 @@ fn determine_definition_status(
 
 /// Information about a single branch being merged, including both the flow info
 /// for a specific name (if present) and the termination key from the flow this branch came from.
+#[derive(Clone)]
 struct MergeBranchEntry {
     /// The flow info for this name in this branch, or None if the branch doesn't have this name.
     flow_info: Option<FlowInfo>,
@@ -6645,9 +6654,17 @@ impl<'a> BindingsBuilder<'a> {
         }
     }
 
-    /// Replace the loop head `head` as a value or narrow in a path's entries with the head's phi
-    /// keys.
-    fn key_head_values(&mut self, entries: &mut [(NameId, Option<FlowInfo>)], head: LoopHeadId) {
+    /// Replace the loop head `head` as a value or narrow in a path's entries with the value at the
+    /// head where the head's phi is one value (`head_values`, only the values that the back edges
+    /// carry if `only_carried`), as the flow after the loop has it, and with the head's phi keys
+    /// elsewhere.
+    fn key_head_values(
+        &mut self,
+        entries: &mut [(NameId, Option<FlowInfo>)],
+        head: LoopHeadId,
+        head_values: &SmallMap<NameId, (FlowIdx, bool)>,
+        only_carried: bool,
+    ) {
         for (id, info) in entries {
             let Some(info) = info else { continue };
             let idxs = info
@@ -6657,8 +6674,112 @@ impl<'a> BindingsBuilder<'a> {
                 .chain(info.narrow.iter_mut().map(|narrow| &mut narrow.idx));
             for idx in idxs {
                 if *idx == FlowIdx::LoopHead(head) {
-                    let name = self.scopes.current().flow.name(*id).clone();
-                    *idx = FlowIdx::Key(self.loop_head_phi(&name, head));
+                    *idx = match head_values
+                        .get(id)
+                        .filter(|(_, carried)| *carried || !only_carried)
+                    {
+                        Some((value, _)) => *value,
+                        None => {
+                            let name = self.scopes.current().flow.name(*id).clone();
+                            FlowIdx::Key(self.loop_head_phi(&name, head))
+                        }
+                    };
+                }
+            }
+        }
+    }
+
+    /// The value at the head of the loop `closing` of each name whose head phi is one value: the
+    /// value entering the loop of a name that no path back to the head writes, and, of a name
+    /// that the path entering the loop left unset, the one value that the paths back to the head
+    /// carry, if they carry one (see `merge_names`).
+    fn head_values<'d>(
+        &mut self,
+        closing: &Loop,
+        paths: impl Iterator<Item = &'d Delta>,
+    ) -> SmallMap<NameId, (FlowIdx, bool)> {
+        let head = FlowIdx::LoopHead(closing.head);
+        // The head entries that `FlowInfo::unset_at_head` made.
+        let unset_at_head = |entry: &FlowInfo| {
+            entry.narrow.is_none()
+                && entry.value.as_ref().is_some_and(|value| value.idx == head)
+                && closing
+                    .unset
+                    .is_some_and(|unset| entry.loop_prior == FlowIdx::Key(unset))
+        };
+        // `None` for a name that the paths carry more than one value of.
+        let mut carried: SmallMap<NameId, Option<FlowIdx>> = SmallMap::new();
+        let mut written = SmallSet::new();
+        for (id, info) in paths.flat_map(|delta| delta.entries.iter()) {
+            written.insert(*id);
+            let Some(i) = closing.head_entry_index(*id) else {
+                continue;
+            };
+            if !unset_at_head(&closing.head_entries[i].1) {
+                continue;
+            }
+            let Some(info) = info else { continue };
+            if info.value.as_ref().is_some_and(|value| value.idx == head) {
+                continue;
+            }
+            let idx = info.idx();
+            match carried.get_mut(id) {
+                Some(value) if *value != Some(idx) => *value = None,
+                Some(_) => {}
+                None => {
+                    carried.insert(*id, Some(idx));
+                }
+            }
+        }
+        let mut values: SmallMap<NameId, (FlowIdx, bool)> = carried
+            .into_iter()
+            .filter_map(|(id, value)| Some((id, (value?, true))))
+            .collect();
+        for (id, entry) in &closing.head_entries {
+            if written.contains(id) || unset_at_head(entry) {
+                continue;
+            }
+            if let Some(entering) = self.merge_base_entry(*id) {
+                values.insert(*id, (entering.idx(), false));
+            }
+        }
+        values
+    }
+
+    /// Replace the head phis that a path's entries hold with the value at the head where the
+    /// phi is one value: `head_phi_values`, or the key that the phi forwards to.
+    fn resolve_head_phis(
+        &self,
+        entries: &mut [(NameId, Option<FlowInfo>)],
+        head_phi_values: &SmallMap<Idx<Key>, FlowIdx>,
+    ) {
+        for (_, info) in entries {
+            let Some(info) = info else { continue };
+            let idxs = info
+                .value
+                .iter_mut()
+                .map(|value| &mut value.idx)
+                .chain(info.narrow.iter_mut().map(|narrow| &mut narrow.idx));
+            for idx in idxs {
+                // A chain of such phis ends where it comes back to a key it passed.
+                let mut passed = Vec::new();
+                while let FlowIdx::Key(key) = *idx {
+                    let next = match head_phi_values.get(&key) {
+                        Some(value) => *value,
+                        None => match self.idx_to_binding(key) {
+                            Some(Binding::Forward(target))
+                                if matches!(self.idx_to_key(key), Key::Phi(_)) =>
+                            {
+                                FlowIdx::Key(*target)
+                            }
+                            _ => break,
+                        },
+                    };
+                    if passed.contains(&key) {
+                        break;
+                    }
+                    passed.push(key);
+                    *idx = next;
                 }
             }
         }
@@ -7893,6 +8014,9 @@ impl<'a> BindingsBuilder<'a> {
                     {
                         value.style = phi_value.style.clone();
                     }
+                    if let Some(phi) = promised {
+                        self.scopes.head_phi_values.insert(phi, after_loop.idx());
+                    }
                     after_loop
                 }
                 None => merged,
@@ -8125,6 +8249,7 @@ impl<'a> BindingsBuilder<'a> {
             first_raise_point,
             retest,
             raise_regions_depth: scope.raise_regions.len(),
+            head_values: SmallMap::new(),
             with_depth: scope.with_blocks.len(),
         });
         scope.set_loop_floor();
@@ -8221,6 +8346,7 @@ impl<'a> BindingsBuilder<'a> {
                 LoopExit::Break => Either::Left(delta),
                 LoopExit::Continue => Either::Right(delta),
             });
+        finished.head_values = self.head_values(&finished, continues.iter().chain([&body]));
         finished.back_edge_writes = continues
             .iter()
             .chain([&body])
@@ -8237,7 +8363,12 @@ impl<'a> BindingsBuilder<'a> {
             .iter_mut()
             .flat_map(|exits| exits.exits.iter_mut())
         {
-            self.key_head_values(&mut exit.delta.entries, finished.head);
+            self.key_head_values(
+                &mut exit.delta.entries,
+                finished.head,
+                &finished.head_values,
+                false,
+            );
         }
         self.scopes.current_mut().finally_exits = finally_exits;
         // So does an exception raised in the loop, for a `try` statement outside it.
@@ -8250,7 +8381,7 @@ impl<'a> BindingsBuilder<'a> {
             .map(|point| mem::take(&mut point.delta))
             .collect();
         for delta in &mut deltas {
-            self.key_head_values(delta, finished.head);
+            self.key_head_values(delta, finished.head, &finished.head_values, false);
         }
         for (point, delta) in self
             .scopes
@@ -8295,6 +8426,39 @@ impl<'a> BindingsBuilder<'a> {
             Some(&finished),
         );
         self.merge_back_edges(finished.head, back_edges, range);
+        // The raise points in the loop and the flows that left it for a `finally` body outside it
+        // hold the value at the head of a name whose head phi turned out to be one value, as the
+        // flow after the loop does.
+        let head_phi_values = mem::take(&mut self.scopes.head_phi_values);
+        let mut deltas: Vec<_> = self
+            .scopes
+            .current_mut()
+            .flow
+            .raise_points_from_mut(finished.first_raise_point)
+            .iter_mut()
+            .map(|point| mem::take(&mut point.delta))
+            .collect();
+        for delta in &mut deltas {
+            self.resolve_head_phis(delta, &head_phi_values);
+        }
+        for (point, delta) in self
+            .scopes
+            .current_mut()
+            .flow
+            .raise_points_from_mut(finished.first_raise_point)
+            .iter_mut()
+            .zip(deltas)
+        {
+            point.delta = delta;
+        }
+        let mut finally_exits = mem::take(&mut self.scopes.current_mut().finally_exits);
+        for exit in finally_exits[..finished.finally_exits_depth]
+            .iter_mut()
+            .flat_map(|exits| exits.exits.iter_mut())
+        {
+            self.resolve_head_phis(&mut exit.delta.entries, &head_phi_values);
+        }
+        self.scopes.current_mut().finally_exits = finally_exits;
         // When control falls off the end of a loop (either the `while` test is false or the loop
         // finishes), we're at the loopback flow followed by the test's false path.
         let scope = self.scopes.current_mut();
@@ -8395,7 +8559,8 @@ impl<'a> BindingsBuilder<'a> {
             for (id, _) in &delta.entries {
                 *in_breaks.entry(*id).or_insert(0) += 1;
             }
-            self.key_head_values(&mut delta.entries, closing.head);
+            // A `break` keeps the head's phi of a name that the path entering the loop set.
+            self.key_head_values(&mut delta.entries, closing.head, &closing.head_values, true);
         }
         let n_breaks = breaks.len();
         let mut ids: Vec<NameId> = closing

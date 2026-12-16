@@ -1771,9 +1771,11 @@ def attribute_read_first(items: list[int], holder: Holder) -> None:
 "#,
 );
 
-// Where the back edges carry one value of a name that the path entering the loop left unset, the flow
-// after the loop has that value. So an empty container's first use, a stored condition and a
-// `TypeVar` declared in the loop work after the loop.
+// Where the head phi of a name is one value, the flow after the loop and the raise points in it have
+// that value: the one that the back edges carry of a name that the path entering the loop left
+// unset, and the value entering the loop of a name that the loop does not write. So an empty
+// container's first use, a stored condition and a `TypeVar` declared in the loop work after the
+// loop and after a `try` statement around it.
 testcase!(
     test_after_loop_value_of_name_unset_entering_loop,
     r#"
@@ -1836,6 +1838,22 @@ def read_in_loop(xs: list[int], c: bool) -> None:
         x = []
     x.append(1)  # E: `x` may be uninitialized
     assert_type(x, list[int])
+def after_try_except(xs: list[int], y: int | str) -> None:
+    try:
+        for _ in xs:
+            g()
+            x = []
+            ok = isinstance(y, int)
+            S = TypeVar("S")
+    except ValueError:
+        pass
+    x.append(1)  # E: `x` may be uninitialized
+    assert_type(x, list[int])
+    if ok:  # E: `ok` may be uninitialized
+        assert_type(y, int)
+    def id_fn(v: S) -> S:  # E: `S` may be uninitialized # E: `S` may be uninitialized
+        return v
+    assert_type(id_fn(1), int)
 
 # A name that the loop only deletes stays unset after it.
 def deleted_only_in_loop(c1: bool, c2: bool, xs: list[int]) -> None:
@@ -1848,6 +1866,163 @@ def deleted_only_in_loop(c1: bool, c2: bool, xs: list[int]) -> None:
             # depends on what a deletion knows about the loop's head, which this case does not check.
             del x  # pyrefly: ignore[unbound-name]
     print(x)  # E: `x` is uninitialized
+"#,
+);
+
+// The head phis of a name in nested loops, whose `while` loops have `else` clauses and a `break`,
+// can forward to each other; resolving them for the raise points ends where the chain comes back.
+testcase!(
+    test_head_phis_forwarding_to_each_other_resolve,
+    r#"
+from typing import Any
+
+def f(y: Any, w1: Any, p: Any, q: Any, W: Any) -> None:
+    try:
+        for v in y:
+            while w1:
+                if y[(x := 19)].m((p if q else (x := 20))):
+                    pass
+                else:
+                    if p:
+                        break
+            else:
+                w2 = W(1)
+                while w2:
+                    pass
+                else:
+                    raise ValueError(p)
+    except ValueError:
+        pass
+"#,
+);
+
+// The raise points in loops nested three deep inside a `try` statement hold the head phis of the
+// loops around them, which resolve to the one value that the outer loop's back edges carry: after
+// the statement, an empty container's first use, a stored condition and a `TypeVar` declared in the
+// outer loop work through them.
+testcase!(
+    test_head_phis_of_three_nested_loops_resolve_for_raise_points,
+    r#"
+from typing import TypeVar, assert_type
+
+def g() -> None: ...
+
+def f(rows: list[list[int]], a: bool, b: bool, y: int | str) -> None:
+    try:
+        for row in rows:
+            while a:
+                g()
+                while b:
+                    g()
+                    if row:
+                        break
+                    continue
+                else:
+                    g()
+                    break
+                break
+            else:
+                g()
+            x = []
+            ok = isinstance(y, int)
+            T = TypeVar("T")
+    except ValueError:
+        pass
+    x.append(1)  # E: `x` may be uninitialized
+    assert_type(x, list[int])
+    if ok:  # E: `ok` may be uninitialized
+        assert_type(y, int)
+    def ident(z: T) -> T:  # E: `T` may be uninitialized # E: `T` may be uninitialized
+        return z
+    assert_type(ident(1), int)
+"#,
+);
+
+// A `return` that leaves a loop for the `finally` body of a `try` statement around it takes the one
+// value that the loop's back edges carry of a name unset entering the loop.
+testcase!(
+    test_return_into_finally_sees_carried_value_of_name_unset_entering_loop,
+    r#"
+from typing import assert_type
+
+def f(items: list[int], flag: bool) -> None:
+    try:
+        for _ in items:
+            if flag:
+                return
+            x = []
+    finally:
+        x.append(1)  # E: `x` may be uninitialized
+        assert_type(x, list[int])
+"#,
+);
+
+// Only the paths that go back to a loop's head carry a value there, so a body that ends in a
+// `break` or a `return` carries none, and a raise point or a `break` in the loop should not take the
+// value of a name that only such a body binds. The head's value (`head_values`) counts such a body:
+// the reads below still report the name as possibly uninitialized, but have the value that only
+// that body binds, and the one in `returning_body` loses the `missing-attribute` error.
+testcase!(
+    bug = "the head's value counts a body that ends in a `break` or a `return`",
+    test_body_that_ends_dead_carries_no_value_to_loop_head,
+    r#"
+from typing import reveal_type
+
+def boom() -> None: ...
+
+def break_after_binding(items: list[int]) -> None:
+    try:
+        for _ in items:
+            boom()
+            x = 1
+            break
+        x = "outside"
+    except ValueError:
+        reveal_type(x)  # E: revealed type: Literal[1] # E: `x` may be uninitialized
+
+def returning_body(xs: list[int], flag: bool, flag2: bool) -> None:
+    if flag2:
+        x = 1
+        return
+    try:
+        for _ in xs:
+            boom()
+            if flag:
+                continue
+            x = []
+            return
+    except ValueError:
+        pass
+    x.append(1)  # E: `x` may be uninitialized
+    reveal_type(x)  # E: revealed type: list[int]
+
+def returning_body_with_break(xs: list[int], flag: bool, flag2: bool) -> None:
+    for _ in xs:
+        if flag2:
+            break
+        if flag:
+            x = []
+            continue
+        x = "dead"
+        return
+    x.append(1)  # E: `x` may be uninitialized
+    reveal_type(x)  # E: revealed type: list[Unknown]
+
+def break_before_dead_binding(xs: list[int]) -> None:
+    for i in xs:
+        break
+        x = []  # E: This code is unreachable
+    x.append(1)  # E: `x` may be uninitialized
+    reveal_type(x)  # E: revealed type: list[int]
+
+def conditional_break_then_return(xs: list[int], c: bool) -> None:
+    for i in xs:
+        if c:
+            break
+        x = []
+        return
+    x.append(1)  # E: `x` may be uninitialized
+    reveal_type(x)  # E: revealed type: list[int]
 "#,
 );
 
