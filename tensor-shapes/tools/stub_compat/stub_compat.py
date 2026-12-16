@@ -18,7 +18,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import cast, NotRequired, TypedDict
+from typing import cast, Literal, NotRequired, TypedDict
 
 from resolved_compat import (
     ordinary_contract,
@@ -59,6 +59,9 @@ class ModuleExports(TypedDict):
     wildcard_complete: bool
 
 
+ExportVerdict = Literal["bad", "missing", "wildcard-only", "ambiguous"]
+
+
 class ExportGap(TypedDict):
     name: str
     kind: str
@@ -66,13 +69,14 @@ class ExportGap(TypedDict):
     source: str
     upstream_diagnostics: NotRequired[list[Diagnostic]]
     overlay_diagnostics: NotRequired[list[Diagnostic]]
-    verdict: NotRequired[Verdict]
+    verdict: NotRequired[ExportVerdict]
 
 
 class ModuleAudit(TypedDict):
     upstream_origin: str
     overlay_origin: str
     uses_upstream_fallback: bool
+    upstream_fallback_names: list[str]
     upstream_public_names: int
     upstream_wildcard_names: int
     wildcard_complete: bool
@@ -423,6 +427,33 @@ def export_gap_evidence(
     return gaps
 
 
+def export_gap_verdict(
+    gap: ExportGap,
+    overlay: ModuleExports,
+    before: list[Diagnostic],
+    after: list[Diagnostic],
+) -> ExportVerdict:
+    if any(d["severity"] == "error" for d in before):
+        return "ambiguous"
+    new_errors = {d["name"] for d in after if d["severity"] == "error"}
+    wildcard = gap["kind"] == "missing-wildcard-export"
+    expected = (
+        {"unknown-name"}
+        if wildcard
+        else MISSING_ERRORS | {"missing-import", "implicit-import", "implicit-reexport"}
+    )
+    # Losing the public contract matters even if this checker permits the
+    # name to be imported implicitly.
+    lost_public = gap["kind"] == "no-longer-public" and not new_errors
+    if not lost_public and not (new_errors and new_errors <= expected):
+        return "ambiguous"
+    if not gap["upstream_export"]["public"]:
+        return "wildcard-only"
+    if gap["name"] not in overlay["direct"]:
+        return "missing"
+    return "bad"
+
+
 def audit_module(
     pyrefly: str, envs: tuple[Environment, Environment], module: str, config: Path
 ) -> ModuleAudit:
@@ -453,32 +484,27 @@ def audit_module(
     for gap, before, after in zip(gaps, base, shaped, strict=True):
         gap["upstream_diagnostics"] = before
         gap["overlay_diagnostics"] = after
-        old_errors = {d["name"] for d in before if d["severity"] == "error"}
-        new_errors = {d["name"] for d in after if d["severity"] == "error"}
-        # A binding that is still available as an implicit import has lost its
-        # public contract even if the current checker permits the import.
-        expected = (
-            {"unknown-name"}
-            if gap["kind"] == "missing-wildcard-export"
-            else {
-                "missing-import",
-                "missing-attribute",
-                "missing-module-attribute",
-                "implicit-import",
-                "implicit-reexport",
-            }
-        )
-        lost_public = gap["kind"] == "no-longer-public" and not new_errors
-        gap["verdict"] = (
-            "bad"
-            if not old_errors
-            and (lost_public or bool(new_errors) and new_errors <= expected)
-            else "ambiguous"
-        )
+        gap["verdict"] = export_gap_verdict(gap, new_exports, before, after)
+    shared_public_names = sorted(
+        name
+        for name, entry in old_exports["direct"].items()
+        if entry["public"]
+        and name in new_exports["direct"]
+        and new_exports["direct"][name]["public"]
+    )
     return {
         "upstream_origin": old_origin,
         "overlay_origin": new_origin,
         "uses_upstream_fallback": fallback,
+        "upstream_fallback_names": [
+            name
+            for name in shared_public_names
+            if fallback
+            or (
+                new_exports["direct"][name]["from_module"] == f"<upstream>.{module}"
+                and new_exports["direct"][name]["from_name"] is None
+            )
+        ],
         "upstream_public_names": sum(
             e["public"] for e in old_exports["direct"].values()
         ),
@@ -486,13 +512,7 @@ def audit_module(
         "wildcard_complete": old_exports["wildcard_complete"]
         and new_exports["wildcard_complete"],
         "gaps": gaps,
-        "shared_public_names": sorted(
-            name
-            for name, entry in old_exports["direct"].items()
-            if entry["public"]
-            and name in new_exports["direct"]
-            and new_exports["direct"][name]["public"]
-        ),
+        "shared_public_names": shared_public_names,
         "symbol_outcomes": {},
     }
 
@@ -609,7 +629,7 @@ def compare(
             counts = audit["symbol_outcomes"]
             counts[finding.verdict] = counts.get(finding.verdict, 0) + 1
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "origins": origins,
         "module_outcomes": {
             module: dict(

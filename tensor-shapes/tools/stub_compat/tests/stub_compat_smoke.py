@@ -112,12 +112,16 @@ class CompatibilityIntegrationTest(unittest.TestCase):
             [(g["name"], g["kind"], g["verdict"]) for g in audits["sample"]["gaps"]],
             [
                 ("former_public", "no-longer-public", "bad"),
-                ("lost", "missing-reexport", "bad"),
-                ("vanished", "missing-name", "bad"),
+                ("lost", "missing-reexport", "missing"),
+                ("vanished", "missing-name", "missing"),
                 ("kept", "missing-wildcard-export", "bad"),
             ],
         )
         self.assertTrue(audits["sample.detail"]["uses_upstream_fallback"])
+        self.assertEqual(
+            audits["sample.detail"]["upstream_fallback_names"],
+            ["former_public", "lost"],
+        )
         self.assertEqual(audits["sample.detail"]["gaps"], [])
 
     def test_module_discovers_callable_and_inherited_members_by_default(self) -> None:
@@ -221,7 +225,10 @@ class CompatibilityIntegrationTest(unittest.TestCase):
             )
         modules = cast(dict[str, ModuleAudit], report["modules"])
         self.assertEqual(modules["sample"]["gaps"], [])
-        self.assertIn("forwarded", modules["sample"]["shared_public_names"])
+        self.assertEqual(
+            modules["sample"]["shared_public_names"], ["Wrapper", "forwarded"]
+        )
+        self.assertEqual(modules["sample"]["upstream_fallback_names"], ["forwarded"])
         symbols = cast(dict[str, dict[str, object]], report["symbols"])
         self.assertEqual(symbols["sample.Wrapper.lost"]["verdict"], "bad")
         self.assertEqual(
@@ -230,8 +237,8 @@ class CompatibilityIntegrationTest(unittest.TestCase):
                 for g in modules["sample.legacy"]["gaps"]
             ],
             [
-                ("vanished", "missing-name", "bad"),
-                ("Optional", "missing-wildcard-export", "bad"),
-                ("vanished", "missing-wildcard-export", "bad"),
+                ("vanished", "missing-name", "missing"),
+                ("Optional", "missing-wildcard-export", "wildcard-only"),
+                ("vanished", "missing-wildcard-export", "missing"),
             ],
         )

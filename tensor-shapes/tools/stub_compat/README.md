@@ -20,15 +20,26 @@ python3.12 tensor-shapes/tools/stub_compat/stub_compat.py \
 
 Each module report separates missing definitions, missing re-exports, names
 that are still accessible but no longer public, and losses from `import *`.
-Reports include the resolved paths (including upstream fallback) and a small
-repro plus diagnostics for each candidate. An unresolved `__all__` is not
-scored for wildcard losses. By default, the audit also compares shared public
-symbols and discovers public members of exported classes, including inherited
-members and protocol dunders. It checks callable signatures and looks for
-incompatible reads or writes of scalar attributes. Unsupported contracts are
-reported as ambiguous; constructor contracts, synthesized members, and nested
-classes are not recursively inventoried. Use `--exports-only` to skip the
-automatically discovered symbol and member checks.
+`upstream_fallback_names` lists public names supplied by either whole-module
+fallback or a `# pyrefly: partial` shape module. These names are not gaps.
+
+Export findings have their own verdicts in `module_outcomes` (report schema 2):
+
+- `missing`: a public module-level name is absent from the combined surface.
+  This is a coverage finding, not automatically a defect in a ported API.
+- `wildcard-only`: a lost wildcard name was not a public named export upstream.
+- `bad`: a name still exists, but lost a public named or wildcard export.
+- `ambiguous`: the evidence did not establish the export loss.
+
+Reports include the resolved paths and a small repro plus diagnostics for each
+candidate. An unresolved `__all__` is not scored for wildcard losses. The audit
+does not guess which absent names would benefit from shape types. By default,
+it also compares shared public symbols and discovers public members of exported
+classes, including inherited members and protocol dunders. It checks callable
+signatures and looks for incompatible reads or writes of scalar attributes.
+Unsupported contracts are reported as ambiguous; constructor contracts,
+synthesized members, and nested classes are not recursively inventoried. Use
+`--exports-only` to skip the automatically discovered symbol and member checks.
 
 Use `--targets tensor-shapes/tools/stub_compat/numpy_probes.toml` with or without
 `--module` for focused signature comparisons. A `[[target]]` names a module and
@@ -43,8 +54,9 @@ per symbol:
 
 - `good`: Pyrefly verifies assignment to the upstream callable contract in
   the supported ordinary single-signature fragment.
-- `bad`: an upstream-accepted witness failed with the overlay. The report
-  includes the source and both diagnostics.
+- `bad`: a member on a replaced class is missing, or the overlay rejects an
+  upstream-accepted call or attribute access. The report includes the source
+  and both diagnostics.
 - `ambiguous`: the tool could not establish coverage. Clean samples alone do
   not count as proof. This includes many overloaded, generic, and shape-aware
   signatures in this pilot.
