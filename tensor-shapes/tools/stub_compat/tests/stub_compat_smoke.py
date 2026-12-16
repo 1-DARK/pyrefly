@@ -185,3 +185,53 @@ class CompatibilityIntegrationTest(unittest.TestCase):
         self.assertIn(
             "_api.Child.version", str(results["sample.Child.version"]["witnesses"])
         )
+
+    def test_partial_shape_module_fallback_is_not_a_missing_export(self) -> None:
+        with TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            base, overlay = root / "base", root / "overlay"
+            original, shaped = base / "sample", overlay / "sample-shape-stubs"
+            for package in (original, shaped):
+                package.mkdir(parents=True)
+            (original / "py.typed").touch()
+            (shaped / "py.typed").write_text("partial\n", encoding="utf-8")
+            (original / "__init__.py").write_text(
+                "def forwarded(x: int) -> int: return x\n"
+                "class Wrapper:\n"
+                "    def lost(self) -> int: return 0\n",
+                encoding="utf-8",
+            )
+            (shaped / "__init__.pyi").write_text(
+                "# pyrefly: partial\nclass Wrapper: ...\n", encoding="utf-8"
+            )
+            (original / "legacy.py").write_text(
+                "from typing import Optional\nvanished = 1\n", encoding="utf-8"
+            )
+            (shaped / "legacy.pyi").touch()
+            report = compare(
+                os.environ["STUB_COMPAT_PYREFLY"],
+                (
+                    Environment("3.12", (base,), base),
+                    Environment("3.12", (overlay, base), overlay),
+                ),
+                [],
+                [],
+                root,
+                modules=["sample", "sample.legacy"],
+            )
+        modules = cast(dict[str, ModuleAudit], report["modules"])
+        self.assertEqual(modules["sample"]["gaps"], [])
+        self.assertIn("forwarded", modules["sample"]["shared_public_names"])
+        symbols = cast(dict[str, dict[str, object]], report["symbols"])
+        self.assertEqual(symbols["sample.Wrapper.lost"]["verdict"], "bad")
+        self.assertEqual(
+            [
+                (g["name"], g["kind"], g["verdict"])
+                for g in modules["sample.legacy"]["gaps"]
+            ],
+            [
+                ("vanished", "missing-name", "bad"),
+                ("Optional", "missing-wildcard-export", "bad"),
+                ("vanished", "missing-wildcard-export", "bad"),
+            ],
+        )
