@@ -2039,6 +2039,9 @@ struct RaiseRegion {
     /// The first raise point recorded after the statement's body, once the body is bound.
     body_end: Option<u32>,
     has_finally: bool,
+    /// Whether an `except` clause of the `try` statement handles every exception its body raises,
+    /// so the statements outside see none of them.
+    catches_all: bool,
 }
 
 /// The state the `except` clauses of a `try` statement start from (see
@@ -3529,7 +3532,7 @@ impl Scopes {
     }
 
     /// Start keeping the raise points of a `try` statement whose fork has just started.
-    pub(crate) fn enter_raise_region(&mut self, has_finally: bool) {
+    pub(crate) fn enter_raise_region(&mut self, has_finally: bool, catches_all: bool) {
         let scope = self.current_mut();
         let fork = scope
             .forks
@@ -3551,6 +3554,7 @@ impl Scopes {
             first,
             body_end: None,
             has_finally,
+            catches_all,
         });
     }
 
@@ -3869,10 +3873,13 @@ impl Scopes {
         let start = outermost.start;
         let first = innermost.first;
         // The exception passes the `finally` bodies of the statements it reaches, and not those
-        // of the statements the jump left, which ran before it.
+        // of the statements the jump left, which ran before it. One that a `try` statement's body
+        // raises under a bare `except` clause reaches no statement outside.
         let reach = regions
             .iter()
-            .rposition(|region| region.has_finally)
+            .rposition(|region| {
+                region.has_finally || (region.catches_all && region.body_end.is_none())
+            })
             .unwrap_or(0) as u32;
         scope.flow.record_raise_point(
             start,
@@ -4328,6 +4335,24 @@ impl Scopes {
 
     fn iter_rev(&self) -> impl ExactSizeIterator<Item = &Scope> {
         self.scopes.iter().map(|node| &node.scope).rev()
+    }
+
+    /// Whether `name` here is the builtin that the `builtins` module defines: the innermost scope
+    /// whose static table has the name holds it as that builtin, or no scope has it and the
+    /// module that the builtins come from is `builtins`, and no body in the module declares the
+    /// name `global`, which may bind it in the module.
+    pub(crate) fn is_builtins_name(
+        &self,
+        name: &Name,
+        lookup: &dyn LookupExport,
+        current_module: ModuleName,
+    ) -> bool {
+        let module = match self.iter_rev().find_map(|scope| scope.stat.0.get(name)) {
+            Some(static_info) => static_info.implicit_import_module(),
+            None => builtin_module_for_name(lookup, current_module, name),
+        };
+        module == Some(ModuleName::builtins())
+            && !self.scopes.first().scope.captured_writes.contains(name)
     }
 
     fn iter_rev_mut(&mut self) -> impl ExactSizeIterator<Item = &mut Scope> {

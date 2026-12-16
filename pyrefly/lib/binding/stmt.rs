@@ -141,6 +141,83 @@ use crate::export::definitions::MutableCaptureKind;
 use crate::export::special::SpecialExport;
 use crate::state::loader::FindingOrError;
 
+/// The exception classes that the `builtins` module defines, so that trying an `except` clause
+/// that names them cannot raise. Some exist only in some versions or on some platforms, which
+/// `Scopes::is_builtins_name` checks.
+const BUILTIN_EXCEPTIONS: &[&str] = &[
+    "ArithmeticError",
+    "AssertionError",
+    "AttributeError",
+    "BaseException",
+    "BaseExceptionGroup",
+    "BlockingIOError",
+    "BrokenPipeError",
+    "BufferError",
+    "BytesWarning",
+    "ChildProcessError",
+    "ConnectionAbortedError",
+    "ConnectionError",
+    "ConnectionRefusedError",
+    "ConnectionResetError",
+    "DeprecationWarning",
+    "EOFError",
+    "EncodingWarning",
+    "EnvironmentError",
+    "Exception",
+    "ExceptionGroup",
+    "FileExistsError",
+    "FileNotFoundError",
+    "FloatingPointError",
+    "FutureWarning",
+    "GeneratorExit",
+    "IOError",
+    "ImportError",
+    "ImportWarning",
+    "IndentationError",
+    "IndexError",
+    "InterruptedError",
+    "IsADirectoryError",
+    "KeyError",
+    "KeyboardInterrupt",
+    "LookupError",
+    "MemoryError",
+    "ModuleNotFoundError",
+    "NameError",
+    "NotADirectoryError",
+    "NotImplementedError",
+    "OSError",
+    "OverflowError",
+    "PendingDeprecationWarning",
+    "PermissionError",
+    "ProcessLookupError",
+    "PythonFinalizationError",
+    "RecursionError",
+    "ReferenceError",
+    "ResourceWarning",
+    "RuntimeError",
+    "RuntimeWarning",
+    "StopAsyncIteration",
+    "StopIteration",
+    "SyntaxError",
+    "SyntaxWarning",
+    "SystemError",
+    "SystemExit",
+    "TabError",
+    "TimeoutError",
+    "TypeError",
+    "UnboundLocalError",
+    "UnicodeDecodeError",
+    "UnicodeEncodeError",
+    "UnicodeError",
+    "UnicodeTranslateError",
+    "UnicodeWarning",
+    "UserWarning",
+    "ValueError",
+    "Warning",
+    "WindowsError",
+    "ZeroDivisionError",
+];
+
 /// Special import function names. These are runtime functions that dynamically import
 /// thrift types or other Python modules. We recognize them so we can synthesize
 /// equivalent import bindings for type checking.
@@ -2809,7 +2886,34 @@ impl<'a> BindingsBuilder<'a> {
                     self.scopes.enter_try_with_finally();
                 }
                 self.start_fork_and_branch(x.range);
-                self.scopes.enter_raise_region(has_finally);
+                // A bare `except:` clause handles every exception that the body raises, and so
+                // does one for the builtin `BaseException`. `except Exception:` lets through what
+                // is not an `Exception`, such as the `SystemExit` that `sys.exit()` raises, so it
+                // handles only some, and so, here, does a tuple. The clauses are tried in order,
+                // and trying one raises where evaluating its expression raises or gives something
+                // other than exception classes, which leaves the statement before the later
+                // clauses are tried. So a clause handles every exception only after clauses that
+                // name builtin exception classes, alone or in tuples.
+                let is_builtin_exception = |ty: &Expr| {
+                    matches!(ty, Expr::Name(name) if BUILTIN_EXCEPTIONS.contains(&name.id.as_str())
+                        && self.scopes.is_builtins_name(&name.id, self.lookup, self.module_info.name()))
+                };
+                let catches_all = !x.is_star
+                    && x.handlers
+                        .iter()
+                        .map(|ExceptHandler::ExceptHandler(handler)| handler.type_.as_deref())
+                        .take_while(|ty| {
+                            ty.is_none_or(|ty| match ty {
+                                Expr::Tuple(tuple) => tuple.elts.iter().all(is_builtin_exception),
+                                _ => is_builtin_exception(ty),
+                            })
+                        })
+                        .any(|ty| {
+                            ty.is_none_or(
+                                |ty| matches!(ty, Expr::Name(name) if name.id == "BaseException"),
+                            )
+                        });
+                self.scopes.enter_raise_region(has_finally, catches_all);
 
                 // We branch before the body, conservatively assuming that any statement can fail
                 // entry -> try -> else -> finally

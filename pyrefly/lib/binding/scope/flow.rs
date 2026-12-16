@@ -403,15 +403,24 @@ impl ScopeFlow {
                 return;
             }
         }
-        let log = self
-            .last_raise
-            .map_or(start, |parent| self.raise_points[parent as usize].log);
+        // The point descends from the nearest earlier point on the path that every statement it
+        // reaches also sees. An earlier point that the exception reaches from fewer statements,
+        // past a `finally` body or an `except` clause that handles every exception, is not one
+        // of the points that the statements outside see, so this point's delta has the names
+        // written since that earlier point's own parent.
+        let mut parent = self.last_raise;
+        while let Some(earlier) = parent
+            && self.raise_points[earlier as usize].reach.start > reach.start
+        {
+            parent = self.raise_points[earlier as usize].parent;
+        }
+        let log = parent.map_or(start, |parent| self.raise_points[parent as usize].log);
         let delta = self
             .written_since_log(log)
             .map(|id| (id, self.slots[id.index()].info.clone()))
             .collect();
         self.raise_points.push(RaisePoint {
-            parent: self.last_raise,
+            parent,
             log: self.log.len(),
             delta,
             reach,

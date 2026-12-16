@@ -2710,3 +2710,279 @@ def f(a: bool) -> None:
             assert_type(x, Literal[5, 6, 29])
 "#,
 );
+
+// A bare `except` clause handles every exception that its `try` statement's body raises, so the
+// handlers of an enclosing `try` statement do not see the states there.
+testcase!(
+    test_bare_except_hides_body_raises_from_enclosing_handlers,
+    r#"
+from typing import Literal, assert_type
+
+def g() -> None: ...
+
+def f() -> None:
+    x = 0
+    try:
+        try:
+            g()
+        except:
+            pass
+        x = 1
+        g()
+    except ValueError:
+        assert_type(x, Literal[1])
+"#,
+);
+
+// So does an `except` clause for the builtin `BaseException`, while one for `Exception` does not,
+// since `SystemExit` and `KeyboardInterrupt` are not `Exception`s, and neither does a tuple, whose
+// matching raises `TypeError` when one of its entries is not an exception class.
+testcase!(
+    test_base_exception_hides_body_raises_from_enclosing_handlers,
+    r#"
+from typing import Literal, assert_type
+
+def g() -> None: ...
+
+def base_exception() -> None:
+    x = 0
+    try:
+        try:
+            g()
+        except BaseException:
+            pass
+        x = 1
+        g()
+    except ValueError:
+        assert_type(x, Literal[1])
+
+def base_exception_as_name() -> None:
+    x = 0
+    try:
+        try:
+            g()
+        except BaseException as e:
+            pass
+        x = 1
+        g()
+    except ValueError:
+        assert_type(x, Literal[1])
+
+def base_exception_in_tuple() -> None:
+    x = 0
+    try:
+        try:
+            g()
+        except (ValueError, BaseException):
+            pass
+        x = 1
+        g()
+    except ValueError:
+        assert_type(x, Literal[0, 1])
+
+def exception() -> None:
+    x = 0
+    try:
+        try:
+            g()
+        except Exception:
+            pass
+        x = 1
+        g()
+    except ValueError:
+        assert_type(x, Literal[0, 1])
+"#,
+);
+
+// Trying an `except` clause raises where evaluating its expression raises or gives something other
+// than exception classes, and that exception leaves the statement before the later clauses are
+// tried. So a later clause that handles every exception does not handle what the body raises,
+// unless the clauses before it name builtin exception classes. Where evaluating the expression
+// raises, as for an unset name or an attribute, that is a raise point with the body's states.
+testcase!(
+    test_catch_all_after_clause_that_may_raise_does_not_hide_body_raises,
+    r#"
+from typing import Literal, assert_type
+
+def g() -> None: ...
+
+class Errors:
+    custom: type[Exception]
+
+not_a_class = 1
+
+def tuple_with_non_class() -> None:
+    x = 0
+    try:
+        try:
+            g()
+        except (ValueError, 1):  # E: Expected a type form, got instance of `Literal[1]`
+            pass
+        except:
+            pass
+        x = 1
+        g()
+    except TypeError:
+        assert_type(x, Literal[0, 1])
+
+def unset_name() -> None:
+    x = 0
+    try:
+        try:
+            g()
+        except Missing:  # E: Could not find name `Missing`
+            pass
+        except:
+            pass
+        x = 1
+        g()
+    except NameError:
+        assert_type(x, Literal[0, 1])
+
+def attribute(errors: Errors) -> None:
+    x = 0
+    try:
+        try:
+            g()
+        except errors.custom:
+            pass
+        except:
+            pass
+        x = 1
+        g()
+    except AttributeError:
+        assert_type(x, Literal[0, 1])
+
+def class_parameter(kind: type[Exception]) -> None:
+    x = 0
+    try:
+        try:
+            g()
+        except kind:
+            pass
+        except:
+            pass
+        x = 1
+        g()
+    except TypeError:
+        assert_type(x, Literal[0, 1])
+
+def name_of_non_class() -> None:
+    x = 0
+    try:
+        try:
+            g()
+        except not_a_class:  # E: Expected a type form, got instance of `int`
+            pass
+        except BaseException:
+            pass
+        x = 1
+        g()
+    except TypeError:
+        assert_type(x, Literal[0, 1])
+
+def builtin_classes_first() -> None:
+    x = 0
+    try:
+        try:
+            g()
+        except ValueError:
+            pass
+        except (KeyError, TypeError):
+            pass
+        except:
+            pass
+        x = 1
+        g()
+    except ValueError:
+        assert_type(x, Literal[1])
+"#,
+);
+
+// A name `BaseException` that the module binds is not the builtin, so its clause is an ordinary
+// handler.
+testcase!(
+    test_shadowed_base_exception_does_not_hide_body_raises,
+    r#"
+from typing import Literal, assert_type
+
+class BaseException(Exception): ...
+
+def g() -> None: ...
+
+def f() -> None:
+    x = 0
+    try:
+        try:
+            g()
+        except BaseException:
+            pass
+        x = 1
+        g()
+    except ValueError:
+        assert_type(x, Literal[0, 1])
+"#,
+);
+
+// A function that declares `BaseException` `global` may bind it in the module, so the name is not
+// known to be the builtin, and its clause is an ordinary handler.
+testcase!(
+    test_base_exception_that_a_function_rebinds_does_not_hide_body_raises,
+    r#"
+from typing import Literal, assert_type
+
+def g() -> None: ...
+
+def install() -> None:
+    global BaseException
+    BaseException = RuntimeError
+
+def f() -> None:
+    x = 0
+    try:
+        try:
+            g()
+        except BaseException:
+            pass
+        x = 1
+        g()
+    except ValueError:
+        assert_type(x, Literal[0, 1])
+"#,
+);
+
+// A raise point after a body whose raise points a bare `except` clause hides has the names that
+// the body wrote before them, which no point that the enclosing handlers see records otherwise.
+testcase!(
+    test_raise_point_after_hidden_raise_points_has_their_writes,
+    r#"
+from typing import Literal, assert_type
+
+def g() -> None: ...
+
+def in_else() -> None:
+    x = 0
+    try:
+        try:
+            x = 1
+            g()
+        except:
+            pass
+        else:
+            g()
+    except ValueError:
+        assert_type(x, Literal[1])
+
+def after_try() -> None:
+    x = 0
+    try:
+        x = 1
+        try:
+            g()
+        except:
+            pass
+        g()
+    except ValueError:
+        assert_type(x, Literal[1])
+"#,
+);
