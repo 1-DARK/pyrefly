@@ -22,7 +22,8 @@ use serde_json::Value;
 use crate::environment::environment::PythonEnvironment;
 use crate::environment::interpreter_query::editable_paths;
 
-pub(super) fn discover(interpreter: &Path) -> Option<PythonEnvironment> {
+/// Return the files that prevented static discovery, if it could not complete.
+pub(super) fn discover(interpreter: &Path) -> Result<PythonEnvironment, Vec<PathBuf>> {
     if [
         "PYTHONHOME",
         "PYTHONPATH",
@@ -33,12 +34,16 @@ pub(super) fn discover(interpreter: &Path) -> Option<PythonEnvironment> {
     .iter()
     .any(|name| env::var_os(name).is_some_and(|value| !value.is_empty()))
     {
-        return None;
+        return Err(Vec::new());
     }
-    read_venv(&interpreter.absolutize())
+    let mut fallback_pth_files = Vec::new();
+    read_venv(&interpreter.absolutize(), &mut fallback_pth_files).ok_or(fallback_pth_files)
 }
 
-fn read_venv(interpreter: &Path) -> Option<PythonEnvironment> {
+fn read_venv(
+    interpreter: &Path,
+    fallback_pth_files: &mut Vec<PathBuf>,
+) -> Option<PythonEnvironment> {
     let bin = interpreter.parent()?;
     let root = bin.parent()?;
     if !bin.ends_with("bin") || bin.join("pyvenv.cfg").exists() {
@@ -134,9 +139,9 @@ fn read_venv(interpreter: &Path) -> Option<PythonEnvironment> {
         if !site_packages.is_dir() {
             continue;
         }
-        add_site_packages(&site_packages, &mut paths)?;
+        add_site_packages(&site_packages, &mut paths, fallback_pth_files)?;
     }
-    if paths.is_empty() {
+    if paths.is_empty() || !fallback_pth_files.is_empty() {
         return None;
     }
     // Match the query's filtering of sys.path. Metadata is still read from the
@@ -163,7 +168,11 @@ fn read_venv(interpreter: &Path) -> Option<PythonEnvironment> {
 /// Read literal paths in `site` order. Never partially apply an executable hook:
 /// Python must compute the complete path, including any changes to precedence.
 /// See https://pyrefly.org/en/docs/configuration/#path-configuration-files.
-fn add_site_packages(site: &Path, paths: &mut Vec<PathBuf>) -> Option<()> {
+fn add_site_packages(
+    site: &Path,
+    paths: &mut Vec<PathBuf>,
+    fallback_pth_files: &mut Vec<PathBuf>,
+) -> Option<()> {
     if has_sitecustomize(site)? {
         return None;
     }
@@ -186,37 +195,49 @@ fn add_site_packages(site: &Path, paths: &mut Vec<PathBuf>) -> Option<()> {
     }
     files.sort_unstable();
     for file in files {
-        let mut contents = fs::read_to_string(site.join(file)).ok()?;
-        if !contents.is_ascii() {
-            return None; // Let Python apply its version- and locale-dependent decoding.
+        let file = site.join(file);
+        if add_pth_paths(site, &file, paths).is_none() {
+            // Some distributions expose the same site directory via both lib and lib64.
+            let file = file.canonicalize().unwrap_or(file);
+            if !fallback_pth_files.contains(&file) {
+                fallback_pth_files.push(file);
+            }
         }
-        // Text-mode input in Python normalizes lone CR as well as CRLF.
-        if contents.contains('\r') {
-            contents = contents.replace("\r\n", "\n").replace('\r', "\n");
+    }
+    Some(())
+}
+
+fn add_pth_paths(site: &Path, file: &Path, paths: &mut Vec<PathBuf>) -> Option<()> {
+    let mut contents = fs::read_to_string(file).ok()?;
+    if !contents.is_ascii() {
+        return None; // Let Python apply its version- and locale-dependent decoding.
+    }
+    // Text-mode input in Python normalizes lone CR as well as CRLF.
+    if contents.contains('\r') {
+        contents = contents.replace("\r\n", "\n").replace('\r', "\n");
+    }
+    if contents
+        .bytes()
+        .any(|b| b.is_ascii_control() && !matches!(b, b'\t' | b'\n'))
+    {
+        return None;
+    }
+    for line in contents.lines() {
+        if line.starts_with('#') || line.trim().is_empty() {
+            continue;
         }
-        if contents
-            .bytes()
-            .any(|b| b.is_ascii_control() && !matches!(b, b'\t' | b'\n'))
-        {
+        if line.starts_with("import ") || line.starts_with("import\t") {
             return None;
         }
-        for line in contents.lines() {
-            if line.starts_with('#') || line.trim().is_empty() {
-                continue;
-            }
-            if line.starts_with("import ") || line.starts_with("import\t") {
-                return None;
-            }
-            let path = Path::new(line.trim_end()).absolutize_from(site);
-            if paths.contains(&path) || !path.try_exists().ok()? {
-                continue;
-            }
-            // Archives and other non-directory paths can supply startup hooks too.
-            if !path.is_dir() || has_sitecustomize(&path)? {
-                return None;
-            }
-            paths.push(path);
+        let path = Path::new(line.trim_end()).absolutize_from(site);
+        if paths.contains(&path) || !path.try_exists().ok()? {
+            continue;
         }
+        // Archives and other non-directory paths can supply startup hooks too.
+        if !path.is_dir() || has_sitecustomize(&path)? {
+            return None;
+        }
+        paths.push(path);
     }
     Some(())
 }
@@ -302,9 +323,11 @@ mod tests {
         )
         .unwrap();
 
-        assert!(read_venv(&python).is_none());
+        let mut fallback_pth_files = Vec::new();
+        assert!(read_venv(&python, &mut fallback_pth_files).is_none());
+        assert!(fallback_pth_files.is_empty());
         fs::write(stdlib.join("os.py"), "").unwrap();
-        let env = read_venv(&python).unwrap();
+        let env = read_venv(&python, &mut fallback_pth_files).unwrap();
         assert_eq!(
             env.interpreter_site_package_path,
             std::slice::from_ref(&site)
@@ -314,7 +337,7 @@ mod tests {
 
         // A client explicitly requesting a query must not prevent a later client
         // from reading this layout from disk, even when Python could not run.
-        if let Some(expected) = discover(&python) {
+        if let Ok(expected) = discover(&python) {
             let (_, error) = PythonEnvironment::get_interpreter_env(
                 &python,
                 EnvironmentDiscovery::QueryInterpreter,
@@ -326,8 +349,10 @@ mod tests {
             assert_eq!(actual, expected);
         }
 
-        fs::write(site.join("startup.pth"), "import startup\n").unwrap();
-        assert!(read_venv(&python).is_none());
+        let startup = site.join("startup.pth");
+        fs::write(&startup, "import startup\n").unwrap();
+        assert!(read_venv(&python, &mut fallback_pth_files).is_none());
+        assert_eq!(fallback_pth_files, [startup]);
     }
 
     #[test]
@@ -342,12 +367,16 @@ mod tests {
         fs::write(site.join("a.pth"), "# comment\r\n\rfirst \t\rmissing\r\n").unwrap();
         fs::write(site.join(".hidden.pth"), "import hidden\n").unwrap();
         let mut paths = Vec::new();
-        add_site_packages(site, &mut paths).unwrap();
+        let mut fallback_pth_files = Vec::new();
+        add_site_packages(site, &mut paths, &mut fallback_pth_files).unwrap();
         assert_eq!(paths, [site.to_path_buf(), first, second]);
+        assert!(fallback_pth_files.is_empty());
 
-        for executable in ["import startup", "import\tstartup"] {
-            fs::write(site.join("c.pth"), executable).unwrap();
-            assert!(add_site_packages(site, &mut Vec::new()).is_none());
-        }
+        let c = site.join("c.pth");
+        let d = site.join("d.pth");
+        fs::write(&d, "import\tstartup").unwrap();
+        fs::write(&c, "import startup").unwrap();
+        add_site_packages(site, &mut paths, &mut fallback_pth_files).unwrap();
+        assert_eq!(fallback_pth_files, [c, d]);
     }
 }

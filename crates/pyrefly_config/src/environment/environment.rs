@@ -10,6 +10,7 @@ use std::fmt::Display;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::LazyLock;
+use std::time::Instant;
 
 use itertools::Itertools;
 use pyrefly_python::sys_info::PythonPlatform;
@@ -20,6 +21,7 @@ use serde::Deserialize;
 use serde::Serialize;
 use serde_with::skip_serializing_none;
 use starlark_map::small_map::SmallMap;
+use tracing::debug;
 
 #[cfg(target_os = "linux")]
 use crate::environment::discovery;
@@ -187,21 +189,46 @@ impl PythonEnvironment {
     ) -> (PythonEnvironment, Option<anyhow::Error>) {
         let mut registry = INTERPRETER_ENV_REGISTRY.lock();
         let cached = registry.entry(interpreter.to_path_buf()).or_default();
+        #[cfg(target_os = "linux")]
+        let mut fallback_pth_files = Vec::new();
+        #[cfg(not(target_os = "linux"))]
+        let fallback_pth_files: Vec<PathBuf> = Vec::new();
         if discovery_mode == EnvironmentDiscovery::PreferDisk {
-            #[cfg(target_os = "linux")]
-            if cached.from_disk.is_none()
-                && cached.from_query.as_ref().is_none_or(Result::is_err)
-                && let Some(env) = discovery::discover(interpreter)
-            {
-                Self::cache_interpreter_stdlib_path(env.interpreter_stdlib_path.clone());
-                cached.from_disk = Some(env);
-            }
             if let Some(env) = &cached.from_disk {
                 return (env.clone(), None);
             }
+            #[cfg(target_os = "linux")]
+            if cached.from_query.as_ref().is_none_or(Result::is_err) {
+                match discovery::discover(interpreter) {
+                    Ok(env) => {
+                        Self::cache_interpreter_stdlib_path(env.interpreter_stdlib_path.clone());
+                        cached.from_disk = Some(env.clone());
+                        return (env, None);
+                    }
+                    Err(files) => fallback_pth_files = files,
+                }
+            }
         }
         match cached.from_query.get_or_insert_with(|| {
-            Self::get_env_from_interpreter(interpreter).map_err(|e| {
+            let start = (discovery_mode == EnvironmentDiscovery::PreferDisk
+                && !cfg!(target_arch = "wasm32"))
+            .then(Instant::now);
+            let result = Self::get_env_from_interpreter(interpreter);
+            if let Some(start) = start {
+                let reason = if fallback_pth_files.is_empty() {
+                    "unsupported Python environment layout or startup settings"
+                } else {
+                    "could not apply .pth files from disk"
+                };
+                debug!(
+                    interpreter = %interpreter.display(),
+                    reason,
+                    elapsed_ms = start.elapsed().as_secs_f64() * 1000.0,
+                    pth_files = ?fallback_pth_files,
+                    "Queried Python after disk discovery fallback. Omit --verbose to hide this message, or use --run-python-for-environment to request the query explicitly."
+                );
+            }
+            result.map_err(|e| {
                 format!("Failed to query interpreter at {}, falling back to default Python environment settings\n{}", interpreter.display(), e)
             })
         }) {

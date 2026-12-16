@@ -1921,6 +1921,10 @@ A line starting with `import` followed by a space or tab runs Python code. If Py
 sees such a line, it queries the interpreter instead of guessing what the code does.
 Python runs its startup hooks, then Pyrefly reads the resulting search path. This
 preserves changes such as a hook putting a directory ahead of other import locations.
+With `--verbose`, Pyrefly logs why it used the interpreter, how long the query took,
+and the names of any `.pth` files that prevented disk discovery. Omit `--verbose`
+to hide this message. Explicitly [requesting the interpreter query](#run-python-for-environment)
+also avoids the message, because there is no automatic fallback.
 
 </Since>
 
