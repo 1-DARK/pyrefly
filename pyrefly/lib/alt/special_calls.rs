@@ -17,11 +17,14 @@ use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_python::ast::Ast;
 use pyrefly_python::dunder;
 use pyrefly_types::callable::Param;
+use pyrefly_types::callable::ParamList;
 use pyrefly_types::callable::Params;
+use pyrefly_types::callable::Required;
 use pyrefly_types::callable::unexpected_keyword;
 use pyrefly_types::class::Class;
 use pyrefly_types::display::TypeDisplayContext;
 use pyrefly_types::env::TypeEnv;
+use pyrefly_types::function::Function;
 use pyrefly_types::function::FunctionKind;
 use pyrefly_types::known_class::KnownClass;
 use pyrefly_types::literal::Lit;
@@ -46,7 +49,10 @@ use crate::alt::answers_solver::AnswersSolver;
 use crate::alt::callable::CallArg;
 use crate::alt::callable::CallKeyword;
 use crate::alt::callable::CallValue;
+use crate::alt::callable::CallWithTypes;
 use crate::alt::expr::ExprOptions;
+use crate::alt::expr::MAX_TUPLE_LENGTH;
+use crate::alt::expr::TypeOrExpr;
 use crate::alt::shape_extension::is_int_tuple_bound;
 use crate::alt::solve::TypeFormContext;
 use crate::alt::types::class_metadata::ProtocolMetadata;
@@ -58,7 +64,162 @@ use crate::error::context::TypeCheckContext;
 use crate::error::context::TypeCheckKind;
 use crate::solver::solver::SubsetError;
 
+#[derive(Clone, Copy)]
+enum StructFormatType {
+    Bool,
+    Bytes,
+    ByteChar,
+    Complex,
+    Float,
+    Int,
+}
+
+/// The count on `s` and `p` gives the byte width of one field. Padding produces no fields.
+/// Unsupported formats and large tuples retain the typeshed signature.
+fn parse_struct_format(format: &[u8]) -> Option<Vec<StructFormatType>> {
+    let (native, format) = match format {
+        [b'@', rest @ ..] => (true, rest),
+        [b'=' | b'<' | b'>' | b'!', rest @ ..] => (false, rest),
+        _ => (true, format),
+    };
+    let mut fields = Vec::new();
+    let mut repeat: Option<usize> = None;
+    for &code in format {
+        let field = match code {
+            b'0'..=b'9' => {
+                repeat = Some(
+                    repeat
+                        .unwrap_or(0)
+                        .checked_mul(10)?
+                        .checked_add(usize::from(code - b'0'))?,
+                );
+                continue;
+            }
+            b'x' => {
+                repeat = None;
+                continue;
+            }
+            b'c' => StructFormatType::ByteChar,
+            b'b' | b'B' | b'h' | b'H' | b'i' | b'I' | b'l' | b'L' | b'q' | b'Q' => {
+                StructFormatType::Int
+            }
+            b'n' | b'N' | b'P' if native => StructFormatType::Int,
+            b'?' => StructFormatType::Bool,
+            b'e' | b'f' | b'd' => StructFormatType::Float,
+            b'F' | b'D' => StructFormatType::Complex,
+            b's' | b'p' => {
+                repeat = None;
+                StructFormatType::Bytes
+            }
+            _ if code.is_ascii_whitespace() && repeat.is_none() => continue,
+            _ => return None,
+        };
+        let count = repeat.take().unwrap_or(1);
+        if count > MAX_TUPLE_LENGTH - fields.len() {
+            return None;
+        }
+        fields.extend(iter::repeat_n(field, count));
+    }
+    repeat.is_none().then_some(fields)
+}
+
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
+    /// Specialize only the part of the signature determined by the format.
+    pub(crate) fn specialize_struct_signature<'a>(
+        &self,
+        func: &mut Function,
+        args: &mut [CallArg<'a>],
+        call: &'a CallWithTypes,
+        errors: &ErrorCollector,
+    ) {
+        let packing = match func.metadata.kind {
+            FunctionKind::StructPack | FunctionKind::StructPackInto => true,
+            FunctionKind::StructUnpack
+            | FunctionKind::StructUnpackFrom
+            | FunctionKind::StructIterUnpack => false,
+            _ => return,
+        };
+        let Some(arg) = args.first_mut() else {
+            return;
+        };
+        // The call checker can reuse the inferred type of the first argument.
+        *arg = call.call_arg(arg, self, errors);
+        let format = match arg {
+            CallArg::Arg(value) => match value.as_type_or_expr() {
+                TypeOrExpr::Type(ty, _) => Some(ty),
+                TypeOrExpr::Expr(_) => None,
+            },
+            CallArg::Star(value, _) => match value.as_type_or_expr() {
+                TypeOrExpr::Type(Type::Tuple(Tuple::Concrete(items)), _) => items.first(),
+                _ => None,
+            },
+        };
+        let Some(Type::Literal(lit)) = format else {
+            return;
+        };
+        let format = match &lit.value {
+            Lit::Str(s) => s.as_bytes(),
+            Lit::Bytes(b) => b,
+            _ => return,
+        };
+        let Some(fields) = parse_struct_format(format) else {
+            return;
+        };
+
+        if packing {
+            let Params::List(params) = &mut func.signature.params else {
+                return;
+            };
+            let [fixed @ .., Param::Varargs(_, Type::Any(_))] = params.items() else {
+                return;
+            };
+            let mut specialized = fixed.to_vec();
+            specialized.extend(fields.into_iter().map(|field| {
+                let ty = match field {
+                    StructFormatType::Bool => self.stdlib.object().clone().to_type(),
+                    StructFormatType::ByteChar => self.stdlib.bytes().clone().to_type(),
+                    StructFormatType::Bytes => self.union(
+                        self.stdlib.bytes().clone().to_type(),
+                        self.stdlib.bytearray().clone().to_type(),
+                    ),
+                    StructFormatType::Int => self.stdlib.supports_index().clone().to_type(),
+                    StructFormatType::Float => self.union(
+                        self.stdlib.supports_float().clone().to_type(),
+                        self.stdlib.supports_index().clone().to_type(),
+                    ),
+                    StructFormatType::Complex => self.unions(vec![
+                        self.stdlib.supports_complex().clone().to_type(),
+                        self.stdlib.supports_float().clone().to_type(),
+                        self.stdlib.supports_index().clone().to_type(),
+                    ]),
+                };
+                Param::PosOnly(None, ty, Required::Required)
+            }));
+            *params = ParamList::new(specialized);
+        } else {
+            let values = fields
+                .into_iter()
+                .map(|field| {
+                    match field {
+                        StructFormatType::Bool => self.stdlib.bool(),
+                        StructFormatType::Bytes | StructFormatType::ByteChar => self.stdlib.bytes(),
+                        StructFormatType::Complex => self.stdlib.complex(),
+                        StructFormatType::Float => self.stdlib.float(),
+                        StructFormatType::Int => self.stdlib.int(),
+                    }
+                    .clone()
+                    .to_type()
+                })
+                .collect();
+            let tuple = self.heap.mk_concrete_tuple(values);
+            func.signature.ret = if matches!(func.metadata.kind, FunctionKind::StructIterUnpack) {
+                self.stdlib.iterator(tuple).to_type()
+            } else {
+                tuple
+            };
+        }
+    }
+
     /// Interpret an arbitrary expression as a shape without trusting unvalidated type variables.
     /// A valid type variable contributes the shape constraints from its normalized upper bound.
     fn assert_shape_input_to_int_tuple(&self, ty: &Type) -> Option<IntTuple> {

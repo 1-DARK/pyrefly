@@ -56,6 +56,9 @@ pub struct Stdlib {
     bytearray: StdlibResult<ClassType>,
     float: StdlibResult<ClassType>,
     complex: StdlibResult<ClassType>,
+    supports_index: StdlibResult<ClassType>,
+    supports_float: StdlibResult<ClassType>,
+    supports_complex: StdlibResult<ClassType>,
     decimal: StdlibResult<ClassType>,
     date: StdlibResult<ClassType>,
     datetime: StdlibResult<ClassType>,
@@ -249,6 +252,9 @@ impl Stdlib {
             bytearray: lookup_concrete(builtins, "bytearray"),
             float: lookup_concrete(builtins, "float"),
             complex: lookup_concrete(builtins, "complex"),
+            supports_index: lookup_concrete(typing, "SupportsIndex"),
+            supports_float: lookup_concrete(typing, "SupportsFloat"),
+            supports_complex: lookup_concrete(typing, "SupportsComplex"),
             decimal: lookup_concrete(ModuleName::from_str("decimal"), "Decimal"),
             date: lookup_concrete(ModuleName::from_str("datetime"), "date"),
             datetime: lookup_concrete(ModuleName::from_str("datetime"), "datetime"),
@@ -414,6 +420,18 @@ impl Stdlib {
 
     pub fn complex(&self) -> &ClassType {
         Self::primitive(&self.complex)
+    }
+
+    pub fn supports_index(&self) -> &ClassType {
+        Self::primitive(&self.supports_index)
+    }
+
+    pub fn supports_float(&self) -> &ClassType {
+        Self::primitive(&self.supports_float)
+    }
+
+    pub fn supports_complex(&self) -> &ClassType {
+        Self::primitive(&self.supports_complex)
     }
 
     pub fn decimal(&self) -> &ClassType {

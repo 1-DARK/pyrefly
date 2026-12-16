@@ -3849,7 +3849,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         self.expand_mut(&mut callee.ty);
         let django_call = self.django_call(&callee.ty);
         let call = CallWithTypes::new();
-        let (args, kws) = if callee.ty.is_union() || django_call.is_some() {
+        let (mut args, kws) = if callee.ty.is_union() || django_call.is_some() {
             // If we have a union we will distribute over it, and end up duplicating each function call.
             (
                 callee
@@ -4179,13 +4179,16 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     while let Expr::Named(named) = callee_func {
                         callee_func = &named.value;
                     }
-                    let target = self.resolve_call_target_or_error(
+                    let mut target = self.resolve_call_target_or_error(
                         ty.clone(),
                         CallStyle::FreeForm,
                         callee_func.range(),
                         errors,
                         None,
                     );
+                    if let CallTarget::Function(TargetWithTParams(_, func)) = &mut target {
+                        self.specialize_struct_signature(func, &mut args, &call, errors);
+                    }
                     // Match check_for_deprecated_call's function reference check: each
                     // branch reports it at its own range. Property and `__call__`
                     // deprecations still need call-site checks, and call inference
