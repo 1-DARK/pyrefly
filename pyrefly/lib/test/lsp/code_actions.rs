@@ -1526,7 +1526,7 @@ fn quickfix_narrow_optional_attribute_receiver() {
 
 def f(x: T | None) -> None:
     x.y
-#   ^
+#     ^
 "#,
         )],
         get_test_report,

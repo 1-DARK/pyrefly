@@ -543,6 +543,57 @@ w = (
 "#,
 );
 
+testcase!(
+    bug = "An ignore on the receiver suppresses a missing member",
+    test_multiline_missing_member_ignore,
+    TestEnv::new().enable_unused_ignore_errors(),
+    r#"
+class C:
+    def __init__(self, value: int) -> None: ...
+
+C(
+    "wrong",  # type: ignore
+).missing
+
+C(
+    0,  # type: ignore
+).missing
+
+C(
+    0,
+).missing  # type: ignore
+"#,
+);
+
+testcase!(
+    bug = "An ignore in the body suppresses an invalid ParamSpec signature",
+    test_multiline_paramspec_ignore,
+    r#"
+from typing import Callable, ParamSpec
+P = ParamSpec("P")
+Q = ParamSpec("Q")
+
+def only_args(
+    callback: Callable[P, int],
+    *args: P.args,
+) -> None:
+    value: int = "wrong"  # type: ignore
+
+def only_kwargs(
+    callback: Callable[P, int],
+    **kwargs: P.kwargs,  # type: ignore
+) -> None: ...
+
+def mismatched(
+    a: Callable[P, int],
+    b: Callable[Q, int],
+    *args: P.args,
+    **kwargs: Q.kwargs,
+) -> None:
+    value: int = "wrong"  # type: ignore
+"#,
+);
+
 // A comment past the end of the diagnostic's range is not a suppression for it, which
 // is what mypy and ty do as well.
 testcase!(
