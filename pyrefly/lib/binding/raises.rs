@@ -358,7 +358,8 @@ impl Op {
     /// rare, as measured on real code.
     pub(crate) fn records(self) -> bool {
         match self {
-            // Reading or deleting a name records no point.
+            // A read or deletion of a name is resolved by whether the name may be unset (see
+            // `BindingsBuilder::operation_raise`) before it gets here.
             Op::Expression(raise) => match raise {
                 Raise::Never | Raise::IfUnset => false,
                 Raise::Certain | Raise::Assumed => true,

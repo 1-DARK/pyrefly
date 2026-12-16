@@ -2642,7 +2642,7 @@ class C:
         def meth(self): pass
 class D:
     try:
-        pass
+        int()
     except ImportError:
         def meth(self): pass
 class E:

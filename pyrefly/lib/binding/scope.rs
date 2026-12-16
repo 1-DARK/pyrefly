@@ -37,6 +37,7 @@ use ruff_python_ast::BoolOp;
 use ruff_python_ast::Expr;
 use ruff_python_ast::ExprAttribute;
 use ruff_python_ast::ExprBoolOp;
+use ruff_python_ast::ExprContext;
 use ruff_python_ast::ExprName;
 use ruff_python_ast::ExprUnaryOp;
 use ruff_python_ast::ExprYield;
@@ -108,6 +109,7 @@ use crate::binding::narrow::ExcludedNonePairs;
 use crate::binding::narrow::NarrowOp;
 use crate::binding::narrow::NarrowOps;
 use crate::binding::raises::Op;
+use crate::binding::raises::Raise;
 use crate::binding::raises::raise_flags;
 use crate::binding::scope::flow::Delta;
 use crate::binding::scope::flow::Mark;
@@ -1893,12 +1895,9 @@ struct FinallyExit {
 /// `finally` blocks see the states where those may raise (see `RaisePoint`).
 #[derive(Clone, Debug)]
 struct RaiseRegion {
-    /// The mark at the start of the statement's fork.
-    #[expect(
-        dead_code,
-        reason = "The `except` and `finally` joins read it in a later diff."
-    )]
+    /// The mark at the start of the statement's fork, and the facts of the path there.
     mark: Mark,
+    facts: PathFacts,
     /// The length of the undo log when the outermost open statement started.
     start: usize,
     /// The first raise point recorded in the statement.
@@ -1907,6 +1906,13 @@ struct RaiseRegion {
     body_end: Option<u32>,
     has_finally: bool,
 }
+
+/// The state the `except` clauses of a `try` statement start from (see
+/// `BindingsBuilder::join_raise_points_for_handlers`): the join of the states where the body may
+/// raise, as a delta from the start of the fork. `None` if nothing in the body may raise, so the
+/// clauses run only on an asynchronous exception: they are dead for types, from the start of the
+/// statement, but not reported as unreachable.
+pub(crate) struct HandlerStart(Option<Delta>);
 
 /// A `try` statement with a `finally` body whose body, `else` clause or `except` clauses we're
 /// in.
@@ -2994,11 +3000,12 @@ impl Scopes {
     /// Start keeping the raise points of a `try` statement whose fork has just started.
     pub(crate) fn enter_raise_region(&mut self, has_finally: bool) {
         let scope = self.current_mut();
-        let mark = scope
+        let fork = scope
             .forks
             .last()
-            .expect("the fork of the `try` statement is open")
-            .mark;
+            .expect("the fork of the `try` statement is open");
+        let mark = fork.mark;
+        let facts = fork.base.clone();
         let start = match scope.raise_regions.first() {
             Some(outermost) => outermost.start,
             None => scope.flow.start_raise_points(mark),
@@ -3008,6 +3015,7 @@ impl Scopes {
         let scope = self.current_mut();
         scope.raise_regions.push(RaiseRegion {
             mark,
+            facts,
             start,
             first,
             body_end: None,
@@ -3037,6 +3045,91 @@ impl Scopes {
             .expect("`exit_raise_region` must match `enter_raise_region`");
         if scope.raise_regions.is_empty() {
             scope.flow.clear_raise_points();
+        }
+    }
+
+    /// The states where the innermost `try` statement with raise points may raise, as its
+    /// `except` clauses see them (the raise points of its body, if `body_only`) or its `finally`
+    /// body does (all of them), given as paths from the mark at the start of its fork: in the
+    /// `k`-th path, each name takes the `k`-th of the values it has at those points, or its last
+    /// if it has fewer. Empty if no raise point reaches the clauses or body.
+    ///
+    /// A name has the value of each point whose delta has it. A point's delta also has every
+    /// name its path wrote since the nearest earlier point of the statement, or since its start
+    /// for the first point on a path, a root. So a name keeps its value from the start at some
+    /// point exactly when some root's delta lacks it, which keeps the join linear in the deltas.
+    fn raise_paths(&self, body_only: bool) -> Vec<Delta> {
+        let scope = self.current();
+        let depth = (scope.raise_regions.len() - 1) as u32;
+        let region = scope
+            .raise_regions
+            .last()
+            .expect("`raise_paths` must be called in a `try` statement with raise points");
+        let end = if body_only {
+            region
+                .body_end
+                .expect("the clauses start once the body is bound")
+        } else {
+            scope.flow.raise_point_count()
+        };
+        let mut roots = 0;
+        // For each name, its values at the points, and the number of roots that have it.
+        let mut values: SmallMap<NameId, (Vec<Option<FlowInfo>>, usize)> = SmallMap::new();
+        for point in scope.flow.raise_points(region.first, end) {
+            if !point.reach.contains(&depth) {
+                continue;
+            }
+            let is_root = point.parent.is_none_or(|parent| parent < region.first);
+            roots += usize::from(is_root);
+            for (id, info) in &point.delta {
+                let (infos, rooted) = values.entry(*id).or_default();
+                *rooted += usize::from(is_root);
+                if !infos.contains(info) {
+                    infos.push(info.clone());
+                }
+            }
+        }
+        if roots == 0 {
+            return Vec::new();
+        }
+        for (id, (infos, rooted)) in values.iter_mut() {
+            if *rooted < roots {
+                let start = scope
+                    .flow
+                    .get_at(region.mark, *id)
+                    .map(|(info, stamp)| scope.seen_at(region.mark, *id, info, stamp).into_owned());
+                if !infos.contains(&start) {
+                    infos.push(start);
+                }
+            }
+        }
+        let width = values
+            .values()
+            .map(|(infos, _)| infos.len())
+            .max()
+            .unwrap_or(1);
+        (0..width)
+            .map(|k| Delta {
+                entries: values
+                    .iter()
+                    .map(|(id, (infos, _))| (*id, infos[k.min(infos.len() - 1)].clone()))
+                    .collect(),
+                facts: region.facts.clone(),
+            })
+            .collect()
+    }
+
+    /// Start an `except` clause from the state `start`, at the start of its statement's fork,
+    /// where the current flow is.
+    pub(crate) fn start_handler(&mut self, start: &HandlerStart) {
+        let flow = &mut self.current_mut().flow;
+        match &start.0 {
+            Some(delta) => {
+                for (id, info) in &delta.entries {
+                    flow.write(*id, info.clone());
+                }
+            }
+            None => flow.facts.has_terminated = true,
         }
     }
 
@@ -3084,6 +3177,30 @@ impl Scopes {
     fn raise_point_after_jump(&mut self, op: Op, depth: usize) {
         if op.records() {
             self.record_raise_point(Some(depth));
+        }
+    }
+
+    /// How reading or deleting (`ctx`) `name` in the current scope may raise, which it does
+    /// exactly when the name is unset: for certain when it is a name of the scope that no path has
+    /// set. A class body reads a name it has not set from the enclosing scopes, but deletes it from
+    /// its own namespace.
+    pub(crate) fn unset_name_raise(&self, name: &Name, ctx: ExprContext) -> Raise {
+        let scope = self.current();
+        let reads_enclosing =
+            matches!(scope.kind, ScopeKind::Class(_)) && !matches!(ctx, ExprContext::Del);
+        let is_own = !reads_enclosing
+            && scope.stat.0.get(name).is_some_and(|info| {
+                !matches!(
+                    info.style,
+                    StaticStyle::MutableCapture(_)
+                        | StaticStyle::MergeableImport
+                        | StaticStyle::ImplicitImport(_)
+                )
+            });
+        match scope.flow_info(Hashed::new(name)) {
+            Some(info) if info.initialized() != InitializationStatus::Uninitialized => Raise::Never,
+            _ if is_own => Raise::Certain,
+            _ => Raise::Never,
         }
     }
 
@@ -7838,6 +7955,33 @@ impl<'a> BindingsBuilder<'a> {
                 .collect();
             self.merge_flow(fork.base, branches, fork.range, MergeStyle::Exclusive, None);
         }
+    }
+
+    /// The state the `except` clauses of the innermost `try` statement with raise points start
+    /// from: the join of the states where its body may raise, keyed by `range`, as a delta from
+    /// the start of the statement's fork, where the current flow is.
+    pub(crate) fn join_raise_points_for_handlers(&mut self, range: TextRange) -> HandlerStart {
+        let paths = self.scopes.raise_paths(true);
+        let Some(first) = paths.first() else {
+            return HandlerStart(None);
+        };
+        let base = first.facts.clone();
+        let paths = paths
+            .into_iter()
+            .map(|delta| (delta, Unwritten::AtMark))
+            .collect();
+        self.merge_flow(base, paths, range, MergeStyle::Exclusive, None);
+        let scope = self.scopes.current_mut();
+        let mark = scope
+            .forks
+            .last()
+            .expect("the fork of the `try` statement is open")
+            .mark;
+        let entries = scope.flow.take_since(mark);
+        HandlerStart(Some(Delta {
+            entries,
+            facts: mem::take(&mut scope.flow.facts),
+        }))
     }
 
     /// Finish an exhaustive fork (one that does not include the base flow),

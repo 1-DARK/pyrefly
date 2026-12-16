@@ -817,17 +817,24 @@ impl<'a> BindingsBuilder<'a> {
     }
 
     /// Execute through the expr, ensuring every name has a binding.
-    /// Bind the expression `x`, and record the raise point of its own operation, which runs once
-    /// its operands are evaluated (see `raise_flags`). An annotation whose evaluation is
-    /// postponed raises nothing here.
+    /// Bind the expression `x`, and record the raise point of its own operation (see
+    /// `operation_raise`). An annotation whose evaluation is postponed raises nothing here.
     pub(crate) fn ensure_expr(&mut self, x: &mut Expr, usage: &mut Usage) {
-        let raise = if self.scopes.in_raise_region() && !usage.is_postponed() {
-            raise_flags(x).operation
-        } else {
+        let raise = if usage.is_postponed() {
             Raise::Never
+        } else {
+            self.operation_raise(x)
         };
+        // A name's read raises in the state where the name is unset, before its lookup marks it
+        // set. Every other operation raises once its operands are evaluated.
+        let is_name = matches!(x, Expr::Name(_));
+        if is_name {
+            self.scopes.raise_point(Op::Expression(raise));
+        }
         let after = self.ensure_expr_and_operands(x, usage);
-        self.scopes.raise_point(Op::Expression(raise));
+        if !is_name {
+            self.scopes.raise_point(Op::Expression(raise));
+        }
         match after {
             AfterOperation::Continue => {}
             AfterOperation::Narrow(ops, range) => {
@@ -1221,6 +1228,24 @@ impl<'a> BindingsBuilder<'a> {
             }
         }
         AfterOperation::Continue
+    }
+
+    /// How the operation `x` performs once its operands are evaluated may raise here, with a
+    /// read or deletion of a name resolved by whether the name may be unset (see
+    /// `Scopes::unset_name_raise`), which must be decided before the name's lookup marks it set.
+    /// `Raise::Never` outside a `try` statement whose blocks see the states where it may raise.
+    #[inline]
+    pub(crate) fn operation_raise(&self, x: &Expr) -> Raise {
+        if !self.scopes.in_raise_region() {
+            return Raise::Never;
+        }
+        match raise_flags(x).operation {
+            Raise::IfUnset => match x {
+                Expr::Name(x) => self.scopes.unset_name_raise(&x.id, x.ctx),
+                _ => unreachable!("only reading or deleting a name raises if the name is unset"),
+            },
+            raise => raise,
+        }
     }
 
     fn check_private_attribute_usage(&mut self, attr: &ExprAttribute) {

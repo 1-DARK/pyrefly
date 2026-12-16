@@ -422,7 +422,7 @@ def try_middle() -> int:
         v = 0
     except ValueError:
         pass
-    return v
+    return v  # E: is not assignable to declared return type
 
 def prefix_return() -> int:
     v = 0

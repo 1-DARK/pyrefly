@@ -461,6 +461,12 @@ impl<'a> BindingsBuilder<'a> {
                 self.insert_binding_current(msg, Binding::UsageLink(LinkedKey::Expect(idx)));
                 true
             }
+            // Without a message, the path on which the test is false is written only for the
+            // raise point, inside a `try` statement.
+            None if static_test != Some(true) && self.scopes.in_raise_region() => {
+                self.write_test_path(bound.false_path, NarrowUseLocation::End(assert_range));
+                true
+            }
             None => false,
         };
         if on_false_path && static_test != Some(true) {
@@ -1280,6 +1286,8 @@ impl<'a> BindingsBuilder<'a> {
                     };
                     let mut delete_idx = self.declare_current_idx(Key::Delete(target.range()));
                     if let Expr::Name(name) = &target {
+                        let raise = self.operation_raise(&target);
+                        self.scopes.raise_point(Op::Expression(raise));
                         self.ensure_expr_name(name, delete_idx.usage());
                         self.scopes.mark_as_deleted(&name.id);
                     } else {
@@ -1689,6 +1697,11 @@ impl<'a> BindingsBuilder<'a> {
                         let mut assigned = self
                             .declare_current_idx(Key::Definition(ShortIdentifier::expr_name(name)));
                         // Make sure the name is already initialized - it's current value is part of AugAssign semantics.
+                        let read = self.operation_raise(&Expr::Name(ExprName {
+                            ctx: ExprContext::Load,
+                            ..name.clone()
+                        }));
+                        self.scopes.raise_point(Op::Expression(read));
                         self.ensure_expr_name(name, assigned.usage());
                         self.ensure_expr(&mut x.value, assigned.usage());
                         // The operator runs once the value is evaluated.
@@ -2400,12 +2413,19 @@ impl<'a> BindingsBuilder<'a> {
                 }
                 self.stmts(x.orelse, parent);
                 self.finish_branch();
+                // The `except` clauses see the states where the body may raise.
+                let handler_start = x.handlers.first().map(|first| {
+                    self.join_raise_points_for_handlers(TextRange::empty(first.start()))
+                });
 
                 // The exception classes of the clauses seen so far, which decide whether a
                 // later clause can still be reached.
                 let mut preceding: Vec<Idx<Key>> = Vec::new();
                 for h in x.handlers {
                     self.start_branch();
+                    if let Some(start) = &handler_start {
+                        self.scopes.start_handler(start);
+                    }
                     let range = h.range();
                     let h = h.except_handler().unwrap(); // Only one variant for now
                     let catches = match (&h.name, h.type_) {

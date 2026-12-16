@@ -3453,6 +3453,7 @@ class A:
 class B:
     x: str
 try:
+    int()
     C = A
 except:
     C = B

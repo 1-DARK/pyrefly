@@ -80,10 +80,6 @@ pub(super) struct Mark {
 pub(super) struct RaisePoint {
     /// The previous raise point on the path, if one was recorded since the outermost open `try`
     /// statement with raise points started.
-    #[expect(
-        dead_code,
-        reason = "The `except` and `finally` joins read it in a later diff."
-    )]
     pub(super) parent: Option<u32>,
     /// The length of the undo log when the point was recorded.
     log: usize,
@@ -354,6 +350,11 @@ impl ScopeFlow {
             reach,
         });
         self.last_raise = Some((self.raise_points.len() - 1) as u32);
+    }
+
+    /// The raise points recorded from `start` to `end`.
+    pub(super) fn raise_points(&self, start: u32, end: u32) -> &[RaisePoint] {
+        &self.raise_points[start as usize..end as usize]
     }
 
     /// The number of raise points recorded so far.

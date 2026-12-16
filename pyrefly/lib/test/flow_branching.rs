@@ -1751,7 +1751,7 @@ def after_class(x: int | None, y: int | None):
 );
 
 testcase!(
-    bug = "Exception paths can lose writes to ordinary and relation-derived narrows.",
+    bug = "Suppressed exception paths can lose writes to ordinary and relation-derived narrows.",
     test_none_relations_shared_exception_flow_limit,
     r#"
 from contextlib import suppress
@@ -1764,8 +1764,8 @@ def ordinary_except(y: int | None, flag: bool):
             y = None
             raise ValueError()
     except ValueError:
-        assert_type(y, int)
-        return y + 1
+        assert_type(y, int | None)
+        return y + 1  # E: `+` is not supported between `None` and `Literal[1]`
 
 def related_except(x: int | None, y: int | None, flag: bool):
     if x is None and y is None:
@@ -1776,8 +1776,8 @@ def related_except(x: int | None, y: int | None, flag: bool):
             y = None
             raise ValueError()
     except ValueError:
-        assert_type(y, int)
-        return y + 1
+        assert_type(y, int | None)
+        return y + 1  # E: `+` is not supported between `None` and `Literal[1]`
 
 def ordinary_with(y: int | None, flag: bool):
     assert y is not None
@@ -1865,6 +1865,7 @@ testcase!(
 from typing import assert_type, Literal
 
 try:
+    int()
     x = 1
 except:
     x = 2
@@ -2020,7 +2021,7 @@ class Exception1(Exception): pass
 class Exception2(Exception): pass
 
 try:
-    pass
+    int()
 except* int as e1:  # E: Invalid exception class
     reveal_type(e1)  # E: revealed type: ExceptionGroup[int]
 except* Exception as e2:
@@ -2029,19 +2030,35 @@ except* Exception as e2:
 # Each of the remaining clauses catches a subclass of `Exception`, so they need their
 # own `try` statements to stay reachable.
 try:
-    pass
+    int()
 except* ExceptionGroup as e3:  # E: Exception handler annotation in `except*` clause may not extend `BaseExceptionGroup`
     assert_type(e3, ExceptionGroup[ExceptionGroup])
 
 try:
-    pass
+    int()
 except* (Exception1, Exception2) as e4:
     assert_type(e4, ExceptionGroup[Exception1 | Exception2])
 
 try:
-    pass
+    int()
 except* Exception1 as e5:
     assert_type(e5, ExceptionGroup[Exception1])
+"#,
+);
+
+// A `try` body with no raise point reaches none of its handlers, so a handler is unreachable code,
+// which is checked only for name errors.
+testcase!(
+    test_handler_of_body_without_raise_point_is_unreachable,
+    r#"
+from typing import reveal_type
+
+try:
+    pass
+except Exception as e:
+    reveal_type(e)
+    x: int = "s"
+    undefined_name  # E: Could not find name `undefined_name`
 "#,
 );
 
@@ -2308,6 +2325,7 @@ testcase!(
 from typing import assert_type, Literal
 
 try:
+    int()
     x = 1
 except:
     x = 2
@@ -2331,6 +2349,163 @@ finally:
     x = 3
 
 assert_type(x, Literal[3])
+"#,
+);
+
+testcase!(
+    test_try_handler_sees_states_at_raise_points,
+    r#"
+from typing import Literal, assert_type
+
+def may_fail() -> None: ...
+
+def f() -> None:
+    state = 0
+    try:
+        may_fail()
+        may_fail()
+        state = "changed"
+        may_fail()
+        state = "unseen"
+    except Exception:
+        assert_type(state, Literal[0, "changed"])
+"#,
+);
+
+// Storing a literal, a set local or a display of those, an identity test, `not`, `and` and `or`
+// over those, and iterating a display of literals cannot raise. The handler is then dead for
+// types, but it is not reported as unreachable: an asynchronous exception could still run it.
+testcase!(
+    test_try_operations_that_cannot_raise,
+    r#"
+from typing import Literal, assert_type
+
+def f(value: int | None) -> None:
+    state = 0
+    try:
+        state = 1
+        pair = (state, "label")
+        if value is None:
+            state = 2
+        if not (value is None) and True:
+            state = 3
+        for _ in [0, 1]:
+            state = 4
+    except Exception:
+        state = 5
+    assert_type(state, Literal[4])
+"#,
+);
+
+testcase!(
+    test_try_operations_that_may_raise,
+    r#"
+from typing import Literal, assert_type
+
+class Holder:
+    value: int
+
+def truth(flag: object) -> None:
+    state = 0
+    try:
+        if flag:
+            state = 1
+    except Exception:
+        assert_type(state, Literal[0])
+
+def attribute(holder: Holder) -> None:
+    state = 0
+    try:
+        state = holder.value
+    except Exception:
+        assert_type(state, Literal[0])
+
+def subscript(items: dict[str, int]) -> None:
+    state = 0
+    try:
+        state = items["key"]
+    except KeyError:
+        assert_type(state, Literal[0])
+
+def builtin() -> None:
+    try:
+        RecursionError
+    except NameError:
+        pass
+"#,
+);
+
+testcase!(
+    test_try_failed_assertion_carries_negated_test,
+    r#"
+from typing import assert_type
+
+def f(value: int | None) -> None:
+    try:
+        assert value is not None
+    except AssertionError:
+        assert_type(value, None)
+"#,
+);
+
+testcase!(
+    test_try_import_binds_earlier_names_before_later_one_fails,
+    r#"
+try:
+    import os, sys
+except ImportError:
+    os  # E: `os` may be uninitialized
+    sys  # E: `sys` is uninitialized
+    os = sys = None
+"#,
+);
+
+testcase!(
+    test_try_nested_function_body_does_not_raise_into_try,
+    r#"
+from typing import Literal, assert_type
+
+def may_fail() -> None: ...
+
+def f() -> None:
+    state = 0
+    try:
+        def helper() -> None:
+            may_fail()
+        state = 1
+    except Exception:
+        assert_type(state, Literal[0])
+"#,
+);
+
+testcase!(
+    test_try_implicit_raise_points,
+    r#"
+from typing import Literal, assert_type
+
+def loop(items: list[int]) -> None:
+    state = 0
+    try:
+        for _ in items:
+            state = 1
+    except Exception:
+        assert_type(state, Literal[0, 1])
+
+def retest(flag: object) -> None:
+    state = 0
+    try:
+        while flag:
+            state = 1
+    except Exception:
+        assert_type(state, Literal[0, 1])
+
+def exit() -> None:
+    state = 0
+    try:
+        with open("data.txt"):
+            state = 1
+    except Exception:
+        assert_type(state, Literal[0, 1])
 "#,
 );
 
@@ -2395,6 +2570,7 @@ def handler_returns() -> None:
     x = 1
     try:
         x = 2
+        int()
     except ValueError:
         x = 3
         return
@@ -6092,14 +6268,10 @@ def f() -> None:
 // `Literal[False]`, `None`, or `Never` only by inference from an unannotated assignment or by
 // flow narrowing, and each is live at runtime.
 //
-// `flag_raised_in_try` is the case that reached us from the field, and it is the sharpest of
-// them: its narrowed value is not merely imprecise but wrong. An `except` handler is given
-// the state from before the `try` body, so `created` reads as `Literal[False]` even though
-// the exception can only have come from after it was set — see
-// `test_except_handler_narrows_to_state_before_try` in `narrow.rs`. Correcting that
-// narrowing will not make this case redundant. It stands for a branch whose test the flow
-// believes is settled while it is live at runtime, which this check must respect however
-// the value was arrived at.
+// `flag_raised_in_try` is the case that reached us from the field. Its handler sees `created`
+// as it is where the body raises (see `test_except_handler_sees_state_where_body_raises` in
+// `narrow.rs`); it stands for a branch whose test the flow could believe settled while it is
+// live at runtime, which this check must respect however the value was arrived at.
 testcase!(
     test_no_report_for_test_values_only_inference_settles,
     r#"

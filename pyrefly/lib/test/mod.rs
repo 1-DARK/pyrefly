@@ -38,6 +38,7 @@ mod explicit_any;
 mod factory_boy;
 mod flow_branching;
 mod flow_looping;
+mod flow_raise_points;
 mod functools;
 mod generic_basic;
 mod generic_callable_degeneracy;
