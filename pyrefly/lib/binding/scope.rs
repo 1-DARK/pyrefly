@@ -2153,14 +2153,59 @@ impl CertainSight {
     }
 }
 
-impl RaiseValues {
-    fn add(infos: &mut Vec<(Option<FlowInfo>, bool)>, info: &Option<FlowInfo>, certain: bool) {
-        match infos.iter_mut().find(|(seen, _)| seen == info) {
-            Some((_, seen_certain)) => *seen_certain |= certain,
-            None => infos.push((info.clone(), certain)),
-        }
+/// The distinct entries of a name at the raise points of a `try` statement, each with whether a
+/// certain raise point has it (see `RaiseValues`). Past `KEYED_PAST` of them, the first entry with
+/// each value and narrow is kept by those keys as well, so that adding one takes constant time
+/// however many the name has, as when a body assigns the name before each of many raise points.
+#[derive(Default)]
+struct PointValues {
+    infos: Vec<(Option<FlowInfo>, bool)>,
+    by_keys: SmallMap<Option<(Option<FlowIdx>, Option<FlowIdx>)>, usize>,
+}
+
+/// The number of entries up to which finding one among them all costs less than keeping them by
+/// their keys.
+const KEYED_PAST: usize = 8;
+
+impl PointValues {
+    fn keys(info: &Option<FlowInfo>) -> Option<(Option<FlowIdx>, Option<FlowIdx>)> {
+        info.as_ref().map(|info| {
+            (
+                info.value.as_ref().map(|value| value.idx),
+                info.narrow.as_ref().map(|narrow| narrow.idx),
+            )
+        })
     }
 
+    fn add(&mut self, info: &Option<FlowInfo>, certain: bool) {
+        let found = if self.by_keys.is_empty() {
+            self.infos.iter().position(|(seen, _)| seen == info)
+        } else {
+            match self.by_keys.get(&Self::keys(info)) {
+                Some(&first) if self.infos[first].0 == *info => Some(first),
+                // Entries with the same value and narrow but another style are rare.
+                Some(_) => self.infos.iter().position(|(seen, _)| seen == info),
+                None => None,
+            }
+        };
+        if let Some(i) = found {
+            self.infos[i].1 |= certain;
+            return;
+        }
+        self.infos.push((info.clone(), certain));
+        if !self.by_keys.is_empty() {
+            self.by_keys
+                .entry(Self::keys(info))
+                .or_insert(self.infos.len() - 1);
+        } else if self.infos.len() > KEYED_PAST {
+            for (i, (seen, _)) in self.infos.iter().enumerate() {
+                self.by_keys.entry(Self::keys(seen)).or_insert(i);
+            }
+        }
+    }
+}
+
+impl RaiseValues {
     /// The value `info` gives a name on the paths that set it, if some path does.
     fn set_part(info: &Option<FlowInfo>) -> Option<Option<FlowInfo>> {
         let info = info.as_ref()?;
@@ -3600,7 +3645,7 @@ impl Scopes {
         // assumed.
         let sight = any_assumed.then(|| CertainSight::new(&points, region.first, end));
         // For each name, its values at the points, and the number of roots that have it.
-        let mut values: SmallMap<NameId, (Vec<(Option<FlowInfo>, bool)>, usize)> = SmallMap::new();
+        let mut values: SmallMap<NameId, (PointValues, usize)> = SmallMap::new();
         for (position, (_, point, kind)) in points.iter().enumerate() {
             let certain = kind.is_certain();
             for (id, info) in &point.delta {
@@ -3609,7 +3654,7 @@ impl Scopes {
                 let seen = sight
                     .as_ref()
                     .is_some_and(|sight| sight.sees_write(position, *id));
-                RaiseValues::add(infos, info, certain || seen || unset_elsewhere(*id, info));
+                infos.add(info, certain || seen || unset_elsewhere(*id, info));
             }
         }
         let start_of = |id: NameId| {
@@ -3628,9 +3673,9 @@ impl Scopes {
                     let certain = sight.as_ref().is_none_or(|sight| sight.sees_start(id))
                         || start.as_ref().is_some_and(FlowInfo::is_settled)
                         || unset_elsewhere(id, &start);
-                    RaiseValues::add(&mut infos, &start, certain);
+                    infos.add(&start, certain);
                 }
-                (id, (infos, start))
+                (id, (infos.infos, start))
             })
             .collect();
         // The names the statement's paths wrote, which no point's path did: every point has their
@@ -7544,6 +7589,9 @@ impl<'a> BindingsBuilder<'a> {
         // termination keys of the branches that carry it, or `None` once one of them has no key.
         let mut styled_values: Vec<(FlowIdx, usize, Option<Vec<Idx<Key>>>)> =
             Vec::with_capacity(merge_branches.len());
+        // Past `KEYED_PAST` of `styled_values`, the first with each value, so that finding one
+        // takes constant time however many branches the merge has.
+        let mut styled_by_value: SmallMap<FlowIdx, usize> = SmallMap::new();
         let n_merge_branches = merge_branches.len();
         let mut n_values = 0;
         let mut n_possibly_set_branches = 0;
@@ -7703,10 +7751,22 @@ impl<'a> BindingsBuilder<'a> {
             if let Some((idx, style)) = carried
                 && !unset_unless_terminated
             {
-                if let Some((_, _, keys)) = styled_values
-                    .iter_mut()
-                    .find(|(seen, position, _)| *seen == idx && styles[*position] == style)
-                {
+                let find = |styled_values: &[(FlowIdx, usize, _)]| {
+                    styled_values
+                        .iter()
+                        .position(|(seen, position, _)| *seen == idx && styles[*position] == style)
+                };
+                let found = if styled_by_value.is_empty() {
+                    find(&styled_values)
+                } else {
+                    match styled_by_value.get(&idx) {
+                        Some(&first) if styles[styled_values[first].1] == style => Some(first),
+                        // A value with another style is rare.
+                        Some(_) => find(&styled_values),
+                        None => None,
+                    }
+                };
+                if let Some((_, _, keys)) = found.map(|i| &mut styled_values[i]) {
                     *keys = keys
                         .take()
                         .zip(merge_branch.termination_key)
@@ -7721,6 +7781,15 @@ impl<'a> BindingsBuilder<'a> {
                         merge_branch.termination_key.map(|key| vec![key]),
                     ));
                     styles.push(style);
+                    if !styled_by_value.is_empty() {
+                        styled_by_value
+                            .entry(idx)
+                            .or_insert(styled_values.len() - 1);
+                    } else if styled_values.len() > KEYED_PAST {
+                        for (i, (seen, _, _)) in styled_values.iter().enumerate() {
+                            styled_by_value.entry(*seen).or_insert(i);
+                        }
+                    }
                 }
             }
             if keeps_phi {

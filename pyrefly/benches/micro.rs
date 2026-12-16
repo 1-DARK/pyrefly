@@ -858,6 +858,87 @@ fn try_join(c: &mut Criterion) {
     group.finish();
 }
 
+/// The statements that `overwrites_with_calls` puts the writes in.
+#[derive(Clone, Copy)]
+enum RaisingStatement {
+    TryExcept,
+    TryFinally,
+    With,
+}
+
+impl RaisingStatement {
+    fn name(self) -> &'static str {
+        match self {
+            Self::TryExcept => "except",
+            Self::TryFinally => "finally",
+            Self::With => "with",
+        }
+    }
+}
+
+/// A function whose `try` body, or whose `with` body under a manager that does not suppress, binds
+/// `writes` names and then assigns one name `writes` times, each followed by a call, with an
+/// `except` clause or a `finally` body that reads that name, or a read of it after the `with`
+/// statement. With `errors`, every call passes an argument of the wrong type.
+fn overwrites_with_calls(writes: usize, statement: RaisingStatement, errors: bool) -> String {
+    let argument = if errors { "\"\"" } else { "" };
+    let names = joined(writes, "\n", |i| format!("        a{i} = {i}"));
+    let overwrites = joined(writes, "\n", |i| {
+        format!("        x = {i}\n        g({argument})")
+    });
+    let (header, after) = match statement {
+        RaisingStatement::TryExcept => ("try:", "    except Exception:\n        use(x)"),
+        RaisingStatement::TryFinally => ("try:", "    finally:\n        use(x)"),
+        RaisingStatement::With => ("with Plain():", "    use(x)"),
+    };
+    format!(
+        "class Plain:\n    def __enter__(self) -> None: ...\n    def __exit__(self, *args: object) -> None: ...\n\n\
+         def g(x: int = 0) -> None: ...\ndef use(x: int) -> None: ...\n\n\
+         def f() -> None:\n    {header}\n{names}\n{overwrites}\n{after}\n"
+    )
+}
+
+/// Joining the states where a `try` or `with` statement may raise must take time linear in its
+/// raise points when a name has a value of its own at each of them.
+fn repeated_overwrites(c: &mut Criterion) {
+    let mut group = c.benchmark_group("repeated_overwrites");
+    group.sample_size(10);
+    for writes in [1200, 4800, 19200] {
+        for statement in [
+            RaisingStatement::TryExcept,
+            RaisingStatement::TryFinally,
+            RaisingStatement::With,
+        ] {
+            for errors in [false, true] {
+                let name = format!(
+                    "{}_{writes}{}",
+                    statement.name(),
+                    if errors { "_erroring" } else { "" }
+                );
+                // Each erroring call.
+                let expected = if errors { writes } else { 0 };
+                let code = Arc::new(FileContents::from_source(overwrites_with_calls(
+                    writes, statement, errors,
+                )));
+                group.bench_function(
+                    &name,
+                    checked(
+                        || {
+                            assert_eq!(
+                                check_module(code.dupe(), "bench", BENCH_FILE),
+                                expected,
+                                "{name}"
+                            )
+                        },
+                        || check_module(code.dupe(), "bench", BENCH_FILE),
+                    ),
+                );
+            }
+        }
+    }
+    group.finish();
+}
+
 fn enum_members(c: &mut Criterion) {
     measure(c, "enum_member_reads_512", enum_member_reads(512), 0);
 }
@@ -1778,6 +1859,7 @@ criterion_group!(
     guarded_initialization,
     nested_loops,
     try_join,
+    repeated_overwrites,
     enum_members,
     enum_value_access,
     enum_exhaustiveness,
