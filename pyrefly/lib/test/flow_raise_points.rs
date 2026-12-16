@@ -8,6 +8,8 @@
 //! Where the operations in a `try` body may raise, as the `except` clauses and the `finally` body
 //! see the state there.
 
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::fmt::Write;
 
 use crate::binding::raises::Op;
@@ -1400,16 +1402,16 @@ def finally_in_clause() -> None:
 enum Construct {
     /// A `try` statement whose `except` clause catches some exceptions.
     Except,
-    /// A `try` statement with an empty `finally` body.
+    /// A `try` statement with a `finally` body.
     Finally,
-    /// A `with` statement, whose context manager's `__exit__` may raise.
+    /// A `with` statement, whose context manager's `__enter__` and `__exit__` may raise.
     With,
-    /// A `for` loop, whose fetch of the next item may raise.
+    /// A `for` loop, whose fetch of an item may raise.
     Loop,
 }
 
 /// How control leaves the innermost body after the write.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Jump {
     Break,
     Continue,
@@ -1418,147 +1420,302 @@ enum Jump {
     FallThrough,
 }
 
-impl Construct {
-    const ALL: [Construct; 4] = [
-        Construct::Except,
-        Construct::Finally,
-        Construct::With,
-        Construct::Loop,
-    ];
+/// What the `finally` bodies of a case do to the name.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FinallyBody {
+    Pass,
+    Write,
+    Delete,
+}
 
-    fn name(self) -> &'static str {
-        match self {
-            Construct::Except => "except",
-            Construct::Finally => "finally",
-            Construct::With => "with",
-            Construct::Loop => "loop",
+/// The value of the name on a path: what it holds, or held before a `finally` body deleted it,
+/// which Pyrefly keeps as its type.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct State {
+    /// `None`, or the literal integer.
+    value: Option<u8>,
+    deleted: bool,
+}
+
+type States = BTreeSet<State>;
+
+/// The states in which code completes, jumps out and raises.
+#[derive(Default)]
+struct Outcome {
+    completes: States,
+    jumps: BTreeMap<Jump, States>,
+    raises: States,
+}
+
+impl Outcome {
+    fn leaving(&self) -> States {
+        let mut states = self.completes.clone();
+        states.extend(self.raises.iter().copied());
+        self.jumps
+            .values()
+            .for_each(|jumped| states.extend(jumped.iter().copied()));
+        states
+    }
+}
+
+struct Case<'a> {
+    jump: Jump,
+    stack: &'a [Construct],
+    finally_body: FinallyBody,
+}
+
+impl Case<'_> {
+    /// How the code from the `i`-th construct on, entered in `entry`, completes, jumps out and
+    /// raises, by what Python runs: the write and the jump; a `try` statement's `except` clause,
+    /// which may catch what its body raises; its `finally` body, on every way out of the body; a
+    /// context manager's `__enter__`, then its `__exit__` on every way out of the body, either of
+    /// which may raise; and a loop's fetch of each item, which may raise, until a `break`. A
+    /// `finally` body runs once, on the join of the states it runs in. `finally_runs` gets the
+    /// states each `finally` body runs in, by construct.
+    fn outcome(&self, i: usize, entry: &States, finally_runs: &mut [States]) -> Outcome {
+        let Some(construct) = self.stack.get(i) else {
+            let written = States::from([State {
+                value: Some(1),
+                deleted: false,
+            }]);
+            let mut outcome = Outcome::default();
+            match self.jump {
+                Jump::FallThrough => outcome.completes = written,
+                Jump::Raise => outcome.raises = written,
+                jump => {
+                    outcome.jumps.insert(jump, written);
+                }
+            }
+            return outcome;
+        };
+        match construct {
+            Construct::Except => {
+                let mut outcome = self.outcome(i + 1, entry, finally_runs);
+                outcome.completes.extend(outcome.raises.iter().copied());
+                outcome
+            }
+            Construct::Finally => {
+                let body = self.outcome(i + 1, entry, finally_runs);
+                let runs = body.leaving();
+                let after = |states: &States| -> States {
+                    if states.is_empty() {
+                        return States::new();
+                    }
+                    match self.finally_body {
+                        FinallyBody::Pass => states.clone(),
+                        FinallyBody::Write => States::from([State {
+                            value: Some(2),
+                            deleted: false,
+                        }]),
+                        FinallyBody::Delete => runs
+                            .iter()
+                            .map(|state| State {
+                                deleted: true,
+                                ..*state
+                            })
+                            .collect(),
+                    }
+                };
+                let mut raises = after(&body.raises);
+                // Deleting a name that is unset raises.
+                if self.finally_body == FinallyBody::Delete {
+                    raises.extend(runs.iter().filter(|state| state.deleted).copied());
+                }
+                finally_runs[i].extend(runs.iter().copied());
+                Outcome {
+                    completes: after(&body.completes),
+                    jumps: body
+                        .jumps
+                        .iter()
+                        .map(|(jump, states)| (*jump, after(states)))
+                        .collect(),
+                    raises,
+                }
+            }
+            Construct::With => {
+                let mut outcome = self.outcome(i + 1, entry, finally_runs);
+                let exits = outcome.leaving();
+                outcome.raises.extend(entry.iter().copied());
+                outcome.raises.extend(exits);
+                outcome
+            }
+            Construct::Loop => {
+                // The states at the loop's head, until they stop growing.
+                let mut head = entry.clone();
+                loop {
+                    let mut runs = vec![States::new(); self.stack.len()];
+                    let body = self.outcome(i + 1, &head, &mut runs);
+                    let mut back = body.completes.clone();
+                    back.extend(
+                        body.jumps
+                            .get(&Jump::Continue)
+                            .into_iter()
+                            .flatten()
+                            .copied(),
+                    );
+                    let next: States = entry.union(&back).copied().collect();
+                    if next != head {
+                        head = next;
+                        continue;
+                    }
+                    for (all, run) in finally_runs.iter_mut().zip(runs) {
+                        all.extend(run);
+                    }
+                    let mut completes = head;
+                    completes.extend(body.jumps.get(&Jump::Break).into_iter().flatten().copied());
+                    let mut raises = entry.clone();
+                    raises.extend(body.raises.iter().copied());
+                    raises.extend(back);
+                    return Outcome {
+                        completes,
+                        jumps: body
+                            .jumps
+                            .into_iter()
+                            .filter(|(jump, _)| !matches!(jump, Jump::Break | Jump::Continue))
+                            .collect(),
+                        raises,
+                    };
+                }
+            }
         }
     }
 }
 
-impl Jump {
-    const ALL: [Jump; 5] = [
-        Jump::Break,
-        Jump::Continue,
-        Jump::Return,
-        Jump::Raise,
-        Jump::FallThrough,
-    ];
-
-    fn name(self) -> &'static str {
-        match self {
-            Jump::Break => "break",
-            Jump::Continue => "continue",
-            Jump::Return => "return",
-            Jump::Raise => "raise",
-            Jump::FallThrough => "fall_through",
-        }
-    }
-
-    /// Whether the `except` clause around `stack`, outermost first, sees the write before the
-    /// jump in the innermost body: whether something that may raise and reach it runs after the
-    /// write. A `raise` does. A context manager's `__exit__` runs on every way out of its body,
-    /// and a loop fetches its next item on every way back to its head. A `try` statement adds
-    /// nothing: its `except` clause may not catch what is raised, and its `finally` body is
-    /// empty.
-    fn sees_write(self, stack: &[Construct]) -> bool {
-        let has = |constructs: &[Construct], construct| constructs.contains(&construct);
-        match self {
-            Jump::Raise => true,
-            Jump::Return => has(stack, Construct::With),
-            Jump::FallThrough => has(stack, Construct::With) || has(stack, Construct::Loop),
-            // The loop the jump goes back to fetches its next item.
-            Jump::Continue => true,
-            Jump::Break => {
-                let target = stack
-                    .iter()
-                    .rposition(|construct| *construct == Construct::Loop)
-                    .expect("a `break` is in a loop");
-                let (outside, inside) = (&stack[..target], &stack[target + 1..]);
-                // The managers between the jump and the loop exit, then the code after the loop
-                // falls through the constructs around it.
-                has(inside, Construct::With)
-                    || has(outside, Construct::With)
-                    || has(outside, Construct::Loop)
-            }
-        }
+/// The error Pyrefly reports for a read or a deletion of the name in `states`, if it may be unset.
+fn unset_error(states: &States) -> &'static str {
+    if states.iter().all(|state| state.deleted) {
+        "  # E: `x` is uninitialized"
+    } else if states.iter().any(|state| state.deleted) {
+        "  # E: `x` may be uninitialized"
+    } else {
+        ""
     }
 }
 
 // Every way control leaves a body after a write, across every construct between the write and an
-// enclosing `except` clause, one or two deep: the clause sees the write exactly when something that
-// may raise runs after it (see `Jump::sees_write`). A function per case, named after its jump and
-// its constructs from the outermost one.
+// enclosing `except` clause, one or two deep, with `finally` bodies that do nothing, write the name
+// or delete it. The clause sees the name in every state in which something that may raise and
+// reach it runs (see `Case::outcome`). A function per case, named after its jump, its constructs
+// from the outermost one and what its `finally` bodies do.
 fn env_writes_before_jumps() -> TestEnv {
     let mut code = String::from(
         "from typing import Literal, assert_type\n\nclass Manager:\n    def __enter__(self) -> None: ...\n    def __exit__(self, *args: object) -> None: ...\n\ndef begin() -> None: ...\n",
     );
-    let stacks = Construct::ALL
-        .iter()
-        .map(|construct| vec![*construct])
-        .chain(
-            Construct::ALL
-                .iter()
-                .flat_map(|outer| Construct::ALL.iter().map(move |inner| vec![*outer, *inner])),
-        );
+    let constructs = [
+        (Construct::Except, "except"),
+        (Construct::Finally, "finally"),
+        (Construct::With, "with"),
+        (Construct::Loop, "loop"),
+    ];
+    let jumps = [
+        (Jump::Break, "break"),
+        (Jump::Continue, "continue"),
+        (Jump::Return, "return"),
+        (Jump::Raise, "raise"),
+        (Jump::FallThrough, "fall_through"),
+    ];
+    let finally_bodies = [
+        (FinallyBody::Pass, "pass", ""),
+        (FinallyBody::Write, "x = 2", "_write"),
+        (FinallyBody::Delete, "del x", "_delete"),
+    ];
+    let stacks = constructs.iter().map(|construct| vec![*construct]).chain(
+        constructs
+            .iter()
+            .flat_map(|outer| constructs.iter().map(move |inner| vec![*outer, *inner])),
+    );
     for stack in stacks {
-        for jump in Jump::ALL {
-            if matches!(jump, Jump::Break | Jump::Continue) && !stack.contains(&Construct::Loop) {
+        let kinds: Vec<Construct> = stack.iter().map(|(construct, _)| *construct).collect();
+        for (jump, jump_name) in jumps {
+            if matches!(jump, Jump::Break | Jump::Continue) && !kinds.contains(&Construct::Loop) {
                 continue;
             }
-            let name: Vec<&str> = [jump.name()]
-                .into_iter()
-                .chain(stack.iter().map(|construct| construct.name()))
-                .collect();
-            writeln!(
-                code,
-                "\ndef {}(items: list[int], error: Exception) -> None:\n    x = None\n    try:\n        begin()",
-                name.join("_")
-            )
-            .unwrap();
-            let mut indent = 8;
-            for construct in &stack {
-                let header = match construct {
-                    Construct::Except | Construct::Finally => "try:",
-                    Construct::With => "with Manager():",
-                    Construct::Loop => "for _ in items:",
+            for (finally_body, statement, suffix) in finally_bodies {
+                if finally_body != FinallyBody::Pass && !kinds.contains(&Construct::Finally) {
+                    continue;
+                }
+                let case = Case {
+                    jump,
+                    stack: &kinds,
+                    finally_body,
                 };
-                writeln!(code, "{:indent$}{header}", "").unwrap();
-                indent += 4;
-            }
-            writeln!(code, "{:indent$}x = 1", "").unwrap();
-            match jump {
-                Jump::Break | Jump::Continue | Jump::Return => {
-                    writeln!(code, "{:indent$}{}", "", jump.name()).unwrap()
+                let mut finally_runs = vec![States::new(); kinds.len()];
+                let begun = States::from([State {
+                    value: None,
+                    deleted: false,
+                }]);
+                let mut seen = case.outcome(0, &begun, &mut finally_runs).raises;
+                // `begin` may raise before anything else runs.
+                seen.extend(begun);
+                let names: Vec<&str> = stack.iter().map(|(_, name)| *name).collect();
+                writeln!(
+                    code,
+                    "\ndef {jump_name}_{}{suffix}(items: list[int], error: Exception) -> None:\n    x = None\n    try:\n        begin()",
+                    names.join("_")
+                )
+                .unwrap();
+                let mut indent = 8;
+                for construct in &kinds {
+                    let header = match construct {
+                        Construct::Except | Construct::Finally => "try:",
+                        Construct::With => "with Manager():",
+                        Construct::Loop => "for _ in items:",
+                    };
+                    writeln!(code, "{:indent$}{header}", "").unwrap();
+                    indent += 4;
                 }
-                Jump::Raise => writeln!(code, "{:indent$}raise error", "").unwrap(),
-                Jump::FallThrough => {}
-            }
-            for construct in stack.iter().rev() {
-                indent -= 4;
-                match construct {
-                    Construct::Except => writeln!(
-                        code,
-                        "{:indent$}except KeyError:\n{:indent$}    pass",
-                        "", ""
-                    )
-                    .unwrap(),
-                    Construct::Finally => {
-                        writeln!(code, "{:indent$}finally:\n{:indent$}    pass", "", "").unwrap()
+                writeln!(code, "{:indent$}x = 1", "").unwrap();
+                match jump {
+                    Jump::Break | Jump::Continue | Jump::Return => {
+                        writeln!(code, "{:indent$}{jump_name}", "").unwrap()
                     }
-                    Construct::With | Construct::Loop => {}
+                    Jump::Raise => writeln!(code, "{:indent$}raise error", "").unwrap(),
+                    Jump::FallThrough => {}
                 }
+                for (i, construct) in kinds.iter().enumerate().rev() {
+                    indent -= 4;
+                    match construct {
+                        Construct::Except => writeln!(
+                            code,
+                            "{:indent$}except KeyError:\n{:indent$}    pass",
+                            "", ""
+                        )
+                        .unwrap(),
+                        Construct::Finally => {
+                            let error = if finally_body == FinallyBody::Delete {
+                                unset_error(&finally_runs[i])
+                            } else {
+                                ""
+                            };
+                            writeln!(
+                                code,
+                                "{:indent$}finally:\n{:indent$}    {statement}{error}",
+                                "", ""
+                            )
+                            .unwrap()
+                        }
+                        Construct::With | Construct::Loop => {}
+                    }
+                }
+                let literals: Vec<String> = seen
+                    .iter()
+                    .filter_map(|state| state.value)
+                    .collect::<BTreeSet<u8>>()
+                    .iter()
+                    .map(|value| value.to_string())
+                    .collect();
+                let expected = if literals.is_empty() {
+                    "None".to_owned()
+                } else {
+                    format!("Literal[{}] | None", literals.join(", "))
+                };
+                writeln!(
+                    code,
+                    "    except Exception:\n        assert_type(x, {expected}){}",
+                    unset_error(&seen)
+                )
+                .unwrap();
             }
-            let expected = if jump.sees_write(&stack) {
-                "Literal[1] | None"
-            } else {
-                "None"
-            };
-            writeln!(
-                code,
-                "    except Exception:\n        assert_type(x, {expected})"
-            )
-            .unwrap();
         }
     }
     TestEnv::one("cases", &code)

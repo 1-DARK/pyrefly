@@ -1728,6 +1728,14 @@ pub(crate) enum LoopExit {
     Continue,
 }
 
+/// How a flow leaves the statements it is in early.
+#[derive(Clone, Copy, Debug)]
+enum Jump {
+    Return,
+    Raise,
+    Loop(LoopExit),
+}
+
 /// How the path out of a `while` loop takes a name from the false path of the loop's test.
 #[derive(Clone, Debug)]
 enum TestExit {
@@ -1902,10 +1910,8 @@ struct Fork {
 /// A flow that leaves a `try` statement with a `finally` body early.
 #[derive(Clone, Debug)]
 struct FinallyExit {
-    /// How many of the scope's `finally_exits` the flow stays inside.
-    stays_inside: usize,
-    /// Whether the flow leaves through a `raise`, which an `except` clause can catch.
-    is_raise: bool,
+    /// How the flow leaves.
+    jump: Jump,
     /// What the flow changed since the statement's mark.
     delta: Delta,
 }
@@ -2066,6 +2072,9 @@ struct FinallyExits {
     mark: Mark,
     /// How many loops were open at the start of the statement.
     loops_depth: usize,
+    /// How many `with` bodies were open at the start of the statement. A flow that leaves the
+    /// ones opened since exits their context managers before the `finally` body runs.
+    with_depth: usize,
     exits: Vec<FinallyExit>,
 }
 
@@ -2336,19 +2345,18 @@ impl Scope {
             .collect()
     }
 
-    /// Record that the current path leaves the `try` statements in `finally_exits` other than
-    /// the outermost `stays_inside` ones, so that the `finally` body of the innermost one runs
-    /// on it. That body records the path again for the next statement when it finishes. A
-    /// `raise` is recorded even inside a `try` body with `except` clauses or a `with` body within
-    /// the innermost statement: the clauses may not catch it, and the context manager may not
-    /// suppress it.
-    fn record_finally_exit(&mut self, stays_inside: usize, is_raise: bool) {
-        let depth = self.finally_exits.len();
-        let Some(innermost) = self.finally_exits.last() else {
-            return;
-        };
+    /// Record that the current path leaves the innermost `try` statement in `finally_exits`
+    /// through `jump`, so that its `finally` body runs on it. That body continues the path when
+    /// it finishes (see `Scopes::unwind`). A `raise` is recorded even inside a `try` body with
+    /// `except` clauses or a `with` body within the statement: the clauses may not catch it, and
+    /// the context manager may not suppress it.
+    fn record_finally_exit(&mut self, jump: Jump) {
+        let innermost = self
+            .finally_exits
+            .last()
+            .expect("a `finally` body runs on the path");
         let facts = &self.flow.facts;
-        if stays_inside >= depth || facts.has_terminated || facts.is_definitely_unreachable {
+        if facts.has_terminated || facts.is_definitely_unreachable {
             return;
         }
         let delta = Delta {
@@ -2359,11 +2367,7 @@ impl Scope {
             .last_mut()
             .expect("the innermost statement is still open")
             .exits
-            .push(FinallyExit {
-                stays_inside,
-                is_raise,
-                delta,
-            });
+            .push(FinallyExit { jump, delta });
     }
 
     pub(crate) fn annotation(range: TextRange) -> Self {
@@ -3112,10 +3116,12 @@ impl Scopes {
     pub(crate) fn enter_try_with_finally(&mut self) {
         let scope = self.current_mut();
         let loops_depth = scope.loops.len();
+        let with_depth = scope.with_blocks.len();
         let mark = scope.flow.mark();
         scope.finally_exits.push(FinallyExits {
             mark,
             loops_depth,
+            with_depth,
             exits: Vec::new(),
         });
     }
@@ -3123,8 +3129,39 @@ impl Scopes {
     /// Record that the current flow leaves every `try` statement and `with` body it is in,
     /// through a `return` or, if `is_raise`, an exception.
     pub(crate) fn record_try_exit(&mut self, is_raise: bool) {
-        self.record_with_exits(0);
-        self.current_mut().record_finally_exit(0, is_raise);
+        self.unwind(if is_raise { Jump::Raise } else { Jump::Return });
+    }
+
+    /// Record what a flow that leaves through `jump` passes on its way out, innermost first, up
+    /// to the next `finally` body that runs on it: the exits of the context managers of the
+    /// `with` bodies it leaves, then that `finally` body, which continues the flow from its end
+    /// (see `BindingsBuilder::finish_finally`). Past the last `finally` body before its target, a
+    /// `continue` tests the loop's condition again or fetches its next item.
+    fn unwind(&mut self, jump: Jump) {
+        let scope = self.current();
+        let (finally_depth, with_depth) = match jump {
+            Jump::Return | Jump::Raise => (0, 0),
+            Jump::Loop(_) => {
+                let innermost = scope
+                    .loops
+                    .last()
+                    .expect("a `break` or a `continue` leaves an open loop");
+                (innermost.finally_exits_depth, innermost.with_depth)
+            }
+        };
+        // The context managers inside the statement of the next `finally` body exit before it
+        // runs.
+        let next_finally = scope
+            .finally_exits
+            .get(finally_depth..)
+            .and_then(|statements| statements.last())
+            .map(|statement| statement.with_depth);
+        self.record_with_exits(next_finally.unwrap_or(with_depth));
+        if next_finally.is_some() {
+            self.current_mut().record_finally_exit(jump);
+        } else if matches!(jump, Jump::Loop(LoopExit::Continue)) {
+            self.record_retest();
+        }
     }
 
     /// Start keeping the raise points of a `try` statement whose fork has just started.
@@ -5103,32 +5140,19 @@ impl Scopes {
     ///
     /// Return a bool indicating whether we were in a loop (if we weren't, we do nothing).
     fn add_loop_exit(&mut self, exit: LoopExit) -> bool {
-        let Some(with_depth) = self
-            .current()
-            .loops
-            .last()
-            .map(|innermost| innermost.with_depth)
-        else {
+        let scope = self.current_mut();
+        let Some(innermost) = scope.loops.last_mut() else {
             return false;
         };
-        // The flow leaves the `with` bodies opened in the loop, and a `continue` goes back to the
-        // loop's head, which tests its condition again or fetches its next item.
-        self.record_with_exits(with_depth);
-        if matches!(exit, LoopExit::Continue) {
-            self.record_retest();
-        }
-        let scope = self.current_mut();
-        let innermost = scope
-            .loops
-            .last_mut()
-            .expect("the innermost loop is still open");
-        let finally_exits_depth = innermost.finally_exits_depth;
         let delta = Delta {
             entries: scope.flow.snapshot_since(innermost.mark),
             facts: scope.flow.facts.clone(),
         };
         innermost.exits.push((exit, delta));
-        scope.record_finally_exit(finally_exits_depth, false);
+        // The flow leaves the constructs opened in the loop on its way to the loop's head or out
+        // of the loop.
+        self.unwind(Jump::Loop(exit));
+        let scope = self.current_mut();
         scope.flow.facts.has_terminated = true;
         scope.flow.facts.terminated_by_raise = false;
         scope.flow.facts.is_definitely_unreachable = true;
@@ -8301,19 +8325,11 @@ impl<'a> BindingsBuilder<'a> {
         // those of its `raise` statements.
         let mut raised: Vec<Delta> = exits
             .iter()
-            .filter(|exit| exit.is_raise)
+            .filter(|exit| matches!(exit.jump, Jump::Raise))
             .map(|exit| exit.delta.clone())
             .collect();
-        // The exits are needed again only to record them for an enclosing statement.
-        let (mut paths, exits): (Vec<Delta>, Vec<FinallyExit>) =
-            if self.scopes.current().finally_exits.is_empty() {
-                (
-                    exits.into_iter().map(|exit| exit.delta).collect(),
-                    Vec::new(),
-                )
-            } else {
-                (exits.iter().map(|exit| exit.delta.clone()).collect(), exits)
-            };
+        // The exits continue from the end of the `finally` body.
+        let mut paths: Vec<Delta> = exits.iter().map(|exit| exit.delta.clone()).collect();
         if let Some(raises) = raises {
             // The body raises again in the states where an exception entered it, as an `except`
             // clause sees them: a name that only assumed points leave unset stays unset there,
@@ -8412,17 +8428,8 @@ impl<'a> BindingsBuilder<'a> {
         flow.release(start);
         flow.roll_back(mark);
         if !end.has_terminated && !end.is_definitely_unreachable {
-            for FinallyExit {
-                stays_inside,
-                is_raise,
-                delta,
-            } in exits
-            {
-                self.after_finally(delta, &changed, |scopes| {
-                    scopes
-                        .current_mut()
-                        .record_finally_exit(stays_inside, is_raise)
-                });
+            for FinallyExit { jump, delta } in exits {
+                self.after_finally(delta, &changed, |scopes| scopes.unwind(jump));
             }
             // An exception that ran the body raises again from its end, in the state it leaves,
             // for an enclosing `try` statement to see.
