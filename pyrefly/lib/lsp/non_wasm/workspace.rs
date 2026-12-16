@@ -162,7 +162,10 @@ impl ConfigConfigurer for WorkspaceConfigConfigurer {
                     && config.interpreters.is_empty()
                     && !config.interpreters.skip_interpreter_query
                 {
-                    let (env, query_error) = PythonEnvironment::get_interpreter_env(&interpreter);
+                    let (env, query_error) = PythonEnvironment::get_interpreter_env(
+                    &interpreter,
+                    config.interpreters.environment_discovery(),
+                );
                     if let Some(error) = query_error {
                         error!("{error}");
                     }
@@ -174,6 +177,7 @@ impl ConfigConfigurer for WorkspaceConfigConfigurer {
                     config.python_environment.override_empty(env);
                     // skip interpreter query because we already have the interpreter from the workspace
                     config.interpreters.skip_interpreter_query = true;
+                    config.interpreters.run_python_for_environment = false;
                 }
             })
         };

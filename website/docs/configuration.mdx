@@ -581,6 +581,20 @@ these to match the environment you'll be running in.
 
 <Since version="1.6.0">
 
+### `run-python-for-environment`
+
+Always run the selected Python interpreter to discover its environment, even when
+Pyrefly could read it from disk. This does not change which interpreter Pyrefly selects.
+It cannot be combined with `skip-interpreter-query`.
+
+- Type: bool
+- Default: `false`
+- Flag equivalent: `--run-python-for-environment`
+
+</Since>
+
+<Since version="1.6.0">
+
 ### `disable-pythonpath-warning`
 
 Don't warn that the `PYTHONPATH` environment variable is set when Pyrefly queries a
@@ -1868,11 +1882,25 @@ can fit under a single config option description.
 
 ### Environment Autoconfiguration
 
-Unless `skip-interpreter-query` is set, we'll attempt to query a Python interpreter to
-determine your [`python-platform`](#python-platform) or
-[`python-version`](#python-version) if they're unset. We also use the interpreter's
-`sys.path` to get additional [`site-packages-path`](#site-packages-path) entries. We
-search these entries after entries that you configure with CLI flags or a config file.
+Unless [`skip-interpreter-query`](#skip-interpreter-query) is set, Pyrefly discovers the selected
+Python environment. It uses the environment's [`python-platform`](#python-platform) and
+[`python-version`](#python-version) when those settings are unset, and searches the environment's
+import paths after any [`site-packages-path`](#site-packages-path) entries set by a flag or config.
+
+<Since version="1.6.0">
+
+Pyrefly can read conventional, isolated Linux virtual environments from disk without
+running Python. It still queries Python for other layouts or when startup settings
+could change the environment. Set [`run-python-for-environment`](#run-python-for-environment)
+to always query Python.
+
+#### Path configuration files
+
+Python's [`site` module](https://docs.python.org/3/library/site.html) processes `.pth`
+files in `site-packages` during startup. These files can add paths or execute Python
+code. Pyrefly queries Python when a `.pth` file is present so that Python applies it.
+
+</Since>
 
 We look for an interpreter with the following logic:
 

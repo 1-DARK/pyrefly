@@ -7,6 +7,8 @@
 
 mod active_environment;
 mod conda;
+#[cfg(target_os = "linux")]
+mod discovery;
 #[expect(
     clippy::module_inception,
     reason = "environment is both the module group and public API"

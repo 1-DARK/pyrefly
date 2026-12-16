@@ -247,6 +247,11 @@
           "type": "boolean",
           "default": false
         },
+        "run-python-for-environment": {
+          "description": "Always query Python for the selected interpreter's environment instead of reading it from disk.",
+          "type": "boolean",
+          "default": false
+        },
         "disable-pythonpath-warning": {
           "description": "Don't warn that the PYTHONPATH environment variable is set when querying a Python interpreter.",
           "type": "boolean",

@@ -1000,6 +1000,7 @@ impl Default for ConfigFile {
                 python_interpreter_find_command: None,
                 conda_environment: None,
                 skip_interpreter_query: false,
+                run_python_for_environment: false,
             },
             search_path_from_args: Vec::new(),
             reveal_type_qualified_names: false,
@@ -2110,12 +2111,20 @@ impl ConfigFile {
             ));
         }
 
+        if self.interpreters.skip_interpreter_query && self.interpreters.run_python_for_environment
+        {
+            configure_errors.push(anyhow::anyhow!(
+                "`skip-interpreter-query` and `run-python-for-environment` cannot both be set."
+            ));
+        }
         if self.interpreters.skip_interpreter_query {
             self.python_environment.set_empty_to_default();
         } else {
             match self.interpreters.find_interpreter(project_root.as_deref()) {
                 Ok(interpreter) => {
-                    let (env, error) = PythonEnvironment::get_interpreter_env(&interpreter);
+                    let discovery_mode = self.interpreters.environment_discovery();
+                    let (env, error) =
+                        PythonEnvironment::get_interpreter_env(&interpreter, discovery_mode);
                     self.python_environment.override_empty(env);
                     if let Some(error) = error {
                         configure_errors.push(error);
@@ -2129,7 +2138,7 @@ impl ConfigFile {
                             &self.python_environment.interpreter_pyrefly_version
                         && !matches!(
                             &interpreter,
-                            ConfigOrigin::Auto(path) if Some(path.as_path()) == Interpreters::get_default_interpreter()
+                            ConfigOrigin::Auto(path) if Some(path.as_path()) == Interpreters::get_default_interpreter(discovery_mode)
                         )
                         && installed_version.parse::<Version>().ok()
                             != Some(
@@ -3287,6 +3296,7 @@ mod tests {
                     python_interpreter_find_command: None,
                     conda_environment: None,
                     skip_interpreter_query: false,
+                    run_python_for_environment: false,
                 },
                 root: ConfigBase {
                     preset: None,
@@ -3698,6 +3708,7 @@ mod tests {
                 python_interpreter_find_command: None,
                 conda_environment: None,
                 skip_interpreter_query: false,
+                run_python_for_environment: false,
             },
             root: Default::default(),
             source_db: Default::default(),
@@ -3773,6 +3784,7 @@ mod tests {
                 python_interpreter_find_command: None,
                 conda_environment: None,
                 skip_interpreter_query: false,
+                run_python_for_environment: false,
             },
             search_path_from_args: Vec::new(),
             reveal_type_qualified_names: false,
@@ -6182,6 +6194,7 @@ output-format = "omit-errors"
                 python_interpreter_find_command: None,
                 conda_environment: None,
                 skip_interpreter_query: false,
+                run_python_for_environment: false,
             },
             project_includes: ConfigFile::default_project_includes(),
             ..Default::default()

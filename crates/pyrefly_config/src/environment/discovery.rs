@@ -1,0 +1,275 @@
+/*
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ */
+
+//! Fast path for conventional, isolated CPython virtual environments on Linux.
+
+use std::env;
+use std::fs;
+use std::io::Read;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::path::PathBuf;
+
+use pyrefly_python::sys_info::PythonPlatform;
+use pyrefly_python::sys_info::PythonVersion;
+use pyrefly_util::absolutize::Absolutize as _;
+use serde_json::Value;
+
+use crate::environment::environment::PythonEnvironment;
+use crate::environment::interpreter_query::editable_paths;
+
+pub(super) fn discover(interpreter: &Path) -> Option<PythonEnvironment> {
+    if [
+        "PYTHONHOME",
+        "PYTHONPATH",
+        "PYTHONPLATLIBDIR",
+        "_PYTHON_SYSCONFIGDATA_NAME",
+        "_PYTHON_SYSCONFIGDATA_PATH",
+    ]
+    .iter()
+    .any(|name| env::var_os(name).is_some_and(|value| !value.is_empty()))
+    {
+        return None;
+    }
+    read_venv(&interpreter.absolutize())
+}
+
+fn read_venv(interpreter: &Path) -> Option<PythonEnvironment> {
+    let bin = interpreter.parent()?;
+    let root = bin.parent()?;
+    if !bin.ends_with("bin") || bin.join("pyvenv.cfg").exists() {
+        return None;
+    }
+    let cfg = fs::read_to_string(root.join("pyvenv.cfg")).ok()?;
+    let value = |name: &str| {
+        cfg.lines()
+            .filter_map(|line| line.split_once('='))
+            .filter(|(key, _)| key.trim().eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.trim())
+            .next_back()
+    };
+    // System packages, environment overlays, and other Python implementations can
+    // have different startup paths even when a pyvenv.cfg is present.
+    if !value("include-system-site-packages")?.eq_ignore_ascii_case("false")
+        || value("extends-environment").is_some()
+        || value("implementation").is_some_and(|name| !name.eq_ignore_ascii_case("cpython"))
+    {
+        return None;
+    }
+    let mut version = value("version")
+        .or_else(|| value("version_info"))?
+        .split('.');
+    let (major, minor, micro) = (
+        version.next()?.parse().ok()?,
+        version.next()?.parse().ok()?,
+        version.next()?.parse().ok()?,
+    );
+    if major != 3 || version.next().is_some() {
+        return None;
+    }
+    let lib_version = format!("python{major}.{minor}");
+    let home = Path::new(value("home")?);
+    if !home.is_absolute() {
+        return None;
+    }
+    let home = home.canonicalize().ok()?;
+    let base_python = interpreter.canonicalize().ok()?;
+    if !home.ends_with("bin")
+        || base_python.parent()? != home
+        || base_python.file_name()? != lib_version.as_str()
+    {
+        return None;
+    }
+    // Don't mistake a shim or an environment-manager launcher for CPython.
+    let mut exe = fs::File::open(&base_python).ok()?;
+    let stat = exe.metadata().ok()?;
+    let mut magic = [0; 4];
+    if !stat.is_file() || stat.permissions().mode() & 0o111 == 0 {
+        return None;
+    }
+    exe.read_exact(&mut magic).ok()?;
+    if &magic != b"\x7fELF" {
+        return None;
+    }
+    let base = home.parent()?;
+    let mut stdlibs = ["lib", "lib64"].into_iter().filter_map(|lib| {
+        let stdlib = base.join(lib).join(&lib_version);
+        stdlib.join("os.py").is_file().then_some((lib, stdlib))
+    });
+    let (platlib, stdlib) = stdlibs.next()?;
+    // A multi-version distribution may also inject prefix-wide search paths.
+    for entry in fs::read_dir(base.join(platlib)).ok()? {
+        let entry = entry.ok()?;
+        if entry.file_name() != lib_version.as_str()
+            && entry
+                .file_name()
+                .as_encoded_bytes()
+                .starts_with(b"python3.")
+            && entry.path().join("os.py").is_file()
+        {
+            return None;
+        }
+    }
+    if stdlibs.next().is_some()
+        || base
+            .join(platlib)
+            .join(format!("python{major}{minor}.zip"))
+            .exists()
+        || has_sitecustomize(&stdlib)?
+        || has_sitecustomize(&stdlib.join("lib-dynload"))?
+    {
+        return None;
+    }
+
+    let mut paths = Vec::new();
+    for lib in [platlib, "lib"]
+        .into_iter()
+        .take(if platlib == "lib" { 1 } else { 2 })
+    {
+        let site_packages = root.join(lib).join(&lib_version).join("site-packages");
+        if !site_packages.is_dir() {
+            continue;
+        }
+        if has_sitecustomize(&site_packages)? {
+            return None;
+        }
+        // See https://pyrefly.org/en/docs/configuration/#path-configuration-files.
+        if fs::read_dir(&site_packages).ok()?.any(|entry| {
+            entry.map_or(true, |entry| {
+                let name = entry.file_name();
+                let name = name.as_encoded_bytes();
+                !name.starts_with(b".") && (name.ends_with(b".pth") || name.ends_with(b".start"))
+            })
+        }) {
+            return None;
+        }
+        paths.push(site_packages);
+    }
+    if paths.is_empty() {
+        return None;
+    }
+    let (distribution_urls, pyrefly_version) = installed_metadata(&paths)?;
+    Some(PythonEnvironment {
+        python_platform: Some(PythonPlatform::linux()),
+        python_version: Some(PythonVersion::new(major, minor, micro)),
+        site_package_path: Some(Vec::new()),
+        interpreter_editable_path: editable_paths(&distribution_urls, &paths),
+        interpreter_site_package_path: paths,
+        interpreter_stdlib_path: vec![stdlib],
+        interpreter_pyrefly_version: pyrefly_version,
+    })
+}
+
+fn has_sitecustomize(path: &Path) -> Option<bool> {
+    let entries = match fs::read_dir(path) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(false),
+        Err(_) => return None,
+    };
+    for entry in entries {
+        let name = entry.ok()?.file_name();
+        if name == "sitecustomize" || name.as_encoded_bytes().starts_with(b"sitecustomize.") {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
+fn installed_metadata(paths: &[PathBuf]) -> Option<(Vec<Value>, Option<String>)> {
+    let mut distribution_urls = Vec::new();
+    let mut pyrefly_version = None;
+    for path in paths {
+        for entry in fs::read_dir(path).ok()? {
+            let entry = entry.ok()?;
+            let name = entry.file_name().to_str()?.to_ascii_lowercase();
+            let info = if name.ends_with(".dist-info") {
+                "METADATA"
+            } else if name.ends_with(".egg-info") {
+                "PKG-INFO"
+            } else {
+                continue;
+            };
+            if pyrefly_version.is_none()
+                && name.starts_with("pyrefly-")
+                && let Ok(metadata) = fs::read_to_string(entry.path().join(info))
+            {
+                pyrefly_version = metadata
+                    .lines()
+                    .find_map(|line| line.strip_prefix("Version:"))
+                    .map(|version| version.trim().to_owned());
+            }
+            if let Ok(contents) = fs::read(entry.path().join("direct_url.json"))
+                && let Ok(url) = serde_json::from_slice(&contents)
+            {
+                distribution_urls.push(url);
+            }
+        }
+    }
+    Some((distribution_urls, pyrefly_version))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::symlink;
+
+    use tempfile::tempdir;
+
+    use super::*;
+    use crate::environment::environment::EnvironmentDiscovery;
+
+    #[test]
+    fn isolated_venv_requires_a_known_base_and_no_startup_code() {
+        let temp = tempdir().unwrap();
+        let base_bin = temp.path().join("base/bin");
+        let stdlib = temp.path().join("base/lib/python3.12");
+        let venv = temp.path().join("venv");
+        let site = venv.join("lib/python3.12/site-packages");
+        for dir in [&base_bin, &stdlib, &venv.join("bin"), &site] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        let base_python = base_bin.join("python3.12");
+        fs::write(&base_python, b"\x7fELF").unwrap();
+        fs::set_permissions(&base_python, fs::Permissions::from_mode(0o700)).unwrap();
+        let python = venv.join("bin/python");
+        symlink(&base_python, &python).unwrap();
+        fs::write(
+            venv.join("pyvenv.cfg"),
+            format!(
+                "home = {}\nversion = 3.12.7\ninclude-system-site-packages = false\n",
+                base_bin.display()
+            ),
+        )
+        .unwrap();
+
+        assert!(read_venv(&python).is_none());
+        fs::write(stdlib.join("os.py"), "").unwrap();
+        let env = read_venv(&python).unwrap();
+        assert_eq!(
+            env.interpreter_site_package_path,
+            std::slice::from_ref(&site)
+        );
+        assert_eq!(env.interpreter_stdlib_path, [stdlib]);
+        assert_eq!(env.python_version, Some(PythonVersion::new(3, 12, 7)));
+
+        // A client explicitly requesting a query must not prevent a later client
+        // from reading this layout from disk, even when Python could not run.
+        if let Some(expected) = discover(&python) {
+            let (_, error) = PythonEnvironment::get_interpreter_env(
+                &python,
+                EnvironmentDiscovery::QueryInterpreter,
+            );
+            assert!(error.is_some());
+            let (actual, error) =
+                PythonEnvironment::get_interpreter_env(&python, EnvironmentDiscovery::PreferDisk);
+            assert!(error.is_none(), "{error:?}");
+            assert_eq!(actual, expected);
+        }
+
+        fs::write(site.join("startup.pth"), "import startup\n").unwrap();
+        assert!(read_venv(&python).is_none());
+    }
+}

@@ -131,10 +131,13 @@ pub struct EnvironmentArgs {
     #[arg(long, value_name = "COMMAND", group = "env_source")]
     fallback_python_interpreter_name: Option<String>,
 
-    /// Skip doing any automatic querying for `python-interpreter-path`,
-    /// `fallback-python-interpreter-name`, or `conda-environment`
+    /// Skip automatic Python environment discovery.
     #[arg(long, group = "env_source")]
     skip_interpreter_query: bool,
+
+    /// Run the selected Python to discover its environment instead of reading it from disk.
+    #[arg(long, conflicts_with = "skip_interpreter_query")]
+    run_python_for_environment: bool,
 
     /// Don't warn that the `PYTHONPATH` environment variable is set when querying
     /// a Python interpreter.
@@ -177,6 +180,7 @@ impl EnvironmentArgs {
             python_interpreter_path,
             fallback_python_interpreter_name,
             skip_interpreter_query,
+            run_python_for_environment,
             disable_pythonpath_warning,
             typeshed_path,
             module_names,
@@ -195,6 +199,7 @@ impl EnvironmentArgs {
             || python_interpreter_path.is_some()
             || fallback_python_interpreter_name.is_some()
             || *skip_interpreter_query
+            || *run_python_for_environment
             || disable_pythonpath_warning.is_some()
             || typeshed_path.is_some()
             || module_names.is_some()
@@ -260,6 +265,12 @@ impl EnvironmentArgs {
         }
         if let Some(x) = &self.disable_pythonpath_warning {
             config.disable_pythonpath_warning = *x;
+        }
+        if self.skip_interpreter_query {
+            config.interpreters.run_python_for_environment = false;
+        } else if self.run_python_for_environment {
+            config.interpreters.skip_interpreter_query = false;
+            config.interpreters.run_python_for_environment = true;
         }
         if self.skip_interpreter_query || config.interpreters.skip_interpreter_query {
             config.interpreters.skip_interpreter_query = true;
@@ -868,6 +879,24 @@ mod tests {
             assert!(errors.is_empty());
             assert_eq!(config.disable_pythonpath_warning, disabled);
         }
+    }
+
+    #[test]
+    fn run_python_for_environment_flag_and_config() {
+        let flag = "--run-python-for-environment";
+        let args = ConfigOverrideArgs::parse_from(["pyrefly", flag]);
+        assert!(args.has_overrides());
+        let mut config = ConfigFile::parse_config("skip-interpreter-query = true").unwrap();
+        args.environment.override_environment_config(&mut config);
+        assert!(config.interpreters.run_python_for_environment);
+        assert!(!config.interpreters.skip_interpreter_query);
+
+        let config = ConfigFile::parse_config("run-python-for-environment = true").unwrap();
+        assert!(config.interpreters.run_python_for_environment);
+        assert!(
+            ConfigOverrideArgs::try_parse_from(["pyrefly", flag, "--skip-interpreter-query"])
+                .is_err()
+        );
     }
 
     #[test]

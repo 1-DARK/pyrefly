@@ -11,7 +11,7 @@ use std::path::Path;
 use std::path::PathBuf;
 #[cfg(not(target_arch = "wasm32"))]
 use std::process::Command;
-use std::sync::LazyLock;
+use std::sync::OnceLock;
 
 #[cfg(not(target_arch = "wasm32"))]
 use anyhow::Context;
@@ -25,6 +25,7 @@ use which::which_in;
 
 use crate::environment::active_environment::ActiveEnvironment;
 use crate::environment::conda;
+use crate::environment::environment::EnvironmentDiscovery;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::environment::environment::PythonEnvironment;
 use crate::environment::pixi;
@@ -93,6 +94,10 @@ pub struct Interpreters {
     /// Should we do any querying of an interpreter?
     #[serde(default, skip_serializing_if = "crate::util::skip_default_false")]
     pub skip_interpreter_query: bool,
+
+    /// Query Python even if the environment can be read from disk.
+    #[serde(default, skip_serializing_if = "crate::util::skip_default_false")]
+    pub run_python_for_environment: bool,
 }
 
 impl Display for Interpreters {
@@ -165,8 +170,18 @@ impl Interpreters {
     pub fn select_python_interpreter(&mut self, interpreter: PathBuf) {
         *self = Self {
             python_interpreter_path: Some(ConfigOrigin::auto(interpreter)),
+            run_python_for_environment: self.run_python_for_environment,
             ..Self::default()
         };
+    }
+
+    /// Selects how to inspect an interpreter after resolving its path.
+    pub fn environment_discovery(&self) -> EnvironmentDiscovery {
+        if self.run_python_for_environment {
+            EnvironmentDiscovery::QueryInterpreter
+        } else {
+            EnvironmentDiscovery::PreferDisk
+        }
     }
 
     /// Finds interpreters by searching in prioritized locations for the given project
@@ -243,7 +258,7 @@ impl Interpreters {
             return Ok(ConfigOrigin::auto(interpreter));
         }
 
-        if let Some(interpreter) = Self::get_default_interpreter() {
+        if let Some(interpreter) = Self::get_default_interpreter(self.environment_discovery()) {
             return Ok(ConfigOrigin::auto(interpreter.to_path_buf()));
         }
 
@@ -341,21 +356,27 @@ impl Interpreters {
     ///
     /// Query the interpreter environment as the validation step. The result is cached, so the
     /// caller's environment lookup does not spawn the same interpreter a second time.
-    pub(crate) fn get_default_interpreter() -> Option<&'static Path> {
-        static SYSTEM_INTERP: LazyLock<Option<PathBuf>> = LazyLock::new(|| {
-            // disable query with `which` on wasm
-            #[cfg(not(target_arch = "wasm32"))]
-            for binary_name in Interpreters::DEFAULT_INTERPRETERS {
-                if let Ok(binary_path) = which(binary_name) {
-                    let (_, error) = PythonEnvironment::get_interpreter_env(&binary_path);
-                    if error.is_none() {
-                        return Some(binary_path);
+    pub(crate) fn get_default_interpreter(mode: EnvironmentDiscovery) -> Option<&'static Path> {
+        static PREFER_DISK: OnceLock<Option<PathBuf>> = OnceLock::new();
+        static QUERY_INTERPRETER: OnceLock<Option<PathBuf>> = OnceLock::new();
+        let cache = match mode {
+            EnvironmentDiscovery::PreferDisk => &PREFER_DISK,
+            EnvironmentDiscovery::QueryInterpreter => &QUERY_INTERPRETER,
+        };
+        cache
+            .get_or_init(|| {
+                #[cfg(not(target_arch = "wasm32"))]
+                for binary_name in Interpreters::DEFAULT_INTERPRETERS {
+                    if let Ok(binary_path) = which(binary_name) {
+                        let (_, error) = PythonEnvironment::get_interpreter_env(&binary_path, mode);
+                        if error.is_none() {
+                            return Some(binary_path);
+                        }
                     }
                 }
-            }
-            None
-        });
-        SYSTEM_INTERP.as_deref()
+                None
+            })
+            .as_deref()
     }
 }
 

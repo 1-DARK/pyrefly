@@ -156,6 +156,13 @@ fn editable_paths_from_query(
             interpreter.display()
         )
     })?;
+    Ok(editable_paths(distribution_urls, interpreter_paths))
+}
+
+pub(super) fn editable_paths(
+    distribution_urls: &[Value],
+    interpreter_paths: &[PathBuf],
+) -> Vec<PathBuf> {
     let editable_roots: HashSet<PathBuf> = distribution_urls
         .iter()
         .filter(|distribution_url| {
@@ -172,14 +179,14 @@ fn editable_paths_from_query(
         .flat_map(|root| [root.clone(), root.join("src")])
         .filter_map(|path| path.canonicalize().ok())
         .collect();
-    Ok(interpreter_paths
+    interpreter_paths
         .iter()
         .filter(|path| {
             path.canonicalize()
                 .is_ok_and(|canonical_path| editable_roots.contains(&canonical_path))
         })
         .cloned()
-        .collect())
+        .collect()
 }
 
 #[cfg(test)]
