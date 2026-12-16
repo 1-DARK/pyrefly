@@ -3679,9 +3679,8 @@ encode(">i", 1)
 "#;
     let report = get_batched_lsp_operations_report(&[("main", code)], get_test_report);
     assert!(report.contains("(function) encode"), "{report}");
-    // The struct-specific function kind currently drops the source definition ID.
     assert!(
-        !report.contains("Return a bytes object containing"),
+        report.contains("Return a bytes object containing"),
         "{report}"
     );
 }

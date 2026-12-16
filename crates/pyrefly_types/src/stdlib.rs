@@ -56,9 +56,9 @@ pub struct Stdlib {
     bytearray: StdlibResult<ClassType>,
     float: StdlibResult<ClassType>,
     complex: StdlibResult<ClassType>,
-    supports_index: StdlibResult<ClassType>,
-    supports_float: StdlibResult<ClassType>,
-    supports_complex: StdlibResult<ClassType>,
+    supports_index: Option<ClassType>,
+    supports_float: Option<ClassType>,
+    supports_complex: Option<ClassType>,
     decimal: StdlibResult<ClassType>,
     date: StdlibResult<ClassType>,
     datetime: StdlibResult<ClassType>,
@@ -196,11 +196,11 @@ impl Stdlib {
                 ),
             }
         };
-        let lookup_concrete = |module: ModuleName, name: &'static str| match lookup_class(
+        let find_concrete = |module: ModuleName, name: &'static str| match lookup_class(
             module,
             &Name::new_static(name),
         ) {
-            Some((cls, None)) => Ok(ClassType::new(cls, TArgs::default())),
+            Some((cls, None)) => Some(ClassType::new(cls, TArgs::default())),
             // Some typeshed versions define MethodType with defaulted type parameters.
             Some((cls, Some(tparams)))
                 if let Some(env) = env
@@ -210,10 +210,14 @@ impl Stdlib {
                     .iter()
                     .map(|param| param.as_gradual_type(env))
                     .collect();
-                Ok(ClassType::new(cls, TArgs::new(tparams, args)))
+                Some(ClassType::new(cls, TArgs::new(tparams, args)))
             }
-            _ if bootstrapping => Err(StdlibError { name }),
-            _ => panic!("Stdlib class `{module}.{name}` is missing or generic"),
+            _ => None,
+        };
+        let lookup_concrete = |module, name| match find_concrete(module, name) {
+            Some(cls) => Ok(cls),
+            None if bootstrapping => Err(StdlibError { name }),
+            None => panic!("Stdlib class `{module}.{name}` is missing or generic"),
         };
 
         let none_location = if version.at_least(3, 10) {
@@ -252,9 +256,9 @@ impl Stdlib {
             bytearray: lookup_concrete(builtins, "bytearray"),
             float: lookup_concrete(builtins, "float"),
             complex: lookup_concrete(builtins, "complex"),
-            supports_index: lookup_concrete(typing, "SupportsIndex"),
-            supports_float: lookup_concrete(typing, "SupportsFloat"),
-            supports_complex: lookup_concrete(typing, "SupportsComplex"),
+            supports_index: find_concrete(typing, "SupportsIndex"),
+            supports_float: find_concrete(typing, "SupportsFloat"),
+            supports_complex: find_concrete(typing, "SupportsComplex"),
             decimal: lookup_concrete(ModuleName::from_str("decimal"), "Decimal"),
             date: lookup_concrete(ModuleName::from_str("datetime"), "date"),
             datetime: lookup_concrete(ModuleName::from_str("datetime"), "datetime"),
@@ -422,16 +426,16 @@ impl Stdlib {
         Self::primitive(&self.complex)
     }
 
-    pub fn supports_index(&self) -> &ClassType {
-        Self::primitive(&self.supports_index)
+    pub fn supports_index(&self) -> Option<&ClassType> {
+        self.supports_index.as_ref()
     }
 
-    pub fn supports_float(&self) -> &ClassType {
-        Self::primitive(&self.supports_float)
+    pub fn supports_float(&self) -> Option<&ClassType> {
+        self.supports_float.as_ref()
     }
 
-    pub fn supports_complex(&self) -> &ClassType {
-        Self::primitive(&self.supports_complex)
+    pub fn supports_complex(&self) -> Option<&ClassType> {
+        self.supports_complex.as_ref()
     }
 
     pub fn decimal(&self) -> &ClassType {

@@ -1976,7 +1976,6 @@ fn test_compute_stdlib_bootstraps_custom_typeshed_protocol() {
 }
 
 #[test]
-#[should_panic(expected = "Stdlib class `typing.SupportsComplex` is missing or generic")]
 fn test_struct_protocol_is_optional_in_custom_typeshed() {
     check_custom_typeshed_bootstrap(true);
 }

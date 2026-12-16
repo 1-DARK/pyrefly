@@ -128,6 +128,8 @@ pub(crate) struct CallWithTypes {
 pub(crate) enum CallValue<'a> {
     Plain(TypeOrExpr<'a>),
     Prepared(&'a Expr, &'a ArgumentCache),
+    /// A literal splat whose elements have already been inferred by argument matching.
+    FixedSplat(&'a Type, TextRange),
 }
 
 impl Ranged for CallValue<'_> {
@@ -142,12 +144,13 @@ impl<'a> CallValue<'a> {
         match self {
             Self::Plain(value) => value,
             Self::Prepared(expr, _) => TypeOrExpr::Expr(expr),
+            Self::FixedSplat(ty, range) => TypeOrExpr::Type(ty, range),
         }
     }
 
     fn argument_cache(self) -> Option<&'a ArgumentCache> {
         match self {
-            Self::Plain(_) => None,
+            Self::Plain(_) | Self::FixedSplat(..) => None,
             Self::Prepared(_, cache) => Some(cache),
         }
     }
@@ -159,6 +162,7 @@ impl<'a> CallValue<'a> {
     ) -> Type {
         match self {
             Self::Plain(value) => value.infer(solver, errors),
+            Self::FixedSplat(ty, _) => ty.clone(),
             Self::Prepared(expr, cache) => solver
                 .expr_with_argument_cache(expr, ExprOptions::infer(errors, None), Some(cache))
                 .into_ty(),
@@ -305,6 +309,7 @@ impl CallWithTypes {
             CallValue::Plain(value) => {
                 CallValue::Plain(self.type_or_expr(value, unpacked, solver, errors))
             }
+            CallValue::FixedSplat(ty, range) => CallValue::FixedSplat(ty, range),
             // Only calls are prepared, so flattening cannot discard a lambda or literal hint.
             CallValue::Prepared(expr, _) => CallValue::Plain(TypeOrExpr::Type(
                 self.types.push(value.infer(solver, errors)),
@@ -363,6 +368,42 @@ impl CallWithTypes {
             CallArg::Arg(x) => CallArg::Arg(self.call_value(*x, false, solver, errors)),
             // Unpacking infers the operand without a parameter hint.
             CallArg::Star(x, r) => CallArg::Star(self.call_value(*x, true, solver, errors), *r),
+        }
+    }
+
+    /// Reuse ordinary splat matching to find fixed-length expansions. Cache either the
+    /// whole operand type or the types of a literal display's individual elements.
+    pub(crate) fn prepare_fixed_splat<'a, Ans: LookupAnswer>(
+        &'a self,
+        arg: &mut CallArg<'a>,
+        solver: &AnswersSolver<Ans>,
+        errors: &ErrorCollector,
+    ) -> Option<Vec<Type>> {
+        let CallArg::Star(value, _) = arg else {
+            return None;
+        };
+        if let TypeOrExpr::Expr(expr) = value.as_type_or_expr() {
+            if matches!(expr, Expr::Set(_) | Expr::Dict(_)) {
+                return None;
+            }
+            let range = value.range();
+            if let Some(elts) = literal_splat_elements(expr) {
+                let items: Vec<_> = elts
+                    .iter()
+                    .map(|elt| solver.expr_infer(elt, errors))
+                    .collect();
+                let tuple = self
+                    .types
+                    .push(solver.heap.mk_concrete_tuple(items.clone()));
+                *value = CallValue::FixedSplat(tuple, range);
+                return Some(items);
+            }
+            let ty = self.types.push(value.infer(solver, errors));
+            *value = CallValue::Plain(TypeOrExpr::Type(ty, range));
+        }
+        match arg.pre_eval(solver, &solver.error_swallower()) {
+            CallArgPreEval::Fixed(items, _) => Some(items),
+            _ => None,
         }
     }
 
@@ -454,6 +495,19 @@ impl<'a> CallKeyword<'a> {
     }
 }
 
+fn literal_splat_elements(expr: &Expr) -> Option<&[Expr]> {
+    let elements = match expr {
+        Expr::List(list) => &list.elts,
+        Expr::Set(set) => &set.elts,
+        Expr::Tuple(tuple) => &tuple.elts,
+        _ => return None,
+    };
+    elements
+        .iter()
+        .all(|element| !matches!(element, Expr::Starred(_)))
+        .then_some(elements.as_slice())
+}
+
 #[derive(Clone, Debug)]
 pub(crate) enum CallArg<'a> {
     Arg(CallValue<'a>),
@@ -540,30 +594,26 @@ impl<'a> CallArg<'a> {
         arg_errors: &ErrorCollector,
     ) -> CallArgPreEval<'_> {
         match self {
-            Self::Arg(CallValue::Plain(TypeOrExpr::Type(ty, _))) => CallArgPreEval::Type(ty, false),
+            Self::Arg(CallValue::Plain(TypeOrExpr::Type(ty, _)) | CallValue::FixedSplat(ty, _)) => {
+                CallArgPreEval::Type(ty, false)
+            }
             Self::Arg(CallValue::Plain(TypeOrExpr::Expr(e))) => {
                 CallArgPreEval::Expr(e, None, false)
             }
             Self::Arg(CallValue::Prepared(e, cache)) => CallArgPreEval::Expr(e, Some(cache), false),
+            Self::Star(CallValue::FixedSplat(Type::Tuple(Tuple::Concrete(items)), _), _) => {
+                CallArgPreEval::Fixed(items.to_vec(), 0)
+            }
             Self::Star(e, _range) => {
                 // Special-case list/set/tuple literals with statically known element count.
                 // Only do this if there are no starred elements inside the literal.
                 if let TypeOrExpr::Expr(expr) = e.as_type_or_expr() {
-                    let literal_elts: Option<&[Expr]> = match expr {
-                        Expr::List(list_expr) => Some(&list_expr.elts),
-                        Expr::Set(set_expr) => Some(&set_expr.elts),
-                        Expr::Tuple(tuple_expr) => Some(&tuple_expr.elts),
-                        _ => None,
-                    };
-                    if let Some(elts) = literal_elts {
-                        let has_starred = elts.iter().any(|elt| matches!(elt, Expr::Starred(_)));
-                        if !has_starred {
-                            let tys: Vec<Type> = elts
-                                .iter()
-                                .map(|elt| solver.expr_infer(elt, arg_errors))
-                                .collect();
-                            return CallArgPreEval::Fixed(tys, 0);
-                        }
+                    if let Some(elts) = literal_splat_elements(expr) {
+                        let tys = elts
+                            .iter()
+                            .map(|elt| solver.expr_infer(elt, arg_errors))
+                            .collect();
+                        return CallArgPreEval::Fixed(tys, 0);
                     }
                     // Unpacking a dict literal yields one key per item. Only do this if there
                     // are no `**` items, which add an unknown number of keys.

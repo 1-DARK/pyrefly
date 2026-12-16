@@ -107,24 +107,23 @@ def pack(fmt: Literal[">H2s"], fields: tuple[int, bytes], wrong: tuple[int, str]
 );
 
 testcase!(
-    bug = "Computed splats lose struct format and field types",
     test_struct_computed_star_args,
     r#"
 import struct
-from typing import Any, Literal, assert_type
+from typing import Literal, assert_type
 
 def fields() -> tuple[int, str]:
     return (1, "bad")
 
-struct.pack(">H2s", *fields())
+struct.pack(">H2s", *fields())  # E: Argument `str` is not assignable
 
 def decode(buf: bytes) -> None:
-    assert_type(struct.unpack(*("i", *(buf,))), tuple[Any, ...])
+    assert_type(struct.unpack(*("i", *(buf,))), tuple[int])
 
 def int_format() -> Literal["i"]:
     return "i"
 
-assert_type(struct.unpack(*(int_format(), bytes(4))), tuple[Any, ...])
+assert_type(struct.unpack(*(int_format(), bytes(4))), tuple[int])
 "#,
 );
 
