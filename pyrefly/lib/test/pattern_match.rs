@@ -1637,7 +1637,7 @@ def f(items: list[object]) -> None:
             case str() as inner:
                 print(inner)
             case _:
-                print(inner)  # E: `inner` is uninitialized
+                print(inner)  # E: `inner` may be uninitialized
 "#,
 );
 

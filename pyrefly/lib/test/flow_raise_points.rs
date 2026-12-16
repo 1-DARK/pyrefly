@@ -1728,3 +1728,222 @@ testcase!(
 import cases
 "#,
 );
+
+// In a loop, a handler sees a name that has no entry where its `try` statement starts as the value
+// an earlier pass through the loop left, or unset. Where only an attribute read raises with the
+// name unset, and a certain raise point sets it, the handler sees the earlier values without the
+// unset.
+testcase!(
+    test_raise_point_in_loop_sees_carried_value,
+    r#"
+from typing import Literal, assert_type
+
+class Holder:
+    value: int
+    def record(self, value: int) -> None: ...
+
+def run() -> None: ...
+
+def nested_loop(items: list[int], others: list[int]) -> None:
+    for _ in items:
+        try:
+            for _ in others:
+                state = 1
+            state = 5
+        except Exception:
+            assert_type(state, Literal[1, 5])  # E: `state` may be uninitialized
+
+def augmented(items: list[int], holder: Holder) -> None:
+    for _ in items:
+        try:
+            holder.value += (state := 1)
+            state = 5
+        except Exception:
+            assert_type(state, Literal[1, 5])
+
+def attribute_read_first(items: list[int], holder: Holder) -> None:
+    for _ in items:
+        try:
+            holder.record((state := 1))
+        except Exception:
+            assert_type(state, Literal[1, 21])
+        state = 21
+"#,
+);
+
+// A loop leaves unset a name that it may set but whose back edges carry no value, such as one set
+// only before a `break`, and reads it as unset from the scope the loop is in: here the loops of a
+// nested function and of the module inside a `try` statement.
+testcase!(
+    test_loop_in_nested_scope_inside_try_reads_its_own_unset_local,
+    r#"
+def g() -> None: ...
+
+def outer(items: list[int], c: bool) -> None:
+    try:
+        def inner() -> None:
+            for _ in items:
+                print(state)  # E: `state` may be uninitialized
+                if c:
+                    state = 1
+                    break
+        g()
+    except ValueError:
+        pass
+
+def flag() -> bool: ...
+
+try:
+    for _ in [1, 2]:
+        print(count)  # E: `count` may be uninitialized
+        if flag():
+            count = 1
+            break
+    g()
+except ValueError:
+    pass
+"#,
+);
+
+// A loop carries the value of a name that a statement binds without an expression for it, as a
+// `def`, a `class`, an `import` or a match capture does, as it carries one that an assignment
+// binds: a raise point on a later pass sees the value that an earlier pass bound, not only the
+// one entering the loop, even where nothing in the loop reads the name, and also where the name is
+// bound in the loop before the raise point and again after it.
+testcase!(
+    test_raise_point_in_loop_sees_carried_value_of_name_bound_by_statement,
+    r#"
+from typing import reveal_type
+
+def g() -> None: ...
+
+def defined() -> None:
+    h = None
+    try:
+        for _ in [1, 2]:
+            g()
+            def h() -> None: ...
+    except ValueError:
+        reveal_type(h)  # E: revealed type: (() -> None) | None
+
+def class_defined() -> None:
+    C = None
+    try:
+        for _ in [1, 2]:
+            g()
+            class C: ...
+    except ValueError:
+        reveal_type(C)  # E: revealed type: type[class_defined.C] | None
+
+def imported() -> None:
+    j = None
+    try:
+        for _ in [1, 2]:
+            g()
+            import json as j
+    except ValueError:
+        reveal_type(j)  # E: revealed type: Module[json] | None
+
+def captured(value: str) -> None:
+    m = 0
+    try:
+        for _ in [1, 2]:
+            g()
+            match value:
+                case m:
+                    pass
+    except ValueError:
+        reveal_type(m)  # E: revealed type: Literal[0] | str
+
+def rebound_def(c: bool) -> None:
+    try:
+        for _ in [1, 2]:
+            if c:
+                def h() -> int: ...
+            g()
+            def h() -> str: ...
+    except ValueError:
+        reveal_type(h)  # E: revealed type: (() -> int) | (() -> str) # E: `h` may be uninitialized
+
+def rebound_class(c: bool) -> None:
+    try:
+        for _ in [1, 2]:
+            if c:
+                class C:
+                    x: int = 0
+            g()
+            class C:
+                x: str = ""
+    except ValueError:
+        reveal_type(C.x)  # E: revealed type: int | str # E: `C` may be uninitialized
+
+def rebound_capture(c: bool, v: int, w: str) -> None:
+    try:
+        for _ in [1, 2]:
+            if c:
+                match v:
+                    case m:
+                        pass
+            g()
+            match w:
+                case m:
+                    pass
+    except ValueError:
+        reveal_type(m)  # E: revealed type: int | str # E: `m` may be uninitialized
+"#,
+);
+
+// In a loop, a `finally` body sees a name that has no entry where its statement starts as the
+// value an earlier pass through the loop left, or unset.
+testcase!(
+    test_finally_in_loop_sees_carried_value,
+    r#"
+from typing import Literal, assert_type
+
+def run() -> None: ...
+
+def carried(items: list[int]) -> None:
+    for _ in items:
+        try:
+            run()
+            state = 2
+        finally:
+            assert_type(state, Literal[2, 7])  # E: `state` may be uninitialized
+        state = 7
+"#,
+);
+
+// A handler in a loop sees the value that the loop's back edges carry for a name that the path
+// entering the loop left unset, whether no path set it or it was deleted. A deleted name keeps the
+// type of its value before the deletion.
+testcase!(
+    test_raise_point_in_loop_sees_carried_value_of_name_unset_entering_loop,
+    r#"
+from typing import Literal, assert_type
+
+class Holder:
+    def record(self, value: int) -> None: ...
+
+def set_before_loop_on_another_path(items: list[int], flag: bool, holder: Holder) -> None:
+    match flag:
+        case True:
+            state = 1
+        case _:
+            for _ in items:
+                try:
+                    holder.record((state := 8))
+                except Exception:
+                    assert_type(state, Literal[8, 9])
+                state = 9
+
+def deleted_before_loop(items: list[int], holder: Holder) -> None:
+    state = 0
+    del state
+    for _ in items:
+        try:
+            holder.record((state := 8))
+        except Exception:
+            assert_type(state, Literal[0, 8, 19])
+        state = 19
+"#,
+);

@@ -937,6 +937,9 @@ pub(crate) enum Key {
     /// the second location, which is what the loop's back edge carries to the phi (see
     /// `back_edge_without_head`).
     LoopBackEdge(Box<(Name, TextRange, TextRange)>),
+    /// The value of the names that the path entering the loop at this range left unset, which
+    /// solves to `Never`.
+    LoopUnset(TextRange),
     /// The type at a specific return point.
     ReturnExplicit(TextRange),
     /// The implicit return type of a function, either Type::None or Type::Never.
@@ -1034,6 +1037,7 @@ impl Ranged for Key {
             Self::FacetAssign(x) => x.range(),
             Self::FinallyFacets(x) => x.1,
             Self::LoopBackEdge(x) => x.1,
+            Self::LoopUnset(x) => *x,
             Self::ReturnExplicit(r) => *r,
             Self::ReturnImplicit(x) => x.range(),
             Self::ReturnType(x) => x.range(),
@@ -1083,6 +1087,7 @@ impl DisplayWith<Module> for Key {
             Self::Definition(x) => write!(f, "Key::Definition({})", short(ctx, *x)),
             Self::MutableCapture(x) => write!(f, "Key::MutableCapture({})", short(ctx, *x)),
             Self::FacetAssign(x) => write!(f, "Key::FacetAssign({})", short(ctx, *x)),
+            Self::LoopUnset(x) => write!(f, "Key::LoopUnset({})", ctx.display(x)),
             Self::FinallyFacets(x) => {
                 write!(
                     f,

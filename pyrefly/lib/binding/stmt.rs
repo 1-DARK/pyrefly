@@ -482,6 +482,21 @@ impl<'a> Visitor<'a> for FacetWrites {
 }
 
 impl<'a> BindingsBuilder<'a> {
+    /// The names that `body` binds in the current scope, in every form the binder knows: also those
+    /// that no expression names, such as a `def`, a `class`, an `import` or a match capture, which
+    /// a loop's walk of its names (see `LoopMentions`) does not see.
+    fn names_bound_in(&self, body: &[Stmt]) -> impl Iterator<Item = Name> {
+        Definitions::new(
+            body,
+            self.module_info.name(),
+            self.module_info.path().is_init(),
+            self.scopes.in_module_scope(),
+            self.sys_info.dupe(),
+        )
+        .definitions
+        .into_keys()
+    }
+
     /// Whether iterating this expression definitely performs at least one iteration.
     ///
     /// Both definite-assignment and reachability rely on this, so it must not over-report:
@@ -1922,11 +1937,17 @@ impl<'a> BindingsBuilder<'a> {
                 // Note that we set up the loop *after* the header is fully bound, because the
                 // loop iterator is only evaluated once before the loop begins. But the loop header
                 // targets - which get re-bound each iteration - are excluded from the loop Phi logic.
-                let mentioned = self
+                let mut mentioned = self
                     .loop_mentions
                     .take(x.range, |mentions| mentions.walk_for(&x));
+                mentioned.extend(self.names_bound_in(&x.body));
+                let body_end = x
+                    .body
+                    .last()
+                    .map_or(x.range.end(), |stmt| stmt.range().end());
                 self.setup_loop(
                     x.range,
+                    body_end,
                     &loop_header_targets,
                     &mentioned,
                     Retest {
@@ -1947,13 +1968,19 @@ impl<'a> BindingsBuilder<'a> {
                 if static_test == Some(false) {
                     self.skip_suite(&x.body, test_is_environment_independent);
                 }
-                let mentioned = self
+                let mut mentioned = self
                     .loop_mentions
                     .take(x.range, |mentions| mentions.walk_while(&x));
+                mentioned.extend(self.names_bound_in(&x.body));
                 // The test is evaluated again after each pass through the body.
                 let (may_raise, names) = condition_raises(&x.test);
+                let body_end = x
+                    .body
+                    .last()
+                    .map_or(x.range.end(), |stmt| stmt.range().end());
                 self.setup_loop(
                     x.range,
+                    body_end,
                     &SmallSet::new(),
                     &mentioned,
                     Retest { may_raise, names },

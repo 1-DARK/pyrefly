@@ -1107,6 +1107,42 @@ impl FlowInfo {
         }
     }
 
+    /// The entry at a loop's head of a name that the path entering the loop left unset: the value
+    /// the loop's back edges carry, if any, and unset on the first iteration.
+    /// `unset` is the name's value entering the loop, which solves to `Never`: the phi starts from
+    /// it.
+    fn unset_at_head(head: FlowIdx, unset: Idx<Key>) -> Self {
+        Self {
+            value: Some(FlowValue {
+                idx: head,
+                style: FlowStyle::PossiblyUninitialized,
+            }),
+            narrow: None,
+            narrow_depth: 0,
+            loop_prior: FlowIdx::Key(unset),
+            facet_writes: None,
+        }
+    }
+
+    /// Whether this is the entry that `unset_at_head` made at the head of one of the open
+    /// `loops`, for a name that the path entering the loop left unset.
+    fn is_unset_at_head(&self, loops: &[Loop]) -> bool {
+        let Some(FlowValue {
+            idx: FlowIdx::LoopHead(head),
+            ..
+        }) = &self.value
+        else {
+            return false;
+        };
+        self.narrow.is_none()
+            && loops.iter().any(|open| {
+                open.head == *head
+                    && open
+                        .unset
+                        .is_some_and(|unset| self.loop_prior == FlowIdx::Key(unset))
+            })
+    }
+
     fn new_narrow(idx: Idx<Key>) -> Self {
         Self {
             value: None,
@@ -1794,6 +1830,9 @@ struct Loop {
     /// head, set when the loop is torn down. The loop-head phi of any other name joins only its
     /// entering entry, so a `break` that does not write such a name leaves with that entry.
     back_edge_writes: SmallSet<NameId>,
+    /// The value, which solves to `Never`, that the names the path entering the loop left unset
+    /// enter the loop with, if there are any.
+    unset: Option<Idx<Key>>,
     /// The first raise point recorded in the loop, whose head values are keyed when the loop is
     /// torn down.
     first_raise_point: u32,
@@ -1820,6 +1859,18 @@ pub(crate) struct Retest {
 }
 
 impl Loop {
+    /// The position in `head_entries` of the entry of the name `id`, if the loop's head has one.
+    /// `setup_loop` sorts the entries by id once it has made them all.
+    fn head_entry_index(&self, id: NameId) -> Option<usize> {
+        debug_assert!(
+            self.head_entries.is_sorted_by_key(|(head_id, _)| *head_id),
+            "a loop's head entries are sorted by id"
+        );
+        self.head_entries
+            .binary_search_by_key(&id, |(head_id, _)| *head_id)
+            .ok()
+    }
+
     /// A name's entry in the flow entering the loop, as the loop's merges see it: the loop-head
     /// phi of a narrowed name starts from its narrow. This applies to every narrowed entry by
     /// design, including names that get no loop-head phi.
@@ -6235,7 +6286,14 @@ impl Scopes {
     }
 
     pub(crate) fn last_value_or_narrow_for(&self, name: &Name) -> Option<FlowIdx> {
-        let flow = self.get_flow_info(name)?;
+        let (scope, flow) = self
+            .iter_rev()
+            .find_map(|scope| Some((scope, scope.flow_info(Hashed::new(name))?)))?;
+        // A name that the path entering a loop left unset had no value before the loop's first
+        // iteration, which is what an assignment to it there compares its annotation with.
+        if flow.is_unset_at_head(&scope.loops) {
+            return None;
+        }
         if flow.narrow.is_some() {
             flow.narrow.as_ref().map(|narrow| narrow.idx)
         } else {
@@ -6725,6 +6783,30 @@ impl<'a> BindingsBuilder<'a> {
         }
     }
 
+    /// Whether `idx`, a value of `name`, is the head of the loop `head`, before or after its key
+    /// is made.
+    fn flow_idx_is_head(&self, name: &Name, idx: FlowIdx, head: LoopHeadId) -> bool {
+        match idx {
+            FlowIdx::LoopHead(other) => other == head,
+            FlowIdx::Key(idx) => {
+                self.scopes.loop_heads[head.0 as usize].phis().get(name) == Some(&idx)
+            }
+        }
+    }
+
+    /// The key a read of the local `name` finds where it is unset.
+    fn unset_read_idx(&mut self, name: &Name) -> Idx<Key> {
+        let key = self
+            .scopes
+            .current()
+            .stat
+            .0
+            .get(name)
+            .expect("a name the loop leaves unset is a local of the scope")
+            .as_key(name);
+        self.idx_for_promise(key)
+    }
+
     /// The key of a name's phi at a loop's head, made the first time it is needed.
     fn loop_head_phi(&mut self, name: &Name, head: LoopHeadId) -> Idx<Key> {
         let loop_head = &self.scopes.loop_heads[head.0 as usize];
@@ -6941,7 +7023,13 @@ impl<'a> BindingsBuilder<'a> {
         n_branches: usize,
         label: Option<LabelId>,
     ) -> FlowInfo {
-        let base_idx = merge_item.base.as_ref().map(|base| base.idx());
+        // A name that the path entering a loop left unset joins its value at the loop's head as a
+        // merge joins a name with no entry before it, so the join does not depend on the head.
+        let base_idx = merge_item
+            .base
+            .as_ref()
+            .filter(|base| !base.is_unset_at_head(&self.scopes.current().loops))
+            .map(|base| base.idx());
         let base_value = merge_item
             .base
             .as_ref()
@@ -7633,7 +7721,52 @@ impl<'a> BindingsBuilder<'a> {
             .merge_table(deltas, &made, all_names);
         for (i, id) in candidates.into_iter().enumerate() {
             let entries = &mut table[i * n_flows..(i + 1) * n_flows];
-            let v = self.merge_base_entry(id);
+            let mut v = self.merge_base_entry(id);
+            // A name that the path entering a loop left unset is unset at the loop's head on the
+            // first iteration. If no back edge sets it, it stays unset, and a read in the loop that
+            // saw the head's value reads it as unset. Otherwise, if something in the loop read the
+            // head's value, the head's phi joins the back edges with an unset value, which solving
+            // starts from when the phi is part of a cycle.
+            if let Some(head) = loop_head
+                && v.is_none()
+                && let Some(closing) = closing
+                && closing.head_entry_index(id).is_some()
+            {
+                let name = self.scopes.current().flow.name(id).clone();
+                let carried = entries.iter().any(|entry| {
+                    entry.as_ref().is_some_and(|info| {
+                        info.as_ref()
+                            .and_then(|info| info.value.as_ref())
+                            .is_some_and(|value| !self.flow_idx_is_head(&name, value.idx, head))
+                    })
+                });
+                let phi = self.scopes.loop_heads[head.0 as usize]
+                    .phis()
+                    .get(&name)
+                    .copied();
+                if !carried {
+                    if let Some(phi) = phi {
+                        let unset = self.unset_read_idx(&name);
+                        self.insert_binding_idx(phi, Binding::Forward(unset));
+                    }
+                    continue;
+                }
+                if phi.is_some() {
+                    let unset = closing
+                        .unset
+                        .expect("a name with a head entry and no entering entry enters unset");
+                    v = Some(FlowInfo {
+                        value: Some(FlowValue {
+                            idx: FlowIdx::Key(unset),
+                            style: FlowStyle::Uninitialized,
+                        }),
+                        narrow: None,
+                        narrow_depth: 0,
+                        loop_prior: FlowIdx::Key(unset),
+                        facet_writes: None,
+                    });
+                }
+            }
             // A loop's merge leaves alone a name the loop leaves alone: one that every path
             // through the loop leaves with its entry at the head. It keeps the entry it had
             // entering the loop, and its phi, if it has a key, is that entry's value.
@@ -7735,12 +7868,9 @@ impl<'a> BindingsBuilder<'a> {
 
     /// A name's entry at the head of the loop `closing`, given its entry `v` entering the loop.
     fn entry_at_head<'l>(&self, closing: &'l Loop, id: NameId, v: &FlowInfo) -> Cow<'l, FlowInfo> {
-        match closing
-            .head_entries
-            .binary_search_by_key(&id, |(head_id, _)| *head_id)
-        {
-            Ok(i) => Cow::Borrowed(&closing.head_entries[i].1),
-            Err(_) => {
+        match closing.head_entry_index(id) {
+            Some(i) => Cow::Borrowed(&closing.head_entries[i].1),
+            None => {
                 let scope = self.scopes.current();
                 Cow::Owned(closing.head_entry(
                     v.clone(),
@@ -7810,12 +7940,14 @@ impl<'a> BindingsBuilder<'a> {
                     && (value.idx == FlowIdx::LoopHead(head)
                         || phis.get(name).map(|phi| FlowIdx::Key(*phi)) == Some(value.idx))
                 {
-                    match scope
-                        .flow_info_of(*id)
-                        .and_then(|merged| Some(merged.value.as_ref()?.idx))
-                    {
-                        Some(idx) => value.idx = idx,
-                        None => info.value = None,
+                    match scope.flow_info_of(*id) {
+                        // The merge at the head left the name without an entry: no path gives it
+                        // a value, so this one leaves it unset, whatever it narrowed.
+                        None => return false,
+                        Some(merged) => match merged.value.as_ref() {
+                            Some(merged) => value.idx = merged.idx,
+                            None => info.value = None,
+                        },
                     }
                 }
                 info.value.is_some() || info.narrow.is_some()
@@ -7846,10 +7978,11 @@ impl<'a> BindingsBuilder<'a> {
     /// Names in `loop_header_targets` will not get phi keys - this is used for loop
     /// variables that are unconditionally reassigned in `for` loop headers
     /// Start a loop whose condition test or item fetch on a path back to its head may raise as
-    /// `retest` says.
+    /// `retest` says. `body_end` is the end of the loop's body, before any `else` clause.
     pub(crate) fn setup_loop(
         &mut self,
         range: TextRange,
+        body_end: TextSize,
         loop_header_targets: &SmallSet<Name>,
         mentioned: &SmallSet<Name>,
         retest: Retest,
@@ -7868,6 +8001,49 @@ impl<'a> BindingsBuilder<'a> {
                 let id = scope.flow.id(Hashed::new(name))?;
                 Some((id, scope.flow_info_of(id)?.into_owned()))
             })
+            .collect();
+        // A local that the path entering the loop left unset, and that the loop's test or body
+        // may set: the back edges may carry a value of it to the next iteration, while the first
+        // iteration has it unset. The loop may set a name whose definitions, from the first to the
+        // last, overlap the loop up to the end of its body; if it does not, no back edge carries a
+        // value (see `merge_flow`). A class body reads such a name from the enclosing scopes.
+        let is_class = matches!(scope.kind, ScopeKind::Class(_));
+        let may_set = |name: &Name| {
+            !is_class
+                && scope.stat.0.get(name).is_some_and(|info| {
+                    matches!(
+                        info.style,
+                        StaticStyle::Anywhere(_) | StaticStyle::SingleDef(_)
+                    ) && info.sites.binds_value()
+                        && info.first_range.start() <= body_end
+                        && range.start() <= info.last_range.start()
+                })
+        };
+        // A name deleted, or only declared, before the loop has an entry that leaves it unset.
+        let deleted_entering: SmallSet<NameId> = entering
+            .iter()
+            .filter(|(id, info)| {
+                info.value
+                    .as_ref()
+                    .is_some_and(|value| matches!(value.style, FlowStyle::Uninitialized))
+                    && may_set(scope.flow.name(*id))
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        let unset: Vec<Name> = mentioned
+            .iter()
+            .filter(|name| {
+                scope
+                    .flow
+                    .id(Hashed::new(name))
+                    .is_none_or(|id| scope.flow_info_of(id).is_none())
+                    && may_set(name)
+            })
+            .cloned()
+            .collect();
+        let unset_entering: Vec<NameId> = unset
+            .iter()
+            .map(|name| scope.flow.intern(Hashed::new(name)))
             .collect();
         let mark = scope.flow.mark();
         let first_raise_point = scope.flow.raise_point_count();
@@ -7889,6 +8065,7 @@ impl<'a> BindingsBuilder<'a> {
             carried_phis: SmallSet::new(),
             carried_reads: SmallSet::new(),
             back_edge_writes: SmallSet::new(),
+            unset: None,
             first_raise_point,
             retest,
             raise_regions_depth: scope.raise_regions.len(),
@@ -7925,9 +8102,31 @@ impl<'a> BindingsBuilder<'a> {
             };
             let scope = self.scopes.current_mut();
             let new_loop = scope.loops.last_mut().expect("the loop is open");
-            let entry = new_loop.head_entry(info, name, &scope.stat, value);
+            let mut entry = new_loop.head_entry(info, name, &scope.stat, value);
+            // The back edges may carry a value of a name deleted before the loop, so it may be
+            // set at the head.
+            if deleted_entering.contains(&id)
+                && let Some(value) = &mut entry.value
+                && matches!(value.style, FlowStyle::Uninitialized)
+            {
+                value.style = FlowStyle::PossiblyUninitialized;
+            }
             new_loop.head_entries.push((id, entry.clone()));
             scope.flow.write(id, Some(entry));
+        }
+        if !unset_entering.is_empty() {
+            let unset = self.insert_binding(
+                Key::LoopUnset(range),
+                Binding::Phi(JoinStyle::SimpleMerge, Box::new([]), None),
+            );
+            let scope = self.scopes.current_mut();
+            let new_loop = scope.loops.last_mut().expect("the loop is open");
+            new_loop.unset = Some(unset);
+            for id in unset_entering {
+                let entry = FlowInfo::unset_at_head(FlowIdx::LoopHead(head), unset);
+                new_loop.head_entries.push((id, entry.clone()));
+                scope.flow.write(id, Some(entry));
+            }
         }
         let new_loop = self
             .scopes
