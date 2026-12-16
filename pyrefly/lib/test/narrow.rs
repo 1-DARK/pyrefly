@@ -798,6 +798,37 @@ def f(x: Literal[E.X], y: E):
 );
 
 testcase!(
+    test_is_any,
+    r#"
+from typing import Any, assert_type
+
+def any_rhs(x: int, y: Any) -> None:
+    if x is y:
+        assert_type(x, int)
+
+def unknown_rhs(x: int, y) -> None:
+    if x is y:
+        assert_type(x, int)
+
+def any_lhs(x: int, y: Any) -> None:
+    if y is x:
+        assert_type(y, int)
+
+def union_rhs(x: int, y: Any | None) -> None:
+    if x is y:
+        assert_type(x, int)
+
+def generic(xs: list[int], ys: list[Any]) -> None:
+    if xs is ys:
+        assert_type(xs, list[int])
+
+def union_lhs(xs: list[int] | None, ys: list[Any]) -> None:
+    if xs is ys:
+        assert_type(xs, list[int])
+    "#,
+);
+
+testcase!(
     test_isinstance,
     r#"
 from typing import assert_type

@@ -2124,7 +2124,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             AtomicNarrowOp::Is(v) => {
                 let right = self.expr_infer(v, errors);
                 // Get our best approximation of ty & right.
-                self.intersect(ty, &right)
+                self.distribute_over_union(ty, |l| {
+                    self.distribute_over_union(&right, |r| {
+                        self.refine_gradual_intersection(l, r)
+                            .unwrap_or_else(|| self.intersect(l, r))
+                    })
+                })
             }
             AtomicNarrowOp::IsNot(v) => {
                 let right = self.expr_infer(v, errors);
