@@ -8015,6 +8015,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 self.binding_to_type_info_phi(join_style, branches, *written_facets)
             }
             Binding::LoopPhi(phi) => self.binding_to_type_info_loop_phi(phi),
+            Binding::Gated(x) => {
+                let (gate, key) = **x;
+                if self.get_idx(gate).ty().is_never() {
+                    TypeInfo::of_ty(self.heap.mk_never())
+                } else {
+                    self.get_idx(key).clone()
+                }
+            }
             Binding::NameAssign(x) => {
                 // Receiver-constrained class assignments behave like
                 // annotated names: the implicit class receiver pins the
@@ -8526,6 +8534,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             | Binding::ForwardToFirstUse(..)
             | Binding::Phi(..)
             | Binding::LoopPhi(..)
+            | Binding::Gated(..)
             | Binding::Narrow(..)
             | Binding::AssignToAttribute(..)
             | Binding::AssignToSubscript(..)

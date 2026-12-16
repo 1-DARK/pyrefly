@@ -66,6 +66,7 @@ use crate::binding::binding::Binding;
 use crate::binding::binding::BranchInfo;
 use crate::binding::binding::ClassFieldDefinition;
 use crate::binding::binding::ExprOrBinding;
+use crate::binding::binding::IsAsync;
 use crate::binding::binding::Key;
 use crate::binding::binding::KeyAbstractClassCheck;
 use crate::binding::binding::KeyAnnotation;
@@ -2043,7 +2044,9 @@ struct RaiseRegion {
     /// Whether an `except` clause of the `try` statement handles every exception its body raises,
     /// so the statements outside see none of them.
     catches_all: bool,
-    /// Whether this is a `with` statement, rather than a `try` statement.
+    /// Whether this is a `with` statement, rather than a `try` statement: the code after the
+    /// statement sees the states where it may raise, if a context manager suppresses the
+    /// exception.
     with_body: bool,
 }
 
@@ -2057,6 +2060,22 @@ pub(crate) struct HandlerStart(Option<Delta>);
 /// The values of the names where a `try` statement with a `finally` body may raise (see
 /// `Scopes::raise_values`).
 pub(crate) struct FinallyRaises(Option<RaiseValues>);
+
+/// Which raise points of the innermost statement with raise points a join sees.
+#[derive(Clone, Copy)]
+enum RaisesOf {
+    /// The `except` clauses of a `try` statement: the points of its body.
+    Handlers,
+    /// The `finally` body of a `try` statement: all of them but those of `raise` statements.
+    Finally,
+    /// The code after a `with` statement: the points of its body.
+    With,
+}
+
+/// The values of the names where the body of a `with` statement may raise, which the code after
+/// the statement sees if a context manager suppresses the exception (see
+/// `BindingsBuilder::join_suppressed_raises`).
+pub(crate) struct SuppressedRaises(Option<RaiseValues>);
 
 /// The values of the names at the raise points of a `try` statement, each with whether a certain
 /// raise point has it (see `RaiseKind`), and their entries at the start of its fork.
@@ -3605,6 +3624,14 @@ impl Scopes {
             .body_end = Some(count);
     }
 
+    /// Stop keeping the raise points of the innermost `with` statement, whose body and exits are
+    /// bound, and return the values of the names where its body may raise.
+    pub(crate) fn exit_with_raise_region(&mut self) -> SuppressedRaises {
+        let values = self.raise_values(RaisesOf::With);
+        self.exit_raise_region();
+        SuppressedRaises(values)
+    }
+
     /// Stop keeping the raise points of the innermost statement with raise points.
     pub(crate) fn exit_raise_region(&mut self) {
         self.open_raise_regions -= 1;
@@ -3618,10 +3645,8 @@ impl Scopes {
         }
     }
 
-    /// The values of the names at the raise points of the innermost `try` statement with raise
-    /// points, as its `except` clauses see them (the points of its body, if `body_only`) or its
-    /// `finally` body does (all of them but those of `raise` statements). `None` if no raise
-    /// point reaches the clauses or body.
+    /// The values of the names at the raise points of the innermost statement with raise points
+    /// that `of` names. `None` if no raise point reaches them.
     ///
     /// A name has the value of each point whose delta has it. A point's delta has every name its
     /// path wrote since the nearest earlier point of the statement, or since its start for the
@@ -3629,19 +3654,18 @@ impl Scopes {
     /// exactly when some root's delta lacks it. Which of those values a certain point sees, when
     /// some point is assumed, takes one pass over the points (see `CertainSight`), so the join is
     /// linear in the points and their deltas.
-    fn raise_values(&self, body_only: bool) -> Option<RaiseValues> {
+    fn raise_values(&self, of: RaisesOf) -> Option<RaiseValues> {
         let scope = self.current();
         let depth = (scope.raise_regions.len() - 1) as u32;
         let region = scope
             .raise_regions
             .last()
             .expect("`raise_values` must be called in a `try` statement with raise points");
-        let end = if body_only {
-            region
+        let end = match of {
+            RaisesOf::Handlers => region
                 .body_end
-                .expect("the clauses start once the body is bound")
-        } else {
-            scope.flow.raise_point_count()
+                .expect("the clauses start once the body is bound"),
+            RaisesOf::Finally | RaisesOf::With => scope.flow.raise_point_count(),
         };
         // The points that reach the clauses or body, with the kind they see each as. A `raise`
         // statement ends its path, so no point descends from one that is left out.
@@ -3652,10 +3676,9 @@ impl Scopes {
             .zip(region.first..)
             .filter(|(point, _)| point.reach.contains(&depth))
             .filter_map(|(point, i)| {
-                let kind = if body_only {
-                    Some(point.kind)
-                } else {
-                    point.kind.reaches_finally()
+                let kind = match of {
+                    RaisesOf::Finally => point.kind.reaches_finally(),
+                    RaisesOf::Handlers | RaisesOf::With => Some(point.kind),
                 };
                 Some((i, point, kind?))
             })
@@ -3696,11 +3719,21 @@ impl Scopes {
                 infos.add(info, certain || seen || unset_elsewhere(*id, info));
             }
         }
+        // The entries at the start of the names written since then, found in one pass over the
+        // writes where many names need theirs, as at the end of a `with` statement's body, whose
+        // join runs before the flow goes back to the start.
+        let written_at_start: Option<SmallMap<NameId, Option<(&FlowInfo, u32)>>> = (values.len()
+            > KEYED_PAST)
+            .then(|| scope.flow.entries_at(region.mark).into_iter().collect());
         let start_of = |id: NameId| {
-            scope
-                .flow
-                .get_at(region.mark, id)
-                .map(|(info, stamp)| scope.seen_at(region.mark, id, info, stamp).into_owned())
+            let at_start = match written_at_start
+                .as_ref()
+                .and_then(|written| written.get(&id))
+            {
+                Some(entry) => *entry,
+                None => scope.flow.get_at(region.mark, id),
+            };
+            at_start.map(|(info, stamp)| scope.seen_at(region.mark, id, info, stamp).into_owned())
         };
         let names: SmallMap<NameId, (Vec<(Option<FlowInfo>, bool)>, Option<FlowInfo>)> = values
             .into_iter()
@@ -3722,21 +3755,26 @@ impl Scopes {
         // paths into the join (see `RaiseValues::into_paths`).
         let mut unwritten = Vec::new();
         if !any_certain {
-            let fork = scope
-                .forks
-                .last()
-                .expect("the fork of the `try` statement is open");
-            let written = fork
-                .branches
-                .iter()
-                .chain(
-                    scope
-                        .finally_exits
-                        .last()
-                        .into_iter()
-                        .flat_map(|exits| exits.exits.iter().map(|exit| &exit.delta)),
-                )
-                .flat_map(|delta| delta.entries.iter().map(|(id, _)| *id));
+            // A `with` body's only path into the join is its own end.
+            let written: Vec<NameId> = if region.with_body {
+                scope.flow.written_since(region.mark).collect()
+            } else {
+                let fork = scope
+                    .forks
+                    .last()
+                    .expect("the fork of the `try` statement is open");
+                fork.branches
+                    .iter()
+                    .chain(
+                        scope
+                            .finally_exits
+                            .last()
+                            .into_iter()
+                            .flat_map(|exits| exits.exits.iter().map(|exit| &exit.delta)),
+                    )
+                    .flat_map(|delta| delta.entries.iter().map(|(id, _)| *id))
+                    .collect()
+            };
             for id in written {
                 let start = start_of(id);
                 if !names.contains_key(&id)
@@ -3758,7 +3796,7 @@ impl Scopes {
     /// The states where the innermost `try` statement with raise points may raise, which its
     /// `finally` body joins (see `raise_values`).
     pub(crate) fn finally_raise_paths(&self) -> FinallyRaises {
-        FinallyRaises(self.raise_values(false))
+        FinallyRaises(self.raise_values(RaisesOf::Finally))
     }
 
     /// Start an `except` clause from the state `start`, at the start of its statement's fork,
@@ -7046,6 +7084,16 @@ impl<'a> BindingsBuilder<'a> {
         }
     }
 
+    /// The value `idx` forwards to, through the phis that a merge or a loop's head collapsed.
+    fn forwarded(&self, mut idx: FlowIdx) -> FlowIdx {
+        while let FlowIdx::Key(key) = idx
+            && let Some(Binding::Forward(target)) = self.idx_to_binding(key)
+        {
+            idx = FlowIdx::Key(*target);
+        }
+        idx
+    }
+
     /// The key of a name's value in a flow, making the key of a loop-head phi the first time it
     /// is needed.
     pub(crate) fn flow_idx_key(&mut self, name: &Name, idx: FlowIdx) -> Idx<Key> {
@@ -7200,10 +7248,21 @@ impl<'a> BindingsBuilder<'a> {
             FlowIdx::Key(mut idx) => loop {
                 match self.idx_to_binding(idx) {
                     Some(Binding::Forward(next)) => idx = *next,
+                    // A gated value has its value's facets where its path is live, and is `Never`
+                    // elsewhere.
+                    Some(Binding::Gated(x)) => idx = x.1,
+                    // Solving drops a branch whose termination key is `Never`, so the join keeps
+                    // the facets that every branch without one has, or, if every branch has one,
+                    // those of any of them.
                     Some(Binding::Phi(_, branches, _)) => {
-                        return branches.iter().all(|branch| {
+                        let may_have = |branch: &BranchInfo| {
                             self.may_have_facets(name, FlowIdx::Key(branch.value_key), depth + 1)
-                        });
+                        };
+                        let mut kept = branches.iter().filter(|branch| branch.reach.is_none());
+                        return match kept.next() {
+                            Some(first) => may_have(first) && kept.all(may_have),
+                            None => branches.iter().any(may_have),
+                        };
                     }
                     Some(Binding::LoopPhi(phi)) => {
                         return self.may_have_facets(name, FlowIdx::Key(phi.entering), depth + 1);
@@ -7369,6 +7428,123 @@ impl<'a> BindingsBuilder<'a> {
             .phis_mut()
             .insert(name.clone(), idx);
         idx
+    }
+
+    /// Join the end of a `with` statement's body, which is live, with the states where the body
+    /// may raise, which the code after the statement runs in if a context manager suppresses the
+    /// exception. The managers, whose context expressions are at `contexts`, may suppress what the
+    /// body raises, so those paths end at a key, which solves to `Never` if none of them can
+    /// suppress an exception, and the join drops them then. `entry`, where the body started, is
+    /// the innermost open checkpoint.
+    pub(crate) fn join_suppressed_raises(
+        &mut self,
+        entry: &Checkpoint,
+        SuppressedRaises(raises): SuppressedRaises,
+        contexts: &[TextRange],
+        kind: IsAsync,
+        range: TextRange,
+    ) {
+        let Some(values) = raises else {
+            return;
+        };
+        // A body that wrote nothing, on its way to its end or to any point where it may raise, may
+        // raise only in the state it started in, which its end has too, so the join would change
+        // nothing.
+        if self
+            .scopes
+            .current()
+            .flow
+            .written_since(entry.mark)
+            .next()
+            .is_none()
+            && values.names.is_empty()
+            && values.unwritten.is_empty()
+        {
+            return;
+        }
+        let exits = self.context_exits(contexts, kind);
+        let base = values.facts.clone();
+        let scope = self.scopes.current_mut();
+        let end = Delta {
+            entries: scope.flow.take_since(entry.mark),
+            facts: mem::take(&mut scope.flow.facts),
+        };
+        let suppresses = self.insert_binding(
+            Key::SuppressedException(range),
+            Binding::SuppressedException(Box::new(SuppressedException { exits, body: None })),
+        );
+        let mut raised = values.into_paths(&[&end]);
+        raised.facts.last_stmt_expr = Some(suppresses);
+        // A point inside a loop that the body closed holds the key of the loop's head for a name
+        // the loop did not change, which forwards to the name's value entering the loop. Where
+        // that is the end's value, the path takes the end's key for it, so that the join makes no
+        // phi of two keys of one value, which would hide the value's first use from an empty
+        // container assigned before the statement.
+        let flow = &self.scopes.current().flow;
+        let end_index: SmallMap<NameId, usize> = end
+            .entries
+            .iter()
+            .enumerate()
+            .map(|(i, (id, _))| (*id, i))
+            .collect();
+        let at_end = |id: NameId| match end_index.get(&id) {
+            Some(i) => end.entries[*i].1.as_ref(),
+            None => flow.get(id).map(|(info, _)| info),
+        };
+        for (id, infos) in &mut raised.names {
+            let at_end = at_end(*id);
+            for info in infos {
+                if let Some(raised_info) = info
+                    && let Some(at_end) = at_end
+                    && let (Some(value), Some(end_value)) = (&raised_info.value, &at_end.value)
+                    && value.idx != end_value.idx
+                    && value.style == end_value.style
+                    && self.forwarded(value.idx) == self.forwarded(end_value.idx)
+                {
+                    raised_info.value = at_end.value.clone();
+                }
+            }
+        }
+        // Where no manager may suppress an exception, the paths where the body may raise are dead,
+        // and the join must not depend on their values, which can hold a loop's head and its
+        // narrows and so bring them into the loop's fixpoint: each value of a name on such a path
+        // that differs from the end's joins through its path's key (see `Binding::Gated`).
+        let to_gate: Vec<(usize, usize, Name, FlowIdx)> = raised
+            .names
+            .iter()
+            .enumerate()
+            .flat_map(|(name, (id, infos))| {
+                let at_end = at_end(*id);
+                infos.iter().enumerate().filter_map(move |(value, info)| {
+                    let info = info.as_ref()?;
+                    at_end
+                        .is_none_or(|at_end| at_end.idx() != info.idx())
+                        .then(|| (name, value, flow.name(*id).clone(), info.idx()))
+                })
+            })
+            .collect();
+        let mut gated = SmallMap::new();
+        for (name, value, name_of, idx) in to_gate {
+            let gated_value = self.flow_idx_key(&name_of, idx);
+            let key = *gated.entry(gated_value).or_insert_with(|| {
+                self.insert_binding(
+                    Key::Gated(Box::new((suppresses, gated_value, range))),
+                    Binding::Gated(Box::new((suppresses, gated_value))),
+                )
+            });
+            let info = raised.names[name].1[value]
+                .as_mut()
+                .expect("a value to gate is on the path");
+            info.narrow = Some(FlowNarrow {
+                idx: FlowIdx::Key(key),
+            });
+            info.narrow_depth = 1;
+        }
+        let paths = vec![
+            MergePath::new(end, Unwritten::AtMark),
+            raised.into_merge_path(),
+        ];
+        self.merge_flow(base, paths, range, MergeStyle::Exclusive, None);
     }
 
     /// Join only new plain narrows of unchanged local values with the suppression baseline.
@@ -9548,7 +9724,7 @@ impl<'a> BindingsBuilder<'a> {
     /// from: the join of the states where its body may raise, keyed by `range`, as a delta from
     /// the start of the statement's fork, where the current flow is.
     pub(crate) fn join_raise_points_for_handlers(&mut self, range: TextRange) -> HandlerStart {
-        let Some(values) = self.scopes.raise_values(true) else {
+        let Some(values) = self.scopes.raise_values(RaisesOf::Handlers) else {
             return HandlerStart(None);
         };
         let base = values.facts.clone();

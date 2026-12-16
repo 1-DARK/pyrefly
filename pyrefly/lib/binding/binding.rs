@@ -1001,10 +1001,14 @@ pub(crate) enum Key {
     Delete(TextRange),
     /// Match statement or if/elif chain that needs type-based exhaustiveness checking
     Exhaustive(ExhaustivenessKind, TextRange),
-    /// A `with` statement whose body terminated, which needs type-based reachability checking
+    /// Whether a context manager of the `with` statement at this range may suppress an
+    /// exception, which decides whether the code after it runs where its body raised.
     SuppressedException(TextRange),
     /// A suppression-only query for a narrow view, separate from normal with completion.
     SuppressionNarrow(TextRange),
+    /// The value, the second key, of a path that the join of the statement at this range takes
+    /// only where the path's key, the first, is not `Never` (see `Binding::Gated`).
+    Gated(Box<(Idx<Key>, Idx<Key>, TextRange)>),
     /// The termination of a merged flow whose live branches each ended in a statement that
     /// may have type `Never`. Solves to `Never` only if every branch does.
     FlowTermination(TextRange),
@@ -1065,6 +1069,7 @@ impl Ranged for Key {
             Self::PatternNarrow(r) => *r,
             Self::Exhaustive(_, r) => *r,
             Self::SuppressedException(r) | Self::SuppressionNarrow(r) => *r,
+            Self::Gated(x) => x.2,
             Self::FlowTermination(r) => *r,
             Self::LoopDeletion(x) => x.1,
             Self::ExceptionClass(r) => *r,
@@ -1147,6 +1152,7 @@ impl DisplayWith<Module> for Key {
                 write!(f, "Key::SuppressedException({})", ctx.display(r))
             }
             Self::SuppressionNarrow(r) => write!(f, "Key::SuppressionNarrow({})", ctx.display(r)),
+            Self::Gated(x) => write!(f, "Key::Gated({:?} {:?} {})", x.0, x.1, ctx.display(&x.2)),
             Self::FlowTermination(r) => write!(f, "Key::FlowTermination({})", ctx.display(r)),
             Self::LoopDeletion(x) => {
                 write!(f, "Key::LoopDeletion({} {})", x.0, ctx.display(&x.1))
@@ -3214,6 +3220,10 @@ pub(crate) enum Binding {
     /// control flow resumes after the `with`.
     /// Resolves to `Never` if the body terminates and no context manager suppresses.
     SuppressedException(Box<SuppressedException>),
+    /// The answer of the second key where the first, a gate, is not `Never`, and `Never` where it
+    /// is, without solving the second key, so that a join that takes the second key only where the
+    /// gate is live does not depend on it where the gate is dead.
+    Gated(Box<(Idx<Key>, Idx<Key>)>),
     /// Resolves to `Never` when control never evaluates the test, because an earlier test in
     /// the chain is always true. Otherwise resolves to `Literal[True]` or `Literal[False]` when
     /// declarations settle the test's value in every environment, and to `bool` when they don't.
@@ -3564,6 +3574,7 @@ impl DisplayWith<Bindings> for Binding {
                 }
                 write!(f, "])")
             }
+            Self::Gated(x) => write!(f, "Gated({}, {})", ctx.display(x.0), ctx.display(x.1)),
             Self::SuppressedException(x) => {
                 write!(f, "SuppressedException([")?;
                 for (i, idx) in x.exits.iter().enumerate() {
@@ -3688,6 +3699,7 @@ impl Binding {
             | Binding::Exhaustive(_)
             | Binding::ExceptionClass(_, _)
             | Binding::SuppressedException(_)
+            | Binding::Gated(_)
             | Binding::ContextExit(..)
             | Binding::BranchTest(_)
             | Binding::BranchEnd(_)

@@ -15,6 +15,7 @@ use pyrefly_python::module::Module;
 use pyrefly_python::short_identifier::ShortIdentifier;
 use pyrefly_types::facet::UnresolvedFacetChain;
 use pyrefly_types::facet::UnresolvedFacetKind;
+use pyrefly_types::type_info::JoinStyle;
 use pyrefly_types::types::Type;
 use pyrefly_util::assert_words;
 use pyrefly_util::display::DisplayWith;
@@ -1644,7 +1645,10 @@ impl NarrowOps {
     }
 
     /// The values of the branches of a join of a name's values that hold the only stored condition
-    /// among them that narrows, with that condition's binding and expression, if there is one.
+    /// among them that narrows, with that condition's binding and expression, if there is one. Two
+    /// assignments of the same test of the same values are one condition, the earlier one: its
+    /// tests hold wherever the later one's do, unless a value changes after it, which makes them
+    /// stale (see `without_stale_tests`).
     fn condition_branches<'a>(
         builder: &'a BindingsBuilder,
         branches: &[BranchInfo],
@@ -1654,14 +1658,20 @@ impl NarrowOps {
         let mut holding = Vec::new();
         for branch in branches {
             let Some((idx, Some(Binding::NameAssign(name_assign)))) =
-                builder.get_original_binding(branch.value_key)
+                Self::original_binding(builder, branch.value_key)
             else {
                 continue;
             };
+            let expr = &*name_assign.expr;
             match found {
                 Some((condition, _)) if condition == idx => {}
+                Some((_, earlier)) if Self::same_test(builder, earlier, expr) => {
+                    if expr.range().start() < earlier.range().start() {
+                        found = Some((idx, expr));
+                    }
+                }
                 _ => {
-                    if Self::from_expr_helper(builder, Some(&name_assign.expr), seen.clone())
+                    if Self::from_expr_helper(builder, Some(expr), seen.clone())
                         .0
                         .is_empty()
                     {
@@ -1670,7 +1680,7 @@ impl NarrowOps {
                     if found.is_some() {
                         return None;
                     }
-                    found = Some((idx, &*name_assign.expr));
+                    found = Some((idx, expr));
                 }
             }
             holding.push(branch.value_key);
@@ -1679,12 +1689,100 @@ impl NarrowOps {
         Some((holding.into_boxed_slice(), idx, expr))
     }
 
+    /// Whether two conditions are the same test of the same values: equal expressions that test
+    /// literals and names, combined by comparisons, `and`, `or`, `not` and calls of a name, where
+    /// each name's read finds the same value and narrow in both. An attribute, an item or a call's
+    /// result can change between the two, even where the name it starts from keeps its value and
+    /// narrow, so a test of one is not the same test.
+    fn same_test(builder: &BindingsBuilder, a: &Expr, b: &Expr) -> bool {
+        /// An operand of a test: a literal, a name, or a tuple of them.
+        fn operand<'a>(expr: &'a Expr, names: &mut Vec<&'a ExprName>) -> bool {
+            match expr {
+                Expr::Name(name) => {
+                    names.push(name);
+                    true
+                }
+                Expr::Tuple(x) => x.elts.iter().all(|elt| operand(elt, names)),
+                Expr::UnaryOp(x) => operand(&x.operand, names),
+                e => Ast::is_literal(e),
+            }
+        }
+        fn test<'a>(expr: &'a Expr, names: &mut Vec<&'a ExprName>) -> bool {
+            match expr {
+                Expr::BoolOp(x) => x.values.iter().all(|value| test(value, names)),
+                Expr::UnaryOp(ExprUnaryOp {
+                    op: UnaryOp::Not,
+                    operand,
+                    ..
+                }) => test(operand, names),
+                Expr::Compare(x) => x.operands.iter().all(|other| operand(other, names)),
+                Expr::Call(x) => {
+                    matches!(&*x.func, Expr::Name(_))
+                        && operand(&x.func, names)
+                        && x.arguments.args.iter().all(|arg| operand(arg, names))
+                        && x.arguments
+                            .keywords
+                            .iter()
+                            .all(|keyword| operand(&keyword.value, names))
+                }
+                e => operand(e, names),
+            }
+        }
+        if ComparableExpr::from(a) != ComparableExpr::from(b) {
+            return false;
+        }
+        let (mut in_a, mut in_b) = (Vec::new(), Vec::new());
+        if !test(a, &mut in_a) || !test(b, &mut in_b) {
+            return false;
+        }
+        // The narrows that evaluating either condition makes, for its later operands and for the
+        // code after it, which joins its short-circuit paths again, are the same in both: the
+        // name's narrow from before them is what decides its type.
+        let made_by_a_test = |idx: Idx<Key>| {
+            let range = builder.idx_to_key(idx).range();
+            a.range().contains_range(range) || b.range().contains_range(range)
+        };
+        let before_tests = |mut idx: Idx<Key>| {
+            while made_by_a_test(idx) {
+                match builder.idx_to_binding(idx) {
+                    Some(
+                        Binding::Narrow(base, ..) | Binding::Phi(JoinStyle::NarrowOf(base), ..),
+                    ) => idx = *base,
+                    _ => break,
+                }
+            }
+            idx
+        };
+        in_a.iter().zip(&in_b).all(|(a, b)| {
+            let read = |name: &ExprName| {
+                builder
+                    .keys_at_name_read(ShortIdentifier::expr_name(name))
+                    .map(|(narrowed, value)| (before_tests(narrowed), value))
+            };
+            read(a).is_some() && read(a) == read(b)
+        })
+    }
+
+    /// The binding that defines the value `idx`, through forwards and the gates of the values
+    /// that a join takes only where their paths are live (see `Binding::Gated`).
+    fn original_binding<'a>(
+        builder: &'a BindingsBuilder,
+        mut idx: Idx<Key>,
+    ) -> Option<(Idx<Key>, Option<&'a Binding>)> {
+        loop {
+            match builder.get_original_binding(idx)? {
+                (_, Some(Binding::Gated(x))) => idx = x.1,
+                found => return Some(found),
+            }
+        }
+    }
+
     fn get_original_binding<'a>(
         builder: &'a BindingsBuilder,
         name: &ExprName,
     ) -> Option<(Idx<Key>, Option<&'a Binding>)> {
         let name = ShortIdentifier::expr_name(name);
-        builder.get_original_binding(builder.value_idx_at_name_read(name)?)
+        Self::original_binding(builder, builder.value_idx_at_name_read(name)?)
     }
 
     /// `op`, a narrow of `name` that a stored condition made, with each test that may no longer

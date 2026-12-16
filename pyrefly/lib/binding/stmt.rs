@@ -2734,7 +2734,7 @@ impl<'a> BindingsBuilder<'a> {
                         facet_roots.visit_expr(target);
                     }
                 }
-                let mut entry = None;
+                let mut narrow_entry = None;
                 let mut context_ranges = Vec::with_capacity(x.items.len());
                 let in_class_body = self.scopes.in_class_body();
                 for mut item in x.items {
@@ -2766,10 +2766,10 @@ impl<'a> BindingsBuilder<'a> {
                             ),
                         );
                     }
-                    if entry.is_none() {
+                    if narrow_entry.is_none() {
                         // This manager cannot suppress its own failed entry; its as target
                         // exists on every continuation that this with can resume.
-                        entry = Some(self.scopes.checkpoint());
+                        narrow_entry = Some(self.scopes.checkpoint());
                     }
                 }
                 // Evaluating and entering these managers happens inside the extent of any
@@ -2779,13 +2779,12 @@ impl<'a> BindingsBuilder<'a> {
                 // entry.
                 self.scopes.record_may_raise_in_with();
                 // The body's raise points are kept from where it starts.
-                let region = self.scopes.checkpoint();
-                self.scopes.enter_with_raise_region(&region);
+                let entry = self.scopes.checkpoint();
+                self.scopes.enter_with_raise_region(&entry);
                 self.scopes.enter_with();
                 self.stmts(x.body, parent);
                 let body_may_raise = self.scopes.exit_with();
-                self.scopes.exit_raise_region();
-                self.scopes.release(region);
+                let raises = self.scopes.exit_with_raise_region();
                 if body_may_raise || context_ranges.len() > 1 {
                     // Suppression can bypass guards after an earlier write or exception.
                     self.scopes.clear_relational_facts();
@@ -2817,8 +2816,19 @@ impl<'a> BindingsBuilder<'a> {
                 } else {
                     body.is_some()
                 };
-                if let Some(entry) = entry {
+                // Where the body raises, the code after the statement runs if a manager suppresses
+                // the exception, which depends on the type of `__exit__`: a body whose end is live
+                // joins those states, and leaves that to solving. A class body takes the definitions
+                // of its fields from the flow at its end, which the join would change even for a
+                // manager that cannot suppress, so it does not join them.
+                let joined = reachable && !terminated && body.is_none() && !in_class_body;
+                if joined {
+                    self.join_suppressed_raises(&entry, raises, &context_ranges, kind, with_range);
+                }
+                self.scopes.release(entry);
+                if let Some(narrow_entry) = narrow_entry {
                     if reachable
+                        && !joined
                         && (self.scopes.terminated_by_raise()
                             || body_may_raise
                             || entering_may_raise)
@@ -2826,13 +2836,13 @@ impl<'a> BindingsBuilder<'a> {
                     {
                         let exits = self.context_exits(&context_ranges, kind);
                         self.merge_with_narrows(
-                            &entry,
+                            &narrow_entry,
                             &facet_roots.names,
                             with_range,
                             SuppressedException { exits, body: None },
                         );
                     }
-                    self.scopes.release(entry);
+                    self.scopes.release(narrow_entry);
                 }
                 if reachable && suppressible {
                     let exits = self.context_exits(&context_ranges, kind);

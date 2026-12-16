@@ -1702,6 +1702,19 @@ fn try_function(body: impl Iterator<Item = String>, clauses: &str) -> String {
     source
 }
 
+/// A function whose body is one `with` statement over `items` context managers that cannot
+/// suppress an exception, with the body `body`.
+fn with_function(items: usize, body: impl Iterator<Item = String>) -> String {
+    let mut source = format!(
+        "class Lock:\n    def __enter__(self) -> None: ...\n    def __exit__(self, *args: object) -> None: ...\n\nclass Box:\n    value: int\n\ndef g() -> None: ...\n\ndef f(box: Box) -> None:\n    with {}:\n",
+        joined(items, ", ", |k| format!("Lock() as t{k}"))
+    );
+    for statement in body {
+        source.push_str(&statement);
+    }
+    source
+}
+
 fn flow_merges(c: &mut Criterion) {
     let cases = [
         (
@@ -1773,6 +1786,26 @@ fn flow_merges(c: &mut Criterion) {
                     statement
                 })
             }),
+        ),
+        // The body of a `with` statement that may raise after each of many writes, whose join
+        // sees the states there: many names written before many writes of one name, and many
+        // names each written before one, after a point that may or may not raise.
+        (
+            "with_body_writes_then_raise_points_1k",
+            with_function(
+                1,
+                (0..1000)
+                    .map(|k| format!("        a{k} = {k}\n"))
+                    .chain((0..1000).map(|k| format!("        x = {k}\n        g()\n"))),
+            ),
+        ),
+        (
+            "with_body_raise_points_after_writes_3k",
+            with_function(
+                1,
+                iter::once("        box.value\n".to_owned())
+                    .chain((0..3000).map(|k| format!("        x{k} = {k}\n        g()\n"))),
+            ),
         ),
         (
             "many_loops_in_one_loop_10k",

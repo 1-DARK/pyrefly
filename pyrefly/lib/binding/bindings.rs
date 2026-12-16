@@ -3174,6 +3174,17 @@ impl<'a> BindingsBuilder<'a> {
             .map(|read| read.value_idx.unwrap_or(read.lookup_result_idx))
     }
 
+    /// The keys that this exact name read found: the narrowed value that it reads, and the
+    /// unnarrowed value, if they differ.
+    pub(crate) fn keys_at_name_read(
+        &self,
+        name: ShortIdentifier,
+    ) -> Option<(Idx<Key>, Option<Idx<Key>>)> {
+        self.deferred_bound_names
+            .get(&name)
+            .map(|read| (read.lookup_result_idx, read.value_idx))
+    }
+
     /// Return the unnarrowed value binding captured for this exact name read.
     pub(crate) fn value_idx_at_name_read(&self, name: ShortIdentifier) -> Option<Idx<Key>> {
         self.deferred_bound_names
@@ -4112,13 +4123,22 @@ impl<'a> BindingsBuilder<'a> {
                 Some(Binding::Narrow(base, ..)) => pending.push((*base, false)),
                 Some(Binding::Phi(JoinStyle::NarrowOf(base), branches, _)) => {
                     pending.push((*base, false));
+                    // A branch carries the base unchanged if it is the base, or the base gated.
+                    let carries_base = |key: Idx<Key>| {
+                        key == *base
+                            || matches!(
+                                self.idx_to_binding(key),
+                                Some(Binding::Gated(x)) if x.1 == *base
+                            )
+                    };
                     pending.extend(
                         branches
                             .iter()
-                            .filter(|branch| !test || branch.value_key != *base)
+                            .filter(|branch| !test || !carries_base(branch.value_key))
                             .map(|branch| (branch.value_key, test)),
                     );
                 }
+                Some(Binding::Gated(x)) => pending.push((x.1, test)),
                 Some(Binding::Phi(_, branches, _)) if !test => {
                     pending.extend(branches.iter().map(|branch| (branch.value_key, false)));
                 }

@@ -555,6 +555,7 @@ fn parse_variables(
             | Binding::PromoteForward(i)
             | Binding::ForwardToFirstUse(i)
             | Binding::Narrow(i, _, _) => involves_import_or_def(bindings, *i, seen),
+            Binding::Gated(x) => involves_import_or_def(bindings, x.1, seen),
             Binding::Phi(_, branches, _) => branches
                 .iter()
                 .any(|b| involves_import_or_def(bindings, b.value_key, seen)),
@@ -1351,6 +1352,10 @@ fn cython_attr<'a>(bindings: &'a Bindings, expr: &'a Expr) -> Option<&'a str> {
                 _,
             ) => {
                 pending.push(*i);
+                continue;
+            }
+            (Binding::Gated(x), _) => {
+                pending.push(x.1);
                 continue;
             }
             (Binding::Phi(_, branches, _), _) => {
@@ -2381,6 +2386,15 @@ mod tests {
     fn test_report_excluded_def_before_loop() {
         let report = build_module_report_for_test("excluded_def_before_loop.py");
         compare_snapshot("excluded_def_before_loop.expected.json", &report);
+    }
+
+    /// A `with` statement whose manager may suppress joins the states where its body may raise,
+    /// so a name keeps the function or the Cython import that the body replaced after such a
+    /// point, and a decorator whose paths all resolve to the same Cython name is that name.
+    #[test]
+    fn test_report_with_suppressed_definitions() {
+        let report = build_module_report_for_test("with_suppressed_definitions.py");
+        compare_snapshot("with_suppressed_definitions.expected.json", &report);
     }
 
     // `involves_import_or_def` must not treat a `match` capture over an imported subject as

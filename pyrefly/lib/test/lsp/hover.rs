@@ -1329,6 +1329,96 @@ def f(x: int | None) -> None:
     );
 }
 
+// After a `with` statement whose manager may suppress, a name can have only the value it had where
+// the body raised, and the type source finds that value's first use.
+#[test]
+fn hover_shows_first_use_through_suppressing_with() {
+    let code = r#"
+from contextlib import suppress
+
+def g() -> None: ...
+
+def f() -> None:
+    with suppress(ValueError):
+        y = []
+        y.append(1)
+        g()
+        del y
+    y  # pyrefly: ignore[unbound-name]
+#   ^
+"#;
+    let report = get_batched_lsp_operations_report(&[("main", code)], |state, handle, position| {
+        match get_hover(&state.transaction(), handle, position, false) {
+            Some(Hover {
+                contents: Contents::MarkupContent(markup),
+                ..
+            }) => markup.value,
+            _ => "None".to_owned(),
+        }
+    });
+    assert_eq!(
+        r#"
+# main.py
+12 |     y  # pyrefly: ignore[unbound-name]
+         ^
+```python
+(variable) y: list[int]
+```
+---
+**Type source**
+- Inferred from first use at 9:9: `y.append(1)`
+"#
+        .trim(),
+        report.trim(),
+    );
+}
+
+// So does it when the value is one that the join takes only where a branch that jumps out of the
+// body raised.
+#[test]
+fn hover_shows_first_use_through_suppressing_with_of_value_on_jumping_branch() {
+    let code = r#"
+from contextlib import suppress
+
+def g() -> None: ...
+
+def f(cond: bool) -> None:
+    with suppress(ValueError):
+        if cond is True:
+            y = []
+            y.append(1)
+            g()
+            return
+        pass
+    y  # pyrefly: ignore[unbound-name]
+#   ^
+"#;
+    let report = get_batched_lsp_operations_report(&[("main", code)], |state, handle, position| {
+        match get_hover(&state.transaction(), handle, position, false) {
+            Some(Hover {
+                contents: Contents::MarkupContent(markup),
+                ..
+            }) => markup.value,
+            _ => "None".to_owned(),
+        }
+    });
+    assert_eq!(
+        r#"
+# main.py
+14 |     y  # pyrefly: ignore[unbound-name]
+         ^
+```python
+(variable) y: list[int]
+```
+---
+**Type source**
+- Inferred from first use at 10:13: `y.append(1)`
+"#
+        .trim(),
+        report.trim(),
+    );
+}
+
 #[test]
 fn hover_type_source_compound_narrow() {
     let code = r#"

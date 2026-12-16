@@ -5,6 +5,8 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use std::fmt::Write;
+
 use ruff_text_size::Ranged;
 
 use crate::binding::binding::Binding;
@@ -141,7 +143,6 @@ def no_suppression(a: str | None) -> None:
 );
 
 testcase!(
-    bug = "Tuple-match Phi narrowing survives exception suppression",
     test_with_narrow_match_tuple_multiple_survivors,
     r#"
 from contextlib import suppress
@@ -163,8 +164,8 @@ def multiple_survivors(a: str | None, b: int | None) -> None:
             case _:
                 pass
     # Suppression can skip the match, leaving a possibly None.
-    assert_type(a, str)
-    a.upper()
+    assert_type(a, str | None)
+    a.upper()  # E: Object of class `NoneType` has no attribute `upper`
 "#,
 );
 
@@ -290,7 +291,6 @@ def nested_read(x: str | bytes) -> str:
 );
 
 testcase!(
-    bug = "Write targets remain excluded from the bounded narrowing repair",
     test_with_narrow_write_target_controls,
     r#"
 from contextlib import nullcontext, suppress
@@ -331,8 +331,8 @@ def unknown_write(x: str | bytes) -> str:
     with suppress(AssertionError):
         assert isinstance(x, str)
         factory().value = 1
-    # Unknown write roots conservatively exclude all root repair in this with.
-    return x
+    # The failing assertion may be suppressed.
+    return x  # E: is not assignable to declared return type
 
 def target_forms(obj: C, table: list[int | str]) -> None:
     with suppress(ValueError):
@@ -349,7 +349,7 @@ def target_forms(obj: C, table: list[int | str]) -> None:
 );
 
 testcase!(
-    bug = "Phi-root and facet narrowing remain outside the bounded repair",
+    bug = "A body that may end in a statement of type `Never` does not join where it raised",
     test_with_narrow_skipped_baseline,
     r#"
 from contextlib import suppress
@@ -370,12 +370,12 @@ bad: str | bytes = branchy(1, True)
 def facet(obj: C) -> str:
     with suppress(AssertionError):
         assert isinstance(obj.value, str)
-    return obj.value
+    return obj.value  # E: is not assignable to declared return type
 
 def implicit_capture() -> str:
     with suppress(AssertionError):
         assert isinstance(global_value, str)
-    return global_value
+    return global_value  # E: is not assignable to declared return type
 global_value: str | bytes = b""
 
 def outer(x: str | bytes) -> str:
@@ -383,13 +383,13 @@ def outer(x: str | bytes) -> str:
         nonlocal x
         with suppress(AssertionError):
             assert isinstance(x, str)
-        return x
+        return x  # E: is not assignable to declared return type
     return inner()
     "#,
 );
 
 testcase!(
-    bug = "Intermediate with writes and body initialization keep BASE behavior",
+    bug = "Entering a later manager is not a point where an earlier manager may suppress",
     test_with_narrow_written_state_baseline,
     r#"
 from contextlib import suppress
@@ -412,7 +412,7 @@ def middle() -> int:
         v = "middle"
         throw()
         v = 0
-    return v
+    return v  # E: is not assignable to declared return type
 
 def try_middle() -> int:
     v = 0
@@ -442,7 +442,7 @@ def missing() -> int:
     with suppress(ValueError):
         throw()
         w = 1
-    return w
+    return w  # E: `w` may be uninitialized
 
 def rebound(x: int | str | bytes) -> str:
     assert isinstance(x, str)
@@ -532,7 +532,7 @@ def generic_exit[T: (bool, None)](x: T, y: T) -> None:
 );
 
 testcase!(
-    bug = "Loop-carried root narrows are conservatively skipped",
+    bug = "Entering a later manager is not a point where an earlier manager may suppress",
     test_with_narrow_manager_and_loop,
     r#"
 from contextlib import nullcontext, suppress
@@ -557,7 +557,9 @@ def first_as() -> int:
 def combined(x: str | bytes, path: str) -> str:
     with suppress(OSError), open(path) as f:
         assert isinstance(x, str)
-    f.close()  # Later-manager initialization keeps BASE behavior.
+    # Opening the file may raise `OSError`, which the first manager suppresses, so `f` may be
+    # uninitialized here.
+    f.close()
     return x  # E: is not assignable to declared return type
 
 def nested(x: str | bytes) -> str:
@@ -575,7 +577,7 @@ def in_loop(x: str | bytes, again: bool) -> None:
     while again:
         with suppress(AssertionError):
             assert isinstance(x, str)
-        text: str = x
+        text: str = x  # E: `bytes | str` is not assignable to `str`
         again = False
 
 def following_loop(x: str | bytes, again: bool) -> str:
@@ -890,6 +892,242 @@ class CM:
 def f() -> int:  # E: missing an explicit `return`
   with CM():
     return 1
+"#,
+);
+
+// The code after a statement whose managers cannot suppress sees what the end of the body made of
+// a value's attributes and items, so a later loop's writes to them still reach its head.
+testcase!(
+    test_with_join_keeps_facets_for_later_loop,
+    r#"
+from typing import Literal, assert_type
+
+class Box:
+    val: int | None
+
+class Lock:
+    def __enter__(self) -> None: ...
+    def __exit__(self, *args: object) -> None: ...
+
+def g() -> None: ...
+
+def narrowed(box: Box, xs: list[int]) -> None:
+    with Lock():
+        g()
+        assert box.val is not None
+    for _ in xs:
+        assert_type(box.val, int | None)
+        box.val = None
+
+def assigned(box: Box, xs: list[int]) -> None:
+    with Lock():
+        g()
+        box.val = 1
+    for _ in xs:
+        assert_type(box.val, Literal[1] | None)
+        box.val = None
+"#,
+);
+
+// A narrow from a test in the body of a statement whose managers cannot suppress holds in a
+// function nested after it, as it does after any test.
+testcase!(
+    test_with_join_keeps_narrow_for_nested_function,
+    r#"
+from typing import assert_type
+
+class Lock:
+    def __enter__(self) -> None: ...
+    def __exit__(self, *args: object) -> None: ...
+
+def g() -> None: ...
+
+def outer(x: int | None) -> int:
+    with Lock():
+        assert x is not None
+    def inner() -> int:
+        assert_type(x, int)
+        return x
+    return inner()
+
+def after_raise_point(x: int | None) -> int:
+    with Lock():
+        g()
+        assert x is not None
+    def inner() -> int:
+        assert_type(x, int)
+        return x
+    return inner()
+"#,
+);
+
+// The same test of the same values, assigned before the statement and again in its body, is one
+// condition after the join of the two assignments.
+testcase!(
+    test_with_join_keeps_stored_condition_assigned_twice,
+    r#"
+from typing import assert_type
+from typing_extensions import TypeIs
+
+class Lock:
+    def __enter__(self) -> None: ...
+    def __exit__(self, *args: object) -> None: ...
+
+def g() -> None: ...
+def is_int(v: object) -> TypeIs[int]: ...
+
+def same_test(x: int | None) -> None:
+    ready = x is not None
+    with Lock():
+        g()
+        ready = x is not None
+    if ready:
+        assert_type(x, int)
+
+def same_call(x: int | str) -> None:
+    ready = isinstance(x, int)
+    with Lock():
+        g()
+        ready = isinstance(x, int)
+    if ready:
+        assert_type(x, int)
+
+def same_type_guard(x: int | str) -> None:
+    ready = is_int(x)
+    with Lock():
+        g()
+        ready = is_int(x)
+    if ready:
+        assert_type(x, int)
+
+def same_conjunction(x: int | str, y: int | None, flag: bool) -> None:
+    ready = is_int(x) and y is not None and flag
+    with Lock():
+        g()
+        ready = is_int(x) and y is not None and flag
+    if ready:
+        assert_type(x, int)
+        assert_type(y, int)
+
+def same_disjunction(x: int | str, y: int | None) -> None:
+    ready = not (isinstance(x, str) or y is None)
+    with Lock():
+        g()
+        ready = not (isinstance(x, str) or y is None)
+    if ready:
+        assert_type(x, int)
+        assert_type(y, int)
+"#,
+);
+
+// A test of an attribute, an item or a call's result is not the same test where it is assigned
+// again: the operand can change between the two, as a write to an attribute of a name does
+// without changing the name's value. The join of the two conditions then narrows nothing.
+testcase!(
+    test_with_join_keeps_apart_stored_conditions_whose_operands_may_change,
+    r#"
+from typing import Literal, TypeVar, assert_type
+
+T = TypeVar("T")
+
+class Box:
+    ty: type[int] | type[str] = int
+
+class Plain:
+    def __enter__(self) -> None: ...
+    def __exit__(self, *args: object) -> None: ...
+
+class Swallow:
+    def __enter__(self) -> None: ...
+    def __exit__(self, *args: object) -> Literal[True]: ...
+
+def g() -> None: ...
+def ident(v: T) -> T: ...
+
+def attribute(x: int | str, box: Box) -> None:
+    box.ty = int
+    ready = isinstance(x, box.ty)
+    with Plain():
+        g()
+        box.ty = str
+        ready = isinstance(x, box.ty)
+    if ready:
+        assert_type(x, int | str)
+
+def attribute_under_suppressing_manager(x: int | str, box: Box) -> None:
+    box.ty = int
+    ready = isinstance(x, box.ty)
+    with Swallow():
+        g()
+        box.ty = str
+        ready = isinstance(x, box.ty)
+    if ready:
+        assert_type(x, int | str)
+
+def item(x: int | str, tys: list[type[int] | type[str]]) -> None:
+    tys[0] = int
+    ready = isinstance(x, tys[0])
+    with Plain():
+        g()
+        tys[0] = str
+        ready = isinstance(x, tys[0])
+    if ready:
+        assert_type(x, int | str)
+
+def call_result(x: int | str, box: Box) -> None:
+    box.ty = int
+    ready = isinstance(x, ident(box.ty))
+    with Plain():
+        g()
+        box.ty = str
+        ready = isinstance(x, ident(box.ty))
+    if ready:
+        assert_type(x, int | str)
+"#,
+);
+
+// A bare `except` clause handles every exception that its `try` statement's body raises, so a
+// manager outside never sees one of them, while it sees what the clause itself raises.
+testcase!(
+    test_with_join_skips_raises_that_a_bare_except_handles,
+    r#"
+from typing import Literal, assert_type
+
+class Swallow:
+    def __enter__(self) -> None: ...
+    def __exit__(self, *args: object) -> Literal[True]: ...
+
+def g() -> None: ...
+
+def handled() -> None:
+    x = "before"
+    with Swallow():
+        try:
+            g()
+        except:
+            pass
+        x = 1
+    assert_type(x, Literal[1])
+
+def handled_by_one_clause(e: type[Exception]) -> None:
+    x = "before"
+    with Swallow():
+        try:
+            g()
+        except e:
+            pass
+        x = 1
+    assert_type(x, Literal["before", 1])
+
+def raised_in_clause() -> None:
+    x = "before"
+    with Swallow():
+        try:
+            g()
+        except:
+            g()
+        x = 1
+    assert_type(x, Literal["before", 1])
 "#,
 );
 
@@ -1661,5 +1899,451 @@ def f(x: int | str) -> None:
         with CM():
             raise ValueError
     assert_type(x, int | str)
+"#,
+);
+
+// The code after a `with` statement whose context manager suppresses exceptions also runs where
+// the body, or entering a later manager, raised, so it sees the states there. A manager does not
+// suppress what entering or exiting it raises.
+testcase!(
+    test_with_suppression_sees_states_where_body_raises,
+    r#"
+from typing import Literal, assert_type
+
+class Suppress:
+    def __enter__(self) -> None: ...
+    def __exit__(self, exc_type, exc_value, traceback) -> bool: ...
+
+class NoSuppress:
+    def __enter__(self) -> None: ...
+    def __exit__(self, exc_type, exc_value, traceback) -> None: ...
+
+def g() -> None: ...
+
+def value_before_call() -> None:
+    x = 0
+    with Suppress():
+        g()
+        x = 4
+    assert_type(x, Literal[0, 4])
+
+def value_not_suppressed() -> None:
+    x = 0
+    with NoSuppress():
+        g()
+        x = 4
+    assert_type(x, Literal[4])
+
+def set_in_body() -> None:
+    with Suppress():
+        g()
+        y = 1
+    print(y)  # E: `y` may be uninitialized
+
+def set_in_body_not_suppressed() -> None:
+    with NoSuppress():
+        g()
+        y = 1
+    print(y)
+
+def narrowed_in_body(v: int | None) -> None:
+    with Suppress():
+        g()
+        assert v is not None
+    assert_type(v, int | None)
+
+def later_manager_does_not_suppress_its_own_entry() -> None:
+    with NoSuppress(), Suppress() as value:
+        pass
+    print(value)
+
+def nothing_raises() -> None:
+    x = 0
+    with Suppress():
+        x = 1
+    assert_type(x, Literal[1])
+"#,
+);
+
+// Whether a name is initialized is decided when the flow is bound, where a manager's suppression is
+// not known yet. So a name that a body leaves deleted after a point where it may raise is only
+// possibly uninitialized after the statement, even under a manager that never suppresses.
+testcase!(
+    bug = "A deletion under a manager that cannot suppress leaves the name only possibly unset",
+    test_with_deletion_after_raise_point_is_possibly_uninitialized,
+    r#"
+class NoSuppress:
+    def __enter__(self) -> None: ...
+    def __exit__(self, exc_type, exc_value, traceback) -> None: ...
+
+def g() -> None: ...
+
+def deleted() -> None:
+    x = 1
+    with NoSuppress():
+        g()
+        del x
+    print(x)  # E: `x` may be uninitialized
+"#,
+);
+
+// A class body keeps the definitions of its fields from the end of a `with` statement's body, so a
+// manager that cannot suppress an exception changes nothing about them.
+testcase!(
+    test_with_in_class_body_keeps_field_definitions,
+    r#"
+from typing import assert_type
+
+class Base:
+    value: object = None
+
+class NoSuppress:
+    def __enter__(self) -> None: ...
+    def __exit__(self, *args: object) -> None: ...
+
+def make() -> int: ...
+
+class Derived(Base):
+    with NoSuppress():
+        value = make()
+    assert_type(value, int)
+"#,
+);
+
+// A manager that cannot suppress leaves the narrows before the statement and those its body makes
+// in place after it, whatever the body's last statement is. The relations between names that may
+// be `None` go, as they do after any `with` statement whose body may raise.
+testcase!(
+    test_with_non_suppressing_manager_keeps_narrows,
+    r#"
+from contextlib import contextmanager
+from typing import Generator, Iterator, Literal, NoReturn, assert_type
+
+@contextmanager  # E: Call to deprecated overload `contextlib.contextmanager`
+def plain() -> Iterator[None]:
+    yield
+
+@contextmanager
+def generated() -> Generator[None, None, None]:
+    yield
+
+class Lock:
+    def __enter__(self) -> None: ...
+    def __exit__(self, *args: object) -> None: ...
+
+class Swallow:
+    def __enter__(self) -> None: ...
+    def __exit__(self, *args: object) -> bool: ...
+
+class Box:
+    value: int | None
+
+def f() -> None: ...
+
+def stop() -> NoReturn: ...
+
+def narrowed_before(x: int | None) -> None:
+    assert x is not None
+    with plain():
+        f()
+    assert_type(x, int)
+    with generated():
+        f()
+    assert_type(x, int)
+
+def narrowed_in_body(x: int | None, y: int | None) -> None:
+    with plain():
+        assert x is not None
+        f()
+    assert_type(x, int)
+    with generated():
+        assert y is not None
+        f()
+    assert_type(y, int)
+
+def narrowed_by_raise_in_body(x: int | None, y: int | None) -> None:
+    with generated():
+        if x is None:
+            raise ValueError
+    assert_type(x, int)
+    with plain():
+        if y is None:
+            raise ValueError
+        f()
+    assert_type(y, int)
+
+def attribute_narrowed_in_body(b: Box, c: Box) -> None:
+    with plain():
+        assert b.value is not None
+        f()
+    assert_type(b.value, int)
+    with generated():
+        if c.value is None:
+            return
+    assert_type(c.value, int)
+
+def class_manager(x: int | None) -> None:
+    with Lock():
+        assert x is not None
+        f()
+    assert_type(x, int)
+
+def none_relation(x: int | None, y: int | None) -> None:
+    if x is None and y is None:
+        raise ValueError
+    with generated():
+        pass
+    if x is None:
+        assert_type(y, int)
+    with plain():
+        f()
+    if x is None:
+        assert_type(y, int | None)
+
+def ends_in_noreturn(x: int | None) -> None:
+    with plain():
+        assert x is not None
+        y = 1
+        stop()
+    print(y, x.bit_length())
+"#,
+);
+
+// A loop in the body that does not change a name leaves the points in it holding the key of the
+// loop's head, which forwards to the name's value. The join keeps that value, so an empty
+// container's first use in the loop still decides its type.
+testcase!(
+    test_with_join_keeps_first_use_of_empty_container,
+    r#"
+import threading
+from typing import assert_type
+
+def f() -> None: ...
+
+def appended_in_nested_loop(lock: threading.Lock, items: list[int]) -> None:
+    result = []
+    for _ in range(2):
+        with lock:
+            for i in items:
+                if i:
+                    result.append(i)
+    assert_type(result, list[int])
+
+def item_assigned_in_nested_loop(lock: threading.Lock, items: list[int]) -> None:
+    result = {}
+    for _ in range(2):
+        with lock:
+            for i in items:
+                result[i] = i
+    assert_type(result, dict[int, int])
+
+def written_after_raise_point(lock: threading.Lock, items: list[int]) -> None:
+    result = []
+    with lock:
+        f()
+        other = [0]
+        for i in items:
+            result.append(i)
+    assert_type(result, list[int])
+
+def reassigned_in_body(lock: threading.Lock, items: list[int]) -> None:
+    result = [0]
+    for _ in range(2):
+        with lock:
+            result = []
+            for i in items:
+                result.append(i)
+    assert_type(result, list[int])
+    "#,
+);
+
+// Where no manager may suppress an exception, a loop's fixpoint does not run through the states
+// where the body may raise, so it converges as it does without them, whatever the body narrows
+// the names that the loop carries by.
+testcase!(
+    test_with_in_loop_converges_without_suppression,
+    r#"
+from typing import assert_type
+
+class Lock:
+    def __enter__(self) -> None: ...
+    def __exit__(self, *args: object) -> None: ...
+
+def cond() -> bool: ...
+def use(x: object) -> None: ...
+
+def literal_narrow() -> None:
+    lo = 0
+    hi = 10
+    while cond():
+        with Lock():
+            if hi < 20:
+                use(hi - lo)
+            lo = hi
+            hi = hi + 10
+    assert_type(lo, int)
+    assert_type(hi, int)
+
+def literal_narrow_in_for(xs: list[int]) -> None:
+    lo = 0
+    hi = 10
+    for _ in xs:
+        with Lock():
+            if hi < 20:
+                use(hi - lo)
+            lo = hi
+            hi = hi + 10
+    assert_type(lo, int)
+    assert_type(hi, int)
+
+def isinstance_narrow(xs: list[int]) -> None:
+    lo = 0
+    hi = 10
+    for _ in xs:
+        with Lock():
+            if isinstance(hi, int):
+                use(hi - lo)
+            lo = hi
+            hi = hi + 10
+    assert_type(lo, int)
+    assert_type(hi, int)
+"#,
+);
+
+// Where a manager may suppress an exception, a loop's fixpoint runs through the states where the
+// body may raise, as it does through those of a `try` statement's body.
+testcase!(
+    bug = "Like a `try` in a loop, this fixpoint does not widen the literals it narrows",
+    test_with_in_loop_converges_with_suppression,
+    r#"
+from typing import assert_type
+
+class Swallow:
+    def __enter__(self) -> None: ...
+    def __exit__(self, *args: object) -> bool: ...
+
+def cond() -> bool: ...
+def use(x: object) -> None: ...
+
+def literal_narrow() -> None:
+    lo = 0
+    hi = 10
+    while cond():  # E: Fixpoint iteration did not converge
+        with Swallow():
+            if hi < 20:
+                use(hi - lo)
+            lo = hi
+            hi = hi + 10
+    assert_type(lo, int)
+    assert_type(hi, int)
+"#,
+);
+
+fn env_with_statements(manager: &str, nested: bool) -> TestEnv {
+    const NUM_STATEMENTS: usize = 1000;
+    const NUM_NESTED: usize = 100;
+    let mut code = String::from(
+        r#"
+class Lock:
+    def __enter__(self) -> None: ...
+    def __exit__(self, *args: object) -> None: ...
+
+class Swallow:
+    def __enter__(self) -> None: ...
+    def __exit__(self, *args: object) -> bool: ...
+
+def use(x: object) -> None: ...
+
+def f() -> None:
+    x = 0
+"#,
+    );
+    let mut indent = String::from("    ");
+    for i in 0..if nested { NUM_NESTED } else { NUM_STATEMENTS } {
+        writeln!(code, "{indent}with {manager}():").unwrap();
+        writeln!(code, "{indent}    use(x)").unwrap();
+        writeln!(code, "{indent}    x = {i}").unwrap();
+        if nested {
+            indent.push_str("    ");
+        }
+    }
+    code.push_str("    use(x)\n");
+    TestEnv::one("gen", &code)
+}
+
+// Regression tests for the depth of solving the joins after many `with` statements, one after
+// another or nested, each of whose bodies may raise and writes a name.
+testcase!(
+    test_many_with_statements_without_suppression,
+    env_with_statements("Lock", false),
+    r#"
+from gen import f
+"#,
+);
+
+testcase!(
+    test_many_with_statements_with_suppression,
+    env_with_statements("Swallow", false),
+    r#"
+from gen import f
+"#,
+);
+
+testcase!(
+    test_nested_with_statements_without_suppression,
+    env_with_statements("Lock", true),
+    r#"
+from gen import f
+"#,
+);
+
+testcase!(
+    test_nested_with_statements_with_suppression,
+    env_with_statements("Swallow", true),
+    r#"
+from gen import f
+"#,
+);
+
+// The code after a `with` statement whose manager may suppress sees the states where the body may
+// raise, so a relationship that holds only at the end of the body does not reach it. Here the
+// body's two complementary tests leave `x` set on every path that reaches its end, but the body
+// may raise before it assigns `x` under `a`.
+testcase!(
+    bug = "A body that may end in a statement of type `Never` does not join where it raised",
+    test_with_relationship_at_body_end_does_not_reach_code_after_suppression,
+    r#"
+from typing import Literal, assert_type
+
+class Swallow:
+    def __enter__(self) -> None: ...
+    def __exit__(self, *args: object) -> bool: ...
+
+def g() -> None: ...
+
+def body_ends_live(a: bool) -> None:
+    x: int | None = None
+    with Swallow():
+        if a:
+            g()
+            x = 5
+        if not a:
+            x = 29
+        y = 0
+    if a:
+        assert_type(x, int | None)
+
+# Solving may decide the test of an `if` statement, so a body that ends in one may end in a
+# statement of type `Never`.
+def body_ends_in_if(a: bool) -> None:
+    x: int | None = None
+    with Swallow():
+        if a:
+            g()
+            x = 5
+        if not a:
+            x = 29
+    if a:
+        assert_type(x, Literal[5, 29])
 "#,
 );

@@ -408,7 +408,6 @@ assert_type(ClassLoop.value, int)
 );
 
 testcase!(
-    bug = "Suppressed exceptions do not merge attribute initialization",
     test_attribute_initialization_suppressed_exception,
     TestEnv::new().enable_possibly_uninitialized_attribute_error(),
     r#"
@@ -417,7 +416,7 @@ from contextlib import suppress
 class C:
     def __init__(self, raw: str) -> None:
         with suppress(ValueError):
-            self.value = int(raw)
+            self.value = int(raw)  # E: Attribute `value` may be uninitialized
 "#,
 );
 

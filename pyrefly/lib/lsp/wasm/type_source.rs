@@ -155,6 +155,9 @@ mod impl_ {
                 | Binding::ForwardToFirstUse(next)
                 | Binding::Narrow(next, ..) => current = *next,
                 Binding::LoopPhi(phi) => current = phi.entering,
+                // A value that a join takes only where its path is live is defined where the
+                // value is.
+                Binding::Gated(x) => current = x.1,
                 // All branches of a Phi node originate from the same variable definition,
                 // so any branch will lead to the same Key::Definition. We follow the first.
                 Binding::Phi(_, branches, _) if !branches.is_empty() => {

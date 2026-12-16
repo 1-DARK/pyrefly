@@ -268,6 +268,72 @@ Definition Result: None
     );
 }
 
+// After a `with` statement whose manager may suppress, a name can have only the value it had where
+// the body raised, and go-to-definition finds that value's definition.
+#[test]
+fn definition_through_suppressing_with() {
+    let code = r#"
+from contextlib import suppress
+
+def g() -> None: ...
+
+def f() -> None:
+    with suppress(ValueError):
+        x = 1
+        g()
+        del x
+    print(x)  # pyrefly: ignore[unbound-name]
+#         ^
+"#;
+    let report = get_batched_lsp_operations_report(&[("main", code)], get_test_report);
+    assert_eq!(
+        r#"
+# main.py
+11 |     print(x)  # pyrefly: ignore[unbound-name]
+               ^
+Definition Result:
+8 |         x = 1
+            ^
+"#
+        .trim(),
+        report.trim(),
+    );
+}
+
+// So does go-to-definition when the value is one that the join takes only where a branch that
+// jumps out of the body raised.
+#[test]
+fn definition_through_suppressing_with_of_value_on_jumping_branch() {
+    let code = r#"
+from contextlib import suppress
+
+def g() -> None: ...
+
+def f(cond: bool) -> None:
+    with suppress(ValueError):
+        if cond is True:
+            x = 1
+            g()
+            return
+        pass
+    print(x)  # pyrefly: ignore[unbound-name]
+#         ^
+"#;
+    let report = get_batched_lsp_operations_report(&[("main", code)], get_test_report);
+    assert_eq!(
+        r#"
+# main.py
+13 |     print(x)  # pyrefly: ignore[unbound-name]
+               ^
+Definition Result:
+9 |             x = 1
+                ^
+"#
+        .trim(),
+        report.trim(),
+    );
+}
+
 #[test]
 fn basic_test() {
     let code = r#"
