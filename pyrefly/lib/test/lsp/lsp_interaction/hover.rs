@@ -406,30 +406,30 @@ fn hover_for_import_replaced_with_any_remains_unknown() {
 #[test]
 fn hover_and_signature_help_for_transitive_replace_imports_with_any() {
     let root = TempDir::new().unwrap();
-    fs::create_dir_all(root.path().join("site_packages/pandas/core")).unwrap();
+    fs::create_dir_all(root.path().join("site_packages/tablelib/core")).unwrap();
     fs::write(
         root.path().join("pyrefly.toml"),
-        "search-path = [\".\"]\nsite-packages-path = [\"site_packages\"]\nreplace-imports-with-any = [\"pandas.*\"]\n",
+        "search-path = [\".\"]\nsite-packages-path = [\"site_packages\"]\nreplace-imports-with-any = [\"tablelib.*\"]\n",
     )
     .unwrap();
     fs::write(
-        root.path().join("site_packages/pandas/__init__.py"),
-        "from pandas.core.frame import DataFrame\n",
+        root.path().join("site_packages/tablelib/__init__.py"),
+        "from tablelib.core.frame import DataFrame\n",
     )
     .unwrap();
     fs::write(
-        root.path().join("site_packages/pandas/core/__init__.py"),
+        root.path().join("site_packages/tablelib/core/__init__.py"),
         "",
     )
     .unwrap();
     fs::write(
-        root.path().join("site_packages/pandas/core/frame.py"),
+        root.path().join("site_packages/tablelib/core/frame.py"),
         "class DataFrame:\n    \"\"\"Two-dimensional table.\"\"\"\n    def head(self, n: int = 5) -> \"DataFrame\":\n        \"\"\"Return the first n rows.\"\"\"\n        return self\n",
     )
     .unwrap();
     fs::write(
         root.path().join("main.py"),
-        "from pandas import DataFrame\n\ndf = DataFrame()\ndf.head(3)\nx: int = df\ndf.nonexistent()\n",
+        "from tablelib import DataFrame\n\ndf = DataFrame()\ndf.head(3)\nx: int = df\ndf.nonexistent()\n",
     )
     .unwrap();
 

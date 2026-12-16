@@ -1342,30 +1342,30 @@ fn completion_for_import_replaced_with_any_does_not_use_library_source() {
 #[test]
 fn completion_for_transitive_replace_imports_with_any() {
     let root = TempDir::new().unwrap();
-    fs::create_dir_all(root.path().join("site_packages/pandas/core")).unwrap();
+    fs::create_dir_all(root.path().join("site_packages/tablelib/core")).unwrap();
     fs::write(
         root.path().join("pyrefly.toml"),
-        "search-path = [\".\"]\nsite-packages-path = [\"site_packages\"]\nreplace-imports-with-any = [\"pandas.*\"]\n",
+        "search-path = [\".\"]\nsite-packages-path = [\"site_packages\"]\nreplace-imports-with-any = [\"tablelib.*\"]\n",
     )
     .unwrap();
     fs::write(
-        root.path().join("site_packages/pandas/__init__.py"),
-        "from pandas.core.frame import DataFrame\n",
+        root.path().join("site_packages/tablelib/__init__.py"),
+        "from tablelib.core.frame import DataFrame\n",
     )
     .unwrap();
     fs::write(
-        root.path().join("site_packages/pandas/core/__init__.py"),
+        root.path().join("site_packages/tablelib/core/__init__.py"),
         "",
     )
     .unwrap();
     fs::write(
-        root.path().join("site_packages/pandas/core/frame.py"),
+        root.path().join("site_packages/tablelib/core/frame.py"),
         "class DataFrame:\n    def head(self, n: int = 5) -> \"DataFrame\":\n        return self\n",
     )
     .unwrap();
     fs::write(
         root.path().join("main.py"),
-        "import pandas\nfrom pandas import DataFrame\n\ndf = DataFrame()\ndf.\npandas.\n",
+        "import tablelib\nfrom tablelib import DataFrame\n\ndf = DataFrame()\ndf.\ntablelib.\n",
     )
     .unwrap();
 
@@ -1383,7 +1383,7 @@ fn completion_for_transitive_replace_imports_with_any() {
         .unwrap();
     interaction
         .client
-        .completion("main.py", 5, 7)
+        .completion("main.py", 5, 9)
         .expect_completion_response_with(|list| list.items.is_empty())
         .unwrap();
 

@@ -1357,30 +1357,30 @@ fn definition_for_attribute_on_module_replaced_with_any_finds_no_source() {
 #[test]
 fn definition_for_transitive_replace_imports_with_any() {
     let root = TempDir::new().unwrap();
-    fs::create_dir_all(root.path().join("site_packages/pandas/core")).unwrap();
+    fs::create_dir_all(root.path().join("site_packages/tablelib/core")).unwrap();
     fs::write(
         root.path().join("pyrefly.toml"),
-        "search-path = [\".\"]\nsite-packages-path = [\"site_packages\"]\nreplace-imports-with-any = [\"pandas.*\"]\n",
+        "search-path = [\".\"]\nsite-packages-path = [\"site_packages\"]\nreplace-imports-with-any = [\"tablelib.*\"]\n",
     )
     .unwrap();
     fs::write(
-        root.path().join("site_packages/pandas/__init__.py"),
-        "from pandas.core.frame import DataFrame\n",
+        root.path().join("site_packages/tablelib/__init__.py"),
+        "from tablelib.core.frame import DataFrame\n",
     )
     .unwrap();
     fs::write(
-        root.path().join("site_packages/pandas/core/__init__.py"),
+        root.path().join("site_packages/tablelib/core/__init__.py"),
         "",
     )
     .unwrap();
     fs::write(
-        root.path().join("site_packages/pandas/core/frame.py"),
+        root.path().join("site_packages/tablelib/core/frame.py"),
         "class DataFrame:\n    def head(self, n: int = 5) -> \"DataFrame\":\n        return self\n",
     )
     .unwrap();
     fs::write(
         root.path().join("main.py"),
-        "import pandas\nfrom pandas import DataFrame\n\ndf = DataFrame()\ndf.head()\npandas.DataFrame\n",
+        "import tablelib\nfrom tablelib import DataFrame\n\ndf = DataFrame()\ndf.head()\ntablelib.DataFrame\n",
     )
     .unwrap();
 
@@ -1398,7 +1398,7 @@ fn definition_for_transitive_replace_imports_with_any() {
         .unwrap();
     interaction
         .client
-        .definition("main.py", 5, 8)
+        .definition("main.py", 5, 12)
         .expect_response_with(|response| response.is_none())
         .unwrap();
 
