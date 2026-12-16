@@ -392,6 +392,22 @@ impl<W: Write> ErrorRenderer<W> {
         Ok(())
     }
 
+    /// Write an error read back from JSON output. JSON output has no source snippets, so
+    /// the error is always written concisely.
+    pub(crate) fn write_legacy(&mut self, error: &LegacyError) -> io::Result<()> {
+        let metadata = RenderMetadata {
+            severity: error.severity(),
+            header: error.concise_description(),
+            name: &error.name,
+            baselined: error.is_baselined(),
+        };
+        let origin = match error.cell {
+            Some(cell) => format!("{}#{cell}", error.path),
+            None => error.path.clone(),
+        };
+        self.write_concise(&metadata, origin, error.display_range())
+    }
+
     pub(crate) fn flush(&mut self) -> io::Result<()> {
         self.writer.flush()
     }

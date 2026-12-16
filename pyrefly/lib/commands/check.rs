@@ -85,6 +85,7 @@ use crate::commands::config_finder::ConfigConfigurerWrapper;
 use crate::commands::files::FilesArgs;
 use crate::commands::files::UpsellDecision;
 use crate::commands::files::get_config_finder_for_snippet;
+use crate::commands::only_introduced::write_introduced_errors;
 use crate::commands::util::CommandExitStatus;
 use crate::commands::util::VersionMismatch;
 use crate::error::baseline::StaleRowScope;
@@ -458,6 +459,17 @@ struct OutputArgs {
     #[arg(long, group = "baseline_action")]
     error_stale_baseline: bool,
 
+    /// Print only the errors in this output of `pyrefly check --output-format json` that the
+    /// current check does not report, and exit with a non-zero status if there are any. The
+    /// errors that a baseline suppressed in either check are left out.
+    #[arg(
+        long,
+        value_name = "ERRORS_FILE",
+        group = "baseline_action",
+        conflicts_with = "output"
+    )]
+    only_introduced_in: Option<PathBuf>,
+
     /// Minimum severity level for errors to be displayed and to cause a nonzero exit code.
     /// When unset, warnings and errors are displayed, and only errors cause a nonzero exit code.
     #[arg(long, value_enum)]
@@ -558,6 +570,7 @@ impl OutputArgs {
             update_baseline,
             prune_baseline,
             error_stale_baseline,
+            only_introduced_in,
             min_severity: _,
             max_errors: _,
             show_all_errors: _,
@@ -608,6 +621,7 @@ impl OutputArgs {
             || *update_baseline
             || *prune_baseline
             || *error_stale_baseline
+            || only_introduced_in.is_some()
     }
 
     /// Validate invariants across all requested output destinations.
@@ -2514,6 +2528,31 @@ impl CheckArgs {
             BaselineStatus::NotConfigured,
         ));
         let baseline_prune_blocked = self.output.prune_baseline && new_errors_remain;
+
+        if let Some(path) = &self.output.only_introduced_in {
+            let introduced = write_introduced_errors(
+                path,
+                &ordinary_errors,
+                &relative_to,
+                defaults.baseline_matching_mode,
+                min_severity,
+                output_format,
+            )?;
+            memory_trace.stop();
+            if self.output.summary != Summary::None {
+                info!(
+                    "{} introduced in `{}`",
+                    count(introduced, "error"),
+                    path.display()
+                );
+            }
+            let status = if introduced > 0 {
+                CommandExitStatus::UserError
+            } else {
+                CommandExitStatus::Success
+            };
+            return Ok((status, inspect(&[], &relative_to)));
+        }
 
         // Filter by the shown severity. Directives are not subject to this
         // filter — they are merged separately in the output step below.

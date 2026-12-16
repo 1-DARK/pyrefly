@@ -21,6 +21,7 @@ use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_config::error_kind::Severity;
 use pyrefly_util::absolutize::Absolutize;
 use pyrefly_util::prelude::SliceExt;
+use pyrefly_util::prelude::VecExt;
 use ruff_text_size::Ranged;
 use ruff_text_size::TextSize;
 use similar::Algorithm;
@@ -32,6 +33,7 @@ use crate::error::error::Error;
 use crate::error::error::ReportedError;
 use crate::error::legacy::BaselineError;
 use crate::error::legacy::BaselineErrors;
+use crate::error::legacy::LegacyError;
 
 const INVALID_BASELINE_GUIDANCE: &str =
     "baseline file is invalid; rerun with `--update-baseline` to regenerate it";
@@ -183,17 +185,34 @@ impl BaselineKey {
     }
 
     fn from_error(error: &Error, matching_mode: BaselineMatchingMode) -> Self {
+        Self::from_diagnostic(
+            error.path().as_path().to_string_lossy().replace('\\', "/"),
+            error.error_kind().to_name(),
+            error.display_range().start.column().get() as usize,
+            error.msg_header(),
+            matching_mode,
+        )
+    }
+
+    /// The key of a diagnostic at `path`, which must already be normalized.
+    fn from_diagnostic(
+        path: String,
+        name: &str,
+        column: usize,
+        concise_description: &str,
+        matching_mode: BaselineMatchingMode,
+    ) -> Self {
         let matching_field = match matching_mode {
             BaselineMatchingMode::Column | BaselineMatchingMode::ColumnOrdered => {
-                BaselineMatchingField::Column(error.display_range().start.column().get() as usize)
+                BaselineMatchingField::Column(column)
             }
             BaselineMatchingMode::ConciseDescription => {
-                BaselineMatchingField::ConciseDescription(error.msg_header().to_owned())
+                BaselineMatchingField::ConciseDescription(concise_description.to_owned())
             }
         };
         Self {
-            path: error.path().as_path().to_string_lossy().replace('\\', "/"),
-            name: error.error_kind().to_name().to_owned(),
+            path,
+            name: name.to_owned(),
             matching_field,
         }
     }
@@ -239,6 +258,68 @@ impl<E: ReportedError> BaselineObservation for E {
             error.range().start(),
             error.range().end(),
             error.error_kind(),
+        )
+    }
+}
+
+/// A row of `pyrefly check --output-format json` output, with the fields that matching
+/// needs parsed.
+struct ParsedLegacyError {
+    error: LegacyError,
+    /// The row's path, normalized like the paths of baseline rows.
+    path: String,
+    kind: ErrorKind,
+}
+
+impl ParsedLegacyError {
+    /// `relative_to` is the directory the row's path is relative to. `index` is the row's
+    /// position in the output, for error messages.
+    fn new(error: LegacyError, relative_to: &Path, index: usize) -> Result<Self> {
+        let kind = error.name.parse().map_err(|()| {
+            anyhow::anyhow!(
+                "error {} (path `{}`) has unknown error kind `{}`",
+                index + 1,
+                error.path,
+                error.name
+            )
+        })?;
+        Ok(Self {
+            path: normalize_baseline_path(Path::new(&error.path), relative_to),
+            kind,
+            error,
+        })
+    }
+}
+
+impl BaselineObservation for ParsedLegacyError {
+    /// The line and column of each end, which order diagnostics within a file the way
+    /// the byte offsets of their ranges do.
+    type SourcePosition = (String, Option<usize>, usize, usize, usize, usize, ErrorKind);
+
+    fn baseline_key(&self, matching_mode: BaselineMatchingMode) -> BaselineKey {
+        BaselineKey::from_diagnostic(
+            self.path.clone(),
+            &self.error.name,
+            self.error.column,
+            self.error.concise_description(),
+            matching_mode,
+        )
+    }
+
+    fn severity(&self) -> Severity {
+        self.error.severity()
+    }
+
+    fn source_position(&self) -> Self::SourcePosition {
+        let error = &self.error;
+        (
+            self.path.clone(),
+            error.cell,
+            error.line,
+            error.column,
+            error.stop_line,
+            error.stop_column,
+            self.kind,
         )
     }
 }
@@ -491,7 +572,7 @@ impl BaselineProcessor {
             .context(INVALID_BASELINE_GUIDANCE)
     }
 
-    fn from_baseline_errors(
+    pub(crate) fn from_baseline_errors(
         baseline_errors: BaselineErrors,
         relative_to: &Path,
         matching_mode: BaselineMatchingMode,
@@ -511,6 +592,26 @@ impl BaselineProcessor {
         baseline_errors: &mut Vec<E>,
     ) {
         self.index.apply(shown_errors, baseline_errors);
+    }
+
+    /// Remove the errors the baseline covers from rows of `pyrefly check --output-format
+    /// json` output. `relative_to` is the directory that the paths in the rows and in the
+    /// baseline are relative to.
+    ///
+    /// Under the ordered modes, `errors` must include every reported error of each file
+    /// it covers, as `process_errors` requires.
+    pub(crate) fn filter_legacy_errors(
+        &self,
+        errors: Vec<LegacyError>,
+        relative_to: &Path,
+    ) -> Result<Vec<LegacyError>> {
+        let mut shown = errors
+            .into_iter()
+            .enumerate()
+            .map(|(index, error)| ParsedLegacyError::new(error, relative_to, index))
+            .collect::<Result<Vec<_>>>()?;
+        self.index.apply(&mut shown, &mut Vec::new());
+        Ok(shown.into_map(|parsed| parsed.error))
     }
 }
 
@@ -648,6 +749,7 @@ mod tests {
     use ruff_text_size::TextSize;
 
     use super::*;
+    use crate::error::legacy::LegacyErrors;
 
     /// Whether the processor suppresses `error`, expressed through the public batch API.
     fn is_suppressed(processor: &BaselineProcessor, error: &Error) -> bool {
@@ -1310,6 +1412,89 @@ mod tests {
             BaselineMatchingMode::ColumnOrdered,
         )
         .unwrap()
+    }
+
+    /// Rows read back from `--output-format json` output match the way the diagnostics
+    /// they were written from do, in every mode. The head adds a copy of a baselined key on
+    /// line 2, and a second error kind at an existing position on line 4.
+    #[test]
+    fn test_legacy_errors_match_like_the_errors_they_were_written_from() {
+        let module = Module::new(
+            ModuleName::from_str("test_module"),
+            ModulePath::filesystem(PathBuf::from("/workspace/test.py")),
+            Arc::new("aaaaaaaa\n".repeat(5)),
+        );
+        let error = |line: u32, column: u32, kind: ErrorKind| {
+            let start = TextSize::new(line * 9 + column - 1);
+            Error::new(
+                module.dupe(),
+                TextRange::new(start, start + TextSize::new(1)),
+                format!("{kind} message"),
+                Vec::new(),
+                kind,
+            )
+        };
+        let base = vec![
+            error(0, 3, ErrorKind::BadReturn),
+            error(1, 5, ErrorKind::BadReturn),
+            error(2, 3, ErrorKind::BadReturn),
+        ];
+        let head = vec![
+            error(0, 3, ErrorKind::BadReturn),
+            error(1, 3, ErrorKind::BadReturn),
+            error(2, 5, ErrorKind::BadReturn),
+            error(3, 3, ErrorKind::BadReturn),
+            error(3, 3, ErrorKind::BadAssignment),
+        ];
+        let relative_to = Path::new("/workspace");
+        for matching_mode in [
+            BaselineMatchingMode::Column,
+            BaselineMatchingMode::ConciseDescription,
+            BaselineMatchingMode::ColumnOrdered,
+        ] {
+            let mut rows = base.clone();
+            prepare_baseline_rows(&mut rows, matching_mode);
+            let processor = BaselineProcessor::from_baseline_errors(
+                BaselineErrors::from_errors(relative_to, Severity::Error, &rows),
+                relative_to,
+                matching_mode,
+            )
+            .unwrap();
+
+            let mut shown = head.clone();
+            processor.process_errors(&mut shown, &mut Vec::new());
+            let mut expected = shown.map(|error| {
+                let legacy = LegacyError::from_error(relative_to, error);
+                (legacy.line, legacy.column, legacy.name)
+            });
+            expected.sort();
+
+            let legacy = head.map(|error| LegacyError::from_error(relative_to, error));
+            let mut filtered = processor
+                .filter_legacy_errors(legacy, relative_to)
+                .unwrap()
+                .into_map(|legacy| (legacy.line, legacy.column, legacy.name));
+            filtered.sort();
+
+            assert_eq!(filtered, expected, "{matching_mode:?}");
+        }
+    }
+
+    #[test]
+    fn test_legacy_error_with_unknown_kind_is_rejected() {
+        let processor = ordered_processor(&[3]);
+        let rows: LegacyErrors = serde_json::from_value(serde_json::json!({
+            "errors": [{
+                "line": 1, "column": 3, "stop_line": 1, "stop_column": 4,
+                "path": "test.py", "code": -2, "name": "no-such-kind",
+                "description": "d", "concise_description": "d"
+            }]
+        }))
+        .unwrap();
+        let err = processor
+            .filter_legacy_errors(rows.errors, Path::new("/workspace"))
+            .unwrap_err();
+        assert!(format!("{err:#}").contains("unknown error kind `no-such-kind`"));
     }
 
     /// The reason for aligning rather than tallying: a diagnostic inserted in the middle

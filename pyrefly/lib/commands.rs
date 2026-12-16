@@ -20,6 +20,7 @@ mod infer;
 mod init;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod lsp;
+mod only_introduced;
 #[cfg(not(target_arch = "wasm32"))]
 mod query;
 #[cfg(not(target_arch = "wasm32"))]

@@ -52,10 +52,10 @@ fn default_legacy_severity() -> Severity {
 /// Used to serialize errors in a Pyre1-compatible format.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
 pub struct LegacyError {
-    line: usize,
+    pub(crate) line: usize,
     pub(crate) column: usize,
-    stop_line: usize,
-    stop_column: usize,
+    pub(crate) stop_line: usize,
+    pub(crate) stop_column: usize,
     pub(crate) path: String,
     /// This field is no longer used in Pyrefly. It is kept here for Pyre1 backward compatibility.
     code: i32,
@@ -75,7 +75,7 @@ pub struct LegacyError {
     suppressed: bool,
     /// Optional notebook cell number for errors in notebook files
     #[serde(skip_serializing_if = "Option::is_none")]
-    cell: Option<usize>,
+    pub(crate) cell: Option<usize>,
 }
 
 impl LegacyError {

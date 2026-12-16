@@ -275,6 +275,31 @@ baseline-auto-update = true
 
 </Since>
 
+<Since version="1.6.0">
+
+### Reporting only the errors a change adds
+
+`pyrefly check --only-introduced-in <file>` compares the current check with the saved
+output of an earlier `pyrefly check --output-format json`. It prints only the errors
+in the file that the current check does not report, matched in the configured
+`baseline-matching-mode`, and exits with a non-zero status if there are any. Errors
+that a baseline suppressed in either check are left out.
+
+For example, CI can use **base-revision retry**: it reports only the errors that a
+change adds, compared with the base revision of the change. A clean head needs only
+the first check:
+
+```
+# On the head revision.
+pyrefly check --output-format json --output head.json
+# On the base revision, if the head check failed.
+pyrefly check --only-introduced-in head.json
+```
+
+Run both commands from the same directory.
+
+</Since>
+
 This feature is experimental, so please submit any feedback or requests you have on our Github repo.
 
 ## Upgrading Pyrefly (And other changes that introduce new type errors)
