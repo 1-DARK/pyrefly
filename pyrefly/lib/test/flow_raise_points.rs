@@ -2563,6 +2563,97 @@ def setup(holder: Holder) -> None:
         cache = holder.value
     finally:
         assert_type(cache, int)
+
+def setup_in_loop(holder: Holder, items: list[int]) -> None:
+    global cache_in_loop
+    for _ in items:
+        try:
+            cache_in_loop = holder.value
+        finally:
+            assert_type(cache_in_loop, int)
+
+def setup_in_while(holder: Holder, n: int) -> None:
+    global cache_in_while
+    while n:
+        try:
+            cache_in_while = holder.value
+        finally:
+            assert_type(cache_in_while, int)
+        n -= 1
+
+def outer_with_loop(holder: Holder, items: list[int]) -> None:
+    if sys.version_info < (3, 0):
+        state = 0
+    def inner() -> None:
+        nonlocal state
+        for _ in items:
+            try:
+                state = holder.value
+            finally:
+                print(state)
+    inner()
+"#,
+);
+
+// A call in an `except` clause that cannot run, because nothing in its `try` body may raise,
+// raises nothing that the `finally` body sees.
+testcase!(
+    test_call_in_dead_handler_does_not_reach_finally,
+    r#"
+from typing import Literal, assert_type
+
+def run() -> None: ...
+
+def f() -> None:
+    state = 0
+    try:
+        state = 1
+    except Exception:
+        state = 2
+        run()
+    finally:
+        assert_type(state, Literal[1])
+"#,
+);
+
+// A name that a `finally` body deletes is unset after the statement, on every path that reaches
+// its end.
+testcase!(
+    test_name_deleted_in_finally_is_unset_after_statement,
+    r#"
+def run() -> None: ...
+
+def f() -> None:
+    state = 1
+    try:
+        run()
+    except ValueError:
+        pass
+    finally:
+        del state
+    print(state)  # E: `state` is uninitialized
+"#,
+);
+
+// Raising an attribute's value reads the attribute and then raises, in the same state, so the
+// point raises for certain for the `except` clauses, which see a name that the `try` body has not
+// bound yet as unset there.
+testcase!(
+    test_raise_of_attribute_raises_for_certain,
+    r#"
+class Failing:
+    error: Exception
+
+def run() -> None: ...
+
+def f(failing: Failing, value: int | None) -> None:
+    try:
+        if value is None:
+            raise failing.error
+        state = 1
+        run()
+    except Exception:
+        print(state)  # E: `state` may be uninitialized
 "#,
 );
 

@@ -8599,9 +8599,23 @@ impl<'a> BindingsBuilder<'a> {
             })
             .map(|(id, _)| *id)
             .collect();
+        // A name only declared before the loop, which the loop binds, is not bound yet where the
+        // loop's head leaves it unset (see `Scope::is_only_declared`), whether it is a local or a
+        // name that a `global` or `nonlocal` declaration captures. Only a declaration, or the head
+        // of an enclosing loop that one entered, makes a name only declared.
+        let any_declared = !scope.declarations.is_empty()
+            || scope
+                .loops
+                .iter()
+                .any(|open| !open.declared_entering.is_empty());
         let declared_entering: SmallSet<NameId> = entering
             .iter()
-            .filter(|(id, info)| deleted_entering.contains(id) && scope.is_only_declared(*id, info))
+            .filter(|(id, info)| {
+                any_declared
+                    && !is_class
+                    && names.bound.contains(scope.flow.name(*id))
+                    && scope.is_only_declared(*id, info)
+            })
             .map(|(id, _)| *id)
             .collect();
         let unset: Vec<(Name, bool)> = names
