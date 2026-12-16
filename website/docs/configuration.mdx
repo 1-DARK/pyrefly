@@ -1897,8 +1897,15 @@ to always query Python.
 #### Path configuration files
 
 Python's [`site` module](https://docs.python.org/3/library/site.html) processes `.pth`
-files in `site-packages` during startup. These files can add paths or execute Python
-code. Pyrefly queries Python when a `.pth` file is present so that Python applies it.
+files in `site-packages` during startup. When reading a virtual environment from disk,
+Pyrefly reads these files in filename order and adds existing directories relative to
+`site-packages` (or uses the absolute path as written). It skips blank lines, comments,
+and duplicate paths, as Python does.
+
+A line starting with `import` followed by a space or tab runs Python code. If Pyrefly
+sees such a line, it queries the interpreter instead of guessing what the code does.
+Python runs its startup hooks, then Pyrefly reads the resulting search path. This
+preserves changes such as a hook putting a directory ahead of other import locations.
 
 </Since>
 
@@ -1941,9 +1948,9 @@ The config options we query the interpreter for are:
 
 - `python-platform`: `sys.platform`
 - `python-version`: `sys.version_info[:3]`
-- `site-packages-path`: entries from `sys.path`. Pyrefly removes the entry that is an empty
-  string, entries that contain `.zip`, entries that end in `/lib-dynload`, and any entry
-  that is equal to `sysconfig.get_path('stdlib')`.
+- `site-packages-path`: entries from `sys.path`. Pyrefly removes empty entries, `.zip`
+  archive paths, entries that end in `/lib-dynload`, and the path returned by
+  `sysconfig.get_path('stdlib')`. Actual directories with `.zip` in their names are kept.
 
 :::info
 You can run `pyrefly dump-config` and pass in your file or configuration like you would

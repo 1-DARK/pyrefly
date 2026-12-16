@@ -44,7 +44,7 @@ platform = sys.platform
 v = sys.version_info
 version = '{}.{}.{}'.format(v.major, v.minor, v.micro)
 stdlib_paths = [p for p in [sysconfig.get_path('stdlib')] if p is not None]
-site_package_path = [p for p in sys.path if p != '' and '.zip' not in p and not p.endswith('/lib-dynload') and p not in stdlib_paths]
+site_package_path = [p for p in sys.path if p != '' and ('.zip' not in p or os.path.isdir(p)) and not p.endswith('/lib-dynload') and p not in stdlib_paths]
 distribution_urls = []
 pyrefly_version = None
 for path in sys.path:
@@ -198,6 +198,7 @@ mod tests {
     use which::which;
 
     use super::*;
+    use crate::environment::environment::EnvironmentDiscovery;
 
     /// A working Python interpreter on `PATH`. Tests that run the query return early when
     /// there is none, since the test environment is not guaranteed to provide one.
@@ -285,8 +286,8 @@ mod tests {
             return;
         };
         let temp = tempdir().unwrap();
-        let venv = temp.path().join("venv");
-        let project = temp.path().join("project");
+        let venv = temp.path().join("venv.zipline");
+        let project = temp.path().join("project.zip-source");
         fs::create_dir(&project).unwrap();
         assert!(
             Command::new(&python)
@@ -364,14 +365,26 @@ mod tests {
         fs::create_dir(&startup_path).unwrap();
         fs::write(
             site_packages.join("startup.pth"),
-            "import os, sys; sys.path.insert(0, os.path.join(sitedir, 'startup-imports'))\n",
+            concat!(
+                "import os, sys; sys.path.insert(0, os.path.join(sitedir, 'startup-imports')); ",
+                "open(os.path.join(sitedir, 'startup-pids'), 'a').write(str(os.getpid()) + '\\n')\n",
+            ),
         )
         .unwrap();
-        let env = query(&interpreter).unwrap();
-        assert_eq!(
-            env.interpreter_site_package_path.first(),
-            Some(&startup_path)
-        );
+        for mode in [
+            EnvironmentDiscovery::PreferDisk,
+            EnvironmentDiscovery::QueryInterpreter,
+        ] {
+            let (env, error) = PythonEnvironment::get_interpreter_env(&interpreter, mode);
+            assert!(error.is_none(), "{error:?}");
+            assert_eq!(
+                env.interpreter_site_package_path.first(),
+                Some(&startup_path)
+            );
+        }
+        let log = fs::read_to_string(site_packages.join("startup-pids")).unwrap();
+        // Python may process the same file twice within one startup.
+        assert_eq!(log.lines().collect::<HashSet<_>>().len(), 1);
     }
 
     #[test]

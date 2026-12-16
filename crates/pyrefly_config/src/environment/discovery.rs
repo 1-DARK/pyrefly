@@ -134,25 +134,21 @@ fn read_venv(interpreter: &Path) -> Option<PythonEnvironment> {
         if !site_packages.is_dir() {
             continue;
         }
-        if has_sitecustomize(&site_packages)? {
-            return None;
-        }
-        // See https://pyrefly.org/en/docs/configuration/#path-configuration-files.
-        if fs::read_dir(&site_packages).ok()?.any(|entry| {
-            entry.map_or(true, |entry| {
-                let name = entry.file_name();
-                let name = name.as_encoded_bytes();
-                !name.starts_with(b".") && (name.ends_with(b".pth") || name.ends_with(b".start"))
-            })
-        }) {
-            return None;
-        }
-        paths.push(site_packages);
+        add_site_packages(&site_packages, &mut paths)?;
     }
     if paths.is_empty() {
         return None;
     }
+    // Match the query's filtering of sys.path. Metadata is still read from the
+    // unfiltered path list, as it is when Python supplies the paths.
     let (distribution_urls, pyrefly_version) = installed_metadata(&paths)?;
+    paths.retain(|path| {
+        path != &stdlib
+            && !path
+                .as_os_str()
+                .as_encoded_bytes()
+                .ends_with(b"/lib-dynload")
+    });
     Some(PythonEnvironment {
         python_platform: Some(PythonPlatform::linux()),
         python_version: Some(PythonVersion::new(major, minor, micro)),
@@ -162,6 +158,67 @@ fn read_venv(interpreter: &Path) -> Option<PythonEnvironment> {
         interpreter_stdlib_path: vec![stdlib],
         interpreter_pyrefly_version: pyrefly_version,
     })
+}
+
+/// Read literal paths in `site` order. Never partially apply an executable hook:
+/// Python must compute the complete path, including any changes to precedence.
+/// See https://pyrefly.org/en/docs/configuration/#path-configuration-files.
+fn add_site_packages(site: &Path, paths: &mut Vec<PathBuf>) -> Option<()> {
+    if has_sitecustomize(site)? {
+        return None;
+    }
+    if !paths.iter().any(|path| path == site) {
+        paths.push(site.to_path_buf());
+    }
+    let mut files = Vec::new();
+    for entry in fs::read_dir(site).ok()? {
+        let name = entry.ok()?.file_name();
+        let name_bytes = name.as_encoded_bytes();
+        if name_bytes.starts_with(b".") {
+            continue;
+        }
+        if name_bytes.ends_with(b".start") {
+            return None;
+        }
+        if name_bytes.ends_with(b".pth") {
+            files.push(name);
+        }
+    }
+    files.sort_unstable();
+    for file in files {
+        let mut contents = fs::read_to_string(site.join(file)).ok()?;
+        if !contents.is_ascii() {
+            return None; // Let Python apply its version- and locale-dependent decoding.
+        }
+        // Text-mode input in Python normalizes lone CR as well as CRLF.
+        if contents.contains('\r') {
+            contents = contents.replace("\r\n", "\n").replace('\r', "\n");
+        }
+        if contents
+            .bytes()
+            .any(|b| b.is_ascii_control() && !matches!(b, b'\t' | b'\n'))
+        {
+            return None;
+        }
+        for line in contents.lines() {
+            if line.starts_with('#') || line.trim().is_empty() {
+                continue;
+            }
+            if line.starts_with("import ") || line.starts_with("import\t") {
+                return None;
+            }
+            let path = Path::new(line.trim_end()).absolutize_from(site);
+            if paths.contains(&path) || !path.try_exists().ok()? {
+                continue;
+            }
+            // Archives and other non-directory paths can supply startup hooks too.
+            if !path.is_dir() || has_sitecustomize(&path)? {
+                return None;
+            }
+            paths.push(path);
+        }
+    }
+    Some(())
 }
 
 fn has_sitecustomize(path: &Path) -> Option<bool> {
@@ -226,7 +283,7 @@ mod tests {
         let temp = tempdir().unwrap();
         let base_bin = temp.path().join("base/bin");
         let stdlib = temp.path().join("base/lib/python3.12");
-        let venv = temp.path().join("venv");
+        let venv = temp.path().join("venv.zipline");
         let site = venv.join("lib/python3.12/site-packages");
         for dir in [&base_bin, &stdlib, &venv.join("bin"), &site] {
             fs::create_dir_all(dir).unwrap();
@@ -271,5 +328,26 @@ mod tests {
 
         fs::write(site.join("startup.pth"), "import startup\n").unwrap();
         assert!(read_venv(&python).is_none());
+    }
+
+    #[test]
+    fn path_files_use_python_order_and_fall_back_for_executable_lines() {
+        let temp = tempdir().unwrap();
+        let site = temp.path();
+        let first = site.join("first");
+        let second = site.join("second");
+        fs::create_dir(&first).unwrap();
+        fs::create_dir(&second).unwrap();
+        fs::write(site.join("b.pth"), "first\nsecond\n").unwrap();
+        fs::write(site.join("a.pth"), "# comment\r\n\rfirst \t\rmissing\r\n").unwrap();
+        fs::write(site.join(".hidden.pth"), "import hidden\n").unwrap();
+        let mut paths = Vec::new();
+        add_site_packages(site, &mut paths).unwrap();
+        assert_eq!(paths, [site.to_path_buf(), first, second]);
+
+        for executable in ["import startup", "import\tstartup"] {
+            fs::write(site.join("c.pth"), executable).unwrap();
+            assert!(add_site_packages(site, &mut Vec::new()).is_none());
+        }
     }
 }
