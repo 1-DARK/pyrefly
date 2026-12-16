@@ -916,6 +916,14 @@ pub(crate) enum Key {
     ModuleAlias(Box<(Name, TextRange)>),
     /// I am an implicit module-level global variable like `__file__` or `__doc__`.
     ImplicitGlobal(Box<Name>),
+    /// In the module beneath a partial shape-stub file, I am the partial file's definition of a name
+    /// that this module also defines at this location. Reads of the name in this module see me, but
+    /// the module still exports its own definition.
+    #[expect(
+        dead_code,
+        reason = "rewiring the module beneath a partial shape-stub file binds it in an upcoming commit"
+    )]
+    OverlayImport(Box<(Name, TextRange)>),
     /// I am defined in this module at this location.
     Definition(ShortIdentifier),
     /// I am a mutable capture (`global` or `nonlocal`) declared at this location.
@@ -1016,6 +1024,7 @@ impl Ranged for Key {
             // comments. Do not copy this pattern for other keys — nearly all keys
             // should carry a real source range.
             Self::ImplicitGlobal(_) => TextRange::default(),
+            Self::OverlayImport(x) => x.1,
             Self::Definition(x) => x.range(),
             Self::MutableCapture(x) => x.range(),
             Self::FacetAssign(x) => x.range(),
@@ -1061,6 +1070,9 @@ impl DisplayWith<Module> for Key {
         match self {
             Self::Import(x) => write!(f, "Key::Import({} {})", x.0, ctx.display(&x.1)),
             Self::ModuleAlias(x) => write!(f, "Key::ModuleAlias({} {})", x.0, ctx.display(&x.1)),
+            Self::OverlayImport(x) => {
+                write!(f, "Key::OverlayImport({} {})", x.0, ctx.display(&x.1))
+            }
             Self::ImplicitGlobal(n) => write!(f, "Key::Global({n})"),
             Self::Definition(x) => write!(f, "Key::Definition({})", short(ctx, *x)),
             Self::MutableCapture(x) => write!(f, "Key::MutableCapture({})", short(ctx, *x)),

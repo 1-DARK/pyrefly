@@ -2513,6 +2513,9 @@ pub(crate) struct Scopes {
     /// The module's lists of writes that phis join as reassignments so far, by `WrittenFacetsId`;
     /// they move to the bindings when binding ends.
     written_facets: Vec<Box<[Idx<Key>]>>,
+    /// In the module beneath a partial shape-stub file, the names that the file also defines, with
+    /// the bindings of the file's definitions, which reads of the names from module scope see.
+    overlay_imports: SmallMap<Name, Idx<Key>>,
 }
 
 impl Scopes {
@@ -2531,7 +2534,18 @@ impl Scopes {
             labels: Vec::new(),
             facet_writes: FacetWrites::default(),
             written_facets: Vec::new(),
+            overlay_imports: SmallMap::new(),
         }
+    }
+
+    /// Make reads of `name` from module scope see `idx`, the partial shape-stub file's definition
+    /// of `name`, rather than this module's.
+    #[expect(
+        dead_code,
+        reason = "rewiring the module beneath a partial shape-stub file binds it in an upcoming commit"
+    )]
+    pub(crate) fn add_overlay_import(&mut self, name: Name, idx: Idx<Key>) {
+        self.overlay_imports.insert(name, idx);
     }
 
     /// The module's labels, for the bindings.
@@ -5305,6 +5319,15 @@ impl Scopes {
                  scope,
                  flow_barrier,
              }| {
+                if matches!(scope.kind, ScopeKind::Module)
+                    && let Some(idx) = self.overlay_imports.get_hashed(name)
+                {
+                    return Some(NameReadInfo::Flow {
+                        idx: FlowIdx::Key(*idx),
+                        value_idx: None,
+                        initialized: InitializationStatus::Initialized,
+                    });
+                }
                 let is_class = matches!(scope.kind, ScopeKind::Class(_));
                 // Class body scopes are dynamic, not static, so if an eager read doesn't find a
                 // name in the current flow we keep looking. A postponed read happens after the
