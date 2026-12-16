@@ -32,6 +32,7 @@ use pyrefly_types::known_class::KnownClass;
 use pyrefly_types::literal::Lit;
 use pyrefly_types::module::ModuleType;
 use pyrefly_types::quantified::Quantified;
+use pyrefly_types::quantified::QuantifiedKind;
 use pyrefly_types::special_form::SpecialForm;
 use pyrefly_types::type_level_dsl::BroadcastRankPromotion;
 use pyrefly_types::type_level_dsl::ShapeDslDiagnostic;
@@ -314,9 +315,9 @@ impl ConstructedInstance {
         [&self.errors, &self.arg_errors, &self.return_errors]
     }
 
-    /// A hint match requires successful specialization and argument checks.
-    fn is_match(&self) -> bool {
-        self.matched_hint
+    /// Every alternative must check successfully, and satisfy a hint if one was supplied.
+    fn is_match(&self, require_hint: bool) -> bool {
+        (!require_hint || self.matched_hint)
             && self.specialization_errors.is_none()
             && !self.errors.has_hard()
             && !self.arg_errors.has_hard()
@@ -446,7 +447,7 @@ fn select_constructor_hint(
     let mut fallback = None;
     for hint in hints {
         let result = attempt(args, keywords, Some(hint));
-        if result.value.is_match() {
+        if result.value.is_match(true) {
             return result;
         }
         if !result.value.errors.has_hard() && fallback.is_none() {
@@ -1515,14 +1516,15 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Selects a complete match without publishing rejected inference effects or diagnostics.
-    /// Each argument expansion must match some hint member; otherwise retain the original fallback.
-    /// Hints wider than `MAX_HINT_WIDTH` are ignored.
+    /// Every expansion must construct successfully and, when hints are present, match a hint member.
+    /// Otherwise retain the original fallback. Hints wider than `MAX_HINT_WIDTH` are ignored.
     fn construct_with_hint(
         &self,
         targs: &TArgs,
         args: &[CallArg],
         keywords: &[CallKeyword],
         hint: Option<HintRef>,
+        distribute_without_hint: bool,
         construct: impl Fn(
             &AnswersSolver<Ans>,
             &[CallArg],
@@ -1530,10 +1532,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Option<&Type>,
         ) -> ConstructedInstance,
     ) -> ConstructedInstance {
-        let Some(hint) = hint.filter(|hint| hint.types().len() <= MAX_HINT_WIDTH) else {
+        let hints = hint
+            .filter(|hint| hint.types().len() <= MAX_HINT_WIDTH)
+            .map_or(&[][..], |hint| hint.types());
+        if hints.is_empty() && (!distribute_without_hint || self.in_constructor_probe()) {
             return construct(self, args, keywords, None);
-        };
-        if let [hint] = hint.types() {
+        }
+        if let [hint] = hints {
             let result = construct(self, args, keywords, Some(hint));
             return if !result.errors.has_hard() {
                 result
@@ -1545,7 +1550,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             self,
             args,
             keywords,
-            targs.as_slice().iter().chain(hint.types()).cloned(),
+            targs.as_slice().iter().chain(hints).cloned(),
         );
         let solver = self.for_constructor_probe();
         let attempt = |args: &[CallArg], keywords: &[CallKeyword], hint: Option<&Type>| {
@@ -1555,13 +1560,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 result
             })
         };
-        let unexpanded = select_constructor_hint(args, keywords, hint.types(), &attempt);
+        let unexpanded = select_constructor_hint(args, keywords, hints, &attempt);
         // Nested probes retain ordinary hint selection without recursively distributing inputs.
-        if unexpanded.value.is_match() || self.in_constructor_probe() {
+        if unexpanded.value.is_match(!hints.is_empty()) || self.in_constructor_probe() {
             return unexpanded.commit(self);
         }
         solver
-            .distribute_constructor(&call, args, keywords, hint.types(), &construct)
+            .distribute_constructor(&call, args, keywords, hints, &construct)
             .unwrap_or_else(|| unexpanded.commit(self))
     }
 
@@ -1654,7 +1659,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 .iter()
                 .map(|(args, keywords)| {
                     let probe = select_constructor_hint(args, keywords, hints, &attempt);
-                    probe.value.is_match().then_some(probe)
+                    probe.value.is_match(!hints.is_empty()).then_some(probe)
                 })
                 .collect::<Option<Vec<_>>>()
         };
@@ -1770,11 +1775,19 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let prepared = ConstructorArguments::new(hint);
         let (args, keywords) = prepared.prepare(args, keywords);
 
+        // An IntVar is one dimension, so distinct union arms need separate instances.
+        let distribute_without_hint = constructor_kind == ConstructorKind::BareClassName
+            && cls
+                .targs()
+                .tparams()
+                .iter()
+                .any(|q| q.kind() == QuantifiedKind::IntVar);
         self.construct_with_hint(
             cls.targs(),
             &args,
             &keywords,
             hint,
+            distribute_without_hint,
             |solver, args, keywords, hint| {
                 solver.construct_class_inner(
                     cls.clone(),
@@ -2179,6 +2192,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             &args,
             &keywords,
             hint,
+            false,
             |solver, args, keywords, hint| {
                 solver.construct_typed_dict_inner(
                     typed_dict.clone(),

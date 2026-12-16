@@ -1099,7 +1099,6 @@ def check(x: Box[tuple[int]], two: Box[tuple[Literal[2]]],
 );
 
 testcase!(
-    bug = "An unhinted constructor binds an IntVar to only the first union member",
     test_intvar_constructor_union_arguments,
     shaped_env(),
     r#"
@@ -1114,8 +1113,8 @@ class Square[N: IntVar]:
 
 def check(flag: bool, width: Int[2] | Int[3], invalid: Int[2] | str) -> None:
     assert_type(Layer(2, 5), Layer[2, 5])
-    assert_type(Layer(2 if flag else 3, 5), Layer[2, 5])  # E: not assignable
-    assert_type(Layer(in_features=width, out_features=5), Layer[2, 5])  # E: not assignable
+    assert_type(Layer(2 if flag else 3, 5), Layer[2, 5] | Layer[3, 5])
+    assert_type(Layer(in_features=width, out_features=5), Layer[2, 5] | Layer[3, 5])
     hinted: Layer[2, 5] | Layer[3, 5] = Layer(width, 5)
     assert_type(hinted, Layer[2, 5] | Layer[3, 5])
     Layer[2, 5](width, 5)  # E: not assignable
@@ -1124,9 +1123,9 @@ def check(flag: bool, width: Int[2] | Int[3], invalid: Int[2] | str) -> None:
     Square(3, 2)  # E: not assignable
 
     for size in (22, 45):
-        assert_type(Layer(4 + size, size), Layer[int, 22])  # E: not assignable
+        assert_type(Layer(4 + size, size), Layer[int, 22] | Layer[int, 45])
     for dims in ((2, 1), (3, 1)):
-        assert_type(Layer(*dims), Layer[2, 1])  # E: not assignable
+        assert_type(Layer(*dims), Layer[2, 1] | Layer[3, 1])
 "#,
 );
 
