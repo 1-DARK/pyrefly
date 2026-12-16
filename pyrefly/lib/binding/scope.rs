@@ -2532,6 +2532,48 @@ pub(crate) struct Scope {
 }
 
 impl Scope {
+    /// How initialized a read finds `name`, which this scope owns as `static_info` and has no
+    /// value of on the read's path, when the read is in this scope or across `flow_barrier`.
+    ///
+    /// A local that nothing reachable binds has no value, even for a nested scope that reads it
+    /// later, and nor does a `nonlocal` capture of one. Otherwise, a read across a barrier, from a
+    /// function or a class body in one, is deferred: it is taken to run after the module has been
+    /// initialized, so it finds the names that the module binds, and likewise after some body that
+    /// binds a `NestedGlobal` has run, which Pyrefly cannot know. A class-scope entry is only found
+    /// by a postponed read, which runs after the class body. A read that is not deferred finds the
+    /// name unset, as no path has bound it yet.
+    fn static_initialization(
+        &self,
+        name: Hashed<&Name>,
+        static_info: &StaticInfo,
+        flow_barrier: FlowBarrier,
+    ) -> InitializationStatus {
+        if self
+            .unbound_locals
+            .as_ref()
+            .is_some_and(|locals| locals.contains_hashed(name))
+            || matches!(
+                static_info.style,
+                StaticStyle::MutableCapture(MutableCapture {
+                    kind: MutableCaptureKind::Nonlocal,
+                    target_never_bound: true,
+                    ..
+                })
+            )
+        {
+            InitializationStatus::Uninitialized
+        } else if static_info.implicit_import_module().is_some()
+            || matches!(self.kind, ScopeKind::Class(_))
+            || flow_barrier > FlowBarrier::AllowFlowChecked
+        {
+            InitializationStatus::Initialized
+        } else if matches!(static_info.style, StaticStyle::NestedGlobal { .. }) {
+            InitializationStatus::PossiblyUninitialized
+        } else {
+            InitializationStatus::Uninitialized
+        }
+    }
+
     fn new(range: TextRange, flow_barrier: FlowBarrier, kind: ScopeKind) -> Self {
         Self {
             range,
@@ -5060,6 +5102,50 @@ impl Scopes {
         self.visit_scopes(|view| Some(view.scope.flow_value(hashed)?.style.clone()))
     }
 
+    /// The style with which an eager read of `name` in the current scope, which does not own the
+    /// name, finds it in an enclosing scope, as `look_up_name_for_read` resolves the read: the
+    /// style of the first value of the name that the read can see, or, in the scope that owns the
+    /// name and has no value of it yet, the style of its initialization there (see
+    /// `Scope::static_initialization`).
+    fn enclosing_flow_style(&self, name: &Name) -> Option<FlowStyle> {
+        let hashed = Hashed::new(name);
+        self.visit_scopes(
+            |ScopeView {
+                 lookup_depth: _,
+                 scope,
+                 flow_barrier,
+             }| {
+                let is_class = matches!(scope.kind, ScopeKind::Class(_));
+                if flow_barrier < FlowBarrier::BlockFlow
+                    && let Some(value) = scope.flow_value(hashed)
+                {
+                    // An eager read skips a class body's name that is definitely unset.
+                    if is_class
+                        && !self.is_interface
+                        && matches!(value.style, FlowStyle::Uninitialized)
+                    {
+                        return None;
+                    }
+                    return Some(value.style.clone());
+                }
+                if is_class || matches!(scope.kind, ScopeKind::Comprehension) {
+                    return None;
+                }
+                let static_info = scope.stat.0.get_hashed(hashed)?;
+                Some(
+                    match scope.static_initialization(hashed, static_info, flow_barrier) {
+                        InitializationStatus::Initialized => FlowStyle::Other,
+                        InitializationStatus::PossiblyUninitialized => {
+                            FlowStyle::PossiblyUninitialized
+                        }
+                        InitializationStatus::Uninitialized => FlowStyle::Uninitialized,
+                        InitializationStatus::Deferred(nodes) => FlowStyle::MaybeInitialized(nodes),
+                    },
+                )
+            },
+        )
+    }
+
     /// Look up either `name` or `base_name.name` in the current scope, assuming we are
     /// in the module with name `module_name`. If it is a `SpecialExport`, return it (otherwise None)
     pub(crate) fn as_special_export(
@@ -6339,39 +6425,7 @@ impl Scopes {
                     let forward_ref_key = static_info.as_key(name.into_key());
                     return Some(NameReadInfo::Anywhere {
                         key: forward_ref_key,
-                        // If we look up static info from a non-barrier scope because we didn't find
-                        // flow, it is not initialized, unless a function or class body that binds
-                        // it through `global` has run by then. A read across a barrier, from a
-                        // function or a class body in one, is deferred: it is taken to run after the
-                        // module has been initialized, so it finds the names that the module binds,
-                        // and likewise after some body that binds a `NestedGlobal` has run, which
-                        // Pyrefly cannot know. A class-scope entry is only found by a postponed
-                        // read, which runs after the class body.
-                        // A local that nothing reachable binds has no value, even for a nested
-                        // scope that reads it later, and nor does a `nonlocal` capture of one.
-                        initialized: if scope
-                            .unbound_locals
-                            .as_ref()
-                            .is_some_and(|locals| locals.contains_hashed(name))
-                            || matches!(
-                                static_info.style,
-                                StaticStyle::MutableCapture(MutableCapture {
-                                    kind: MutableCaptureKind::Nonlocal,
-                                    target_never_bound: true,
-                                    ..
-                                })
-                            ) {
-                            InitializationStatus::Uninitialized
-                        } else if static_info.implicit_import_module().is_some()
-                            || is_class
-                            || flow_barrier > FlowBarrier::AllowFlowChecked
-                        {
-                            InitializationStatus::Initialized
-                        } else if matches!(static_info.style, StaticStyle::NestedGlobal { .. }) {
-                            InitializationStatus::PossiblyUninitialized
-                        } else {
-                            InitializationStatus::Uninitialized
-                        },
+                        initialized: scope.static_initialization(name, static_info, flow_barrier),
                         is_module_scope: matches!(scope.kind, ScopeKind::Module),
                         is_class_scope: is_class,
                         implicit_import_module: static_info.implicit_import_module(),
@@ -7505,12 +7559,36 @@ impl<'a> BindingsBuilder<'a> {
         let base_position = (added_base_to_merge
             && matches!(merge_style, MergeStyle::LoopDefinitelyRuns))
         .then(|| merge_branches.len() - 1);
-        for (position, merge_branch) in merge_branches.into_iter().enumerate() {
-            let style = merge_branch
+        // A scope that does not own a name, such as a comprehension reading a name of the function
+        // around it, sees the enclosing scope's value of the name wherever it holds no value of its
+        // own. A branch without a value of its own then leaves the name as initialized as a read
+        // there finds it in the enclosing scopes (see `Scopes::enclosing_flow_style`), rather than
+        // unset.
+        let enclosing_style = if merge_branches.iter().any(|branch| {
+            branch
                 .flow_info
                 .as_ref()
-                .and_then(|flow_info| flow_info.value.as_ref())
-                .map(|v| &v.style);
+                .is_some_and(|info| info.value.is_none())
+        }) && merge_branches.iter().any(|branch| {
+            branch
+                .flow_info
+                .as_ref()
+                .is_some_and(|info| info.value.is_some())
+        }) && !self.scopes.current_static_contains(name)
+        {
+            self.scopes.enclosing_flow_style(name)
+        } else {
+            None
+        };
+        for (position, merge_branch) in merge_branches.into_iter().enumerate() {
+            let style =
+                merge_branch
+                    .flow_info
+                    .as_ref()
+                    .and_then(|flow_info| match &flow_info.value {
+                        Some(v) => Some(&v.style),
+                        None => enclosing_style.as_ref(),
+                    });
             // A branch that may have left the name unset, such as one carrying what a loop that
             // may run zero times left behind, leaves it unset at the merge only if the branch
             // reaches it. With a termination key, that is decided at solve time like a missing
@@ -7563,74 +7641,90 @@ impl<'a> BindingsBuilder<'a> {
                 branch_infos.push((branch_idx, reach));
             }
 
-            if let Some(v) = flow_info.value {
-                // A branch that does not define the name still contributes its idx to type
-                // inference.
-                if defines {
-                    n_values += 1;
-                }
-                let value_idx = match without_head {
-                    Some(Some(value)) => FlowIdx::Key(value),
-                    Some(None) => phi_key.promised.map_or(v.idx, FlowIdx::Key),
-                    None => v.idx,
-                };
-                let keeps_phi = phi_key.is_phi(value_idx);
-                if keeps_phi {
-                    // A back edge that keeps the loop-head value adds nothing to the phi if it
-                    // only narrowed the value. Writes to the value's attributes and items are not
-                    // narrows, so a back edge that made one joins the phi, unless the entry
-                    // entering the loop has no facets that the writes could change: the join
-                    // keeps only the facets that every branch has.
-                    if self
-                        .scopes
-                        .facet_writes
-                        .since(flow_info.facet_writes, base_facet_writes)
-                        .next()
-                        .is_some()
-                        && base_entry_idx.is_some_and(|idx| self.may_have_facets(name, idx, 0))
-                    {
-                        branch_idxs.insert(branch_idx);
+            let (carried, keeps_phi) = match flow_info.value {
+                Some(v) => {
+                    // A branch that does not define the name still contributes its idx to type
+                    // inference.
+                    if defines {
+                        n_values += 1;
                     }
-                    // Such a back edge may still have left the name unset on some of its paths,
-                    // as when it deleted the name on one of them, so its style joins the merge.
-                    if unset_unless_terminated
-                        || !matches!(
-                            v.style,
-                            FlowStyle::PossiblyUninitialized | FlowStyle::MaybeInitialized(_)
-                        )
-                    {
-                        continue;
-                    }
-                } else {
-                    value_idxs.insert(value_idx);
-                }
-                // Branches can share a value with different styles, such as a `break` that
-                // assigned it and the fall-through of a loop that may not have run, so a
-                // value is deduplicated only together with its style.
-                if !unset_unless_terminated {
-                    if let Some((_, _, keys)) = styled_values
-                        .iter_mut()
-                        .find(|(idx, position, _)| *idx == v.idx && styles[*position] == v.style)
-                    {
-                        *keys =
-                            keys.take()
-                                .zip(merge_branch.termination_key)
-                                .map(|(mut keys, key)| {
-                                    keys.push(key);
-                                    keys
-                                });
+                    let value_idx = match without_head {
+                        Some(Some(value)) => FlowIdx::Key(value),
+                        Some(None) => phi_key.promised.map_or(v.idx, FlowIdx::Key),
+                        None => v.idx,
+                    };
+                    let keeps_phi = phi_key.is_phi(value_idx);
+                    if keeps_phi {
+                        // A back edge that keeps the loop-head value adds nothing to the phi if it
+                        // only narrowed the value. Writes to the value's attributes and items are
+                        // not narrows, so a back edge that made one joins the phi, unless the entry
+                        // entering the loop has no facets that the writes could change: the join
+                        // keeps only the facets that every branch has.
+                        if self
+                            .scopes
+                            .facet_writes
+                            .since(flow_info.facet_writes, base_facet_writes)
+                            .next()
+                            .is_some()
+                            && base_entry_idx.is_some_and(|idx| self.may_have_facets(name, idx, 0))
+                        {
+                            branch_idxs.insert(branch_idx);
+                        }
+                        // Such a back edge may still have left the name unset on some of its
+                        // paths, as when it deleted the name on one of them, so its style joins
+                        // the merge.
+                        if unset_unless_terminated
+                            || !matches!(
+                                v.style,
+                                FlowStyle::PossiblyUninitialized | FlowStyle::MaybeInitialized(_)
+                            )
+                        {
+                            continue;
+                        }
                     } else {
-                        styled_values.push((
-                            v.idx,
-                            styles.len(),
-                            merge_branch.termination_key.map(|key| vec![key]),
-                        ));
-                        styles.push(v.style);
+                        value_idxs.insert(value_idx);
                     }
+                    (Some((v.idx, v.style)), keeps_phi)
                 }
-                if keeps_phi {
-                    continue;
+                // The enclosing scope's value joins no phi of this scope, and only its style counts.
+                None => (
+                    enclosing_style.clone().map(|style| {
+                        if defines {
+                            n_values += 1;
+                        }
+                        (branch_idx, style)
+                    }),
+                    false,
+                ),
+            };
+            // Branches can share a value with different styles, such as a `break` that assigned it
+            // and the fall-through of a loop that may not have run, so a value is deduplicated
+            // only together with its style.
+            if let Some((idx, style)) = carried
+                && !unset_unless_terminated
+            {
+                if let Some((_, _, keys)) = styled_values
+                    .iter_mut()
+                    .find(|(seen, position, _)| *seen == idx && styles[*position] == style)
+                {
+                    *keys = keys
+                        .take()
+                        .zip(merge_branch.termination_key)
+                        .map(|(mut keys, key)| {
+                            keys.push(key);
+                            keys
+                        });
+                } else {
+                    styled_values.push((
+                        idx,
+                        styles.len(),
+                        merge_branch.termination_key.map(|key| vec![key]),
+                    ));
+                    styles.push(style);
                 }
+            }
+            if keeps_phi {
+                continue;
             }
             branch_idxs.insert(branch_idx);
         }

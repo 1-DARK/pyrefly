@@ -8933,3 +8933,147 @@ def f(flag: bool) -> None:
     assert_type(c, C)
     "#,
 );
+
+// A comprehension or a class body reads a name of the function around it as the function holds it
+// wherever its own flow has no value for the name, so the branches of a test in it that do not
+// read the name leave it as initialized as the function does. A read that reports the name, or
+// that the function's solve-time check decides, counts on its own path only.
+testcase!(
+    test_bool_op_in_nested_scope_keeps_enclosing_initialization,
+    r#"
+from typing import NoReturn, assert_type
+
+def stop() -> NoReturn: ...
+
+def or_of_and(c: bool, rest: list[int]) -> None:
+    if c:
+        s = {1}
+    else:
+        stop()
+    [assert_type(s, set[int]) for r in rest if (r and r in s) or r in s]
+
+def and_of_or(c: bool, rest: list[int]) -> None:
+    if c:
+        s = {1}
+    else:
+        stop()
+    [r for r in rest if (r or r in s) and r in s]
+
+def in_element(c: bool, rest: list[int]) -> None:
+    if c:
+        s = {1}
+    else:
+        stop()
+    [(r and r in s) or r in s for r in rest]
+
+def conditional_expression(c: bool, rest: list[int]) -> None:
+    if c:
+        s = {1}
+    else:
+        stop()
+    [r for r in rest if (r in s if r else 0) or r in s]
+
+def nested_comprehension(c: bool, rest: list[int], xs: list[int]) -> None:
+    if c:
+        s = {1}
+    else:
+        stop()
+    [[r for r in rest if (r and r in s) or r in s] for _ in xs]
+
+def class_body(c: bool, d: bool) -> None:
+    if c:
+        s = {1}
+    else:
+        stop()
+    class A:
+        x = (c and 1 in s) or 2 in s
+        if d:
+            y = 3 in s
+        z = 4 in s
+
+def possibly_unset(c: bool, rest: list[int]) -> None:
+    if c:
+        s = {1}
+    [r for r in rest if (r and r in s) or r in s]  # E: `s` may be uninitialized  # E: `s` may be uninitialized
+
+def unset(rest: list[int]) -> None:
+    s: set[int]
+    [r for r in rest if (r and r in s) or r in s]  # E: `s` is uninitialized  # E: `s` may be uninitialized
+
+def possibly_unset_in_class_body(c: bool, d: bool) -> None:
+    if c:
+        s = {1}
+    class A:
+        if d:
+            y = 1 in s  # E: `s` may be uninitialized
+        z = 2 in s  # E: `s` may be uninitialized
+"#,
+);
+
+// A comprehension or a class body in a function reads a local of the function that the function
+// has not bound yet as unset, whatever a module-level name of the same name holds: the read stops
+// at the function, which owns the name, and so does the initialization that a branch without a
+// value of its own takes. A class body's own name, and a read in a nested function, which is
+// deferred, find the name bound, unless nothing reachable binds it in the function that owns it.
+testcase!(
+    test_bool_op_in_nested_scope_reads_owner_of_name,
+    r#"
+import sys
+
+s = {1}
+
+def comprehension(rest: list[int]) -> None:
+    [r for r in rest if (r and r in s) or r in s]  # E: `s` is uninitialized  # E: `s` may be uninitialized
+    s = {2}
+
+def comprehension_without_global(rest: list[int]) -> None:
+    [r for r in rest if (r and r in t) or r in t]  # E: `t` is uninitialized  # E: `t` may be uninitialized
+    t = {2}
+
+def class_body(c: bool) -> None:
+    class A:
+        x = c or s  # E: `s` is uninitialized
+        y = c in s  # E: `s` may be uninitialized
+    s = {3}
+
+def class_body_if(d: bool) -> None:
+    class A:
+        if d:
+            y = 1 in s  # E: `s` is uninitialized
+        z = 2 in s  # E: `s` may be uninitialized
+    s = {3}
+
+def class_owns(c: bool) -> None:
+    class A:
+        x = (c and 1 in s) or 2 in s
+        s = {2}
+
+def nested_function(rest: list[int]) -> None:
+    def inner() -> None:
+        [r for r in rest if (r and r in s) or r in s]
+    s = {2}
+    inner()
+
+def nested_function_without_global(rest: list[int]) -> None:
+    def inner() -> None:
+        [r for r in rest if (r and r in v) or r in v]
+    v = {2}
+    inner()
+
+def nested_function_of_unbound_local(rest: list[int]) -> None:
+    if sys.version_info < (3, 0):
+        w = {1}
+    def inner() -> None:
+        [r for r in rest if (r and r in w) or r in w]  # E: `w` is uninitialized  # E: `w` may be uninitialized
+
+def nested_function_of_nonlocal_never_bound(rest: list[int]) -> None:
+    if sys.version_info < (3, 0):
+        x = {1}
+    def middle() -> None:
+        nonlocal x
+        def inner() -> None:
+            [r for r in rest if (r and r in x) or r in x]  # E: `x` is uninitialized  # E: `x` may be uninitialized
+        inner()
+    middle()
+"#,
+);
