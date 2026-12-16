@@ -2719,6 +2719,9 @@ impl<'a> BindingsBuilder<'a> {
                     self.scopes.set_definitely_unreachable(false);
                 }
             }
+            // A `with` statement that the parser recovered without a context manager, such as
+            // `with :`, runs its body alone.
+            Stmt::With(x) if x.items.is_empty() => self.stmts(x.body, parent),
             Stmt::With(x) => {
                 let kind = IsAsync::new(x.is_async);
                 let with_range = x.range();
@@ -2734,8 +2737,10 @@ impl<'a> BindingsBuilder<'a> {
                         facet_roots.visit_expr(target);
                     }
                 }
+                let mut entry = None;
                 let mut narrow_entry = None;
                 let mut context_ranges = Vec::with_capacity(x.items.len());
+                let mut item_ranges = Vec::with_capacity(x.items.len());
                 let in_class_body = self.scopes.in_class_body();
                 for mut item in x.items {
                     let item_range = item.range();
@@ -2749,6 +2754,18 @@ impl<'a> BindingsBuilder<'a> {
                     );
                     // Entering the manager may raise before its target is bound.
                     self.scopes.raise_point(Op::WithEnter);
+                    // A manager cannot suppress its own failed entry, but it may suppress what
+                    // assigning its target raises: that, evaluating, entering and assigning the
+                    // later managers, and the body run inside its extent, so it starts a region of
+                    // the statement's raise points once it is entered.
+                    match &entry {
+                        Some(entry) => self.scopes.enter_with_raise_region(entry),
+                        None => {
+                            let checkpoint = self.scopes.checkpoint();
+                            self.scopes.enter_with_raise_region(&checkpoint);
+                            entry = Some(checkpoint);
+                        }
+                    }
                     if let Some(mut opts) = item.optional_vars {
                         let make_binding = |ann| {
                             Binding::ContextValue(ann, context_idx, expr_range, kind, in_class_body)
@@ -2771,20 +2788,35 @@ impl<'a> BindingsBuilder<'a> {
                         // exists on every continuation that this with can resume.
                         narrow_entry = Some(self.scopes.checkpoint());
                     }
+                    item_ranges.push(item_range);
                 }
+                let entry = entry.expect("a `with` statement has a context manager");
+                let managers = context_ranges.len();
                 // Evaluating and entering these managers happens inside the extent of any
                 // enclosing `with`, so an exception here is suppressible by those — which is
                 // what makes the code after `with A(): with B(): return` reachable. Recorded
                 // before pushing this statement's own frame, which cannot suppress its own
                 // entry.
                 self.scopes.record_may_raise_in_with();
-                // The body's raise points are kept from where it starts.
-                let entry = self.scopes.checkpoint();
-                self.scopes.enter_with_raise_region(&entry);
-                self.scopes.enter_with();
+                self.scopes.enter_with(managers);
                 self.stmts(x.body, parent);
                 let body_may_raise = self.scopes.exit_with();
-                let raises = self.scopes.exit_with_raise_region();
+                let raises = self.scopes.exit_with_raise_regions(managers);
+                // The `k`-th region's points are those of assigning the `k`-th manager's target, of
+                // evaluating, entering and exiting the next manager, and, for the last, of the
+                // body: the managers up to the `k`-th may suppress them.
+                let raises = raises
+                    .into_iter()
+                    .enumerate()
+                    .map(|(k, raises)| {
+                        let key_range = if k + 1 < managers {
+                            item_ranges[k + 1]
+                        } else {
+                            with_range
+                        };
+                        (raises, key_range)
+                    })
+                    .collect();
                 if body_may_raise || context_ranges.len() > 1 {
                     // Suppression can bypass guards after an earlier write or exception.
                     self.scopes.clear_relational_facts();
@@ -2822,10 +2854,6 @@ impl<'a> BindingsBuilder<'a> {
                 // of its fields from the flow at its end, which the join would change even for a
                 // manager that cannot suppress, so it does not join them.
                 let joined = reachable && !terminated && body.is_none() && !in_class_body;
-                if joined {
-                    self.join_suppressed_raises(&entry, raises, &context_ranges, kind, with_range);
-                }
-                self.scopes.release(entry);
                 if let Some(narrow_entry) = narrow_entry {
                     if reachable
                         && !joined
@@ -2844,6 +2872,10 @@ impl<'a> BindingsBuilder<'a> {
                     }
                     self.scopes.release(narrow_entry);
                 }
+                if joined {
+                    self.join_suppressed_raises(&entry, raises, &context_ranges, kind, with_range);
+                }
+                self.scopes.release(entry);
                 if reachable && suppressible {
                     let exits = self.context_exits(&context_ranges, kind);
                     let key = self.insert_binding(

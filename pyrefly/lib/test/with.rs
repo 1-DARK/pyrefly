@@ -389,7 +389,6 @@ def outer(x: str | bytes) -> str:
 );
 
 testcase!(
-    bug = "Entering a later manager is not a point where an earlier manager may suppress",
     test_with_narrow_written_state_baseline,
     r#"
 from contextlib import suppress
@@ -436,7 +435,7 @@ def header_write() -> int:
     v = 0
     with suppress(ValueError), EnterFail(v := "header"):
         v = 0
-    return v
+    return v  # E: is not assignable to declared return type
 
 def missing() -> int:
     with suppress(ValueError):
@@ -532,7 +531,6 @@ def generic_exit[T: (bool, None)](x: T, y: T) -> None:
 );
 
 testcase!(
-    bug = "Entering a later manager is not a point where an earlier manager may suppress",
     test_with_narrow_manager_and_loop,
     r#"
 from contextlib import nullcontext, suppress
@@ -557,9 +555,8 @@ def first_as() -> int:
 def combined(x: str | bytes, path: str) -> str:
     with suppress(OSError), open(path) as f:
         assert isinstance(x, str)
-    # Opening the file may raise `OSError`, which the first manager suppresses, so `f` may be
-    # uninitialized here.
-    f.close()
+    # Opening the file may raise `OSError`, which the first manager suppresses.
+    f.close()  # E: `f` may be uninitialized
     return x  # E: is not assignable to declared return type
 
 def nested(x: str | bytes) -> str:
@@ -1128,6 +1125,72 @@ def raised_in_clause() -> None:
             g()
         x = 1
     assert_type(x, Literal["before", 1])
+"#,
+);
+
+// A `with` statement that the parser recovered without a context manager runs its body alone.
+testcase!(
+    test_with_without_context_manager,
+    r#"
+from typing import Literal, assert_type
+
+def f() -> None:
+    with :  # E: Parse error: Expected the start of an expression after `with` keyword
+        x = 1
+    assert_type(x, Literal[1])
+
+async def g() -> None:
+    async with :  # E: Parse error: Expected the start of an expression after `with` keyword
+        pass
+
+with  # E: Parse error: Expected the start of an expression after `with` keyword
+"#,
+);
+
+// A `return`, `break` or `continue` that leaves a body runs the later managers' exits, which an
+// earlier manager may suppress what they raise, even where the body's end is live.
+testcase!(
+    test_with_jump_runs_exit_that_earlier_manager_may_suppress,
+    r#"
+from typing import Literal, assert_type
+
+class Swallow:
+    def __enter__(self) -> None: ...
+    def __exit__(self, *args: object) -> Literal[True]: ...
+
+class ExitRaises:
+    def __enter__(self) -> None: ...
+    def __exit__(self, *args: object) -> None:
+        raise ValueError()
+
+def returns(flag: bool) -> None:
+    x = 0
+    with Swallow(), ExitRaises():
+        if flag is True:
+            x = 2
+            return
+        pass
+    assert_type(x, Literal[0, 2])
+
+def breaks(flag: bool, xs: list[int]) -> None:
+    for _ in xs:
+        x = 0
+        with Swallow(), ExitRaises():
+            if flag is True:
+                x = 2
+                break
+            pass
+        assert_type(x, Literal[0, 2])
+
+def continues(flag: bool, xs: list[int]) -> None:
+    for _ in xs:
+        x = 0
+        with Swallow(), ExitRaises():
+            if flag is True:
+                x = 2
+                continue
+            pass
+        assert_type(x, Literal[0, 2])
 "#,
 );
 
@@ -1952,6 +2015,12 @@ def narrowed_in_body(v: int | None) -> None:
         assert v is not None
     assert_type(v, int | None)
 
+def later_manager_entered() -> None:
+    x = 0
+    with Suppress(), NoSuppress():
+        x = 1
+    assert_type(x, Literal[0, 1])
+
 def later_manager_does_not_suppress_its_own_entry() -> None:
     with NoSuppress(), Suppress() as value:
         pass
@@ -1987,6 +2056,56 @@ def deleted() -> None:
 "#,
 );
 
+// A manager may suppress what assigning its own `as` target raises, since the assignment runs
+// after its `__enter__` returns.
+testcase!(
+    test_with_suppression_sees_states_where_target_assignment_raises,
+    r#"
+from typing import Literal, assert_type
+
+class SuppressPair:
+    def __enter__(self) -> tuple[int, int]: ...
+    def __exit__(self, exc_type, exc_value, traceback) -> bool: ...
+
+class NoSuppressPair:
+    def __enter__(self) -> tuple[int, int]: ...
+    def __exit__(self, exc_type, exc_value, traceback) -> None: ...
+
+class Holder:
+    pair: tuple[int, int]
+
+def unpacking(values: list[int]) -> None:
+    x = 0
+    with SuppressPair() as (a, b):
+        x = 1
+    assert_type(x, Literal[0, 1])
+
+def attribute(holder: Holder) -> None:
+    x = 0
+    with SuppressPair() as holder.pair:
+        x = 1
+    assert_type(x, Literal[0, 1])
+
+def subscript(pairs: list[tuple[int, int]]) -> None:
+    x = 0
+    with SuppressPair() as pairs[0]:
+        x = 1
+    assert_type(x, Literal[0, 1])
+
+def later_manager(holder: Holder) -> None:
+    x = 0
+    with NoSuppressPair() as holder.pair, SuppressPair() as (a, b):
+        x = 1
+    assert_type(x, Literal[0, 1])
+
+def not_suppressed(holder: Holder) -> None:
+    x = 0
+    with NoSuppressPair() as holder.pair:
+        x = 1
+    assert_type(x, Literal[1])
+"#,
+);
+
 // A class body keeps the definitions of its fields from the end of a `with` statement's body, so a
 // manager that cannot suppress an exception changes nothing about them.
 testcase!(
@@ -2007,6 +2126,51 @@ class Derived(Base):
     with NoSuppress():
         value = make()
     assert_type(value, int)
+"#,
+);
+
+// A context manager suppresses only what is raised once it is entered: the targets of the managers
+// before it are bound by then, and so is its own unless its store raises, while the targets of the
+// managers after it may be unset after the statement.
+testcase!(
+    test_with_suppressing_manager_sees_earlier_targets,
+    r#"
+from typing import Literal, assert_type
+
+class Plain:
+    def __enter__(self) -> int: ...
+    def __exit__(self, exc_type, exc_value, traceback) -> None: ...
+
+class One:
+    def __enter__(self) -> Literal[1]: ...
+    def __exit__(self, exc_type, exc_value, traceback) -> None: ...
+
+class Swallow:
+    def __enter__(self) -> str: ...
+    def __exit__(self, exc_type, exc_value, traceback) -> bool: ...
+
+def g() -> None: ...
+
+def swallowing_second() -> None:
+    with Plain() as x, Swallow():
+        g()
+    assert_type(x, int)
+
+def earlier_target_replaces_prior_value() -> None:
+    t = 0
+    with One() as t, Swallow(), Plain():
+        t = 4
+    assert_type(t, Literal[1, 4])
+
+def earlier_target_without_prior_value() -> None:
+    with One() as t, Swallow(), Plain():
+        t = 4
+    assert_type(t, Literal[1, 4])
+
+def swallowing_manager_own_target() -> None:
+    with Swallow() as t, Plain():
+        g()
+    assert_type(t, str)
 "#,
 );
 

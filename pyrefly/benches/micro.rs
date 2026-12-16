@@ -1807,6 +1807,12 @@ fn flow_merges(c: &mut Criterion) {
                     .chain((0..3000).map(|k| format!("        x{k} = {k}\n        g()\n"))),
             ),
         ),
+        // A `with` statement over many context managers, each of which may suppress what the
+        // later ones raise.
+        (
+            "with_many_items_200",
+            with_function(200, iter::once("        pass\n".to_owned())),
+        ),
         (
             "many_loops_in_one_loop_10k",
             long_function(

@@ -2048,6 +2048,11 @@ struct RaiseRegion {
     /// statement sees the states where it may raise, if a context manager suppresses the
     /// exception.
     with_body: bool,
+    /// For the region of a later context manager of a `with` statement, which starts once that
+    /// manager is entered, the entries of the names the statement wrote since `mark` before then,
+    /// such as the targets of the earlier managers: every point of the region has them unless its
+    /// path wrote them again. Empty for any other region.
+    prefix: Vec<(NameId, Option<FlowInfo>)>,
 }
 
 /// The state the `except` clauses of a `try` statement start from (see
@@ -2068,12 +2073,14 @@ enum RaisesOf {
     Handlers,
     /// The `finally` body of a `try` statement: all of them but those of `raise` statements.
     Finally,
-    /// The code after a `with` statement: the points of its body.
-    With,
+    /// The code after a `with` statement, for one of its regions, the innermost of those open,
+    /// which end at `own_end` (see `Scopes::exit_with_raise_regions`): the points whose innermost
+    /// region of the statement it is.
+    With { own_end: u32 },
 }
 
-/// The values of the names where the body of a `with` statement may raise, which the code after
-/// the statement sees if a context manager suppresses the exception (see
+/// The values of the names where the later context managers and the body of a `with` statement
+/// may raise, which the code after the statement sees if a manager suppresses the exception (see
 /// `BindingsBuilder::join_suppressed_raises`).
 pub(crate) struct SuppressedRaises(Option<RaiseValues>);
 
@@ -2514,9 +2521,11 @@ fn captured_writes(body: &[Stmt]) -> SmallSet<Name> {
 struct WithBlock {
     /// Whether the body has encountered a live statement that may raise.
     may_raise: bool,
-    /// The number of the scope's `raise_regions` open when the statement started, before its own
-    /// region. Only the statements outside it see its managers' exits raise.
+    /// The number of the scope's `raise_regions` open when the statement's first manager was
+    /// entered, before the statement's own regions.
     raise_regions_depth: usize,
+    /// The number of the statement's managers, each with a region.
+    managers: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -3436,31 +3445,34 @@ impl Scopes {
         self.current().stat.0.contains_key(name)
     }
 
-    /// Enter a with block, whose statement's region is the innermost open one (see
-    /// `enter_with_raise_region`).
-    pub(crate) fn enter_with(&mut self) {
+    /// Enter a with block.
+    pub(crate) fn enter_with(&mut self, managers: usize) {
         let scope = self.current_mut();
-        let raise_regions_depth = scope.raise_regions.len() - 1;
+        let raise_regions_depth = scope.raise_regions.len() - managers;
         debug_assert!(
-            scope.raise_regions[raise_regions_depth].with_body,
-            "a `with` body starts inside its statement's region"
+            scope.raise_regions[raise_regions_depth..]
+                .iter()
+                .all(|region| region.with_body),
+            "a `with` body starts inside its statement's regions"
         );
         scope.with_blocks.push(WithBlock {
             may_raise: false,
             raise_regions_depth,
+            managers,
         });
     }
 
-    /// Exit a with block, whose managers' exits may raise once its body is done, and return
-    /// whether an operation in its body may have raised. Only the statements outside it see its
-    /// exits raise.
+    /// Exit a with block, whose managers' exits run once its body is done, innermost first, and
+    /// return whether an operation in its body may have raised. The managers before one may
+    /// suppress what its exit raises, so the exits raise in all of the statement's regions but
+    /// the last, which is its last manager's.
     pub(crate) fn exit_with(&mut self) -> bool {
         let block = self
             .current_mut()
             .with_blocks
             .pop()
             .expect("exit_with must match an active with body");
-        self.raise_point_after_jump(Op::WithExit, block.raise_regions_depth);
+        self.raise_point_after_jump(Op::WithExit, block.raise_regions_depth + block.managers - 1);
         block.may_raise
     }
 
@@ -3585,11 +3597,13 @@ impl Scopes {
             has_finally,
             catches_all,
             with_body: false,
+            prefix: Vec::new(),
         });
     }
 
-    /// Start keeping the raise points of a `with` statement's body at `entry`, where the body
-    /// starts.
+    /// Start keeping the raise points of a `with` statement at `entry`, where its first context
+    /// manager is entered: the later managers and the body run inside it, and the code after the
+    /// statement runs after them if a manager suppresses the exception.
     pub(crate) fn enter_with_raise_region(&mut self, entry: &Checkpoint) {
         let scope = self.current_mut();
         let mark = entry.mark;
@@ -3599,6 +3613,7 @@ impl Scopes {
             None => scope.flow.start_raise_points(mark),
         };
         let first = scope.flow.raise_point_count();
+        let prefix = scope.flow.snapshot_since(mark);
         self.open_raise_regions += 1;
         self.current_mut().raise_regions.push(RaiseRegion {
             mark,
@@ -3609,6 +3624,7 @@ impl Scopes {
             has_finally: false,
             catches_all: false,
             with_body: true,
+            prefix,
         });
     }
 
@@ -3625,11 +3641,22 @@ impl Scopes {
     }
 
     /// Stop keeping the raise points of the innermost `with` statement, whose body and exits are
-    /// bound, and return the values of the names where its body may raise.
-    pub(crate) fn exit_with_raise_region(&mut self) -> SuppressedRaises {
-        let values = self.raise_values(RaisesOf::With);
-        self.exit_raise_region();
-        SuppressedRaises(values)
+    /// bound. Each of its `managers` started a region once it was entered, which has the points of
+    /// assigning its target, of evaluating, entering and assigning the managers after it, of the
+    /// body and of the exits of the managers after it: the managers up to that one may suppress
+    /// them. A point belongs to the innermost of the statement's regions it reaches. Return their
+    /// values, the first manager's first.
+    pub(crate) fn exit_with_raise_regions(&mut self, managers: usize) -> Vec<SuppressedRaises> {
+        let own_end = self.current().raise_regions.len() as u32;
+        let mut raises: Vec<SuppressedRaises> = (0..managers)
+            .map(|_| {
+                let values = self.raise_values(RaisesOf::With { own_end });
+                self.exit_raise_region();
+                SuppressedRaises(values)
+            })
+            .collect();
+        raises.reverse();
+        raises
     }
 
     /// Stop keeping the raise points of the innermost statement with raise points.
@@ -3665,7 +3692,7 @@ impl Scopes {
             RaisesOf::Handlers => region
                 .body_end
                 .expect("the clauses start once the body is bound"),
-            RaisesOf::Finally | RaisesOf::With => scope.flow.raise_point_count(),
+            RaisesOf::Finally | RaisesOf::With { .. } => scope.flow.raise_point_count(),
         };
         // The points that reach the clauses or body, with the kind they see each as. A `raise`
         // statement ends its path, so no point descends from one that is left out.
@@ -3674,11 +3701,17 @@ impl Scopes {
             .raise_points(region.first, end)
             .iter()
             .zip(region.first..)
-            .filter(|(point, _)| point.reach.contains(&depth))
+            .filter(|(point, _)| {
+                point.reach.contains(&depth)
+                    && match of {
+                        RaisesOf::With { own_end } => point.reach.end.min(own_end) == depth + 1,
+                        RaisesOf::Handlers | RaisesOf::Finally => true,
+                    }
+            })
             .filter_map(|(point, i)| {
                 let kind = match of {
                     RaisesOf::Finally => point.kind.reaches_finally(),
-                    RaisesOf::Handlers | RaisesOf::With => Some(point.kind),
+                    RaisesOf::Handlers | RaisesOf::With { .. } => Some(point.kind),
                 };
                 Some((i, point, kind?))
             })
@@ -3725,17 +3758,21 @@ impl Scopes {
         let written_at_start: Option<SmallMap<NameId, Option<(&FlowInfo, u32)>>> = (values.len()
             > KEYED_PAST)
             .then(|| scope.flow.entries_at(region.mark).into_iter().collect());
-        let start_of = |id: NameId| {
-            let at_start = match written_at_start
-                .as_ref()
-                .and_then(|written| written.get(&id))
-            {
-                Some(entry) => *entry,
-                None => scope.flow.get_at(region.mark, id),
-            };
-            at_start.map(|(info, stamp)| scope.seen_at(region.mark, id, info, stamp).into_owned())
+        let start_of = |id: NameId| match region.prefix.iter().find(|(written, _)| *written == id) {
+            Some((_, info)) => info.clone(),
+            None => {
+                let at_start = match written_at_start
+                    .as_ref()
+                    .and_then(|written| written.get(&id))
+                {
+                    Some(entry) => *entry,
+                    None => scope.flow.get_at(region.mark, id),
+                };
+                at_start
+                    .map(|(info, stamp)| scope.seen_at(region.mark, id, info, stamp).into_owned())
+            }
         };
-        let names: SmallMap<NameId, (Vec<(Option<FlowInfo>, bool)>, Option<FlowInfo>)> = values
+        let mut names: SmallMap<NameId, (Vec<(Option<FlowInfo>, bool)>, Option<FlowInfo>)> = values
             .into_iter()
             .map(|(id, (mut infos, rooted))| {
                 let start = start_of(id);
@@ -3750,6 +3787,13 @@ impl Scopes {
                 (id, (infos.infos, start))
             })
             .collect();
+        // Every point of the region has what the statement wrote before the region started, where
+        // its path did not write it again.
+        for (id, info) in &region.prefix {
+            if !names.contains_key(id) {
+                names.insert(*id, (vec![(info.clone(), true)], info.clone()));
+            }
+        }
         // The names the statement's paths wrote, which no point's path did: every point has their
         // values from the start. Those unset there only at assumed points may be set by the
         // paths into the join (see `RaiseValues::into_paths`).
@@ -4001,7 +4045,9 @@ impl Scopes {
             .get(depth..)
             .and_then(|blocks| blocks.last())
         {
-            let depth = innermost.raise_regions_depth;
+            // The exits run innermost first, and the managers before one may suppress what its
+            // exit raises (see `exit_with`).
+            let depth = innermost.raise_regions_depth + innermost.managers - 1;
             self.raise_point_after_jump(Op::WithExit, depth);
         }
     }
@@ -7430,26 +7476,28 @@ impl<'a> BindingsBuilder<'a> {
         idx
     }
 
-    /// Join the end of a `with` statement's body, which is live, with the states where the body
-    /// may raise, which the code after the statement runs in if a context manager suppresses the
-    /// exception. The managers, whose context expressions are at `contexts`, may suppress what the
-    /// body raises, so those paths end at a key, which solves to `Never` if none of them can
-    /// suppress an exception, and the join drops them then. `entry`, where the body started, is
+    /// Join the end of a `with` statement's body, which is live, with the states where its later
+    /// context managers and its body may raise, which the code after the statement runs in if a
+    /// manager suppresses the exception. `raises` has the states of each region (see
+    /// `exit_with_raise_regions`), the first manager's first, with the range of its key: the
+    /// managers up to its own, whose context expressions are at `contexts`, may suppress them, so
+    /// those paths end at the key, which solves to `Never` if none of them can suppress an
+    /// exception, and the join drops them then. `entry`, where the first manager was entered, is
     /// the innermost open checkpoint.
     pub(crate) fn join_suppressed_raises(
         &mut self,
         entry: &Checkpoint,
-        SuppressedRaises(raises): SuppressedRaises,
+        raises: Vec<(SuppressedRaises, TextRange)>,
         contexts: &[TextRange],
         kind: IsAsync,
         range: TextRange,
     ) {
-        let Some(values) = raises else {
+        if raises.iter().all(|(raises, _)| raises.0.is_none()) {
             return;
-        };
-        // A body that wrote nothing, on its way to its end or to any point where it may raise, may
-        // raise only in the state it started in, which its end has too, so the join would change
-        // nothing.
+        }
+        // A statement that wrote nothing, on its way to its end or to any point where it may raise,
+        // may raise only in the state it started in, which its end has too, so the join would
+        // change nothing.
         if self
             .scopes
             .current()
@@ -7457,24 +7505,45 @@ impl<'a> BindingsBuilder<'a> {
             .written_since(entry.mark)
             .next()
             .is_none()
-            && values.names.is_empty()
-            && values.unwritten.is_empty()
+            && raises.iter().all(|(raises, _)| {
+                raises
+                    .0
+                    .as_ref()
+                    .is_none_or(|values| values.names.is_empty() && values.unwritten.is_empty())
+            })
         {
             return;
         }
         let exits = self.context_exits(contexts, kind);
-        let base = values.facts.clone();
+        let suppression = |k: usize| SuppressedException {
+            exits: exits[..=k].to_vec().into_boxed_slice(),
+            body: None,
+        };
+        let raises: Vec<(RaiseValues, TextRange, SuppressedException)> = raises
+            .into_iter()
+            .enumerate()
+            .filter_map(|(k, (raises, key_range))| Some((raises.0?, key_range, suppression(k))))
+            .collect();
+        let Some((first, _, _)) = raises.first() else {
+            return;
+        };
+        // Every region starts where the first manager was entered.
+        let base = first.facts.clone();
         let scope = self.scopes.current_mut();
         let end = Delta {
             entries: scope.flow.take_since(entry.mark),
             facts: mem::take(&mut scope.flow.facts),
         };
-        let suppresses = self.insert_binding(
-            Key::SuppressedException(range),
-            Binding::SuppressedException(Box::new(SuppressedException { exits, body: None })),
-        );
-        let mut raised = values.into_paths(&[&end]);
-        raised.facts.last_stmt_expr = Some(suppresses);
+        let mut raised = Vec::new();
+        for (values, key_range, suppression) in raises {
+            let suppresses = self.insert_binding(
+                Key::SuppressedException(key_range),
+                Binding::SuppressedException(Box::new(suppression)),
+            );
+            let mut paths = values.into_paths(&[&end]);
+            paths.facts.last_stmt_expr = Some(suppresses);
+            raised.push(paths);
+        }
         // A point inside a loop that the body closed holds the key of the loop's head for a name
         // the loop did not change, which forwards to the name's value entering the loop. Where
         // that is the end's value, the path takes the end's key for it, so that the join makes no
@@ -7491,7 +7560,7 @@ impl<'a> BindingsBuilder<'a> {
             Some(i) => end.entries[*i].1.as_ref(),
             None => flow.get(id).map(|(info, _)| info),
         };
-        for (id, infos) in &mut raised.names {
+        for (id, infos) in raised.iter_mut().flat_map(|paths| &mut paths.names) {
             let at_end = at_end(*id);
             for info in infos {
                 if let Some(raised_info) = info
@@ -7509,30 +7578,41 @@ impl<'a> BindingsBuilder<'a> {
         // and the join must not depend on their values, which can hold a loop's head and its
         // narrows and so bring them into the loop's fixpoint: each value of a name on such a path
         // that differs from the end's joins through its path's key (see `Binding::Gated`).
-        let to_gate: Vec<(usize, usize, Name, FlowIdx)> = raised
-            .names
+        let to_gate: Vec<(usize, usize, usize, Idx<Key>, Name, FlowIdx)> = raised
             .iter()
             .enumerate()
-            .flat_map(|(name, (id, infos))| {
-                let at_end = at_end(*id);
-                infos.iter().enumerate().filter_map(move |(value, info)| {
-                    let info = info.as_ref()?;
-                    at_end
-                        .is_none_or(|at_end| at_end.idx() != info.idx())
-                        .then(|| (name, value, flow.name(*id).clone(), info.idx()))
-                })
+            .flat_map(|(path, paths)| {
+                let gate = paths
+                    .facts
+                    .last_stmt_expr
+                    .expect("the states where the body may raise end at their key");
+                paths
+                    .names
+                    .iter()
+                    .enumerate()
+                    .flat_map(move |(name, (id, infos))| {
+                        let at_end = at_end(*id);
+                        infos.iter().enumerate().filter_map(move |(value, info)| {
+                            let info = info.as_ref()?;
+                            at_end
+                                .is_none_or(|at_end| at_end.idx() != info.idx())
+                                .then(|| {
+                                    (path, name, value, gate, flow.name(*id).clone(), info.idx())
+                                })
+                        })
+                    })
             })
             .collect();
         let mut gated = SmallMap::new();
-        for (name, value, name_of, idx) in to_gate {
+        for (path, name, value, gate, name_of, idx) in to_gate {
             let gated_value = self.flow_idx_key(&name_of, idx);
-            let key = *gated.entry(gated_value).or_insert_with(|| {
+            let key = *gated.entry((gate, gated_value)).or_insert_with(|| {
                 self.insert_binding(
-                    Key::Gated(Box::new((suppresses, gated_value, range))),
-                    Binding::Gated(Box::new((suppresses, gated_value))),
+                    Key::Gated(Box::new((gate, gated_value, range))),
+                    Binding::Gated(Box::new((gate, gated_value))),
                 )
             });
-            let info = raised.names[name].1[value]
+            let info = raised[path].names[name].1[value]
                 .as_mut()
                 .expect("a value to gate is on the path");
             info.narrow = Some(FlowNarrow {
@@ -7540,10 +7620,9 @@ impl<'a> BindingsBuilder<'a> {
             });
             info.narrow_depth = 1;
         }
-        let paths = vec![
-            MergePath::new(end, Unwritten::AtMark),
-            raised.into_merge_path(),
-        ];
+        let paths = iter::once(MergePath::new(end, Unwritten::AtMark))
+            .chain(raised.into_iter().map(RaisePaths::into_merge_path))
+            .collect();
         self.merge_flow(base, paths, range, MergeStyle::Exclusive, None);
     }
 
