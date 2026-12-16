@@ -2168,6 +2168,65 @@ def carried(items: list[int]) -> None:
 "#,
 );
 
+// A read of a builtin's name raises only where something deleted the name from `builtins`, so it
+// is not a raise point, as a read of a bound global or local is not.
+testcase!(
+    test_builtin_read_does_not_raise,
+    r#"
+from typing import Literal, assert_type
+
+def run() -> None: ...
+
+G = ValueError
+
+def builtin_read() -> None:
+    try:
+        x = 1
+        print
+        x = 2
+        run()
+    except Exception:
+        assert_type(x, Literal[2])
+
+def global_read() -> None:
+    try:
+        x = 1
+        G
+        x = 2
+        run()
+    except Exception:
+        assert_type(x, Literal[2])
+
+def local_read(y: int) -> None:
+    try:
+        x = 1
+        y
+        x = 2
+        run()
+    except Exception:
+        assert_type(x, Literal[2])
+
+def builtin_call() -> None:
+    try:
+        x = 1
+        print("a")
+        x = 2
+        run()
+    except Exception:
+        assert_type(x, Literal[1, 2])
+
+def builtin_read_again() -> None:
+    print
+    try:
+        x = 1
+        print
+        x = 2
+        run()
+    except Exception:
+        assert_type(x, Literal[2])
+"#,
+);
+
 // A handler in a loop sees the value that the loop's back edges carry for a name that the path
 // entering the loop left unset, whether no path set it or it was deleted. A deleted name keeps the
 // type of its value before the deletion.

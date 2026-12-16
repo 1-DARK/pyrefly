@@ -23,6 +23,7 @@ use ruff_python_ast::ExprAttribute;
 use ruff_python_ast::ExprBinOp;
 use ruff_python_ast::ExprBoolOp;
 use ruff_python_ast::ExprCall;
+use ruff_python_ast::ExprContext;
 use ruff_python_ast::ExprLambda;
 use ruff_python_ast::ExprName;
 use ruff_python_ast::ExprNoneLiteral;
@@ -69,6 +70,7 @@ use crate::binding::raises::iteration_cannot_raise;
 use crate::binding::raises::raise_flags;
 use crate::binding::scope::FlowIdx;
 use crate::binding::scope::FlowStyle;
+use crate::binding::scope::NameReadInfo;
 use crate::binding::scope::Scope;
 use crate::binding::scope::TerminationKind;
 use crate::binding::scope::TestPath;
@@ -1241,7 +1243,26 @@ impl<'a> BindingsBuilder<'a> {
         }
         match raise_flags(x).operation {
             Raise::IfUnset => match x {
-                Expr::Name(x) => self.scopes.unset_name_raise(&x.id, x.ctx),
+                Expr::Name(x) => match self.scopes.unset_name_raise(&x.id, x.ctx) {
+                    // A read that finds a builtin raises only where something deleted the name
+                    // from `builtins`, so it raises no more than a read of a bound global does. An
+                    // earlier read of the builtin adds it to the module's names, where later reads
+                    // find it.
+                    Raise::Assumed
+                        if x.ctx == ExprContext::Load
+                            && matches!(
+                                self.look_up_name_for_read(Hashed::new(&x.id), &Usage::Inspection),
+                                NameReadInfo::ImplicitImport { .. }
+                                    | NameReadInfo::Anywhere {
+                                        implicit_import_module: Some(_),
+                                        ..
+                                    }
+                            ) =>
+                    {
+                        Raise::Never
+                    }
+                    raise => raise,
+                },
                 _ => unreachable!("only reading or deleting a name raises if the name is unset"),
             },
             raise => raise,
