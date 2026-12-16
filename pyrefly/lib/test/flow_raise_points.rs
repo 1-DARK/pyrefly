@@ -2682,3 +2682,31 @@ class Fields:
         assert_type(field, int)
 "#,
 );
+
+// An `except` clause starts from the states where the body may raise, so a narrow that a guard
+// implies for the value assigned under it later in the body does not reach the clause: here the
+// body may raise before and after it assigns `x` under `a`, so where `a` holds the clause sees both
+// that value and the one from before the statement.
+testcase!(
+    test_guarded_narrow_does_not_reach_handler_from_later_state,
+    r#"
+from typing import Literal, assert_type
+
+def g() -> None: ...
+
+def f(a: bool) -> None:
+    x: int | None = None
+    if a:
+        x = 6
+    if not a:
+        x = 29
+    try:
+        g()
+        if a:
+            x = 5
+        g()
+    except ValueError:
+        if a:
+            assert_type(x, Literal[5, 6, 29])
+"#,
+);
