@@ -544,7 +544,6 @@ w = (
 );
 
 testcase!(
-    bug = "An ignore on the receiver suppresses a missing member",
     test_multiline_missing_member_ignore,
     TestEnv::new().enable_unused_ignore_errors(),
     r#"
@@ -553,11 +552,11 @@ class C:
 
 C(
     "wrong",  # type: ignore
-).missing
+).missing  # E: has no attribute `missing`
 
 C(
     0,  # type: ignore
-).missing
+).missing  # E: has no attribute `missing`
 
 C(
     0,
@@ -566,7 +565,6 @@ C(
 );
 
 testcase!(
-    bug = "An ignore in the body suppresses an invalid ParamSpec signature",
     test_multiline_paramspec_ignore,
     r#"
 from typing import Callable, ParamSpec
@@ -575,7 +573,7 @@ Q = ParamSpec("Q")
 
 def only_args(
     callback: Callable[P, int],
-    *args: P.args,
+    *args: P.args,  # E: `ParamSpec` *args and **kwargs must be used together
 ) -> None:
     value: int = "wrong"  # type: ignore
 
@@ -588,7 +586,7 @@ def mismatched(
     a: Callable[P, int],
     b: Callable[Q, int],
     *args: P.args,
-    **kwargs: Q.kwargs,
+    **kwargs: Q.kwargs,  # E: *args and **kwargs must come from the same `ParamSpec`
 ) -> None:
     value: int = "wrong"  # type: ignore
 "#,

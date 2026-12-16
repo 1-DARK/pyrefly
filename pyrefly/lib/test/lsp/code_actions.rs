@@ -1542,6 +1542,33 @@ def f(x: T | None) -> None:
 }
 
 #[test]
+fn quickfix_narrow_optional_multiline_attribute_receiver() {
+    let report = get_batched_lsp_operations_report_allow_error(
+        &[(
+            "main",
+            r#"class T:
+    y: int
+
+def f(x: T | None) -> None:
+    (
+        x
+    ).y
+#     ^
+"#,
+        )],
+        get_test_report,
+    );
+    assert!(
+        report.contains("# Title: Add `assert x is not None`"),
+        "{report}"
+    );
+    assert!(
+        report.contains("    assert x is not None\n    (\n        x\n    ).y"),
+        "{report}"
+    );
+}
+
+#[test]
 fn quickfix_narrow_optional_attribute_value_not_offered() {
     let report = get_batched_lsp_operations_report_allow_error(
         &[(

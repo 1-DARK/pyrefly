@@ -6278,14 +6278,14 @@
     },
     {
       "code": -2,
-      "column": 5,
+      "column": 28,
       "concise_description": "`ParamSpec` *args and **kwargs must be used together",
       "description": "`ParamSpec` *args and **kwargs must be used together",
       "line": 23,
       "name": "invalid-param-spec",
       "severity": "error",
-      "stop_column": 13,
-      "stop_line": 24
+      "stop_column": 34,
+      "stop_line": 23
     },
     {
       "code": -2,
@@ -6300,14 +6300,14 @@
     },
     {
       "code": -2,
-      "column": 5,
+      "column": 28,
       "concise_description": "`ParamSpec` *args and **kwargs must be used together",
       "description": "`ParamSpec` *args and **kwargs must be used together",
       "line": 26,
       "name": "invalid-param-spec",
       "severity": "error",
-      "stop_column": 13,
-      "stop_line": 27
+      "stop_column": 34,
+      "stop_line": 26
     },
     {
       "code": -2,
@@ -6355,25 +6355,25 @@
     },
     {
       "code": -2,
-      "column": 5,
+      "column": 26,
       "concise_description": "`ParamSpec` *args and **kwargs must be used together",
       "description": "`ParamSpec` *args and **kwargs must be used together",
       "line": 38,
       "name": "invalid-param-spec",
       "severity": "error",
-      "stop_column": 13,
-      "stop_line": 39
+      "stop_column": 32,
+      "stop_line": 38
     },
     {
       "code": -2,
-      "column": 5,
+      "column": 31,
       "concise_description": "`ParamSpec` *args and **kwargs must be used together",
       "description": "`ParamSpec` *args and **kwargs must be used together",
       "line": 41,
       "name": "invalid-param-spec",
       "severity": "error",
-      "stop_column": 13,
-      "stop_line": 42
+      "stop_column": 39,
+      "stop_line": 41
     },
     {
       "code": -2,

@@ -1820,7 +1820,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 resolved_param_types.insert(x.name.id.clone(), ty.clone());
             }
             if let Type::Args(q) = &ty {
-                paramspec_args = Some(q.clone());
+                let range = x.annotation.as_deref().map_or(x.name.range, Ranged::range);
+                paramspec_args = Some((q.clone(), range));
             }
             Param::Varargs(Some(x.name.id.clone()), ty)
         }));
@@ -1879,7 +1880,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 resolved_param_types.insert(x.name.id.clone(), ty.clone());
             }
             if let Type::Kwargs(q) = &ty {
-                paramspec_kwargs = Some(q.clone());
+                let range = x.annotation.as_deref().map_or(x.name.range, Ranged::range);
+                paramspec_kwargs = Some((q.clone(), range));
             }
 
             if let Type::Unpack(unpack, UnpackKind::Kwargs) = &ty
@@ -1926,26 +1928,36 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             errors,
         );
 
-        let paramspec = if let Some(q) = &paramspec_args
-            && paramspec_args == paramspec_kwargs
-        {
-            Some((**q).clone())
-        } else if paramspec_args != paramspec_kwargs {
-            if paramspec_args.is_some() != paramspec_kwargs.is_some() {
+        let (paramspec, invalid_paramspec) = match (paramspec_args, paramspec_kwargs) {
+            (Some((args, _)), Some((kwargs, _))) if args == kwargs => {
+                (Some((*args).clone()), false)
+            }
+            (Some((_, range)), None) | (None, Some((_, range))) => {
                 self.error(
                     errors,
-                    def.range,
+                    range,
                     ErrorKind::InvalidParamSpec,
                     "`ParamSpec` *args and **kwargs must be used together".to_owned(),
                 );
-            } else {
-                self.error(
-                    errors,
-                    def.range,
-                    ErrorKind::InvalidParamSpec,
-                    "*args and **kwargs must come from the same `ParamSpec`".to_owned(),
-                );
+                (None, true)
             }
+            (Some((_, args_range)), Some((_, kwargs_range))) => {
+                errors
+                    .error_builder(
+                        kwargs_range,
+                        ErrorKind::InvalidParamSpec,
+                        "*args and **kwargs must come from the same `ParamSpec`".to_owned(),
+                    )
+                    .with_annotation(
+                        args_range,
+                        "`*args` uses a different `ParamSpec`".to_owned(),
+                    )
+                    .emit();
+                (None, true)
+            }
+            (None, None) => (None, false),
+        };
+        if invalid_paramspec {
             // If ParamSpec args and kwargs are invalid, fall back to Any
             params = params
                 .into_iter()
@@ -1959,8 +1971,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     _ => p,
                 })
                 .collect();
-            None
-        } else {
+        } else if paramspec.is_none() {
             params = params
                 .into_iter()
                 .filter_map(|p| match p {
@@ -1968,8 +1979,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     _ => Some(p),
                 })
                 .collect();
-            None
-        };
+        }
         FunctionParamsResult {
             params,
             paramspec,
