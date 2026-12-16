@@ -9,17 +9,19 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::fs;
 use std::fs::File;
-use std::io::ErrorKind;
+use std::io;
 use std::io::Write;
 use std::path::Path;
 
 use anyhow::Context;
 use anyhow::Result;
 use pyrefly_config::config::BaselineMatchingMode;
+use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_config::error_kind::Severity;
 use pyrefly_util::absolutize::Absolutize;
 use pyrefly_util::prelude::SliceExt;
 use ruff_text_size::Ranged;
+use ruff_text_size::TextSize;
 use similar::Algorithm;
 use similar::DiffOp;
 use similar::capture_diff_slices;
@@ -72,7 +74,7 @@ pub(crate) fn write_baseline_file(
         // a file whose own mode could not be read.
         let replaced_permissions = match path.metadata() {
             Ok(metadata) => Some(metadata.permissions()),
-            Err(e) if e.kind() == ErrorKind::NotFound => None,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => {
                 return Err(e).context("while reading the permissions of the existing baseline");
             }
@@ -196,34 +198,58 @@ impl BaselineKey {
     }
 }
 
-/// Order diagnostics the way a baseline stores its rows. `--update-baseline` writes rows
-/// in this order and `column-ordered` matching sorts diagnostics into it, so the two
-/// sequences handed to `align` line up; they must never be sorted two different ways.
-///
-/// The file is compared by its path rather than by how its handle displays it, which
-/// for an in-memory handle adds a prefix. Copies of one diagnostic from different kinds
-/// of handle therefore still sort next to each other, which `is_copy` relies on.
-fn sort_by_source_position(errors: &mut [impl ReportedError]) {
-    errors.sort_by_cached_key(|error| {
-        let error = error.error();
+/// A diagnostic as baseline matching sees it. Matching reads only these properties, so it
+/// does not depend on where the diagnostic came from.
+trait BaselineObservation {
+    /// Orders diagnostics the way a baseline stores its rows. `--update-baseline` writes
+    /// rows in this order and the ordered modes sort diagnostics into it, so the two
+    /// sequences handed to `align` line up; they must never be sorted two different ways.
+    ///
+    /// Copies of one diagnostic have equal positions. A file checked under more than one
+    /// handle reports each of its diagnostics once per handle, and the number of handles
+    /// can differ between the run that wrote a baseline and the run that reads it.
+    type SourcePosition: Ord;
+
+    fn baseline_key(&self, matching_mode: BaselineMatchingMode) -> BaselineKey;
+
+    fn severity(&self) -> Severity;
+
+    fn source_position(&self) -> Self::SourcePosition;
+}
+
+impl<E: ReportedError> BaselineObservation for E {
+    type SourcePosition = (String, TextSize, TextSize, ErrorKind);
+
+    fn baseline_key(&self, matching_mode: BaselineMatchingMode) -> BaselineKey {
+        BaselineKey::from_error(self.error(), matching_mode)
+    }
+
+    fn severity(&self) -> Severity {
+        ReportedError::severity(self)
+    }
+
+    /// The file is compared by its path rather than by how its handle displays it, which
+    /// for an in-memory handle adds a prefix, so copies from different kinds of handle
+    /// have equal positions.
+    fn source_position(&self) -> Self::SourcePosition {
+        let error = self.error();
         (
             error.path().as_path().to_string_lossy().into_owned(),
             error.range().start(),
             error.range().end(),
             error.error_kind(),
         )
-    });
+    }
 }
 
-/// Whether two diagnostics are copies of one diagnostic. A file checked under more than
-/// one handle reports each of its diagnostics once per handle, and the number of handles
-/// can differ between the run that wrote a baseline and the run that reads it. Copies
-/// agree on file, range, and error kind, so `sort_by_source_position` puts them next to
-/// each other.
-fn is_copy(a: &Error, b: &Error) -> bool {
-    a.path().as_path() == b.path().as_path()
-        && a.range() == b.range()
-        && a.error_kind() == b.error_kind()
+fn sort_by_source_position(observations: &mut [impl BaselineObservation]) {
+    observations.sort_by_cached_key(|observation| observation.source_position());
+}
+
+/// Whether two diagnostics are copies of one diagnostic. `sort_by_source_position` puts
+/// copies next to each other.
+fn is_copy<O: BaselineObservation>(a: &O, b: &O) -> bool {
+    a.source_position() == b.source_position()
 }
 
 /// Put the diagnostics `--update-baseline` is about to record into row order. Under
@@ -235,7 +261,7 @@ pub(crate) fn prepare_baseline_rows(
 ) {
     sort_by_source_position(errors);
     if matching_mode.is_ordered() {
-        errors.dedup_by(|a, b| is_copy(a.error(), b.error()));
+        errors.dedup_by(|a, b| is_copy(a, b));
     }
 }
 
@@ -353,10 +379,10 @@ impl BaselineIndex {
 
     /// Move every diagnostic the baseline covers from `shown_errors` to
     /// `baseline_errors`, and return whether each row covered at least one diagnostic.
-    fn apply<E: ReportedError>(
+    fn apply<O: BaselineObservation>(
         &self,
-        shown_errors: &mut Vec<E>,
-        baseline_errors: &mut Vec<E>,
+        shown_errors: &mut Vec<O>,
+        baseline_errors: &mut Vec<O>,
     ) -> Vec<bool> {
         let unrecorded = match &self.lookup {
             Lookup::Sequences {
@@ -373,8 +399,7 @@ impl BaselineIndex {
         };
         let (covered, rows_matched) = match &self.lookup {
             Lookup::Membership(lookup) => {
-                let observed = shown_errors
-                    .map(|error| BaselineKey::from_error(error.error(), self.matching_mode));
+                let observed = shown_errors.map(|error| error.baseline_key(self.matching_mode));
                 let covered = observed.map(|key| lookup.contains(key));
                 let matched_keys: HashSet<&BaselineKey> = observed
                     .iter()
@@ -391,8 +416,8 @@ impl BaselineIndex {
                 let mut observed = Vec::with_capacity(shown_errors.len());
                 let mut observation_of = Vec::with_capacity(shown_errors.len());
                 for (index, error) in shown_errors.iter().enumerate() {
-                    if index == 0 || !is_copy(shown_errors[index - 1].error(), error.error()) {
-                        observed.push(BaselineKey::from_error(error.error(), self.matching_mode));
+                    if index == 0 || !is_copy(&shown_errors[index - 1], error) {
+                        observed.push(error.baseline_key(self.matching_mode));
                     }
                     observation_of.push(observed.len() - 1);
                 }
