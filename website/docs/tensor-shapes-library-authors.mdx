@@ -133,6 +133,36 @@ lambda. `f` is therefore checked against the mapped types once `xs` has solved
 - `SymbolicArithExpr` is the runtime representation used when an evaluated
   annotation contains symbolic dimension arithmetic; do not use it in stubs.
 
+<Since version="1.6.0">
+
+## Partial shape-stub files
+
+A file in a `{package}-shape-stubs` package normally replaces its whole module.
+With a `# pyrefly: partial` header before its first statement, it patches the
+upstream module instead, so it only needs its shape-aware definitions:
+
+```python
+# pyrefly: partial
+from torch import Tensor
+from __upstream__ import Beta as _UpstreamBeta
+
+class Beta(_UpstreamBeta):
+    def entropy(self) -> Tensor: ...
+```
+
+- Importers see every name that the upstream module defines and the file
+  doesn't, with its upstream type. Without its own `__all__`, the file's star
+  imports also import the upstream module's.
+- The file's own code imports upstream's original definitions with
+  `from __upstream__ import ...` or `import __upstream__ as ...`.
+- A class in the file replaces the upstream class of the same name, including
+  in the upstream module's own annotations. Extend the upstream original, as
+  above, to keep its other members.
+- Define a replacing class in the file for the module where upstream defines
+  the class, since only that file can import the original from `__upstream__`.
+
+</Since>
+
 ## DSL language
 
 DSL parameters use `Int` for one dimension, `IntTuple` for one shape,
