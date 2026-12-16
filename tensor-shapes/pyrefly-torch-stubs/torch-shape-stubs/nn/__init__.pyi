@@ -88,6 +88,7 @@ from .modules import (
     LazyInstanceNorm1d as LazyInstanceNorm1d,
     LazyInstanceNorm2d as LazyInstanceNorm2d,
     LazyInstanceNorm3d as LazyInstanceNorm3d,
+    Linear as Linear,
     LocalResponseNorm as LocalResponseNorm,
     LogSigmoid as LogSigmoid,
     LPPool1d as LPPool1d,
@@ -250,23 +251,6 @@ class Buffer[Shape: IntTuple = IntTuple](Tensor[Shape]):
     def __new__(cls, data: Tensor[Shape], persistent: bool = True) -> Tensor[Shape]: ...
     @overload
     def __new__(cls, data: None = None, persistent: bool = True) -> Tensor: ...
-
-# Linear layer
-class Linear[IN: IntVar, OUT: IntVar](Module):
-    """Applies a linear transformation to the incoming data: y = xA^T + b"""
-
-    weight: Tensor[[OUT, IN]]
-    bias: Tensor[[OUT]] | None
-
-    def __init__(
-        self,
-        in_features: _Int[IN],
-        out_features: _Int[OUT],
-        bias: bool = True,
-        device: Any = None,
-        dtype: Any = None,
-    ) -> None: ...
-    def forward[Bs: IntTuple](self, input: Tensor[[*Bs, IN]]) -> Tensor[[*Bs, OUT]]: ...
 
 # Dropout
 class Dropout(Module):

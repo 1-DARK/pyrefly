@@ -7,4 +7,7 @@ from typing import Any
 
 from torch.nn import Module as Module
 
+from . import linear as linear
+from .linear import Bilinear as Bilinear, Linear as Linear
+
 def __getattr__(name: str) -> Any: ...
