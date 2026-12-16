@@ -3136,7 +3136,8 @@ impl Scopes {
     /// to the next `finally` body that runs on it: the exits of the context managers of the
     /// `with` bodies it leaves, then that `finally` body, which continues the flow from its end
     /// (see `BindingsBuilder::finish_finally`). Past the last `finally` body before its target, a
-    /// `continue` tests the loop's condition again or fetches its next item.
+    /// `break` or a `continue` reaches its loop, and a `continue` tests the loop's condition again
+    /// or fetches its next item.
     fn unwind(&mut self, jump: Jump) {
         let scope = self.current();
         let (finally_depth, with_depth) = match jump {
@@ -3159,8 +3160,20 @@ impl Scopes {
         self.record_with_exits(next_finally.unwrap_or(with_depth));
         if next_finally.is_some() {
             self.current_mut().record_finally_exit(jump);
-        } else if matches!(jump, Jump::Loop(LoopExit::Continue)) {
-            self.record_retest();
+        } else if let Jump::Loop(exit) = jump {
+            let scope = self.current_mut();
+            let innermost = scope
+                .loops
+                .last_mut()
+                .expect("a `break` or a `continue` leaves an open loop");
+            let delta = Delta {
+                entries: scope.flow.snapshot_since(innermost.mark),
+                facts: scope.flow.facts.clone(),
+            };
+            innermost.exits.push((exit, delta));
+            if matches!(exit, LoopExit::Continue) {
+                self.record_retest();
+            }
         }
     }
 
@@ -5136,21 +5149,16 @@ impl Scopes {
         innermost.test_exit_checked = checked;
     }
 
-    /// Add a loop exit point to the current innermost loop with the current flow.
+    /// Leave the innermost loop through `exit` from the current flow, which reaches the loop once
+    /// it has run the `finally` bodies of the statements it leaves (see `unwind`).
     ///
     /// Return a bool indicating whether we were in a loop (if we weren't, we do nothing).
     fn add_loop_exit(&mut self, exit: LoopExit) -> bool {
-        let scope = self.current_mut();
-        let Some(innermost) = scope.loops.last_mut() else {
+        if self.current().loops.is_empty() {
             return false;
-        };
-        let delta = Delta {
-            entries: scope.flow.snapshot_since(innermost.mark),
-            facts: scope.flow.facts.clone(),
-        };
-        innermost.exits.push((exit, delta));
-        // The flow leaves the constructs opened in the loop on its way to the loop's head or out
-        // of the loop.
+        }
+        // The flow leaves the constructs opened in the loop, whose `finally` bodies run on it,
+        // on its way to the loop's head or out of the loop.
         self.unwind(Jump::Loop(exit));
         let scope = self.current_mut();
         scope.flow.facts.has_terminated = true;
@@ -8356,11 +8364,16 @@ impl<'a> BindingsBuilder<'a> {
     }
 
     /// Run `record` on the path `delta` from the start of a `try` statement, where the current
-    /// flow is, as it leaves the statement's `finally` body, which `changed` some values.
+    /// flow is, as it leaves the statement's `finally` body, which `changed` some values: the
+    /// path takes them as the code after the statement does (see `take_finally_changes`). The
+    /// path is the `path`-th that leaves the body early.
     fn after_finally(
         &mut self,
         delta: Delta,
         changed: &[(NameId, FlowInfo)],
+        writes: &FinallyWrites,
+        range: TextRange,
+        path: u32,
         record: impl FnOnce(&mut Scopes),
     ) {
         let checkpoint = self.scopes.checkpoint();
@@ -8368,12 +8381,60 @@ impl<'a> BindingsBuilder<'a> {
         for (id, info) in delta.entries {
             scope.flow.write(id, info);
         }
-        for (id, info) in changed {
-            scope.flow.write(*id, Some(info.clone()));
-        }
         scope.flow.facts = delta.facts;
+        let cleared = self.take_finally_changes(changed, writes, range, path);
+        for (name, idx) in cleared {
+            self.scopes
+                .write_facet_in_current_flow(Hashed::new(&name), idx);
+        }
         record(&mut self.scopes);
         self.scopes.restore(checkpoint);
+    }
+
+    /// Give the current flow, a path that leaves the `finally` body of the `try` statement at
+    /// `range`, the values that the body `changed`: the entries at the body's end of the names it
+    /// assigns. A name whose attributes or items it assigns keeps the path's own value, whose
+    /// narrows of those attributes or items it forgets, and the returned bindings, one per name,
+    /// write them, once the path's facts are in place. The path is the `path`-th through the body,
+    /// counting the one that reached the end of the statement first.
+    fn take_finally_changes(
+        &mut self,
+        changed: &[(NameId, FlowInfo)],
+        writes: &FinallyWrites,
+        range: TextRange,
+        path: u32,
+    ) -> Vec<(Name, Idx<Key>)> {
+        let mut cleared = Vec::new();
+        for (id, end_info) in changed {
+            let name = self.scopes.current().flow.name(*id).clone();
+            if writes.names.contains(&name) {
+                self.scopes
+                    .current_mut()
+                    .flow
+                    .write(*id, Some(end_info.clone()));
+            } else if let Some(own_idx) = self
+                .scopes
+                .current()
+                .flow_info_of(*id)
+                .map(|info| info.idx())
+            {
+                let attributes = writes.facets.get(&name).expect(
+                    "a changed name that the `finally` body does not assign has facet writes",
+                );
+                let own_idx = self.flow_idx_key(&name, own_idx);
+                let idx = self.insert_binding(
+                    Key::FinallyFacets(Box::new((name.clone(), range, path))),
+                    Binding::ClearFacets(Box::new((
+                        own_idx,
+                        attributes
+                            .as_ref()
+                            .map(|attributes| attributes.iter().cloned().collect()),
+                    ))),
+                );
+                cleared.push((name, idx));
+            }
+        }
+        cleared
     }
 
     /// Finish a `finally` body that also ran on flows that left its `try` statement early.
@@ -8428,46 +8489,27 @@ impl<'a> BindingsBuilder<'a> {
         flow.release(start);
         flow.roll_back(mark);
         if !end.has_terminated && !end.is_definitely_unreachable {
+            let mut path = 0;
             for FinallyExit { jump, delta } in exits {
-                self.after_finally(delta, &changed, |scopes| scopes.unwind(jump));
+                path += 1;
+                self.after_finally(delta, &changed, writes, range, path, |scopes| {
+                    scopes.unwind(jump)
+                });
             }
             // An exception that ran the body raises again from its end, in the state it leaves,
             // for an enclosing `try` statement to see.
             for delta in raised {
-                self.after_finally(delta, &changed, |scopes| scopes.raise_point(Op::Reraise));
+                path += 1;
+                self.after_finally(delta, &changed, writes, range, path, |scopes| {
+                    scopes.raise_point(Op::Reraise)
+                });
             }
         }
         let flow = &mut self.scopes.current_mut().flow;
         for (id, info) in normal.entries {
             flow.write(id, info);
         }
-        let mut cleared = Vec::new();
-        for (id, end_info) in changed {
-            let name = self.scopes.current().flow.name(id).clone();
-            if writes.names.contains(&name) {
-                self.scopes.current_mut().flow.write(id, Some(end_info));
-            } else if let Some(normal_idx) = self
-                .scopes
-                .current()
-                .flow_info_of(id)
-                .map(|info| info.idx())
-            {
-                let attributes = writes.facets.get(&name).expect(
-                    "a changed name that the `finally` body does not assign has facet writes",
-                );
-                let normal_idx = self.flow_idx_key(&name, normal_idx);
-                let idx = self.insert_binding(
-                    Key::FinallyFacets(Box::new((name.clone(), range))),
-                    Binding::ClearFacets(Box::new((
-                        normal_idx,
-                        attributes
-                            .as_ref()
-                            .map(|attributes| attributes.iter().cloned().collect()),
-                    ))),
-                );
-                cleared.push((name, idx));
-            }
-        }
+        let cleared = self.take_finally_changes(&changed, writes, range, 0);
         let mut instance_attribute_initialization = normal.facts.instance_attribute_initialization;
         for (name, status) in end.instance_attribute_initialization {
             if start_facts.instance_attribute_initialization.get(&name) != Some(&status) {

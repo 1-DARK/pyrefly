@@ -929,9 +929,10 @@ pub(crate) enum Key {
     MutableCapture(ShortIdentifier),
     /// I am a name with possible attribute/subscript narrowing coming from an assignment at this location.
     FacetAssign(ShortIdentifier),
-    /// I am a name after the `finally` body of the `try` statement at this location, which
-    /// assigned some of its attributes or items.
-    FinallyFacets(Box<(Name, TextRange)>),
+    /// I am a name on a path out of the `finally` body of the `try` statement at this location,
+    /// which assigned some of its attributes or items: the path that reached the end of the
+    /// statement, or the n-th that left it early.
+    FinallyFacets(Box<(Name, TextRange, u32)>),
     /// The type at a specific return point.
     ReturnExplicit(TextRange),
     /// The implicit return type of a function, either Type::None or Type::Never.
@@ -1078,7 +1079,13 @@ impl DisplayWith<Module> for Key {
             Self::MutableCapture(x) => write!(f, "Key::MutableCapture({})", short(ctx, *x)),
             Self::FacetAssign(x) => write!(f, "Key::FacetAssign({})", short(ctx, *x)),
             Self::FinallyFacets(x) => {
-                write!(f, "Key::FinallyFacets({} {})", x.0, ctx.display(&x.1))
+                write!(
+                    f,
+                    "Key::FinallyFacets({} {} {})",
+                    x.0,
+                    ctx.display(&x.1),
+                    x.2
+                )
             }
             Self::ComputedRead(x) => write!(f, "Key::ComputedRead({})", short(ctx, *x)),
             Self::PromotedRead(x) => {

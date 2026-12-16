@@ -1578,7 +1578,7 @@ def break_materialized_narrow(x: int | None, y: int | None):
         finally:
             y = None
     if x is None:
-        assert_type(y, int | None)
+        assert_type(y, None)
         return y + 1  # E: `+` is not supported between `None` and `Literal[1]`
 
 def continue_write(x: int | None, y: int | None):
@@ -1681,7 +1681,7 @@ def before_try(x: int | None, y: int | None):
             break
         finally:
             y = None
-    assert_type(y, int | None)
+    assert_type(y, None)
     return y + 1  # E: `+` is not supported between `None` and `Literal[1]`
 
 def alias_before_try(x: int | None, y: int | None):
@@ -1694,7 +1694,7 @@ def alias_before_try(x: int | None, y: int | None):
             break
         finally:
             z = None
-    assert_type(z, int | None)
+    assert_type(z, None)
     return z + 1  # E: `+` is not supported between `None` and `Literal[1]`
 "#,
 );
@@ -1715,7 +1715,7 @@ def f(x: int | None, y: int | None):
                 break
             finally:
                 z = None
-        assert_type(z, int | None)
+        assert_type(z, None)
         result = z + 1  # E: `+` is not supported between `None` and `Literal[1]`
 "#,
 );
@@ -2717,6 +2717,118 @@ def literal_first() -> None:
         count = 0
     finally:
         print(count)
+"#,
+);
+
+// A `break` or a `continue` runs the `finally` bodies it leaves before it reaches its loop, so the
+// loop sees the names as those bodies leave them, and nothing from a jump whose `finally` body does
+// not finish.
+testcase!(
+    test_loop_jumps_reach_loop_after_finally,
+    r#"
+from typing import Literal, assert_type
+
+def on_break(items: list[int]) -> None:
+    state = 0
+    for _ in items:
+        try:
+            state = 1
+            break
+        finally:
+            state = 2
+    assert_type(state, Literal[0, 2])
+
+def on_continue(items: list[int]) -> None:
+    state = 0
+    for _ in items:
+        assert_type(state, Literal[0, 2])
+        try:
+            state = 1
+            continue
+        finally:
+            state = 2
+
+def finally_raises(items: list[int]) -> None:
+    state = 0
+    for _ in items:
+        try:
+            state = 1
+            break
+        finally:
+            raise ValueError()
+    assert_type(state, Literal[0])
+"#,
+);
+
+// A `finally` body that only writes attributes or items of a name leaves the name's value alone on
+// every path through it: a `break` or a `continue` reaches its loop with the value it had, as the
+// path that reaches the end of the statement does, without the narrows of what the body wrote.
+// An exception that ran the body reaches an enclosing handler through the body's own writes too,
+// which see the value at the body's start, the join of every path into it.
+testcase!(
+    test_jumps_through_finally_that_writes_facets_keep_their_values,
+    r#"
+from collections import defaultdict
+from typing import assert_type
+
+class A:
+    attr: int | None = 0
+
+class B:
+    attr: int | None = 0
+
+class C:
+    attr: int | None = 0
+
+def risky() -> None: ...
+
+def break_through(c: bool) -> None:
+    while True:
+        x = A()
+        try:
+            if c:
+                x = B()
+                break
+        finally:
+            x.attr = 1
+    assert_type(x, B)
+
+def continue_through(c: bool, items: list[int]) -> None:
+    x = C()
+    for _ in items:
+        assert_type(x, B | C)
+        x = A()
+        try:
+            if c:
+                x = B()
+                continue
+        finally:
+            x.attr = 1
+        x = C()
+
+def item_write(c: bool) -> None:
+    while True:
+        d: dict[str, int] = {}
+        try:
+            if c:
+                d = defaultdict(int)
+                break
+        finally:
+            d["k"] = 1
+    assert_type(d, defaultdict[str, int])
+
+def raised_through(b: B, c: C) -> None:
+    x = b
+    try:
+        try:
+            x.attr = None
+            risky()
+            x = c
+        finally:
+            x.attr = 1
+    except Exception:
+        assert_type(x, B | C)
+        assert_type(x.attr, int | None)
 "#,
 );
 
