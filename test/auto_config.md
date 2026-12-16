@@ -34,6 +34,7 @@ Docs: * (glob)
 $ mkdir $TMPDIR/upsell_explicit && touch $TMPDIR/upsell_explicit/cfg.toml && \
 > echo "x = 1" > $TMPDIR/upsell_explicit/foo.py && \
 > $PYREFLY check $TMPDIR/upsell_explicit/foo.py --config $TMPDIR/upsell_explicit/cfg.toml
+ WARN *Pyrefly selected `*` from PATH.* (glob)
  INFO 0 errors* (glob)
 [0]
 ```
@@ -45,6 +46,7 @@ $ mkdir -p $TMPDIR/upsell_split/p1 && touch $TMPDIR/upsell_split/p1/pyrefly.toml
 > echo "x = 1" > $TMPDIR/upsell_split/p1/a.py && \
 > mkdir $TMPDIR/upsell_split/p2 && echo "y = 2" > $TMPDIR/upsell_split/p2/b.py && \
 > $PYREFLY check $TMPDIR/upsell_split/p1/a.py $TMPDIR/upsell_split/p2/b.py
+ WARN *Pyrefly selected `*` from PATH.* (glob)
  INFO 0 errors* (glob)
 [0]
 ```
@@ -139,6 +141,7 @@ $ MYPY_PARENT=$(mktemp -d -p /tmp upsell.XXXXXX) && \
 ERROR */app/views/bar.py:1:* (glob)
 ---STDERR---
  INFO Found `*/mypy.ini` marking project root, checking root directory with auto configuration (glob)
+ WARN *Pyrefly selected `*` from PATH.* (glob)
  INFO 1 error* (glob)
 No `pyrefly.toml` found — using settings imported from your `mypy.ini` (preset: legacy).
 Run `pyrefly init` to continue setting up Pyrefly.

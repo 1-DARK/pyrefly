@@ -608,6 +608,21 @@ because checks in other environments may not include these paths.
 
 </Since>
 
+<Since version="1.6.0">
+
+### `disable-path-interpreter-warning`
+
+Don't warn when a project falls back to looking for Python on `PATH` during
+[Environment Autoconfiguration](#environment-autoconfiguration). Other shells might
+select a different interpreter. Disable this warning if something like Nix or direnv
+intentionally selects the project's interpreter through `PATH`.
+
+- Type: bool
+- Default: `false`
+- Flag equivalent: `--disable-path-interpreter-warning`
+
+</Since>
+
 ### `typeshed-path`
 
 Override the version of typeshed that's being used for type checking. The provided

@@ -9,6 +9,7 @@ $ mkdir -p $TMPDIR/baseline_error_stale && \
 > touch $TMPDIR/baseline_error_stale/pyrefly.toml && \
 > cd $TMPDIR/baseline_error_stale && \
 > $PYREFLY check bad.py --baseline=baseline.json --error-stale-baseline --summary=none
+ WARN *Pyrefly selected `*` from PATH.* (glob)
 ERROR Baseline file has 1 unused suppression; rerun with `--prune-baseline` to update it
 [1]
 ```
@@ -22,6 +23,7 @@ $ mkdir -p $TMPDIR/baseline_error_stale_clean && \
 > touch $TMPDIR/baseline_error_stale_clean/pyrefly.toml && \
 > cd $TMPDIR/baseline_error_stale_clean && \
 > $PYREFLY check bad.py --baseline=baseline.json --error-stale-baseline --summary=none
+ WARN *Pyrefly selected `*` from PATH.* (glob)
 [0]
 ```
 
@@ -34,6 +36,7 @@ $ mkdir -p $TMPDIR/baseline_checked_fixed && \
 > touch $TMPDIR/baseline_checked_fixed/pyrefly.toml && \
 > cd $TMPDIR/baseline_checked_fixed && \
 > $PYREFLY check fixed.py --baseline=baseline.json --error-stale-baseline --summary=none
+ WARN *Pyrefly selected `*` from PATH.* (glob)
 ERROR Baseline file has 1 unused suppression; rerun with `--prune-baseline` to update it
 [1]
 ```
@@ -47,6 +50,7 @@ $ mkdir -p $TMPDIR/baseline_narrowed && \
 > echo '{"errors": [{"column": 10, "path": "checked.py", "name": "bad-assignment", "concise_description": "checked"}, {"column": 1, "path": "unchecked.py", "name": "bad-return", "concise_description": "unchecked"}]}' > $TMPDIR/baseline_narrowed/baseline.json && \
 > cd $TMPDIR/baseline_narrowed && \
 > $PYREFLY check checked.py --baseline=baseline.json --prune-baseline --summary=none
+ WARN *Pyrefly selected `*` from PATH.* (glob)
  INFO Baseline file has no unused suppressions to remove
 [0]
 ```
@@ -67,6 +71,7 @@ $ mkdir -p $TMPDIR/baseline_prune && \
 > touch $TMPDIR/baseline_prune/pyrefly.toml && \
 > cd $TMPDIR/baseline_prune && \
 > $PYREFLY check bad.py --baseline=baseline.json --prune-baseline --summary=none --output-format=omit-errors
+ WARN *Pyrefly selected `*` from PATH.* (glob)
  INFO Skipped baseline pruning because new errors remain
 [1]
 ```
@@ -84,6 +89,7 @@ After fixing the new error, pruning drops only the stale entry.
 $ cd $TMPDIR/baseline_prune && \
 > printf 'x: str = 1\nyyyy: int = 0\n' > bad.py && \
 > $PYREFLY check bad.py --baseline=baseline.json --prune-baseline --summary=none --output-format=omit-errors
+ WARN *Pyrefly selected `*` from PATH.* (glob)
  INFO Removed 1 unused suppression from the baseline file
 [0]
 ```
@@ -141,6 +147,7 @@ $ mkdir -p $TMPDIR/baseline_hidden_warning && \
 > touch $TMPDIR/baseline_hidden_warning/pyrefly.toml && \
 > cd $TMPDIR/baseline_hidden_warning && \
 > $PYREFLY check bad.py --warn=bad-assignment --baseline=baseline.json --prune-baseline --summary=none
+ WARN *Pyrefly selected `*` from PATH.* (glob)
  INFO Baseline file has no unused suppressions to remove
 [0]
 ```
@@ -154,6 +161,7 @@ $ mkdir -p $TMPDIR/baseline_broken && \
 > touch $TMPDIR/baseline_broken/pyrefly.toml && \
 > cd $TMPDIR/baseline_broken && \
 > $PYREFLY check bad.py --baseline=baseline.json --error-stale-baseline --summary=none
+ WARN *Pyrefly selected `*` from PATH.* (glob)
 *failed to read baseline file*baseline.json* (glob)
 [1]
 ```

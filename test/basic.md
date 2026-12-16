@@ -19,6 +19,7 @@ $ mkdir "$TMPDIR/check-sourcedb" && \
 ```scrut {output_stream: stderr}
 $ touch $TMPDIR/pyrefly.toml && \
 > echo "" > $TMPDIR/empty.py && $PYREFLY check --python-version 3.13.0 $TMPDIR/empty.py -a
+ WARN *Pyrefly selected `*` from PATH.* (glob)
  INFO 0 errors* (glob)
 [0]
 ```
@@ -28,6 +29,7 @@ $ touch $TMPDIR/pyrefly.toml && \
 ```scrut {output_stream: stderr}
 $ touch $TMPDIR/pyrefly.toml && \
 > echo -e "from typing import reveal_type\nreveal_type(1)" > $TMPDIR/empty.py && $PYREFLY check --python-version 3.13.0 $TMPDIR/empty.py -a
+ WARN *Pyrefly selected `*` from PATH.* (glob)
  INFO 0 errors* (glob)
 [0]
 ```
@@ -37,6 +39,7 @@ $ touch $TMPDIR/pyrefly.toml && \
 ```scrut {output_stream: stderr}
 $ touch $TMPDIR/pyrefly.toml && \
 > cp $TEST_PY $TMPDIR/test.py && $PYREFLY check $TMPDIR/test.py
+ WARN *Pyrefly selected `*` from PATH.* (glob)
  INFO Loading new build system at * (glob?)
  INFO Querying Buck for source DB (glob?)
  INFO Source DB build ID: * (glob?)
@@ -49,6 +52,7 @@ $ touch $TMPDIR/pyrefly.toml && \
 
 ```scrut {output_stream: stderr}
 $ touch $(dirname $PYREFLY_PY)/pyrefly.toml && $PYREFLY check "$PYREFLY_PY/**"
+ WARN *Pyrefly selected `*` from PATH.* (glob)
  INFO 0 errors
 [0]
 ```
@@ -108,6 +112,7 @@ $ echo "x: str = 0" > $TMPDIR/test.py && \
 ```scrut {output_stream: stderr}
 $ printf 'x: str = 0\ny: str = 0\n' > $TMPDIR/test.py && \
 > $PYREFLY check $TMPDIR/test.py --warn=bad-assignment
+ WARN *Pyrefly selected `*` from PATH.* (glob)
  INFO 0 errors (2 warnings)* (glob)
 [0]
 ```
@@ -117,6 +122,7 @@ $ printf 'x: str = 0\ny: str = 0\n' > $TMPDIR/test.py && \
 ```scrut {output_stream: stderr}
 $ echo "x: str = 0" > $TMPDIR/test.py && \
 > $PYREFLY check $TMPDIR/test.py --warn=bad-assignment --min-severity=warn
+ WARN *Pyrefly selected `*` from PATH.* (glob)
  INFO 1 diagnostic* (glob)
 [1]
 ```
@@ -126,6 +132,7 @@ $ echo "x: str = 0" > $TMPDIR/test.py && \
 ```scrut {output_stream: stderr}
 $ echo "x: str = 0" > $TMPDIR/test.py && \
 > $PYREFLY check $TMPDIR/test.py --warn=bad-assignment --min-severity=error
+ WARN *Pyrefly selected `*` from PATH.* (glob)
  INFO 0 errors (1 warning not shown, use `--min-severity=warn` to see it)* (glob)
 [0]
 ```

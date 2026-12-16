@@ -177,6 +177,7 @@ $ cd $TMPDIR/baseline_levels && \
 ```scrut {output_stream: stderr}
 $ cd $TMPDIR/baseline_levels && \
 > $PYREFLY check matched.py --baseline-error-level=warn --min-severity=warn --output-format=omit-errors --progress-bar=no
+ WARN *Pyrefly selected `*` from PATH.* (glob)
  INFO 1 diagnostic (1 baselined)
 [1]
 ```

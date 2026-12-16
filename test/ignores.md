@@ -34,6 +34,7 @@ $ echo "permissive-ignores = true" > $TMPDIR/enabled_ignores/pyrefly.toml && \
 ```scrut {output_stream: combined}
 $ echo -e "enabled-ignores = ['pyright']\npermissive-ignores = true" > $TMPDIR/enabled_ignores/pyrefly.toml && \
 > $PYREFLY check $TMPDIR/enabled_ignores/foo.py --output-format=min-text --summary=none
+ WARN *Pyrefly selected `*` from PATH.* (glob)
  WARN * `permissive-ignores` will be ignored. (glob)
 ERROR */foo.py:1* (glob)
 ERROR */foo.py:2* (glob)
@@ -64,12 +65,14 @@ Cannot use both `--permissive-ignores` and `--enabled-ignores`
 ```scrut {output_stream: combined}
 $ echo "enabled-ignores = ['pyright']" > $TMPDIR/enabled_ignores/pyrefly.toml && \
 > $PYREFLY check $TMPDIR/enabled_ignores/foo.py --permissive-ignores --output-format=min-text --summary=none
+ WARN *Pyrefly selected `*` from PATH.* (glob)
 [0]
 ```
 
 ```scrut {output_stream: combined}
 $ echo "permissive-ignores = true" > $TMPDIR/enabled_ignores/pyrefly.toml && \
 > $PYREFLY check $TMPDIR/enabled_ignores/foo.py --enabled-ignores=pyright --output-format=min-text --summary=none
+ WARN *Pyrefly selected `*` from PATH.* (glob)
 ERROR */foo.py:1* (glob)
 ERROR */foo.py:2* (glob)
 [1]
@@ -79,6 +82,7 @@ ERROR */foo.py:2* (glob)
 $ echo "enabled-ignores = ['pyright']" > $TMPDIR/enabled_ignores/pyrefly.toml && \
 > $PYREFLY check $TMPDIR/enabled_ignores/foo.py \
 > --permissive-ignores=false --output-format=min-text --summary=none
+ WARN *Pyrefly selected `*` from PATH.* (glob)
 ERROR */foo.py:3* (glob)
 [1]
 ```

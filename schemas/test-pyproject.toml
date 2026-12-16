@@ -27,6 +27,7 @@ python-version = "3.12.0"
 skip-interpreter-query = false
 run-python-for-environment = false
 disable-pythonpath-warning = false
+disable-path-interpreter-warning = false
 python-interpreter-path = "venv/bin/python3"
 python-interpreter-find-command = ["poetry", "env", "info", "-e"]
 conda-environment = "myenv"

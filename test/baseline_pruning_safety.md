@@ -22,6 +22,7 @@ See https://github.com/pyrefly-org/pyrefly/issues/5760.
 ```scrut {output_stream: stderr}
 $ cd $TMPDIR/baseline_prune_safety && \
 > $PYREFLY check main.py --prune-baseline --summary=none --output-format=omit-errors
+ WARN *Pyrefly selected `*` from PATH.* (glob)
  INFO Skipped baseline pruning because new errors remain
 [1]
 ```
@@ -37,6 +38,7 @@ $ cd $TMPDIR/baseline_prune_safety && cmp -s original.json baseline.json
 $ cd $TMPDIR/baseline_prune_safety && \
 > cp original.json baseline.json && \
 > $PYREFLY check main.py --prune-baseline --only=bad-assignment --summary=none
+ WARN *Pyrefly selected `*` from PATH.* (glob)
  INFO Skipped baseline pruning because new errors remain
 [0]
 ```
@@ -52,6 +54,7 @@ $ cd $TMPDIR/baseline_prune_safety && cmp -s original.json baseline.json
 $ cd $TMPDIR/baseline_prune_safety && \
 > cp original.json baseline.json && \
 > $PYREFLY check main.py --prune-baseline --warn=missing-import --summary=none --output-format=omit-errors
+ WARN *Pyrefly selected `*` from PATH.* (glob)
  INFO Removed 1 unused suppression from the baseline file
 [0]
 ```
@@ -62,6 +65,7 @@ $ cd $TMPDIR/baseline_prune_safety && \
 $ cd $TMPDIR/baseline_prune_safety && \
 > cp original.json baseline.json && \
 > $PYREFLY check main.py --prune-baseline --warn=missing-import --min-severity=warn --summary=none --output-format=omit-errors
+ WARN *Pyrefly selected `*` from PATH.* (glob)
  INFO Skipped baseline pruning because new errors remain
 [1]
 ```
@@ -78,6 +82,7 @@ $ cd $TMPDIR/baseline_prune_safety && \
 > echo 'value = 1' > helper.py && \
 > $JQ '.errors += [{"path": "gone.py", "column": 1, "name": "bad-assignment"}]' original.json > baseline.json && \
 > $PYREFLY check main.py --prune-baseline --baseline-error-level=error --summary=none --output-format=omit-errors
+ WARN *Pyrefly selected `*` from PATH.* (glob)
  INFO Removed 1 unused suppression from the baseline file
 [1]
 ```

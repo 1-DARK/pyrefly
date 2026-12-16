@@ -118,6 +118,7 @@ to check its files.
 
 ```scrut {output_stream: stderr}
 $ cd $TMPDIR/includes && $PYREFLY check tests --python-version 3.13.0 --output-format=min-text
+ WARN *Pyrefly selected `*` from PATH.* (glob)
 No Python files in `*/includes/tests` match the `project-includes` and `project-excludes` of its config. To check them, add the directory to `project-includes`, or pass `'*/includes/tests/**'` to check each file in single-file mode. (glob)
 No Python files matched pattern `*/includes/tests` (glob)
 [1]
@@ -322,6 +323,7 @@ A glob that matches nothing is an error:
 
 ```scrut {output_stream: stderr}
 $ cd $TMPDIR/workspace && $PYREFLY check 'missing/*.py' --python-version 3.13.0 --output-format=min-text
+ WARN *Pyrefly selected `*` from PATH.* (glob)
 No Python files matched pattern `*/workspace/missing/*.py` (glob)
 [1]
 ```

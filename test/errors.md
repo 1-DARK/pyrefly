@@ -204,6 +204,7 @@ $ mkdir -p $TMPDIR/hint && \
 > printf '[errors]\nbad-assignment = "hint"\n' > $TMPDIR/hint/pyrefly.toml && \
 > echo "x: str = 0" > $TMPDIR/hint/test.py && \
 > $PYREFLY check $TMPDIR/hint/test.py --output-format=min-text
+ WARN *Pyrefly selected `*` from PATH.* (glob)
  INFO 0 errors
 ```
 
@@ -225,6 +226,7 @@ $ mkdir -p $TMPDIR/hint && \
 > printf '[errors]\nbad-assignment = "hint"\n' > $TMPDIR/hint/pyrefly.toml && \
 > echo "x: str = 0  # pyrefly: ignore" > $TMPDIR/hint/test.py && \
 > $PYREFLY check $TMPDIR/hint/test.py --output-format=min-text
+ WARN *Pyrefly selected `*` from PATH.* (glob)
  INFO 0 errors
 ```
 

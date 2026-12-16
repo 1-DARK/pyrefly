@@ -7,6 +7,7 @@ $ mkdir $TMPDIR/covwarn && echo "def f(): pass" > $TMPDIR/covwarn/f.py && \
 > echo -e "project_includes = [\"$TMPDIR/covwarn/f.py\"]\nsite_package_path = [\"$TMPDIR/covwarn/abcd\"]\nsearch_path = [\"$TMPDIR/covwarn/efgh\"]" > $TMPDIR/covwarn/pyrefly.toml && \
 > $PYREFLY coverage report -c $TMPDIR/covwarn/pyrefly.toml > /dev/null
  INFO Checking project configured at `*/pyrefly.toml` (glob)
+ WARN *Pyrefly selected `*` from PATH.* (glob)
  WARN */pyrefly.toml: Invalid site-packages-path: */abcd` does not exist (glob)
  WARN */pyrefly.toml: Invalid search-path: */efgh` does not exist (glob)
 [0]

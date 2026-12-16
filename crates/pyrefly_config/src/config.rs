@@ -776,6 +776,10 @@ pub struct ConfigFile {
     #[serde(default, skip_serializing_if = "crate::util::skip_default_false")]
     pub disable_pythonpath_warning: bool,
 
+    /// Do not warn when a project implicitly selects Python from PATH.
+    #[serde(default, skip_serializing_if = "crate::util::skip_default_false")]
+    pub disable_path_interpreter_warning: bool,
+
     #[serde(skip)]
     pub search_path_from_args: Vec<PathBuf>,
 
@@ -1010,6 +1014,7 @@ impl Default for ConfigFile {
             enable_fallback_search_path: false,
             disable_project_excludes_heuristics: false,
             disable_pythonpath_warning: false,
+            disable_path_interpreter_warning: false,
             import_root: None,
             fallback_search_path: Default::default(),
             python_environment: Default::default(),
@@ -2121,7 +2126,17 @@ impl ConfigFile {
             self.python_environment.set_empty_to_default();
         } else {
             match self.interpreters.find_interpreter(project_root.as_deref()) {
-                Ok(interpreter) => {
+                Ok(selection) => {
+                    let interpreter = selection.path;
+                    if selection.from_path_fallback
+                        && self.source.root_from_file().is_some()
+                        && !self.disable_path_interpreter_warning
+                    {
+                        configure_errors.push(anyhow!(
+                            "Pyrefly selected `{}` from PATH. Other shells may select a different Python interpreter. If this is intentional, set `disable-path-interpreter-warning = true` or pass `--disable-path-interpreter-warning` to silence this warning.",
+                            interpreter.display()
+                        ));
+                    }
                     let discovery_mode = self.interpreters.environment_discovery();
                     let (env, error) =
                         PythonEnvironment::get_interpreter_env(&interpreter, discovery_mode);
@@ -2136,10 +2151,7 @@ impl ConfigFile {
                     if self.required_version.is_none()
                         && let Some(installed_version) =
                             &self.python_environment.interpreter_pyrefly_version
-                        && !matches!(
-                            &interpreter,
-                            ConfigOrigin::Auto(path) if Some(path.as_path()) == Interpreters::get_default_interpreter(discovery_mode)
-                        )
+                        && !selection.from_path_fallback
                         && installed_version.parse::<Version>().ok()
                             != Some(
                                 VERSION
@@ -3265,6 +3277,7 @@ mod tests {
                 enable_fallback_search_path: false,
                 disable_project_excludes_heuristics: false,
                 disable_pythonpath_warning: false,
+                disable_path_interpreter_warning: false,
                 import_root: None,
                 build_system: Default::default(),
                 use_ignore_files: true,
@@ -3694,6 +3707,7 @@ mod tests {
             enable_fallback_search_path: false,
             disable_project_excludes_heuristics: false,
             disable_pythonpath_warning: false,
+            disable_path_interpreter_warning: false,
             import_root: None,
             use_ignore_files: true,
             script_command: None,
@@ -3794,6 +3808,7 @@ mod tests {
             enable_fallback_search_path: false,
             disable_project_excludes_heuristics: false,
             disable_pythonpath_warning: false,
+            disable_path_interpreter_warning: false,
             use_ignore_files: true,
             script_command: None,
             output_format: Some(OutputFormat::Json),

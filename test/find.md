@@ -29,6 +29,7 @@ $ mkdir $TMPDIR/globbing && touch $TMPDIR/globbing/pyrefly.toml && \
 ```scrut
 $ touch $TYPESHED_ROOT/pyrefly.toml && \
 > $PYREFLY check --python-version 3.13.0 $TYPESHED_ROOT/typeshed/stdlib/builtins.pyi --typeshed-path $TYPESHED_ROOT/typeshed --ignore invalid-variance --output-format=min-text --use-ignore-files=false --permissive-ignores=true 2>&1 | grep -v "overrides"
+ WARN *Pyrefly selected `*` from PATH.* (glob)
  WARN */typeshed/stdlib/builtins.pyi:1564:9-15: Overload 1 overlaps overload 2 with an incompatible return type [overlapping-overload] (glob)
  WARN */typeshed/stdlib/builtins.pyi:1618:9-14: Overload 1 overlaps overload 2 with an incompatible return type [overlapping-overload] (glob)
  WARN */typeshed/stdlib/builtins.pyi:1663:9-19: Overload 1 overlaps overload 2 with an incompatible return type [overlapping-overload] (glob)
@@ -49,6 +50,7 @@ $ mkdir $TMPDIR/ignores && echo "*" > $TMPDIR/ignores/.gitignore && \
 > touch $TMPDIR/ignores/pyrefly.toml && \
 > $PYREFLY check --python-version 3.13.0 -c $TMPDIR/ignores/pyrefly.toml --output-format=min-text
  INFO Checking project configured at * (glob)
+ WARN *Pyrefly selected `*` from PATH.* (glob)
 `project-excludes`: [*], ignore files [*/.gitignore, */.ignore, */.git/info/exclude] (glob)
 No Python files matched patterns `*` (glob)
 [1]
@@ -110,6 +112,7 @@ $ mkdir -p $TMPDIR/pytest_project/src/example $TMPDIR/pytest_project/tests && \
 >     > $TMPDIR/pytest_project/tests/test_core.py && \
 > cd $TMPDIR/pytest_project && $PYREFLY check
  INFO Found `*/pyproject.toml` marking project root, checking root directory with auto configuration (glob)
+ WARN *Pyrefly selected `*` from PATH.* (glob)
  INFO 0 errors
 No `pyrefly.toml` found — using preset `basic`.
 Run `pyrefly init` to continue setting up Pyrefly.
@@ -121,6 +124,7 @@ Docs: * (glob)
 
 ```scrut {output_stream: stderr}
 $ mkdir $TMPDIR/foo && touch $TMPDIR/foo/pyrefly.toml && touch $TMPDIR/foo/bar.py && echo "x: str = 0" > $TMPDIR/foo/problem.py && cd $TMPDIR/foo && $PYREFLY check "*.py" --project-excludes=problem.py
+ WARN *Pyrefly selected `*` from PATH.* (glob)
  INFO 0 errors
 [0]
 ```

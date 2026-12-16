@@ -11,6 +11,7 @@ ERROR */pyrefly.toml: TOML parse error* (glob)
   |      ^
 key with no value* (glob)
 
+ WARN *Pyrefly selected `*` from PATH.* (glob)
 Fatal configuration error
 [1]
 ```
@@ -27,6 +28,7 @@ ERROR */pyrefly.toml: TOML parse error* (glob)
   |      ^
 key with no value* (glob)
 
+ WARN *Pyrefly selected `*` from PATH.* (glob)
 Fatal configuration error
 [1]
 ```
@@ -44,6 +46,7 @@ ERROR */pyrefly.toml: TOML parse error* (glob)
   |      ^
 key with no value* (glob)
 
+ WARN *Pyrefly selected `*` from PATH.* (glob)
 Fatal configuration error
 [1]
 ```
@@ -60,6 +63,7 @@ ERROR */pyrefly.toml: TOML parse error* (glob)
   |      ^
 key with no value* (glob)
 
+ WARN *Pyrefly selected `*` from PATH.* (glob)
 Fatal configuration error
 [1]
 ```
@@ -152,6 +156,7 @@ ERROR */extends_error/pyrefly.toml: While loading extended config `*/extends_err
   |                     ^^^^
 Failed to deserialize as Glob: While constructing glob pattern from [a
 
+ WARN *Pyrefly selected `*` from PATH.* (glob)
 Fatal configuration error
 [1]
 ```

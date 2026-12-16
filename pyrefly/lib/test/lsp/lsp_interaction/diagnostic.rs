@@ -2911,7 +2911,7 @@ fn test_config_diagnostics_pyproject_toml_lifecycle() {
 
     fs::write(
         &pyproject_path,
-        "[tool.pyrefly]\npython-version = \"3.12\"\n",
+        "[tool.pyrefly]\npython-version = \"3.12\"\ndisable-path-interpreter-warning = true\n",
     )
     .unwrap();
     interaction.client.file_modified("pyproject.toml");
@@ -2976,7 +2976,7 @@ fn test_config_diagnostics_pyrefly_toml_error_warning_and_clear() {
 
     fs::write(
         &config_path,
-        "python-version = \"3.12\"\nunknown-setting = true\n",
+        "python-version = \"3.12\"\nunknown-setting = true\ndisable-path-interpreter-warning = true\n",
     )
     .unwrap();
     interaction.client.file_modified("pyrefly.toml");
@@ -2990,7 +2990,11 @@ fn test_config_diagnostics_pyrefly_toml_error_warning_and_clear() {
         "Extra keys found in config: unknown-setting",
     );
 
-    fs::write(&config_path, "python-version = \"3.12\"\n").unwrap();
+    fs::write(
+        &config_path,
+        "python-version = \"3.12\"\ndisable-path-interpreter-warning = true\n",
+    )
+    .unwrap();
     interaction.client.file_modified("pyrefly.toml");
     interaction
         .client

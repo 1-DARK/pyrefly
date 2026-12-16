@@ -9,6 +9,7 @@ $ mkdir -p $TMPDIR/baseline_test && \
 > echo 'baseline = "baseline.json"' > $TMPDIR/baseline_test/pyrefly.toml && \
 > cd $TMPDIR/baseline_test && $PYREFLY check
  INFO Checking project configured at `*/pyrefly.toml` (glob)
+ WARN *Pyrefly selected `*` from PATH.* (glob)
  INFO 0 errors
 [0]
 ```
@@ -34,6 +35,7 @@ $ mkdir -p $TMPDIR/baseline_override && \
 > echo 'baseline = "empty_baseline.json"' > $TMPDIR/baseline_override/pyrefly.toml && \
 > cd $TMPDIR/baseline_override && $PYREFLY check --baseline=real_baseline.json
  INFO Checking project configured at `*/pyrefly.toml` (glob)
+ WARN *Pyrefly selected `*` from PATH.* (glob)
  INFO 0 errors
 [0]
 ```
@@ -48,6 +50,7 @@ $ mkdir -p $TMPDIR/baseline_relative/subdir && \
 > echo '{"errors": [{"line": 1, "column": 10, "stop_line": 1, "stop_column": 11, "path": "subdir/bad.py", "code": -2, "name": "bad-assignment", "description": "test", "concise_description": "test"}]}' > $TMPDIR/baseline_relative/my_baseline.json && \
 > echo 'baseline = "my_baseline.json"' > $TMPDIR/baseline_relative/pyrefly.toml && \
 > cd $TMPDIR/baseline_relative/subdir && $PYREFLY check bad.py
+ WARN *Pyrefly selected `*` from PATH.* (glob)
  INFO 0 errors
 [0]
 ```
@@ -217,6 +220,8 @@ A later check matches every row of both baselines.
 ```scrut {output_stream: stderr}
 $ cd $TMPDIR/baseline_multi_update && \
 > $PYREFLY check a/x.py b/y.py --error-stale-baseline --summary=none || echo "exit $?" >&2
+ WARN *Pyrefly selected `*` from PATH.* (glob)
+ WARN *Pyrefly selected `*` from PATH.* (glob)
 [0]
 ```
 
@@ -231,6 +236,8 @@ $ mkdir -p $TMPDIR/baseline_multi_one/a $TMPDIR/baseline_multi_one/b && \
 > echo "x: str = 1" > a/x.py && echo "y: str = 1" > b/y.py && \
 > touch a/pyrefly.toml && echo 'baseline = "baseline.json"' > b/pyrefly.toml && \
 > $PYREFLY check a/x.py b/y.py --update-baseline --summary=none --output-format=omit-errors
+ WARN *Pyrefly selected `*` from PATH.* (glob)
+ WARN *Pyrefly selected `*` from PATH.* (glob)
 [1]
 ```
 

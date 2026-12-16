@@ -257,6 +257,11 @@
           "type": "boolean",
           "default": false
         },
+        "disable-path-interpreter-warning": {
+          "description": "Don't warn when a project implicitly selects Python from PATH.",
+          "type": "boolean",
+          "default": false
+        },
         "typeshed-path": {
           "description": "Override the version of typeshed that's being used for type checking. The provided path should point to the root of typeshed.",
           "type": "string"

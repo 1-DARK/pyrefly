@@ -7,6 +7,7 @@ $ mkdir $TMPDIR/test && echo "" > $TMPDIR/test/empty.py && \
 > echo -e "project_includes = [\"$TMPDIR/test/empty.py\"]\nsite_package_path = [\"$TMPDIR/test/abcd\"]\nsearch_path = [\"$TMPDIR/test/efgh\"]" > $TMPDIR/test/pyrefly.toml && \
 > $PYREFLY check -c $TMPDIR/test/pyrefly.toml --python-version 3.13.0
  INFO Checking project configured at `*/pyrefly.toml` (glob)
+ WARN *Pyrefly selected `*` from PATH.* (glob)
  WARN */pyrefly.toml: Invalid site-packages-path: */abcd` does not exist (glob)
  WARN */pyrefly.toml: Invalid search-path: */efgh` does not exist (glob)
  INFO * errors* (glob)
@@ -79,6 +80,7 @@ Configuration at `*/full/pyrefly.toml` (glob)
 
 ```scrut {output_stream: stderr}
 $ echo "x: str = 0" > $TMPDIR/oops.py && echo "errors = { bad-assignment = false }" > $TMPDIR/pyrefly.toml && $PYREFLY check -c $TMPDIR/pyrefly.toml $TMPDIR/oops.py && rm $TMPDIR/pyrefly.toml
+ WARN *Pyrefly selected `*` from PATH.* (glob)
  INFO 0 errors
 [0]
 ```
@@ -95,6 +97,7 @@ $ mkdir $TMPDIR/replace_with_any && \
 > printf 'class Exported: ...\n' > $TMPDIR/replace_with_any/module.py && \
 > printf 'from typing import Any, assert_type\nfrom module import Exported, Missing\n\nassert_type(Exported, Any)\nassert_type(Missing, Any)\n' > $TMPDIR/replace_with_any/main.py && \
 > $PYREFLY check -c $TMPDIR/replace_with_any/pyrefly.toml --python-version 3.13.0 --output-format=min-text $TMPDIR/replace_with_any/main.py
+ WARN *Pyrefly selected `*` from PATH.* (glob)
  INFO 0 errors
 [0]
 ```
@@ -107,6 +110,7 @@ $ mkdir $TMPDIR/replace_bound && \
 > printf 'class Foo: ...\n' > $TMPDIR/replace_bound/module.py && \
 > printf 'from typing import TypeVar\nfrom module import Foo\n\nT = TypeVar("T", bound=Foo)\n\ndef f(arg: T) -> T:\n    arg.method()\n    return arg\n' > $TMPDIR/replace_bound/main.py && \
 > $PYREFLY check -c $TMPDIR/replace_bound/pyrefly.toml --output-format=min-text $TMPDIR/replace_bound/main.py
+ WARN *Pyrefly selected `*` from PATH.* (glob)
  INFO 0 errors
 [0]
 ```
@@ -161,6 +165,7 @@ $ mkdir $TMPDIR/required_version && \
 > cd $TMPDIR/required_version && $PYREFLY check --output-format=min-text
  INFO Checking project configured at `*/pyrefly.toml` (glob)
 ERROR */pyrefly.toml: Pyrefly * does not satisfy `required-version = "<0"` (glob)
+ WARN *Pyrefly selected `*` from PATH.* (glob)
 Fatal configuration error
 [4]
 ```
@@ -170,6 +175,7 @@ With several files to check, the check also stops before checking any file.
 ```scrut {output_stream: stderr}
 $ cd $TMPDIR/required_version && $PYREFLY check a.py b.py --output-format=min-text
 ERROR */pyrefly.toml: Pyrefly * does not satisfy `required-version = "<0"` (glob)
+ WARN *Pyrefly selected `*` from PATH.* (glob)
 Fatal configuration error
 [4]
 ```
@@ -183,6 +189,7 @@ $ mkdir $TMPDIR/only_cannot_be_empty && \
 > cd $TMPDIR/only_cannot_be_empty && $PYREFLY check --config empty_only.toml
  INFO Checking project configured at `*/empty_only.toml` (glob)
 ERROR */empty_only.toml: a config with a value is required for `only` (glob)
+ WARN *Pyrefly selected `*` from PATH.* (glob)
 Fatal configuration error
 [1]
 ```

@@ -149,6 +149,10 @@ pub struct EnvironmentArgs {
     )]
     disable_pythonpath_warning: Option<bool>,
 
+    /// Don't warn when a project implicitly selects Python from PATH.
+    #[arg(long, default_missing_value = "true", require_equals = true, num_args = 0..=1)]
+    disable_path_interpreter_warning: Option<bool>,
+
     /// Override the bundled typeshed with a custom path.
     #[arg(long, value_parser = absolute_path_parser)]
     typeshed_path: Option<PathBuf>,
@@ -182,6 +186,7 @@ impl EnvironmentArgs {
             skip_interpreter_query,
             run_python_for_environment,
             disable_pythonpath_warning,
+            disable_path_interpreter_warning,
             typeshed_path,
             module_names,
             loaded_module_names: _,
@@ -201,6 +206,7 @@ impl EnvironmentArgs {
             || *skip_interpreter_query
             || *run_python_for_environment
             || disable_pythonpath_warning.is_some()
+            || disable_path_interpreter_warning.is_some()
             || typeshed_path.is_some()
             || module_names.is_some()
     }
@@ -265,6 +271,9 @@ impl EnvironmentArgs {
         }
         if let Some(x) = &self.disable_pythonpath_warning {
             config.disable_pythonpath_warning = *x;
+        }
+        if let Some(x) = self.disable_path_interpreter_warning {
+            config.disable_path_interpreter_warning = x;
         }
         if self.skip_interpreter_query {
             config.interpreters.run_python_for_environment = false;

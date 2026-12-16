@@ -157,6 +157,7 @@ $ $PYREFLY snippet "x: int = 'hello'" --output-format=code-climate
 
 ```scrut {output_stream: stderr}
 $ echo "python_version = \"3.11\"" > pyrefly.toml && $PYREFLY snippet "x: int = 42" --config pyrefly.toml
+ WARN *Pyrefly selected `*` from PATH.* (glob)
  INFO 0 errors
 [0]
 ```
@@ -170,6 +171,7 @@ is passed, `pyrefly snippet` should discover and use it — the same way
 ```scrut {output_stream: stderr}
 $ echo 'errors = { bad-assignment = false }' > $TMPDIR/pyrefly.toml && cd $TMPDIR && \
 > $PYREFLY snippet "x: int = 'hello'"
+ WARN *Pyrefly selected `*` from PATH.* (glob)
  INFO 0 errors
 [0]
 ```

@@ -219,3 +219,17 @@ $ echo "disable-pythonpath-warning = true" > $TMPDIR/pythonpath/pyrefly.toml && 
  INFO 0 errors* (glob)
 [0]
 ```
+
+## Projects can suppress the implicit PATH warning without changing interpreter selection
+
+```scrut {output_stream: stderr}
+$ PATH_PROJECT=$(mktemp -d -p /tmp path-warning.XXXXXX) && \
+> touch "$PATH_PROJECT/pyrefly.toml" "$PATH_PROJECT/main.py" && cd "$PATH_PROJECT" && \
+> env -u VIRTUAL_ENV -u CONDA_PREFIX -u PYTHONPATH "$PYREFLY" check main.py && \
+> printf 'disable-path-interpreter-warning = true\n' > pyrefly.toml && \
+> env -u VIRTUAL_ENV -u CONDA_PREFIX -u PYTHONPATH "$PYREFLY" check main.py
+ WARN */pyrefly.toml: Pyrefly selected `*` from PATH. Other shells may select a different Python interpreter. If this is intentional, set `disable-path-interpreter-warning = true` or pass `--disable-path-interpreter-warning` to silence this warning. (glob)
+ INFO 0 errors* (glob)
+ INFO 0 errors* (glob)
+[0]
+```
