@@ -376,10 +376,12 @@ impl<'a> BindingsBuilder<'a> {
                 .map(|comment| comment.range);
             may_have_legacy_tparams |=
                 base_comment_range.is_some() || matches!(base, Expr::Subscript(_));
-            self.ensure_type_with_usage(
-                &mut base,
-                &mut Usage::Static(StaticUsage::Value, Evaluation::Eager),
-            );
+            self.with_evaluated_types(|this| {
+                this.ensure_type_with_usage(
+                    &mut base,
+                    &mut Usage::Static(StaticUsage::Value, Evaluation::Eager),
+                )
+            });
 
             if let Some(comment_range) = base_comment_range {
                 self.shape_declarations
@@ -442,7 +444,9 @@ impl<'a> BindingsBuilder<'a> {
                 {
                     // TypedDict's `extra_items` keyword is a type expression.
                     may_have_legacy_tparams = true;
-                    self.ensure_type(&mut keyword.value, Evaluation::Eager);
+                    self.with_evaluated_types(|this| {
+                        this.ensure_type(&mut keyword.value, Evaluation::Eager)
+                    });
                 } else {
                     self.ensure_expr(&mut keyword.value, class_object.usage());
                 }

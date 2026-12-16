@@ -5,6 +5,8 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use std::mem;
+
 use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_graph::index::Idx;
 use pyrefly_python::ast::Ast;
@@ -1310,6 +1312,16 @@ impl<'a> BindingsBuilder<'a> {
         self.bind_shape_comment(x, written_range, usage);
     }
 
+    /// Run `bind` on type expressions that Python evaluates where they appear, as it does a
+    /// class's bases and a function's annotations, so that their operations record where they
+    /// may raise unless they are postponed (see `ensure_type_impl`).
+    pub(crate) fn with_evaluated_types<R>(&mut self, bind: impl FnOnce(&mut Self) -> R) -> R {
+        let evaluated = mem::replace(&mut self.evaluated_types, true);
+        let result = bind(self);
+        self.evaluated_types = evaluated;
+        result
+    }
+
     pub(crate) fn ensure_type_impl(
         &mut self,
         x: &mut Expr,
@@ -1347,6 +1359,25 @@ impl<'a> BindingsBuilder<'a> {
                 ErrorKind::InvalidAnnotation,
                 "`ProxyMethod` is only valid as a direct class member annotation".to_owned(),
             );
+        }
+        // An evaluated type expression raises where a value would (see `ensure_expr`): a name's
+        // read before its lookup marks the name set, and any other operation once its operands
+        // are evaluated. Reading an attribute, subscripting a type or joining two types raises
+        // only for a broken type, so it is assumed not to.
+        let evaluated = self.evaluated_types && !usage.is_postponed();
+        let raise = match x {
+            _ if !evaluated => Raise::Never,
+            Expr::Name(_) => self.operation_raise(x),
+            Expr::Attribute(_) | Expr::Subscript(_) | Expr::BinOp(_)
+                if self.scopes.in_raise_region() =>
+            {
+                Raise::Assumed
+            }
+            _ => Raise::Never,
+        };
+        let is_name = matches!(x, Expr::Name(_));
+        if is_name {
+            self.scopes.raise_point(Op::Expression(raise));
         }
         match x {
             Expr::Name(x) => {
@@ -1467,6 +1498,10 @@ impl<'a> BindingsBuilder<'a> {
                     Usage::Static(..) => usage.as_static_value(),
                     ref u => u.clone(),
                 };
+                if evaluated {
+                    let read = self.operation_raise(&Expr::Name(base.clone()));
+                    self.scopes.raise_point(Op::Expression(read));
+                }
                 self.ensure_name(&Ast::expr_name_identifier(base), &mut attr_value_usage);
             }
             Expr::BinOp(ExprBinOp {
@@ -1522,6 +1557,9 @@ impl<'a> BindingsBuilder<'a> {
             _ => x.recurse_mut(&mut |x| {
                 self.ensure_type_impl(x, in_shape_string, usage, allow_proxy_method)
             }),
+        }
+        if !is_name {
+            self.scopes.raise_point(Op::Expression(raise));
         }
     }
 

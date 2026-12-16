@@ -1384,6 +1384,94 @@ def decorated_function() -> None:
 "#,
 );
 
+// The bases of a class statement and the annotations of a `def` statement, unless they are
+// postponed, are evaluated where they appear, so reading a name, reading an attribute and
+// subscripting a type there raise before the header's later assignment expressions run.
+testcase!(
+    test_definition_type_expressions_raise,
+    r#"
+from typing import Literal, assert_type
+
+class Flagged:
+    def __init_subclass__(cls, flag: int) -> None: ...
+
+class Types:
+    Base = Flagged
+    Item = int
+
+def g() -> None: ...
+
+def base_attribute() -> None:
+    n = 0
+    try:
+        class C(Types.Base, flag=(n := 3)): ...
+    except Exception:
+        assert_type(n, Literal[0, 3])
+
+def base_name(present: bool) -> None:
+    n = 0
+    if present:
+        Base = Flagged
+    try:
+        class C(Base, flag=(n := 3)): ...
+    except Exception:
+        assert_type(n, Literal[0, 3])
+
+def parameter_annotation() -> None:
+    x = 0
+    try:
+        def f(a: Types.Item = (x := 1)) -> None: ...
+        x = 2
+        g()
+    except Exception:
+        assert_type(x, Literal[1, 2])
+
+def return_annotation() -> None:
+    x = 0
+    try:
+        def f(a: int = (x := 1)) -> list[int]: ...
+        x = 2
+        g()
+    except Exception:
+        assert_type(x, Literal[1, 2])
+"#,
+);
+
+// Postponed annotations are not evaluated where they appear, so they raise nothing there. A class
+// statement's bases are evaluated where they appear even then.
+testcase!(
+    test_postponed_annotations_do_not_raise,
+    r#"
+from __future__ import annotations
+from typing import Literal, assert_type
+
+class Flagged:
+    def __init_subclass__(cls, flag: int) -> None: ...
+
+class Types:
+    Base = Flagged
+    Item = int
+
+def g() -> None: ...
+
+def annotation() -> None:
+    x = 0
+    try:
+        def f(a: Types.Item = (x := 1)) -> list[Types.Item]: ...
+        x = 2
+        g()
+    except Exception:
+        assert_type(x, Literal[2])
+
+def base_attribute() -> None:
+    n = 0
+    try:
+        class C(Types.Base, flag=(n := 3)): ...
+    except Exception:
+        assert_type(n, Literal[0, 3])
+"#,
+);
+
 // Leaving an `except ... as e` clause deletes `e`, also when the clause raises, so the `finally`
 // body or the enclosing handler that the clause's exception reaches sees `e` unset. A `finally`
 // body inside the clause runs before the deletion.

@@ -338,7 +338,8 @@ pub(crate) fn pattern_may_raise(x: &Pattern) -> bool {
 /// the `try` statement does not see its writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Op {
-    /// An expression's own operation, once its operands are evaluated (see `raise_flags`).
+    /// An expression's own operation, once its operands are evaluated (see `raise_flags`, and
+    /// `BindingsBuilder::ensure_type_impl` for a type expression).
     Expression(Raise),
     /// Testing the truth of a value whose test may raise (see `RaiseFlags::truth_test`).
     TruthTest,

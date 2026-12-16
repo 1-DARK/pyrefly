@@ -786,7 +786,8 @@ impl<'a> BindingsBuilder<'a> {
         class_key: Option<Idx<KeyClass>>,
         override_func: Option<Idx<KeyUndecoratedFunction>>,
     ) -> (TextRange, Idx<KeyAnnotation>) {
-        self.ensure_type(&mut x, self.annotation_evaluation());
+        let evaluation = self.annotation_evaluation();
+        self.with_evaluated_types(|this| this.ensure_type(&mut x, evaluation));
         (
             x.range(),
             self.insert_binding(
@@ -844,7 +845,8 @@ impl<'a> BindingsBuilder<'a> {
         let mut parameter_annotations = Vec::new();
         for (param, _) in Ast::parameters_iter_mut(&mut x.parameters) {
             if !ignore_annotations && let Some(annotation) = param.annotation.as_deref_mut() {
-                self.ensure_type(annotation, self.annotation_evaluation());
+                let evaluation = self.annotation_evaluation();
+                self.with_evaluated_types(|this| this.ensure_type(annotation, evaluation));
                 // `bind_function_param` binds the annotation under this key.
                 parameter_annotations.push(
                     self.idx_for_promise(KeyAnnotation::Annotation(ShortIdentifier::new(

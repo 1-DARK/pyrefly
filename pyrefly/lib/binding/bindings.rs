@@ -676,6 +676,9 @@ pub(crate) struct BindingsBuilder<'a> {
     pub(crate) scopes: Scopes,
     /// Active only in candidate class bodies, including their parameter-default scopes.
     pub(crate) track_classmethod_uses: bool,
+    /// Whether the type expressions being bound are evaluated where they appear (see
+    /// `BindingsBuilder::with_evaluated_types`).
+    pub(crate) evaluated_types: bool,
     table: BindingTable,
     reads: ReadTable,
     pub(crate) check_unannotated_defs: bool,
@@ -1407,6 +1410,7 @@ impl Bindings {
             has_docstring: Ast::has_docstring(&x),
             scopes: Scopes::module(x.range, enable_trace, module_info.path().is_interface()),
             track_classmethod_uses: false,
+            evaluated_types: false,
             table: Default::default(),
             reads: Default::default(),
             check_unannotated_defs,
