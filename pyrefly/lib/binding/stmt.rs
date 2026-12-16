@@ -31,6 +31,8 @@ use pyrefly_types::type_var::RestrictionKind;
 use pyrefly_types::types::AnyStyle;
 use ruff_python_ast::Arguments;
 use ruff_python_ast::AtomicNodeIndex;
+use ruff_python_ast::BoolOp;
+use ruff_python_ast::Comprehension;
 use ruff_python_ast::ExceptHandler;
 use ruff_python_ast::Expr;
 use ruff_python_ast::ExprCall;
@@ -44,6 +46,10 @@ use ruff_python_ast::ExprTuple;
 use ruff_python_ast::ExprUnaryOp;
 use ruff_python_ast::Identifier;
 use ruff_python_ast::Parameters;
+use ruff_python_ast::Pattern;
+use ruff_python_ast::PatternMatchAs;
+use ruff_python_ast::PatternMatchMapping;
+use ruff_python_ast::PatternMatchStar;
 use ruff_python_ast::Stmt;
 use ruff_python_ast::StmtAssign;
 use ruff_python_ast::StmtFor;
@@ -53,7 +59,9 @@ use ruff_python_ast::StmtWhile;
 use ruff_python_ast::UnaryOp;
 use ruff_python_ast::name::Name;
 use ruff_python_ast::visitor::Visitor;
+use ruff_python_ast::visitor::walk_except_handler;
 use ruff_python_ast::visitor::walk_expr;
+use ruff_python_ast::visitor::walk_pattern;
 use ruff_python_ast::visitor::walk_stmt;
 use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
@@ -263,32 +271,141 @@ fn expr_may_raise(x: &Expr) -> bool {
 /// comprehension targets, class-level names) are collected as well, which only gives a name of
 /// the enclosing scope with the same name an eager key that collapses to a `Forward`. A walrus
 /// target in a comprehension binds in the enclosing scope, so it is a real write.
-#[derive(Default)]
 pub(crate) struct LoopMentions {
+    sys_info: SysInfo,
     /// The names of the loops being walked, innermost last.
-    open: Vec<SmallSet<Name>>,
+    open: Vec<OpenLoop>,
     /// The names of the loops walked, by loop range.
-    walked: UnorderedMap<TextRange, SmallSet<Name>>,
+    walked: UnorderedMap<TextRange, LoopNames>,
+    /// How many function, class and lambda bodies the walk is in.
+    nested_scopes: usize,
+    /// How many comprehensions the walk is in, in the innermost of those bodies or the loop's
+    /// own scope.
+    comprehensions: usize,
+    /// How many pieces of code that the binder skips because of the configuration the walk is in
+    /// (see `LoopNames::bound`).
+    ruled_out: usize,
+}
+
+/// The names a loop mentions (see `LoopMentions`).
+#[derive(Default)]
+pub(crate) struct LoopNames {
+    pub(crate) mentioned: SmallSet<Name>,
+    /// The names that the loop's test or body binds in the loop's own scope: the targets of
+    /// assignments, `for` and `with` statements and walruses, and the names of definitions,
+    /// imports, `except` clauses and capture patterns, outside the code that never runs under the
+    /// configuration, which the binder skips or binds on paths that it does not reach: the suite
+    /// of an `if` clause whose test the configuration makes false, the clauses after one whose
+    /// test it makes true, the operands of a boolean operation after one whose value it makes
+    /// decide the operation, and the branch of a conditional expression that it rules out. The
+    /// test of a clause that it rules out still runs. Only such a name may be set on a back edge
+    /// to the loop's head, while the path entering the loop left it unset.
+    pub(crate) bound: SmallSet<Name>,
+}
+
+/// A loop being walked (see `LoopMentions`).
+struct OpenLoop {
+    names: LoopNames,
+    /// How many function, class and lambda bodies the loop is in.
+    nested_scopes: usize,
 }
 
 impl LoopMentions {
-    fn walk_loop(&mut self, range: TextRange, walk: impl FnOnce(&mut Self)) {
-        self.open.push(SmallSet::new());
-        walk(self);
-        let names = self.open.pop().unwrap();
-        if let Some(enclosing) = self.open.last_mut() {
-            enclosing.extend(names.iter().cloned());
+    pub(crate) fn new(sys_info: SysInfo) -> Self {
+        Self {
+            sys_info,
+            open: Vec::new(),
+            walked: UnorderedMap::new(),
+            nested_scopes: 0,
+            comprehensions: 0,
+            ruled_out: 0,
         }
+    }
+
+    /// Walk the code of a loop: `body` (its test and body), and then its `else` clause, which runs
+    /// once the loop is over, so what it binds does not reach the loop's head.
+    fn walk_loop(
+        &mut self,
+        range: TextRange,
+        body: impl FnOnce(&mut Self),
+        orelse: impl FnOnce(&mut Self),
+    ) {
+        let mut names = self.within(body);
+        names.mentioned.extend(self.within(orelse).mentioned);
         self.walked.insert(range, names);
+    }
+
+    /// The names that `walk` finds, which join those of the loop enclosing it: all the names it
+    /// mentions, and the names it binds if it is in the same scope.
+    fn within(&mut self, walk: impl FnOnce(&mut Self)) -> LoopNames {
+        self.open.push(OpenLoop {
+            names: LoopNames::default(),
+            nested_scopes: self.nested_scopes,
+        });
+        walk(self);
+        let open = self.open.pop().unwrap();
+        if let Some(enclosing) = self.open.last_mut() {
+            enclosing
+                .names
+                .mentioned
+                .extend(open.names.mentioned.iter().cloned());
+            if enclosing.nested_scopes == open.nested_scopes {
+                enclosing
+                    .names
+                    .bound
+                    .extend(open.names.bound.iter().cloned());
+            }
+        }
+        open.names
+    }
+
+    /// Record a binding of `name` in the scope that the walk is in.
+    fn bind(&mut self, name: &Name) {
+        if self.ruled_out == 0
+            && let Some(open) = self.open.last_mut()
+            && open.nested_scopes == self.nested_scopes
+        {
+            open.names.bound.insert(name.clone());
+        }
+    }
+
+    /// Walk code that the binder skips if `ruled_out` (see `LoopNames::bound`).
+    fn ruled_out_if(&mut self, ruled_out: bool, walk: impl FnOnce(&mut Self)) {
+        self.ruled_out += usize::from(ruled_out);
+        walk(self);
+        self.ruled_out -= usize::from(ruled_out);
+    }
+
+    /// Walk the body of a function, a class or a lambda, which is a scope of its own.
+    fn nested(&mut self, walk: impl FnOnce(&mut Self)) {
+        self.nested_scopes += 1;
+        walk(self);
+        self.nested_scopes -= 1;
+    }
+
+    /// Walk a comprehension, whose first iterable the enclosing scope evaluates, and whose
+    /// targets, tests and other iterables are in its own scope, with its `elements`.
+    fn comprehension(&mut self, generators: &[Comprehension], elements: impl FnOnce(&mut Self)) {
+        if let Some(first) = generators.first() {
+            self.visit_expr(&first.iter);
+        }
+        self.comprehensions += 1;
+        for (i, generator) in generators.iter().enumerate() {
+            if i > 0 {
+                self.visit_expr(&generator.iter);
+            }
+            self.visit_expr(&generator.target);
+            for test in &generator.ifs {
+                self.visit_expr(test);
+            }
+        }
+        elements(self);
+        self.comprehensions -= 1;
     }
 
     /// The names the loop `range` mentions, walking `walk_loop` for it unless the walk of an
     /// enclosing loop already found them.
-    pub(crate) fn take(
-        &mut self,
-        range: TextRange,
-        walk: impl FnOnce(&mut Self),
-    ) -> SmallSet<Name> {
+    pub(crate) fn take(&mut self, range: TextRange, walk: impl FnOnce(&mut Self)) -> LoopNames {
         if let Some(names) = self.walked.remove(&range) {
             return names;
         }
@@ -307,18 +424,22 @@ impl LoopMentions {
         // out of its phis.
         self.visit_expr(&x.target);
         self.visit_expr(&x.iter);
-        self.walk_loop(x.range, |this| {
-            this.visit_body(&x.body);
-            this.visit_body(&x.orelse);
-        });
+        self.walk_loop(
+            x.range,
+            |this| this.visit_body(&x.body),
+            |this| this.visit_body(&x.orelse),
+        );
     }
 
     fn walk_while(&mut self, x: &StmtWhile) {
-        self.walk_loop(x.range, |this| {
-            this.visit_expr(&x.test);
-            this.visit_body(&x.body);
-            this.visit_body(&x.orelse);
-        });
+        self.walk_loop(
+            x.range,
+            |this| {
+                this.visit_expr(&x.test);
+                this.visit_body(&x.body);
+            },
+            |this| this.visit_body(&x.orelse),
+        );
     }
 }
 
@@ -327,17 +448,182 @@ impl<'a> Visitor<'a> for LoopMentions {
         match stmt {
             Stmt::For(x) => self.walk_for(x),
             Stmt::While(x) => self.walk_while(x),
+            Stmt::FunctionDef(x) => {
+                self.bind(&x.name.id);
+                for decorator in &x.decorator_list {
+                    self.visit_decorator(decorator);
+                }
+                if let Some(type_params) = &x.type_params {
+                    self.visit_type_params(type_params);
+                }
+                self.visit_parameters(&x.parameters);
+                if let Some(returns) = &x.returns {
+                    self.visit_annotation(returns);
+                }
+                self.nested(|this| this.visit_body(&x.body));
+            }
+            Stmt::ClassDef(x) => {
+                self.bind(&x.name.id);
+                for decorator in &x.decorator_list {
+                    self.visit_decorator(decorator);
+                }
+                if let Some(type_params) = &x.type_params {
+                    self.visit_type_params(type_params);
+                }
+                if let Some(arguments) = &x.arguments {
+                    self.visit_arguments(arguments);
+                }
+                self.nested(|this| this.visit_body(&x.body));
+            }
+            // `import a.b` binds `a`.
+            Stmt::Import(x) => {
+                for alias in &x.names {
+                    match &alias.asname {
+                        Some(asname) => self.bind(&asname.id),
+                        None => self.bind(&Name::new(
+                            alias
+                                .name
+                                .split_once('.')
+                                .map_or(alias.name.as_str(), |(first, _)| first),
+                        )),
+                    }
+                }
+            }
+            // A star import binds names that the walk cannot see, and only at a module's top
+            // level.
+            Stmt::ImportFrom(x) => {
+                for alias in &x.names {
+                    if alias.name.as_str() != "*" {
+                        self.bind(&alias.asname.as_ref().unwrap_or(&alias.name).id);
+                    }
+                }
+            }
+            // An annotation alone binds no value.
+            Stmt::AnnAssign(x) if x.value.is_none() => {
+                self.visit_annotation(&x.annotation);
+                match &*x.target {
+                    Expr::Name(name) => {
+                        if let Some(open) = self.open.last_mut() {
+                            open.names.mentioned.insert(name.id.clone());
+                        }
+                    }
+                    target => self.visit_expr(target),
+                }
+            }
+            Stmt::If(x) => {
+                // The binder binds each test up to the first one that this configuration makes
+                // true, after which no clause is reached, and the suite of each of those clauses
+                // whose test it does not make false.
+                let mut reached = true;
+                for (_, test, body) in Ast::if_branches(x) {
+                    let value = if reached {
+                        test.map_or(Some(true), |test| self.sys_info.evaluate_bool(test))
+                    } else {
+                        Some(false)
+                    };
+                    if let Some(test) = test {
+                        self.ruled_out_if(!reached, |walk| walk.visit_expr(test));
+                    }
+                    self.ruled_out_if(value == Some(false), |walk| walk.visit_body(body));
+                    reached &= value != Some(true);
+                }
+            }
             _ => walk_stmt(self, stmt),
         }
     }
 
     fn visit_expr(&mut self, expr: &'a Expr) {
-        if let Expr::Name(name) = expr
-            && let Some(names) = self.open.last_mut()
-        {
-            names.insert(name.id.clone());
+        match expr {
+            Expr::Name(name) => {
+                if let Some(open) = self.open.last_mut() {
+                    open.names.mentioned.insert(name.id.clone());
+                }
+                if name.ctx == ExprContext::Store && self.comprehensions == 0 {
+                    self.bind(&name.id);
+                }
+            }
+            // A walrus in a comprehension binds in the scope that contains the comprehension.
+            Expr::Named(x) => {
+                if let Expr::Name(target) = &*x.target {
+                    self.bind(&target.id);
+                }
+            }
+            Expr::Lambda(x) => {
+                if let Some(parameters) = &x.parameters {
+                    self.visit_parameters(parameters);
+                }
+                self.nested(|this| this.visit_expr(&x.body));
+                return;
+            }
+            Expr::ListComp(x) => {
+                self.comprehension(&x.generators, |this| this.visit_expr(&x.elt));
+                return;
+            }
+            Expr::SetComp(x) => {
+                self.comprehension(&x.generators, |this| this.visit_expr(&x.elt));
+                return;
+            }
+            Expr::Generator(x) => {
+                self.comprehension(&x.generators, |this| this.visit_expr(&x.elt));
+                return;
+            }
+            Expr::DictComp(x) => {
+                self.comprehension(&x.generators, |this| {
+                    if let Some(key) = &x.key {
+                        this.visit_expr(key);
+                    }
+                    this.visit_expr(&x.value);
+                });
+                return;
+            }
+            // The binder binds the operands after one whose value decides the operation on a path
+            // that it does not reach (see `bind_bool_op_operands`).
+            Expr::BoolOp(x) => {
+                let deciding = match x.op {
+                    BoolOp::And => Some(false),
+                    BoolOp::Or => Some(true),
+                };
+                let mut decided = false;
+                for value in &x.values {
+                    self.ruled_out_if(decided, |walk| walk.visit_expr(value));
+                    decided |= self.sys_info.evaluate_bool(value) == deciding;
+                }
+                return;
+            }
+            Expr::If(x) => {
+                self.visit_expr(&x.test);
+                let value = self.sys_info.evaluate_bool_with_sys_info(&x.test);
+                self.ruled_out_if(value == Some(false), |walk| walk.visit_expr(&x.body));
+                self.ruled_out_if(value == Some(true), |walk| walk.visit_expr(&x.orelse));
+                return;
+            }
+            _ => {}
         }
         walk_expr(self, expr);
+    }
+
+    fn visit_except_handler(&mut self, handler: &'a ExceptHandler) {
+        let ExceptHandler::ExceptHandler(x) = handler;
+        if let Some(name) = &x.name {
+            self.bind(&name.id);
+        }
+        walk_except_handler(self, handler);
+    }
+
+    fn visit_pattern(&mut self, pattern: &'a Pattern) {
+        match pattern {
+            Pattern::MatchAs(PatternMatchAs {
+                name: Some(name), ..
+            })
+            | Pattern::MatchStar(PatternMatchStar {
+                name: Some(name), ..
+            })
+            | Pattern::MatchMapping(PatternMatchMapping {
+                rest: Some(name), ..
+            }) => self.bind(&name.id),
+            _ => {}
+        }
+        walk_pattern(self, pattern);
     }
 }
 
@@ -1944,19 +2230,14 @@ impl<'a> BindingsBuilder<'a> {
                 // Note that we set up the loop *after* the header is fully bound, because the
                 // loop iterator is only evaluated once before the loop begins. But the loop header
                 // targets - which get re-bound each iteration - are excluded from the loop Phi logic.
-                let mut mentioned = self
+                let mut names = self
                     .loop_mentions
                     .take(x.range, |mentions| mentions.walk_for(&x));
-                mentioned.extend(self.names_bound_in(&x.body));
-                let body_end = x
-                    .body
-                    .last()
-                    .map_or(x.range.end(), |stmt| stmt.range().end());
+                names.mentioned.extend(self.names_bound_in(&x.body));
                 self.setup_loop(
                     x.range,
-                    body_end,
                     &loop_header_targets,
-                    &mentioned,
+                    &names,
                     Retest {
                         may_raise: iteration_may_raise || store_may_raise,
                         names: Vec::new(),
@@ -1975,22 +2256,20 @@ impl<'a> BindingsBuilder<'a> {
                 if static_test == Some(false) {
                     self.skip_suite(&x.body, test_is_environment_independent);
                 }
-                let mut mentioned = self
+                let mut names = self
                     .loop_mentions
                     .take(x.range, |mentions| mentions.walk_while(&x));
-                mentioned.extend(self.names_bound_in(&x.body));
+                names.mentioned.extend(self.names_bound_in(&x.body));
                 // The test is evaluated again after each pass through the body.
-                let (may_raise, names) = condition_raises(&x.test);
-                let body_end = x
-                    .body
-                    .last()
-                    .map_or(x.range.end(), |stmt| stmt.range().end());
+                let (may_raise, retested) = condition_raises(&x.test);
                 self.setup_loop(
                     x.range,
-                    body_end,
                     &SmallSet::new(),
-                    &mentioned,
-                    Retest { may_raise, names },
+                    &names,
+                    Retest {
+                        may_raise,
+                        names: retested,
+                    },
                 );
                 // Note that it is important we ensure *after* we set up the loop, so that both the
                 // narrowing and type checking are aware that the test might be impacted by changes

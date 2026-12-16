@@ -2178,6 +2178,166 @@ def deleted_and_not_set_in_loop(items: list[int]) -> None:
 "#,
 );
 
+// A name that the path entering a loop leaves unset is unset at the loop's head unless the loop's
+// test or body binds it in the loop's own scope, so that a back edge may carry a value of it (see
+// `test_name_bound_only_after_loop_is_unset_in_loop`). A binding in its `else` clause, in a nested
+// scope, as a comprehension's target, or in code that never runs under the configuration does not
+// count: a suite that the configuration rules out, an `if` clause after one whose test it makes
+// true, an operand of a boolean operation after one whose value decides the operation, and the
+// branch of a conditional expression that it rules out.
+// A read in the loop that reports the name gives the back edges no value of it, so the name is also
+// unset after the loop, even one that always runs.
+testcase!(
+    test_name_unset_entering_loop_and_not_bound_in_it,
+    r#"
+import sys
+
+def bound_in_nested_function(items: list[int]) -> None:
+    state: int
+    for _ in items:
+        print(state)  # E: `state` is uninitialized
+        def inner() -> None:
+            state = 1
+    state = 2
+
+def bound_in_else_clause(items: list[int]) -> None:
+    state: int
+    for _ in items:
+        print(state)  # E: `state` is uninitialized
+    else:
+        state = 1
+
+def bound_as_comprehension_target(items: list[int]) -> None:
+    state: int
+    for _ in items:
+        print(state)  # E: `state` is uninitialized
+        print([state for state in items])
+    state = 1
+
+def bound_in_ruled_out_suite(items: list[int]) -> None:
+    state: int
+    for _ in items:
+        print(state)  # E: `state` is uninitialized
+        if sys.version_info < (3, 0):
+            state = 1
+    state = 2
+
+def bound_in_test_after_chosen_clause(items: list[int]) -> None:
+    state: int
+    for _ in items:
+        print(state)  # E: `state` is uninitialized
+        if sys.version_info >= (3, 0):
+            pass
+        elif (state := len(items)) > 0:
+            pass
+    state = 2
+
+def bound_after_deciding_operand(items: list[int]) -> None:
+    state: int
+    for _ in items:
+        print(state)  # E: `state` is uninitialized
+        print(False and (state := len(items)))
+        if sys.version_info < (3, 0) and (state := len(items)):
+            pass
+        if sys.version_info >= (3, 0) or (state := len(items)):
+            pass
+        if (False and (state := len(items))) or len(items):
+            pass
+    state = 2
+
+def bound_in_ruled_out_branch(items: list[int]) -> None:
+    state: int
+    for _ in items:
+        print(state)  # E: `state` is uninitialized
+        print((state := len(items)) if sys.version_info < (3, 0) else 0)
+    state = 2
+
+def returned_before_loop(flag: bool, items: list[int]) -> None:
+    if flag:
+        state = 1
+        return
+    for _ in items:
+        print(state)  # E: `state` is uninitialized
+    print(state)  # E: `state` is uninitialized
+
+def returned_before_loop_that_runs(flag: bool) -> None:
+    if flag:
+        state = 1
+        return
+    for _ in range(3):
+        print(state)  # E: `state` is uninitialized
+    print(state)  # E: `state` is uninitialized
+"#,
+);
+
+// A name that a loop's test or body binds may be set at the loop's head on a back edge, whatever
+// binds it: a walrus in the loop's test or in a comprehension, a definition or an import. The test
+// of an `if` clause whose suite the configuration rules out still runs, and so does an operand of a
+// boolean operation up to one whose value decides the operation.
+testcase!(
+    test_name_unset_entering_loop_and_bound_in_it,
+    r#"
+import sys
+
+def check(value: int) -> bool: ...
+
+def walrus_in_loop_test(items: list[int], flag: bool) -> None:
+    state: int
+    while (flag and check(state)) or (state := len(items)) > 0:  # E: `state` may be uninitialized
+        pass
+
+def walrus_in_comprehension(items: list[int]) -> None:
+    state: int
+    for _ in items:
+        print(state)  # E: `state` may be uninitialized
+        print([(state := item) for item in items])
+
+def definition(items: list[int]) -> None:
+    def state() -> None: ...
+    del state
+    for _ in items:
+        print(state)  # E: `state` may be uninitialized
+        def state() -> None: ...
+
+def imported(items: list[int]) -> None:
+    os: int
+    for _ in items:
+        print(os)  # E: `os` may be uninitialized
+        import os
+
+def walrus_in_ruled_out_test(items: list[int]) -> None:
+    state: int
+    for _ in items:
+        print(state)  # E: `state` may be uninitialized
+        if (state := len(items)) and sys.version_info < (3, 0):
+            pass
+
+def walrus_in_ruled_out_test_without_entry(flag: bool, items: list[int]) -> None:
+    if flag:
+        state = 1
+        return
+    for _ in items:
+        print(state)  # E: `state` may be uninitialized
+        if check(0):
+            pass
+        elif (state := len(items)) and sys.version_info < (3, 0):
+            pass
+
+def walrus_before_deciding_operand(items: list[int]) -> None:
+    state: int
+    for _ in items:
+        print(state)  # E: `state` may be uninitialized
+        if (check(0) and (state := len(items))) or True:
+            pass
+
+def walrus_in_chosen_branch(items: list[int]) -> None:
+    state: int
+    for _ in items:
+        print(state)  # E: `state` may be uninitialized
+        print(0 if sys.version_info < (3, 0) else (state := len(items)))
+"#,
+);
+
 // A name set on some paths before a loop enters it with that value: its head joins the value with
 // what the back edges carry, and an `Any` assignment checks the annotation against the head.
 testcase!(
@@ -2224,9 +2384,10 @@ def f(items: list[Any], flag: bool) -> None:
 );
 
 // A name that no path entering a loop sets, and that no path through the loop gives a value, is
-// unset on every path after the loop, also when the loop runs at least once, and also through a
-// back edge that still holds the head's entry, as a `continue` before any write, or a read that
-// reports the name and then a deletion, does. Where a back edge gives it a value, it may be unset.
+// unset at each read in the loop, since the loop does not bind it, and on every path after the
+// loop, also when the loop runs at least once, and also through a back edge that still holds the
+// head's entry, as a `continue` before any write, or a read that reports the name and then a
+// deletion, does. Where a back edge gives it a value, it may be unset.
 testcase!(
     test_name_no_path_sets_is_unset_after_loop,
     r#"
@@ -2239,7 +2400,7 @@ def returning(flag: bool, other: bool) -> None:
     for _ in range(1):
         if flag:
             continue
-        assert_type(x, Literal[2])  # E: `x` may be uninitialized
+        assert_type(x, Literal[2])  # E: `x` is uninitialized
         if other:
             del x
     assert_type(x, Literal[2])  # E: `x` is uninitialized
@@ -2249,7 +2410,7 @@ def without_continue(flag: bool, other: bool) -> None:
         x = 2
         return
     for _ in range(1):
-        assert_type(x, Literal[2])  # E: `x` may be uninitialized
+        assert_type(x, Literal[2])  # E: `x` is uninitialized
         if other:
             del x
     assert_type(x, Literal[2])  # E: `x` is uninitialized
@@ -2261,7 +2422,7 @@ def raising(flag: bool, other: bool) -> None:
     for _ in range(1):
         if flag:
             continue
-        assert_type(x, Literal[2])  # E: `x` may be uninitialized
+        assert_type(x, Literal[2])  # E: `x` is uninitialized
         if other:
             del x
     assert_type(x, Literal[2])  # E: `x` is uninitialized
@@ -2270,7 +2431,7 @@ def bound_after_loop(flag: bool, other: bool) -> None:
     for _ in range(1):
         if flag:
             continue
-        assert_type(x, Literal[2])  # E: `x` may be uninitialized
+        assert_type(x, Literal[2])  # E: `x` is uninitialized
         if other:
             del x
     assert_type(x, Literal[2])  # E: `x` is uninitialized
@@ -2284,7 +2445,7 @@ def may_run_zero_times(flag: bool, other: bool, items: list[int]) -> None:
     for _ in items:
         if flag:
             continue
-        assert_type(x, Literal[2])  # E: `x` may be uninitialized
+        assert_type(x, Literal[2])  # E: `x` is uninitialized
         if other:
             del x
     assert_type(x, Literal[2])  # E: `x` is uninitialized
@@ -2301,24 +2462,22 @@ def one_back_edge_sets(flag: bool, other: bool) -> None:
 "#,
 );
 
-// A name that a loop never sets, deleted or only declared before the loop and bound again only
-// after it, is unset at every read in the loop. The loop counts as setting a name whose bindings,
-// from the first to the last, span the loop.
+// A name that the path entering a loop leaves unset, and that is bound only after the loop, is
+// unset at every read in the loop.
 testcase!(
-    bug = "The loop never sets `x`, so it is always unset here",
     test_name_bound_only_after_loop_is_unset_in_loop,
     r#"
 def declared(items: list[int]) -> None:
     x: int
     for _ in items:
-        print(x)  # E: `x` may be uninitialized
+        print(x)  # E: `x` is uninitialized
     x = 1
 
 def deleted(items: list[int]) -> None:
     x = 0
     del x
     for _ in items:
-        print(x)  # E: `x` may be uninitialized
+        print(x)  # E: `x` is uninitialized
     x = 1
 "#,
 );

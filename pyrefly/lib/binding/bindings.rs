@@ -1395,7 +1395,7 @@ impl Bindings {
             ShapeComments::default()
         };
         let mut builder = BindingsBuilder {
-            loop_mentions: LoopMentions::default(),
+            loop_mentions: LoopMentions::new(sys_info),
             module_info: module_info.dupe(),
             annotated_metadata_ranges: Vec::new(),
             docstring_type_ranges: Vec::new(),
