@@ -1916,8 +1916,11 @@ Pyrefly reads these files in filename order and adds existing directories relati
 `site-packages` (or uses the absolute path as written). It skips blank lines, comments,
 and duplicate paths, as Python does.
 
-A line starting with `import` followed by a space or tab runs Python code. If Pyrefly
-sees such a line, it queries the interpreter instead of guessing what the code does.
+A line starting with `import` followed by a space or tab runs Python code. If such a line
+refers to the search path (`sys.path`, or a `site` function such as `addsitedir`), Pyrefly
+queries the interpreter instead of guessing what the code does. Pyrefly skips other such
+lines, such as the import hooks of coverage tools and editable installs, which leave the
+search path unchanged.
 Python runs its startup hooks, then Pyrefly reads the resulting search path. This
 preserves changes such as a hook putting a directory ahead of other import locations.
 With `--verbose`, Pyrefly logs why it used the interpreter, how long the query took,

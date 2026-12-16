@@ -252,7 +252,10 @@ fn add_pth_paths(site: &Path, file: &Path, paths: &mut Vec<PathBuf>) -> Option<(
             continue;
         }
         if line.starts_with("import ") || line.starts_with("import\t") {
-            return None;
+            if edits_search_path(line) {
+                return None;
+            }
+            continue;
         }
         let path = Path::new(line.trim_end()).absolutize_from(site);
         if paths.contains(&path) || !path.try_exists().ok()? {
@@ -265,6 +268,28 @@ fn add_pth_paths(site: &Path, file: &Path, paths: &mut Vec<PathBuf>) -> Option<(
         paths.push(path);
     }
     Some(())
+}
+
+/// Whether an executable `.pth` line visibly edits the search path, by naming `sys.path` or
+/// one of the `site` functions that add to it. Startup hooks that change the search path do
+/// so in the line itself, while the other common hooks (import hooks for coverage,
+/// `distutils`, editable installs and namespace packages) leave `sys.path` unchanged, so
+/// skipping them gives the search path Python would.
+///
+/// This is intentionally approximate: a hook can change the search path without naming it,
+/// for example in a module it imports, in code it runs with `exec` from another file, or
+/// through an alias of `sys`. Disk discovery then misses the directories that hook adds.
+/// Such hooks are rare in real environments, so the fast path is worth this risk, and
+/// `run-python-for-environment` always gives Python's own search path.
+fn edits_search_path(line: &str) -> bool {
+    let names_sys_path = line.match_indices("sys.path").any(|(i, name)| {
+        !line[i + name.len()..].starts_with(|c: char| c == '_' || c.is_ascii_alphanumeric())
+    });
+    // `site` runs the line with its own functions in scope, so they may appear unqualified.
+    names_sys_path
+        || ["site.", "addsitedir", "addpackage", "makepath"]
+            .iter()
+            .any(|name| line.contains(name))
 }
 
 fn has_sitecustomize(path: &Path) -> Option<bool> {
@@ -325,7 +350,7 @@ mod tests {
     use crate::environment::environment::EnvironmentDiscovery;
 
     #[test]
-    fn isolated_venv_requires_a_known_base_and_no_startup_code() {
+    fn isolated_venv_requires_a_known_base_and_no_path_editing_startup_code() {
         let temp = tempdir().unwrap();
         let base_bin = temp.path().join("base/bin");
         let stdlib = temp.path().join("base/lib/python3.12");
@@ -375,7 +400,7 @@ mod tests {
         }
 
         let startup = site.join("startup.pth");
-        fs::write(&startup, "import startup\n").unwrap();
+        fs::write(&startup, "import sys; sys.path.insert(0, 'startup')\n").unwrap();
         assert!(read_venv(&python, &mut fallback_pth_files).is_none());
         assert_eq!(fallback_pth_files, [startup]);
     }
@@ -434,7 +459,49 @@ mod tests {
     }
 
     #[test]
-    fn path_files_use_python_order_and_fall_back_for_executable_lines() {
+    fn startup_hooks_that_leave_the_search_path_alone_do_not_need_python() {
+        let temp = tempdir().unwrap();
+        let site = temp.path();
+        fs::write(
+            site.join("distutils-precedence.pth"),
+            "import os; var = 'SETUPTOOLS_USE_DISTUTILS'; enabled = os.environ.get(var, 'local') == 'local'; enabled and __import__('_distutils_hack').add_shim(); \n",
+        )
+        .unwrap();
+        fs::write(
+            site.join("__editable__.foo-1.0.pth"),
+            "import __editable___foo_1_0_finder; __editable___foo_1_0_finder.install()",
+        )
+        .unwrap();
+        fs::write(
+            site.join("foo-nspkg.pth"),
+            "import sys, types, os;p = os.path.join(sys._getframe(1).f_locals['sitedir'], *('foo',));importlib = __import__('importlib.util');__import__('importlib.machinery');m = sys.modules.setdefault('foo', importlib.util.module_from_spec(importlib.machinery.PathFinder.find_spec('foo', [os.path.dirname(p)])));m = m or sys.modules.setdefault('foo', types.ModuleType('foo'));mp = (m or []) and m.__dict__.setdefault('__path__',[]);(p not in mp) and mp.append(p)\n",
+        )
+        .unwrap();
+        let mut paths = Vec::new();
+        let mut fallback_pth_files = Vec::new();
+        add_site_packages(site, &mut paths, &mut fallback_pth_files).unwrap();
+        assert_eq!(paths, [site.to_path_buf()]);
+        assert!(fallback_pth_files.is_empty());
+
+        for line in [
+            "import sys, os, foo; sys.path.insert(0, os.path.join(foo.__path__[0], 'bar'))",
+            "import sys; sys.path[:0] = ['foo']",
+            "import site; site.addsitedir('foo')",
+            "import os; addsitedir('foo')",
+            "import sys; sys.path.insert(0, makepath(sitedir, 'foo')[0])",
+        ] {
+            assert!(edits_search_path(line), "{line}");
+        }
+        for line in [
+            "import foo; foo.install()",
+            "import sys; sys.path_hooks.append(foo)",
+        ] {
+            assert!(!edits_search_path(line), "{line}");
+        }
+    }
+
+    #[test]
+    fn path_files_use_python_order_and_fall_back_for_lines_that_edit_the_path() {
         let temp = tempdir().unwrap();
         let site = temp.path();
         let first = site.join("first");
@@ -452,8 +519,8 @@ mod tests {
 
         let c = site.join("c.pth");
         let d = site.join("d.pth");
-        fs::write(&d, "import\tstartup").unwrap();
-        fs::write(&c, "import startup").unwrap();
+        fs::write(&d, "import\tsite; site.addsitedir('startup')").unwrap();
+        fs::write(&c, "import sys; sys.path.append('startup')").unwrap();
         add_site_packages(site, &mut paths, &mut fallback_pth_files).unwrap();
         assert_eq!(fallback_pth_files, [c, d]);
     }
