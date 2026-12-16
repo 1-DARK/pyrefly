@@ -868,6 +868,9 @@ impl TerminationKind {
 /// chain. This is checked in `FlowInfo::capped_value()`.
 const MAX_FLOW_NARROW_DEPTH: usize = 100;
 
+/// How deep a loop's back edge is searched through nested merges for the loop-head phi.
+const MAX_BACK_EDGE_MERGE_DEPTH: usize = 4;
+
 /// Flow information about a name. At least one of `narrow` and `value` will always
 /// be non-None (although in some cases the value may have FlowStyle::Uninitialized,
 /// meaning we track a type but are aware that the name is not bound at this point,
@@ -6659,6 +6662,69 @@ impl<'a> BindingsBuilder<'a> {
         entering.is_some_and(|entering| self.may_have_facets(name, entering, depth + 1))
     }
 
+    /// What a loop's back edge with the value `idx` carries to the loop-head phi `head`, if `idx`
+    /// is a plain merge that has `head` among its operands, directly or through other plain merges:
+    /// the merge without `head`, which is `None` when nothing else is left. The phi joins itself
+    /// anyway, so it has the same least fixpoint with the merge without `head`, which does not
+    /// depend on it. The copy keeps the conditions under which each other operand reaches the merge.
+    fn back_edge_without_head(
+        &mut self,
+        name: &Name,
+        idx: Idx<Key>,
+        head: Idx<Key>,
+        depth: usize,
+    ) -> Option<Option<Idx<Key>>> {
+        if idx == head {
+            return Some(None);
+        }
+        if depth >= MAX_BACK_EDGE_MERGE_DEPTH {
+            return None;
+        }
+        let Some(Binding::Phi(JoinStyle::SimpleMerge, branches, None)) = self.idx_to_binding(idx)
+        else {
+            return None;
+        };
+        let branches = branches.clone();
+        let mut changed = false;
+        let mut kept = Vec::with_capacity(branches.len());
+        for branch in branches {
+            match self.back_edge_without_head(name, branch.value_key, head, depth + 1) {
+                None => kept.push(branch),
+                Some(None) => changed = true,
+                Some(Some(value_key)) => {
+                    changed = true;
+                    kept.push(BranchInfo {
+                        value_key,
+                        reach: branch.reach,
+                    });
+                }
+            }
+        }
+        if !changed {
+            return None;
+        }
+        match kept.as_slice() {
+            [] => Some(None),
+            [only] if only.reach.is_none() => Some(Some(only.value_key)),
+            _ => {
+                let key = Key::LoopBackEdge(Box::new((
+                    name.clone(),
+                    self.idx_to_key(idx).range(),
+                    self.idx_to_key(head).range(),
+                )));
+                // Every back edge that carries the merge carries the same copy.
+                let copy = self.idx_for_promise(key);
+                if self.idx_to_binding(copy).is_none() {
+                    self.insert_binding_idx(
+                        copy,
+                        Binding::Phi(JoinStyle::SimpleMerge, kept.into_boxed_slice(), None),
+                    );
+                }
+                Some(Some(copy))
+            }
+        }
+    }
+
     /// The key of a name's phi at a loop's head, made the first time it is needed.
     fn loop_head_phi(&mut self, name: &Name, head: LoopHeadId) -> Idx<Key> {
         let loop_head = &self.scopes.loop_heads[head.0 as usize];
@@ -6981,16 +7047,34 @@ impl<'a> BindingsBuilder<'a> {
             };
             let branch_idx = flow_info.idx();
             branch_facet_writes.push(flow_info.facet_writes);
+            // A back edge whose value is a plain merge with the loop-head phi among its operands
+            // carries the merge without the phi instead, so the phi and the merge make no cycle.
+            let without_head = if merge_style.is_loop()
+                && flow_info.narrow.is_none()
+                && let Some(head) = phi_key.promised
+                && let Some(FlowValue {
+                    idx: FlowIdx::Key(value),
+                    ..
+                }) = &flow_info.value
+            {
+                self.back_edge_without_head(name, *value, head, 0)
+            } else {
+                None
+            };
+            let reach = merge_branch.termination_key.map(|_| merge_branch.path);
 
             // The BranchInfo always sees the branch_idx, which will be
             // a narrow if one exists, otherwise the value. Each branch may have a
             // termination key, which potentially causes us to ignore it in the Phi based
             // on Never/NoReturn type information.
+            let branch_idx = match without_head {
+                Some(Some(value)) => FlowIdx::Key(value),
+                // The merge has nothing but the phi, so the back edge keeps the head's value.
+                Some(None) => phi_key.promised.map_or(branch_idx, FlowIdx::Key),
+                None => branch_idx,
+            };
             if !phi_key.is_phi(branch_idx) {
-                branch_infos.push((
-                    branch_idx,
-                    merge_branch.termination_key.map(|_| merge_branch.path),
-                ));
+                branch_infos.push((branch_idx, reach));
             }
 
             if let Some(v) = flow_info.value {
@@ -6999,7 +7083,12 @@ impl<'a> BindingsBuilder<'a> {
                 if defines {
                     n_values += 1;
                 }
-                if phi_key.is_phi(v.idx) {
+                let value_idx = match without_head {
+                    Some(Some(value)) => FlowIdx::Key(value),
+                    Some(None) => phi_key.promised.map_or(v.idx, FlowIdx::Key),
+                    None => v.idx,
+                };
+                if phi_key.is_phi(value_idx) {
                     // A back edge that keeps the loop-head value adds nothing to the phi if it
                     // only narrowed the value. Writes to the value's attributes and items are not
                     // narrows, so a back edge that made one joins the phi, unless the entry
@@ -7017,7 +7106,7 @@ impl<'a> BindingsBuilder<'a> {
                     }
                     continue;
                 }
-                value_idxs.insert(v.idx);
+                value_idxs.insert(value_idx);
                 // Branches can share a value with different styles, such as a `break` that
                 // assigned it and the fall-through of a loop that may not have run, so a
                 // value is deduplicated only together with its style.

@@ -933,6 +933,10 @@ pub(crate) enum Key {
     /// which assigned some of its attributes or items: the path that reached the end of the
     /// statement, or the n-th that left it early.
     FinallyFacets(Box<(Name, TextRange, u32)>),
+    /// I am the merge of a name at the first location without the phi at the head of the loop at
+    /// the second location, which is what the loop's back edge carries to the phi (see
+    /// `back_edge_without_head`).
+    LoopBackEdge(Box<(Name, TextRange, TextRange)>),
     /// The type at a specific return point.
     ReturnExplicit(TextRange),
     /// The implicit return type of a function, either Type::None or Type::Never.
@@ -1029,6 +1033,7 @@ impl Ranged for Key {
             Self::MutableCapture(x) => x.range(),
             Self::FacetAssign(x) => x.range(),
             Self::FinallyFacets(x) => x.1,
+            Self::LoopBackEdge(x) => x.1,
             Self::ReturnExplicit(r) => *r,
             Self::ReturnImplicit(x) => x.range(),
             Self::ReturnType(x) => x.range(),
@@ -1087,6 +1092,13 @@ impl DisplayWith<Module> for Key {
                     x.2
                 )
             }
+            Self::LoopBackEdge(x) => write!(
+                f,
+                "Key::LoopBackEdge({} {} {})",
+                x.0,
+                ctx.display(&x.1),
+                ctx.display(&x.2)
+            ),
             Self::ComputedRead(x) => write!(f, "Key::ComputedRead({})", short(ctx, *x)),
             Self::PromotedRead(x) => {
                 write!(f, "Key::PromotedRead({:?} {})", x.0, ctx.display(&x.1))
