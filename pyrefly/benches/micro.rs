@@ -801,6 +801,63 @@ fn nested_loops(c: &mut Criterion) {
     group.finish();
 }
 
+/// A function whose `try` body reads an attribute, which may raise, and then makes `writes`
+/// assignments, each followed by a call, with an `except` clause or a `finally` body that reads the
+/// last name. With `errors`, every call passes an argument of the wrong type.
+fn try_with_attribute_read(writes: usize, finally: bool, errors: bool) -> String {
+    let argument = if errors { "\"\"" } else { "" };
+    let body = joined(writes, "\n", |i| {
+        format!("        a{i} = {i}\n        g({argument})")
+    });
+    let clause = if finally {
+        "finally:"
+    } else {
+        "except Exception:"
+    };
+    let last = writes - 1;
+    format!(
+        "class Box:\n    value: int\n\ndef g(x: int = 0) -> None: ...\ndef use(x: int) -> None: ...\n\n\
+         def f(box: Box) -> None:\n    try:\n        box.value\n{body}\n    {clause}\n        use(a{last})\n"
+    )
+}
+
+/// Joining the states where a `try` statement may raise must take time linear in its raise points
+/// when one of them may raise only if an attribute is missing.
+fn try_join(c: &mut Criterion) {
+    let mut group = c.benchmark_group("try_join");
+    for writes in [1200, 2400, 4800] {
+        for finally in [false, true] {
+            for errors in [false, true] {
+                let name = format!(
+                    "{}_{writes}{}",
+                    if finally { "finally" } else { "except" },
+                    if errors { "_erroring" } else { "" }
+                );
+                // The clause's read of the last name, which the body may not have bound yet, and
+                // each erroring call.
+                let expected = 1 + if errors { writes } else { 0 };
+                let code = Arc::new(FileContents::from_source(try_with_attribute_read(
+                    writes, finally, errors,
+                )));
+                group.bench_function(
+                    &name,
+                    checked(
+                        || {
+                            assert_eq!(
+                                check_module(code.dupe(), "bench", BENCH_FILE),
+                                expected,
+                                "{name}"
+                            )
+                        },
+                        || check_module(code.dupe(), "bench", BENCH_FILE),
+                    ),
+                );
+            }
+        }
+    }
+    group.finish();
+}
+
 fn enum_members(c: &mut Criterion) {
     measure(c, "enum_member_reads_512", enum_member_reads(512), 0);
 }
@@ -1720,6 +1777,7 @@ criterion_group!(
     smoke,
     guarded_initialization,
     nested_loops,
+    try_join,
     enum_members,
     enum_value_access,
     enum_exhaustiveness,

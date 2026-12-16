@@ -2042,6 +2042,95 @@ struct RaiseValues {
     facts: PathFacts,
 }
 
+/// Which values the certain raise points of a `try` statement see, when some of its points are
+/// assumed (see `Scopes::raise_values`). A certain point sees, for each name, the value that the
+/// latest point on its path whose delta has the name gave it, at the point itself or before it, or
+/// the name's value at the start when no point on its path has it.
+///
+/// The names whose value from above a point some certain point at or below it sees are all names
+/// but those that every path from the point to such a certain point writes. One pass from the last
+/// point to the first finds those names for every point, from those of the points below it, so
+/// this costs time linear in the points and their deltas rather than in the points times the names.
+struct CertainSight {
+    /// The writes of assumed points, by position in the points and name, that a certain point below
+    /// them sees.
+    seen_writes: SmallSet<(usize, NameId)>,
+    /// The names whose value at the start no certain point sees, or `None` if no point is certain.
+    hidden_start: Option<SmallSet<NameId>>,
+}
+
+impl CertainSight {
+    /// `points` are in order, from the raise points `first` to `end`, and each point's parent is an
+    /// earlier one. A point whose parent is not in `points` starts a path, as one with no parent
+    /// does.
+    fn new(points: &[(u32, &RaisePoint, RaiseKind)], first: u32, end: u32) -> Self {
+        let mut positions = vec![None; (end - first) as usize];
+        for (position, (i, _, _)) in points.iter().enumerate() {
+            positions[(i - first) as usize] = Some(position);
+        }
+        // For each point, the names that every path from below it to a certain point writes, or
+        // `None` if no certain point is below it.
+        let mut hidden_below: Vec<Option<SmallSet<NameId>>> = vec![None; points.len()];
+        let mut hidden_start = None;
+        let mut seen_writes = SmallSet::new();
+        for (position, (_, point, kind)) in points.iter().enumerate().rev() {
+            let written = point.delta.iter().map(|(id, _)| *id);
+            // The names that every path from the point to a certain point writes, or `None` if no
+            // certain point is at or below it.
+            let hidden = if kind.is_certain() {
+                Some(written.collect())
+            } else {
+                hidden_below[position].take().map(|mut hidden| {
+                    for id in written {
+                        if !hidden.contains(&id) {
+                            seen_writes.insert((position, id));
+                        }
+                        hidden.insert(id);
+                    }
+                    hidden
+                })
+            };
+            let Some(hidden) = hidden else {
+                continue;
+            };
+            let above = match point
+                .parent
+                .filter(|parent| *parent >= first)
+                .and_then(|parent| positions[(parent - first) as usize])
+            {
+                Some(parent) => &mut hidden_below[parent],
+                None => &mut hidden_start,
+            };
+            *above = Some(match above.take() {
+                None => hidden,
+                Some(other) => Self::intersect(other, hidden),
+            });
+        }
+        Self {
+            seen_writes,
+            hidden_start,
+        }
+    }
+
+    fn intersect(a: SmallSet<NameId>, b: SmallSet<NameId>) -> SmallSet<NameId> {
+        let (small, large) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+        small.into_iter().filter(|id| large.contains(id)).collect()
+    }
+
+    /// Whether a certain point at or below the assumed point at `position` sees the value it gives
+    /// `id`, which its delta has.
+    fn sees_write(&self, position: usize, id: NameId) -> bool {
+        self.seen_writes.contains(&(position, id))
+    }
+
+    /// Whether a certain point sees the value of `id` at the start.
+    fn sees_start(&self, id: NameId) -> bool {
+        self.hidden_start
+            .as_ref()
+            .is_some_and(|hidden| !hidden.contains(&id))
+    }
+}
+
 impl RaiseValues {
     fn add(infos: &mut Vec<(Option<FlowInfo>, bool)>, info: &Option<FlowInfo>, certain: bool) {
         match infos.iter_mut().find(|(seen, _)| seen == info) {
@@ -3389,7 +3478,9 @@ impl Scopes {
     /// A name has the value of each point whose delta has it. A point's delta has every name its
     /// path wrote since the nearest earlier point of the statement, or since its start for the
     /// first point on a path, a root. So a name keeps its value from the start at some point
-    /// exactly when some root's delta lacks it, which keeps the join linear in the deltas.
+    /// exactly when some root's delta lacks it. Which of those values a certain point sees, when
+    /// some point is assumed, takes one pass over the points (see `CertainSight`), so the join is
+    /// linear in the points and their deltas.
     fn raise_values(&self, body_only: bool) -> Option<RaiseValues> {
         let scope = self.current();
         let depth = (scope.raise_regions.len() - 1) as u32;
@@ -3440,14 +3531,21 @@ impl Scopes {
                     && !scope.is_only_declared(id, info)
             })
         };
+        // A certain point has the values its path wrote last, at its own point or an earlier one.
+        // That matters only for a value that leaves the name unset, and only when some point is
+        // assumed.
+        let sight = any_assumed.then(|| CertainSight::new(&points, region.first, end));
         // For each name, its values at the points, and the number of roots that have it.
         let mut values: SmallMap<NameId, (Vec<(Option<FlowInfo>, bool)>, usize)> = SmallMap::new();
-        for (_, point, kind) in &points {
+        for (position, (_, point, kind)) in points.iter().enumerate() {
             let certain = kind.is_certain();
             for (id, info) in &point.delta {
                 let (infos, rooted) = values.entry(*id).or_default();
                 *rooted += usize::from(is_root(point));
-                RaiseValues::add(infos, info, certain || unset_elsewhere(*id, info));
+                let seen = sight
+                    .as_ref()
+                    .is_some_and(|sight| sight.sees_write(position, *id));
+                RaiseValues::add(infos, info, certain || seen || unset_elsewhere(*id, info));
             }
         }
         let start_of = |id: NameId| {
@@ -3456,30 +3554,14 @@ impl Scopes {
                 .get_at(region.mark, id)
                 .map(|(info, stamp)| scope.seen_at(region.mark, id, info, stamp).into_owned())
         };
-        let all_points = scope.flow.raise_points(region.first, end);
         let names: SmallMap<NameId, (Vec<(Option<FlowInfo>, bool)>, Option<FlowInfo>)> = values
             .into_iter()
             .map(|(id, (mut infos, rooted))| {
                 let start = start_of(id);
-                // A certain point has the values its path wrote last, at its own point or an
-                // earlier one. That matters only for a value that leaves the name unset, and only
-                // when some point is assumed.
-                let sources =
-                    any_assumed.then(|| Self::certain_sources(&points, region.first, end, id));
-                for point in sources.iter().flatten().flatten() {
-                    let (_, info) = all_points[(point - region.first) as usize]
-                        .delta
-                        .iter()
-                        .find(|(written, _)| *written == id)
-                        .expect("a source of a name's value has the name in its delta");
-                    RaiseValues::add(&mut infos, info, true);
-                }
                 if rooted < roots {
                     // A point whose path wrote the name nowhere since the start has the start's
                     // value.
-                    let certain = sources
-                        .as_ref()
-                        .is_none_or(|sources| sources.contains(&None))
+                    let certain = sight.as_ref().is_none_or(|sight| sight.sees_start(id))
                         || start.as_ref().is_some_and(FlowInfo::is_settled)
                         || unset_elsewhere(id, &start);
                     RaiseValues::add(&mut infos, &start, certain);
@@ -3523,36 +3605,6 @@ impl Scopes {
             unwritten,
             facts: region.facts.clone(),
         })
-    }
-
-    /// Where the certain points of `points`, which are in order and from the raise points
-    /// `first` to `end`, take the value of the name `id` from: the latest point on the path of
-    /// each whose delta has the name, or `None` for its value at the start, when no point on the
-    /// path from `first` on writes it.
-    fn certain_sources(
-        points: &[(u32, &RaisePoint, RaiseKind)],
-        first: u32,
-        end: u32,
-        id: NameId,
-    ) -> SmallSet<Option<u32>> {
-        // The source of each point's value, by point. A point's parent comes before it.
-        let mut sources: Vec<Option<u32>> = vec![None; (end - first) as usize];
-        let mut certain = SmallSet::new();
-        for (i, point, kind) in points {
-            let source = if point.delta.iter().any(|(written, _)| *written == id) {
-                Some(*i)
-            } else {
-                point
-                    .parent
-                    .filter(|parent| *parent >= first)
-                    .and_then(|parent| sources[(parent - first) as usize])
-            };
-            sources[(*i - first) as usize] = source;
-            if kind.is_certain() {
-                certain.insert(source);
-            }
-        }
-        certain
     }
 
     /// The states where the innermost `try` statement with raise points may raise, which its
