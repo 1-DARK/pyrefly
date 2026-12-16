@@ -456,3 +456,138 @@ fn test_rewiring_follows_edits_to_partial_file() {
         Vec::<String>::new()
     );
 }
+
+/// An upstream module with names that a partial file doesn't define, one of which the partial file
+/// imports for its own code.
+fn fallback_site() -> TempDir {
+    site_packages(&[
+        (
+            "foo/__init__.py",
+            r#"
+import os
+__all__ = ["helper", "C", "Size"]
+class Size: ...
+class C:
+    def upstream_method(self) -> int:
+        return 0
+def helper() -> Size:
+    return Size()
+CONST: int = 1
+_private: int = 0
+"#,
+        ),
+        (
+            "foo-shape-stubs/__init__.pyi",
+            r#"# pyrefly: partial
+from __upstream__ import C as _UpstreamC, Size
+
+class C(_UpstreamC):
+    def size(self) -> Size: ...
+"#,
+        ),
+    ])
+}
+
+#[test]
+fn test_partial_file_falls_back_to_upstream_names() {
+    let site = fallback_site();
+    check_main(
+        site.path(),
+        r#"
+from typing import assert_type
+import foo
+from foo import CONST, Size, helper
+assert_type(helper(), Size)
+assert_type(CONST, int)
+assert_type(foo._private, int)
+assert_type(foo.__all__, list[str])
+assert_type(foo.C().size(), Size)
+assert_type(foo.C().upstream_method(), int)
+"#,
+    );
+}
+
+#[test]
+fn test_partial_file_code_does_not_see_unimported_upstream_names() {
+    // Upstream's `abs` doesn't shadow the builtin in the partial file, though importers of `foo` get
+    // upstream's.
+    let site = site_packages(&[
+        (
+            "foo/__init__.py",
+            r#"
+class Size: ...
+def abs(x: int) -> str:
+    return ""
+"#,
+        ),
+        (
+            "foo-shape-stubs/__init__.pyi",
+            r#"# pyrefly: partial
+absolute = abs(1)
+def size() -> Size: ...  # E: Could not find name `Size`
+"#,
+        ),
+    ]);
+    check_site_file(site.path(), "foo", "foo-shape-stubs/__init__.pyi");
+    check_main(
+        site.path(),
+        r#"
+from typing import assert_type
+import foo
+assert_type(foo.absolute, int)
+assert_type(foo.abs(1), str)
+"#,
+    );
+}
+
+#[test]
+fn test_fallback_follows_edits_to_upstream() {
+    let upstream = |extra: &str| format!("class C: ...\n{extra}");
+    let site = site_packages(&[
+        ("foo/__init__.py", &upstream("")),
+        (
+            "foo-shape-stubs/__init__.pyi",
+            "# pyrefly: partial\nclass C: ...\n",
+        ),
+    ]);
+    let (state, handle) = env_with_main(site.path(), "from foo import added\n").to_state();
+    let main = handle("main");
+    assert_eq!(
+        error_messages(&state.transaction(), &main),
+        ["Could not import `added` from `foo`"]
+    );
+
+    edit_and_recheck(
+        &state,
+        site.path().join("foo/__init__.py"),
+        &upstream("added: int = 0\n"),
+        &main,
+    );
+    // The partial file's exports gain `added`, but its importers aren't told.
+    assert_eq!(
+        error_messages(&state.transaction(), &main),
+        ["Could not import `added` from `foo`"]
+    );
+}
+
+#[test]
+fn test_partial_file_keeps_upstream_names_left_out_of_all() {
+    // Upstream's `__all__` leaves out `hidden`, which only its star import binds, but importers can
+    // still import `hidden` from it by name.
+    let site = site_packages(&[
+        (
+            "foo/__init__.py",
+            "from bar import *\n__all__ = [\"public\"]\npublic: int = 0\n",
+        ),
+        ("bar.py", "hidden: str = \"\"\n"),
+        ("foo-shape-stubs/__init__.pyi", "# pyrefly: partial\n"),
+    ]);
+    check_main(
+        site.path(),
+        r#"
+from typing import assert_type
+from foo import hidden
+assert_type(hidden, str)
+"#,
+    );
+}

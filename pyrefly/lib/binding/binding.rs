@@ -920,6 +920,9 @@ pub(crate) enum Key {
     /// that this module also defines at this location. Reads of the name in this module see me, but
     /// the module still exports its own definition.
     OverlayImport(Box<(Name, TextRange)>),
+    /// In a partial shape-stub file, I am a name that the file exports only because the module
+    /// beneath it does. Reads of the name in the file don't see me.
+    UpstreamExport(Box<Name>),
     /// I am defined in this module at this location.
     Definition(ShortIdentifier),
     /// I am a mutable capture (`global` or `nonlocal`) declared at this location.
@@ -1014,12 +1017,12 @@ impl Ranged for Key {
         match self {
             Self::Import(x) => x.1,
             Self::ModuleAlias(x) => x.1,
-            // ImplicitGlobals (e.g. __file__, __name__) are synthesized and have no
-            // source text. TextRange::default() (0..0) points to the start of the
-            // file, which is a valid byte position and can be targeted by suppression
-            // comments. Do not copy this pattern for other keys — nearly all keys
-            // should carry a real source range.
-            Self::ImplicitGlobal(_) => TextRange::default(),
+            // ImplicitGlobals (e.g. __file__, __name__) and a partial shape-stub file's names
+            // from the module beneath it are synthesized and have no source text.
+            // TextRange::default() (0..0) points to the start of the file, which is a valid
+            // byte position and can be targeted by suppression comments. Do not copy this
+            // pattern for other keys — nearly all keys should carry a real source range.
+            Self::ImplicitGlobal(_) | Self::UpstreamExport(_) => TextRange::default(),
             Self::OverlayImport(x) => x.1,
             Self::Definition(x) => x.range(),
             Self::MutableCapture(x) => x.range(),
@@ -1070,6 +1073,7 @@ impl DisplayWith<Module> for Key {
                 write!(f, "Key::OverlayImport({} {})", x.0, ctx.display(&x.1))
             }
             Self::ImplicitGlobal(n) => write!(f, "Key::Global({n})"),
+            Self::UpstreamExport(n) => write!(f, "Key::UpstreamExport({n})"),
             Self::Definition(x) => write!(f, "Key::Definition({})", short(ctx, *x)),
             Self::MutableCapture(x) => write!(f, "Key::MutableCapture({})", short(ctx, *x)),
             Self::FacetAssign(x) => write!(f, "Key::FacetAssign({})", short(ctx, *x)),

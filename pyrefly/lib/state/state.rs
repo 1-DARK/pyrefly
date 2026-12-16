@@ -215,9 +215,10 @@ pub(crate) struct ModuleDeps {
     pub(crate) names: SmallMap<Name, NameDep>,
     /// Do we depend on the wildcard export set?
     pub(crate) wildcard: bool,
-    /// Do we depend on which names the module defines? Adding or removing any name affects us.
-    /// Always false in a change set, which records added and removed names in `names`.
-    pub(crate) defined_names: bool,
+    /// Do we depend on which names the module defines or exports? Adding or removing any name
+    /// affects us, whether the module defines it or a star import binds it. Always false in a
+    /// change set, which records added and removed names in `names`.
+    pub(crate) name_set: bool,
     /// Which exported keys of classes, and which classes' declared fields and definition facts
     /// (their rows in `BindingsMetadata`), do we depend on?
     pub(crate) classes: ClassReads,
@@ -600,6 +601,8 @@ pub(crate) enum ModuleDep {
     /// existence-level only; used by call sites that want every export
     /// without establishing per-name dependencies.
     EveryExportUntracked,
+    /// `LookupExport::get_every_export` — depends on which names the module exports.
+    EveryExport,
     /// `LookupExport::defined_names` — depends on which names the module defines.
     DefinedNames,
     /// Depend on one synthesized field of a class, which attribute lookup reads by name, rather
@@ -771,8 +774,8 @@ impl ModuleDeps {
             ModuleDep::Wildcard => {
                 self.wildcard = true;
             }
-            ModuleDep::DefinedNames => {
-                self.defined_names = true;
+            ModuleDep::DefinedNames | ModuleDep::EveryExport => {
+                self.name_set = true;
             }
             ModuleDep::SynthesizedField(..) => {
                 let read = ClassRead::of_dep(&dep).expect("a dependency on a class");
@@ -798,14 +801,14 @@ impl ModuleDeps {
         self.type_aliases.extend(other.type_aliases);
         self.declarations.extend(other.declarations);
         self.wildcard |= other.wildcard;
-        self.defined_names |= other.defined_names;
+        self.name_set |= other.name_set;
         self.django_relations |= other.django_relations;
     }
 
     pub(crate) fn is_empty(&self) -> bool {
         self.names.is_empty()
             && !self.wildcard
-            && !self.defined_names
+            && !self.name_set
             && self.classes.is_empty()
             && self.type_aliases.is_empty()
             && self.declarations.is_empty()
@@ -829,7 +832,7 @@ impl ModuleDeps {
         if self.wildcard || changed.0.wildcard {
             return true;
         }
-        if self.defined_names && changed.0.names.values().any(|ch| !ch.type_ && !ch.metadata) {
+        if self.name_set && changed.0.names.values().any(|ch| !ch.type_ && !ch.metadata) {
             return true;
         }
         for (name, dep) in &self.names {
@@ -883,6 +886,7 @@ impl ModuleDep {
             ModuleDep::IsSubmoduleImportedImplicitly(_) => "is_submodule_imported_implicitly",
             ModuleDep::Wildcard => "get_wildcard",
             ModuleDep::EveryExportUntracked => "get_every_export_untracked",
+            ModuleDep::EveryExport => "get_every_export",
             ModuleDep::DefinedNames => "defined_names",
             ModuleDep::SynthesizedField(..) => "synthesized_field",
         }
@@ -4282,6 +4286,20 @@ impl<'a> LookupExport for TransactionHandle<'a> {
         )
     }
 
+    fn get_every_export(&self, module: ModuleName) -> Option<SmallSet<Name>> {
+        self.with_exports(
+            module,
+            |exports, lookup| {
+                exports
+                    .exports(lookup)
+                    .keys()
+                    .cloned()
+                    .collect::<SmallSet<Name>>()
+            },
+            ModuleDep::EveryExport,
+        )
+    }
+
     fn defined_names(&self, module: ModuleName) -> Option<SmallSet<Name>> {
         self.with_exports(
             module,
@@ -5258,26 +5276,28 @@ mod tests {
     use crate::state::state::NameDep;
 
     #[test]
-    fn test_defined_names_dependency() {
-        let mut deps = ModuleDeps::default();
-        deps.add_dep(ModuleDep::DefinedNames);
+    fn test_name_set_dependency() {
         let change = |dep: NameDep| {
             let mut changes = ModuleChanges::default();
             changes.0.names.insert(Name::new_static("x"), dep);
             changes
         };
-        assert!(
-            deps.invalidated_by(&change(NameDep::default())),
-            "adding or removing a name changes which names the module defines"
-        );
-        assert!(!deps.invalidated_by(&change(NameDep {
-            metadata: false,
-            type_: true,
-        })));
-        assert!(!deps.invalidated_by(&change(NameDep {
-            metadata: true,
-            type_: false,
-        })));
+        for dep in [ModuleDep::DefinedNames, ModuleDep::EveryExport] {
+            let mut deps = ModuleDeps::default();
+            deps.add_dep(dep);
+            assert!(
+                deps.invalidated_by(&change(NameDep::default())),
+                "adding or removing a name changes which names the module defines or exports"
+            );
+            assert!(!deps.invalidated_by(&change(NameDep {
+                metadata: false,
+                type_: true,
+            })));
+            assert!(!deps.invalidated_by(&change(NameDep {
+                metadata: true,
+                type_: false,
+            })));
+        }
     }
 
     #[test]

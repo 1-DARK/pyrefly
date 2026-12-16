@@ -1459,6 +1459,9 @@ impl Bindings {
         if module_info.key().overlay().is_some() {
             builder.bind_overlay_imports(exports);
         }
+        // The `KeyExport` entries of a partial file's names from the module beneath it are inserted
+        // after the exportables loop, which only covers names in scope.
+        let upstream_exports = builder.bind_upstream_exports(exports);
         if module_info.name() != ModuleName::builtins() {
             builder.check_builtin_module(ModuleName::builtins(), false);
             if module_info.name() != ModuleName::extra_builtins() {
@@ -1549,12 +1552,12 @@ impl Bindings {
                 builder.table.insert(KeyExport(key), binding);
             }
         }
-        // Insert KeyExport entries for invalid __all__ names that weren't
-        // already handled by the exportables loop (e.g., a name from builtins
-        // can appear in both exportables and invalid_dunder_all_entries).
-        for (name, key) in invalid_all_exports {
-            if !exported_names.contains(&name) {
-                exported_names.insert(name.clone());
+        // Insert KeyExport entries for the names that a partial shape-stub file gets from the module
+        // beneath it, and for invalid __all__ names, that weren't already handled by the
+        // exportables loop (e.g., a name from builtins can appear in both exportables and
+        // invalid_dunder_all_entries).
+        for (name, key) in upstream_exports.into_iter().chain(invalid_all_exports) {
+            if exported_names.insert(name.clone()) {
                 builder.table.insert(
                     KeyExport(name.clone()),
                     BindingExport::forward_maybe_promote(key, &name),
@@ -2013,6 +2016,31 @@ impl<'a> BindingsBuilder<'a> {
             );
             self.scopes.add_overlay_import(name, idx);
         }
+    }
+
+    /// In a partial shape-stub file, bind each name that the file exports only because the module
+    /// beneath it does. Returns the bindings, which the file exports. They aren't in any scope, so
+    /// the file's own code must import an upstream name to use it.
+    fn bind_upstream_exports(&mut self, exports: &Exports) -> Vec<(Name, Idx<Key>)> {
+        let Some(upstream) = exports.upstream() else {
+            return Vec::new();
+        };
+        let names: Vec<Name> = exports
+            .exports(self.lookup)
+            .keys()
+            .filter(|name| exports.upstream_of(name, self.lookup).is_some())
+            .cloned()
+            .collect();
+        names
+            .into_iter()
+            .map(|name| {
+                let key = self.insert_binding(
+                    Key::UpstreamExport(Box::new(name.clone())),
+                    Binding::synthetic_import(upstream, name.clone()),
+                );
+                (name, key)
+            })
+            .collect()
     }
 
     fn inject_shadowed_implicit_builtins(&mut self) {

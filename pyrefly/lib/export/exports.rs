@@ -60,6 +60,9 @@ pub(crate) trait LookupExport {
     /// Get all export names for a module. Records no dependencies.
     fn get_every_export_untracked(&self, module: ModuleName) -> Option<SmallSet<Name>>;
 
+    /// Get all export names for a module. Records a dependency on which names the module exports.
+    fn get_every_export(&self, module: ModuleName) -> Option<SmallSet<Name>>;
+
     /// Get the names that a module defines itself, rather than through a star import, other than
     /// implicit globals such as `__name__` and names defined only under
     /// `if __name__ == "__main__":`, which aren't exported. Records a dependency on which names the
@@ -162,7 +165,8 @@ pub(crate) struct Exports {
     symbols: Option<FlatSymbols>,
     /// Fixture metadata remains available after the module AST is evicted.
     pytest_fixtures: Vec<PytestFixtureDefinition>,
-    /// For a partial shape-stub file, the module beneath it.
+    /// For a partial shape-stub file, the module beneath it. Every name that the module beneath
+    /// exports and the file doesn't define is also a name of the file.
     upstream: Option<ModuleName>,
 }
 
@@ -240,12 +244,20 @@ impl Exports {
     }
 
     /// For a partial shape-stub file, the module beneath it.
-    #[expect(
-        dead_code,
-        reason = "the binder of a partial shape-stub file binds its names from the module beneath in an upcoming commit"
-    )]
     pub(crate) fn upstream(&self) -> Option<ModuleName> {
         self.upstream
+    }
+
+    /// The module beneath this partial shape-stub file, if `name` is one of the file's names only
+    /// because the module beneath exports it.
+    pub(crate) fn upstream_of(&self, name: &Name, lookup: &dyn LookupExport) -> Option<ModuleName> {
+        self.upstream.filter(|upstream| {
+            !self.definitions.definitions.contains_key(name)
+                && matches!(
+                    self.exports(lookup).get(name),
+                    Some(ExportLocation::OtherModule(module, None)) if module == upstream
+                )
+        })
     }
 
     pub(crate) fn pytest_fixtures(&self) -> &[PytestFixtureDefinition] {
@@ -635,6 +647,12 @@ impl Exports {
                 if found_in_import {
                     continue;
                 }
+                // A partial file's other names come from the module beneath it.
+                if let Some(upstream) = self.upstream
+                    && lookup.export_exists(upstream, name)
+                {
+                    continue;
+                }
                 // In __init__.py, __all__ can list submodule names
                 if self.is_init {
                     let submodule = self.module_name.append(name);
@@ -721,6 +739,14 @@ impl Exports {
                 if let Some(wildcard) = lookup.get_wildcard(*m) {
                     for name in wildcard.iter_hashed() {
                         result.insert_hashed(name.cloned(), ExportLocation::OtherModule(*m, None));
+                    }
+                }
+            }
+            // A partial file's other names come from the module beneath it.
+            if let Some(upstream) = self.upstream {
+                for name in lookup.get_every_export(upstream).unwrap_or_default() {
+                    if !result.contains_key(&name) {
+                        result.insert(name, ExportLocation::OtherModule(upstream, None));
                     }
                 }
             }
@@ -847,6 +873,10 @@ mod tests {
         fn get_every_export_untracked(&self, module: ModuleName) -> Option<SmallSet<Name>> {
             self.get(&module)
                 .map(|x| x.exports(self).keys().cloned().collect::<SmallSet<Name>>())
+        }
+
+        fn get_every_export(&self, module: ModuleName) -> Option<SmallSet<Name>> {
+            self.get_every_export_untracked(module)
         }
 
         fn defined_names(&self, module: ModuleName) -> Option<SmallSet<Name>> {
