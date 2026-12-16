@@ -6821,7 +6821,7 @@ impl TestPath {
 /// The point where a boolean operation or one of its operands started: an open mark and the facts
 /// of the path there.
 #[must_use]
-struct TestStart {
+pub(crate) struct TestStart {
     mark: Mark,
     /// The facts at the mark, without `last_stmt_expr`: a path through a boolean operation ends in
     /// no statement, so the merges inside it check no termination keys.
@@ -9834,8 +9834,9 @@ impl<'a> BindingsBuilder<'a> {
         }
     }
 
-    /// Start binding a boolean operation at the current point of the flow.
-    fn start_test(&mut self) -> TestStart {
+    /// Start binding a test with several paths through it, such as a boolean operation, at the
+    /// current point of the flow.
+    pub(crate) fn start_test(&mut self) -> TestStart {
         self.checked_reads.push(Vec::new());
         let flow = &mut self.scopes.current_mut().flow;
         let last_stmt_expr = flow.facts.last_stmt_expr.take();
@@ -9855,6 +9856,61 @@ impl<'a> BindingsBuilder<'a> {
         flow.facts.last_stmt_expr = start.last_stmt_expr;
         flow.release(start.mark);
         self.pop_checked_reads()
+    }
+
+    /// Finish binding a `match` case's test, which started at `start`: its pattern, which matched
+    /// on the live flow, and its guard, if it has one, whose paths start there. As for
+    /// `pattern and guard`, the case runs on the path on which the guard is true, and control goes
+    /// on to the next case from a merge of the path on which the guard is false and the one on
+    /// which the pattern did not match, if it can fail, which starts at `start` and holds
+    /// `failed`. A pattern that does not match may have bound some of its captures, but nothing
+    /// may rely on them. Returns both paths, and the live flow is back at `start`.
+    pub(crate) fn finish_match_case_test(
+        &mut self,
+        start: TestStart,
+        failed: Option<&NarrowOps>,
+        guard: Option<(BoundTest, TextRange)>,
+        range: TextRange,
+    ) -> BoundTest {
+        let guard_false_path = guard.map(|(bound, guard_range)| {
+            let flow = &mut self.scopes.current_mut().flow;
+            let facts = flow.facts.clone();
+            let mark = flow.mark();
+            self.write_test_path(bound.false_path, NarrowUseLocation::Start(guard_range));
+            let flow = &mut self.scopes.current_mut().flow;
+            let false_path = Delta {
+                entries: flow.snapshot_since(start.mark),
+                facts: mem::replace(&mut flow.facts, facts),
+            };
+            flow.roll_back(mark);
+            flow.release(mark);
+            self.write_test_path(bound.true_path, NarrowUseLocation::Span(guard_range));
+            false_path
+        });
+        let mut true_path = self.scopes.current_mut().take_path(&start);
+        let pattern_failed_path = failed.map(|failed| {
+            self.bind_narrow_ops(failed, NarrowUseLocation::Start(range));
+            self.scopes.current_mut().take_path(&start)
+        });
+        let mut false_path = match (pattern_failed_path, guard_false_path) {
+            (Some(pattern_failed_path), Some(guard_false_path)) => {
+                self.merge_test_paths(&start, vec![pattern_failed_path, guard_false_path], range);
+                self.scopes.current_mut().take_path(&start)
+            }
+            (Some(path), None) | (None, Some(path)) => path,
+            // Python only accepts a pattern that always matches, with no guard, in the last case.
+            (None, None) => self.scopes.current_mut().take_path(&start),
+        };
+        let checked = self.finish_test(start);
+        let scope = self.scopes.current();
+        for name in &checked {
+            scope.assume_initialized_on_path(&mut true_path, name);
+            scope.assume_initialized_on_path(&mut false_path, name);
+        }
+        BoundTest {
+            true_path: TestPath(PathChange::Delta(true_path)),
+            false_path: TestPath(PathChange::Delta(false_path)),
+        }
     }
 
     /// Stop collecting the reads that check initialization, which a `checked_reads.push` started.
