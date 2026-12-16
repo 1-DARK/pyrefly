@@ -475,6 +475,27 @@ impl Exports {
             }
         }
 
+        // A partial file's names also change when the module beneath it adds or removes a name,
+        // or when the file gains or loses its partial directive, without any change to the file's
+        // own definitions. Only compare if the old exports were forced, since otherwise no rdep
+        // read them.
+        if (self.upstream.is_some() || other.upstream.is_some())
+            && let Some(old_exports) = self.exports.get()
+        {
+            let new_exports = other.exports(lookup);
+            for name in old_exports
+                .keys()
+                .filter(|name| !new_exports.contains_key(*name))
+                .chain(
+                    new_exports
+                        .keys()
+                        .filter(|name| !old_exports.contains_key(*name)),
+                )
+            {
+                changed.0.names.entry(name.clone()).or_default();
+            }
+        }
+
         // Check wildcard set changes. Only compare if the old wildcard was
         // forced (some rdep called get_wildcard and depends on the set).
         if let Some(old_wildcard) = self.wildcard.get() {

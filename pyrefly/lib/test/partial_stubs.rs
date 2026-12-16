@@ -563,10 +563,34 @@ fn test_fallback_follows_edits_to_upstream() {
         &upstream("added: int = 0\n"),
         &main,
     );
-    // The partial file's exports gain `added`, but its importers aren't told.
+    assert_eq!(
+        error_messages(&state.transaction(), &main),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn test_adding_partial_directive_updates_importers() {
+    let site = site_packages(&[
+        ("foo/__init__.py", "class C: ...\nadded: int = 0\n"),
+        ("foo-shape-stubs/__init__.pyi", "class C: ...\n"),
+    ]);
+    let (state, handle) = env_with_main(site.path(), "from foo import added\n").to_state();
+    let main = handle("main");
     assert_eq!(
         error_messages(&state.transaction(), &main),
         ["Could not import `added` from `foo`"]
+    );
+
+    edit_and_recheck(
+        &state,
+        site.path().join("foo-shape-stubs/__init__.pyi"),
+        "# pyrefly: partial\nclass C: ...\n",
+        &main,
+    );
+    assert_eq!(
+        error_messages(&state.transaction(), &main),
+        Vec::<String>::new()
     );
 }
 
