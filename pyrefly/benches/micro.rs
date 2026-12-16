@@ -846,6 +846,22 @@ fn typevar_mapping(c: &mut Criterion) {
     measure(c, "typevar_join_256", typevar_join(256), 0);
 }
 
+/// Each pair adds bounds to the same key and value variables in the dict constructor.
+fn dict_from_pairs(c: &mut Criterion) {
+    for count in [500, 1000, 2000] {
+        let pairs = joined(count, ",\n", |i| {
+            let extra = if i % 3 == 0 { ", C" } else { "" };
+            format!(r#"("k{i}", ("v{i}", A, B{extra}))"#)
+        });
+        measure(
+            c,
+            &format!("dict_from_pairs_{count}"),
+            format!("A = 1\nB = 2\nC = 3\nx = dict([\n{pairs}\n])"),
+            0,
+        );
+    }
+}
+
 fn anon_typed_dict(c: &mut Criterion) {
     measure(c, "inferred_typed_dict_64", inferred_typed_dict(64), 0);
 }
@@ -1610,6 +1626,7 @@ criterion_group!(
     isinstance_narrowing,
     vararg_call,
     typevar_mapping,
+    dict_from_pairs,
     anon_typed_dict,
     typed_dict_unions,
     overloads,

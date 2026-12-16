@@ -893,8 +893,124 @@ class TD2(TypedDict):
 x1: tuple[TD1] | tuple[TD2, ...] = ({"x": 0},)
 x2: tuple[TD1] | tuple[TD2, ...] = ({"y": "a"}, {"y": "b"})
 x3: tuple[TD1] | tuple[TD2] = ({"y": "a"},)
-x4: tuple[TD1] | tuple[TD2, ...] = ({"x": 0}, {"y": "a"})  # E: `tuple[TD1, TD2]` is not assignable to `tuple[TD1] | tuple[TD2, ...]`
+x4: tuple[TD1] | tuple[TD2, ...] = ({"x": 0}, {"y": "a"})  # E: Missing required key `y` for TypedDict `TD2`  # E: Key `x` is not defined in TypedDict `TD2`
     "#,
+);
+
+testcase!(
+    test_tuple_union_empty_containers,
+    r#"
+from collections.abc import Mapping, Sequence
+from typing import Literal, Never
+
+def single() -> tuple[Sequence[Never], Literal[0]]:
+    return [], 0
+
+def two_zero() -> tuple[Sequence[Never], Literal[0]] | tuple[Sequence[str], Literal[1]]:
+    return [], 0
+
+def two_one() -> tuple[Sequence[Never], Literal[0]] | tuple[Sequence[str], Literal[1]]:
+    return [], 1
+
+def three_one() -> tuple[Sequence[Never], Literal[0]] | tuple[Sequence[str], Literal[1]] | tuple[Sequence[int], Literal[2]]:
+    return [], 1
+
+def mapping_zero() -> tuple[Mapping[str, Never], Literal[0]] | tuple[Mapping[str, str], Literal[1]]:
+    return {}, 0
+
+def mapping_one() -> tuple[Mapping[str, Never], Literal[0]] | tuple[Mapping[str, str], Literal[1]] | tuple[Mapping[str, int], Literal[2]]:
+    return {}, 1
+
+def nonempty() -> tuple[list[int], Literal[0]] | tuple[list[str], Literal[1]]:
+    return ["x"], 1
+
+def invalid() -> tuple[Sequence[Never], Literal[0]] | tuple[Sequence[str], Literal[1]]:
+    return ["x"], 0  # E: Returned type `tuple[list[str], Literal[0]]` is not assignable
+"#,
+);
+
+testcase!(
+    test_tuple_union_lambda_diagnostics,
+    r#"
+from collections.abc import Callable
+from typing import Literal
+
+x: tuple[Callable[[int], int], Literal[0]] | tuple[Callable[[str], str], Literal[1]] = (lambda value: value + 1, 0)
+y: tuple[Callable[[int], int], Literal[0]] | tuple[Callable[[str], str], Literal[1]] = (lambda value: value.upper(), 1)
+z: tuple[Callable[[int], int]] | tuple[Callable[[str], str]] = (lambda value: value.upper(),)
+"#,
+);
+
+testcase!(
+    test_tuple_union_partial_container,
+    r#"
+from typing import Literal, Never, assert_type
+
+def f() -> tuple[list[int], Literal[0]] | tuple[list[str], Literal[1]]:
+    xs = []
+    return xs, 1
+
+def g() -> tuple[list[Never], Literal[0]] | tuple[list[str], Literal[1]]:
+    xs = []
+    return xs, 1
+
+def h() -> None:
+    xs = []
+    x: tuple[list[int], Literal[0]] | tuple[list[str], Literal[1]] = xs, 1
+    xs.append("s")
+    assert_type(xs, list[str])
+"#,
+);
+
+testcase!(
+    test_container_union_lambda_diagnostics,
+    r#"
+from collections.abc import Callable, Iterator
+
+l: list[Callable[[int], int]] | list[Callable[[str], str]] = [lambda v: v.upper()]
+s: set[Callable[[int], int]] | set[Callable[[str], str]] = {lambda v: v.upper()}
+d: dict[str, Callable[[int], int]] | dict[str, Callable[[str], str]] = {"x": lambda v: v.upper()}
+lc: list[Callable[[int], int]] | list[Callable[[str], str]] = [lambda v: v.upper() for _ in range(1)]
+sc: set[Callable[[int], int]] | set[Callable[[str], str]] = {lambda v: v.upper() for _ in range(1)}
+dc: dict[str, Callable[[int], int]] | dict[str, Callable[[str], str]] = {"x": lambda v: v.upper() for _ in range(1)}
+g: Iterator[Callable[[int], int]] | Iterator[Callable[[str], str]] = (lambda v: v.upper() for _ in range(1))
+bad: list[Callable[[int], int]] | list[Callable[[str], str]] = [lambda v: v.missing()]  # E: has no attribute `missing`
+"#,
+);
+
+testcase!(
+    test_union_hint_fallback_with_expression_error,
+    r#"
+from typing import Iterable, Mapping
+def f(x: str) -> int: ...
+m: Mapping[str, int] | Iterable[tuple[str, int]] = {"x": f(1)}  # E: Argument `Literal[1]` is not assignable to parameter `x`
+"#,
+);
+
+testcase!(
+    test_union_hint_var_branch_with_expression_error,
+    r#"
+from asyncio import Future
+from typing import Any, Awaitable, Generator, Iterable, TypeVar, assert_type
+T = TypeVar("T")
+FutureT = Future[T] | Generator[Any, None, T] | Awaitable[T]
+def gather(xs: Iterable[FutureT[T]]) -> Future[list[T]]: ...
+def add(call: T, vc: object) -> T: ...
+async def make(x: str) -> int: ...
+def f(x: str) -> str: ...
+async def main() -> None:
+    xs = await gather([add(make(f(1)), None) for _ in range(1)])  # E: Argument `Literal[1]` is not assignable to parameter `x`
+    assert_type(xs, list[int])
+"#,
+);
+
+testcase!(
+    test_union_hint_var_branch_lambda_fallback,
+    r#"
+from typing import Callable, assert_type
+def g[T](x: list[Callable[[int], T]] | list[Callable[[str], T]]) -> T: ...
+assert_type(g([lambda v: v.upper()]), str)
+"#,
 );
 
 testcase!(
