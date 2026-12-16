@@ -103,24 +103,32 @@ def pack(fmt: Literal[">H2s"], fields: tuple[int, bytes], wrong: tuple[int, str]
     struct.pack(fmt, *fields, 3)  # E: Expected 3 positional arguments, got 4
     struct.pack(*(fmt, 1, "bad"))  # E: is not assignable to parameter with type `bytearray | bytes`
     assert_type(struct.unpack(*(fmt, b"")), tuple[int, bytes])
-
-def fields() -> tuple[int, str]:
-    return (1, "bad")
-
-struct.pack(">H2s", *fields())  # E: Argument `str` is not assignable
-
-def decode(buf: bytes) -> None:
-    assert_type(struct.unpack(*("i", *(buf,))), tuple[int])
-
-def int_format() -> Literal["i"]:
-    return "i"
-
-assert_type(struct.unpack(*(int_format(), bytes(4))), tuple[int])
 "#,
 );
 
 testcase!(
-    bug = "Format probing bypasses contextual inference",
+    bug = "Computed splats lose struct format and field types",
+    test_struct_computed_star_args,
+    r#"
+import struct
+from typing import Any, Literal, assert_type
+
+def fields() -> tuple[int, str]:
+    return (1, "bad")
+
+struct.pack(">H2s", *fields())
+
+def decode(buf: bytes) -> None:
+    assert_type(struct.unpack(*("i", *(buf,))), tuple[Any, ...])
+
+def int_format() -> Literal["i"]:
+    return "i"
+
+assert_type(struct.unpack(*(int_format(), bytes(4))), tuple[Any, ...])
+"#,
+);
+
+testcase!(
     test_struct_fallback_preserves_context,
     r#"
 import struct
@@ -135,21 +143,20 @@ def make_fmt(consume: Callable[[T], None]) -> T:
 def consume(value: str | bytes | int) -> None:
     pass
 
-struct.pack(make_fmt(consume), 1)  # E: is not assignable to parameter `format`
+struct.pack(make_fmt(consume), 1)
 "#,
 );
 
 testcase!(
-    bug = "Packing uses fixed parameter slots even when a splat has unknown length",
     test_struct_unknown_length_star_args,
     r#"
 import struct
 
 def pack_pair(xs: list[int]) -> bytes:
-    return struct.pack("ii", *xs, 2)  # E: Expected 3 positional arguments, got 4
+    return struct.pack("ii", *xs, 2)
 
 fields: list[int | bytes] = [1, b"ok"]
-struct.pack(">H2s", *fields)  # E: is not assignable  # E: is not assignable
+struct.pack(">H2s", *fields)
 "#,
 );
 

@@ -49,7 +49,6 @@ use crate::alt::answers_solver::AnswersSolver;
 use crate::alt::callable::CallArg;
 use crate::alt::callable::CallKeyword;
 use crate::alt::callable::CallValue;
-use crate::alt::callable::CallWithTypes;
 use crate::alt::expr::ExprOptions;
 use crate::alt::expr::MAX_TUPLE_LENGTH;
 use crate::alt::expr::TypeOrExpr;
@@ -123,15 +122,41 @@ fn parse_struct_format(format: &[u8]) -> Option<Vec<StructFormatType>> {
     repeat.is_none().then_some(fields)
 }
 
+fn struct_literal_splat(value: TypeOrExpr<'_>) -> Option<&[Expr]> {
+    let elements = match value {
+        TypeOrExpr::Expr(Expr::List(list)) => &list.elts,
+        TypeOrExpr::Expr(Expr::Tuple(tuple)) => &tuple.elts,
+        _ => return None,
+    };
+    elements
+        .iter()
+        .all(|element| !matches!(element, Expr::Starred(_)))
+        .then_some(elements.as_slice())
+}
+
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
+    fn probe_struct_arg_type(&self, value: TypeOrExpr<'_>) -> Option<Type> {
+        match value {
+            TypeOrExpr::Type(ty, _) => Some(ty.clone()),
+            TypeOrExpr::Expr(expr) => {
+                // Don't run unhinted inference on an arbitrary expression that the binder may
+                // need to infer with a parameter type. Simple lookups and literals are enough
+                // to specialize without inferring a nested call twice.
+                let mut base = expr;
+                while let Expr::Attribute(attribute) = base {
+                    base = &attribute.value;
+                }
+                matches!(
+                    base,
+                    Expr::Name(_) | Expr::StringLiteral(_) | Expr::BytesLiteral(_)
+                )
+                .then(|| self.expr_infer(expr, &self.error_swallower()))
+            }
+        }
+    }
+
     /// Specialize only the part of the signature determined by the format.
-    pub(crate) fn specialize_struct_signature<'a>(
-        &self,
-        func: &mut Function,
-        args: &mut [CallArg<'a>],
-        call: &'a CallWithTypes,
-        errors: &ErrorCollector,
-    ) {
+    pub(crate) fn specialize_struct_signature(&self, func: &mut Function, args: &[CallArg]) {
         let packing = match func.metadata.kind {
             FunctionKind::StructPack | FunctionKind::StructPackInto => true,
             FunctionKind::StructUnpack
@@ -139,20 +164,25 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             | FunctionKind::StructIterUnpack => false,
             _ => return,
         };
-        let Some(arg) = args.first_mut() else {
+        let Some((first, rest)) = args.split_first() else {
             return;
         };
-        // The call checker can reuse the inferred type of the first argument.
-        *arg = call.call_arg(arg, self, errors);
-        let format = match arg {
-            CallArg::Arg(value) => match value.as_type_or_expr() {
-                TypeOrExpr::Type(ty, _) => Some(ty),
-                TypeOrExpr::Expr(_) => None,
-            },
-            CallArg::Star(value, _) => match value.as_type_or_expr() {
-                TypeOrExpr::Type(Type::Tuple(Tuple::Concrete(items)), _) => items.first(),
-                _ => None,
-            },
+        let format = match first {
+            CallArg::Arg(value) => self.probe_struct_arg_type(value.as_type_or_expr()),
+            CallArg::Star(value, _) => {
+                let value = value.as_type_or_expr();
+                if let Some(elements) = struct_literal_splat(value) {
+                    elements
+                        .first()
+                        .and_then(|expr| self.probe_struct_arg_type(TypeOrExpr::Expr(expr)))
+                } else if let Some(Type::Tuple(Tuple::Concrete(items))) =
+                    self.probe_struct_arg_type(value)
+                {
+                    items.first().cloned()
+                } else {
+                    None
+                }
+            }
         };
         let Some(Type::Literal(lit)) = format else {
             return;
@@ -167,6 +197,21 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         };
 
         if packing {
+            // An unknown-length expansion can consume slots that belong to later arguments.
+            // Keep the variadic stub unless the binder can place each splat exactly.
+            if rest.iter().any(|arg| {
+                let CallArg::Star(value, _) = arg else {
+                    return false;
+                };
+                let value = value.as_type_or_expr();
+                struct_literal_splat(value).is_none()
+                    && !matches!(
+                        self.probe_struct_arg_type(value),
+                        Some(Type::Tuple(Tuple::Concrete(_)))
+                    )
+            }) {
+                return;
+            }
             let Params::List(params) = &mut func.signature.params else {
                 return;
             };
