@@ -919,10 +919,6 @@ pub(crate) enum Key {
     /// In the module beneath a partial shape-stub file, I am the partial file's definition of a name
     /// that this module also defines at this location. Reads of the name in this module see me, but
     /// the module still exports its own definition.
-    #[expect(
-        dead_code,
-        reason = "rewiring the module beneath a partial shape-stub file binds it in an upcoming commit"
-    )]
     OverlayImport(Box<(Name, TextRange)>),
     /// I am defined in this module at this location.
     Definition(ShortIdentifier),

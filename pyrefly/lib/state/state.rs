@@ -601,13 +601,6 @@ pub(crate) enum ModuleDep {
     /// without establishing per-name dependencies.
     EveryExportUntracked,
     /// `LookupExport::defined_names` — depends on which names the module defines.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the binder of the module beneath a partial shape-stub file uses it in an upcoming commit"
-        )
-    )]
     DefinedNames,
     /// Depend on one synthesized field of a class, which attribute lookup reads by name, rather
     /// than on all the synthesized fields of the class.

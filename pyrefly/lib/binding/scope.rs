@@ -2540,10 +2540,6 @@ impl Scopes {
 
     /// Make reads of `name` from module scope see `idx`, the partial shape-stub file's definition
     /// of `name`, rather than this module's.
-    #[expect(
-        dead_code,
-        reason = "rewiring the module beneath a partial shape-stub file binds it in an upcoming commit"
-    )]
     pub(crate) fn add_overlay_import(&mut self, name: Name, idx: Idx<Key>) {
         self.overlay_imports.insert(name, idx);
     }

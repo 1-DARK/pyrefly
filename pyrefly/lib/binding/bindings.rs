@@ -1456,6 +1456,9 @@ impl Bindings {
             pending_gate: None,
         };
         builder.init_static_scope(&x.body, true);
+        if module_info.key().overlay().is_some() {
+            builder.bind_overlay_imports(exports);
+        }
         if module_info.name() != ModuleName::builtins() {
             builder.check_builtin_module(ModuleName::builtins(), false);
             if module_info.name() != ModuleName::extra_builtins() {
@@ -1994,6 +1997,22 @@ impl<'a> BindingsBuilder<'a> {
     pub(crate) fn look_up_name_for_read(&self, name: Hashed<&Name>, usage: &Usage) -> NameReadInfo {
         self.scopes
             .look_up_name_for_read(name, usage, self.lookup, self.module_info.name())
+    }
+
+    /// In the module beneath a partial shape-stub file, make reads of each name that the file also
+    /// defines see the file's definition, which this module refers to by the name they share.
+    fn bind_overlay_imports(&mut self, exports: &Exports) {
+        let module = self.module_info.name();
+        for name in self.lookup.defined_names(module).into_iter().flatten() {
+            let Some(range) = exports.definition_range(&name) else {
+                continue;
+            };
+            let idx = self.insert_binding(
+                Key::OverlayImport(Box::new((name.clone(), range))),
+                Binding::synthetic_import(module, name.clone()),
+            );
+            self.scopes.add_overlay_import(name, idx);
+        }
     }
 
     fn inject_shadowed_implicit_builtins(&mut self) {

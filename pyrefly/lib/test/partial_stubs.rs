@@ -18,6 +18,7 @@ use pyrefly_python::module_path::ModulePath;
 use tempfile::TempDir;
 
 use crate::state::require::Require;
+use crate::state::state::State;
 use crate::state::state::Transaction;
 use crate::test::util::TestEnv;
 
@@ -146,6 +147,28 @@ fn test_partial_directive_outside_shape_stubs() {
         errors_in(&env, "foo", path),
         ["1: `# pyrefly: partial` is only supported in shape-stub packages"]
     );
+}
+
+/// The messages of the errors in the module of `handle`.
+fn error_messages(transaction: &Transaction, handle: &Handle) -> Vec<String> {
+    transaction
+        .get_errors([handle])
+        .collect_errors()
+        .ordinary
+        .iter()
+        .map(|error| error.msg())
+        .collect()
+}
+
+/// Write `contents` to the file at `path`, and recheck `main` with the change.
+fn edit_and_recheck(state: &State, path: PathBuf, contents: &str, main: &Handle) {
+    std::fs::write(&path, contents).unwrap();
+    let mut transaction = state.new_committable_transaction(Require::Exports, None);
+    transaction.as_mut().invalidate_disk(&[path]);
+    transaction
+        .as_mut()
+        .run(&[main.dupe()], Require::Everything, None);
+    state.commit_transaction(transaction, None);
 }
 
 /// The handles of module `foo`, as `main` imports it, and of the module beneath it, which is
@@ -330,5 +353,106 @@ fn test_module_beneath_refers_to_overlay_by_shared_name() {
             .finding()
             .map(|handle| handle.path().dupe()),
         Some(overlay)
+    );
+}
+
+/// An upstream module whose own code refers to `C`, and a partial file that replaces `C`.
+fn rewiring_site() -> TempDir {
+    site_packages(&[
+        (
+            "foo/__init__.py",
+            r#"
+class C:
+    def upstream_method(self) -> int:
+        return 0
+def make() -> C:
+    return C()
+x = make().shaped()
+"#,
+        ),
+        (
+            "foo-shape-stubs/__init__.pyi",
+            r#"# pyrefly: partial
+from __upstream__ import C as _UpstreamC, make as make
+
+class C(_UpstreamC):
+    def shaped(self) -> str: ...
+"#,
+        ),
+    ])
+}
+
+#[test]
+fn test_upstream_code_sees_overlay_class() {
+    let site = rewiring_site();
+    check_main(
+        site.path(),
+        r#"
+from typing import assert_type
+import foo
+assert_type(foo.make(), foo.C)
+assert_type(foo.make().shaped(), str)
+assert_type(foo.make().upstream_method(), int)
+"#,
+    );
+}
+
+#[test]
+fn test_rewiring_applies_only_to_module_beneath() {
+    let site = rewiring_site();
+    let (state, handle) = env_with_main(site.path(), "import foo\n").to_state();
+    let (overlay, upstream) = foo_and_module_beneath(&state.transaction(), &handle("main"));
+    let normal = Handle::new(
+        ModuleName::from_str("foo"),
+        ModulePath::filesystem(site.path().join("foo/__init__.py")),
+        *overlay.sys_info(),
+    );
+    let mut transaction = state.new_committable_transaction(Require::Errors, None);
+    transaction
+        .as_mut()
+        .run(&[upstream.dupe(), normal.dupe()], Require::Errors, None);
+    // Beneath the partial file, `make` returns the overlay's `C`, which has `shaped`.
+    assert_eq!(
+        error_messages(transaction.as_ref(), &upstream),
+        Vec::<String>::new()
+    );
+    // The same file loaded normally still sees its own `C`.
+    assert_eq!(
+        error_messages(transaction.as_ref(), &normal),
+        ["Object of class `C` has no attribute `shaped`"]
+    );
+}
+
+#[test]
+fn test_rewiring_follows_edits_to_partial_file() {
+    let overlay =
+        |extra: &str| format!("# pyrefly: partial\nfrom __upstream__ import make as make\n{extra}");
+    let site = site_packages(&[
+        (
+            "foo/__init__.py",
+            "class C: ...\ndef make() -> C:\n    return C()\n",
+        ),
+        ("foo-shape-stubs/__init__.pyi", &overlay("")),
+    ]);
+    let (state, handle) =
+        env_with_main(site.path(), "import foo\nfoo.make().shaped()\n").to_state();
+    let main = handle("main");
+    assert_eq!(
+        error_messages(&state.transaction(), &main),
+        ["Object of class `C` has no attribute `shaped`"]
+    );
+
+    // Once the partial file defines `C`, `make` in the module beneath returns the file's `C`.
+    edit_and_recheck(
+        &state,
+        site.path().join("foo-shape-stubs/__init__.pyi"),
+        &overlay(
+            "from __upstream__ import C as _UpstreamC\nclass C(_UpstreamC):\n    def shaped(self) -> str: ...\n",
+        ),
+        &main,
+    );
+    assert_eq!(
+        error_messages(&state.transaction(), &main),
+        Vec::<String>::new()
     );
 }

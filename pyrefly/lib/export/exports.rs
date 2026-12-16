@@ -64,10 +64,6 @@ pub(crate) trait LookupExport {
     /// implicit globals such as `__name__` and names defined only under
     /// `if __name__ == "__main__":`, which aren't exported. Records a dependency on which names the
     /// module defines.
-    #[expect(
-        dead_code,
-        reason = "the binder of the module beneath a partial shape-stub file uses it in an upcoming commit"
-    )]
     fn defined_names(&self, module: ModuleName) -> Option<SmallSet<Name>>;
 
     /// Check if a submodule is imported implicitly. Records a dependency on `name` from `module` regardless of if it exists.
@@ -248,10 +244,6 @@ impl Exports {
     }
 
     /// See `LookupExport::defined_names`.
-    #[expect(
-        dead_code,
-        reason = "the binder of the module beneath a partial shape-stub file uses it in an upcoming commit"
-    )]
     pub(crate) fn defined_names(&self) -> SmallSet<Name> {
         self.definitions
             .definitions
