@@ -758,6 +758,47 @@ fn guarded_initialization(c: &mut Criterion) {
     group.finish();
 }
 
+/// Each `with` joins two assignments of the same condition. Following both paths back to
+/// `b0` at each link would make the final test exponential in the length of the chain. The
+/// erroring cases call `g` wrongly at the first or middle link, or misuse the narrowed value at
+/// the end.
+fn stored_condition_chain(c: &mut Criterion) {
+    for depth in [8, 16, 24, 64] {
+        for (case, bad_call, ty) in [
+            ("ok", None, "int"),
+            ("error_inner", Some(0), "int"),
+            ("error_middle", Some(depth / 2), "int"),
+            ("error_outer", None, "str"),
+        ] {
+            let body = joined(depth, "\n", |i| {
+                let assign = format!("b{} = not b{i}", i + 1);
+                let call = if bad_call == Some(i) { "g(1)" } else { "g()" };
+                format!("    {assign}\n    with Lock():\n        {call}\n        {assign}")
+            });
+            let source = format!(
+                r#"class Lock:
+    def __enter__(self) -> None: ...
+    def __exit__(self, *args: object) -> None: ...
+
+def g() -> None: ...
+
+def f(x: int | None) -> None:
+    b0 = x is not None
+{body}
+    if b{depth}:
+        y: {ty} = x
+"#
+            );
+            measure(
+                c,
+                &format!("stored_condition_chain/{case}_{depth}"),
+                source,
+                usize::from(case != "ok"),
+            );
+        }
+    }
+}
+
 /// `functions` functions, each with `depth` nested `for` loops around `calls` calls in the
 /// innermost loop. With `errors`, every call passes an argument of the wrong type.
 fn nested_loops_with_calls(functions: usize, depth: usize, calls: usize, errors: bool) -> String {
@@ -1896,6 +1937,7 @@ criterion_group!(
     attribute_initialization,
     smoke,
     guarded_initialization,
+    stored_condition_chain,
     nested_loops,
     try_join,
     repeated_overwrites,

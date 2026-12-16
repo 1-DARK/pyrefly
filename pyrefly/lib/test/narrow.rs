@@ -7130,6 +7130,17 @@ def live_branch(c: A | B, flag: bool) -> None:
     if ok:
         assert_type(c, A | B)
 
+def self_reference(c: A | None, flag: bool, ok: bool) -> None:
+    if flag:
+        ok = c is not None
+    else:
+        ok = not ok
+        stop()
+    if ok:
+        assert_type(c, A)
+    else:
+        assert_type(c, None)
+
 def subject_rebound(c: A | B, d: A | B, flag: bool) -> None:
     ok = False
     if flag:

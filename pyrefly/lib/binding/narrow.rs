@@ -911,6 +911,14 @@ impl NarrowOp {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct NarrowOps(pub(crate) SmallMap<Name, (NarrowOp, TextRange)>);
 
+/// The names already followed on this path. When choosing a branch of a join, we only
+/// need to know whether the test narrows anything, not what its names stand for.
+#[derive(Clone)]
+enum StoredConditions<'a> {
+    Expand(SmallSet<&'a Name>),
+    Probe(&'a SmallSet<&'a Name>),
+}
+
 impl AtomicNarrowOp {
     /// A key that two ops share exactly when they are the same truthiness test or the same
     /// comparison against a literal, so that they agree while the tested name is not
@@ -1228,7 +1236,7 @@ impl NarrowOps {
     }
 
     pub(crate) fn from_expr(builder: &BindingsBuilder, test: Option<&Expr>) -> Self {
-        Self::from_expr_helper(builder, test, SmallSet::new())
+        Self::from_expr_helper(builder, test, StoredConditions::Expand(SmallSet::new()))
     }
 
     /// The narrows of one comparison, `left cmp_op right`: of `left`, or of the argument of a
@@ -1325,7 +1333,7 @@ impl NarrowOps {
     fn from_expr_helper<'a>(
         builder: &BindingsBuilder,
         test: Option<&'a Expr>,
-        mut seen: SmallSet<&'a Name>,
+        seen: StoredConditions<'a>,
     ) -> Self {
         let Some(test) = test else {
             return Self::new();
@@ -1546,6 +1554,17 @@ impl NarrowOps {
                 target_narrow
             }
             e @ Expr::Name(name) => {
+                let mut seen = match seen {
+                    StoredConditions::Expand(seen) => seen,
+                    StoredConditions::Probe(seen) if seen.contains(name.id()) => {
+                        return Self::new();
+                    }
+                    // An unseen name always contributes its own truthiness test. Probing its
+                    // definition too would expand the chain twice at every join.
+                    StoredConditions::Probe(_) => {
+                        return Self::from_single_narrow_op(e, AtomicNarrowOp::IsTruthy, e.range());
+                    }
+                };
                 if !seen.insert(name.id()) {
                     Self::new()
                 } else {
@@ -1570,7 +1589,11 @@ impl NarrowOps {
                         original_expr.map_or(TextSize::default(), |e| e.range().end());
                     let written_after_read =
                         original_idx.and_then(|idx| builder.condition_writes.get(&idx));
-                    let mut ops = Self::from_expr_helper(builder, original_expr, seen);
+                    let mut ops = Self::from_expr_helper(
+                        builder,
+                        original_expr,
+                        StoredConditions::Expand(seen),
+                    );
                     ops.0 = ops
                         .0
                         .into_iter()
@@ -1654,6 +1677,10 @@ impl NarrowOps {
         branches: &[BranchInfo],
         seen: &SmallSet<&'a Name>,
     ) -> Option<(Box<[Idx<Key>]>, Idx<Key>, &'a Expr)> {
+        #[cfg(test)]
+        if builder.module_info.name().as_str() == "main" {
+            tests::CONDITION_JOINS.set(tests::CONDITION_JOINS.get() + 1);
+        }
         let mut found: Option<(Idx<Key>, &'a Expr)> = None;
         let mut holding = Vec::new();
         for branch in branches {
@@ -1671,7 +1698,7 @@ impl NarrowOps {
                     }
                 }
                 _ => {
-                    if Self::from_expr_helper(builder, Some(expr), seen.clone())
+                    if Self::from_expr_helper(builder, Some(expr), StoredConditions::Probe(seen))
                         .0
                         .is_empty()
                     {
@@ -2132,4 +2159,58 @@ pub(crate) fn expr_to_subjects(expr: &Expr) -> Vec<NarrowingSubject> {
     let mut res = Vec::new();
     f(expr, &mut res);
     res
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::fmt::Write;
+
+    use pyrefly_util::thread_pool::ThreadCount;
+
+    use crate::test::util::TestEnv;
+    use crate::test::util::testcase_for_macro;
+
+    thread_local! {
+        pub(super) static CONDITION_JOINS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    #[test]
+    fn test_stored_condition_chain() -> anyhow::Result<()> {
+        let mut source = String::from(
+            r#"
+from typing import assert_type
+
+class Lock:
+    def __enter__(self) -> None: ...
+    def __exit__(self, *args: object) -> None: ...
+
+def g() -> None: ...
+
+def f(x: int | None) -> None:
+    b0 = x is not None
+"#,
+        );
+        let depth = 8;
+        for i in 0..depth {
+            let assign = format!("b{} = not b{i}", i + 1);
+            writeln!(
+                source,
+                "    {assign}\n    with Lock():\n        g()\n        {assign}"
+            )?;
+        }
+        writeln!(
+            source,
+            "    if b{depth}:\n        assert_type(x, int)\n    else:\n        assert_type(x, None)"
+        )?;
+        CONDITION_JOINS.set(0);
+        testcase_for_macro(
+            TestEnv::new().with_thread_count(ThreadCount::Inline),
+            &source,
+            file!(),
+            line!(),
+        )?;
+        assert_eq!(CONDITION_JOINS.get(), depth);
+        Ok(())
+    }
 }
