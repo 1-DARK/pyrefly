@@ -56,7 +56,41 @@ jobs:
               # `vsce publish` rejects by default. Bypassing the check is safe because
               # `lsp/src/extension.ts` falls back to the ordinary LSP hover when the editor
               # has not granted access to the proposal.
-              run: npx @vscode/vsce publish ${{ needs.package.outputs.prerelease_flag }} --allow-proposed-apis editorHoverVerbosityLevel --skip-duplicate --packagePath $(find . -iname '*.vsix')
+              #
+              # `vsce` does not retry unsigned uploads and stops at the first failed package, so
+              # publish one package per call, retry each, and keep going past a package that
+              # still fails so that one bad platform cannot hold back the others.
+              shell: bash
+              run: |
+                set -euo pipefail
+
+                shopt -s nullglob
+                packages=(./*/*.vsix)
+                if [ "${#packages[@]}" -eq 0 ]; then
+                  echo "No VSIX packages found"
+                  exit 1
+                fi
+
+                failed=()
+                for package in "${packages[@]}"; do
+                  for attempt in 1 2 3; do
+                    if npx @vscode/vsce publish ${{ needs.package.outputs.prerelease_flag }} --allow-proposed-apis editorHoverVerbosityLevel --skip-duplicate --packagePath "$package"; then
+                      continue 2
+                    fi
+
+                    if [ "$attempt" -lt 3 ]; then
+                      sleep_seconds=$((30 * (2 ** (attempt - 1))))
+                      echo "VS Code Marketplace publish of $package failed; retrying in ${sleep_seconds}s"
+                      sleep "$sleep_seconds"
+                    fi
+                  done
+                  failed+=("$package")
+                done
+
+                if [ "${#failed[@]}" -ne 0 ]; then
+                  echo "VS Code Marketplace publish failed for: ${failed[*]}"
+                  exit 1
+                fi
               env:
                 VSCE_PAT: ${{ secrets.VSCE_PAT }}
 
