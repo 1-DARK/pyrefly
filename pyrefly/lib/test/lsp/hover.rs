@@ -3670,6 +3670,23 @@ from mymod.submod.deep import Bar
 }
 
 #[test]
+fn hover_on_struct_pack_assignment_alias() {
+    let code = r#"
+import struct
+encode = struct.pack
+encode(">i", 1)
+#^
+"#;
+    let report = get_batched_lsp_operations_report(&[("main", code)], get_test_report);
+    assert!(report.contains("(function) encode"), "{report}");
+    // The struct-specific function kind currently drops the source definition ID.
+    assert!(
+        !report.contains("Return a bytes object containing"),
+        "{report}"
+    );
+}
+
+#[test]
 fn hover_on_import_aliases_shows_docstrings() {
     let lib = r#""""Docstring of lib."""
 

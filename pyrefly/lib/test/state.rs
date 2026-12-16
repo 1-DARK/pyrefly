@@ -1972,6 +1972,16 @@ fn test_search_exports_stops_at_the_next_module_when_cancelled() {
 
 #[test]
 fn test_compute_stdlib_bootstraps_custom_typeshed_protocol() {
+    check_custom_typeshed_bootstrap(false);
+}
+
+#[test]
+#[should_panic(expected = "Stdlib class `typing.SupportsComplex` is missing or generic")]
+fn test_struct_protocol_is_optional_in_custom_typeshed() {
+    check_custom_typeshed_bootstrap(true);
+}
+
+fn check_custom_typeshed_bootstrap(omit_supports_complex: bool) {
     let temp_dir = TempDir::new().unwrap();
     let typeshed_path = temp_dir.path().join("custom_typeshed");
     let stdlib_path = typeshed_path.join("stdlib");
@@ -2003,6 +2013,13 @@ fn test_compute_stdlib_bootstraps_custom_typeshed_protocol() {
     let typing =
         fs::read_to_string(stdlib_path.join("typing.pyi")).expect("failed to read typing.pyi");
     assert_eq!(typing.matches("Protocol: type[_Protocol]").count(), 1);
+    if omit_supports_complex {
+        let without_protocol = typing.replace("class SupportsComplex(", "class _SupportsComplex(");
+        assert_ne!(typing, without_protocol);
+        let typing_path = stdlib_path.join("typing.pyi");
+        set_readonly(&typing_path, false).unwrap();
+        fs::write(typing_path, without_protocol).unwrap();
+    }
 
     let mut config = ConfigFile::default();
     config.python_environment.set_empty_to_default();
