@@ -115,6 +115,8 @@ use crate::binding::scope::flow::Delta;
 use crate::binding::scope::flow::Mark;
 use crate::binding::scope::flow::NameId;
 use crate::binding::scope::flow::PathFacts;
+use crate::binding::scope::flow::RaiseKind;
+use crate::binding::scope::flow::RaisePoint;
 use crate::binding::scope::flow::ScopeFlow;
 use crate::export::definitions::Definition;
 use crate::export::definitions::DefinitionSites;
@@ -1183,6 +1185,21 @@ impl FlowInfo {
         self == base
     }
 
+    /// Whether `initialized` is `Initialized`, without building the status.
+    fn is_settled(&self) -> bool {
+        self.value().is_none_or(|v| {
+            !matches!(
+                v.style,
+                FlowStyle::MaybeInitialized(_)
+                    | FlowStyle::Uninitialized
+                    | FlowStyle::ClassField {
+                        initial_value: None
+                    }
+                    | FlowStyle::PossiblyUninitialized
+            )
+        })
+    }
+
     fn initialized(&self) -> InitializationStatus {
         self.value()
             .map_or(InitializationStatus::Initialized, |v| match &v.style {
@@ -1787,6 +1804,8 @@ pub(crate) struct Retest {
     /// Whether an operation of the test or the fetch may raise, or testing the truth of the
     /// condition may.
     pub(crate) may_raise: bool,
+    /// The names the condition reads, which raise when they are unset on the path.
+    pub(crate) names: Vec<Name>,
 }
 
 impl Loop {
@@ -1914,9 +1933,130 @@ struct RaiseRegion {
 /// statement, but not reported as unreachable.
 pub(crate) struct HandlerStart(Option<Delta>);
 
-/// The states where a `try` statement with a `finally` body may raise, as paths from the start of
-/// its fork (see `Scopes::raise_paths`).
-pub(crate) struct FinallyRaises(Vec<Delta>);
+/// The values of the names where a `try` statement with a `finally` body may raise (see
+/// `Scopes::raise_values`).
+pub(crate) struct FinallyRaises(Option<RaiseValues>);
+
+/// The values of the names at the raise points of a `try` statement, each with whether a certain
+/// raise point has it (see `RaiseKind`), and their entries at the start of its fork.
+#[derive(Clone)]
+struct RaiseValues {
+    names: SmallMap<NameId, (Vec<(Option<FlowInfo>, bool)>, Option<FlowInfo>)>,
+    /// Names no point's path wrote, which only assumed points leave unset from the start, with
+    /// their entries there.
+    unwritten: Vec<(NameId, Option<FlowInfo>)>,
+    /// The facts at the start of the statement.
+    facts: PathFacts,
+}
+
+impl RaiseValues {
+    fn add(infos: &mut Vec<(Option<FlowInfo>, bool)>, info: &Option<FlowInfo>, certain: bool) {
+        match infos.iter_mut().find(|(seen, _)| seen == info) {
+            Some((_, seen_certain)) => *seen_certain |= certain,
+            None => infos.push((info.clone(), certain)),
+        }
+    }
+
+    /// The value `info` gives a name on the paths that set it, if some path does.
+    fn set_part(info: &Option<FlowInfo>) -> Option<Option<FlowInfo>> {
+        let info = info.as_ref()?;
+        if info
+            .value
+            .as_ref()
+            .is_none_or(|value| matches!(value.style, FlowStyle::Uninitialized))
+        {
+            return None;
+        }
+        let mut info = info.clone();
+        info.assume_initialized();
+        Some(Some(info))
+    }
+
+    /// The paths, from the start of the statement's fork, that stand for the values: in the
+    /// `k`-th, each name takes its `k`-th value, or its last if it has fewer. The paths that a
+    /// value leaves a name unset on, only at assumed raise points, are left out when the name is
+    /// set at every certain raise point and on every path of `others`, which go from the same
+    /// mark, and at least one of those exists.
+    ///
+    /// This is deliberately optimistic: a path that exists only because an assumed point raised
+    /// leaves no name unset, whether the statement had not bound the name yet there or an earlier
+    /// `del` or partial binding left it unset (`test_assumed_point_keeps_set_values`). Either needs
+    /// an attribute read to raise, which is rare, and keeping that unset reports `finally` bodies
+    /// that restore a value read from an attribute or a global as possibly uninitialized: 12 in
+    /// the standard library, 3 in 13 packages and 4 in mypy_primer.
+    fn into_paths(self, others: &[&Delta]) -> Vec<Delta> {
+        let is_set = |info: &Option<FlowInfo>| info.as_ref().is_some_and(FlowInfo::is_settled);
+        let mut names: Vec<(NameId, Vec<Option<FlowInfo>>)> = self
+            .names
+            .into_iter()
+            .map(|(id, (infos, start))| {
+                let on_others: Vec<&Option<FlowInfo>> = others
+                    .iter()
+                    .map(|delta| {
+                        delta
+                            .entries
+                            .iter()
+                            .find(|(written, _)| *written == id)
+                            .map_or(&start, |(_, info)| info)
+                    })
+                    .collect();
+                let settle = (!on_others.is_empty() || infos.iter().any(|(_, certain)| *certain))
+                    && on_others.iter().all(|info| is_set(info))
+                    && infos
+                        .iter()
+                        .filter(|(_, certain)| *certain)
+                        .all(|(info, _)| is_set(info));
+                let mut kept: Vec<Option<FlowInfo>> = infos
+                    .iter()
+                    .filter_map(|(info, certain)| {
+                        if *certain || !settle || is_set(info) {
+                            Some(info.clone())
+                        } else {
+                            Self::set_part(info)
+                        }
+                    })
+                    .collect();
+                if kept.is_empty() {
+                    // Every value was left out, so the paths take one the others have.
+                    kept.push(on_others[0].clone());
+                }
+                (id, kept)
+            })
+            .collect();
+        // A name no point's path wrote has its start's value at every point, which the paths
+        // keep by leaving it out; when the paths into the join all set it, they take the start's
+        // value on the paths that set it, or its value on one of them if none does.
+        for (id, start) in self.unwritten {
+            let mut on_others = others.iter().map(|delta| {
+                delta
+                    .entries
+                    .iter()
+                    .find(|(written, _)| *written == id)
+                    .map(|(_, info)| info)
+            });
+            if let Some(Some(info)) = on_others.next()
+                && is_set(info)
+                && on_others.all(|other| other.is_some_and(is_set))
+            {
+                names.push((id, vec![Self::set_part(&start).unwrap_or(info.clone())]));
+            }
+        }
+        let width = names
+            .iter()
+            .map(|(_, infos)| infos.len())
+            .max()
+            .unwrap_or(1);
+        (0..width)
+            .map(|k| Delta {
+                entries: names
+                    .iter()
+                    .map(|(id, infos)| (*id, infos[k.min(infos.len() - 1)].clone()))
+                    .collect(),
+                facts: self.facts.clone(),
+            })
+            .collect()
+    }
+}
 
 /// A `try` statement with a `finally` body whose body, `else` clause or `except` clauses we're
 /// in.
@@ -3038,23 +3178,22 @@ impl Scopes {
         }
     }
 
-    /// The states where the innermost `try` statement with raise points may raise, as its
-    /// `except` clauses see them (the raise points of its body, if `body_only`) or its `finally`
-    /// body does (all of them), given as paths from the mark at the start of its fork: in the
-    /// `k`-th path, each name takes the `k`-th of the values it has at those points, or its last
-    /// if it has fewer. Empty if no raise point reaches the clauses or body.
+    /// The values of the names at the raise points of the innermost `try` statement with raise
+    /// points, as its `except` clauses see them (the points of its body, if `body_only`) or its
+    /// `finally` body does (all of them but those of `raise` statements). `None` if no raise
+    /// point reaches the clauses or body.
     ///
-    /// A name has the value of each point whose delta has it. A point's delta also has every
-    /// name its path wrote since the nearest earlier point of the statement, or since its start
-    /// for the first point on a path, a root. So a name keeps its value from the start at some
-    /// point exactly when some root's delta lacks it, which keeps the join linear in the deltas.
-    fn raise_paths(&self, body_only: bool) -> Vec<Delta> {
+    /// A name has the value of each point whose delta has it. A point's delta has every name its
+    /// path wrote since the nearest earlier point of the statement, or since its start for the
+    /// first point on a path, a root. So a name keeps its value from the start at some point
+    /// exactly when some root's delta lacks it, which keeps the join linear in the deltas.
+    fn raise_values(&self, body_only: bool) -> Option<RaiseValues> {
         let scope = self.current();
         let depth = (scope.raise_regions.len() - 1) as u32;
         let region = scope
             .raise_regions
             .last()
-            .expect("`raise_paths` must be called in a `try` statement with raise points");
+            .expect("`raise_values` must be called in a `try` statement with raise points");
         let end = if body_only {
             region
                 .body_end
@@ -3062,58 +3201,147 @@ impl Scopes {
         } else {
             scope.flow.raise_point_count()
         };
-        let mut roots = 0;
+        // The points that reach the clauses or body, with the kind they see each as. A `raise`
+        // statement ends its path, so no point descends from one that is left out.
+        let points: Vec<(u32, &RaisePoint, RaiseKind)> = scope
+            .flow
+            .raise_points(region.first, end)
+            .iter()
+            .zip(region.first..)
+            .filter(|(point, _)| point.reach.contains(&depth))
+            .filter_map(|(point, i)| {
+                let kind = if body_only {
+                    Some(point.kind)
+                } else {
+                    point.kind.reaches_finally()
+                };
+                Some((i, point, kind?))
+            })
+            .collect();
+        if points.is_empty() {
+            return None;
+        }
+        let is_root = |point: &RaisePoint| point.parent.is_none_or(|parent| parent < region.first);
+        let roots = points.iter().filter(|(_, point, _)| is_root(point)).count();
+        let any_certain = points.iter().any(|(_, _, kind)| kind.is_certain());
+        let any_assumed = points.iter().any(|(_, _, kind)| !kind.is_certain());
         // For each name, its values at the points, and the number of roots that have it.
-        let mut values: SmallMap<NameId, (Vec<Option<FlowInfo>>, usize)> = SmallMap::new();
-        for point in scope.flow.raise_points(region.first, end) {
-            // A `raise` statement ends its path, so no point descends from one that is skipped.
-            if !point.reach.contains(&depth) || point.handlers_only && !body_only {
-                continue;
-            }
-            let is_root = point.parent.is_none_or(|parent| parent < region.first);
-            roots += usize::from(is_root);
+        let mut values: SmallMap<NameId, (Vec<(Option<FlowInfo>, bool)>, usize)> = SmallMap::new();
+        for (_, point, kind) in &points {
+            let certain = kind.is_certain();
             for (id, info) in &point.delta {
                 let (infos, rooted) = values.entry(*id).or_default();
-                *rooted += usize::from(is_root);
-                if !infos.contains(info) {
-                    infos.push(info.clone());
-                }
+                *rooted += usize::from(is_root(point));
+                RaiseValues::add(infos, info, certain);
             }
         }
-        if roots == 0 {
-            return Vec::new();
-        }
-        for (id, (infos, rooted)) in values.iter_mut() {
-            if *rooted < roots {
-                let start = scope
-                    .flow
-                    .get_at(region.mark, *id)
-                    .map(|(info, stamp)| scope.seen_at(region.mark, *id, info, stamp).into_owned());
-                if !infos.contains(&start) {
-                    infos.push(start);
+        let start_of = |id: NameId| {
+            scope
+                .flow
+                .get_at(region.mark, id)
+                .map(|(info, stamp)| scope.seen_at(region.mark, id, info, stamp).into_owned())
+        };
+        let all_points = scope.flow.raise_points(region.first, end);
+        let names: SmallMap<NameId, (Vec<(Option<FlowInfo>, bool)>, Option<FlowInfo>)> = values
+            .into_iter()
+            .map(|(id, (mut infos, rooted))| {
+                let start = start_of(id);
+                // A certain point has the values its path wrote last, at its own point or an
+                // earlier one. That matters only for a value that leaves the name unset, and only
+                // when some point is assumed.
+                let sources =
+                    any_assumed.then(|| Self::certain_sources(&points, region.first, end, id));
+                for point in sources.iter().flatten().flatten() {
+                    let (_, info) = all_points[(point - region.first) as usize]
+                        .delta
+                        .iter()
+                        .find(|(written, _)| *written == id)
+                        .expect("a source of a name's value has the name in its delta");
+                    RaiseValues::add(&mut infos, info, true);
                 }
-            }
-        }
-        let width = values
-            .values()
-            .map(|(infos, _)| infos.len())
-            .max()
-            .unwrap_or(1);
-        (0..width)
-            .map(|k| Delta {
-                entries: values
-                    .iter()
-                    .map(|(id, (infos, _))| (*id, infos[k.min(infos.len() - 1)].clone()))
-                    .collect(),
-                facts: region.facts.clone(),
+                if rooted < roots {
+                    // A point whose path wrote the name nowhere since the start has the start's
+                    // value.
+                    let certain = sources
+                        .as_ref()
+                        .is_none_or(|sources| sources.contains(&None))
+                        || start.as_ref().is_some_and(FlowInfo::is_settled);
+                    RaiseValues::add(&mut infos, &start, certain);
+                }
+                (id, (infos, start))
             })
-            .collect()
+            .collect();
+        // The names the statement's paths wrote, which no point's path did: every point has their
+        // values from the start. Those unset there only at assumed points may be set by the
+        // paths into the join (see `RaiseValues::into_paths`).
+        let mut unwritten = Vec::new();
+        if !any_certain {
+            let fork = scope
+                .forks
+                .last()
+                .expect("the fork of the `try` statement is open");
+            let written = fork
+                .branches
+                .iter()
+                .chain(
+                    scope
+                        .finally_exits
+                        .last()
+                        .into_iter()
+                        .flat_map(|exits| exits.exits.iter().map(|exit| &exit.delta)),
+                )
+                .flat_map(|delta| delta.entries.iter().map(|(id, _)| *id));
+            for id in written {
+                let start = start_of(id);
+                if !names.contains_key(&id)
+                    && !unwritten.iter().any(|(seen, _)| *seen == id)
+                    && !start.as_ref().is_some_and(FlowInfo::is_settled)
+                {
+                    unwritten.push((id, start));
+                }
+            }
+        }
+        Some(RaiseValues {
+            names,
+            unwritten,
+            facts: region.facts.clone(),
+        })
+    }
+
+    /// Where the certain points of `points`, which are in order and from the raise points
+    /// `first` to `end`, take the value of the name `id` from: the latest point on the path of
+    /// each whose delta has the name, or `None` for its value at the start, when no point on the
+    /// path from `first` on writes it.
+    fn certain_sources(
+        points: &[(u32, &RaisePoint, RaiseKind)],
+        first: u32,
+        end: u32,
+        id: NameId,
+    ) -> SmallSet<Option<u32>> {
+        // The source of each point's value, by point. A point's parent comes before it.
+        let mut sources: Vec<Option<u32>> = vec![None; (end - first) as usize];
+        let mut certain = SmallSet::new();
+        for (i, point, kind) in points {
+            let source = if point.delta.iter().any(|(written, _)| *written == id) {
+                Some(*i)
+            } else {
+                point
+                    .parent
+                    .filter(|parent| *parent >= first)
+                    .and_then(|parent| sources[(parent - first) as usize])
+            };
+            sources[(*i - first) as usize] = source;
+            if kind.is_certain() {
+                certain.insert(source);
+            }
+        }
+        certain
     }
 
     /// The states where the innermost `try` statement with raise points may raise, which its
-    /// `finally` body joins (see `raise_paths`).
+    /// `finally` body joins (see `raise_values`).
     pub(crate) fn finally_raise_paths(&self) -> FinallyRaises {
-        FinallyRaises(self.raise_paths(false))
+        FinallyRaises(self.raise_values(false))
     }
 
     /// Start an `except` clause from the state `start`, at the start of its statement's fork,
@@ -3165,10 +3393,11 @@ impl Scopes {
     /// Record the raise point of `op` where it runs, if it records one (see `Op::records`). Only
     /// `except` clauses see the point of a `raise` statement, which reaches a `finally` body as a
     /// flow that leaves the statement early instead (see `record_try_exit`): that knows when an
-    /// `except` clause or a context manager catches it first.
+    /// `except` clause or a context manager catches it first. Reading an attribute or a name that
+    /// may be missing is an assumed raise (see `RaiseKind::Assumed`).
     pub(crate) fn raise_point(&mut self, op: Op) {
         if self.open_raise_regions > 0 && op.records() {
-            self.record_raise_point(None, op == Op::Raise);
+            self.record_raise_point(None, Self::raise_kind(op));
         }
     }
 
@@ -3176,39 +3405,60 @@ impl Scopes {
     /// from depth `depth` on: only the ones outside it see it (see `raise_point`).
     fn raise_point_after_jump(&mut self, op: Op, depth: usize) {
         if op.records() {
-            self.record_raise_point(Some(depth), false);
+            self.record_raise_point(Some(depth), Self::raise_kind(op));
+        }
+    }
+
+    /// The kind of raise point that `op` records (see `raise_point`).
+    fn raise_kind(op: Op) -> RaiseKind {
+        if op == Op::Raise {
+            RaiseKind::Raise
+        } else if op == Op::Expression(Raise::Assumed) {
+            RaiseKind::Assumed
+        } else {
+            RaiseKind::Certain
         }
     }
 
     /// How reading or deleting (`ctx`) `name` in the current scope may raise, which it does
-    /// exactly when the name is unset: for certain when it is a name of the scope that no path has
-    /// set. A class body reads a name it has not set from the enclosing scopes, but deletes it from
-    /// its own namespace.
+    /// exactly when the name is unset. A name of the scope that every path has set cannot raise.
+    /// One that a path may leave unset raises in the state of that path, so the raise is certain,
+    /// even though the read is then counted as setting the name, and so is that of a name of the
+    /// scope that no path has set. A class body reads a name it has not set from the enclosing
+    /// scopes, but deletes it from its own namespace. A name of an enclosing scope or the builtins
+    /// may be missing when the read runs, and so may one a star import or a `nonlocal` declaration
+    /// brings in: its raise is assumed.
     pub(crate) fn unset_name_raise(&self, name: &Name, ctx: ExprContext) -> Raise {
         let scope = self.current();
-        let reads_enclosing =
-            matches!(scope.kind, ScopeKind::Class(_)) && !matches!(ctx, ExprContext::Del);
-        let is_own = !reads_enclosing
-            && scope.stat.0.get(name).is_some_and(|info| {
-                !matches!(
+        let is_own = match scope.stat.0.get(name) {
+            Some(info)
+                if matches!(
                     info.style,
                     StaticStyle::MutableCapture(_)
                         | StaticStyle::MergeableImport
                         | StaticStyle::ImplicitImport(_)
-                )
-            });
+                ) =>
+            {
+                return Raise::Assumed;
+            }
+            Some(_) => {
+                !matches!(scope.kind, ScopeKind::Class(_)) || matches!(ctx, ExprContext::Del)
+            }
+            None => false,
+        };
         match scope.flow_info(Hashed::new(name)) {
-            Some(info) if info.initialized() != InitializationStatus::Uninitialized => Raise::Never,
-            _ if is_own => Raise::Certain,
-            _ => Raise::Never,
+            Some(info) if info.is_settled() => Raise::Never,
+            Some(_) => Raise::Certain,
+            None if is_own => Raise::Certain,
+            None => Raise::Assumed,
         }
     }
 
-    /// Record a point where an exception may be raised, for the enclosing `try` statements whose
-    /// blocks see the state there (see `RaisePoint`): all of them, or those open outside depth
-    /// `jump_depth` for an operation that runs once a jump has left the ones from there on, or
-    /// only their `except` clauses, if `handlers_only`. Unreachable code raises nothing.
-    fn record_raise_point(&mut self, jump_depth: Option<usize>, handlers_only: bool) {
+    /// Record a point of `kind` where an exception may be raised, for the enclosing `try`
+    /// statements whose blocks see the state there (see `RaisePoint`): all of them, or those open
+    /// outside depth `jump_depth` for an operation that runs once a jump has left the ones from
+    /// there on. Unreachable code raises nothing.
+    fn record_raise_point(&mut self, jump_depth: Option<usize>, kind: RaiseKind) {
         let i = self.raising_scope_index();
         let scope = &mut self.scopes[i].scope;
         let open = scope.raise_regions.len();
@@ -3234,21 +3484,33 @@ impl Scopes {
             first,
             reach..reach_end as u32,
             reach_end < open,
-            handlers_only,
+            kind,
         );
     }
 
     /// Record the raise point of testing the innermost loop's condition again, or fetching its
     /// next item, on a path back to its head: the end of its body, or a `continue`. The retest
-    /// runs at the loop's head, so only the `try` statements outside the loop see it.
+    /// runs at the loop's head, so only the `try` statements outside the loop see it. It reads the
+    /// names in the condition again, which raise where they are unset (see `unset_name_raise`).
     fn record_retest(&mut self) {
+        if !self.in_raise_region() {
+            return;
+        }
         let scope = self.current();
         let Some(innermost) = scope.loops.last() else {
             return;
         };
-        if innermost.retest.may_raise {
-            let depth = innermost.raise_regions_depth;
+        let depth = innermost.raise_regions_depth;
+        let retest = innermost.retest.clone();
+        let name_raises: Vec<Raise> = retest
+            .names
+            .iter()
+            .map(|name| self.unset_name_raise(name, ExprContext::Load))
+            .collect();
+        if retest.may_raise || name_raises.contains(&Raise::Certain) {
             self.raise_point_after_jump(Op::LoopRetest, depth);
+        } else if name_raises.contains(&Raise::Assumed) && Op::LoopRetest.records() {
+            self.record_raise_point(Some(depth), RaiseKind::Assumed);
         }
     }
 
@@ -7965,11 +8227,11 @@ impl<'a> BindingsBuilder<'a> {
     /// from: the join of the states where its body may raise, keyed by `range`, as a delta from
     /// the start of the statement's fork, where the current flow is.
     pub(crate) fn join_raise_points_for_handlers(&mut self, range: TextRange) -> HandlerStart {
-        let paths = self.scopes.raise_paths(true);
-        let Some(first) = paths.first() else {
+        let Some(values) = self.scopes.raise_values(true) else {
             return HandlerStart(None);
         };
-        let base = first.facts.clone();
+        let base = values.facts.clone();
+        let paths = values.into_paths(&[]);
         let paths = paths
             .into_iter()
             .map(|delta| (delta, Unwritten::AtMark))
@@ -8011,7 +8273,7 @@ impl<'a> BindingsBuilder<'a> {
             .finally_exits
             .pop()
             .expect("`finish_try_fork_with_finally` must match `enter_try_with_finally`");
-        if exits.is_empty() && raises.is_empty() {
+        if exits.is_empty() && raises.is_none() {
             self.finish_exhaustive_fork();
             self.scopes.current_mut().flow.release(mark);
             return None;
@@ -8037,13 +8299,11 @@ impl<'a> BindingsBuilder<'a> {
         };
         // The body raises again from its end in the states where the statement raised, and in
         // those of its `raise` statements.
-        let mut raised = raises.clone();
-        raised.extend(
-            exits
-                .iter()
-                .filter(|exit| exit.is_raise)
-                .map(|exit| exit.delta.clone()),
-        );
+        let mut raised: Vec<Delta> = exits
+            .iter()
+            .filter(|exit| exit.is_raise)
+            .map(|exit| exit.delta.clone())
+            .collect();
         // The exits are needed again only to record them for an enclosing statement.
         let (mut paths, exits): (Vec<Delta>, Vec<FinallyExit>) =
             if self.scopes.current().finally_exits.is_empty() {
@@ -8054,7 +8314,14 @@ impl<'a> BindingsBuilder<'a> {
             } else {
                 (exits.iter().map(|exit| exit.delta.clone()).collect(), exits)
             };
-        paths.extend(raises);
+        if let Some(raises) = raises {
+            // The body raises again in the states where an exception entered it, as an `except`
+            // clause sees them: a name that only assumed points leave unset stays unset there,
+            // though the other paths into the body set it.
+            raised.extend(raises.clone().into_paths(&[]));
+            let others: Vec<&Delta> = paths.iter().chain([&normal]).collect();
+            paths.extend(raises.into_paths(&others));
+        }
         paths.push(normal.clone());
         let paths = paths
             .into_iter()

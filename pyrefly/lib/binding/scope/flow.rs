@@ -89,9 +89,69 @@ pub(super) struct RaisePoint {
     /// passes a statement with a `finally` body only through that body, up to those that a jump
     /// left before the exception was raised.
     pub(super) reach: Range<u32>,
-    /// Whether only `except` clauses see the point: a `raise` statement, which reaches a
-    /// `finally` body as a flow that leaves the statement early instead.
-    pub(super) handlers_only: bool,
+    pub(super) kind: RaiseKind,
+}
+
+/// How an exception may be raised at a raise point, for the `except` clauses and the `finally`
+/// bodies that see the state there. The kinds form a join semilattice, ordered by what they claim:
+///
+/// ```text
+///          Certain
+///             |
+///      RaiseAndAssumed
+///        /         \
+///    Assumed      Raise
+/// ```
+///
+/// A point that stands for several raises in the same state has the join of their kinds (see
+/// `ScopeFlow::record_raise_point`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RaiseKind {
+    /// An operation that may raise.
+    Certain,
+    /// Reading an attribute, or a name from outside the scope's flow that may be missing. Typing
+    /// sees the state there, but a join counts a name as unset there only if no certain path into
+    /// it sets the name.
+    Assumed,
+    /// A `raise` statement, which only `except` clauses see: it reaches a `finally` body as a
+    /// flow that leaves the statement early instead.
+    Raise,
+    /// A `raise` statement in the state of an assumed raise: `except` clauses see a certain raise
+    /// there, and a `finally` body an assumed one.
+    RaiseAndAssumed,
+}
+
+impl RaiseKind {
+    /// The kind of a point that stands for a raise of each kind in the same state.
+    pub(super) fn join(self, other: Self) -> Self {
+        match (self, other) {
+            (RaiseKind::Certain, _) | (_, RaiseKind::Certain) => RaiseKind::Certain,
+            (RaiseKind::Assumed, RaiseKind::Assumed) => RaiseKind::Assumed,
+            (RaiseKind::Raise, RaiseKind::Raise) => RaiseKind::Raise,
+            (
+                RaiseKind::Assumed | RaiseKind::Raise | RaiseKind::RaiseAndAssumed,
+                RaiseKind::Assumed | RaiseKind::Raise | RaiseKind::RaiseAndAssumed,
+            ) => RaiseKind::RaiseAndAssumed,
+        }
+    }
+
+    /// Whether `except` clauses see a certain raise at the point.
+    pub(super) fn is_certain(self) -> bool {
+        match self {
+            RaiseKind::Certain | RaiseKind::Raise | RaiseKind::RaiseAndAssumed => true,
+            RaiseKind::Assumed => false,
+        }
+    }
+
+    /// The kind a `finally` body sees the point as, if the point reaches it: a `raise` statement
+    /// reaches it as a flow that leaves the statement early instead.
+    pub(super) fn reaches_finally(self) -> Option<Self> {
+        match self {
+            RaiseKind::Certain | RaiseKind::Assumed => Some(self),
+            RaiseKind::Raise => None,
+            RaiseKind::RaiseAndAssumed => Some(RaiseKind::Assumed),
+        }
+    }
 }
 
 /// The facts about a path that are not about a name.
@@ -302,9 +362,9 @@ impl ScopeFlow {
 
     /// Record a raise point on the current path, where the outermost statement started with the
     /// undo log at length `start` and the innermost one with raise point `first`, and the
-    /// exception reaches the open statements in `reach`, or only their `except` clauses, if
-    /// `handlers_only`. A point that would repeat the latest one on the path, of the same
-    /// statement, is not recorded: `finally` bodies see the latest one if they see either.
+    /// exception reaches the open statements in `reach` as `kind` says. A point that would repeat
+    /// the latest one on the path, of the same statement, is not recorded: the latest one takes
+    /// the join of their kinds.
     ///
     /// The exception of an operation that runs `after_jump` left the statements past `reach`,
     /// whose points on the path may be hidden from the statements it reaches. Its point is a root
@@ -316,7 +376,7 @@ impl ScopeFlow {
         first: u32,
         reach: Range<u32>,
         after_jump: bool,
-        handlers_only: bool,
+        kind: RaiseKind,
     ) {
         if after_jump {
             let delta = self
@@ -328,7 +388,7 @@ impl ScopeFlow {
                 log: self.log.len(),
                 delta,
                 reach,
-                handlers_only,
+                kind,
             });
             return;
         }
@@ -339,7 +399,7 @@ impl ScopeFlow {
             // further than it, and an unchanged log length means nothing was written since.
             let latest = &mut self.raise_points[latest as usize];
             if latest.log == self.log.len() && latest.reach == reach {
-                latest.handlers_only &= handlers_only;
+                latest.kind = latest.kind.join(kind);
                 return;
             }
         }
@@ -355,7 +415,7 @@ impl ScopeFlow {
             log: self.log.len(),
             delta,
             reach,
-            handlers_only,
+            kind,
         });
         self.last_raise = Some((self.raise_points.len() - 1) as u32);
     }

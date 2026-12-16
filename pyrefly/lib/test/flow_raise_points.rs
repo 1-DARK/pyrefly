@@ -149,6 +149,45 @@ class WithLoop:
 "#,
 );
 
+// Deleting a name that may be unset raises `NameError`; deleting an item calls `__delitem__`.
+// Deleting a local that every path has set cannot raise.
+testcase!(
+    test_delete_may_raise,
+    r#"
+from typing import Literal, assert_type
+
+def maybe_unset(flag: bool) -> None:
+    if flag:
+        value = 1
+    state = 0
+    try:
+        state = 1
+        del value  # E: `value` may be uninitialized
+    except NameError:
+        assert_type(state, Literal[1])
+        state = 2
+    assert_type(state, Literal[1, 2])
+
+def item(items: list[int]) -> None:
+    state = 0
+    try:
+        state = 1
+        del items[0]
+    except IndexError:
+        assert_type(state, Literal[1])
+
+def set_local() -> None:
+    value = 1
+    state = 0
+    try:
+        state = 1
+        del value
+    except NameError:
+        state = 2
+    assert_type(state, Literal[1])
+"#,
+);
+
 // The arguments of a special form such as `cast` raise where they run.
 testcase!(
     test_special_form_arguments_may_raise,
@@ -288,6 +327,112 @@ def in_function() -> None:
         len = 3
     except NameError:
         assert_type(local, Literal[1, 2])
+"#,
+);
+
+// Testing the loop's condition again after a pass through the body may raise in the state the
+// body leaves. The first test reads a parameter, which is set.
+testcase!(
+    test_loop_retest_may_raise,
+    r#"
+from typing import Literal, assert_type
+
+def retest(value: int | None) -> None:
+    state = 0
+    try:
+        while value is not None:
+            state = 1
+            del value
+    except NameError:
+        assert_type(state, Literal[1])
+"#,
+);
+
+// Reading a name that a path may leave unset raises in the state of that path, so the `except`
+// clauses see the name possibly unset, though the read counts the name as set after it.
+testcase!(
+    test_read_of_possibly_unset_name_raises_where_unset,
+    r#"
+def f(flag: bool) -> None:
+    if flag:
+        value = 1
+    try:
+        print(value)  # E: `value` may be uninitialized
+    except Exception:
+        print(value)  # E: `value` may be uninitialized
+"#,
+);
+
+// A handler that only the read of a name that may be unset reaches sees the path where the read
+// raised, so the code after the `try` statement sees the handler's write.
+testcase!(
+    test_read_of_possibly_unset_name_reaches_handler,
+    r#"
+from typing import Literal, assert_type
+
+def cond() -> bool: ...
+
+def f() -> None:
+    if cond():
+        x = 1
+    try:
+        x  # E: `x` may be uninitialized
+    except NameError:
+        x = 0
+    assert_type(x, Literal[0, 1])
+"#,
+);
+
+// A `finally` body raises again in the states where an exception entered it, as an `except`
+// clause sees them, so a handler that only an attribute read reaches through the body still sees
+// a name unset there.
+testcase!(
+    test_finally_reraises_states_of_assumed_points,
+    r#"
+from typing import Literal, assert_type
+
+class Holder:
+    attr: int
+
+def reraised(h: Holder) -> None:
+    try:
+        try:
+            x = h.attr
+        finally:
+            pass
+    except AttributeError:
+        print(x)  # E: `x` is uninitialized
+
+def reraised_twice(h: Holder) -> None:
+    try:
+        try:
+            try:
+                x = h.attr
+            finally:
+                pass
+        finally:
+            pass
+    except AttributeError:
+        print(x)  # E: `x` is uninitialized
+
+def written_in_finally(h: Holder) -> None:
+    try:
+        try:
+            x = h.attr
+        finally:
+            x = 2
+    except AttributeError:
+        assert_type(x, Literal[2])
+
+def set_before_read(h: Holder) -> None:
+    try:
+        try:
+            x = 1
+            y = h.attr
+        finally:
+            pass
+    except AttributeError:
+        assert_type(x, Literal[1])
 "#,
 );
 
@@ -695,6 +840,107 @@ def in_lambda_body() -> None:
 "#,
 );
 
+// An assumed raise point leaves a name unset only where no certain path sets it, and then only on
+// the paths that leave it unset: the values it has on the others stay.
+testcase!(
+    test_assumed_point_keeps_set_values,
+    r#"
+from typing import Literal, assert_type
+
+class Holder:
+    value: int
+
+def run(holder: Holder, flag: bool) -> None:
+    state = 1
+    if flag:
+        del state
+    try:
+        holder.value
+        state = 5
+    finally:
+        assert_type(state, Literal[1, 5])
+"#,
+);
+
+// A class body reads a class-local it may not have set from the module's globals on the paths that
+// did not set it, as `LOAD_NAME` does, but master's binder reads it as possibly unset there. The
+// read's raise point agrees with that error, so a `finally` body sees the name unset where the read
+// may raise. Once the binder reads the global there, both errors go, and `y` and `w` are
+// `Literal[1, '']`.
+testcase!(
+    bug = "A class body does not read a possibly unset class-local from the module's globals",
+    test_class_body_read_raises_where_the_read_may_be_unset,
+    r#"
+from typing import Literal, assert_type
+
+def cond() -> bool: ...
+
+x = ""
+z = ""
+
+class AtModule:
+    if cond():
+        x = 1
+    try:
+        y = x  # E: `x` may be uninitialized
+    finally:
+        assert_type(y, Literal[1])  # E: `y` may be uninitialized
+
+def in_function() -> None:
+    z = 0
+    class InFunction:
+        if cond():
+            z = 1
+        try:
+            w = z  # E: `z` may be uninitialized
+        finally:
+            assert_type(w, Literal[1])  # E: `w` may be uninitialized
+
+# Without a global, the read raises `NameError` where the class body did not set the name, so
+# both errors are right.
+class NoGlobal:
+    if cond():
+        v = 1
+    try:
+        u = v  # E: `v` may be uninitialized
+    finally:
+        assert_type(u, Literal[1])  # E: `u` may be uninitialized
+"#,
+);
+
+// A certain raise point has the values its path wrote at an earlier, assumed point.
+testcase!(
+    test_certain_point_after_assumed_point,
+    r#"
+from typing import Literal, assert_type
+
+class Holder:
+    value: int
+
+def run() -> None: ...
+
+def after_write(holder: Holder) -> None:
+    state = 0
+    try:
+        run()
+        del state
+        other = holder.value
+        run()
+    except Exception:
+        assert_type(state, Literal[0])  # E: `state` may be uninitialized
+
+def after_attribute_delete(holder: Holder) -> None:
+    state = 0
+    try:
+        run()
+        del state
+        del holder.value
+        run()
+    except Exception:
+        assert_type(state, Literal[0])  # E: `state` may be uninitialized
+"#,
+);
+
 /// Where a row's statement runs.
 #[derive(Clone, Copy)]
 enum Body {
@@ -726,6 +972,7 @@ const OPS: &[Op] = &[
     Op::AttributeStore,
     Op::ItemStore,
     Op::Unpacking,
+    Op::DeleteUnsetName,
     Op::AugmentedRead,
     Op::AugmentedOperator,
     Op::ClassNamespaceStore,
@@ -752,13 +999,28 @@ fn rows(op: Op) -> &'static [Row] {
             others: &[],
             raises: &["1"],
         }],
-        Op::Expression(Raise::Certain) => &[Row {
-            name: "expression_certain",
-            body: Body::Function,
-            statement: &["y = begin()"],
-            others: &[],
-            raises: &["1"],
-        }],
+        // Reading a name that a path leaves unset raises in the state of that path.
+        Op::Expression(Raise::Certain) => &[
+            Row {
+                name: "expression_certain",
+                body: Body::Function,
+                statement: &["y = begin()"],
+                others: &[],
+                raises: &["1"],
+            },
+            Row {
+                name: "possibly_unset_read",
+                body: Body::Function,
+                statement: &[
+                    "if flag:",
+                    "    y = 3",
+                    "x = 3",
+                    "z = y  # E: `y` may be uninitialized",
+                ],
+                others: &["1"],
+                raises: &["3"],
+            },
+        ],
         Op::Expression(Raise::Assumed) => &[Row {
             name: "expression_assumed",
             body: Body::Function,
@@ -815,6 +1077,19 @@ fn rows(op: Op) -> &'static [Row] {
             statement: &["x, y = pair"],
             others: &[],
             raises: &["1"],
+        }],
+        // Deleting a name raises in the state of the paths that leave it unset.
+        Op::DeleteUnsetName => &[Row {
+            name: "delete_unset_name",
+            body: Body::Function,
+            statement: &[
+                "if flag:",
+                "    y = 3",
+                "x = 3",
+                "del y  # E: `y` may be uninitialized",
+            ],
+            others: &["1"],
+            raises: &["3"],
         }],
         // The read runs before the value, and the operator and the store after it.
         Op::AugmentedRead => &[Row {

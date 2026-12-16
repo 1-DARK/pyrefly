@@ -2669,6 +2669,57 @@ def cleanup_assignment() -> None:
 "#,
 );
 
+testcase!(
+    test_try_finally_reads_name_bound_in_body,
+    r#"
+class Lock:
+    held: "Lock"
+    def release(self) -> None: ...
+
+def acquire() -> Lock: ...
+
+def call_first() -> None:
+    try:
+        lock = acquire()
+    finally:
+        lock.release()  # E: `lock` may be uninitialized
+
+# Reading an attribute or a global may raise, but that alone does not make a name possibly unset:
+# the name is taken as set unless such a read is the only way into the block.
+def attribute_first(owner: Lock) -> None:
+    try:
+        lock = owner.held
+    finally:
+        lock.release()
+
+def attribute_only(owner: Lock) -> None:
+    try:
+        lock = owner.held
+    except AttributeError:
+        lock.release()  # E: `lock` is uninitialized
+
+def global_first() -> None:
+    try:
+        lock = GLOBAL_LOCK
+    finally:
+        lock.release()
+
+def global_only() -> None:
+    try:
+        lock = GLOBAL_LOCK
+    except NameError:
+        lock.release()  # E: `lock` is uninitialized
+
+GLOBAL_LOCK = Lock()
+
+def literal_first() -> None:
+    try:
+        count = 0
+    finally:
+        print(count)
+"#,
+);
+
 // https://github.com/pyrefly-org/pyrefly/issues/5608
 testcase!(
     test_finally_runs_on_early_exits,

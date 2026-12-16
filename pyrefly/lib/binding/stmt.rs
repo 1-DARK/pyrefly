@@ -115,7 +115,7 @@ use crate::binding::narrow::identifier_and_chain_prefix_for_expr;
 use crate::binding::polars::polars_column_mutation;
 use crate::binding::raises::Op;
 use crate::binding::raises::Raise;
-use crate::binding::raises::condition_may_raise;
+use crate::binding::raises::condition_raises;
 use crate::binding::raises::iteration_cannot_raise;
 use crate::binding::raises::pattern_may_raise;
 use crate::binding::raises::raise_flags;
@@ -1931,6 +1931,7 @@ impl<'a> BindingsBuilder<'a> {
                     &mentioned,
                     Retest {
                         may_raise: iteration_may_raise || store_may_raise,
+                        names: Vec::new(),
                     },
                 );
                 self.stmts(x.body, parent);
@@ -1950,13 +1951,12 @@ impl<'a> BindingsBuilder<'a> {
                     .loop_mentions
                     .take(x.range, |mentions| mentions.walk_while(&x));
                 // The test is evaluated again after each pass through the body.
+                let (may_raise, names) = condition_raises(&x.test);
                 self.setup_loop(
                     x.range,
                     &SmallSet::new(),
                     &mentioned,
-                    Retest {
-                        may_raise: condition_may_raise(&x.test),
-                    },
+                    Retest { may_raise, names },
                 );
                 // Note that it is important we ensure *after* we set up the loop, so that both the
                 // narrowing and type checking are aware that the test might be impacted by changes

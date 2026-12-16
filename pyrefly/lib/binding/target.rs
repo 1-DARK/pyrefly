@@ -55,6 +55,7 @@ use crate::binding::expr::Usage;
 use crate::binding::narrow::AtomicNarrowOp;
 use crate::binding::narrow::identifier_and_chain_prefix_for_expr;
 use crate::binding::raises::Op;
+use crate::binding::raises::Raise;
 use crate::binding::scope::FlowStyle;
 use crate::binding::scope::NameReadInfo;
 use crate::export::special::SpecialExport;
@@ -284,7 +285,7 @@ impl<'a> BindingsBuilder<'a> {
                 }
                 // An augmented assignment reads the attribute before it evaluates the value.
                 if store == Store::Augmented {
-                    this.scopes.raise_point(Op::AugmentedRead);
+                    this.scopes.raise_point(Op::Expression(Raise::Assumed));
                 }
             },
         );

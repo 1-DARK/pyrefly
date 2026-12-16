@@ -18,6 +18,7 @@ use ruff_python_ast::ExprList;
 use ruff_python_ast::ExprTuple;
 use ruff_python_ast::Pattern;
 use ruff_python_ast::UnaryOp;
+use ruff_python_ast::name::Name;
 use ruff_python_ast::visitor::Visitor;
 use ruff_python_ast::visitor::walk_expr;
 
@@ -28,9 +29,11 @@ pub(crate) enum Raise {
     Never,
     /// It may raise.
     Certain,
-    /// It reads or deletes an attribute, which raises only when the attribute is missing.
+    /// It reads or deletes an attribute, which raises only when the attribute is missing (see
+    /// `RaiseKind::Assumed`).
     Assumed,
-    /// It reads or deletes a name, which raises only when the name is unset.
+    /// It reads or deletes a name, which raises only when the name is unset (see
+    /// `Scopes::unset_name_raise`).
     IfUnset,
 }
 
@@ -206,10 +209,15 @@ pub(crate) fn raise_flags(e: &Expr) -> RaiseFlags {
             }
         },
         Expr::Name(x) => match x.ctx {
-            // Reading or deleting a name raises when it is unset.
+            // Reading a name raises when it is unset, and so does deleting it (see
+            // `Op::DeleteUnsetName`).
             ExprContext::Load => RaiseFlags::value(Raise::IfUnset),
             ExprContext::Del => RaiseFlags {
-                operation: Raise::IfUnset,
+                operation: if Op::DeleteUnsetName.records() {
+                    Raise::IfUnset
+                } else {
+                    Raise::Never
+                },
                 truth_test: false,
             },
             // Storing a name in a function or a module cannot raise. A class body stores a name in
@@ -232,30 +240,51 @@ pub(crate) fn truth_tested_operands(e: &Expr) -> &[Expr] {
     }
 }
 
-/// Whether evaluating the condition `e` and testing its truth may raise: whether an operation in
-/// it, or a test of the truth of the condition or of an operand, may raise. Reading a name does
-/// not count.
-pub(crate) fn condition_may_raise(e: &Expr) -> bool {
+/// What evaluating the condition `e` and testing its truth may raise: whether an operation in it,
+/// or a test of the truth of the condition or of an operand, may raise, and the names it reads,
+/// which raise when they are unset. The names read in a nested scope are not counted.
+pub(crate) fn condition_raises(e: &Expr) -> (bool, Vec<Name>) {
     struct Walk {
         may_raise: bool,
+        names: Vec<Name>,
+        nested: usize,
     }
     impl<'a> Visitor<'a> for Walk {
         fn visit_expr(&mut self, e: &'a Expr) {
             match raise_flags(e).operation {
-                Raise::Never | Raise::IfUnset => {}
+                Raise::Never => {}
                 Raise::Certain | Raise::Assumed => self.may_raise = true,
+                Raise::IfUnset => {
+                    if let Expr::Name(x) = e
+                        && self.nested == 0
+                    {
+                        self.names.push(x.id.clone());
+                    }
+                }
             }
             self.may_raise |= truth_tested_operands(e)
                 .iter()
                 .any(|operand| raise_flags(operand).truth_test);
+            let nested = matches!(
+                e,
+                Expr::Lambda(_)
+                    | Expr::ListComp(_)
+                    | Expr::SetComp(_)
+                    | Expr::DictComp(_)
+                    | Expr::Generator(_)
+            );
+            self.nested += usize::from(nested);
             walk_expr(self, e);
+            self.nested -= usize::from(nested);
         }
     }
     let mut walk = Walk {
         may_raise: raise_flags(e).truth_test,
+        names: Vec::new(),
+        nested: 0,
     };
     walk.visit_expr(e);
-    walk.may_raise
+    (walk.may_raise, walk.names)
 }
 
 /// Whether `e` loads a constant: a literal, or a number with a sign.
@@ -325,7 +354,10 @@ pub(crate) enum Op {
     /// Unpacking a value into several targets, which raises when it has the wrong number of
     /// items.
     Unpacking,
-    /// An augmented assignment's read of an attribute or an item.
+    /// Deleting a name that may be unset, which raises `NameError`.
+    DeleteUnsetName,
+    /// An augmented assignment's read of an item. Its read of an attribute raises as an
+    /// attribute's read does.
     AugmentedRead,
     /// An augmented assignment's operator.
     AugmentedOperator,
@@ -382,7 +414,9 @@ impl Op {
             // Unpacking raises when the number of items differs, which code uses to validate its
             // input: `try: key, value = pair except ValueError: ...`.
             Op::Unpacking => true,
-            // Reading the target calls `__getattribute__` or `__getitem__`.
+            // Deleting a name that may be unset raises `NameError`, as reading it does.
+            Op::DeleteUnsetName => true,
+            // Reading the item calls `__getitem__`.
             Op::AugmentedRead => true,
             // The operator calls the target's in-place method or the binary operator's.
             Op::AugmentedOperator => true,
