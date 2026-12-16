@@ -1298,7 +1298,7 @@ fn rows(op: Op) -> &'static [Row] {
 fn type_of(values: &[&str]) -> String {
     let mut literals: Vec<u8> = values
         .iter()
-        .filter_map(|value| value.parse().ok())
+        .filter_map(|value| value.parse::<u8>().ok())
         .collect();
     literals.sort_unstable();
     literals.dedup();
