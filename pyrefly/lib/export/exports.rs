@@ -211,6 +211,17 @@ impl Exports {
         let partially_known_dunder_all = Self::get_partially_known_dunder_all(&definitions);
         let explicit_dunder_all_names = Self::compute_explicit_dunder_all_names(&definitions);
         definitions.ensure_dunder_all(module_info.path().style());
+        let upstream = is_partial.then(|| ModuleName::upstream(module_info.name()));
+        // Without an `__all__` of its own, a partial file's star imports also import those of the
+        // module beneath it.
+        if let Some(upstream) = upstream
+            && definitions.dunder_all.kind != DunderAllKind::Specified
+        {
+            definitions
+                .dunder_all
+                .entries
+                .push(DunderAllEntry::Module(TextRange::default(), upstream));
+        }
         if module_info.name() == ModuleName::builtins() {
             // The `builtins` module is a bit weird. It has no `__all__` in TypeShed,
             // if you do `from builtins import *` it behaves weirdly, and things that
@@ -239,7 +250,7 @@ impl Exports {
             declaration_docstrings,
             symbols,
             pytest_fixtures: collect_pytest_fixture_definitions(x),
-            upstream: is_partial.then(|| ModuleName::upstream(module_info.name())),
+            upstream,
         }
     }
 

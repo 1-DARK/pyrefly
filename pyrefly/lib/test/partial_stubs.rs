@@ -615,3 +615,17 @@ assert_type(hidden, str)
 "#,
     );
 }
+
+#[test]
+fn test_partial_file_star_import_uses_upstream_all() {
+    let site = fallback_site();
+    check_main(
+        site.path(),
+        r#"
+from foo import *
+helper()
+C().size()
+CONST  # E: Could not find name `CONST`
+"#,
+    );
+}
