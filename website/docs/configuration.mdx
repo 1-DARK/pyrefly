@@ -565,12 +565,11 @@ use.
 
 ### `skip-interpreter-query`
 
-Skip querying any interpreters and do not do any
-[Environment Autoconfiguration](#environment-autoconfiguration). This means that
-Pyrefly will take hard-coded defaults for [`python-version`](#python-version`)
-and [`python-platform`](#python-platform), and will use an empty
-[`site-packages-path`](#site-packages-path). It's likely you'll want to override
-these to match the environment you'll be running in.
+Skip [Environment Autoconfiguration](#environment-autoconfiguration) entirely:
+Pyrefly neither reads a Python interpreter's environment from disk nor runs an interpreter
+to discover it. Explicit [`python-version`](#python-version), [`python-platform`](#python-platform),
+and [`site-packages-path`](#site-packages-path) settings still apply. If the version or platform
+is unset, Pyrefly uses its defaults. It adds no interpreter-provided import paths.
 
 **`conda-environment`, `python-interpreter-path`, `python-interpreter-find-command`,
 `fallback-python-interpreter-name`, and `skip-interpreter-query` are mutually exclusive.**

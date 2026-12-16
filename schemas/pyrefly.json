@@ -243,7 +243,7 @@
           "type": "string"
         },
         "skip-interpreter-query": {
-          "description": "Skip querying any interpreters and do not do any environment autoconfiguration. This means that Pyrefly will take hard-coded defaults for python-version and python-platform, and will use an empty site-packages-path.",
+          "description": "Disable automatic Python environment discovery, including both reading from disk and running Python. Explicit settings still apply; unset version and platform use Pyrefly defaults, and no interpreter-provided import paths are added.",
           "type": "boolean",
           "default": false
         },
