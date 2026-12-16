@@ -89,6 +89,7 @@ ERROR a.py:2:10-11: * [bad-assignment] (glob)
 $ cd $TMPDIR/only_introduced && \
 > $PYREFLY check --only-introduced-in=head.json --output-format=sarif --summary=none
 *INFO Checking project configured at* (glob)
+ WARN *Pyrefly selected `*` from PATH.* (glob)
 `--only-introduced-in` does not support `--output-format sarif`
 [1]
 ```
