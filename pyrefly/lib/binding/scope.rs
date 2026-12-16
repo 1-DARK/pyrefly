@@ -1803,6 +1803,11 @@ struct Loop {
     /// The targets of a `for` loop's header, which every iteration rebinds, so they need no
     /// loop-head phi.
     header_targets: SmallSet<Name>,
+    /// The names the loop deletes (see `LoopNames::deleted`) that are set when it starts, each
+    /// with the node of the merge at its head at which it becomes unset, on the paths through the
+    /// body that delete it and go on to the next iteration, and the key of those paths'
+    /// termination (`Key::LoopDeletion`), which is bound when the loop ends.
+    deleted: SmallMap<Name, (UnsetNodeId, Idx<Key>)>,
     exits: Vec<(LoopExit, Delta)>,
     /// The entries at the head of the names the loop mentions, by id.
     head_entries: Vec<(NameId, FlowInfo)>,
@@ -1898,15 +1903,29 @@ impl Loop {
 
     /// A name's entry at the loop's head, given its entry entering the loop: `value`, which is the
     /// loop-head phi, unless the name is a header target or an import no write in the loop
-    /// changes.
+    /// changes. A name that the loop deletes may be unset at the head as the loop's back edges
+    /// reach it, as well as when the flow entering the loop has not set it.
     fn head_entry(&self, info: FlowInfo, name: &Name, stat: &Static, value: FlowIdx) -> FlowInfo {
         let mut info = Self::entering(info);
         if self.header_targets.contains(name) || is_stable_import(&info, name, stat, self.range) {
             return info;
         }
+        // Where the loop's back edges reach the head, a name the loop deletes is unset on the paths
+        // that deleted it, besides any on which it was unset when the loop started.
+        let unset_nodes = match (self.deleted.get(name), info.initialized()) {
+            (Some((node, _)), InitializationStatus::Initialized) => Some(vec![*node]),
+            (Some((node, _)), InitializationStatus::Deferred(mut nodes)) => {
+                nodes.push(*node);
+                Some(nodes)
+            }
+            _ => None,
+        };
         match &mut info.value {
             Some(v) => {
                 v.idx = value;
+                if let Some(unset_nodes) = unset_nodes {
+                    v.style = FlowStyle::MaybeInitialized(unset_nodes);
+                }
                 // A narrow from before the loop holds only on the first iteration; the phi
                 // joins it, as the value entering the loop, with what the back edges carry.
                 info.narrow = None;
@@ -3610,7 +3629,24 @@ impl Scopes {
             }
             None => false,
         };
-        match scope.flow_info(Hashed::new(name)) {
+        let info = scope.flow_info(Hashed::new(name));
+        // The test of a loop reads a name that the loop's body deletes, and that is set entering
+        // the loop, as the loop's head has it: unset only on the paths back to the head. Testing
+        // the condition again raises on those paths (see `Retest`), and the first test does not.
+        if ctx == ExprContext::Load
+            && let Some(open) = scope.loops.last()
+            && open.test_start.is_some()
+            && let Some((node, _)) = open.deleted.get(name)
+            && let Some(info) = &info
+            && let Some(FlowValue {
+                style: FlowStyle::MaybeInitialized(nodes),
+                ..
+            }) = &info.value
+            && nodes.as_slice() == [*node]
+        {
+            return Raise::Never;
+        }
+        match info {
             Some(info) if info.is_settled() => Raise::Never,
             Some(_) => Raise::Certain,
             None if is_own => Raise::Certain,
@@ -7376,7 +7412,8 @@ impl<'a> BindingsBuilder<'a> {
                     Some(None) => phi_key.promised.map_or(v.idx, FlowIdx::Key),
                     None => v.idx,
                 };
-                if phi_key.is_phi(value_idx) {
+                let keeps_phi = phi_key.is_phi(value_idx);
+                if keeps_phi {
                     // A back edge that keeps the loop-head value adds nothing to the phi if it
                     // only narrowed the value. Writes to the value's attributes and items are not
                     // narrows, so a back edge that made one joins the phi, unless the entry
@@ -7392,9 +7429,19 @@ impl<'a> BindingsBuilder<'a> {
                     {
                         branch_idxs.insert(branch_idx);
                     }
-                    continue;
+                    // Such a back edge may still have left the name unset on some of its paths,
+                    // as when it deleted the name on one of them, so its style joins the merge.
+                    if unset_unless_terminated
+                        || !matches!(
+                            v.style,
+                            FlowStyle::PossiblyUninitialized | FlowStyle::MaybeInitialized(_)
+                        )
+                    {
+                        continue;
+                    }
+                } else {
+                    value_idxs.insert(value_idx);
                 }
-                value_idxs.insert(value_idx);
                 // Branches can share a value with different styles, such as a `break` that
                 // assigned it and the fall-through of a loop that may not have run, so a
                 // value is deduplicated only together with its style.
@@ -7418,6 +7465,9 @@ impl<'a> BindingsBuilder<'a> {
                         ));
                         styles.push(v.style);
                     }
+                }
+                if keeps_phi {
+                    continue;
                 }
             }
             branch_idxs.insert(branch_idx);
@@ -8232,7 +8282,8 @@ impl<'a> BindingsBuilder<'a> {
     /// Set up a loop: open it at the current point of the flow, which becomes the flow entering
     /// it, and give the names the loop mentions their entries at its head, with their phi keys.
     /// Every other name reads its head entry through the loop (see `Scope::seen`) and gets its
-    /// phi key only if something uses it.
+    /// phi key only if something uses it. A name that the loop deletes may be unset at its head
+    /// (see `Loop::deleted`).
     ///
     /// Names in `loop_header_targets` will not get phi keys - this is used for loop
     /// variables that are unconditionally reassigned in `for` loop headers
@@ -8309,6 +8360,22 @@ impl<'a> BindingsBuilder<'a> {
             .iter()
             .map(|(name, bound)| (scope.flow.intern(Hashed::new(name)), *bound))
             .collect();
+        let deleted: Vec<Name> = entering
+            .iter()
+            .filter(|(id, info)| {
+                names.deleted.contains(scope.flow.name(*id))
+                    && info.initialized() != InitializationStatus::Uninitialized
+            })
+            .map(|(id, _)| scope.flow.name(*id).clone())
+            .collect();
+        let deleted = deleted
+            .into_iter()
+            .map(|name| {
+                let key = self.idx_for_promise(Key::LoopDeletion(Box::new((name.clone(), range))));
+                (name, (self.scopes.unset_nodes.push_start(vec![key]), key))
+            })
+            .collect();
+        let scope = self.scopes.current_mut();
         let mark = scope.flow.mark();
         let first_raise_point = scope.flow.raise_point_count();
         scope.loops.push(Loop {
@@ -8317,6 +8384,7 @@ impl<'a> BindingsBuilder<'a> {
             head,
             range,
             header_targets: loop_header_targets.clone(),
+            deleted,
             exits: Vec::new(),
             head_entries: Vec::new(),
             test_exit: Vec::new(),
@@ -8404,6 +8472,82 @@ impl<'a> BindingsBuilder<'a> {
         new_loop.head_entries.sort_unstable_by_key(|(id, _)| *id);
     }
 
+    /// Bind `key`, the termination of the paths through a loop's body that delete `name` and go
+    /// on to the next iteration by `back_edges`, where `node` is the merge at the loop's head at
+    /// which the name becomes unset on those paths (see `Loop::deleted`).
+    fn bind_loop_deletion<'d>(
+        &mut self,
+        key: Idx<Key>,
+        node: UnsetNodeId,
+        name: &Name,
+        back_edges: impl Iterator<Item = &'d Delta>,
+    ) {
+        let id = self.scopes.current().flow.id(Hashed::new(name));
+        // The keys that decide whether the name is unset where each back edge reaches the head:
+        // the back edge's termination key, or `None` if it has none, where it leaves the name
+        // unset; and where it leaves the name unset only on paths through earlier merges, the
+        // keys of the latest of those merges, which leaves out the conditions of the earlier ones.
+        let mut keys = Some(SmallSet::new());
+        for delta in back_edges {
+            if delta.facts.has_terminated || delta.facts.is_definitely_unreachable {
+                continue;
+            }
+            for (_, info) in delta.entries.iter().filter(|(entry, _)| Some(*entry) == id) {
+                match info.as_ref().map(|info| info.initialized()) {
+                    Some(InitializationStatus::Initialized) => {}
+                    // A path that carries the name unset from the head through the body deletes
+                    // nothing on its way.
+                    Some(InitializationStatus::Deferred(nodes)) => {
+                        if let Some(keys) = &mut keys {
+                            for previous in nodes.into_iter().filter(|previous| *previous != node) {
+                                keys.extend(
+                                    self.scopes.unset_nodes.get(previous).keys.iter().copied(),
+                                );
+                            }
+                        }
+                    }
+                    Some(
+                        InitializationStatus::PossiblyUninitialized
+                        | InitializationStatus::Uninitialized,
+                    )
+                    | None => match (&mut keys, delta.facts.last_stmt_expr) {
+                        (Some(keys), Some(key)) => {
+                            keys.insert(key);
+                        }
+                        // A path that does not end in a statement that may have type `Never`
+                        // deletes the name whenever it runs.
+                        _ => keys = None,
+                    },
+                }
+            }
+        }
+        let binding = match keys {
+            None => Binding::None,
+            Some(keys) if keys.is_empty() => {
+                Binding::Phi(JoinStyle::SimpleMerge, Box::new([]), None)
+            }
+            Some(keys) if keys.len() == 1 => Binding::Forward(*keys.first().unwrap()),
+            Some(keys) => {
+                // Each key is also its own termination key, so the join drops every path that
+                // solves to `Never`.
+                let label = self.new_label(keys.iter().map(|key| Some(*key)).collect());
+                let branches = keys
+                    .into_iter()
+                    .enumerate()
+                    .map(|(path, key)| BranchInfo {
+                        value_key: key,
+                        reach: Some(LabelPath {
+                            label,
+                            path: path as u32,
+                        }),
+                    })
+                    .collect();
+                Binding::Phi(JoinStyle::SimpleMerge, branches, None)
+            }
+        };
+        self.insert_binding_idx(key, binding);
+    }
+
     pub(crate) fn teardown_loop(
         &mut self,
         range: TextRange,
@@ -8437,6 +8581,9 @@ impl<'a> BindingsBuilder<'a> {
             .chain([&body])
             .flat_map(|delta| delta.entries.iter().map(|(id, _)| *id))
             .collect();
+        for (name, (node, key)) in &finished.deleted {
+            self.bind_loop_deletion(*key, *node, name, continues.iter().chain([&body]));
+        }
         // A `break` leaves with the head's values of the names a back edge writes, which the
         // merge at the head binds only for the phis something has used; the others need theirs
         // too. So does a flow that left the loop for a `finally` body outside it.

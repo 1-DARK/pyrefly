@@ -342,7 +342,7 @@ from typing import Literal, assert_type
 def retest(value: int | None) -> None:
     state = 0
     try:
-        while value is not None:
+        while value is not None:  # E: `value` may be uninitialized
             state = 1
             del value
     except NameError:

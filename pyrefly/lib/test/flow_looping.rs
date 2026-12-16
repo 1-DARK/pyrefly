@@ -27,6 +27,188 @@ def f(xs: list[int]) -> int:
 "#,
 );
 
+// A path through a loop's body that deletes a name and goes on to the next iteration leaves the name
+// unset at the loop's head, whether `del` deletes it or an `except` clause that binds it ends, and so
+// after a loop that may stop there. A path that binds the name again, leaves the loop, or ends in a
+// call that never returns does not.
+testcase!(
+    test_name_deleted_in_loop_may_be_unset_at_head,
+    r#"
+from typing import NoReturn
+
+def check() -> bool: ...
+def stop() -> NoReturn: ...
+
+def deleted_at_end() -> None:
+    x = 1
+    for _ in range(2):
+        print(x)  # E: `x` may be uninitialized
+        del x
+
+def deleted_then_raise() -> None:
+    x = 1
+    while check():
+        print(x)  # E: `x` may be uninitialized
+        del x
+        if check():
+            raise ValueError
+
+def handler_name() -> None:
+    e: Exception | int = 1
+    for _ in range(2):
+        print(e)  # E: `e` may be uninitialized
+        try:
+            check()
+        except Exception as e:
+            pass
+
+def partially_deleted() -> None:
+    x = 2
+    while check():
+        if check():
+            del x  # E: `x` may be uninitialized
+    print(x)  # E: `x` may be uninitialized
+
+def partially_deleted_in_for(xs: list[int]) -> None:
+    x = 2
+    for _ in xs:
+        if check():
+            del x  # E: `x` may be uninitialized
+    print(x)  # E: `x` may be uninitialized
+
+def deleted_in_match(y: int) -> None:
+    x = 1
+    for _ in range(2):
+        print(x)  # E: `x` may be uninitialized
+        match y:
+            case 0:
+                del x
+            case _:
+                pass
+
+def rebound() -> None:
+    x = 1
+    for _ in range(2):
+        print(x)
+        del x
+        x = 2
+
+def deleted_then_break() -> None:
+    x = 1
+    for _ in range(2):
+        print(x)
+        if check():
+            del x
+            break
+
+def deleted_then_stop() -> None:
+    x = 1
+    while check():
+        print(x)
+        del x
+        stop()
+
+def other_name_deleted() -> None:
+    x = 1
+    for _ in range(2):
+        print(x)
+        try:
+            check()
+        except Exception as e:
+            pass
+
+def deleted_in_nested_function() -> None:
+    x = 1
+    for _ in range(2):
+        print(x)
+        def inner() -> None:
+            x = 2
+            del x
+
+def header_target() -> None:
+    for x in range(2):
+        print(x)
+        del x
+"#,
+);
+
+// Each loop has its own deletions, in whatever scope it is: a loop in a function or a class body
+// nested in another loop, and a loop around one that deletes the name. A deletion in a nested
+// function or class body unbinds that body's name. When back edges delete the name on paths that
+// end in calls that may never return, the name is unset at the head only if one of them returns.
+testcase!(
+    test_name_deleted_in_nested_loop_or_scope,
+    r#"
+from typing import NoReturn
+
+def check() -> bool: ...
+def stop() -> NoReturn: ...
+def log() -> None: ...
+
+def loop_in_nested_function() -> None:
+    for _ in range(2):
+        def f() -> None:
+            x = 1
+            while check():
+                print(x)  # E: `x` may be uninitialized
+                del x
+
+def loop_in_nested_class() -> None:
+    for _ in range(2):
+        class C:
+            x = 1
+            while check():
+                print(x)  # E: `x` may be uninitialized
+                del x
+
+def deleted_in_inner_loop() -> None:
+    x = 1
+    while check():
+        print(x)  # E: `x` may be uninitialized
+        for _ in range(2):
+            del x  # E: `x` may be uninitialized
+
+def deleted_in_nested_class() -> None:
+    x = 1
+    for _ in range(2):
+        print(x)
+        class C:
+            x = 2
+            del x
+
+def deleted_on_paths_that_stop() -> None:
+    x = 1
+    while check():
+        print(x)
+        if check():
+            del x
+            stop()
+        elif check():
+            del x
+            stop()
+
+def deleted_on_paths_one_of_which_returns() -> None:
+    x = 1
+    while check():
+        print(x)  # E: `x` may be uninitialized
+        if check():
+            del x
+            stop()
+        elif check():
+            del x
+            log()
+
+def set_unless_stopped_before_the_loop() -> None:
+    if check():
+        x = 1
+    else:
+        stop()
+    for _ in range(2):
+        print(x)  # E: `x` may be uninitialized
+        del x
+"#,
+);
+
 testcase!(
     test_loop_body_ending_in_never_keeps_local_initialized,
     r#"
@@ -62,14 +244,14 @@ def for_else_never(xs: list[int]) -> int:
 def for_returns(xs: list[int]) -> int:
     y = 0
     for x in xs:
-        del y
+        del y  # E: `y` may be uninitialized
         log()
     return y  # E: `y` may be uninitialized
 
 def continue_path(xs: list[int]) -> int:
     y = 0
     for x in xs:
-        del y
+        del y  # E: `y` may be uninitialized
         if c():
             continue
         stop()
@@ -2527,5 +2709,48 @@ def f(flag: bool, items: list[int]) -> None:
         print(state)  # E: `state` may be uninitialized
         state = 1
     print(first, later)
+"#,
+);
+
+// The walk that finds the names a loop deletes counts a deletion where it finds the loop's
+// bindings: in the loop's test and body, not its `else` clause, in the loop's own scope, and
+// outside code that the configuration rules out. A nested function's deletion unbinds its own
+// local, which may be unset at the head of the function's own loop. A deletion that the walk
+// counts but that no path to the next pass runs leaves the name set.
+testcase!(
+    test_loop_deletions_where_the_walk_finds_bindings,
+    r#"
+import sys
+
+def ruled_out(items: list[int]) -> None:
+    x = 1
+    for _ in items:
+        print(x)
+        if sys.version_info < (3, 0):
+            del x
+
+def nested_function_deletes(items: list[int]) -> None:
+    x = 1
+    for _ in items:
+        print(x)
+        def inner() -> None:
+            x = 2
+            for _ in items:
+                print(x)  # E: `x` may be uninitialized
+                del x
+
+def walrus_and_del(items: list[int]) -> None:
+    x = 1
+    for item in items:
+        print(x)  # E: `x` may be uninitialized
+        if (x := item):
+            del x
+
+def else_clause(items: list[int]) -> None:
+    x = 1
+    for _ in items:
+        print(x)
+    else:
+        del x
 "#,
 );

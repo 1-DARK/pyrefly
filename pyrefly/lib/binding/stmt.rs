@@ -277,13 +277,14 @@ pub(crate) struct LoopMentions {
     open: Vec<OpenLoop>,
     /// The names of the loops walked, by loop range.
     walked: UnorderedMap<TextRange, LoopNames>,
-    /// How many function, class and lambda bodies the walk is in.
+    /// How many function, class and lambda bodies the walk is in. A binding or a deletion binds or
+    /// unbinds a name of the innermost of them, so it counts only for the loops in that body.
     nested_scopes: usize,
     /// How many comprehensions the walk is in, in the innermost of those bodies or the loop's
     /// own scope.
     comprehensions: usize,
     /// How many pieces of code that the binder skips because of the configuration the walk is in
-    /// (see `LoopNames::bound`).
+    /// (see `LoopNames::bound`), whose bindings and deletions do not count.
     ruled_out: usize,
 }
 
@@ -301,6 +302,11 @@ pub(crate) struct LoopNames {
     /// test of a clause that it rules out still runs. Only such a name may be set on a back edge
     /// to the loop's head, while the path entering the loop left it unset.
     pub(crate) bound: SmallSet<Name>,
+    /// The names that the loop's test or body deletes in the loop's own scope, with `del` or as
+    /// the name of an `except` clause, which Python deletes when the clause ends, outside the code
+    /// that never runs under the configuration (see `bound`). A deletion may reach the loop's back
+    /// edge, so such a name may be unset at the loop's head.
+    pub(crate) deleted: SmallSet<Name>,
 }
 
 /// A loop being walked (see `LoopMentions`).
@@ -336,7 +342,7 @@ impl LoopMentions {
     }
 
     /// The names that `walk` finds, which join those of the loop enclosing it: all the names it
-    /// mentions, and the names it binds if it is in the same scope.
+    /// mentions, and the names it binds and deletes if it is in the same scope.
     fn within(&mut self, walk: impl FnOnce(&mut Self)) -> LoopNames {
         self.open.push(OpenLoop {
             names: LoopNames::default(),
@@ -354,6 +360,10 @@ impl LoopMentions {
                     .names
                     .bound
                     .extend(open.names.bound.iter().cloned());
+                enclosing
+                    .names
+                    .deleted
+                    .extend(open.names.deleted.iter().cloned());
             }
         }
         open.names
@@ -366,6 +376,16 @@ impl LoopMentions {
             && open.nested_scopes == self.nested_scopes
         {
             open.names.bound.insert(name.clone());
+        }
+    }
+
+    /// Record a deletion of `name` in the scope that the walk is in.
+    fn delete(&mut self, name: &Name) {
+        if self.ruled_out == 0
+            && let Some(open) = self.open.last_mut()
+            && open.nested_scopes == self.nested_scopes
+        {
+            open.names.deleted.insert(name.clone());
         }
     }
 
@@ -538,8 +558,10 @@ impl<'a> Visitor<'a> for LoopMentions {
                 if let Some(open) = self.open.last_mut() {
                     open.names.mentioned.insert(name.id.clone());
                 }
-                if name.ctx == ExprContext::Store && self.comprehensions == 0 {
-                    self.bind(&name.id);
+                match name.ctx {
+                    ExprContext::Store if self.comprehensions == 0 => self.bind(&name.id),
+                    ExprContext::Del => self.delete(&name.id),
+                    _ => {}
                 }
             }
             // A walrus in a comprehension binds in the scope that contains the comprehension.
@@ -605,7 +627,12 @@ impl<'a> Visitor<'a> for LoopMentions {
     fn visit_except_handler(&mut self, handler: &'a ExceptHandler) {
         let ExceptHandler::ExceptHandler(x) = handler;
         if let Some(name) = &x.name {
+            if let Some(open) = self.open.last_mut() {
+                open.names.mentioned.insert(name.id.clone());
+            }
+            // Python deletes the name when the clause ends.
             self.bind(&name.id);
+            self.delete(&name.id);
         }
         walk_except_handler(self, handler);
     }

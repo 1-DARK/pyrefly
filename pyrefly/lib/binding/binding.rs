@@ -1008,6 +1008,10 @@ pub(crate) enum Key {
     /// The termination of a merged flow whose live branches each ended in a statement that
     /// may have type `Never`. Solves to `Never` only if every branch does.
     FlowTermination(TextRange),
+    /// The termination of the paths through the body of the loop at this range that delete this
+    /// name and go on to the loop's next iteration. Solves to `Never` only if every such path
+    /// ends in a statement of type `Never`.
+    LoopDeletion(Box<(Name, TextRange)>),
     /// One syntactic exception-class expression from an `except` clause. A clause
     /// listing a tuple of classes has one of these per element.
     ExceptionClass(TextRange),
@@ -1062,6 +1066,7 @@ impl Ranged for Key {
             Self::Exhaustive(_, r) => *r,
             Self::SuppressedException(r) | Self::SuppressionNarrow(r) => *r,
             Self::FlowTermination(r) => *r,
+            Self::LoopDeletion(x) => x.1,
             Self::ExceptionClass(r) => *r,
             Self::BranchTest(r) => *r,
             Self::BranchEnd(r) | Self::FunctoolsWrapperMutation(r) => *r,
@@ -1143,6 +1148,9 @@ impl DisplayWith<Module> for Key {
             }
             Self::SuppressionNarrow(r) => write!(f, "Key::SuppressionNarrow({})", ctx.display(r)),
             Self::FlowTermination(r) => write!(f, "Key::FlowTermination({})", ctx.display(r)),
+            Self::LoopDeletion(x) => {
+                write!(f, "Key::LoopDeletion({} {})", x.0, ctx.display(&x.1))
+            }
             Self::ExceptionClass(r) => write!(f, "Key::ExceptionClass({})", ctx.display(r)),
             Self::BranchTest(r) => write!(f, "Key::BranchTest({})", ctx.display(r)),
             Self::BranchEnd(r) => write!(f, "Key::BranchEnd({})", ctx.display(r)),
