@@ -42,7 +42,12 @@ fn env_with_main(site: &Path, main: &str) -> TestEnv {
 
 /// Check `main.py` against the site-package directory `site`, as its `# E:` comments expect.
 fn check_main(site: &Path, main: &str) {
-    let (state, handle) = env_with_main(site, main).to_state();
+    check_main_in(env_with_main(site, main));
+}
+
+/// Check `main.py` in `env`, as its `# E:` comments expect.
+fn check_main_in(env: TestEnv) {
+    let (state, handle) = env.to_state();
     state
         .transaction()
         .get_errors([&handle("main")])
@@ -627,5 +632,17 @@ helper()
 C().size()
 CONST  # E: Could not find name `CONST`
 "#,
+    );
+}
+
+#[test]
+fn test_partial_file_keeps_upstream_implicit_reexports() {
+    let site = fallback_site();
+    check_main_in(
+        env_with_main(
+            site.path(),
+            "from foo import os  # E: `os` is not exported from module `foo`\n",
+        )
+        .enable_implicit_reexport_error(),
     );
 }

@@ -4358,7 +4358,11 @@ impl<'a> LookupExport for TransactionHandle<'a> {
     fn is_implicit_reexport(&self, module: ModuleName, name: &Name) -> bool {
         self.with_exports(
             module,
-            |exports, _lookup| exports.is_implicit_reexport(name),
+            // A partial file's name from the module beneath it keeps its status there.
+            |exports, lookup| match exports.upstream_of(name, lookup) {
+                Some(upstream) => lookup.is_implicit_reexport(upstream, name),
+                None => exports.is_implicit_reexport(name),
+            },
             ModuleDep::IsImplicitReexport(name.clone()),
         )
         .unwrap_or(false)
