@@ -1509,13 +1509,15 @@ fn long_function(names: usize, body: impl Iterator<Item = String>) -> String {
     source
 }
 
-/// A function whose body is one `try` statement, with the body `body` and an `except` clause.
-fn try_function(body: impl Iterator<Item = String>) -> String {
-    let mut source = String::from("def g() -> None: ...\n\ndef f() -> None:\n    try:\n");
+/// A function whose body is one `try` statement, with the body `body` and the clauses `clauses`.
+fn try_function(body: impl Iterator<Item = String>, clauses: &str) -> String {
+    let mut source = String::from(
+        "def g() -> None: ...\n\ndef h() -> bool: ...\n\ndef f() -> None:\n    try:\n",
+    );
     for statement in body {
         source.push_str(&statement);
     }
-    source.push_str("    except ValueError:\n        pass\n");
+    source.push_str(clauses);
     source
 }
 
@@ -1619,12 +1621,30 @@ fn flow_merges(c: &mut Criterion) {
         );
     }
     // The body of a `try` statement that writes many names and then many values of one name, with
-    // a call after each that may raise, and that errors in the second case.
-    for (name, call, expected_errors) in [
-        ("try_body_writes_then_raise_points_2k", "g()", 0),
+    // a call after each that may raise, and that errors where the call has an argument; under a
+    // `finally` body, also with a `return` after each.
+    let except = "    except ValueError:\n        pass\n";
+    let finally = "    finally:\n        pass\n";
+    let returning = "\n        if h():\n            return";
+    for (name, call, clauses, expected_errors) in [
+        ("try_body_writes_then_raise_points_2k", "g()", except, 0),
         (
             "try_body_writes_then_erroring_raise_points_2k",
             "g(1)",
+            except,
+            2000,
+        ),
+        ("try_finally_writes_then_raise_points_2k", "g()", finally, 0),
+        (
+            "try_finally_writes_then_returns_2k",
+            &format!("g(){returning}"),
+            finally,
+            0,
+        ),
+        (
+            "try_finally_writes_then_erroring_returns_2k",
+            &format!("g(1){returning}"),
+            finally,
             2000,
         ),
     ] {
@@ -1632,6 +1652,7 @@ fn flow_merges(c: &mut Criterion) {
             (0..2000)
                 .map(|k| format!("        a{k} = {k}\n"))
                 .chain((0..2000).map(|k| format!("        x = {k}\n        {call}\n"))),
+            clauses,
         )));
         group.bench_function(
             name,

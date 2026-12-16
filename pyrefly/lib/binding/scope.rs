@@ -8,6 +8,7 @@
 mod flow;
 
 use std::borrow::Cow;
+use std::cmp::Reverse;
 use std::cmp::max;
 use std::fmt::Debug;
 use std::iter;
@@ -2083,22 +2084,29 @@ impl RaiseValues {
     /// body or handlers read, where nothing binds the name before the loop.
     fn into_paths(self, others: &[&Delta]) -> RaisePaths {
         let is_set = |info: &Option<FlowInfo>| info.as_ref().is_some_and(FlowInfo::is_settled);
+        // For each name that the paths of `others` write, how many of them write it and how many
+        // set it, and its entry on the first of them.
+        let mut on_others: SmallMap<NameId, (usize, usize)> = SmallMap::new();
+        for delta in others {
+            for (id, info) in &delta.entries {
+                let (written, set) = on_others.entry(*id).or_default();
+                *written += 1;
+                *set += usize::from(is_set(info));
+            }
+        }
+        let on_first: SmallMap<NameId, &Option<FlowInfo>> = others
+            .first()
+            .map(|delta| delta.entries.iter().map(|(id, info)| (*id, info)).collect())
+            .unwrap_or_default();
         let mut names: Vec<(NameId, Vec<Option<FlowInfo>>)> = self
             .names
             .into_iter()
             .map(|(id, (infos, start))| {
-                let on_others: Vec<&Option<FlowInfo>> = others
-                    .iter()
-                    .map(|delta| {
-                        delta
-                            .entries
-                            .iter()
-                            .find(|(written, _)| *written == id)
-                            .map_or(&start, |(_, info)| info)
-                    })
-                    .collect();
-                let settle = (!on_others.is_empty() || infos.iter().any(|(_, certain)| *certain))
-                    && on_others.iter().all(|info| is_set(info))
+                // A path of `others` that does not write the name has its start's entry.
+                let (written, set) = on_others.get(&id).copied().unwrap_or_default();
+                let set_on_others = set == written && (written == others.len() || is_set(&start));
+                let settle = (!others.is_empty() || infos.iter().any(|(_, certain)| *certain))
+                    && set_on_others
                     && infos
                         .iter()
                         .filter(|(_, certain)| *certain)
@@ -2115,7 +2123,7 @@ impl RaiseValues {
                     .collect();
                 if kept.is_empty() {
                     // Every value was left out, so the paths take one the others have.
-                    kept.push(on_others[0].clone());
+                    kept.push(on_first.get(&id).map_or(&start, |info| *info).clone());
                 }
                 (id, kept)
             })
@@ -2124,18 +2132,12 @@ impl RaiseValues {
         // keep by leaving it out; when the paths into the join all set it, they take the start's
         // value on the paths that set it, or its value on one of them if none does.
         for (id, start) in self.unwritten {
-            let mut on_others = others.iter().map(|delta| {
-                delta
-                    .entries
-                    .iter()
-                    .find(|(written, _)| *written == id)
-                    .map(|(_, info)| info)
-            });
-            if let Some(Some(info)) = on_others.next()
-                && is_set(info)
-                && on_others.all(|other| other.is_some_and(is_set))
+            if let Some(info) = on_first.get(&id)
+                && on_others
+                    .get(&id)
+                    .is_some_and(|(_, set)| *set == others.len())
             {
-                names.push((id, vec![Self::set_part(&start).unwrap_or(info.clone())]));
+                names.push((id, vec![Self::set_part(&start).unwrap_or((*info).clone())]));
             }
         }
         RaisePaths {
@@ -2182,27 +2184,6 @@ impl RaisePaths {
             unwritten: Unwritten::AtMark,
             more,
         }
-    }
-
-    /// The states as paths of their own: in the `k`-th, each name takes its `k`-th value, or its
-    /// last if it has fewer.
-    fn into_deltas(self) -> Vec<Delta> {
-        let width = self
-            .names
-            .iter()
-            .map(|(_, infos)| infos.len())
-            .max()
-            .unwrap_or(1);
-        (0..width)
-            .map(|k| Delta {
-                entries: self
-                    .names
-                    .iter()
-                    .map(|(id, infos)| (*id, infos[k.min(infos.len() - 1)].clone()))
-                    .collect(),
-                facts: self.facts.clone(),
-            })
-            .collect()
     }
 }
 
@@ -2253,8 +2234,10 @@ pub(crate) struct FinallyStart {
     /// The flows that left the statement early.
     exits: Vec<FinallyExit>,
     /// The states, from `mark`, in which the body also runs because the statement raised, which
-    /// it then raises again from its end.
+    /// it then raises again from its end: those of its `raise` statements, and those where it may
+    /// raise.
     raised: Vec<Delta>,
+    raise_points: Option<RaisePaths>,
 }
 
 /// What a `finally` body assigns, which decides what the code after its `try` statement takes
@@ -9166,7 +9149,8 @@ impl<'a> BindingsBuilder<'a> {
         };
         // The body raises again from its end in the states where the statement raised, and in
         // those of its `raise` statements.
-        let mut raised: Vec<Delta> = exits
+        let mut raise_points = None;
+        let raised: Vec<Delta> = exits
             .iter()
             .filter(|exit| matches!(exit.jump, Jump::Raise))
             .map(|exit| exit.delta.clone())
@@ -9180,7 +9164,7 @@ impl<'a> BindingsBuilder<'a> {
             // The body raises again in the states where an exception entered it, as an `except`
             // clause sees them: a name that only assumed points leave unset stays unset there,
             // though the other paths into the body set it.
-            raised.extend(raises.clone().into_paths(&[]).into_deltas());
+            raise_points = Some(raises.clone().into_paths(&[]));
             let others: Vec<&Delta> = paths
                 .iter()
                 .map(|path| &path.delta)
@@ -9199,6 +9183,7 @@ impl<'a> BindingsBuilder<'a> {
             normal,
             exits,
             raised,
+            raise_points,
         })
     }
 
@@ -9291,6 +9276,7 @@ impl<'a> BindingsBuilder<'a> {
             normal,
             exits,
             raised,
+            raise_points,
         }: FinallyStart,
         writes: &FinallyWrites,
         range: TextRange,
@@ -9342,6 +9328,48 @@ impl<'a> BindingsBuilder<'a> {
                 self.after_finally(delta, &changed, writes, range, path, |scopes| {
                     scopes.raise_point(Op::Reraise)
                 });
+            }
+            // The states where the statement may raise share their facts, so each raises again
+            // from where the one before left the flow, writing only the names it gives another
+            // value, and those whose attributes or items the body assigns, which take the state's
+            // own value (see `take_finally_changes`).
+            if let Some(states) = raise_points {
+                let checkpoint = self.scopes.checkpoint();
+                let flow = &mut self.scopes.current_mut().flow;
+                flow.facts = states.facts;
+                let mut by_count: Vec<&(NameId, Vec<Option<FlowInfo>>)> =
+                    states.names.iter().collect();
+                by_count.sort_by_key(|(_, infos)| Reverse(infos.len()));
+                let refaceted: Vec<(NameId, Vec<Option<FlowInfo>>)> = writes
+                    .facets
+                    .keys()
+                    .filter_map(|name| {
+                        let id = flow.id(Hashed::new(name))?;
+                        let infos = match states.names.iter().find(|(written, _)| *written == id) {
+                            Some((_, infos)) => infos.clone(),
+                            None => vec![flow.get(id).map(|(info, _)| info.clone())],
+                        };
+                        Some((id, infos))
+                    })
+                    .collect();
+                let width = by_count.first().map_or(1, |(_, infos)| infos.len());
+                for k in 0..width {
+                    path += 1;
+                    let flow = &mut self.scopes.current_mut().flow;
+                    for (id, infos) in by_count.iter().take_while(|(_, infos)| infos.len() > k) {
+                        flow.write(*id, infos[k].clone());
+                    }
+                    for (id, infos) in &refaceted {
+                        flow.write(*id, infos[k.min(infos.len() - 1)].clone());
+                    }
+                    let cleared = self.take_finally_changes(&changed, writes, range, path);
+                    for (name, idx) in cleared {
+                        self.scopes
+                            .write_facet_in_current_flow(Hashed::new(&name), idx);
+                    }
+                    self.scopes.raise_point(Op::Reraise);
+                }
+                self.scopes.restore(checkpoint);
             }
         }
         let flow = &mut self.scopes.current_mut().flow;
