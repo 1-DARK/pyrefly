@@ -19,13 +19,26 @@ $ $JQ -c '.errors[0] | keys' $TMPDIR/baseline_minimal/baseline.json
 [0]
 ```
 
-## A baseline missing the configured matching field explains how to update it
+## A baseline written in another matching mode explains how to update it
 
-Changing the matching mode makes the column-only baseline invalid.
+The baseline records `column`, so it is rejected after the configured mode changes.
 
 ```scrut {output_stream: stderr}
 $ printf 'baseline = "baseline.json"\nbaseline-format = "minimal"\nbaseline-matching-mode = "concise-description"\n' > $TMPDIR/baseline_minimal/pyrefly.toml && \
 > cd $TMPDIR/baseline_minimal && \
+> $PYREFLY check bad.py --summary=none
+*failed to read baseline file*rerun with `--update-baseline`*records matching mode "column", but the configured `baseline-matching-mode` is "concise-description"* (glob)
+[1]
+```
+
+## A baseline missing the configured matching field explains how to update it
+
+A baseline that records no mode uses the configured one, and this column-only baseline
+has no `concise_description` field.
+
+```scrut {output_stream: stderr}
+$ cd $TMPDIR/baseline_minimal && \
+> $JQ 'del(.matching_mode)' baseline.json > unrecorded.json && mv unrecorded.json baseline.json && \
 > $PYREFLY check bad.py --summary=none
 *failed to read baseline file*baseline file is invalid*rerun with `--update-baseline`*missing field `concise_description`* (glob)
 [1]
@@ -40,8 +53,8 @@ $ cd $TMPDIR/baseline_minimal && \
 ```
 
 ```scrut {output_stream: stdout}
-$ $JQ -c '.errors[0] | keys' $TMPDIR/baseline_minimal/baseline.json
-["concise_description","name","path"]
+$ $JQ -c '[.matching_mode, (.errors[0] | keys)]' $TMPDIR/baseline_minimal/baseline.json
+["concise-description",["concise_description","name","path"]]
 [0]
 ```
 

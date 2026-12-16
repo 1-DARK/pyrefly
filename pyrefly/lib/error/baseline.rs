@@ -15,6 +15,7 @@ use std::path::Path;
 
 use anyhow::Context;
 use anyhow::Result;
+use anyhow::bail;
 use pyrefly_config::config::BaselineMatchingMode;
 use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_config::error_kind::Severity;
@@ -342,11 +343,23 @@ struct BaselineIndex {
 }
 
 impl BaselineIndex {
+    /// `matching_mode` is the configured mode. A baseline that records another mode was
+    /// written, sorted, and deduplicated for that mode, so it is rejected rather than
+    /// matched in either mode.
     fn new(
         baseline: &BaselineErrors,
         relative_to: &Path,
         matching_mode: BaselineMatchingMode,
     ) -> Result<Self> {
+        if let Some(recorded) = baseline.matching_mode
+            && recorded != matching_mode
+        {
+            bail!(
+                "the baseline records matching mode {}, but the configured `baseline-matching-mode` is {}",
+                serde_json::to_string(&recorded)?,
+                serde_json::to_string(&matching_mode)?,
+            );
+        }
         let keys = baseline
             .errors
             .iter()
@@ -542,6 +555,8 @@ pub(crate) struct TrackedBaselineProcessor {
     entries: Vec<BaselineError>,
     /// The baseline's recorded severity threshold, written back unchanged by a prune.
     min_severity: Option<Severity>,
+    /// The baseline's recorded matching mode, written back unchanged by a prune.
+    matching_mode: Option<BaselineMatchingMode>,
     index: BaselineIndex,
 }
 
@@ -565,6 +580,7 @@ impl TrackedBaselineProcessor {
         let index = BaselineIndex::new(&baseline_errors, relative_to, matching_mode)?;
         Ok(Self {
             min_severity: baseline_errors.min_severity,
+            matching_mode: baseline_errors.matching_mode,
             entries: baseline_errors.errors,
             index,
         })
@@ -611,6 +627,7 @@ impl TrackedBaselineProcessor {
             unused_entry_count,
             retained: BaselineErrors {
                 min_severity: self.min_severity,
+                matching_mode: self.matching_mode,
                 errors: retained,
             },
         }
@@ -650,6 +667,7 @@ mod tests {
 
         let baseline = BaselineErrors {
             min_severity: Some(Severity::Warn),
+            matching_mode: None,
             errors: Vec::new(),
         };
         write_baseline_file(&path, &baseline, None).unwrap();
@@ -676,6 +694,7 @@ mod tests {
 
         let baseline = BaselineErrors {
             min_severity: Some(Severity::Warn),
+            matching_mode: None,
             errors: Vec::new(),
         };
         write_baseline_file(&path, &baseline, None).unwrap();
@@ -702,6 +721,7 @@ mod tests {
             &path,
             &BaselineErrors {
                 min_severity: None,
+                matching_mode: None,
                 errors: Vec::new(),
             },
             None,
@@ -724,6 +744,7 @@ mod tests {
 
         let pruned = BaselineErrors {
             min_severity: Some(Severity::Warn),
+            matching_mode: None,
             errors: Vec::new(),
         };
 
@@ -931,6 +952,55 @@ mod tests {
             ErrorKind::BadReturn,
         );
         assert!(!is_suppressed(&processor, &different_description));
+    }
+
+    /// A baseline that records a matching mode is rejected when the configured mode differs,
+    /// and is matched when it is the same. A baseline that records none uses the configured
+    /// mode.
+    #[test]
+    fn test_baseline_rejects_a_different_recorded_matching_mode() {
+        let rows = r#"
+            "errors": [{
+                "path": "/workspace/test.py",
+                "name": "bad-return",
+                "concise_description": "Expected description"
+            }]
+        "#;
+        let recorded = format!(r#"{{"matching_mode": "concise-description", {rows}}}"#);
+        let from_json = |content: &str, matching_mode| {
+            BaselineProcessor::from_json(content, Path::new("/workspace"), matching_mode)
+        };
+
+        let err = from_json(&recorded, BaselineMatchingMode::Column).unwrap_err();
+        let message = format!("{err:#}");
+        assert!(
+            message.contains("rerun with `--update-baseline`"),
+            "{message}"
+        );
+        assert!(
+            message.contains(
+                r#"records matching mode "concise-description", but the configured `baseline-matching-mode` is "column""#
+            ),
+            "{message}"
+        );
+
+        let processor = from_json(&recorded, BaselineMatchingMode::ConciseDescription).unwrap();
+        let module = Module::new(
+            ModuleName::from_str("test_module"),
+            ModulePath::filesystem(PathBuf::from("/workspace/test.py")),
+            Arc::new("test content 123456789".to_owned()),
+        );
+        let error = Error::new(
+            module,
+            TextRange::new(TextSize::new(8), TextSize::new(10)),
+            "Expected description".to_owned(),
+            Vec::new(),
+            ErrorKind::BadReturn,
+        );
+        assert!(is_suppressed(&processor, &error));
+
+        let unrecorded = format!("{{{rows}}}");
+        assert!(from_json(&unrecorded, BaselineMatchingMode::ConciseDescription).is_ok());
     }
 
     #[test]

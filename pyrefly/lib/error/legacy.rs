@@ -300,6 +300,12 @@ pub(crate) struct BaselineErrors {
     /// before it was tracked, where nothing is held back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) min_severity: Option<Severity>,
+    /// The matching mode the baseline was written for. The rows were written, sorted, and
+    /// deduplicated for it, so a check that configures another mode rejects the baseline.
+    /// Absent in baselines written by Pyrefly versions that do not record it, including
+    /// one rewritten by an older version's prune; those use the configured mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) matching_mode: Option<BaselineMatchingMode>,
     pub(crate) errors: Vec<BaselineError>,
 }
 
@@ -311,6 +317,7 @@ impl BaselineErrors {
     ) -> Self {
         Self {
             min_severity: Some(min_severity),
+            matching_mode: None,
             errors: errors
                 .iter()
                 .map(|e| BaselineError::from_error(relative_to, e))
@@ -318,12 +325,13 @@ impl BaselineErrors {
         }
     }
 
-    /// Remove fields that are not needed by a minimal baseline.
+    /// Record `matching_mode`, and remove the fields that `format` does not need.
     pub(crate) fn with_format(
         mut self,
         matching_mode: BaselineMatchingMode,
         format: BaselineFormat,
     ) -> Self {
+        self.matching_mode = Some(matching_mode);
         // Only `column-ordered` consults the threshold, so it is not part of the minimum
         // the other modes need in order to match.
         if !matching_mode.is_ordered() {
@@ -485,6 +493,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(full).unwrap(),
             serde_json::json!({
+                "matching_mode": "column",
                 "errors": [{
                     "column": 1,
                     "path": "foo.py",
@@ -504,6 +513,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(minimal_column).unwrap(),
             serde_json::json!({
+                "matching_mode": "column",
                 "errors": [{
                     "column": 1,
                     "path": "foo.py",
@@ -524,6 +534,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(minimal_description).unwrap(),
             serde_json::json!({
+                "matching_mode": "concise-description",
                 "errors": [{
                     "path": "foo.py",
                     "name": "bad-assignment",
@@ -544,6 +555,7 @@ mod tests {
             serde_json::to_value(minimal_ordered).unwrap(),
             serde_json::json!({
                 "min_severity": "warn",
+                "matching_mode": "column-ordered",
                 "errors": [{
                     "column": 1,
                     "path": "foo.py",

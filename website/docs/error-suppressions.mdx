@@ -191,6 +191,14 @@ row order within a file matters — so do not re-sort a `"column-ordered"` basel
 
 </Since>
 
+<Since version="1.6.0">
+
+`--update-baseline` records the matching mode in the baseline. A check fails if the
+recorded mode differs from `baseline-matching-mode`, so after changing the mode, rerun
+`--update-baseline` to rewrite the baseline.
+
+</Since>
+
 `baseline-format` controls which fields `--update-baseline` writes. `"full"`
 (default) includes all baseline metadata. `"minimal"` includes only the file,
 error kind, and the field required by the configured matching mode:

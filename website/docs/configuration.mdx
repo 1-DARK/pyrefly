@@ -667,8 +667,10 @@ baseline-matching-mode = "concise-description"
       overridden in [`sub-config`](#sub-configs) sections.
     - There is intentionally no CLI equivalent because the matching mode is a
       property of the checked-in baseline and must be consistent for all users.
-    - After changing modes, regenerate a baseline that does not contain the new
-      mode's required field with `pyrefly check --update-baseline`.
+    - <Since version="1.6.0">A baseline records the mode it was written with. A check fails if the
+      recorded mode differs from the configured mode, so after changing modes, run
+      `pyrefly check --update-baseline` to rewrite the baseline. A baseline that
+      records no mode, as older Pyrefly versions wrote, uses the configured mode.</Since>
     - <Since version="1.4.0">Under `"column"` and `"concise-description"` a single entry suppresses any
       number of diagnostics that match it, so adding another occurrence of an
       already-baselined diagnostic reports nothing. `"column-ordered"` aligns each
@@ -687,7 +689,7 @@ baseline-matching-mode = "concise-description"
     - <Since version="1.4.0">A `"column-ordered"` baseline records the `min-severity` threshold it was
       written with, and diagnostics below it take no part in the comparison, even
       if the threshold changes between runs. A baseline without a recorded
-      threshold, such as one written under another mode, can be used as is: every
+      threshold can be used as is: every
       diagnostic then takes part. That only makes a difference when diagnostics
       with the same file, error kind, and column have different severities, which
       [`type-ignore-unknown-tag-behavior`](#type-ignore-unknown-tag-behavior)
