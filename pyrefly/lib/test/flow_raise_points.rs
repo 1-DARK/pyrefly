@@ -190,12 +190,14 @@ def assertion(value: int | None) -> None:
 "#,
 );
 
-// A `for` loop fetches its first item after evaluating its iterable, so it does not raise before
-// a walrus in it.
+// A `for` loop fetches its first item after evaluating its iterable, and a call runs after its
+// arguments, so neither raises before a walrus in them.
 testcase!(
     test_no_raise_before_walrus_in_operand,
     r#"
-from typing import assert_type
+from typing import Literal, assert_type
+
+def consume(value: int) -> int: ...
 
 def iterate() -> None:
     state = 0
@@ -204,6 +206,12 @@ def iterate() -> None:
             pass
     except TypeError:
         assert_type(state, list[int])
+
+def call() -> None:
+    try:
+        _ = consume(value := 1)
+    finally:
+        assert_type(value, Literal[1])
 "#,
 );
 
@@ -507,6 +515,186 @@ def consume(items: list[int]) -> None:
 "#,
 );
 
+// A walrus in a test that runs on some paths of a `finally` body only is still one of the body's
+// writes, so the code after the statement sees its target as the body leaves it.
+testcase!(
+    test_finally_walrus_in_later_test,
+    r#"
+from typing import Literal, assert_type
+
+def run() -> None: ...
+
+def label() -> str: ...
+
+def in_elif(flag: bool) -> None:
+    value = 0
+    try:
+        run()
+    finally:
+        if flag:
+            pass
+        elif (value := label()):
+            pass
+    assert_type(value, Literal[0] | str)
+
+def in_guard(subject: object) -> None:
+    value = 0
+    try:
+        run()
+    finally:
+        match subject:
+            case int() if (value := label()):
+                pass
+    assert_type(value, Literal[0] | str)
+"#,
+);
+
+// A walrus in a nested function's or class's header (a decorator, a default, a base, or an
+// annotation the module evaluates eagerly) is evaluated in the `finally` body's scope, so it is one
+// of the body's writes, which a `return` through the body leaves with.
+testcase!(
+    test_finally_walrus_in_decorator,
+    r#"
+from typing import Any, reveal_type
+
+def keep(f: Any) -> Any: ...
+
+def in_decorator() -> None:
+    y = None
+    try:
+        try:
+            return
+        finally:
+            @(y := keep)
+            def f() -> None: ...
+    finally:
+        reveal_type(y)  # E: revealed type: (f: Any) -> Any
+"#,
+);
+
+// So is a walrus in a parameter default.
+testcase!(
+    test_finally_walrus_in_default,
+    r#"
+from typing import Literal, assert_type
+
+def in_default() -> None:
+    y = None
+    try:
+        try:
+            return
+        finally:
+            def f(a: int = (y := 1)) -> None: ...
+    finally:
+        assert_type(y, Literal[1])
+"#,
+);
+
+// So is a walrus in a nested class's base or keyword, or in a nested function's annotation that
+// the module evaluates eagerly.
+testcase!(
+    test_finally_walrus_in_class_header_and_annotation,
+    r#"
+from typing import Literal, assert_type
+
+class Base: ...
+
+class Flagged:
+    def __init_subclass__(cls, flag: int) -> None: ...
+
+def in_base() -> None:
+    y = None
+    try:
+        try:
+            return
+        finally:
+            class C((y := Base)): ...  # E: Invalid expression form for base class
+    finally:
+        assert_type(y, type[Base])
+
+def in_keyword() -> None:
+    y = None
+    try:
+        try:
+            return
+        finally:
+            class C(Flagged, flag=(y := 3)): ...
+    finally:
+        assert_type(y, Literal[3])
+
+def in_parameter_annotation() -> None:
+    y = None
+    try:
+        try:
+            return
+        finally:
+            def f(a: (y := int)) -> None: ...
+    finally:
+        assert_type(y, type[int])
+
+def in_return_annotation() -> None:
+    y = None
+    try:
+        try:
+            return
+        finally:
+            def f() -> (y := int): ...
+    finally:
+        assert_type(y, type[int])
+"#,
+);
+
+// A postponed annotation is not evaluated, so a walrus in it is not one of the `finally` body's
+// writes. CPython rejects a walrus in an annotation under `from __future__ import annotations` at
+// compile time, so this only pins how the binder treats it.
+testcase!(
+    test_finally_walrus_in_postponed_annotation,
+    r#"
+from __future__ import annotations
+from typing import assert_type
+
+def in_annotation() -> None:
+    y = None
+    try:
+        try:
+            return
+        finally:
+            def f(a: (y := int)) -> None: ...
+    finally:
+        assert_type(y, None)
+"#,
+);
+
+// A walrus in a nested function's or lambda's body binds in that body's scope, which runs later,
+// so it is not one of the `finally` body's writes.
+testcase!(
+    test_finally_walrus_in_nested_body,
+    r#"
+from typing import assert_type
+
+def in_function_body() -> None:
+    y = None
+    try:
+        try:
+            return
+        finally:
+            def f() -> None:
+                (y := 1)
+    finally:
+        assert_type(y, None)
+
+def in_lambda_body() -> None:
+    y = None
+    try:
+        try:
+            return
+        finally:
+            g = lambda: (y := 1)
+    finally:
+        assert_type(y, None)
+"#,
+);
+
 /// Where a row's statement runs.
 #[derive(Clone, Copy)]
 enum Body {
@@ -551,6 +739,7 @@ const OPS: &[Op] = &[
     Op::Pattern,
     Op::FailingAssert,
     Op::Raise,
+    Op::Reraise,
 ];
 
 /// The rows that run `op`, by an exhaustive match, so that every operation has rows.
@@ -732,6 +921,14 @@ fn rows(op: Op) -> &'static [Row] {
             others: &["1"],
             raises: &["3"],
         }],
+        // A `finally` body that an exception ran raises it again from its end.
+        Op::Reraise => &[Row {
+            name: "reraise",
+            body: Body::Function,
+            statement: &["try:", "    begin()", "    x = 3", "finally:", "    x = 4"],
+            others: &[],
+            raises: &["4"],
+        }],
     }
 }
 
@@ -883,5 +1080,219 @@ def decorated_function() -> None:
         def f(a: int = (x := 1)) -> None: ...
     except Exception:
         assert_type(x, Literal[1])
+"#,
+);
+
+// Leaving an `except ... as e` clause deletes `e`, also when the clause raises, so the `finally`
+// body or the enclosing handler that the clause's exception reaches sees `e` unset. A `finally`
+// body inside the clause runs before the deletion.
+testcase!(
+    test_exception_name_is_deleted_where_its_clause_raises,
+    r#"
+def may_fail() -> None: ...
+def log(error: Exception) -> None: ...
+
+def to_finally() -> None:
+    try:
+        may_fail()
+    except Exception as e:
+        log(e)
+    finally:
+        print(e)  # E: `e` is uninitialized
+
+def to_enclosing_handler() -> None:
+    try:
+        try:
+            may_fail()
+        except ValueError as e:
+            raise RuntimeError(e)
+    except RuntimeError:
+        print(e)  # E: `e` is uninitialized
+
+def finally_in_clause() -> None:
+    try:
+        may_fail()
+    except Exception as e:
+        try:
+            log(e)
+        finally:
+            print(e)
+"#,
+);
+
+/// A construct between a write and an enclosing `except` clause.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Construct {
+    /// A `try` statement whose `except` clause catches some exceptions.
+    Except,
+    /// A `try` statement with an empty `finally` body.
+    Finally,
+    /// A `with` statement, whose context manager's `__exit__` may raise.
+    With,
+    /// A `for` loop, whose fetch of the next item may raise.
+    Loop,
+}
+
+/// How control leaves the innermost body after the write.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Jump {
+    Break,
+    Continue,
+    Return,
+    Raise,
+    FallThrough,
+}
+
+impl Construct {
+    const ALL: [Construct; 4] = [
+        Construct::Except,
+        Construct::Finally,
+        Construct::With,
+        Construct::Loop,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Construct::Except => "except",
+            Construct::Finally => "finally",
+            Construct::With => "with",
+            Construct::Loop => "loop",
+        }
+    }
+}
+
+impl Jump {
+    const ALL: [Jump; 5] = [
+        Jump::Break,
+        Jump::Continue,
+        Jump::Return,
+        Jump::Raise,
+        Jump::FallThrough,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Jump::Break => "break",
+            Jump::Continue => "continue",
+            Jump::Return => "return",
+            Jump::Raise => "raise",
+            Jump::FallThrough => "fall_through",
+        }
+    }
+
+    /// Whether the `except` clause around `stack`, outermost first, sees the write before the
+    /// jump in the innermost body: whether something that may raise and reach it runs after the
+    /// write. A `raise` does. A context manager's `__exit__` runs on every way out of its body,
+    /// and a loop fetches its next item on every way back to its head. A `try` statement adds
+    /// nothing: its `except` clause may not catch what is raised, and its `finally` body is
+    /// empty.
+    fn sees_write(self, stack: &[Construct]) -> bool {
+        let has = |constructs: &[Construct], construct| constructs.contains(&construct);
+        match self {
+            Jump::Raise => true,
+            Jump::Return => has(stack, Construct::With),
+            Jump::FallThrough => has(stack, Construct::With) || has(stack, Construct::Loop),
+            // The loop the jump goes back to fetches its next item.
+            Jump::Continue => true,
+            Jump::Break => {
+                let target = stack
+                    .iter()
+                    .rposition(|construct| *construct == Construct::Loop)
+                    .expect("a `break` is in a loop");
+                let (outside, inside) = (&stack[..target], &stack[target + 1..]);
+                // The managers between the jump and the loop exit, then the code after the loop
+                // falls through the constructs around it.
+                has(inside, Construct::With)
+                    || has(outside, Construct::With)
+                    || has(outside, Construct::Loop)
+            }
+        }
+    }
+}
+
+// Every way control leaves a body after a write, across every construct between the write and an
+// enclosing `except` clause, one or two deep: the clause sees the write exactly when something that
+// may raise runs after it (see `Jump::sees_write`). A function per case, named after its jump and
+// its constructs from the outermost one.
+fn env_writes_before_jumps() -> TestEnv {
+    let mut code = String::from(
+        "from typing import Literal, assert_type\n\nclass Manager:\n    def __enter__(self) -> None: ...\n    def __exit__(self, *args: object) -> None: ...\n\ndef begin() -> None: ...\n",
+    );
+    let stacks = Construct::ALL
+        .iter()
+        .map(|construct| vec![*construct])
+        .chain(
+            Construct::ALL
+                .iter()
+                .flat_map(|outer| Construct::ALL.iter().map(move |inner| vec![*outer, *inner])),
+        );
+    for stack in stacks {
+        for jump in Jump::ALL {
+            if matches!(jump, Jump::Break | Jump::Continue) && !stack.contains(&Construct::Loop) {
+                continue;
+            }
+            let name: Vec<&str> = [jump.name()]
+                .into_iter()
+                .chain(stack.iter().map(|construct| construct.name()))
+                .collect();
+            writeln!(
+                code,
+                "\ndef {}(items: list[int], error: Exception) -> None:\n    x = None\n    try:\n        begin()",
+                name.join("_")
+            )
+            .unwrap();
+            let mut indent = 8;
+            for construct in &stack {
+                let header = match construct {
+                    Construct::Except | Construct::Finally => "try:",
+                    Construct::With => "with Manager():",
+                    Construct::Loop => "for _ in items:",
+                };
+                writeln!(code, "{:indent$}{header}", "").unwrap();
+                indent += 4;
+            }
+            writeln!(code, "{:indent$}x = 1", "").unwrap();
+            match jump {
+                Jump::Break | Jump::Continue | Jump::Return => {
+                    writeln!(code, "{:indent$}{}", "", jump.name()).unwrap()
+                }
+                Jump::Raise => writeln!(code, "{:indent$}raise error", "").unwrap(),
+                Jump::FallThrough => {}
+            }
+            for construct in stack.iter().rev() {
+                indent -= 4;
+                match construct {
+                    Construct::Except => writeln!(
+                        code,
+                        "{:indent$}except KeyError:\n{:indent$}    pass",
+                        "", ""
+                    )
+                    .unwrap(),
+                    Construct::Finally => {
+                        writeln!(code, "{:indent$}finally:\n{:indent$}    pass", "", "").unwrap()
+                    }
+                    Construct::With | Construct::Loop => {}
+                }
+            }
+            let expected = if jump.sees_write(&stack) {
+                "Literal[1] | None"
+            } else {
+                "None"
+            };
+            writeln!(
+                code,
+                "    except Exception:\n        assert_type(x, {expected})"
+            )
+            .unwrap();
+        }
+    }
+    TestEnv::one("cases", &code)
+}
+
+testcase!(
+    test_writes_before_jumps,
+    env_writes_before_jumps(),
+    r#"
+import cases
 "#,
 );

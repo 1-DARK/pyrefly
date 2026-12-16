@@ -351,6 +351,8 @@ pub(crate) enum Op {
     FailingAssert,
     /// A `raise` statement.
     Raise,
+    /// The end of a `finally` body that an exception ran.
+    Reraise,
 }
 
 impl Op {
@@ -409,6 +411,8 @@ impl Op {
             Op::FailingAssert => true,
             // A `raise` statement raises.
             Op::Raise => true,
+            // The exception that ran a `finally` body raises again from its end.
+            Op::Reraise => true,
         }
     }
 }

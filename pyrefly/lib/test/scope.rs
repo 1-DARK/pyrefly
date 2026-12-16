@@ -1388,7 +1388,7 @@ def try_except_finally():
     finally:
         e2 # E: `e2` is uninitialized
 
-    e2
+    e2 # E: `e2` is uninitialized
 
 def try_except_twice():
     try:
@@ -1413,8 +1413,8 @@ def try_except_multiple_finally():
         e4 # E: `e4` may be uninitialized
         e5 # E: `e5` is uninitialized
 
-    e4
-    e5
+    e4 # E: `e4` may be uninitialized
+    e5 # E: `e5` is uninitialized
 
 def try_except_else():
     try:
@@ -1440,7 +1440,7 @@ def try_except_else_finally():
     finally:
         e7 # E: `e7` may be uninitialized
 
-    e7
+    e7 # E: `e7` may be uninitialized
 "#,
 );
 

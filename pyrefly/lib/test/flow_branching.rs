@@ -2509,6 +2509,166 @@ def exit() -> None:
 "#,
 );
 
+testcase!(
+    test_try_finally_sees_raise_points,
+    r#"
+from typing import assert_type
+
+def make_dir() -> str: ...
+def use(path: str) -> None: ...
+
+def f() -> None:
+    tmpdir = None
+    try:
+        tmpdir = make_dir()
+        use(tmpdir)
+    finally:
+        assert_type(tmpdir, str | None)
+    assert_type(tmpdir, str)
+"#,
+);
+
+testcase!(
+    test_try_outer_handler_sees_inner_finally,
+    r#"
+from typing import Literal, assert_type
+
+def may_fail() -> None: ...
+
+def f() -> None:
+    state = 0
+    try:
+        try:
+            state = 1
+            may_fail()
+        finally:
+            state = 2
+    except Exception:
+        assert_type(state, Literal[2])
+"#,
+);
+
+// https://github.com/pyrefly-org/pyrefly/issues/2845
+testcase!(
+    test_try_finally_preserves_pre_try_possibility_from_terminating_except,
+    r#"
+from typing import assert_type
+
+def something_that_might_throw() -> None:
+    raise Exception()
+
+class Thing:
+    def something(self) -> None:
+        pass
+
+def blah() -> None:
+    x = None
+    try:
+        something_that_might_throw()
+        if x is None:
+            x = Thing()
+    except Exception:
+        raise
+    finally:
+        assert_type(x, Thing | None)
+        x.something()  # E: Object of class `NoneType` has no attribute `something`
+
+def without_handler() -> None:
+    x = None
+    try:
+        something_that_might_throw()
+        if x is None:
+            x = Thing()
+    finally:
+        assert_type(x, Thing | None)
+        x.something()  # E: Object of class `NoneType` has no attribute `something`
+    assert_type(x, Thing)
+"#,
+);
+
+testcase!(
+    test_try_finally_implicit_exception_flows,
+    r#"
+from typing import Literal, assert_type
+
+def may_raise() -> None: ...
+
+def intermediate_assignment() -> None:
+    x = None
+    try:
+        x = 1
+        may_raise()
+        x = "done"
+    finally:
+        assert_type(x, Literal[1, "done"])
+    assert_type(x, Literal["done"])
+
+def attribute_access(obj: object) -> None:
+    x = None
+    try:
+        x = 1
+        obj.__class__
+        x = "done"
+    finally:
+        assert_type(x, Literal[1, "done"])
+
+def subscript_access(values: list[int]) -> None:
+    x = None
+    try:
+        x = 1
+        values[0]
+        x = "done"
+    finally:
+        assert_type(x, Literal[1, "done"])
+
+def argument_evaluation() -> None:
+    x = 0
+    try:
+        (x := 1, may_raise(), x := 2)
+    finally:
+        assert_type(x, Literal[1, 2])
+
+def non_raising_assignment() -> None:
+    x = None
+    try:
+        x = 1
+    finally:
+        assert_type(x, Literal[1])
+
+def nested_finally() -> None:
+    x = None
+    try:
+        try:
+            x = 1
+            may_raise()
+            x = "done"
+        finally:
+            assert_type(x, Literal[1, "done"])
+    finally:
+        assert_type(x, Literal[1, "done"])
+    assert_type(x, Literal["done"])
+
+def deferred_function() -> None:
+    x = None
+    try:
+        def inner() -> None:
+            may_raise()
+        x = 1
+    finally:
+        assert_type(x, Literal[1])
+
+def cleanup_assignment() -> None:
+    x = None
+    try:
+        may_raise()
+        x = 1
+    finally:
+        assert_type(x, Literal[1] | None)
+        x = 2
+    assert_type(x, Literal[2])
+"#,
+);
+
 // https://github.com/pyrefly-org/pyrefly/issues/5608
 testcase!(
     test_finally_runs_on_early_exits,
@@ -2711,32 +2871,34 @@ def f(y: int | None, flag: bool) -> None:
 "#,
 );
 
+// Flows that reach the `finally` body only with `x` bound: one whose handler binds it before
+// anything in the `try` body may raise, and the normal paths around an inner `finally` body.
 testcase!(
     test_finally_flows_that_do_not_leave_try,
     r#"
-from contextlib import suppress
-
-def caught_by_own_handler() -> None:
+def bound_before_own_handler_runs() -> None:
     try:
+        x = 1
         raise ValueError()
     except ValueError:
-        x = 1
+        x = 2
     finally:
         print(x)
 
-def caught_by_inner_handler() -> None:
+def bound_before_inner_handler_runs() -> None:
     try:
+        x = 1
         try:
             raise ValueError()
         except ValueError:
-            x = 1
+            x = 2
     finally:
         print(x)
 
-def inner_normal_path(flag: bool) -> None:
+def inner_normal_path(flag: bool | None) -> None:
     try:
         try:
-            if flag:
+            if flag is None:
                 x = 1
                 return
         finally:
@@ -2754,6 +2916,45 @@ def name_not_assigned_in_finally(flag: bool) -> int:
         if flag:
             print(flag)
     return sent
+"#,
+);
+
+// The handlers of a `try` statement do not tell which exceptions they catch, so an exception that
+// one of them catches may also reach the `finally` body as it was raised, before the handler ran.
+// So may testing a condition, and a context manager does not suppress its own failed entry.
+testcase!(
+    test_finally_sees_raise_caught_or_suppressed_inside_try,
+    r#"
+from contextlib import suppress
+
+def caught_by_own_handler() -> None:
+    try:
+        raise ValueError()
+    except ValueError:
+        x = 1
+    finally:
+        print(x)  # E: `x` may be uninitialized
+
+def caught_by_inner_handler() -> None:
+    try:
+        try:
+            raise ValueError()
+        except ValueError:
+            x = 1
+    finally:
+        print(x)  # E: `x` may be uninitialized
+
+def inner_normal_path(flag: bool) -> None:
+    try:
+        try:
+            if flag:
+                x = 1
+                return
+        finally:
+            pass
+        x = 2
+    finally:
+        print(x)  # E: `x` may be uninitialized
 
 def suppressed_by_context_manager() -> None:
     try:
@@ -2761,7 +2962,7 @@ def suppressed_by_context_manager() -> None:
             raise ValueError()
         x = 1
     finally:
-        print(x)
+        print(x)  # E: `x` may be uninitialized
 "#,
 );
 
@@ -2794,8 +2995,8 @@ def raises_in_else(flag: bool) -> None:
 def break_inside_statement(flag: bool) -> None:
     x = 1
     try:
-        for _ in range(3):
-            if flag:
+        for _ in [0, 1, 2]:
+            if flag is True:
                 break
         x = 2
     finally:

@@ -1914,6 +1914,10 @@ struct RaiseRegion {
 /// statement, but not reported as unreachable.
 pub(crate) struct HandlerStart(Option<Delta>);
 
+/// The states where a `try` statement with a `finally` body may raise, as paths from the start of
+/// its fork (see `Scopes::raise_paths`).
+pub(crate) struct FinallyRaises(Vec<Delta>);
+
 /// A `try` statement with a `finally` body whose body, `else` clause or `except` clauses we're
 /// in.
 #[derive(Clone, Debug)]
@@ -1922,12 +1926,6 @@ struct FinallyExits {
     mark: Mark,
     /// How many loops were open at the start of the statement.
     loops_depth: usize,
-    /// How many `try` bodies with `except` clauses we were in when we entered the statement. A
-    /// `raise` inside more of them than that is caught before it reaches the `finally` body.
-    catching_depth: usize,
-    /// How many `with` bodies we were in when we entered the statement. A `raise` inside more
-    /// of them than that may be suppressed by a context manager, so it does not count.
-    with_depth: usize,
     exits: Vec<FinallyExit>,
 }
 
@@ -1963,6 +1961,9 @@ pub(crate) struct FinallyStart {
     normal: Delta,
     /// The flows that left the statement early.
     exits: Vec<FinallyExit>,
+    /// The states, from `mark`, in which the body also runs because the statement raised, which
+    /// it then raises again from its end.
+    raised: Vec<Delta>,
 }
 
 /// What a `finally` body assigns, which decides what the code after its `try` statement takes
@@ -2198,23 +2199,16 @@ impl Scope {
     /// Record that the current path leaves the `try` statements in `finally_exits` other than
     /// the outermost `stays_inside` ones, so that the `finally` body of the innermost one runs
     /// on it. That body records the path again for the next statement when it finishes. A
-    /// `raise` inside a `try` body with `except` clauses or a `with` body, within the innermost
-    /// statement, is not recorded: control goes to the `except` clauses, or the context manager
-    /// may suppress it.
+    /// `raise` is recorded even inside a `try` body with `except` clauses or a `with` body within
+    /// the innermost statement: the clauses may not catch it, and the context manager may not
+    /// suppress it.
     fn record_finally_exit(&mut self, stays_inside: usize, is_raise: bool) {
         let depth = self.finally_exits.len();
-        let catching_depth = self.try_fallbacks.len();
-        let with_depth = self.with_blocks.len();
         let Some(innermost) = self.finally_exits.last() else {
             return;
         };
         let facts = &self.flow.facts;
-        if stays_inside >= depth
-            || facts.has_terminated
-            || facts.is_definitely_unreachable
-            || is_raise
-                && (catching_depth > innermost.catching_depth || with_depth > innermost.with_depth)
-        {
+        if stays_inside >= depth || facts.has_terminated || facts.is_definitely_unreachable {
             return;
         }
         let delta = Delta {
@@ -2977,15 +2971,11 @@ impl Scopes {
     /// Enter the body of a `try` statement with a `finally` body.
     pub(crate) fn enter_try_with_finally(&mut self) {
         let scope = self.current_mut();
-        let catching_depth = scope.try_fallbacks.len();
-        let with_depth = scope.with_blocks.len();
         let loops_depth = scope.loops.len();
         let mark = scope.flow.mark();
         scope.finally_exits.push(FinallyExits {
             mark,
             loops_depth,
-            catching_depth,
-            with_depth,
             exits: Vec::new(),
         });
     }
@@ -3076,7 +3066,8 @@ impl Scopes {
         // For each name, its values at the points, and the number of roots that have it.
         let mut values: SmallMap<NameId, (Vec<Option<FlowInfo>>, usize)> = SmallMap::new();
         for point in scope.flow.raise_points(region.first, end) {
-            if !point.reach.contains(&depth) {
+            // A `raise` statement ends its path, so no point descends from one that is skipped.
+            if !point.reach.contains(&depth) || point.handlers_only && !body_only {
                 continue;
             }
             let is_root = point.parent.is_none_or(|parent| parent < region.first);
@@ -3117,6 +3108,12 @@ impl Scopes {
                 facts: region.facts.clone(),
             })
             .collect()
+    }
+
+    /// The states where the innermost `try` statement with raise points may raise, which its
+    /// `finally` body joins (see `raise_paths`).
+    pub(crate) fn finally_raise_paths(&self) -> FinallyRaises {
+        FinallyRaises(self.raise_paths(false))
     }
 
     /// Start an `except` clause from the state `start`, at the start of its statement's fork,
@@ -3165,10 +3162,13 @@ impl Scopes {
         self.open_raise_regions > 0 && !self.raising_scope().raise_regions.is_empty()
     }
 
-    /// Record the raise point of `op` where it runs, if it records one (see `Op::records`).
+    /// Record the raise point of `op` where it runs, if it records one (see `Op::records`). Only
+    /// `except` clauses see the point of a `raise` statement, which reaches a `finally` body as a
+    /// flow that leaves the statement early instead (see `record_try_exit`): that knows when an
+    /// `except` clause or a context manager catches it first.
     pub(crate) fn raise_point(&mut self, op: Op) {
         if self.open_raise_regions > 0 && op.records() {
-            self.record_raise_point(None);
+            self.record_raise_point(None, op == Op::Raise);
         }
     }
 
@@ -3176,7 +3176,7 @@ impl Scopes {
     /// from depth `depth` on: only the ones outside it see it (see `raise_point`).
     fn raise_point_after_jump(&mut self, op: Op, depth: usize) {
         if op.records() {
-            self.record_raise_point(Some(depth));
+            self.record_raise_point(Some(depth), false);
         }
     }
 
@@ -3206,9 +3206,9 @@ impl Scopes {
 
     /// Record a point where an exception may be raised, for the enclosing `try` statements whose
     /// blocks see the state there (see `RaisePoint`): all of them, or those open outside depth
-    /// `jump_depth` for an operation that runs once a jump has left the ones from there on.
-    /// Unreachable code raises nothing.
-    fn record_raise_point(&mut self, jump_depth: Option<usize>) {
+    /// `jump_depth` for an operation that runs once a jump has left the ones from there on, or
+    /// only their `except` clauses, if `handlers_only`. Unreachable code raises nothing.
+    fn record_raise_point(&mut self, jump_depth: Option<usize>, handlers_only: bool) {
         let i = self.raising_scope_index();
         let scope = &mut self.scopes[i].scope;
         let open = scope.raise_regions.len();
@@ -3229,9 +3229,13 @@ impl Scopes {
             .iter()
             .rposition(|region| region.has_finally)
             .unwrap_or(0) as u32;
-        scope
-            .flow
-            .record_raise_point(start, first, reach..reach_end as u32, reach_end < open);
+        scope.flow.record_raise_point(
+            start,
+            first,
+            reach..reach_end as u32,
+            reach_end < open,
+            handlers_only,
+        );
     }
 
     /// Record the raise point of testing the innermost loop's condition again, or fetching its
@@ -7994,16 +7998,20 @@ impl<'a> BindingsBuilder<'a> {
     }
 
     /// Finish the exhaustive fork of a `try` statement with a `finally` body, then merge the
-    /// flows that left the statement early into the result, because the `finally` body runs on
-    /// them too. Return `None` if no flow left early.
-    pub(crate) fn finish_try_fork_with_finally(&mut self) -> Option<FinallyStart> {
+    /// flows that left the statement early and the states where it may raise, `raises`, into the
+    /// result, because the `finally` body runs on them too. Return `None` if no flow left early
+    /// and nothing may raise.
+    pub(crate) fn finish_try_fork_with_finally(
+        &mut self,
+        FinallyRaises(raises): FinallyRaises,
+    ) -> Option<FinallyStart> {
         let FinallyExits { mark, exits, .. } = self
             .scopes
             .current_mut()
             .finally_exits
             .pop()
             .expect("`finish_try_fork_with_finally` must match `enter_try_with_finally`");
-        if exits.is_empty() {
+        if exits.is_empty() && raises.is_empty() {
             self.finish_exhaustive_fork();
             self.scopes.current_mut().flow.release(mark);
             return None;
@@ -8019,12 +8027,23 @@ impl<'a> BindingsBuilder<'a> {
         let range = TextRange::empty(fork.range.start());
         self.finish_exhaustive_fork();
         // The merge's base is the flow at the start of the statement, and its paths are the
-        // exits and the flow that reached the end of the statement.
+        // exits, the states where the statement may raise, and the flow that reached the end of
+        // the statement. Nothing writes the flow between the statement's mark and its fork's, so
+        // the paths from the fork's mark start from the statement's too.
         let flow = &mut self.scopes.current_mut().flow;
         let normal = Delta {
             entries: flow.take_since(mark),
             facts: mem::take(&mut flow.facts),
         };
+        // The body raises again from its end in the states where the statement raised, and in
+        // those of its `raise` statements.
+        let mut raised = raises.clone();
+        raised.extend(
+            exits
+                .iter()
+                .filter(|exit| exit.is_raise)
+                .map(|exit| exit.delta.clone()),
+        );
         // The exits are needed again only to record them for an enclosing statement.
         let (mut paths, exits): (Vec<Delta>, Vec<FinallyExit>) =
             if self.scopes.current().finally_exits.is_empty() {
@@ -8035,6 +8054,7 @@ impl<'a> BindingsBuilder<'a> {
             } else {
                 (exits.iter().map(|exit| exit.delta.clone()).collect(), exits)
             };
+        paths.extend(raises);
         paths.push(normal.clone());
         let paths = paths
             .into_iter()
@@ -8048,7 +8068,29 @@ impl<'a> BindingsBuilder<'a> {
             start_facts: flow.facts.clone(),
             normal,
             exits,
+            raised,
         })
+    }
+
+    /// Run `record` on the path `delta` from the start of a `try` statement, where the current
+    /// flow is, as it leaves the statement's `finally` body, which `changed` some values.
+    fn after_finally(
+        &mut self,
+        delta: Delta,
+        changed: &[(NameId, FlowInfo)],
+        record: impl FnOnce(&mut Scopes),
+    ) {
+        let checkpoint = self.scopes.checkpoint();
+        let scope = self.scopes.current_mut();
+        for (id, info) in delta.entries {
+            scope.flow.write(id, info);
+        }
+        for (id, info) in changed {
+            scope.flow.write(*id, Some(info.clone()));
+        }
+        scope.flow.facts = delta.facts;
+        record(&mut self.scopes);
+        self.scopes.restore(checkpoint);
     }
 
     /// Finish a `finally` body that also ran on flows that left its `try` statement early.
@@ -8065,6 +8107,7 @@ impl<'a> BindingsBuilder<'a> {
             start_facts,
             normal,
             exits,
+            raised,
         }: FinallyStart,
         writes: &FinallyWrites,
         range: TextRange,
@@ -8108,17 +8151,16 @@ impl<'a> BindingsBuilder<'a> {
                 delta,
             } in exits
             {
-                let checkpoint = self.scopes.checkpoint();
-                let scope = self.scopes.current_mut();
-                for (id, info) in delta.entries {
-                    scope.flow.write(id, info);
-                }
-                for (id, info) in &changed {
-                    scope.flow.write(*id, Some(info.clone()));
-                }
-                scope.flow.facts = delta.facts;
-                scope.record_finally_exit(stays_inside, is_raise);
-                self.scopes.restore(checkpoint);
+                self.after_finally(delta, &changed, |scopes| {
+                    scopes
+                        .current_mut()
+                        .record_finally_exit(stays_inside, is_raise)
+                });
+            }
+            // An exception that ran the body raises again from its end, in the state it leaves,
+            // for an enclosing `try` statement to see.
+            for delta in raised {
+                self.after_finally(delta, &changed, |scopes| scopes.raise_point(Op::Reraise));
             }
         }
         let flow = &mut self.scopes.current_mut().flow;

@@ -43,6 +43,7 @@ use ruff_python_ast::ExprStarred;
 use ruff_python_ast::ExprTuple;
 use ruff_python_ast::ExprUnaryOp;
 use ruff_python_ast::Identifier;
+use ruff_python_ast::Parameters;
 use ruff_python_ast::Stmt;
 use ruff_python_ast::StmtAssign;
 use ruff_python_ast::StmtFor;
@@ -365,6 +366,88 @@ impl<'a> Visitor<'a> for WithFacetRoots {
             }
         }
         walk_expr(self, expr);
+    }
+}
+
+/// The names that walrus operators in a block bind in its scope, in every position where an
+/// expression is evaluated, a test that runs on some paths only included. The body of a nested
+/// function, class or lambda binds them in its own scope, but its decorators, defaults and bases
+/// are evaluated in the block's, and so are its annotations when the module evaluates them eagerly.
+struct WalrusTargets {
+    names: SmallSet<Name>,
+    eager_annotations: bool,
+}
+
+impl WalrusTargets {
+    fn new(eager_annotations: bool) -> Self {
+        Self {
+            names: SmallSet::new(),
+            eager_annotations,
+        }
+    }
+
+    fn visit_annotation(&mut self, annotation: &Expr) {
+        if self.eager_annotations {
+            self.visit_expr(annotation);
+        }
+    }
+
+    fn visit_parameters(&mut self, parameters: &Parameters) {
+        for param in parameters.iter_non_variadic_params() {
+            if let Some(default) = &param.default {
+                self.visit_expr(default);
+            }
+        }
+        for annotation in parameters.iter().filter_map(|param| param.annotation()) {
+            self.visit_annotation(annotation);
+        }
+    }
+}
+
+impl<'a> Visitor<'a> for WalrusTargets {
+    fn visit_stmt(&mut self, stmt: &'a Stmt) {
+        match stmt {
+            Stmt::FunctionDef(x) => {
+                for decorator in &x.decorator_list {
+                    self.visit_expr(&decorator.expression);
+                }
+                self.visit_parameters(&x.parameters);
+                if let Some(returns) = &x.returns {
+                    self.visit_annotation(returns);
+                }
+            }
+            Stmt::ClassDef(x) => {
+                for decorator in &x.decorator_list {
+                    self.visit_expr(&decorator.expression);
+                }
+                if let Some(arguments) = &x.arguments {
+                    self.visit_arguments(arguments);
+                }
+            }
+            _ => walk_stmt(self, stmt),
+        }
+    }
+
+    fn visit_expr(&mut self, expr: &'a Expr) {
+        match expr {
+            Expr::Lambda(lambda) => {
+                if let Some(parameters) = &lambda.parameters {
+                    for default in parameters
+                        .iter_non_variadic_params()
+                        .filter_map(|param| param.default.as_deref())
+                    {
+                        self.visit_expr(default);
+                    }
+                }
+            }
+            Expr::Named(named) => {
+                if let Expr::Name(name) = &*named.target {
+                    self.names.insert(name.id.clone());
+                }
+                walk_expr(self, expr);
+            }
+            _ => walk_expr(self, expr),
+        }
     }
 }
 
@@ -2507,10 +2590,13 @@ impl<'a> BindingsBuilder<'a> {
 
                     self.finish_branch();
                 }
+                // The `finally` body also sees the states where the body, the `else` clause or an
+                // `except` clause may raise.
+                let raises = has_finally.then(|| self.scopes.finally_raise_paths());
                 self.scopes.exit_raise_region();
 
-                let finally_start = if has_finally {
-                    self.finish_try_fork_with_finally()
+                let finally_start = if let Some(raises) = raises {
+                    self.finish_try_fork_with_finally(raises)
                 } else {
                     self.finish_exhaustive_fork();
                     None
@@ -2519,6 +2605,11 @@ impl<'a> BindingsBuilder<'a> {
                 let finally_writes = finally_start.as_ref().map(|_| {
                     let mut facets = FacetWrites::default();
                     facets.visit_body(&x.finalbody);
+                    let mut walrus_targets = WalrusTargets::new(matches!(
+                        self.annotation_evaluation(),
+                        Evaluation::Eager
+                    ));
+                    walrus_targets.visit_body(&x.finalbody);
                     FinallyWrites {
                         names: Definitions::new(
                             &x.finalbody,
@@ -2529,6 +2620,7 @@ impl<'a> BindingsBuilder<'a> {
                         )
                         .definitions
                         .into_keys()
+                        .chain(walrus_targets.names)
                         .collect(),
                         facets: facets.0,
                     }

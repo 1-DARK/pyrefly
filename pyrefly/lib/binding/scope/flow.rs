@@ -89,6 +89,9 @@ pub(super) struct RaisePoint {
     /// passes a statement with a `finally` body only through that body, up to those that a jump
     /// left before the exception was raised.
     pub(super) reach: Range<u32>,
+    /// Whether only `except` clauses see the point: a `raise` statement, which reaches a
+    /// `finally` body as a flow that leaves the statement early instead.
+    pub(super) handlers_only: bool,
 }
 
 /// The facts about a path that are not about a name.
@@ -299,8 +302,9 @@ impl ScopeFlow {
 
     /// Record a raise point on the current path, where the outermost statement started with the
     /// undo log at length `start` and the innermost one with raise point `first`, and the
-    /// exception reaches the open statements in `reach`. A point that would repeat the latest
-    /// one on the path, of the same statement, is not recorded.
+    /// exception reaches the open statements in `reach`, or only their `except` clauses, if
+    /// `handlers_only`. A point that would repeat the latest one on the path, of the same
+    /// statement, is not recorded: `finally` bodies see the latest one if they see either.
     ///
     /// The exception of an operation that runs `after_jump` left the statements past `reach`,
     /// whose points on the path may be hidden from the statements it reaches. Its point is a root
@@ -312,6 +316,7 @@ impl ScopeFlow {
         first: u32,
         reach: Range<u32>,
         after_jump: bool,
+        handlers_only: bool,
     ) {
         if after_jump {
             let delta = self
@@ -323,6 +328,7 @@ impl ScopeFlow {
                 log: self.log.len(),
                 delta,
                 reach,
+                handlers_only,
             });
             return;
         }
@@ -331,8 +337,9 @@ impl ScopeFlow {
         {
             // The latest point is on the current path, so a rollback since it went back no
             // further than it, and an unchanged log length means nothing was written since.
-            let latest = &self.raise_points[latest as usize];
+            let latest = &mut self.raise_points[latest as usize];
             if latest.log == self.log.len() && latest.reach == reach {
+                latest.handlers_only &= handlers_only;
                 return;
             }
         }
@@ -348,6 +355,7 @@ impl ScopeFlow {
             log: self.log.len(),
             delta,
             reach,
+            handlers_only,
         });
         self.last_raise = Some((self.raise_points.len() - 1) as u32);
     }
