@@ -2026,7 +2026,8 @@ struct FinallyExit {
 }
 
 /// A `try` statement whose body, `else` clause or `except` clauses we're in, whose `except` and
-/// `finally` blocks see the states where those may raise (see `RaisePoint`).
+/// `finally` blocks see the states where those may raise, or a `with` statement whose body we're
+/// in (see `RaisePoint`).
 #[derive(Clone, Debug)]
 struct RaiseRegion {
     /// The mark at the start of the statement's fork, and the facts of the path there.
@@ -2042,6 +2043,8 @@ struct RaiseRegion {
     /// Whether an `except` clause of the `try` statement handles every exception its body raises,
     /// so the statements outside see none of them.
     catches_all: bool,
+    /// Whether this is a `with` statement, rather than a `try` statement.
+    with_body: bool,
 }
 
 /// The state the `except` clauses of a `try` statement start from (see
@@ -2492,8 +2495,8 @@ fn captured_writes(body: &[Stmt]) -> SmallSet<Name> {
 struct WithBlock {
     /// Whether the body has encountered a live statement that may raise.
     may_raise: bool,
-    /// The number of the scope's `raise_regions` open when the body started. Only the `try`
-    /// statements outside the body see its managers' exits raise.
+    /// The number of the scope's `raise_regions` open when the statement started, before its own
+    /// region. Only the statements outside it see its managers' exits raise.
     raise_regions_depth: usize,
 }
 
@@ -3414,10 +3417,15 @@ impl Scopes {
         self.current().stat.0.contains_key(name)
     }
 
-    /// Enter a with block.
+    /// Enter a with block, whose statement's region is the innermost open one (see
+    /// `enter_with_raise_region`).
     pub(crate) fn enter_with(&mut self) {
         let scope = self.current_mut();
-        let raise_regions_depth = scope.raise_regions.len();
+        let raise_regions_depth = scope.raise_regions.len() - 1;
+        debug_assert!(
+            scope.raise_regions[raise_regions_depth].with_body,
+            "a `with` body starts inside its statement's region"
+        );
         scope.with_blocks.push(WithBlock {
             may_raise: false,
             raise_regions_depth,
@@ -3425,14 +3433,16 @@ impl Scopes {
     }
 
     /// Exit a with block, whose managers' exits may raise once its body is done, and return
-    /// whether an operation in its body may have raised.
+    /// whether an operation in its body may have raised. Only the statements outside it see its
+    /// exits raise.
     pub(crate) fn exit_with(&mut self) -> bool {
-        self.raise_point(Op::WithExit);
-        self.current_mut()
+        let block = self
+            .current_mut()
             .with_blocks
             .pop()
-            .expect("exit_with must match an active with body")
-            .may_raise
+            .expect("exit_with must match an active with body");
+        self.raise_point_after_jump(Op::WithExit, block.raise_regions_depth);
+        block.may_raise
     }
 
     /// Record a live statement that may raise in every active `with` body. An exception
@@ -3555,6 +3565,31 @@ impl Scopes {
             body_end: None,
             has_finally,
             catches_all,
+            with_body: false,
+        });
+    }
+
+    /// Start keeping the raise points of a `with` statement's body at `entry`, where the body
+    /// starts.
+    pub(crate) fn enter_with_raise_region(&mut self, entry: &Checkpoint) {
+        let scope = self.current_mut();
+        let mark = entry.mark;
+        let facts = entry.facts.clone();
+        let start = match scope.raise_regions.first() {
+            Some(outermost) => outermost.start,
+            None => scope.flow.start_raise_points(mark),
+        };
+        let first = scope.flow.raise_point_count();
+        self.open_raise_regions += 1;
+        self.current_mut().raise_regions.push(RaiseRegion {
+            mark,
+            facts,
+            start,
+            first,
+            body_end: None,
+            has_finally: false,
+            catches_all: false,
+            with_body: true,
         });
     }
 
@@ -3570,7 +3605,7 @@ impl Scopes {
             .body_end = Some(count);
     }
 
-    /// Stop keeping the raise points of the innermost `try` statement.
+    /// Stop keeping the raise points of the innermost statement with raise points.
     pub(crate) fn exit_raise_region(&mut self) {
         self.open_raise_regions -= 1;
         let scope = self.current_mut();

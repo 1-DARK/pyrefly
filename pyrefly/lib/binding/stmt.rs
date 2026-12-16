@@ -2778,9 +2778,14 @@ impl<'a> BindingsBuilder<'a> {
                 // before pushing this statement's own frame, which cannot suppress its own
                 // entry.
                 self.scopes.record_may_raise_in_with();
+                // The body's raise points are kept from where it starts.
+                let region = self.scopes.checkpoint();
+                self.scopes.enter_with_raise_region(&region);
                 self.scopes.enter_with();
                 self.stmts(x.body, parent);
                 let body_may_raise = self.scopes.exit_with();
+                self.scopes.exit_raise_region();
+                self.scopes.release(region);
                 if body_may_raise || context_ranges.len() > 1 {
                     // Suppression can bypass guards after an earlier write or exception.
                     self.scopes.clear_relational_facts();
