@@ -1098,3 +1098,35 @@ def bar() -> int:
     return 1
 "#,
 );
+
+// The body of a loop that the configuration rules out binds nothing on a back edge of a loop
+// around it, as the suite of an `if` clause that it rules out does, so a name that only that body
+// binds is unset in the outer loop and after it.
+testcase!(
+    test_while_ruled_out_in_loop_binds_nothing_on_back_edge,
+    TestEnv::new_with_platform(PythonPlatform::linux()),
+    r#"
+import sys
+
+def ruled_out_while(items: list[int]) -> None:
+    for _ in items:
+        while sys.platform == "win32":
+            x = 1
+        print(x)  # E: `x` is uninitialized
+    print(x)  # E: `x` is uninitialized
+
+def ruled_out_if(items: list[int]) -> None:
+    for _ in items:
+        if sys.platform == "win32":
+            x = 1
+        print(x)  # E: `x` is uninitialized
+    print(x)  # E: `x` is uninitialized
+
+def while_false(items: list[int]) -> None:
+    for _ in items:
+        while False:
+            x = 1  # E: This code is unreachable
+        print(x)  # E: `x` is uninitialized
+    print(x)  # E: `x` is uninitialized
+"#,
+);

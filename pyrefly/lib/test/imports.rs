@@ -4060,3 +4060,29 @@ y: int = [b, a]
         "`list[TypeVar[main.f.T@4:5-6] | TypeVar[main.g.T@7:5-6]]` is not assignable to `int`";
     assert_eq!(errors, [expected, expected]);
 }
+
+// A special import call in a loop binds its names on the loop's back edge, as an `import`
+// statement does, so a read before the call may find them set on a later pass.
+testcase!(
+    test_special_import_in_loop_binds_on_back_edge,
+    TestEnv::one("foo", "value: int"),
+    r#"
+def alias_form() -> None:
+    for i in (0, 1):
+        if i == 1:
+            print(alias)  # E: `alias` may be uninitialized
+        import_python("foo", "alias")
+
+def list_form() -> None:
+    for i in (0, 1):
+        if i == 1:
+            print(value)  # E: `value` may be uninitialized
+        import_python("foo", ["value"])
+
+def import_statement() -> None:
+    for i in (0, 1):
+        if i == 1:
+            print(bar)  # E: `bar` may be uninitialized
+        import foo as bar
+"#,
+);

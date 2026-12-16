@@ -758,6 +758,49 @@ fn guarded_initialization(c: &mut Criterion) {
     group.finish();
 }
 
+/// `functions` functions, each with `depth` nested `for` loops around `calls` calls in the
+/// innermost loop. With `errors`, every call passes an argument of the wrong type.
+fn nested_loops_with_calls(functions: usize, depth: usize, calls: usize, errors: bool) -> String {
+    let argument = if errors { "\"\"" } else { "0" };
+    let indent = "    ".repeat(depth + 1);
+    let body = joined(calls, "\n", |_| format!("{indent}use({argument})"));
+    let loops = joined(depth, "\n", |d| {
+        format!("{}for _ in items:", "    ".repeat(d + 1))
+    });
+    let functions = joined(functions, "\n", |f| {
+        format!("def f{f}(items: list[int]) -> None:\n{loops}\n{body}\n")
+    });
+    format!("def use(x: int) -> None: ...\n\n{functions}")
+}
+
+/// Finding the names that a loop mentions and binds must not get slower per loop as loops nest.
+fn nested_loops(c: &mut Criterion) {
+    let mut group = c.benchmark_group("nested_loops");
+    for depth in [1, 10, 40] {
+        for errors in [false, true] {
+            let name = format!("depth_{depth}{}", if errors { "_erroring" } else { "" });
+            let expected = if errors { 90 * 140 } else { 0 };
+            let code = Arc::new(FileContents::from_source(nested_loops_with_calls(
+                90, depth, 140, errors,
+            )));
+            group.bench_function(
+                &name,
+                checked(
+                    || {
+                        assert_eq!(
+                            check_module(code.dupe(), "bench", BENCH_FILE),
+                            expected,
+                            "{name}"
+                        )
+                    },
+                    || check_module(code.dupe(), "bench", BENCH_FILE),
+                ),
+            );
+        }
+    }
+    group.finish();
+}
+
 fn enum_members(c: &mut Criterion) {
     measure(c, "enum_member_reads_512", enum_member_reads(512), 0);
 }
@@ -1676,6 +1719,7 @@ criterion_group!(
     attribute_initialization,
     smoke,
     guarded_initialization,
+    nested_loops,
     enum_members,
     enum_value_access,
     enum_exhaustiveness,

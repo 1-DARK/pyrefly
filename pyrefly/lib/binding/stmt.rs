@@ -369,12 +369,15 @@ impl LoopMentions {
         open.names
     }
 
-    /// Record a binding of `name` in the scope that the walk is in.
+    /// Record a binding of `name` in the scope that the walk is in. The loop mentions every name
+    /// that it binds, as it does every name that an expression in it names, also one bound by a
+    /// `def`, a `class`, an `import` or a match capture.
     fn bind(&mut self, name: &Name) {
-        if self.ruled_out == 0
-            && let Some(open) = self.open.last_mut()
-            && open.nested_scopes == self.nested_scopes
-        {
+        let Some(open) = self.open.last_mut() else {
+            return;
+        };
+        open.names.mentioned.insert(name.clone());
+        if self.ruled_out == 0 && open.nested_scopes == self.nested_scopes {
             open.names.bound.insert(name.clone());
         }
     }
@@ -452,11 +455,14 @@ impl LoopMentions {
     }
 
     fn walk_while(&mut self, x: &StmtWhile) {
+        // The binder skips the body of a loop whose test the configuration makes false, as it
+        // does the suite of such an `if` clause. The test and the `else` clause still run.
+        let ruled_out = self.sys_info.evaluate_bool(&x.test) == Some(false);
         self.walk_loop(
             x.range,
             |this| {
                 this.visit_expr(&x.test);
-                this.visit_body(&x.body);
+                this.ruled_out_if(ruled_out, |walk| walk.visit_body(&x.body));
             },
             |this| this.visit_body(&x.orelse),
         );
@@ -517,6 +523,30 @@ impl<'a> Visitor<'a> for LoopMentions {
                         self.bind(&alias.asname.as_ref().unwrap_or(&alias.name).id);
                     }
                 }
+            }
+            // A special import call binds the names that its arguments ask for, as the binder binds
+            // them (see `handle_special_import_call`). A wildcard binds names that the walk cannot
+            // see, as a star import does.
+            Stmt::Expr(x) => {
+                if let Expr::Call(ExprCall {
+                    func, arguments, ..
+                }) = &*x.value
+                    && let Expr::Name(func_name) = &**func
+                    && is_special_import_function(&func_name.id)
+                    && arguments.keywords.is_empty()
+                    && let Some(Expr::StringLiteral(_)) = arguments.args.first()
+                {
+                    match special_import_form(&arguments.args) {
+                        SpecialImportForm::Wildcard => {}
+                        SpecialImportForm::Alias(alias) => self.bind(&Name::new(alias)),
+                        SpecialImportForm::Symbols(symbols) => {
+                            for (symbol, _) in symbols {
+                                self.bind(&Name::new(symbol));
+                            }
+                        }
+                    }
+                }
+                walk_stmt(self, stmt);
             }
             // An annotation alone binds no value.
             Stmt::AnnAssign(x) if x.value.is_none() => {
@@ -795,21 +825,6 @@ impl<'a> Visitor<'a> for FacetWrites {
 }
 
 impl<'a> BindingsBuilder<'a> {
-    /// The names that `body` binds in the current scope, in every form the binder knows: also those
-    /// that no expression names, such as a `def`, a `class`, an `import` or a match capture, which
-    /// a loop's walk of its names (see `LoopMentions`) does not see.
-    fn names_bound_in(&self, body: &[Stmt]) -> impl Iterator<Item = Name> {
-        Definitions::new(
-            body,
-            self.module_info.name(),
-            self.module_info.path().is_init(),
-            self.scopes.in_module_scope(),
-            self.sys_info.dupe(),
-        )
-        .definitions
-        .into_keys()
-    }
-
     /// Whether iterating this expression definitely performs at least one iteration.
     ///
     /// Both definite-assignment and reachability rely on this, so it must not over-report:
@@ -2257,10 +2272,9 @@ impl<'a> BindingsBuilder<'a> {
                 // Note that we set up the loop *after* the header is fully bound, because the
                 // loop iterator is only evaluated once before the loop begins. But the loop header
                 // targets - which get re-bound each iteration - are excluded from the loop Phi logic.
-                let mut names = self
+                let names = self
                     .loop_mentions
                     .take(x.range, |mentions| mentions.walk_for(&x));
-                names.mentioned.extend(self.names_bound_in(&x.body));
                 self.setup_loop(
                     x.range,
                     &loop_header_targets,
@@ -2283,10 +2297,9 @@ impl<'a> BindingsBuilder<'a> {
                 if static_test == Some(false) {
                     self.skip_suite(&x.body, test_is_environment_independent);
                 }
-                let mut names = self
+                let names = self
                     .loop_mentions
                     .take(x.range, |mentions| mentions.walk_while(&x));
-                names.mentioned.extend(self.names_bound_in(&x.body));
                 // The test is evaluated again after each pass through the body.
                 let (may_raise, retested) = condition_raises(&x.test);
                 self.setup_loop(
