@@ -540,6 +540,67 @@ def generator() -> None:
 "#,
 );
 
+// Each iteration of a comprehension after the first stores its item in the target and tests the
+// conditions in the state that the iteration before it leaves, so a handler sees the assignment
+// expressions of the earlier items when unpacking an item or a condition raises, also where
+// fetching the items cannot raise.
+testcase!(
+    test_comprehension_store_and_condition_raise_after_earlier_items,
+    r#"
+from typing import Literal, LiteralString, assert_type
+
+def check(value: int) -> bool: ...
+
+def unpacking() -> None:
+    latest = None
+    try:
+        [(latest := first) for first, second in ("ab", "cd")]
+    except ValueError:
+        assert_type(latest, LiteralString | None)
+
+def unpacking_of_unset_name() -> None:
+    try:
+        [(latest := first) for first, second in ("ab", "cd")]
+    except ValueError:
+        print(latest)  # E: `latest` may be uninitialized
+
+def condition() -> None:
+    latest = None
+    try:
+        [(latest := value) for value in (1, 2) if check(value)]
+    except ValueError:
+        assert_type(latest, Literal[1, 2] | None)
+
+def generator() -> None:
+    latest = None
+    try:
+        list((latest := first) for first, second in ("ab", "cd"))
+    except ValueError:
+        assert_type(latest, LiteralString | None)
+"#,
+);
+
+// A generator expression's body runs when the generator is iterated, which the binder takes to be
+// where the expression is, so the reads in the body of a generator that is never iterated raise
+// there too.
+testcase!(
+    bug = "The body of a generator that is never iterated raises where it is created",
+    test_generator_body_raises_where_created,
+    r#"
+def cond() -> bool: ...
+def use(x: int) -> None: ...
+
+def never_iterated() -> None:
+    if cond():
+        x = 1
+    try:
+        items = (x for _ in (1,))  # E: `x` may be uninitialized
+        x = 2
+    finally:
+        use(x)  # E: `x` may be uninitialized
+"#,
+);
+
 // A context manager's `__exit__` runs on every way out of its body, and may raise in the state
 // that way leaves.
 testcase!(

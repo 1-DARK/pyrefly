@@ -68,6 +68,7 @@ use crate::binding::narrow::NarrowOps;
 use crate::binding::narrow::NarrowSource;
 use crate::binding::raises::Op;
 use crate::binding::raises::Raise;
+use crate::binding::raises::condition_raises;
 use crate::binding::raises::iteration_cannot_raise;
 use crate::binding::raises::raise_flags;
 use crate::binding::scope::FlowIdx;
@@ -596,12 +597,17 @@ impl<'a> BindingsBuilder<'a> {
         }
     }
 
-    /// Record the raise points of fetching the next items of a comprehension's clauses once its
-    /// element is evaluated: each iteration after the first fetches in the state the one before it
-    /// leaves.
+    /// Record the raise points of a comprehension's later iterations once its element is evaluated:
+    /// each iteration after the first fetches the next item of a clause, stores it in the clause's
+    /// target and tests the clause's conditions in the state the one before it leaves. So a clause
+    /// records a point there if its fetch, its store or one of its conditions may raise, as a `for`
+    /// loop does on a path back to its head.
     fn record_comprehension_retests(&mut self, comprehensions: &[Comprehension]) {
         for comp in comprehensions {
-            if !iteration_cannot_raise(comp.is_async, &comp.iter) {
+            if !iteration_cannot_raise(comp.is_async, &comp.iter)
+                || raise_flags(&comp.target).operation != Raise::Never
+                || comp.ifs.iter().any(|test| condition_raises(test).0)
+            {
                 self.scopes.raise_point(Op::Fetch);
             }
         }
