@@ -2277,6 +2277,192 @@ def continue_after_binding(xs: list[int], c: bool, d: bool) -> None:
 "#,
 );
 
+// A loop that sets a name on some paths only, from a name unset entering it, carries the values
+// that those paths bind, without the head's phi that the others keep: after the loop, an empty
+// container's first use, a stored condition and a `TypeVar` declared in the loop work through it.
+testcase!(
+    test_after_loop_value_of_name_set_on_some_paths_through_loop,
+    r#"
+from typing import TypeVar, assert_type
+
+def f(xs: list[int], y: int | str, flag: bool) -> None:
+    for _ in xs:
+        if flag:
+            x = []
+            ok = isinstance(y, int)
+            S = TypeVar("S")
+    x.append(1)  # E: `x` may be uninitialized
+    assert_type(x, list[int])
+    if ok:  # E: `ok` may be uninitialized
+        assert_type(y, int)
+    def ident(v: S) -> S:  # E: `S` may be uninitialized # E: `S` may be uninitialized
+        return v
+    assert_type(ident(1), int)
+"#,
+);
+
+// A name unset entering a loop that only a loop nested in it binds has, after the nested loop, the
+// values that the nested loop's back edges and `break`s carry, inside the enclosing loop and after
+// it. A name that the enclosing loop also binds outside the nested loop keeps the enclosing loop's
+// values too.
+testcase!(
+    test_after_nested_loop_value_of_name_unset_entering_enclosing_loop,
+    r#"
+from typing import TypeVar, assert_type, reveal_type
+
+def nested(xs: list[int], ys: list[int]) -> None:
+    for _ in xs:
+        for _ in ys:
+            x = []
+            S = TypeVar("S")
+        x.append(1)  # E: `x` may be uninitialized
+        assert_type(x, list[int])
+        def ident(v: S) -> S:  # E: `S` may be uninitialized # E: `S` may be uninitialized
+            return v
+        assert_type(ident(1), int)
+    x.append(1)  # E: `x` may be uninitialized
+    assert_type(x, list[int])
+
+def nested_break(xs: list[int], y: int | str) -> None:
+    for _ in [1]:
+        for _ in xs:
+            ok = isinstance(y, int)
+            break
+        if ok:  # E: `ok` may be uninitialized
+            assert_type(y, int)
+
+def three_deep(xs: list[int]) -> None:
+    for _ in xs:
+        for _ in xs:
+            for _ in xs:
+                x = []
+            x.append(1)  # E: `x` may be uninitialized
+            assert_type(x, list[int])
+
+def bound_outside_nested_loop(xs: list[int], ys: list[int]) -> None:
+    for _ in xs:
+        for _ in ys:
+            x = ""
+        reveal_type(x)  # E: revealed type: Literal['', 1] # E: `x` may be uninitialized
+        x = 1
+
+def break_before_binding(xs: list[int], c: bool) -> None:
+    for _ in [1]:
+        for _ in xs:
+            if c:
+                break
+            x = []
+        x.append(1)  # E: `x` may be uninitialized
+        assert_type(x, list[int])
+
+def dead_bindings(xs: list[int]) -> None:
+    for _ in [1]:
+        for _ in xs:
+            x = []
+            return
+        x.append(1)  # E: `x` is uninitialized
+    for _ in [1]:
+        for _ in xs:
+            break
+            y = []  # E: This code is unreachable
+        y.append(1)  # E: `y` is uninitialized
+
+def bound_under_if_read_after_enclosing_loop(xs: list[int], c: bool) -> None:
+    for _ in [1, 2]:
+        for _ in xs:
+            if c:
+                x = []
+    x.append(1)  # E: `x` may be uninitialized
+    assert_type(x, list[int])
+
+def statically_dead_nested_loop() -> None:
+    for _ in [True, False]:
+        if True:
+            continue
+        for _ in [True, False]:  # E: This code is unreachable
+            x = 1
+            if True:
+                break
+            del x
+    print(x)  # E: `x` is uninitialized
+
+def header_target_of_nested_loop(n: int, d: dict[int, int]) -> None:
+    for _ in range(n):
+        for x in range(n):
+            if d[x] == 1:
+                break
+        print(x)
+
+def header_target_read_after_enclosing_loop(rows: list[list[int]]) -> None:
+    found = None
+    for row in rows:
+        for item in row:
+            if item:
+                found = item
+                continue
+            return
+    if found is not None:
+        print(item)  # E: `item` may be uninitialized
+
+def break_value_reaches_next_pass(xs: list[int], ys: list[int], c: bool) -> None:
+    for _ in xs:
+        for _ in ys:
+            print(x)  # E: `x` may be uninitialized
+            reveal_type(x)  # E: revealed type: Literal['', 1]
+            if c:
+                x = 1
+                break
+            x = ""
+"#,
+);
+
+// A path that reads a name before binding it, where the name may be unset, holds the head's phi
+// as the name's value afterwards, alone or in a merge. The flow after the loop sees that path as
+// one that carries no value, so it still has the value that the other paths carry.
+testcase!(
+    test_after_loop_value_where_a_path_reads_the_name_before_binding_it,
+    r#"
+from typing import assert_type
+
+def read_at_end_of_body(xs: list[int], c: bool) -> None:
+    for _ in xs:
+        if c:
+            x = []
+            continue
+        print(x)  # E: `x` may be uninitialized
+    x.append(1)  # E: `x` may be uninitialized
+    assert_type(x, list[int])
+
+def read_on_one_path(xs: list[int], c: bool, d: bool) -> None:
+    for _ in xs:
+        if c:
+            x = []
+            continue
+        if d:
+            print(x)  # E: `x` may be uninitialized
+    x.append(1)  # E: `x` may be uninitialized
+    assert_type(x, list[int])
+"#,
+);
+
+// An `Any` value assigned in a loop nested in one that a name enters unset is checked against the
+// name's annotation as on the first pass, when the name has no value.
+testcase!(
+    test_any_assignment_in_nested_loop_keeps_annotation_of_name_unset_entering_loop,
+    r#"
+from typing import Any, assert_type
+
+def f(items: list[int], others: list[Any], flag: bool) -> None:
+    for _ in items:
+        for item in others:
+            if flag:
+                value: int | None = 1
+            else:
+                value = item
+                assert_type(value, int | None)
+"#,
+);
+
 // A name that the path entering a loop left unset holds, at the loop's head, the value that the
 // loop's back edges carry, and is unset on the first pass. Merges and reads in the loop see that
 // value, as they see the head's value of any other name.

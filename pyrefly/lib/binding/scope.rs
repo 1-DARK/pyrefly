@@ -1150,6 +1150,26 @@ impl FlowInfo {
             })
     }
 
+    /// Whether this is the entry of `name`, which the path entering one of the open `loops` left
+    /// unset, and which nothing has written or narrowed since: the entry `unset_at_head` made at
+    /// that loop's head, or the head entry that it gave a loop nested in that one. Either has that
+    /// loop's unset value as its prior, and the value of an open loop's head.
+    fn left_unset_entering(&self, name: &Name, loops: &[Loop], loop_heads: &[LoopHead]) -> bool {
+        self.narrow.is_none()
+            && loops.iter().any(|open| {
+                open.unset
+                    .is_some_and(|unset| self.loop_prior == FlowIdx::Key(unset))
+            })
+            && self.value.as_ref().is_some_and(|value| {
+                loops.iter().any(|open| match value.idx {
+                    FlowIdx::LoopHead(head) => head == open.head,
+                    FlowIdx::Key(idx) => {
+                        loop_heads[open.head.0 as usize].phis().get(name) == Some(&idx)
+                    }
+                })
+            })
+    }
+
     fn new_narrow(idx: Idx<Key>) -> Self {
         Self {
             value: None,
@@ -1801,6 +1821,8 @@ struct Loop {
     /// The head every name entering the loop shares (see `FlowIdx::LoopHead`).
     head: LoopHeadId,
     range: TextRange,
+    /// The end of the loop's body, where its `else` clause starts, set when the loop is torn down.
+    body_end: TextSize,
     /// The targets of a `for` loop's header, which every iteration rebinds, so they need no
     /// loop-head phi.
     header_targets: SmallSet<Name>,
@@ -1851,10 +1873,10 @@ struct Loop {
     /// The first raise point recorded in the loop, whose head values are keyed when the loop is
     /// torn down.
     first_raise_point: u32,
-    /// The value at the head of each name whose head phi is one value, set when the loop is torn
-    /// down (see `BindingsBuilder::head_values`), and whether it is the one value that the back
-    /// edges carry of a name that the path entering the loop left unset.
-    head_values: SmallMap<NameId, (FlowIdx, bool)>,
+    /// The value at the head of each name that the path entering the loop left unset, where the
+    /// back edges determine it, set when the loop is torn down (see
+    /// `BindingsBuilder::head_values`).
+    head_values: SmallMap<NameId, Option<FlowIdx>>,
     /// What testing the loop's condition again, or fetching its next item, may raise on a path
     /// back to its head.
     retest: Retest,
@@ -6499,8 +6521,9 @@ impl Scopes {
             .iter_rev()
             .find_map(|scope| Some((scope, scope.flow_info(Hashed::new(name))?)))?;
         // A name that the path entering a loop left unset had no value before the loop's first
-        // iteration, which is what an assignment to it there compares its annotation with.
-        if flow.is_unset_at_head(&scope.loops) {
+        // iteration, which is what an assignment to it there, or in a loop nested in it, compares
+        // its annotation with.
+        if flow.left_unset_entering(name, &scope.loops, &self.loop_heads) {
             return None;
         }
         if flow.narrow.is_some() {
@@ -6654,7 +6677,6 @@ fn determine_definition_status(
 
 /// Information about a single branch being merged, including both the flow info
 /// for a specific name (if present) and the termination key from the flow this branch came from.
-#[derive(Clone)]
 struct MergeBranchEntry {
     /// The flow info for this name in this branch, or None if the branch doesn't have this name.
     flow_info: Option<FlowInfo>,
@@ -6874,19 +6896,30 @@ impl<'a> BindingsBuilder<'a> {
         }
     }
 
-    /// Replace the loop head `head` as a value or narrow in a path's entries with the value at the
-    /// head where the head's phi is one value (`head_values`, only the values that the back edges
-    /// carry if `only_carried`), as the flow after the loop has it, and with the head's phi keys
-    /// elsewhere.
+    /// Replace the loop head `head` as a value or narrow in a path's entries, which only the entry
+    /// of a name that the path entering the loop left unset holds (see `FlowInfo::unset_at_head`),
+    /// with the one value that the back edges carry of the name (`head_values`), as the flow after
+    /// the loop has it, and with the head's phi key elsewhere. Where no back edge writes the name,
+    /// the head has it unset on every pass, so the path has no entry for the name, as the flow
+    /// entering the loop had none.
     fn key_head_values(
         &mut self,
         entries: &mut [(NameId, Option<FlowInfo>)],
         head: LoopHeadId,
-        head_values: &SmallMap<NameId, (FlowIdx, bool)>,
-        only_carried: bool,
+        head_values: &SmallMap<NameId, Option<FlowIdx>>,
     ) {
-        for (id, info) in entries {
-            let Some(info) = info else { continue };
+        for (id, entry) in entries {
+            let value = head_values.get(id).copied();
+            if value == Some(None)
+                && entry
+                    .as_ref()
+                    .and_then(|info| info.value.as_ref())
+                    .is_some_and(|value| value.idx == FlowIdx::LoopHead(head))
+            {
+                *entry = None;
+                continue;
+            }
+            let Some(info) = entry else { continue };
             let idxs = info
                 .value
                 .iter_mut()
@@ -6894,12 +6927,9 @@ impl<'a> BindingsBuilder<'a> {
                 .chain(info.narrow.iter_mut().map(|narrow| &mut narrow.idx));
             for idx in idxs {
                 if *idx == FlowIdx::LoopHead(head) {
-                    *idx = match head_values
-                        .get(id)
-                        .filter(|(_, carried)| *carried || !only_carried)
-                    {
-                        Some((value, _)) => *value,
-                        None => {
+                    *idx = match value {
+                        Some(Some(value)) => value,
+                        _ => {
                             let name = self.scopes.current().flow.name(*id).clone();
                             FlowIdx::Key(self.loop_head_phi(&name, head))
                         }
@@ -6909,15 +6939,14 @@ impl<'a> BindingsBuilder<'a> {
         }
     }
 
-    /// The value at the head of the loop `closing` of each name whose head phi is one value: the
-    /// value entering the loop of a name that no path back to the head writes, and, of a name
-    /// that the path entering the loop left unset, the one value that the paths back to the head
-    /// carry, if they carry one (see `merge_names`).
+    /// The value at the head of the loop `closing` of each name that the path entering the loop
+    /// left unset, where the paths back to the head determine it (see `merge_names`): the one
+    /// value that they carry, or `None` where none of them writes the name.
     fn head_values<'d>(
-        &mut self,
+        &self,
         closing: &Loop,
         paths: impl Iterator<Item = &'d Delta>,
-    ) -> SmallMap<NameId, (FlowIdx, bool)> {
+    ) -> SmallMap<NameId, Option<FlowIdx>> {
         let head = FlowIdx::LoopHead(closing.head);
         // The head entries that `FlowInfo::unset_at_head` made.
         let unset_at_head = |entry: &FlowInfo| {
@@ -6929,9 +6958,7 @@ impl<'a> BindingsBuilder<'a> {
         };
         // `None` for a name that the paths carry more than one value of.
         let mut carried: SmallMap<NameId, Option<FlowIdx>> = SmallMap::new();
-        let mut written = SmallSet::new();
         for (id, info) in paths.flat_map(|delta| delta.entries.iter()) {
-            written.insert(*id);
             let Some(i) = closing.head_entry_index(*id) else {
                 continue;
             };
@@ -6951,19 +6978,16 @@ impl<'a> BindingsBuilder<'a> {
                 }
             }
         }
-        let mut values: SmallMap<NameId, (FlowIdx, bool)> = carried
-            .into_iter()
-            .filter_map(|(id, value)| Some((id, (value?, true))))
-            .collect();
-        for (id, entry) in &closing.head_entries {
-            if written.contains(id) || unset_at_head(entry) {
-                continue;
-            }
-            if let Some(entering) = self.merge_base_entry(*id) {
-                values.insert(*id, (entering.idx(), false));
-            }
-        }
-        values
+        closing
+            .head_entries
+            .iter()
+            .filter(|(_, entry)| unset_at_head(entry))
+            .filter_map(|(id, _)| match carried.get(id) {
+                Some(Some(value)) => Some((*id, Some(*value))),
+                Some(None) => None,
+                None => Some((*id, None)),
+            })
+            .collect()
     }
 
     /// Replace the head phis that a path's entries hold with the value at the head where the
@@ -7122,6 +7146,33 @@ impl<'a> BindingsBuilder<'a> {
                 Some(Some(copy))
             }
         }
+    }
+
+    /// Whether the name `id`, with the entry `entering` entering the loop `closing` (or its entry
+    /// at the head, which keeps the same prior), is one that the path entering an enclosing loop
+    /// left unset and that the scope binds only in `closing`'s body. The name then enters
+    /// `closing` with the enclosing loop's head phi, which joins the unset value with the values
+    /// that `closing` leaves the name with on earlier passes of the enclosing loop. Each of those
+    /// is a value that `closing`'s back edges or `break`s carry, so the flow leaving `closing` at
+    /// its head needs only the back edges' values, as for a name that enters unset, and a `break`
+    /// that has not written the name since the head needs none.
+    fn is_nested_unset(&self, id: NameId, entering: &FlowInfo, closing: &Loop) -> bool {
+        let scope = self.scopes.current();
+        let name = scope.flow.name(id);
+        entering.left_unset_entering(name, &scope.loops, &self.scopes.loop_heads)
+            && !closing.header_targets.contains(name)
+            && scope.stat.0.get(name).is_some_and(|info| {
+                closing.range.start() <= info.first_range.start()
+                    && info.last_range.end() <= closing.body_end
+            })
+    }
+
+    /// `info`, unset: a read of it reports the name as uninitialized.
+    fn uninitialized(mut info: FlowInfo) -> FlowInfo {
+        if let Some(value) = &mut info.value {
+            value.style = FlowStyle::Uninitialized;
+        }
+        info
     }
 
     /// Whether `idx`, a value of `name`, is the head of the loop `head`, before or after its key
@@ -7369,7 +7420,13 @@ impl<'a> BindingsBuilder<'a> {
         let base_idx = merge_item
             .base
             .as_ref()
-            .filter(|base| !base.is_unset_at_head(&self.scopes.current().loops))
+            .filter(|base| {
+                !base.left_unset_entering(
+                    name,
+                    &self.scopes.current().loops,
+                    &self.scopes.loop_heads,
+                )
+            })
             .map(|base| base.idx());
         let base_value = merge_item
             .base
@@ -8093,6 +8150,15 @@ impl<'a> BindingsBuilder<'a> {
             // The paths' entries of a name whose head phi joins the back edges with an unset value,
             // for the flow after the loop.
             let mut after_loop_entries = None;
+            // A name that the path entering an enclosing loop left unset and that the scope binds
+            // only in this loop's body (see `is_nested_unset`).
+            let nested_unset = loop_head.is_some()
+                && closing
+                    .zip(v.as_ref())
+                    .is_some_and(|(closing, entering)| self.is_nested_unset(id, entering, closing));
+            if nested_unset {
+                after_loop_entries = Some(entries.to_vec());
+            }
             // A name that the path entering a loop left unset is unset at the loop's head on the
             // first iteration. If no back edge sets it, it stays unset, and a read in the loop that
             // saw the head's value reads it as unset. Otherwise, if something in the loop read the
@@ -8156,6 +8222,15 @@ impl<'a> BindingsBuilder<'a> {
                     let value = self.flow_idx_key(&name, v.idx());
                     self.insert_binding_idx(phi, Binding::Forward(value));
                 }
+                // A nested loop's paths back to its head carry no value of the name, so the flow
+                // leaving it at its head has it unset (see `is_nested_unset`): its `break`s carry
+                // every value that it has there. The entry keeps the enclosing loop's head value,
+                // so a read that reports the name and then takes it as set leaves the enclosing
+                // loop's back edges with no new value.
+                if nested_unset {
+                    let unset = Self::uninitialized(v.clone());
+                    self.scopes.current_mut().flow.write(id, Some(unset));
+                }
                 continue;
             }
             // The merges of a loop being closed see the flow entering it as the loop does.
@@ -8187,6 +8262,15 @@ impl<'a> BindingsBuilder<'a> {
                 }
             }
             let n_branches = n_branches + branches.len() - n_flows;
+            // A name that no branch gives an entry is unset after the merge: with no entry if it
+            // had none before, and otherwise with the entry it had, uninitialized.
+            if !merge_style.is_loop() && branches.iter().all(|branch| branch.flow_info.is_none()) {
+                if let Some(base) = base {
+                    let unset = Self::uninitialized(base.clone());
+                    self.scopes.current_mut().flow.write(id, Some(unset));
+                }
+                continue;
+            }
             // A name every branch leaves as it was keeps its flow info: a branch merge changes
             // only what some branch changed, even for a name that may be unset.
             if !merge_style.is_loop()
@@ -8222,25 +8306,56 @@ impl<'a> BindingsBuilder<'a> {
             // the head's value, so that what finds an assignment through its value, such as an
             // empty container's first use, a stored condition or a `TypeVar`'s declaration, finds
             // it after the loop too.
-            let after_loop = after_loop_entries.and_then(|entries| {
-                let head = FlowIdx::LoopHead(loop_head.expect("only a loop's head has a phi"));
-                let branches: Vec<MergeBranchEntry> = entries
-                    .into_iter()
-                    .enumerate()
-                    .map(|(j, entry)| MergeBranchEntry {
-                        flow_info: entry.flatten(),
-                        termination_key: termination_keys[j],
-                        path: j as u32,
-                    })
-                    .collect();
-                let carried: SmallSet<FlowIdx> = branches
-                    .iter()
-                    .filter_map(|branch| branch.flow_info.as_ref())
-                    .filter(|info| info.value.as_ref().is_none_or(|value| value.idx != head))
-                    .map(FlowInfo::idx)
-                    .collect();
-                (carried.len() == 1).then_some(branches)
-            });
+            let after_loop = match after_loop_entries {
+                Some(entries) => {
+                    let head = FlowIdx::LoopHead(loop_head.expect("only a loop's head has a phi"));
+                    let mut branches = Vec::with_capacity(entries.len());
+                    for (j, entry) in entries.into_iter().enumerate() {
+                        let mut flow_info = entry.flatten();
+                        // A path whose value is a plain merge with the head's phi among its
+                        // operands carries the merge without the phi, as in the phi.
+                        if let Some(phi) = promised
+                            && let Some(info) = &mut flow_info
+                            && info.narrow.is_none()
+                            && let Some(value) = &mut info.value
+                            && let FlowIdx::Key(key) = value.idx
+                            && let Some(without) = self.back_edge_without_head(&name, key, phi, 0)
+                        {
+                            // A copy with one operand left is that operand after the loop, which
+                            // the copy reaches only on the paths on which the operand does.
+                            let without = without.map(|copy| match self.idx_to_binding(copy) {
+                                Some(Binding::Phi(JoinStyle::SimpleMerge, branches, None))
+                                    if let [only] = &**branches =>
+                                {
+                                    only.value_key
+                                }
+                                _ => copy,
+                            });
+                            value.idx = without.map_or(head, FlowIdx::Key);
+                        }
+                        branches.push(MergeBranchEntry {
+                            flow_info,
+                            termination_key: termination_keys[j],
+                            path: j as u32,
+                        });
+                    }
+                    let carried: SmallSet<FlowIdx> = branches
+                        .iter()
+                        .filter_map(|branch| branch.flow_info.as_ref())
+                        .filter(|info| info.value.as_ref().is_none_or(|value| value.idx != head))
+                        .map(FlowInfo::idx)
+                        .collect();
+                    match carried.len() {
+                        1 => Some(Some(branches)),
+                        // A nested loop's back edges that carry no value leave the name unset at
+                        // the head as far as the flow after the loop goes: its `break`s carry
+                        // every value that it has there.
+                        0 if nested_unset => Some(None),
+                        _ => None,
+                    }
+                }
+                None => None,
+            };
             let merged = self.merged_flow_info(
                 &name,
                 MergeItem {
@@ -8253,7 +8368,15 @@ impl<'a> BindingsBuilder<'a> {
                 label,
             );
             let merged = match after_loop {
-                Some(branches) => {
+                Some(None) => {
+                    let entering = v
+                        .clone()
+                        .expect("a nested loop's name enters with an entry");
+                    let unset = Self::uninitialized(entering);
+                    self.scopes.current_mut().flow.write(id, Some(unset));
+                    continue;
+                }
+                Some(Some(branches)) => {
                     let mut after_loop = self.merged_flow_info(
                         &name,
                         MergeItem {
@@ -8275,7 +8398,11 @@ impl<'a> BindingsBuilder<'a> {
                     {
                         value.style = phi_value.style.clone();
                     }
-                    if let Some(phi) = promised {
+                    // In a nested loop, the phi also joins the values that the loop left the name
+                    // with on earlier passes of the enclosing loop, so it is not this one value.
+                    if let Some(phi) = promised
+                        && !nested_unset
+                    {
                         self.scopes.head_phi_values.insert(phi, after_loop.idx());
                     }
                     after_loop
@@ -8516,6 +8643,7 @@ impl<'a> BindingsBuilder<'a> {
             base,
             head,
             range,
+            body_end: range.end(),
             header_targets: loop_header_targets.clone(),
             deleted,
             exits: Vec::new(),
@@ -8693,6 +8821,9 @@ impl<'a> BindingsBuilder<'a> {
         self.scopes.record_retest();
         let loop_raises = self.scopes.terminated_by_raise();
         let mut finished = self.scopes.finish_loop();
+        finished.body_end = orelse
+            .first()
+            .map_or(range.end(), |stmt| stmt.range().start());
         let test_exit = mem::take(&mut finished.test_exit);
         let test_exit_narrows = mem::take(&mut finished.test_exit_narrows);
         let test_exit_pairs = mem::take(&mut finished.test_exit_pairs);
@@ -8708,7 +8839,15 @@ impl<'a> BindingsBuilder<'a> {
                 LoopExit::Break => Either::Left(delta),
                 LoopExit::Continue => Either::Right(delta),
             });
-        finished.head_values = self.head_values(&finished, continues.iter().chain([&body]));
+        // Only the paths that go back to the head carry a value there: a body that ended in a
+        // `return`, a `raise` or a `break` does not.
+        finished.head_values = self.head_values(
+            &finished,
+            continues
+                .iter()
+                .chain([&body])
+                .filter(|delta| !delta.facts.has_terminated),
+        );
         finished.back_edge_writes = continues
             .iter()
             .chain([&body])
@@ -8732,7 +8871,6 @@ impl<'a> BindingsBuilder<'a> {
                 &mut exit.delta.entries,
                 finished.head,
                 &finished.head_values,
-                false,
             );
         }
         self.scopes.current_mut().finally_exits = finally_exits;
@@ -8746,7 +8884,7 @@ impl<'a> BindingsBuilder<'a> {
             .map(|point| mem::take(&mut point.delta))
             .collect();
         for delta in &mut deltas {
-            self.key_head_values(delta, finished.head, &finished.head_values, false);
+            self.key_head_values(delta, finished.head, &finished.head_values);
         }
         for (point, delta) in self
             .scopes
@@ -8869,11 +9007,33 @@ impl<'a> BindingsBuilder<'a> {
         if !breaks.is_empty() {
             // The `break` merge's base is the flow entering the loop, at the loop's mark.
             let scope = self.scopes.current_mut();
-            let fall_off = Delta {
+            let mut fall_off = Delta {
                 entries: scope.flow.take_since(finished.mark),
                 facts: mem::take(&mut scope.flow.facts),
             };
-            scope.flow.release(finished.mark);
+            // A nested loop leaves at its head a name that its paths back to the head carry no
+            // value of unset (see `is_nested_unset`). Where a `break` carries one, the path that
+            // falls off the loop adds no value: the `break`s carry every value that the name has.
+            for (id, entry) in &mut fall_off.entries {
+                if let Some(info) = entry
+                    && let Some(value) = &info.value
+                    && matches!(value.style, FlowStyle::Uninitialized)
+                    && breaks.iter().any(|delta| {
+                        !delta.facts.has_terminated
+                            && !delta.facts.is_definitely_unreachable
+                            && delta
+                                .entries
+                                .iter()
+                                .any(|(written, info)| written == id && info.is_some())
+                    })
+                    && let Some(entering) = self.scopes.current().flow_info_of(*id)
+                    && entering.value.as_ref().map(|value| value.idx) == Some(value.idx)
+                    && self.is_nested_unset(*id, &entering, &finished)
+                {
+                    *entry = None;
+                }
+            }
+            self.scopes.current_mut().flow.release(finished.mark);
             let mut paths: Vec<MergePath> = breaks
                 .into_iter()
                 .map(|delta| MergePath::new(delta, Unwritten::AtHeadKeyed))
@@ -8924,8 +9084,26 @@ impl<'a> BindingsBuilder<'a> {
             for (id, _) in &delta.entries {
                 *in_breaks.entry(*id).or_insert(0) += 1;
             }
-            // A `break` keeps the head's phi of a name that the path entering the loop set.
-            self.key_head_values(&mut delta.entries, closing.head, &closing.head_values, true);
+            self.key_head_values(&mut delta.entries, closing.head, &closing.head_values);
+            // A nested loop's `break` that has not written a name since the head (see
+            // `is_nested_unset`) has no entry for it: the loop's other paths carry every value
+            // that the head has.
+            for (id, entry) in &mut delta.entries {
+                if let Some(info) = entry
+                    && info.narrow.is_none()
+                    && let Some(i) = closing.head_entry_index(*id)
+                    && info.value.as_ref().map(|value| value.idx)
+                        == closing.head_entries[i]
+                            .1
+                            .value
+                            .as_ref()
+                            .map(|value| value.idx)
+                    && let Some(entering) = self.scopes.current().flow_info_of(*id)
+                    && self.is_nested_unset(*id, &entering, closing)
+                {
+                    *entry = None;
+                }
+            }
         }
         let n_breaks = breaks.len();
         let mut ids: Vec<NameId> = closing

@@ -2131,12 +2131,9 @@ def f(items: list[int], flag: bool) -> None:
 );
 
 // Only the paths that go back to a loop's head carry a value there, so a body that ends in a
-// `break` or a `return` carries none, and a raise point or a `break` in the loop should not take the
-// value of a name that only such a body binds. The head's value (`head_values`) counts such a body:
-// the reads below still report the name as possibly uninitialized, but have the value that only
-// that body binds, and the one in `returning_body` loses the `missing-attribute` error.
+// `break` or a `return` carries none, and a raise point or a `break` in the loop does not take the
+// value of a name that only such a body binds.
 testcase!(
-    bug = "the head's value counts a body that ends in a `break` or a `return`",
     test_body_that_ends_dead_carries_no_value_to_loop_head,
     r#"
 from typing import reveal_type
@@ -2151,7 +2148,7 @@ def break_after_binding(items: list[int]) -> None:
             break
         x = "outside"
     except ValueError:
-        reveal_type(x)  # E: revealed type: Literal[1] # E: `x` may be uninitialized
+        reveal_type(x)  # E: revealed type: Literal['outside', 1] # E: `x` is uninitialized
 
 def returning_body(xs: list[int], flag: bool, flag2: bool) -> None:
     if flag2:
@@ -2166,8 +2163,8 @@ def returning_body(xs: list[int], flag: bool, flag2: bool) -> None:
             return
     except ValueError:
         pass
-    x.append(1)  # E: `x` may be uninitialized
-    reveal_type(x)  # E: revealed type: list[int]
+    x.append(1)  # E: `x` is uninitialized # E: Object of class `int` has no attribute `append`
+    reveal_type(x)  # E: revealed type: Literal[1] | list[Unknown]
 
 def returning_body_with_break(xs: list[int], flag: bool, flag2: bool) -> None:
     for _ in xs:
@@ -2179,13 +2176,13 @@ def returning_body_with_break(xs: list[int], flag: bool, flag2: bool) -> None:
         x = "dead"
         return
     x.append(1)  # E: `x` may be uninitialized
-    reveal_type(x)  # E: revealed type: list[Unknown]
+    reveal_type(x)  # E: revealed type: list[int]
 
 def break_before_dead_binding(xs: list[int]) -> None:
     for i in xs:
         break
         x = []  # E: This code is unreachable
-    x.append(1)  # E: `x` may be uninitialized
+    x.append(1)  # E: `x` is uninitialized
     reveal_type(x)  # E: revealed type: list[int]
 
 def conditional_break_then_return(xs: list[int], c: bool) -> None:
@@ -2194,7 +2191,7 @@ def conditional_break_then_return(xs: list[int], c: bool) -> None:
             break
         x = []
         return
-    x.append(1)  # E: `x` may be uninitialized
+    x.append(1)  # E: `x` is uninitialized
     reveal_type(x)  # E: revealed type: list[int]
 "#,
 );
