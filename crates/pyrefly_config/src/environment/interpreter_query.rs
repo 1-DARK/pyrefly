@@ -350,6 +350,21 @@ mod tests {
         assert!(env.interpreter_site_package_path.contains(&site_packages));
         assert!(env.interpreter_site_package_path.contains(&project));
         assert_eq!(env.interpreter_editable_path, vec![project]);
+
+        // Python runs executable .pth lines before the query snapshots sys.path.
+        // A startup hook can put a path ahead of site-packages, not just append it.
+        let startup_path = site_packages.join("startup-imports");
+        fs::create_dir(&startup_path).unwrap();
+        fs::write(
+            site_packages.join("startup.pth"),
+            "import os, sys; sys.path.insert(0, os.path.join(sitedir, 'startup-imports'))\n",
+        )
+        .unwrap();
+        let env = query(&interpreter).unwrap();
+        assert_eq!(
+            env.interpreter_site_package_path.first(),
+            Some(&startup_path)
+        );
     }
 
     #[test]
