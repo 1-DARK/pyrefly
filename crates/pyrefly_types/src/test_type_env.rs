@@ -446,6 +446,7 @@ impl TestTypeEnv {
             false,
             None,
             false,
+            false,
         );
         let cls = Class::new(module_key, index, def.known());
         let row = self.rows.push(ClassRow { def, tparams });

@@ -2544,6 +2544,11 @@ impl Scopes {
         self.overlay_imports.insert(name, idx);
     }
 
+    /// Whether the partial shape-stub file above this module defines `name`.
+    pub(crate) fn has_overlay_import(&self, name: &Name) -> bool {
+        self.overlay_imports.contains_key(name)
+    }
+
     /// The module's labels, for the bindings.
     pub(crate) fn take_labels(&mut self) -> Vec<Label> {
         mem::take(&mut self.labels)

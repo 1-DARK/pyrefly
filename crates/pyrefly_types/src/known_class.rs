@@ -289,12 +289,14 @@ mod tests {
     use pyrefly_python::module::Module;
     use pyrefly_python::module_path::ModulePath;
     use pyrefly_python::nesting_context::NestingContext;
+    use pyrefly_python::qname::QName;
     use pyrefly_python::short_identifier::ShortIdentifier;
     use ruff_python_ast::Identifier;
     use ruff_python_ast::name::Name;
     use ruff_text_size::TextRange;
 
     use super::*;
+    use crate::class::ClassDef;
     use crate::class::ClassType;
     use crate::test_type_env::TestTypeEnv;
     use crate::types::TArgs;
@@ -350,6 +352,26 @@ mod tests {
         let int = env.class("foo", "int");
         assert_eq!(int.known(), None);
         assert!(!int.is(KnownClass::Int));
+    }
+
+    #[test]
+    fn test_class_replaced_by_partial_file_is_not_known() {
+        let module = Module::new(
+            ModuleName::from_str("torch"),
+            ModulePath::filesystem(PathBuf::from("site/torch/__init__.py")),
+            Arc::new(String::new()),
+        );
+        let def = |replaced_by_overlay| {
+            let tensor = Identifier::new(Name::new("Tensor"), TextRange::default());
+            let qname = QName::new(tensor, NestingContext::toplevel(), module.dupe());
+            ClassDef::new(qname, 0, false, false, None, false, replaced_by_overlay)
+        };
+        assert_eq!(def(false).known(), Some(KnownClass::TorchTensor));
+        assert_eq!(
+            def(true).known(),
+            None,
+            "the partial file's class, not the one it replaces, is the known class"
+        );
     }
 
     #[test]

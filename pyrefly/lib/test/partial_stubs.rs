@@ -646,3 +646,31 @@ fn test_partial_file_keeps_upstream_implicit_reexports() {
         .enable_implicit_reexport_error(),
     );
 }
+
+#[test]
+fn test_upstream_class_that_partial_file_does_not_replace_stays_known() {
+    // `cached_property.cached_property` is a known class, which Pyrefly treats as a property
+    // decorator whatever its definition says.
+    let site = site_packages(&[
+        (
+            "cached_property/__init__.py",
+            "class cached_property:\n    def __init__(self, func: object) -> None: ...\n",
+        ),
+        (
+            "cached_property-shape-stubs/__init__.pyi",
+            "# pyrefly: partial\ndef helper() -> int: ...\n",
+        ),
+    ]);
+    check_main(
+        site.path(),
+        r#"
+from typing import assert_type
+from cached_property import cached_property
+class A:
+    @cached_property
+    def x(self) -> int:
+        return 0
+assert_type(A().x, int)
+"#,
+    );
+}

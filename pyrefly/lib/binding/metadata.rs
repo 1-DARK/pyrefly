@@ -62,6 +62,7 @@ impl ClassMetadata {
                 false,
                 None,
                 false,
+                false,
             ),
             fields: ClassFields::empty(),
         }

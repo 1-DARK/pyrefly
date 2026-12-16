@@ -726,6 +726,7 @@ impl<'a> BindingsBuilder<'a> {
                 has_protocol_base,
                 deprecation,
                 !decorators.is_empty(),
+                self.scopes.has_overlay_import(&x.name.id),
             ),
             fields: ClassFields::new(fields),
         };
@@ -1285,6 +1286,7 @@ impl<'a> BindingsBuilder<'a> {
                 false,
                 None,
                 false,
+                self.scopes.has_overlay_import(&class_name.id),
             ),
             fields: ClassFields::new(fields),
         };
