@@ -65,14 +65,13 @@ fn read_venv(
     {
         return None;
     }
+    // uv records only `major.minor` for a venv built on its minor-version link, so that a
+    // patch upgrade of the link doesn't make the file stale.
     let mut version = value("version")
         .or_else(|| value("version_info"))?
         .split('.');
-    let (major, minor, micro) = (
-        version.next()?.parse().ok()?,
-        version.next()?.parse().ok()?,
-        version.next()?.parse().ok()?,
-    );
+    let (major, minor): (u32, u32) = (version.next()?.parse().ok()?, version.next()?.parse().ok()?);
+    let cfg_micro: Option<u32> = version.next().map(str::parse).transpose().ok()?;
     if major != 3 || version.next().is_some() {
         return None;
     }
@@ -101,6 +100,14 @@ fn read_venv(
         return None;
     }
     let base = home.parent()?;
+    // The base installation's header gives the exact patch version, even if the base was
+    // upgraded in place after the venv was created.
+    let patchlevel = base.join("include").join(&lib_version).join("patchlevel.h");
+    let micro = match patch_version(&patchlevel) {
+        Some(header) if header.0 == major && header.1 == minor => header.2,
+        Some(_) => return None,
+        None => cfg_micro?,
+    };
     let mut stdlibs = ["lib", "lib64"].into_iter().filter_map(|lib| {
         let stdlib = base.join(lib).join(&lib_version);
         stdlib.join("os.py").is_file().then_some((lib, stdlib))
@@ -163,6 +170,24 @@ fn read_venv(
         interpreter_stdlib_path: vec![stdlib],
         interpreter_pyrefly_version: pyrefly_version,
     })
+}
+
+/// Read `(major, minor, micro)` from a CPython `patchlevel.h`.
+fn patch_version(header: &Path) -> Option<(u32, u32, u32)> {
+    let header = fs::read_to_string(header).ok()?;
+    let define = |name: &str| {
+        header.lines().find_map(|line| {
+            let mut words = line.split_whitespace();
+            (words.next() == Some("#define") && words.next() == Some(name))
+                .then(|| words.next()?.parse().ok())
+                .flatten()
+        })
+    };
+    Some((
+        define("PY_MAJOR_VERSION")?,
+        define("PY_MINOR_VERSION")?,
+        define("PY_MICRO_VERSION")?,
+    ))
 }
 
 /// Read literal paths in `site` order. Never partially apply an executable hook:
@@ -353,6 +378,59 @@ mod tests {
         fs::write(&startup, "import startup\n").unwrap();
         assert!(read_venv(&python, &mut fallback_pth_files).is_none());
         assert_eq!(fallback_pth_files, [startup]);
+    }
+
+    #[test]
+    fn patch_version_comes_from_the_base_installation() {
+        let temp = tempdir().unwrap();
+        let base_bin = temp.path().join("base/bin");
+        let stdlib = temp.path().join("base/lib/python3.12");
+        let include = temp.path().join("base/include/python3.12");
+        let venv = temp.path().join("venv");
+        for dir in [&base_bin, &stdlib, &include, &venv.join("bin")] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        fs::create_dir_all(venv.join("lib/python3.12/site-packages")).unwrap();
+        fs::write(stdlib.join("os.py"), "").unwrap();
+        let base_python = base_bin.join("python3.12");
+        fs::write(&base_python, b"\x7fELF").unwrap();
+        fs::set_permissions(&base_python, fs::Permissions::from_mode(0o700)).unwrap();
+        let python = venv.join("bin/python");
+        symlink(&base_python, &python).unwrap();
+        let version = |cfg_version: &str, header: Option<&str>| {
+            let cfg = format!(
+                "home = {}\nversion_info = {cfg_version}\n",
+                base_bin.display()
+            );
+            fs::write(
+                venv.join("pyvenv.cfg"),
+                cfg + "include-system-site-packages = false\n",
+            )
+            .unwrap();
+            let patchlevel = include.join("patchlevel.h");
+            match header {
+                Some(header) => fs::write(&patchlevel, header).unwrap(),
+                None => drop(fs::remove_file(&patchlevel)),
+            }
+            read_venv(&python, &mut Vec::new()).map(|env| env.python_version.unwrap())
+        };
+        let header = "#define PY_MAJOR_VERSION 3\n\
+                      #define PY_MINOR_VERSION 12\n\
+                      #define PY_MICRO_VERSION 9\n";
+
+        assert_eq!(
+            version("3.12", Some(header)),
+            Some(PythonVersion::new(3, 12, 9))
+        );
+        // The header is the source of truth when the base was upgraded after the venv was made.
+        assert_eq!(
+            version("3.12.4", Some(header)),
+            Some(PythonVersion::new(3, 12, 9))
+        );
+        assert_eq!(version("3.12.4", None), Some(PythonVersion::new(3, 12, 4)));
+        assert_eq!(version("3.12", None), None);
+        assert_eq!(version("3.12", Some(&header.replace("12", "13"))), None);
+        assert_eq!(version("3.12.4.final.0", Some(header)), None);
     }
 
     #[test]
