@@ -7722,6 +7722,9 @@ impl<'a> BindingsBuilder<'a> {
         for (i, id) in candidates.into_iter().enumerate() {
             let entries = &mut table[i * n_flows..(i + 1) * n_flows];
             let mut v = self.merge_base_entry(id);
+            // The paths' entries of a name whose head phi joins the back edges with an unset value,
+            // for the flow after the loop.
+            let mut after_loop_entries = None;
             // A name that the path entering a loop left unset is unset at the loop's head on the
             // first iteration. If no back edge sets it, it stays unset, and a read in the loop that
             // saw the head's value reads it as unset. Otherwise, if something in the loop read the
@@ -7755,6 +7758,7 @@ impl<'a> BindingsBuilder<'a> {
                     let unset = closing
                         .unset
                         .expect("a name with a head entry and no entering entry enters unset");
+                    after_loop_entries = Some(entries.to_vec());
                     v = Some(FlowInfo {
                         value: Some(FlowValue {
                             idx: FlowIdx::Key(unset),
@@ -7830,6 +7834,31 @@ impl<'a> BindingsBuilder<'a> {
                 promised,
                 loop_head,
             };
+            // The phi of a name that the path entering the loop left unset joins the back edges with
+            // that unset value for the reads and the raise points in the loop. Where the back edges
+            // carry one value, the flow after the loop has it, as when nothing in the loop reads
+            // the head's value, so that what finds an assignment through its value, such as an
+            // empty container's first use, a stored condition or a `TypeVar`'s declaration, finds
+            // it after the loop too.
+            let after_loop = after_loop_entries.and_then(|entries| {
+                let head = FlowIdx::LoopHead(loop_head.expect("only a loop's head has a phi"));
+                let branches: Vec<MergeBranchEntry> = entries
+                    .into_iter()
+                    .enumerate()
+                    .map(|(j, entry)| MergeBranchEntry {
+                        flow_info: entry.flatten(),
+                        termination_key: termination_keys[j],
+                        path: j as u32,
+                    })
+                    .collect();
+                let carried: SmallSet<FlowIdx> = branches
+                    .iter()
+                    .filter_map(|branch| branch.flow_info.as_ref())
+                    .filter(|info| info.value.as_ref().is_none_or(|value| value.idx != head))
+                    .map(FlowInfo::idx)
+                    .collect();
+                (carried.len() == 1).then_some(branches)
+            });
             let merged = self.merged_flow_info(
                 &name,
                 MergeItem {
@@ -7841,6 +7870,33 @@ impl<'a> BindingsBuilder<'a> {
                 n_branches,
                 label,
             );
+            let merged = match after_loop {
+                Some(branches) => {
+                    let mut after_loop = self.merged_flow_info(
+                        &name,
+                        MergeItem {
+                            base: None,
+                            branches,
+                        },
+                        PhiKey {
+                            range,
+                            promised: None,
+                            loop_head,
+                        },
+                        merge_style,
+                        n_branches,
+                        label,
+                    );
+                    // Whether the name is set after the loop is as the phi has it.
+                    if let Some(value) = &mut after_loop.value
+                        && let Some(phi_value) = &merged.value
+                    {
+                        value.style = phi_value.style.clone();
+                    }
+                    after_loop
+                }
+                None => merged,
+            };
             if !v.as_ref().is_some_and(|v| merged.is_unchanged_from(v)) {
                 self.scopes.current_mut().flow.write(id, Some(merged));
             }

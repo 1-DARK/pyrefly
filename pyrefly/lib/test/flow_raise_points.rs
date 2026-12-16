@@ -1771,6 +1771,86 @@ def attribute_read_first(items: list[int], holder: Holder) -> None:
 "#,
 );
 
+// Where the back edges carry one value of a name that the path entering the loop left unset, the flow
+// after the loop has that value. So an empty container's first use, a stored condition and a
+// `TypeVar` declared in the loop work after the loop.
+testcase!(
+    test_after_loop_value_of_name_unset_entering_loop,
+    r#"
+from typing import TypeVar, assert_type
+
+def g() -> None: ...
+
+def in_try_except(xs: list[int], y: int | str) -> None:
+    try:
+        for _ in xs:
+            g()
+            x = []
+            ok = isinstance(y, int)
+            S = TypeVar("S")
+        x.append(1)  # E: `x` may be uninitialized
+        assert_type(x, list[int])
+        if ok:  # E: `ok` may be uninitialized
+            assert_type(y, int)
+        def id_fn(v: S) -> S:  # E: `S` may be uninitialized # E: `S` may be uninitialized
+            return v
+        assert_type(id_fn(1), int)
+    except ValueError:
+        pass
+
+def in_try_finally(xs: list[int], y: int | str) -> None:
+    try:
+        for _ in xs:
+            g()
+            x = []
+            ok = isinstance(y, int)
+            S = TypeVar("S")
+    finally:
+        pass
+    x.append(1)  # E: `x` may be uninitialized
+    assert_type(x, list[int])
+    if ok:  # E: `ok` may be uninitialized
+        assert_type(y, int)
+    def id_fn(v: S) -> S:  # E: `S` may be uninitialized # E: `S` may be uninitialized
+        return v
+    assert_type(id_fn(1), int)
+
+def without_try(xs: list[int], y: int | str) -> None:
+    for _ in xs:
+        g()
+        x = []
+        ok = isinstance(y, int)
+        S = TypeVar("S")
+    x.append(1)  # E: `x` may be uninitialized
+    assert_type(x, list[int])
+    if ok:  # E: `ok` may be uninitialized
+        assert_type(y, int)
+    def id_fn(v: S) -> S:  # E: `S` may be uninitialized # E: `S` may be uninitialized
+        return v
+    assert_type(id_fn(1), int)
+
+def read_in_loop(xs: list[int], c: bool) -> None:
+    for _ in xs:
+        if c:
+            print(x)  # E: `x` may be uninitialized
+        x = []
+    x.append(1)  # E: `x` may be uninitialized
+    assert_type(x, list[int])
+
+# A name that the loop only deletes stays unset after it.
+def deleted_only_in_loop(c1: bool, c2: bool, xs: list[int]) -> None:
+    if c1:
+        x = 2
+        return
+    for _ in xs:
+        if c2:
+            # The deletion is what leaves the loop no value of `x` to carry; what it reports itself
+            # depends on what a deletion knows about the loop's head, which this case does not check.
+            del x  # pyrefly: ignore[unbound-name]
+    print(x)  # E: `x` is uninitialized
+"#,
+);
+
 // A loop leaves unset a name that it may set but whose back edges carry no value, such as one set
 // only before a `break`, and reads it as unset from the scope the loop is in: here the loops of a
 // nested function and of the module inside a `try` statement.
