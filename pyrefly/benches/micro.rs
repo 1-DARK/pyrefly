@@ -1509,6 +1509,16 @@ fn long_function(names: usize, body: impl Iterator<Item = String>) -> String {
     source
 }
 
+/// A function whose body is one `try` statement, with the body `body` and an `except` clause.
+fn try_function(body: impl Iterator<Item = String>) -> String {
+    let mut source = String::from("def g() -> None: ...\n\ndef f() -> None:\n    try:\n");
+    for statement in body {
+        source.push_str(&statement);
+    }
+    source.push_str("    except ValueError:\n        pass\n");
+    source
+}
+
 fn flow_merges(c: &mut Criterion) {
     let cases = [
         (
@@ -1602,6 +1612,35 @@ fn flow_merges(c: &mut Criterion) {
                         check_module(code.dupe(), "bench", BENCH_FILE),
                         0,
                         "benchmark `flow_merges/{name}` produced errors"
+                    )
+                },
+                || check_module(code.dupe(), "bench", BENCH_FILE),
+            ),
+        );
+    }
+    // The body of a `try` statement that writes many names and then many values of one name, with
+    // a call after each that may raise, and that errors in the second case.
+    for (name, call, expected_errors) in [
+        ("try_body_writes_then_raise_points_2k", "g()", 0),
+        (
+            "try_body_writes_then_erroring_raise_points_2k",
+            "g(1)",
+            2000,
+        ),
+    ] {
+        let code = Arc::new(FileContents::from_source(try_function(
+            (0..2000)
+                .map(|k| format!("        a{k} = {k}\n"))
+                .chain((0..2000).map(|k| format!("        x = {k}\n        {call}\n"))),
+        )));
+        group.bench_function(
+            name,
+            checked(
+                || {
+                    assert_eq!(
+                        check_module(code.dupe(), "bench", BENCH_FILE),
+                        expected_errors,
+                        "benchmark `flow_merges/{name}`"
                     )
                 },
                 || check_module(code.dupe(), "bench", BENCH_FILE),
