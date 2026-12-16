@@ -38,6 +38,7 @@ use crate::state::loader::FindingOrError;
 use crate::state::pytest::PytestFixtureDefinition;
 use crate::state::pytest::collect_pytest_fixture_definitions;
 use crate::state::state::ModuleChanges;
+use crate::state::state::NameDep;
 
 /// Find the exports of a given module. Beware: these APIs record dependencies between modules during lookups. Using the
 /// wrong API can lead to invalidation bugs.
@@ -58,6 +59,16 @@ pub(crate) trait LookupExport {
 
     /// Get all export names for a module. Records no dependencies.
     fn get_every_export_untracked(&self, module: ModuleName) -> Option<SmallSet<Name>>;
+
+    /// Get the names that a module defines itself, rather than through a star import, other than
+    /// implicit globals such as `__name__` and names defined only under
+    /// `if __name__ == "__main__":`, which aren't exported. Records a dependency on which names the
+    /// module defines.
+    #[expect(
+        dead_code,
+        reason = "the binder of the module beneath a partial shape-stub file uses it in an upcoming commit"
+    )]
+    fn defined_names(&self, module: ModuleName) -> Option<SmallSet<Name>>;
 
     /// Check if a submodule is imported implicitly. Records a dependency on `name` from `module` regardless of if it exists.
     fn is_submodule_imported_implicitly(&self, module: ModuleName, name: &Name) -> bool;
@@ -236,6 +247,22 @@ impl Exports {
         self.declaration_docstrings.get(&definition_range).copied()
     }
 
+    /// See `LookupExport::defined_names`.
+    #[expect(
+        dead_code,
+        reason = "the binder of the module beneath a partial shape-stub file uses it in an upcoming commit"
+    )]
+    pub(crate) fn defined_names(&self) -> SmallSet<Name> {
+        self.definitions
+            .definitions
+            .iter()
+            .filter(|(_, definition)| {
+                definition.style != DefinitionStyle::ImplicitGlobal && !definition.main_guard_only
+            })
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+
     /// The range of the name that defines `name` in this module, such as `y` in
     /// `from m import x as y`.
     pub(crate) fn definition_range(&self, name: &Name) -> Option<TextRange> {
@@ -382,6 +409,14 @@ impl Exports {
         };
         let new_all = (other.definitions.dunder_all.kind == DunderAllKind::Specified)
             .then(|| other.wildcard(lookup));
+        // An entry for an added or removed name already invalidates every dependency on the name,
+        // and must stay that way, so only a name without an entry gets a metadata change.
+        let mut metadata_changed = |name: &Name| {
+            changed.0.names.entry(name.clone()).or_insert(NameDep {
+                metadata: true,
+                type_: false,
+            });
+        };
         // Explicit __all__ can change privacy without changing the bound names.
         for names in [
             Some(&self.partially_known_dunder_all),
@@ -403,7 +438,7 @@ impl Exports {
                 let is_public = other.is_dunder_all_export(name)
                     || new_all.as_ref().is_some_and(|all| all.contains(name));
                 if was_public != is_public {
-                    changed.0.names.entry(name.clone()).or_default().metadata = true;
+                    metadata_changed(name);
                 }
             }
         }
@@ -418,7 +453,7 @@ impl Exports {
                 .filter(|name| !new.contains(*name))
                 .chain(new.iter().filter(|name| !old.contains(*name)))
             {
-                changed.0.names.entry(name.clone()).or_default().metadata = true;
+                metadata_changed(name);
             }
         }
 
@@ -808,6 +843,10 @@ mod tests {
                 .map(|x| x.exports(self).keys().cloned().collect::<SmallSet<Name>>())
         }
 
+        fn defined_names(&self, module: ModuleName) -> Option<SmallSet<Name>> {
+            self.get(&module).map(|x| x.defined_names())
+        }
+
         fn module_exists(&self, module: ModuleName) -> FindingOrError<()> {
             match self.get(&module) {
                 Some(_) => FindingOrError::new_finding(()),
@@ -1011,6 +1050,30 @@ _x = 2
         eq_wildcards(&b, &imports, &[]);
         assert!(!contains(&a, &imports, "magic"));
         assert!(contains(&b, &imports, "magic"));
+    }
+
+    #[test]
+    fn changed_exports_keeps_added_name_under_environment_as_existence() {
+        let old = mk_exports(
+            "import sys\nif sys.version_info >= (3, 0):\n    y = 1",
+            ModuleStyle::Executable,
+        );
+        let new = mk_exports(
+            "import sys\nif sys.version_info >= (3, 0):\n    y = 1\n    x = 1",
+            ModuleStyle::Executable,
+        );
+        let lookup = SmallMap::new();
+        old.environment_wildcard(&lookup);
+        let mut changed = ModuleChanges::default();
+        old.changed_exports(&new, &lookup, &mut changed);
+        assert!(
+            changed
+                .0
+                .names
+                .get(&Name::new("x"))
+                .is_some_and(|dep| !dep.type_ && !dep.metadata),
+            "a name added under an environment check is still an added name"
+        );
     }
 
     #[test]

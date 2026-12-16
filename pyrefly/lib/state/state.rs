@@ -215,6 +215,9 @@ pub(crate) struct ModuleDeps {
     pub(crate) names: SmallMap<Name, NameDep>,
     /// Do we depend on the wildcard export set?
     pub(crate) wildcard: bool,
+    /// Do we depend on which names the module defines? Adding or removing any name affects us.
+    /// Always false in a change set, which records added and removed names in `names`.
+    pub(crate) defined_names: bool,
     /// Which exported keys of classes, and which classes' declared fields and definition facts
     /// (their rows in `BindingsMetadata`), do we depend on?
     pub(crate) classes: ClassReads,
@@ -597,6 +600,15 @@ pub(crate) enum ModuleDep {
     /// existence-level only; used by call sites that want every export
     /// without establishing per-name dependencies.
     EveryExportUntracked,
+    /// `LookupExport::defined_names` — depends on which names the module defines.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the binder of the module beneath a partial shape-stub file uses it in an upcoming commit"
+        )
+    )]
+    DefinedNames,
     /// Depend on one synthesized field of a class, which attribute lookup reads by name, rather
     /// than on all the synthesized fields of the class.
     SynthesizedField(ClassDefId, Name),
@@ -606,6 +618,18 @@ impl ModuleChanges {
     /// Record that a key's value changed (key still exists).
     /// For name keys, sets `type_ = true` to indicate a type-level change.
     pub(crate) fn add_key(&mut self, key: AnyExportedKey) {
+        // An entry for an added or removed name, such as one the exports diff records when a
+        // star-imported name becomes a definition, already invalidates every dependency on the
+        // name and on which names the module defines, and must stay that way.
+        if let AnyExportedKey::KeyExport(k) = &key
+            && self
+                .0
+                .names
+                .get(&k.0)
+                .is_some_and(|ch| !ch.type_ && !ch.metadata)
+        {
+            return;
+        }
         self.0.add_key(key);
     }
 
@@ -754,6 +778,9 @@ impl ModuleDeps {
             ModuleDep::Wildcard => {
                 self.wildcard = true;
             }
+            ModuleDep::DefinedNames => {
+                self.defined_names = true;
+            }
             ModuleDep::SynthesizedField(..) => {
                 let read = ClassRead::of_dep(&dep).expect("a dependency on a class");
                 self.classes.insert(read);
@@ -778,12 +805,14 @@ impl ModuleDeps {
         self.type_aliases.extend(other.type_aliases);
         self.declarations.extend(other.declarations);
         self.wildcard |= other.wildcard;
+        self.defined_names |= other.defined_names;
         self.django_relations |= other.django_relations;
     }
 
     pub(crate) fn is_empty(&self) -> bool {
         self.names.is_empty()
             && !self.wildcard
+            && !self.defined_names
             && self.classes.is_empty()
             && self.type_aliases.is_empty()
             && self.declarations.is_empty()
@@ -805,6 +834,9 @@ impl ModuleDeps {
     /// A type/metadata-only change only invalidates deps with the matching flag.
     pub(crate) fn invalidated_by(&self, changed: &ModuleChanges) -> bool {
         if self.wildcard || changed.0.wildcard {
+            return true;
+        }
+        if self.defined_names && changed.0.names.values().any(|ch| !ch.type_ && !ch.metadata) {
             return true;
         }
         for (name, dep) in &self.names {
@@ -858,6 +890,7 @@ impl ModuleDep {
             ModuleDep::IsSubmoduleImportedImplicitly(_) => "is_submodule_imported_implicitly",
             ModuleDep::Wildcard => "get_wildcard",
             ModuleDep::EveryExportUntracked => "get_every_export_untracked",
+            ModuleDep::DefinedNames => "defined_names",
             ModuleDep::SynthesizedField(..) => "synthesized_field",
         }
     }
@@ -4256,6 +4289,14 @@ impl<'a> LookupExport for TransactionHandle<'a> {
         )
     }
 
+    fn defined_names(&self, module: ModuleName) -> Option<SmallSet<Name>> {
+        self.with_exports(
+            module,
+            |exports, _lookup| exports.defined_names(),
+            ModuleDep::DefinedNames,
+        )
+    }
+
     fn get_deprecated(&self, mut module: ModuleName, name: &Name) -> Option<Deprecation> {
         let mut seen = HashSet::new();
         let mut name = name.clone();
@@ -5213,9 +5254,54 @@ mod tests {
     use pyrefly_types::def_path::DefPath;
     use ruff_python_ast::name::Name;
 
+    use crate::binding::binding::AnyExportedKey;
+    use crate::binding::binding::KeyExport;
     use crate::state::state::ClassRead;
     use crate::state::state::ClassReadLog;
     use crate::state::state::ClassReads;
+    use crate::state::state::ModuleChanges;
+    use crate::state::state::ModuleDep;
+    use crate::state::state::ModuleDeps;
+    use crate::state::state::NameDep;
+
+    #[test]
+    fn test_defined_names_dependency() {
+        let mut deps = ModuleDeps::default();
+        deps.add_dep(ModuleDep::DefinedNames);
+        let change = |dep: NameDep| {
+            let mut changes = ModuleChanges::default();
+            changes.0.names.insert(Name::new_static("x"), dep);
+            changes
+        };
+        assert!(
+            deps.invalidated_by(&change(NameDep::default())),
+            "adding or removing a name changes which names the module defines"
+        );
+        assert!(!deps.invalidated_by(&change(NameDep {
+            metadata: false,
+            type_: true,
+        })));
+        assert!(!deps.invalidated_by(&change(NameDep {
+            metadata: true,
+            type_: false,
+        })));
+    }
+
+    #[test]
+    fn test_type_change_keeps_added_name() {
+        // The exports diff records `x` as added, and the solutions diff then sees `KeyExport(x)`
+        // on both sides with different types, as when a star-imported `x` becomes a definition.
+        let x = Name::new_static("x");
+        let mut changes = ModuleChanges::default();
+        changes.0.names.insert(x.clone(), NameDep::default());
+        changes.add_key(AnyExportedKey::KeyExport(KeyExport(x)));
+        let mut deps = ModuleDeps::default();
+        deps.add_dep(ModuleDep::DefinedNames);
+        assert!(
+            deps.invalidated_by(&changes),
+            "a type change must not hide that the module now defines `x`"
+        );
+    }
 
     #[test]
     fn test_class_reads() {
