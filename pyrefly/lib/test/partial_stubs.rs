@@ -12,6 +12,7 @@ use std::path::PathBuf;
 
 use dupe::Dupe;
 use pyrefly_build::handle::Handle;
+use pyrefly_python::module_key::ModuleKey;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModulePath;
 use tempfile::TempDir;
@@ -295,5 +296,39 @@ fn test_upstream_import_outside_partial_file() {
     check_main(
         site.path(),
         "from __upstream__ import x  # E: Cannot find module `__upstream__`\n",
+    );
+}
+
+#[test]
+fn test_module_beneath_refers_to_overlay_by_shared_name() {
+    // Two shape-stub packages for `foo`, of which the finder picks the first. A module beneath the
+    // second still refers to the second by the name they share.
+    let first = site_packages(&[("foo-shape-stubs/__init__.pyi", "# pyrefly: partial\n")]);
+    let second = site_packages(&[
+        ("foo/__init__.py", ""),
+        ("foo-shape-stubs/__init__.pyi", "# pyrefly: partial\n"),
+    ]);
+    let env = TestEnv::new().with_site_package_paths(vec![
+        first.path().to_path_buf(),
+        second.path().to_path_buf(),
+    ]);
+    let (state, _) = env.to_state();
+    let foo = ModuleName::from_str("foo");
+    let overlay = ModulePath::filesystem(second.path().join("foo-shape-stubs/__init__.pyi"));
+    let upstream = Handle::from_key(
+        ModuleKey::upstream(
+            foo,
+            &ModulePath::filesystem(second.path().join("foo/__init__.py")),
+            &overlay,
+        ),
+        TestEnv::new().sys_info(),
+    );
+    let transaction = state.transaction();
+    assert_eq!(
+        transaction
+            .import_handle(&upstream, foo, None)
+            .finding()
+            .map(|handle| handle.path().dupe()),
+        Some(overlay)
     );
 }

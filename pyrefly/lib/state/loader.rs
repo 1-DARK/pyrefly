@@ -512,7 +512,8 @@ impl LoaderFindCache {
     /// The key of the module that `module` resolves to at `path` when imported from the module with
     /// key `importer`. The module beneath a partial shape-stub file keeps the name of the module
     /// that it is beneath, and its key records the partial file, which is what that name resolves
-    /// to from `importer`.
+    /// to from `importer`. In turn, the module beneath refers to the partial file recorded in its key
+    /// by the name they share.
     pub(crate) fn import_key(
         &self,
         module: ModuleName,
@@ -520,6 +521,11 @@ impl LoaderFindCache {
         importer: ModuleKey,
         timing: Option<&TransactionTimingCounters>,
     ) -> ModuleKey {
+        if module == importer.name()
+            && let Some(overlay) = importer.overlay()
+        {
+            return ModuleKey::new(module, overlay);
+        }
         let Some(name) = module.strip_upstream() else {
             return ModuleKey::new(module, path);
         };
