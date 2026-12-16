@@ -2894,7 +2894,12 @@ impl<'a> BindingsBuilder<'a> {
         } else {
             FlowStyle::Other
         };
+        // Such a capture, like `x: int`, declares a name that nothing has bound yet.
+        let declares_unbound = !matches!(style, FlowStyle::Other);
         self.bind_name(&name.id, idx, style);
+        if declares_unbound {
+            self.scopes.record_declaration(&name.id);
+        }
     }
 
     /// For names that are read but not locally-defined (implicit captures),

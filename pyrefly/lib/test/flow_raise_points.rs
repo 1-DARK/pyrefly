@@ -842,8 +842,9 @@ def in_lambda_body() -> None:
 "#,
 );
 
-// An assumed raise point leaves a name unset only where no certain path sets it, and then only on
-// the paths that leave it unset: the values it has on the others stay.
+// An assumed raise point leaves a name that the statement has not bound yet unset only where no
+// certain path sets it. A name that an earlier `del` or partial binding may have left unset stays
+// possibly unset there, with the values it has on the other paths.
 testcase!(
     test_assumed_point_keeps_set_values,
     r#"
@@ -852,7 +853,7 @@ from typing import Literal, assert_type
 class Holder:
     value: int
 
-def run(holder: Holder, flag: bool) -> None:
+def deleted(holder: Holder, flag: bool) -> None:
     state = 1
     if flag:
         del state
@@ -860,7 +861,30 @@ def run(holder: Holder, flag: bool) -> None:
         holder.value
         state = 5
     finally:
-        assert_type(state, Literal[1, 5])
+        assert_type(state, Literal[1, 5])  # E: `state` may be uninitialized
+
+def partially_bound(holder: Holder, flag: bool) -> None:
+    if flag:
+        state = 1
+    try:
+        holder.value
+        state = 5
+    finally:
+        assert_type(state, Literal[1, 5])  # E: `state` may be uninitialized
+
+def not_bound_yet(holder: Holder) -> None:
+    try:
+        state = holder.value
+    finally:
+        assert_type(state, int)
+
+def deleted_before_builtin_read() -> None:
+    try:
+        state = 31
+        del state
+        raise ValueError((state := 35))
+    except Exception:
+        assert_type(state, Literal[35])
 "#,
 );
 
@@ -2229,7 +2253,8 @@ def builtin_read_again() -> None:
 
 // A handler in a loop sees the value that the loop's back edges carry for a name that the path
 // entering the loop left unset, whether no path set it or it was deleted. A deleted name keeps the
-// type of its value before the deletion.
+// type of its value before the deletion, and stays possibly unset where an attribute read raises
+// on the first pass.
 testcase!(
     test_raise_point_in_loop_sees_carried_value_of_name_unset_entering_loop,
     r#"
@@ -2257,7 +2282,166 @@ def deleted_before_loop(items: list[int], holder: Holder) -> None:
         try:
             holder.record((state := 8))
         except Exception:
-            assert_type(state, Literal[0, 8, 19])
+            assert_type(state, Literal[0, 8, 19])  # E: `state` may be uninitialized
         state = 19
+"#,
+);
+
+// A declaration such as `state: int` annotates a name without binding it, so a name that only
+// declarations have given an entry is unset at an assumed raise point only because nothing has
+// bound it yet, as a name with no entry is. A `del`, a partial binding or an `except ... as`
+// clause leaves the name unset, so an assumed raise point keeps that unset.
+testcase!(
+    test_assumed_raise_point_with_declared_name,
+    r#"
+from typing import assert_type
+
+class Holder:
+    value: int
+
+def risky() -> None: ...
+
+def declared(holder: Holder) -> None:
+    state: int
+    try:
+        state = holder.value
+    finally:
+        assert_type(state, int)
+
+def declared_before_loop(holder: Holder, items: list[int]) -> None:
+    state: int
+    for _ in items:
+        try:
+            state = holder.value
+        finally:
+            assert_type(state, int)
+
+def declared_before_while(holder: Holder, n: int) -> None:
+    state: int
+    while n:
+        n -= 1
+        try:
+            state = holder.value
+        finally:
+            assert_type(state, int)
+
+def declared_in_loop(holder: Holder, items: list[int]) -> None:
+    for _ in items:
+        state: int
+        try:
+            state = holder.value
+        finally:
+            assert_type(state, int)
+
+def deleted(holder: Holder) -> None:
+    state: int
+    state = 0
+    del state
+    try:
+        state = holder.value
+    finally:
+        print(state)  # E: `state` may be uninitialized
+
+def partially_bound_then_declared(holder: Holder, c: bool) -> None:
+    if c:
+        state = 0
+    state: int
+    try:
+        state = holder.value
+    finally:
+        print(state)  # E: `state` may be uninitialized
+
+def handler_name(holder: Holder) -> None:
+    try:
+        risky()
+    except Exception as state:
+        pass
+    try:
+        state = holder.value
+    finally:
+        print(state)  # E: `state` may be uninitialized
+
+def declared_read_in_loop(items: list[int]) -> None:
+    state: int
+    for _ in items:
+        print(state)  # E: `state` may be uninitialized
+        state = 1
+
+# Deliberately optimistic (see `RaiseValues::into_paths`): on a later pass, the name is unset
+# because of the `del`, but the head's entry counts as not bound yet, with or without the
+# declaration.
+def declared_deleted_in_loop(holder: Holder, items: list[int]) -> None:
+    state: int
+    for _ in items:
+        try:
+            state = holder.value
+        finally:
+            assert_type(state, int)
+        del state
+
+def deleted_in_loop(holder: Holder, items: list[int]) -> None:
+    for _ in items:
+        try:
+            state = holder.value
+        finally:
+            assert_type(state, int)
+        del state
+"#,
+);
+
+// A `nonlocal` capture of a local that has no value, and a `global` declaration of a name that
+// only this body binds, declare a name that nothing has bound yet, as `state: int` does.
+testcase!(
+    test_assumed_raise_point_with_captured_unbound_name,
+    r#"
+import sys
+from typing import assert_type
+
+class Holder:
+    value: int
+
+def outer(holder: Holder) -> None:
+    if sys.version_info < (3, 0):
+        state = 0
+    def inner() -> None:
+        nonlocal state
+        try:
+            state = holder.value
+        finally:
+            print(state)
+    inner()
+
+def setup(holder: Holder) -> None:
+    global cache
+    try:
+        cache = holder.value
+    finally:
+        assert_type(cache, int)
+"#,
+);
+
+// The same holds for a declaration at module level and in a class body.
+testcase!(
+    test_assumed_raise_point_with_declared_name_outside_function,
+    r#"
+from typing import assert_type
+
+class Holder:
+    value: int
+
+holder = Holder()
+
+state: int
+try:
+    state = holder.value
+finally:
+    assert_type(state, int)
+
+class Fields:
+    field: int
+    try:
+        field = holder.value
+    finally:
+        assert_type(field, int)
 "#,
 );

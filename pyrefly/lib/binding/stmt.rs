@@ -1683,24 +1683,31 @@ impl<'a> BindingsBuilder<'a> {
                             Some((&x.annotation, ann_idx)),
                             true,
                         ),
-                        None => self.bind_definition(
-                            &name,
-                            Binding::AnnotatedType(
-                                ann_idx,
-                                Box::new(Binding::Any(AnyStyle::Implicit)),
-                            ),
-                            if self.scopes.in_class_body() {
-                                FlowStyle::ClassField {
-                                    initial_value: maybe_ellipses,
-                                }
-                            } else {
-                                // A flow style might be already set for the name, e.g. if it was defined
-                                // already. Otherwise it is uninitialized.
-                                self.scopes
-                                    .current_flow_style(&name.id)
-                                    .unwrap_or(FlowStyle::Uninitialized)
-                            },
-                        ),
+                        None => {
+                            let not_bound_yet = self.scopes.is_not_bound_yet(&name.id);
+                            let canonical_ann_idx = self.bind_definition(
+                                &name,
+                                Binding::AnnotatedType(
+                                    ann_idx,
+                                    Box::new(Binding::Any(AnyStyle::Implicit)),
+                                ),
+                                if self.scopes.in_class_body() {
+                                    FlowStyle::ClassField {
+                                        initial_value: maybe_ellipses,
+                                    }
+                                } else {
+                                    // A flow style might be already set for the name, e.g. if it was defined
+                                    // already. Otherwise it is uninitialized.
+                                    self.scopes
+                                        .current_flow_style(&name.id)
+                                        .unwrap_or(FlowStyle::Uninitialized)
+                                },
+                            );
+                            if not_bound_yet {
+                                self.scopes.record_declaration(&name.id);
+                            }
+                            canonical_ann_idx
+                        }
                     };
                     // This assignment gets checked with the provided annotation. But if there exists a prior
                     // annotation, we might be invalidating it unless the annotations are the same. Insert a

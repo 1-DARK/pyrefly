@@ -1833,6 +1833,9 @@ struct Loop {
     /// The value, which solves to `Never`, that the names the path entering the loop left unset
     /// enter the loop with, if there are any.
     unset: Option<Idx<Key>>,
+    /// The names that the loop may set, which enter it with an entry that only a declaration made
+    /// (see `Scope::is_only_declared`).
+    declared_entering: SmallSet<NameId>,
     /// The first raise point recorded in the loop, whose head values are keyed when the loop is
     /// torn down.
     first_raise_point: u32,
@@ -2043,11 +2046,16 @@ impl RaiseValues {
     /// mark, and at least one of those exists.
     ///
     /// This is deliberately optimistic: a path that exists only because an assumed point raised
-    /// leaves no name unset, whether the statement had not bound the name yet there or an earlier
-    /// `del` or partial binding left it unset (`test_assumed_point_keeps_set_values`). Either needs
-    /// an attribute read to raise, which is rare, and keeping that unset reports `finally` bodies
-    /// that restore a value read from an attribute or a global as possibly uninitialized: 12 in
-    /// the standard library, 3 in 13 packages and 4 in mypy_primer.
+    /// leaves a name unset only where something other than the statement not having bound it yet
+    /// does, an earlier `del` or partial binding (see `Scopes::raise_values`). Keeping the unset of
+    /// a name the statement has not bound yet needs an attribute read to raise, which is rare, and
+    /// reports `finally` bodies that restore a value read from an attribute or a global as
+    /// possibly uninitialized: 12 in the standard library, 3 in 13 packages and 4 in mypy_primer.
+    /// In a loop, the entry the loop's head gives a name that is unset or only declared entering
+    /// the loop counts as not bound yet even when the loop's body deletes the name, so that a back
+    /// edge may carry the unset a `del` leaves: no loop in the standard library, the 13 packages,
+    /// mypy_primer or Instagram deletes a name that a `try` statement in it binds and its `finally`
+    /// body or handlers read, where nothing binds the name before the loop.
     fn into_paths(self, others: &[&Delta]) -> Vec<Delta> {
         let is_set = |info: &Option<FlowInfo>| info.as_ref().is_some_and(FlowInfo::is_settled);
         let mut names: Vec<(NameId, Vec<Option<FlowInfo>>)> = self
@@ -2347,6 +2355,10 @@ pub(crate) struct Scope {
     /// and no nested function declares `nonlocal` (see `Static::stmts`), which never have a value,
     /// if it has any.
     unbound_locals: Option<Box<SmallSet<Name>>>,
+    /// The values of the declarations of names that nothing has bound yet: annotations such as
+    /// `x: int` (see `Scopes::is_not_bound_yet`), and `nonlocal` or `global` captures of names
+    /// that have no value in the enclosing scope.
+    declarations: SmallSet<Idx<Key>>,
 }
 
 impl Scope {
@@ -2376,7 +2388,27 @@ impl Scope {
             final_string_values: SmallMap::new(),
             deleted_names: SmallSet::new(),
             unbound_locals: None,
+            declarations: SmallSet::new(),
         }
+    }
+
+    /// Whether only a declaration such as `x: int`, which annotates the name `id` without binding
+    /// it, made its entry `info`: the entry of a declaration of the name while nothing had bound it
+    /// yet, or, unchanged, the entry at the head of an open loop that the name entered with one. A
+    /// `del` of the name keeps its value, so the entry of a name the scope has deleted is not only
+    /// declared.
+    fn is_only_declared(&self, id: NameId, info: &FlowInfo) -> bool {
+        if self.deleted_names.contains(self.flow.name(id)) {
+            return false;
+        }
+        info.value.as_ref().is_some_and(
+            |value| matches!(value.idx, FlowIdx::Key(idx) if self.declarations.contains(&idx)),
+        ) || self.loops.iter().any(|open| {
+            open.declared_entering.contains(&id)
+                && open
+                    .head_entry_index(id)
+                    .is_some_and(|i| info.is_unchanged_from(&open.head_entries[i].1))
+        })
     }
 
     /// What the current path changed since `mark`, an open mark taken while `loops_depth` loops
@@ -3337,6 +3369,18 @@ impl Scopes {
         let roots = points.iter().filter(|(_, point, _)| is_root(point)).count();
         let any_certain = points.iter().any(|(_, _, kind)| kind.is_certain());
         let any_assumed = points.iter().any(|(_, _, kind)| !kind.is_certain());
+        // A name that an earlier `del` or partial binding may have left unset is unset at a point
+        // whether or not the point raises, so even an assumed point keeps it unset, as a certain
+        // one does. A name with no entry, one whose entry only a declaration made, or one whose
+        // entry a loop's head has only because the path entering the loop left it unset, is unset
+        // there only because the statement has not bound it yet.
+        let unset_elsewhere = |id: NameId, info: &Option<FlowInfo>| {
+            info.as_ref().is_some_and(|info| {
+                !info.is_settled()
+                    && !info.is_unset_at_head(&scope.loops)
+                    && !scope.is_only_declared(id, info)
+            })
+        };
         // For each name, its values at the points, and the number of roots that have it.
         let mut values: SmallMap<NameId, (Vec<(Option<FlowInfo>, bool)>, usize)> = SmallMap::new();
         for (_, point, kind) in &points {
@@ -3344,7 +3388,7 @@ impl Scopes {
             for (id, info) in &point.delta {
                 let (infos, rooted) = values.entry(*id).or_default();
                 *rooted += usize::from(is_root(point));
-                RaiseValues::add(infos, info, certain);
+                RaiseValues::add(infos, info, certain || unset_elsewhere(*id, info));
             }
         }
         let start_of = |id: NameId| {
@@ -3377,7 +3421,8 @@ impl Scopes {
                     let certain = sources
                         .as_ref()
                         .is_none_or(|sources| sources.contains(&None))
-                        || start.as_ref().is_some_and(FlowInfo::is_settled);
+                        || start.as_ref().is_some_and(FlowInfo::is_settled)
+                        || unset_elsewhere(id, &start);
                     RaiseValues::add(&mut infos, &start, certain);
                 }
                 (id, (infos, start))
@@ -3408,6 +3453,7 @@ impl Scopes {
                 if !names.contains_key(&id)
                     && !unwritten.iter().any(|(seen, _)| *seen == id)
                     && !start.as_ref().is_some_and(FlowInfo::is_settled)
+                    && !unset_elsewhere(id, &start)
                 {
                     unwritten.push((id, start));
                 }
@@ -4537,6 +4583,33 @@ impl Scopes {
             info.assume_initialized();
             Some(info)
         });
+    }
+
+    /// Whether nothing has bound `name` yet on the current path: it has no entry, or one that leaves
+    /// it unset only because nothing has bound it yet, the entry a loop's head gives a name the
+    /// path entering the loop left unset or one that only a declaration made.
+    pub(crate) fn is_not_bound_yet(&self, name: &Name) -> bool {
+        let scope = self.current();
+        let Some(id) = scope.flow.id(Hashed::new(name)) else {
+            return true;
+        };
+        scope.flow_info_of(id).is_none_or(|info| {
+            info.is_unset_at_head(&scope.loops) || scope.is_only_declared(id, &info)
+        })
+    }
+
+    /// Record that the current entry of `name` is that of a declaration, such as `x: int` or a
+    /// capture of a name with no value, of a name nothing has bound yet.
+    pub(crate) fn record_declaration(&mut self, name: &Name) {
+        let scope = self.current_mut();
+        if let Some(FlowIdx::Key(idx)) = scope
+            .flow
+            .id(Hashed::new(name))
+            .and_then(|id| scope.flow_info_of(id))
+            .and_then(|info| info.value.as_ref().map(|value| value.idx))
+        {
+            scope.declarations.insert(idx);
+        }
     }
 
     /// Handle a delete operation by marking a name as uninitialized in this flow.
@@ -8210,6 +8283,11 @@ impl<'a> BindingsBuilder<'a> {
             })
             .map(|(id, _)| *id)
             .collect();
+        let declared_entering: SmallSet<NameId> = entering
+            .iter()
+            .filter(|(id, info)| deleted_entering.contains(id) && scope.is_only_declared(*id, info))
+            .map(|(id, _)| *id)
+            .collect();
         let unset: Vec<Name> = mentioned
             .iter()
             .filter(|name| {
@@ -8246,6 +8324,7 @@ impl<'a> BindingsBuilder<'a> {
             carried_reads: SmallSet::new(),
             back_edge_writes: SmallSet::new(),
             unset: None,
+            declared_entering,
             first_raise_point,
             retest,
             raise_regions_depth: scope.raise_regions.len(),
