@@ -568,7 +568,7 @@ impl Static {
     /// the fallback builtins shadowed by module definitions, the set of all Final
     /// names, Final string values, and the last statement containing finally or a class scope.
     ///
-    /// For a function body, `unreachable_locals` collects the names that only the `if` suites
+    /// For a function body, `unreachable_locals` collects the names that only the suites
     /// this configuration rules out bind, with the range of a definition and whether they never
     /// have a value: they are local, but have no binding, and unless a nested function declares
     /// them `nonlocal`, nothing ever gives them a value, so a read reports them as uninitialized.
@@ -774,7 +774,8 @@ fn nested_nonlocal_writes(
     finder.visit_body(body);
     let mut writes = SmallSet::new();
     for (scope_body, parameters) in finder.scopes {
-        // A function's locals include those that only a suite the configuration rules out binds.
+        // A body's declarations include those in the suites the configuration rules out, and a
+        // function's locals include the names that only such a suite binds.
         let Definitions {
             definitions,
             ruled_out,
@@ -795,15 +796,12 @@ fn nested_nonlocal_writes(
                 sys_info,
             )
         };
-        // A declaration in a suite the configuration rules out applies to the whole body too.
         let declares_nonlocal = |name: &Name| {
             definitions.get(name).is_some_and(|definition| {
                 matches!(
                     definition.style,
                     DefinitionStyle::MutableCapture(MutableCaptureKind::Nonlocal)
                 )
-            }) || ruled_out.as_ref().is_some_and(|ruled_out| {
-                ruled_out.declarations.get(name) == Some(&MutableCaptureKind::Nonlocal)
             })
         };
         writes.extend(

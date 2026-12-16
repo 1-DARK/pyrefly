@@ -1029,39 +1029,50 @@ assert_type(x, Literal[1])
 );
 
 // Python applies a `global` or `nonlocal` declaration to the whole function, even in a suite that
-// never runs. A skipped `while` body behaves as a skipped `if` suite does.
+// never runs, and reports an assignment before it. A skipped `while` body behaves as a skipped `if`
+// suite does.
 testcase!(
-    bug = "A declaration in a skipped suite does not apply to the reads in its own function",
     test_while_ruled_out_declaration,
     TestEnv::new_with_platform(PythonPlatform::linux()),
     r#"
 import sys
+from typing import Literal, assert_type
 
 x = 1
 
 def if_global() -> None:
     if sys.platform == "win32":
         global x
-    print(x)  # E: `x` is uninitialized
+    assert_type(x, Literal[1])
     x = 3
 
 def while_global() -> None:
     while sys.platform == "win32":
         global x
-    print(x)  # E: `x` is uninitialized
+    assert_type(x, Literal[1])
     x = 3
+
+def if_assigned_before() -> None:
+    x = 2
+    if sys.platform == "win32":
+        global x  # E: `x` was assigned in the current scope before the global declaration
+
+def while_assigned_before() -> None:
+    x = 2
+    while sys.platform == "win32":
+        global x  # E: `x` was assigned in the current scope before the global declaration
 
 def outer() -> None:
     z = 1
     def if_nonlocal() -> None:
         if False:
             nonlocal z  # E: This code is unreachable
-        print(z)  # E: `z` is uninitialized
+        assert_type(z, Literal[1])
         z = 2
     def while_nonlocal() -> None:
         while False:
             nonlocal z  # E: This code is unreachable
-        print(z)  # E: `z` is uninitialized
+        assert_type(z, Literal[1])
         z = 2
 "#,
 );

@@ -1806,6 +1806,14 @@ impl<'a> BindingsBuilder<'a> {
             }
             Stmt::While(mut x) => {
                 let was_unreachable = self.scopes.is_definitely_unreachable();
+                let static_test = self.sys_info.evaluate_bool(&x.test);
+                let test_is_environment_independent = !SysInfo::depends_on_sys_info(&x.test);
+                // A body that the test rules out is skipped like an `if` suite that its test
+                // rules out. It is skipped before the loop starts, so that its declarations hold
+                // on the path past the loop.
+                if static_test == Some(false) {
+                    self.skip_suite(&x.body, test_is_environment_independent);
+                }
                 let mentioned = self
                     .loop_mentions
                     .take(x.range, |mentions| mentions.walk_while(&x));
@@ -1822,24 +1830,9 @@ impl<'a> BindingsBuilder<'a> {
                 let bound = self.bind_test(&mut x.test, &mut Usage::Condition(test_link.idx()));
                 let checked = self.pop_checked_reads();
                 self.scopes.record_loop_test(bound.false_path, checked);
-                let static_test = self.sys_info.evaluate_bool(&x.test);
-                let test_is_environment_independent = !SysInfo::depends_on_sys_info(&x.test);
                 let is_while_true = static_test == Some(true);
                 self.insert_bool_condition(test_link, *x.test);
-                // A body that the test rules out is skipped like an `if` suite that its test
-                // rules out. Python decides from its syntax whether a function is a generator,
-                // so a `yield` in the skipped body still makes it one.
-                if static_test == Some(false) {
-                    if test_is_environment_independent {
-                        self.report_unreachable_body(&x.body);
-                    } else {
-                        self.report_inactive_body(&x.body);
-                        self.record_environment_names(&x.body);
-                    }
-                    if Ast::body_contains_yield(&x.body) {
-                        self.scopes.mark_has_yield_in_dead_code();
-                    }
-                } else {
+                if static_test != Some(false) {
                     self.write_test_path(bound.true_path, NarrowUseLocation::Span(x.range));
                     self.stmts(x.body, parent);
                 }
@@ -1949,26 +1942,15 @@ impl<'a> BindingsBuilder<'a> {
                     // yet the following `else` branch must still be treated as type-checking-only.
                     following_runtime_only_branch |= later_branches_are_type_checking;
                     let paths = if this_branch_chosen == Some(false) {
-                        if test_is_environment_independent {
-                            self.report_unreachable_body(&body);
-                        } else {
-                            self.report_inactive_body(&body);
-                            self.record_environment_names(&body);
-                        }
                         // Skip the body in this case - it typically means a check (e.g. a sys version,
                         // platform, or TYPE_CHECKING check) where the body is not statically analyzable.
-                        // However, we still need to check for `yield`/`yield from` in the skipped
-                        // body, because Python determines generator status syntactically at compile
-                        // time, regardless of reachability.
-                        if Ast::body_contains_yield(&body) {
-                            self.scopes.mark_has_yield_in_dead_code();
-                        }
                         // The test itself still runs, so it is checked with the others, and control
                         // continues past it on the path on which it is false, which keeps what it
-                        // assigned.
+                        // assigned, and the declarations of the skipped body.
                         skipped_tests.push(test.expect("an `else` clause is always chosen"));
                         latest_false_path = bound.unwrap_or_default().false_path;
                         self.abandon_branch();
+                        self.skip_suite(&body, test_is_environment_independent);
                         continue;
                     } else {
                         bound.unwrap_or_default()
@@ -2072,13 +2054,14 @@ impl<'a> BindingsBuilder<'a> {
                                 .guarded_initializations_for_current_branch(guard_ops),
                         );
                     }
-                    self.finish_branch();
                     if this_branch_chosen == Some(true) {
                         // Choosing an environment-independent branch kills every later suite
                         // in every environment. Choosing an environment-dependent one only
-                        // kills those we can rule out without consulting the environment.
+                        // kills those we can rule out without consulting the environment. They
+                        // are skipped on this suite's path, the only one past the statement, so
+                        // that their declarations hold there.
                         let mut report_all_remaining = test_is_environment_independent;
-                        for (_, remaining_test, body) in branches {
+                        for (_, remaining_test, body) in branches.by_ref() {
                             // `Some(false)`: this suite is dead everywhere. `Some(true)`: this
                             // branch is taken wherever it is reached, so every suite after it
                             // is dead everywhere, even though this one is live where the
@@ -2090,17 +2073,15 @@ impl<'a> BindingsBuilder<'a> {
                                     self.sys_info.evaluate_bool(test)
                                 }
                             });
-                            if report_all_remaining || unconditional == Some(false) {
-                                self.report_unreachable_body(&body);
-                            } else {
-                                self.report_inactive_body(&body);
-                                self.record_environment_names(&body);
-                            }
+                            self.skip_suite(
+                                &body,
+                                report_all_remaining || unconditional == Some(false),
+                            );
                             report_all_remaining |= unconditional == Some(true);
-                            if Ast::body_contains_yield(&body) {
-                                self.scopes.mark_has_yield_in_dead_code();
-                            }
                         }
+                    }
+                    self.finish_branch();
+                    if this_branch_chosen == Some(true) {
                         exhaustive = true;
                         break; // We definitely picked this branch if we got here, nothing below is reachable.
                     }

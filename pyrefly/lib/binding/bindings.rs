@@ -2345,6 +2345,49 @@ impl<'a> BindingsBuilder<'a> {
         }
     }
 
+    /// Skip a suite that the configuration rules out, without binding it. `unreachable` says
+    /// whether it is ruled out under every configuration. Python decides from the syntax of a
+    /// body whether it is a generator and which names it declares `global` or `nonlocal`, so a
+    /// `yield` in the suite still makes a function a generator, and the declarations in it apply
+    /// to the whole body: the binder makes them here, as it would at a reachable declaration.
+    pub(crate) fn skip_suite(&mut self, body: &[Stmt], unreachable: bool) {
+        if unreachable {
+            self.report_unreachable_body(body);
+        } else {
+            self.report_inactive_body(body);
+            self.record_environment_names(body);
+        }
+        if Ast::body_contains_yield(body) {
+            self.scopes.mark_has_yield_in_dead_code();
+        }
+        self.declare_skipped_captures(body);
+    }
+
+    /// Declare the names of every `global` and `nonlocal` statement in `body`, including those in
+    /// nested suites but not those in nested functions and classes, which have scopes of their own.
+    fn declare_skipped_captures(&mut self, body: &[Stmt]) {
+        for x in body {
+            match x {
+                Stmt::Global(x) => {
+                    for name in &x.names {
+                        self.declare_mutable_capture(name, MutableCaptureKind::Global);
+                    }
+                }
+                // At module scope, `nonlocal` is a syntax error, which the syntax check reports
+                // wherever it is, and the definitions of the module do not include the names
+                // that a skipped suite declares `nonlocal`.
+                Stmt::Nonlocal(_) if self.scopes.in_module_scope() => {}
+                Stmt::Nonlocal(x) => {
+                    for name in &x.names {
+                        self.declare_mutable_capture(name, MutableCaptureKind::Nonlocal);
+                    }
+                }
+                Stmt::FunctionDef(_) | Stmt::ClassDef(_) => {}
+                _ => x.recurse(&mut |x| self.declare_skipped_captures(slice::from_ref(x))),
+            }
+        }
+    }
+
     pub(crate) fn stmts(&mut self, xs: ThinVec<Stmt>, parent: &NestingContext) {
         let suite_end = xs.last().map(|x| x.range().end());
         // A suite has at most two dead regions, and the certain one is always last: nothing after

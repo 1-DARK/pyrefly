@@ -2554,7 +2554,7 @@ def assignments_before_directives():
     def dead_declaration():
         x = 1
         while False:
-            global x  # E: This code is unreachable
+            global x  # E: This code is unreachable  # E: `x` was assigned in the current scope before the global declaration
 
 # A pruned declaration can lack a valid enclosing target.
 def missing_nonlocal_targets():
@@ -2569,7 +2569,7 @@ def missing_nonlocal_targets():
                 nonlocal class_name
     def inner():
         if False:
-            nonlocal absent  # E: This code is unreachable
+            nonlocal absent  # E: This code is unreachable  # E: Could not find name `absent`
 
 # A pruned binding can still satisfy a nonlocal declaration in CPython.
 def pruned_nonlocal_target():
@@ -2889,7 +2889,7 @@ def declared_in_sibling() -> None:
         global x
     elif sys.platform == "darwin":
         x = 2
-    assert_type(x, int)
+    assert_type(x, Literal[1])
 
 def declared_in_nested_suite() -> None:
     if sys.platform == "win32":
@@ -2897,7 +2897,7 @@ def declared_in_nested_suite() -> None:
             global x
     if sys.platform == "darwin":
         x = 3
-    assert_type(x, int)
+    assert_type(x, Literal[1])
 
 def declared_reachably() -> None:
     global x
@@ -2928,5 +2928,108 @@ def outer() -> None:
         elif sys.platform == "darwin":
             y = "bar"
         assert_type(y, Literal["foo"])
+"#,
+);
+
+// Python decides a body's scopes at compile time, so a `global` or `nonlocal` declaration in a suite
+// that never runs applies to the whole body, as a reachable one does, and the same errors apply.
+testcase!(
+    test_ruled_out_declaration_applies,
+    r#"
+import sys
+from typing import TYPE_CHECKING, Literal, assert_type
+
+x = 1
+
+def if_false() -> None:
+    if False:
+        global x  # E: This code is unreachable
+    assert_type(x, Literal[1])
+    x = 2
+
+def version() -> None:
+    if sys.version_info < (3, 0):
+        global x
+    assert_type(x, Literal[1])
+    x = 2
+
+def runtime_only() -> None:
+    if not TYPE_CHECKING:
+        global x
+    assert_type(x, Literal[1])
+    x = 2
+
+def elif_suite(cond: bool) -> None:
+    if cond:
+        pass
+    elif False:
+        global x  # E: This code is unreachable
+    x = 2
+
+def after_chosen_suite() -> None:
+    if sys.version_info >= (3, 0):
+        pass
+    elif sys.platform == "win32":
+        global x
+    else:
+        global foo
+    assert_type(x, Literal[1])
+    x = 2
+    foo = 3
+
+def after_return() -> None:
+    return
+    global bar  # E: This code is unreachable
+    bar = 4
+
+def reads() -> None:
+    assert_type(foo, int)
+    assert_type(bar, int)
+
+def bound_and_declared() -> None:
+    if False:
+        global x  # E: This code is unreachable
+        x = 5
+    assert_type(x, Literal[1])
+
+def assigned_before() -> None:
+    x = 6
+    if False:
+        global x  # E: This code is unreachable  # E: `x` was assigned in the current scope before the global declaration
+
+def read_before() -> None:
+    print(x)  # E: `x` is uninitialized
+    if False:
+        global x  # E: This code is unreachable  # E: `x` was assigned in the current scope before the global declaration
+
+def outer() -> None:
+    y = "foo"
+    def inner() -> None:
+        if False:
+            nonlocal y  # E: This code is unreachable
+        assert_type(y, Literal["foo"])
+        y = "bar"
+    def missing() -> None:
+        if False:
+            nonlocal baz  # E: This code is unreachable  # E: Could not find name `baz`
+
+class Foo:
+    if False:
+        global x  # E: This code is unreachable
+    x = 7
+
+Foo.x  # E: Class `Foo` has no class attribute `x`
+
+class Bar:
+    x = 9
+    if False:
+        global x  # E: This code is unreachable  # E: `x` was assigned in the current scope before the global declaration
+
+if False:
+    global qux  # E: This code is unreachable
+qux = 8
+assert_type(qux, Literal[8])
+if False:
+    global qux  # E: This code is unreachable  # E: `qux` was assigned in the current scope before the global declaration
 "#,
 );
