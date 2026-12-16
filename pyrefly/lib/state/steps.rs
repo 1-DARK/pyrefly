@@ -96,6 +96,8 @@ pub(crate) struct ParsedModule {
     errors: ModuleDiagnostics,
     /// Present exactly when the module's diagnostics are computed.
     module_ranges: Option<Arc<ModuleRanges>>,
+    /// Whether the module is a partial shape-stub file.
+    is_partial: bool,
 }
 
 impl ParsedModule {
@@ -104,12 +106,14 @@ impl ParsedModule {
         tokens: Option<Tokens>,
         errors: ModuleDiagnostics,
         module_ranges: Option<Arc<ModuleRanges>>,
+        is_partial: bool,
     ) -> Self {
         Self {
             module: Arc::new(module),
             tokens: tokens.map(Arc::new),
             errors,
             module_ranges,
+            is_partial,
         }
     }
 
@@ -534,7 +538,8 @@ impl Step {
             ctx.require.keep_ast(),
         );
         load.module_info.initialize_ignore(ignore);
-        if check_partial_directives(&module.body, &load.module_info, &errors) {
+        let is_partial = check_partial_directives(&module.body, &load.module_info, &errors);
+        if is_partial {
             resolve_upstream_imports(&mut module, load.module_info.name(), &errors);
         }
         // The ranges serve only to collate the module's diagnostics, so a module whose
@@ -551,6 +556,7 @@ impl Step {
             tokens,
             errors.finish(),
             module_ranges,
+            is_partial,
         ))
     }
 
@@ -565,6 +571,7 @@ impl Step {
         Arc::new(Exports::new(
             &ast.body,
             &load.module_info,
+            ast.is_partial,
             *ctx.sys_info,
             build_symbols,
         ))

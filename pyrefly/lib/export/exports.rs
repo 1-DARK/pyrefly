@@ -162,6 +162,8 @@ pub(crate) struct Exports {
     symbols: Option<FlatSymbols>,
     /// Fixture metadata remains available after the module AST is evicted.
     pytest_fixtures: Vec<PytestFixtureDefinition>,
+    /// For a partial shape-stub file, the module beneath it.
+    upstream: Option<ModuleName>,
 }
 
 impl Display for Exports {
@@ -179,10 +181,12 @@ impl Display for Exports {
 
 impl Exports {
     /// When `build_symbols` is true, retain the flat table of supported source
-    /// declarations used by IDE symbol features; exports are always built.
+    /// declarations used by IDE symbol features; exports are always built. `is_partial` says
+    /// whether the module is a partial shape-stub file.
     pub(crate) fn new(
         x: &[Stmt],
         module_info: &Module,
+        is_partial: bool,
         sys_info: SysInfo,
         build_symbols: bool,
     ) -> Self {
@@ -231,7 +235,17 @@ impl Exports {
             declaration_docstrings,
             symbols,
             pytest_fixtures: collect_pytest_fixture_definitions(x),
+            upstream: is_partial.then(|| ModuleName::upstream(module_info.name())),
         }
+    }
+
+    /// For a partial shape-stub file, the module beneath it.
+    #[expect(
+        dead_code,
+        reason = "the binder of a partial shape-stub file binds its names from the module beneath in an upcoming commit"
+    )]
+    pub(crate) fn upstream(&self) -> Option<ModuleName> {
+        self.upstream
     }
 
     pub(crate) fn pytest_fixtures(&self) -> &[PytestFixtureDefinition] {
@@ -896,6 +910,7 @@ mod tests {
         Arc::new(Exports::new(
             &ast.body,
             &module_info,
+            false,
             SysInfo::default(),
             true,
         ))
@@ -911,12 +926,12 @@ mod tests {
         );
 
         assert!(
-            Exports::new(&ast.body, &module_info, SysInfo::default(), false)
+            Exports::new(&ast.body, &module_info, false, SysInfo::default(), false)
                 .symbols()
                 .is_none()
         );
         assert!(
-            Exports::new(&ast.body, &module_info, SysInfo::default(), true)
+            Exports::new(&ast.body, &module_info, false, SysInfo::default(), true)
                 .symbols()
                 .is_some()
         );
