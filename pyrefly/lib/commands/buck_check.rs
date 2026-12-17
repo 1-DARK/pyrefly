@@ -642,6 +642,31 @@ else:
     }
 
     #[test]
+    fn partial_shape_stub_imports_from_module_beneath() {
+        const MAIN: &str = r#"
+from typing import assert_type
+from foo import g
+assert_type(g(), int)
+"#;
+        const PARTIAL: &str = r#"# pyrefly: partial
+from __upstream__ import g as g
+"#;
+        // Bug: the module beneath the partial shape-stub file is the file itself, so `g` is
+        // missing.
+        assert_eq!(
+            check(
+                &[("main.py", MAIN)],
+                &[
+                    ("foo-shape-stubs/__init__.pyi", PARTIAL),
+                    ("foo/__init__.py", "def g() -> int: ...\n"),
+                ],
+                None,
+            ),
+            vec![(ErrorKind::AssertType, Severity::Error)]
+        );
+    }
+
+    #[test]
     fn strict_preset_checks_unannotated_functions() {
         const SOURCE: &str = r#"
 def f():

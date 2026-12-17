@@ -4320,6 +4320,30 @@ mod tests {
     /// A custom typeshed replaces the bundled one, so a module that the custom typeshed excludes
     /// or omits never resolves to the bundled stub.
     #[test]
+    fn test_buck_upstream_of_partial_shape_stub() {
+        let tempdir = tempfile::tempdir().unwrap();
+        let root = tempdir.path();
+        let config = buck_check_config(
+            root,
+            &["main.py"],
+            &["foo-shape-stubs/__init__.pyi", "foo/__init__.py"],
+            &[],
+            PythonVersion::new(3, 12, 0),
+        );
+        // Bug: the module beneath the partial shape-stub file is the file itself, not
+        // `deps/foo/__init__.py`.
+        assert_eq!(
+            find_from_source(
+                &config,
+                root,
+                ModuleName::upstream(ModuleName::from_str("foo")).as_str(),
+                ImportLookupMode::TypeChecking
+            ),
+            ModulePath::filesystem(root.join("deps/foo-shape-stubs/__init__.pyi"))
+        );
+    }
+
+    #[test]
     fn test_buck_dependency_source_with_custom_typeshed_stub() {
         let typeshed = custom_typeshed(Some("graphlib: 3.0-3.10\n"));
         let tempdir = tempfile::tempdir().unwrap();
