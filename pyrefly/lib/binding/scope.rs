@@ -5335,6 +5335,51 @@ impl Scopes {
         )
     }
 
+    /// Whether a read of `name` here may see a value of it other than the one the flow shows. A read
+    /// in the function or lambda that binds the name, or at a module's top level, is flow-sensitive.
+    /// A read of a name that the reading function does not bind runs when the function is called,
+    /// and finds the name in the nearest enclosing scope other than a class body that binds it, or
+    /// in the builtins if none does. A `global` declaration sends the read to the module instead,
+    /// and a `nonlocal` one to the nearest enclosing function that binds the name. By then, that
+    /// scope may have run any of its bindings of the name, so the flow where it defines the
+    /// function shows the value the read sees only if the scope binds the name once, before that
+    /// definition.
+    pub(crate) fn may_read_enclosing_binding(&self, name: &Name) -> bool {
+        if !self.in_function_scope() {
+            return false;
+        }
+        let name = Hashed::new(name);
+        // Where the scope reached so far defines the function or lambda that contains the read.
+        let mut defined_at = None;
+        // Whether a `global` declaration sends the read past the enclosing functions.
+        let mut global = false;
+        for (depth, scope) in self.iter_rev().enumerate() {
+            if depth > 0 && matches!(scope.kind, ScopeKind::Class(_)) {
+                continue;
+            }
+            if let Some(info) = scope.stat.0.get_hashed(name)
+                && info.implicit_import_module().is_none()
+                && (!global || matches!(scope.kind, ScopeKind::Module))
+            {
+                match &info.style {
+                    StaticStyle::MutableCapture(capture) => {
+                        global = capture.kind == MutableCaptureKind::Global;
+                    }
+                    style => {
+                        return defined_at.is_some_and(|defined_at| {
+                            !(matches!(style, StaticStyle::SingleDef(_))
+                                && info.range.end() <= defined_at)
+                        });
+                    }
+                }
+            }
+            if matches!(scope.kind, ScopeKind::Function(_) | ScopeKind::Method(_)) {
+                defined_at = Some(scope.range.start());
+            }
+        }
+        false
+    }
+
     /// Look up either `name` or `base_name.name` in the current scope, assuming we are
     /// in the module with name `module_name`. If it is a `SpecialExport`, return it (otherwise None)
     pub(crate) fn as_special_export(

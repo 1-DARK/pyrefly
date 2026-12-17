@@ -14,6 +14,7 @@ use std::mem;
 use std::slice;
 use std::str::FromStr;
 use std::sync::Arc;
+use std::sync::LazyLock;
 use std::sync::OnceLock;
 
 use dupe::Dupe;
@@ -2594,7 +2595,18 @@ impl<'a> BindingsBuilder<'a> {
         let mut visited_names: SmallSet<Name> = SmallSet::new();
         let mut visited_keys: SmallSet<Idx<Key>> = SmallSet::new();
         let mut resolved = SmallMap::new();
-        self.as_special_export_inner(e, &mut visited_names, &mut visited_keys, &mut resolved)
+        let special =
+            self.as_special_export_inner(e, &mut visited_names, &mut visited_keys, &mut resolved)?;
+        // A read here of a name that resolves to a builtin may see another value of the name by the
+        // time it runs.
+        static BUILTINS: LazyLock<ModuleName> = LazyLock::new(ModuleName::builtins);
+        if let Expr::Name(name) = e
+            && special.defined_in(*BUILTINS)
+            && self.scopes.may_read_enclosing_binding(&name.id)
+        {
+            return None;
+        }
+        Some(special)
     }
 
     pub(crate) fn class_object_is_generic(&self, idx: Idx<Key>) -> bool {

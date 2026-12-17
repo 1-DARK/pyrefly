@@ -663,6 +663,112 @@ def starred_iterable(xs: list[int]) -> None:
 "#,
 );
 
+// A function or a lambda runs when it is called, by which time the module may have rebound a
+// builtin's name, so a read of the name there is not the builtin even where the flow at the
+// definition says so, and neither is the function's own alias of the name. It is when the function
+// binds the name itself, and through an alias that the module binds once, to the builtin, even by
+// way of the function's own alias of that alias. A read at the module's top level is, before the
+// rebinding.
+testcase!(
+    test_builtin_name_rebound_later_in_enclosing_scope,
+    r#"
+from typing import assert_type
+
+alias = range
+rebound_alias = range
+
+def counted() -> None:
+    for _ in range(1):
+        x = 1
+    print(x)  # E: `x` may be uninitialized
+
+def local_import() -> None:
+    from builtins import range
+    for _ in range(1):
+        x = 1
+    print(x)
+
+def by_alias() -> None:
+    for _ in alias(1):
+        x = 1
+    print(x)
+
+def by_rebound_alias() -> None:
+    for _ in rebound_alias(1):
+        x = 1
+    print(x)  # E: `x` may be uninitialized
+
+def by_local_alias() -> None:
+    local = range
+    for _ in local(1):
+        x = 1
+    print(x)  # E: `x` may be uninitialized
+
+def by_local_alias_of_alias() -> None:
+    local = alias
+    for _ in local(1):
+        x = 1
+    print(x)
+
+values: tuple[int, ...] = (1,)
+check = lambda: assert_type(values, tuple[int, ...]) if len(values) == 1 else None
+
+for _ in range(1):
+    y = 1
+print(y)
+if len(values) == 1:
+    assert_type(values, tuple[int])
+
+def other_range(n: int) -> list[int]:
+    return []
+
+def other_len(x: object) -> int:
+    return 0
+
+range = other_range
+len = other_len
+rebound_alias = other_range
+"#,
+);
+
+// A `global` declaration sends a read to the module's bindings of the name, and a `nonlocal` one to
+// those of the nearest enclosing function that binds it. The read is the builtin only if that scope
+// binds the name to it once, before the definition.
+testcase!(
+    test_builtin_name_declared_global_or_nonlocal,
+    r#"
+from builtins import range
+
+def other_range(n: int) -> list[int]:
+    return []
+
+def declared_global() -> None:
+    global range
+    for _ in range(1):
+        x = 1
+    print(x)  # E: `x` may be uninitialized
+
+def declared_nonlocal_rebound() -> None:
+    from builtins import range
+    def inner() -> None:
+        nonlocal range
+        for _ in range(1):
+            x = 1
+        print(x)  # E: `x` may be uninitialized
+    range = other_range
+
+def declared_nonlocal_imported() -> None:
+    from builtins import range
+    def inner() -> None:
+        nonlocal range
+        for _ in range(1):
+            x = 1
+        print(x)
+
+range = other_range
+"#,
+);
+
 // The same guess drives definite assignment, so over-trusting it also lets an unbound name
 // through.
 testcase!(
