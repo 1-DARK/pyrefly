@@ -769,6 +769,47 @@ range = other_range
 "#,
 );
 
+// No scope nested in a class body sees its bindings: a nested class's body reads the builtin, and so
+// does a comprehension's element, while the comprehension's first iterable, which the class body
+// evaluates, reads the class attribute.
+testcase!(
+    test_builtin_name_bound_in_class_body_seen_from_nested_scopes,
+    r#"
+from typing import assert_type, reveal_type
+
+values: tuple[int, ...] = (1,)
+
+class Outer:
+    range = 0
+    class Inner:
+        for _ in range(1):
+            z = 1
+        print(z)
+
+class Holder:
+    len = 0
+    narrowed = [assert_type(values, tuple[int]) for _ in [0] if len(values) == 1]
+    first = [item for item in [len]]
+    assert_type(first, list[int])
+    reveal_type = 0
+    shown = [reveal_type(item) for item in [1]]  # E: revealed type: int
+"#,
+);
+
+// The functions in a class body do not see its bindings, so a class attribute named like a builtin
+// leaves the builtin alone.
+testcase!(
+    test_builtin_name_bound_in_class_body,
+    r#"
+class Holder:
+    range = 0
+    def run(self) -> None:
+        for _ in range(1):
+            z = 1
+        print(z)
+"#,
+);
+
 // The same guess drives definite assignment, so over-trusting it also lets an unbound name
 // through.
 testcase!(

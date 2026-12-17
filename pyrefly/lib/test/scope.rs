@@ -108,6 +108,23 @@ def function_control() -> None:
 "#,
 );
 
+// A method's local annotation reads `Literal` from the module, not from a class attribute of the
+// same name, so its string argument is a literal string rather than a forward reference.
+testcase!(
+    test_method_postponed_annotation_skips_class_body,
+    r#"
+from __future__ import annotations
+
+from typing import Literal, reveal_type
+
+class Holder:
+    Literal = list
+    def local_annotation(self) -> None:
+        v: Literal["Item"] = "Item"
+        reveal_type(v)  # E: revealed type: Literal['Item']
+"#,
+);
+
 testcase!(
     test_method_can_access_dunder_class,
     r#"

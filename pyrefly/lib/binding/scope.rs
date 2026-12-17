@@ -5083,9 +5083,12 @@ impl Scopes {
         }
     }
 
+    /// The flow entry of `name` in the nearest scope where a read here sees it, by the same rules
+    /// as reads (see `ScopeViews`): the scopes nested in a class body do not see the class body's
+    /// names.
     fn get_flow_info(&self, name: &Name) -> Option<Cow<'_, FlowInfo>> {
         let name = Hashed::new(name);
-        self.iter_rev().find_map(|scope| scope.flow_info(name))
+        self.visit_scopes(|view| view.scope.flow_info(name))
     }
 
     /// Get the flow style for `name` in the current scope.
