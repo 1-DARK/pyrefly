@@ -52,6 +52,8 @@ use crate::alt::answers_solver::AnswersSolver;
 use crate::alt::call::CallStyle;
 use crate::alt::callable::CallKeyword;
 use crate::alt::class::attrs::is_attrs_setters_frozen;
+use crate::alt::class::django::django_model_metadata;
+use crate::alt::class::django::django_rest_framework_serializer_kind;
 use crate::alt::class::django::is_django_choices_subclass;
 use crate::alt::solve::TypeFormContext;
 use crate::alt::types::abstract_class::AbstractClassMembers;
@@ -60,8 +62,6 @@ use crate::alt::types::class_metadata::ClassMetadata;
 use crate::alt::types::class_metadata::ClassMro;
 use crate::alt::types::class_metadata::DataclassKind;
 use crate::alt::types::class_metadata::DataclassMetadata;
-use crate::alt::types::class_metadata::DjangoModelMetadata;
-use crate::alt::types::class_metadata::DjangoRestFrameworkSerializerKind;
 use crate::alt::types::class_metadata::EnumMetadata;
 use crate::alt::types::class_metadata::ExplicitSlots;
 use crate::alt::types::class_metadata::InitDefaults;
@@ -90,6 +90,18 @@ use crate::binding::pydantic::PydanticConfigDict;
 use crate::binding::pydantic::VALIDATION_ALIAS;
 use crate::error::collector::ErrorCollector;
 use crate::error::style::ErrorStyle;
+
+/// Whether some base is the known class `known`, or inherits from it as recorded by `inherits` on
+/// the base's metadata.
+pub(crate) fn inherits_known_class(
+    bases_with_metadata: &[(Class, &ClassMetadata)],
+    known: KnownClass,
+    inherits: impl Fn(&ClassMetadata) -> bool,
+) -> bool {
+    bases_with_metadata
+        .iter()
+        .any(|(base, metadata)| base.is(known) || inherits(metadata))
+}
 
 /// Whether CPython's `typing._get_protocol_attrs` skips `name` when it collects the members a
 /// runtime protocol check inspects. This mirrors `typing.EXCLUDED_ATTRIBUTES` in
@@ -369,78 +381,24 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             errors,
         );
 
-        let mut directly_inherits_model = false;
-        let mut inherited_django_metadata: Option<&DjangoModelMetadata> = None;
-
-        // TODO Zeina: This pattern is repeated a lot in this file. See if we can refactor it (BE).
-        for (base_class_object, metadata) in &bases_with_metadata {
-            if base_class_object.is(KnownClass::DjangoModel) {
-                directly_inherits_model = true;
-            }
-
-            if let Some(dm) = metadata.django_model_metadata() {
-                // Prefer the base that has a custom primary key field,
-                // so a later base without one doesn't overwrite it.
-                if inherited_django_metadata
-                    .is_none_or(|prev| prev.custom_primary_key_field.is_none())
-                {
-                    inherited_django_metadata = Some(dm);
-                }
-            }
-        }
-
-        let django_model_metadata = if directly_inherits_model
-            || inherited_django_metadata.is_some()
-        {
-            Some(DjangoModelMetadata {
-                custom_primary_key_field: django_field_info.primary_key_field.clone().or_else(
-                    || inherited_django_metadata.and_then(|dm| dm.custom_primary_key_field.clone()),
-                ),
-                foreign_key_like_fields: django_field_info.foreign_key_like_fields.clone(),
-                fields_with_choices: django_field_info.fields_with_choices.clone(),
-            })
-        } else {
-            None
-        };
-
-        let mut django_rest_framework_serializer_kind = None;
-        for (base_class_object, metadata) in &bases_with_metadata {
-            if base_class_object.is(KnownClass::RestFrameworkModelSerializer)
-                || metadata.is_django_rest_framework_model_serializer()
-            {
-                django_rest_framework_serializer_kind =
-                    Some(DjangoRestFrameworkSerializerKind::ModelSerializer);
-                break;
-            }
-            if base_class_object.is(KnownClass::RestFrameworkSerializer)
-                || metadata.is_django_rest_framework_serializer()
-            {
-                django_rest_framework_serializer_kind =
-                    Some(DjangoRestFrameworkSerializerKind::Serializer);
-            }
-        }
-
-        // Check if this class inherits from marshmallow.Schema
-        let is_marshmallow_schema =
-            bases_with_metadata
-                .iter()
-                .any(|(base_class_object, metadata)| {
-                    base_class_object.is(KnownClass::MarshmallowSchema)
-                        || metadata.is_marshmallow_schema()
-                });
-
-        let is_factory_boy_factory =
-            bases_with_metadata
-                .iter()
-                .any(|(base_class_object, metadata)| {
-                    base_class_object.is(KnownClass::Factory) || metadata.is_factory_boy_factory()
-                });
-
-        let is_metaclass = bases_with_metadata
-            .iter()
-            .any(|(base_class_object, metadata)| {
-                base_class_object.is(KnownClass::Type) || metadata.is_metaclass()
-            });
+        let django_model_metadata = django_model_metadata(&bases_with_metadata, django_field_info);
+        let django_rest_framework_serializer_kind =
+            django_rest_framework_serializer_kind(&bases_with_metadata);
+        let is_marshmallow_schema = inherits_known_class(
+            &bases_with_metadata,
+            KnownClass::MarshmallowSchema,
+            ClassMetadata::is_marshmallow_schema,
+        );
+        let is_factory_boy_factory = inherits_known_class(
+            &bases_with_metadata,
+            KnownClass::Factory,
+            ClassMetadata::is_factory_boy_factory,
+        );
+        let is_metaclass = inherits_known_class(
+            &bases_with_metadata,
+            KnownClass::Type,
+            ClassMetadata::is_metaclass,
+        );
 
         // Compute various pieces of special metadata.
         let has_base_any = contains_base_class_any
@@ -686,9 +644,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         keywords: &[Keyword],
         errors: &ErrorCollector,
     ) {
-        let is_pydantic_model = bases_with_metadata.iter().any(|(base, metadata)| {
-            base.is(KnownClass::PydanticBaseModel) || metadata.is_pydantic_model()
-        });
+        let is_pydantic_model = inherits_known_class(
+            bases_with_metadata,
+            KnownClass::PydanticBaseModel,
+            ClassMetadata::is_pydantic_model,
+        );
         let keywords = keywords
             .iter()
             .filter(|keyword| {

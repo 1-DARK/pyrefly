@@ -47,15 +47,19 @@ use crate::alt::callable::CallArg;
 use crate::alt::callable::CallKeyword;
 use crate::alt::class::class_field::ClassAttribute;
 use crate::alt::class::class_field::ClassField;
+use crate::alt::class::class_metadata::inherits_known_class;
 use crate::alt::class::enums::VALUE_PROP;
 use crate::alt::types::class_metadata::ClassMetadata;
 use crate::alt::types::class_metadata::ClassSynthesizedField;
 use crate::alt::types::class_metadata::ClassSynthesizedFields;
+use crate::alt::types::class_metadata::DjangoModelMetadata;
+use crate::alt::types::class_metadata::DjangoRestFrameworkSerializerKind;
 use crate::alt::types::class_metadata::DjangoReverseRelationIndex;
 use crate::alt::types::instance::Instance;
 use crate::binding::binding::BindingDjangoRelations;
 use crate::binding::binding::ClassFieldDefinition;
 use crate::binding::binding::ExprOrBinding;
+use crate::binding::django::DjangoFieldInfo;
 use crate::error::collector::ErrorCollector;
 
 /// Django stubs use this attribute to specify the Python type that a field should infer to
@@ -64,13 +68,61 @@ const DJANGO_PRIVATE_SET_TYPE: Name = Name::new_static("_pyi_private_set_type");
 const COMBINABLE: Name = Name::new_static("Combinable");
 
 pub(crate) fn is_django_choices_subclass(bases_with_metadata: &[(Class, &ClassMetadata)]) -> bool {
-    bases_with_metadata.iter().any(|(base, base_meta)| {
-        base.is(KnownClass::DjangoChoices)
-            || base_meta
-                .enum_metadata()
-                .as_ref()
-                .is_some_and(|meta| meta.is_django)
+    inherits_known_class(bases_with_metadata, KnownClass::DjangoChoices, |metadata| {
+        metadata
+            .enum_metadata()
+            .as_ref()
+            .is_some_and(|meta| meta.is_django)
     })
+}
+
+/// The metadata of a class that is a Django model, given the fields it defines.
+pub(crate) fn django_model_metadata(
+    bases_with_metadata: &[(Class, &ClassMetadata)],
+    django_field_info: &DjangoFieldInfo,
+) -> Option<DjangoModelMetadata> {
+    if !inherits_known_class(
+        bases_with_metadata,
+        KnownClass::DjangoModel,
+        ClassMetadata::is_django_model,
+    ) {
+        return None;
+    }
+    Some(DjangoModelMetadata {
+        // Prefer the first base that has a custom primary key field, so a later base without one
+        // doesn't overwrite it.
+        custom_primary_key_field: django_field_info.primary_key_field.clone().or_else(|| {
+            bases_with_metadata.iter().find_map(|(_, metadata)| {
+                metadata
+                    .django_model_metadata()?
+                    .custom_primary_key_field
+                    .clone()
+            })
+        }),
+        foreign_key_like_fields: django_field_info.foreign_key_like_fields.clone(),
+        fields_with_choices: django_field_info.fields_with_choices.clone(),
+    })
+}
+
+/// The kind of Django REST framework serializer that a class is, if any.
+pub(crate) fn django_rest_framework_serializer_kind(
+    bases_with_metadata: &[(Class, &ClassMetadata)],
+) -> Option<DjangoRestFrameworkSerializerKind> {
+    if inherits_known_class(
+        bases_with_metadata,
+        KnownClass::RestFrameworkModelSerializer,
+        ClassMetadata::is_django_rest_framework_model_serializer,
+    ) {
+        Some(DjangoRestFrameworkSerializerKind::ModelSerializer)
+    } else if inherits_known_class(
+        bases_with_metadata,
+        KnownClass::RestFrameworkSerializer,
+        ClassMetadata::is_django_rest_framework_serializer,
+    ) {
+        Some(DjangoRestFrameworkSerializerKind::Serializer)
+    } else {
+        None
+    }
 }
 
 /// Strip the label element from a Django enum tuple value.
