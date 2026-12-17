@@ -7185,6 +7185,33 @@ impl<'a> BindingsBuilder<'a> {
         idx
     }
 
+    /// Give each name of the paths `paths` the value `reference` gives it, where the path holds
+    /// another key of that value. A point inside a loop that a statement's body closed holds the
+    /// key of the loop's head for a name that the loop did not change, which forwards to the
+    /// name's value entering the loop. So the join of the paths with the ones that hold the value
+    /// makes no phi of two keys of one value, which a loop around the statement would carry back
+    /// to its head, hiding the first use of an empty container assigned before the loop.
+    fn reuse_equal_values(
+        &self,
+        paths: &mut RaisePaths,
+        reference: impl Fn(NameId) -> Option<FlowValue>,
+    ) {
+        for (id, infos) in &mut paths.names {
+            let Some(reference) = reference(*id) else {
+                continue;
+            };
+            for info in infos.iter_mut().flatten() {
+                if let Some(value) = &info.value
+                    && value.idx != reference.idx
+                    && value.style == reference.style
+                    && self.forwarded(value.idx) == self.forwarded(reference.idx)
+                {
+                    info.value = Some(reference.clone());
+                }
+            }
+        }
+    }
+
     /// The key of a name's value in a flow, making the key of a loop-head phi the first time it
     /// is needed.
     pub(crate) fn flow_idx_key(&mut self, name: &Name, idx: FlowIdx) -> Idx<Key> {
@@ -7589,11 +7616,7 @@ impl<'a> BindingsBuilder<'a> {
             paths.facts.last_stmt_expr = Some(suppresses);
             raised.push(paths);
         }
-        // A point inside a loop that the body closed holds the key of the loop's head for a name
-        // the loop did not change, which forwards to the name's value entering the loop. Where
-        // that is the end's value, the path takes the end's key for it, so that the join makes no
-        // phi of two keys of one value, which would hide the value's first use from an empty
-        // container assigned before the statement.
+        // A path takes the end's key for a value that it holds under another key.
         let flow = &self.scopes.current().flow;
         let end_index: SmallMap<NameId, usize> = end
             .entries
@@ -7605,19 +7628,8 @@ impl<'a> BindingsBuilder<'a> {
             Some(i) => end.entries[*i].1.as_ref(),
             None => flow.get(id).map(|(info, _)| info),
         };
-        for (id, infos) in raised.iter_mut().flat_map(|paths| &mut paths.names) {
-            let at_end = at_end(*id);
-            for info in infos {
-                if let Some(raised_info) = info
-                    && let Some(at_end) = at_end
-                    && let (Some(value), Some(end_value)) = (&raised_info.value, &at_end.value)
-                    && value.idx != end_value.idx
-                    && value.style == end_value.style
-                    && self.forwarded(value.idx) == self.forwarded(end_value.idx)
-                {
-                    raised_info.value = at_end.value.clone();
-                }
-            }
+        for paths in &mut raised {
+            self.reuse_equal_values(paths, |id| at_end(id).and_then(|info| info.value.clone()));
         }
         // Where no manager may suppress an exception, the paths where the body may raise are dead,
         // and the join must not depend on their values, which can hold a loop's head and its
@@ -9844,6 +9856,31 @@ impl<'a> BindingsBuilder<'a> {
         }
     }
 
+    /// Record the value at `mark`, the start of the innermost `try` statement, of each name in
+    /// `entries` whose entry is a phi of the join keyed by `range`, which an `except` clause or the
+    /// `finally` body starts from: a read there is a use of that value (see
+    /// `BindingsBuilder::follow_to_partial_type`).
+    fn record_raise_join_starts(
+        &mut self,
+        entries: &[(NameId, Option<FlowInfo>)],
+        mark: Mark,
+        range: TextRange,
+    ) {
+        for (id, info) in entries {
+            let scope = self.scopes.current();
+            if let Some(info) = info
+                && let FlowIdx::Key(join) = info.idx()
+                && matches!(self.idx_to_key(join), Key::Phi(phi) if phi.1 == range)
+                && let Some((start, stamp)) = scope.flow.get_at(mark, *id)
+            {
+                let start = scope.seen_at(mark, *id, start, stamp).idx();
+                let name = scope.flow.name(*id).clone();
+                let start = self.flow_idx_key(&name, start);
+                self.record_raise_join_start(join, start);
+            }
+        }
+    }
+
     /// The state the `except` clauses of the innermost `try` statement with raise points start
     /// from: the join of the states where its body may raise, keyed by `range`, as a delta from
     /// the start of the statement's fork, where the current flow is.
@@ -9852,7 +9889,14 @@ impl<'a> BindingsBuilder<'a> {
             return HandlerStart(None);
         };
         let base = values.facts.clone();
-        let paths = vec![values.into_paths(&[]).into_merge_path()];
+        let mut paths = values.into_paths(&[]);
+        // A path takes the key of the value that a name had at the start of the statement, for that
+        // value under another key.
+        let scope = self.scopes.current();
+        self.reuse_equal_values(&mut paths, |id| {
+            scope.flow_info_of(id).and_then(|info| info.value.clone())
+        });
+        let paths = vec![paths.into_merge_path()];
         self.merge_flow(base, paths, range, MergeStyle::Exclusive, None);
         let scope = self.scopes.current_mut();
         let mark = scope
@@ -9861,10 +9905,9 @@ impl<'a> BindingsBuilder<'a> {
             .expect("the fork of the `try` statement is open")
             .mark;
         let entries = scope.flow.take_since(mark);
-        HandlerStart(Some(Delta {
-            entries,
-            facts: mem::take(&mut scope.flow.facts),
-        }))
+        let facts = mem::take(&mut scope.flow.facts);
+        self.record_raise_join_starts(&entries, mark, range);
+        HandlerStart(Some(Delta { entries, facts }))
     }
 
     /// Finish an exhaustive fork (one that does not include the base flow),
@@ -9942,6 +9985,8 @@ impl<'a> BindingsBuilder<'a> {
         }
         paths.push(MergePath::new(normal.clone(), Unwritten::AtMark));
         self.merge_flow(base, paths, range, MergeStyle::Inclusive, None);
+        let entries = self.scopes.current().flow.snapshot_since(mark);
+        self.record_raise_join_starts(&entries, mark, range);
         let flow = &mut self.scopes.current_mut().flow;
         Some(FinallyStart {
             mark,

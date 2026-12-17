@@ -406,6 +406,98 @@ def f(xs: list[int], c: bool) -> None:
 "#,
 );
 
+// Where a `try` body may raise inside a loop that the body closed, a name the loop does not
+// change holds the value it had entering the loop, so the `except` clause, and the loop around
+// the statement, see `out` as it was assigned up to its first use.
+testcase!(
+    test_inference_when_first_use_is_in_a_loop_in_a_try_body,
+    TestEnv::new().enable_implicit_any_empty_container_error(),
+    r#"
+from typing import assert_type
+def f(xs: list[list[str]]) -> None:
+    out = []
+    for x in xs:
+        try:
+            for y in x:
+                out.append(int(y))
+        except ValueError:
+            pass
+    assert_type(out, list[int])
+"#,
+);
+
+// An `except` clause sees the value that a name had at the start of its `try` statement where the
+// body may raise before assigning the name, so a read in the clause is a use of that value.
+testcase!(
+    test_inference_when_first_use_is_in_an_except_clause,
+    TestEnv::new().enable_implicit_any_empty_container_error(),
+    r#"
+from typing import assert_type
+def send() -> dict[str, tuple[int, bytes]]: ...
+def close() -> None: ...
+def f(keys: list[str]) -> None:
+    failed = {}
+    try:
+        try:
+            failed = send()
+        finally:
+            close()
+    except OSError:
+        for key in keys:
+            failed[key] = (1, b"")
+    assert_type(failed, dict[str, tuple[int, bytes]])
+"#,
+);
+
+// A `finally` body sees the value that a name had at the start of its `try` statement where the
+// body may raise, so a read in the body is a use of that value.
+testcase!(
+    test_inference_when_first_use_is_in_a_finally_body,
+    TestEnv::new().enable_implicit_any_empty_container_error(),
+    r#"
+from typing import assert_type
+def f(xs: list[list[int]]) -> None:
+    out = []
+    for x in xs:
+        try:
+            for y in x:
+                if out:
+                    pass
+        finally:
+            out.append(1)
+    assert_type(out, list[int])
+"#,
+);
+
+// A read in an `except` clause is not the first use of a value that the body used first, nor of
+// one that no state where the body may raise holds.
+testcase!(
+    test_inference_when_except_clause_reads_another_value,
+    TestEnv::new().enable_implicit_any_empty_container_error(),
+    r#"
+from typing import assert_type
+def risky() -> None: ...
+def used_in_body() -> None:
+    out = []
+    try:
+        out.append(1)
+        out = [""]
+        risky()
+    except OSError:
+        out.append(2)  # E: `Literal[2]` is not assignable to parameter `object` with type `str`
+    assert_type(out, list[int] | list[str])
+def assigned_before_raising() -> None:
+    out = []  # E: Cannot infer type of empty container
+    try:
+        out = [1]
+        risky()
+        out = ["a"]
+        risky()
+    except OSError:
+        out.append(2)  # E: `Literal[2]` is not assignable to parameter `object` with type `str`
+"#,
+);
+
 fn env_two_exported_pins() -> TestEnv {
     TestEnv::one(
         "two_exported_pins",

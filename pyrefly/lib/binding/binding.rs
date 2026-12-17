@@ -3109,7 +3109,8 @@ pub(crate) enum Binding {
     PromoteForward(Idx<Key>),
     /// A forward reference produced during first-use resolution of a partial type.
     /// Behaves identically to `Forward` but marks that this indirection came from
-    /// the partial-type / first-use machinery.
+    /// the partial-type / first-use machinery. It forwards to the partial type's `NameAssign`,
+    /// or to a join that holds it (see `Bindings::first_use_join`).
     ForwardToFirstUse(Idx<Key>),
     /// A phi node, representing the union of several alternative keys.
     /// Each BranchInfo contains the value key and, if it may not reach the merge, the label path

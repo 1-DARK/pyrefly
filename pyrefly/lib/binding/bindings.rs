@@ -550,6 +550,8 @@ pub(crate) struct Bindings {
     labels: Box<[Label]>,
     /// The module's lists of writes that phis join as reassignments, by `WrittenFacetsId`.
     written_facets: Box<[Box<[Idx<Key>]>]>,
+    /// See `Bindings::first_use_join`.
+    first_use_joins: SmallMap<Idx<Key>, Idx<Key>>,
     /// Names that a function or class body declares `global`, and so may rebind or delete.
     global_declarations: SmallSet<Name>,
     /// See `Bindings::environment_definitions`.
@@ -721,6 +723,12 @@ pub(crate) struct BindingsBuilder<'a> {
     pub(crate) walrus_targets: Vec<Name>,
     /// The `Key::PromotedRead` each promoted key's reads share, by the key it promotes.
     promoted_reads: SmallMap<Idx<Key>, Idx<Key>>,
+    /// For each join of the states where a `try` body may raise, which the statement's `except`
+    /// clauses or its `finally` body start from, the key of the name's value at the start of the
+    /// statement.
+    raise_join_starts: SmallMap<Idx<Key>, Idx<Key>>,
+    /// See `Bindings::first_use_join`.
+    first_use_joins: SmallMap<Idx<Key>, Idx<Key>>,
     /// Yield and yield-from indices for lambdas that contain yields.
     lambda_yield_keys: Vec<(TextRange, Box<[Idx<KeyYield>]>, Box<[Idx<KeyYieldFrom>]>)>,
     /// Lambda parameters, grouped by their lambdas' owners.
@@ -1111,6 +1119,14 @@ impl Bindings {
         &self.written_facets[id.index()]
     }
 
+    /// The definition of an empty container that reads of the join `join` may be the first use
+    /// of: the join of the states where a `try` body may raise, which the statement's `except`
+    /// clauses or its `finally` body start from, holds the definition, the name's value at the
+    /// start of the statement.
+    pub(crate) fn first_use_join(&self, join: Idx<Key>) -> Option<Idx<Key>> {
+        self.first_use_joins.get(&join).copied()
+    }
+
     /// Names that a function or class body declares `global`, and so may rebind or delete.
     pub(crate) fn global_declarations(&self) -> &SmallSet<Name> {
         &self.global_declarations
@@ -1433,6 +1449,8 @@ impl Bindings {
             condition_writes: SmallMap::new(),
             walrus_targets: Vec::new(),
             promoted_reads: SmallMap::new(),
+            raise_join_starts: SmallMap::new(),
+            first_use_joins: SmallMap::new(),
             lambda_yield_keys: Vec::new(),
             owned_lambda_params: SmallMap::new(),
             next_lambda_param_id: 0,
@@ -1611,6 +1629,7 @@ impl Bindings {
             unset_nodes,
             labels,
             written_facets,
+            first_use_joins: builder.first_use_joins,
             global_declarations: builder.global_declarations,
             environment_definitions: builder.environment_definitions,
             environment_names: builder.environment_names,
@@ -3323,8 +3342,12 @@ impl<'a> BindingsBuilder<'a> {
                 }
                 // Non-pinning reads leave first_use as Undetermined so that the next
                 // semantic read can still become the first use for pinning.
-                // All partial type reads forward to the NameAssign (def_idx).
-                (def_idx, true)
+                // A partial type read forwards to the NameAssign, or to the join it reads the
+                // NameAssign through, whose definition the solver looks up.
+                if default_idx != def_idx {
+                    self.first_use_joins.insert(default_idx, def_idx);
+                }
+                (default_idx, true)
             } else {
                 (default_idx, false)
             };
@@ -3397,10 +3420,16 @@ impl<'a> BindingsBuilder<'a> {
         }
     }
 
+    /// See `BindingsBuilder::raise_join_starts`.
+    pub(crate) fn record_raise_join_start(&mut self, join: Idx<Key>, start: Idx<Key>) {
+        self.raise_join_starts.insert(join, start);
+    }
+
     /// Follow Forward chains to find a NameAssign with partial type support.
     ///
-    /// Returns (default_idx, Some((def_idx, first_use))) if a NameAssign with
-    /// `def_idx.is_some()` is found, or (default_idx, None) otherwise.
+    /// Returns (target_idx, Some((def_idx, first_use))) if a NameAssign with
+    /// `def_idx.is_some()` is found, where `target_idx` is the key a read of it forwards to, or
+    /// (default_idx, None) otherwise.
     fn follow_to_partial_type(
         &self,
         start_idx: Idx<Key>,
@@ -3431,6 +3460,18 @@ impl<'a> BindingsBuilder<'a> {
                 Some(Binding::LoopPhi(phi)) if phi.written_facets.is_some() => {
                     return match self.follow_to_partial_type(phi.entering) {
                         (def_idx, Some(partial)) => (def_idx, Some(partial)),
+                        (_, None) => (current, None),
+                    };
+                }
+                // An `except` clause or a `finally` body sees a value that its `try` statement
+                // held at its start through the join of the states where the body may raise, so
+                // a read there is a use of the value too, but it reads the join.
+                Some(Binding::Phi(_, branches, _))
+                    if let Some(&start) = self.raise_join_starts.get(&current)
+                        && branches.iter().any(|branch| branch.value_key == start) =>
+                {
+                    return match self.follow_to_partial_type(start) {
+                        (_, Some(partial)) => (current, Some(partial)),
                         (_, None) => (current, None),
                     };
                 }

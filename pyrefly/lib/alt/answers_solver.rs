@@ -2915,12 +2915,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Given the target idx of a ForwardToFirstUse binding, find the NameAssign's
     /// def_idx for partial answer lookup.
     ///
-    /// ForwardToFirstUse always points to a NameAssign with `def_idx.is_some()`.
+    /// ForwardToFirstUse points to a NameAssign with `def_idx.is_some()`, or to a join that holds
+    /// one (see `Bindings::first_use_join`).
     pub(crate) fn def_idx_for_forward_to_first_use(&self, target: Idx<Key>) -> Option<Idx<Key>> {
         let binding = self.bindings().get(target);
         match binding {
             Binding::NameAssign(na) if na.def_idx.is_some() => Some(target),
-            _ => None,
+            _ => self.bindings().first_use_join(target),
         }
     }
 
