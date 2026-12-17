@@ -343,9 +343,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 return None;
             }
             match self.bindings().get(idx) {
-                Binding::Forward(inner)
-                | Binding::PromoteForward(inner)
-                | Binding::ForwardToFirstUse(inner) => idx = *inner,
+                binding if let Some(inner) = binding.forward_target() => idx = inner,
                 Binding::NameAssign(assign) => {
                     return self.pydantic_strict_from_annotation_inner(&assign.expr, errors, seen);
                 }
@@ -896,9 +894,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             return true;
                         }
                         match self.bindings().get(idx) {
-                            Binding::Forward(next)
-                            | Binding::PromoteForward(next)
-                            | Binding::ForwardToFirstUse(next) => idx = *next,
+                            binding if let Some(next) = binding.forward_target() => idx = next,
                             Binding::TypeAlias(_)
                             | Binding::NameAssign(_)
                             | Binding::AnnotatedType(_, _) => return true,

@@ -3620,6 +3620,76 @@ impl Binding {
         }))
     }
 
+    /// The key that this binding takes its value from, if it forwards one. A `Forward` has that
+    /// key's answer, a `PromoteForward` has it with implicit literals promoted, and a
+    /// `ForwardToFirstUse` has it once the first use has pinned it, and the provisional answer
+    /// before. Walkers that look for where a value comes from follow it, so that they all see
+    /// through every kind of forward. A `PatternCapture` is not one: origin and definition lookups
+    /// stop at it.
+    pub(crate) fn forward_target(&self) -> Option<Idx<Key>> {
+        match self {
+            Binding::Forward(target)
+            | Binding::PromoteForward(target)
+            | Binding::ForwardToFirstUse(target) => Some(*target),
+            Binding::Expr(..)
+            | Binding::StmtExpr(..)
+            | Binding::MultiTargetAssign(..)
+            | Binding::TypeVar(..)
+            | Binding::ParamSpec(..)
+            | Binding::TypeVarTuple(..)
+            | Binding::ReturnExplicit(..)
+            | Binding::ReturnImplicit(..)
+            | Binding::ReturnType(..)
+            | Binding::IterableValueComprehension(..)
+            | Binding::IterableValueLoop(..)
+            | Binding::ContextValue(..)
+            | Binding::ContextExit(..)
+            | Binding::UnpackedValue(..)
+            | Binding::AnnotatedType(..)
+            | Binding::AugAssign(..)
+            | Binding::None
+            | Binding::Any(..)
+            | Binding::Global(..)
+            | Binding::TypeParameter(..)
+            | Binding::Quantified(..)
+            | Binding::Function { .. }
+            | Binding::Import(..)
+            | Binding::ClassDef(..)
+            | Binding::PatternCapture(..)
+            | Binding::Phi(..)
+            | Binding::LoopPhi(..)
+            | Binding::Gated(..)
+            | Binding::Narrow(..)
+            | Binding::Module(..)
+            | Binding::NameAssign(..)
+            | Binding::TypeAlias(..)
+            | Binding::TypeAliasRef(..)
+            | Binding::PatternMatchMapping(..)
+            | Binding::PatternMatchMappingRest(..)
+            | Binding::PatternMatchClassPositional(..)
+            | Binding::PatternMatchClassKeyword(..)
+            | Binding::ExceptionClass(..)
+            | Binding::ExceptionHandler(..)
+            | Binding::LambdaParameter(..)
+            | Binding::StaticLambdaParameter(..)
+            | Binding::TypeLevelLambdaParameter(..)
+            | Binding::FunctionParameter(..)
+            | Binding::SuperInstance(..)
+            | Binding::AssignToAttribute(..)
+            | Binding::AssignToSubscript(..)
+            | Binding::UsageLink(..)
+            | Binding::Delete(..)
+            | Binding::ClearFacets(..)
+            | Binding::ClassBodyUnknownName(..)
+            | Binding::Exhaustive(..)
+            | Binding::SuppressedException(..)
+            | Binding::BranchTest(..)
+            | Binding::BranchEnd(..)
+            | Binding::FunctoolsWrapperMutation(..)
+            | Binding::Sentinel(..) => None,
+        }
+    }
+
     /// Return the best guess for the kind of a symbol X, if this binding is pointed to by
     /// a definition key of X.
     pub(crate) fn symbol_kind(&self) -> Option<SymbolKind> {

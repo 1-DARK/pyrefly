@@ -259,9 +259,12 @@ impl<Ans: LookupAnswer> Solve<Ans> for Key {
                 let ty = answers.resolve_map_int_tuples_mapper_parameter(parameter);
                 Some(TypeInfo::of_ty(ty))
             }
-            Binding::Forward(_)
-            | Binding::Narrow(..)
-            | Binding::Phi(JoinStyle::NarrowOf(_), ..) => {
+            // A promoted read is solved as one, even of a narrowed lambda parameter.
+            Binding::PromoteForward(_) => None,
+            Binding::Narrow(..) | Binding::Phi(JoinStyle::NarrowOf(_), ..) => {
+                answers.lambda_binding_answer(idx, binding)
+            }
+            binding if binding.forward_target().is_some() => {
                 answers.lambda_binding_answer(idx, binding)
             }
             _ => None,

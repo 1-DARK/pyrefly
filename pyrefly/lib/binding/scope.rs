@@ -7383,7 +7383,7 @@ impl<'a> BindingsBuilder<'a> {
             FlowIdx::LoopHead(head) => head,
             FlowIdx::Key(mut idx) => loop {
                 match self.idx_to_binding(idx) {
-                    Some(Binding::Forward(next)) => idx = *next,
+                    Some(binding) if let Some(next) = binding.forward_target() => idx = next,
                     // A gated value has its value's facets where its path is live, and is `Never`
                     // elsewhere.
                     Some(Binding::Gated(x)) => idx = x.1,

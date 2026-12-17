@@ -52,10 +52,8 @@ pub(crate) fn import_module_code_action(
             Binding::Module(_) if matches!(key, Key::Import(..) | Key::Definition(..)) => {
                 break key.range();
             }
-            Binding::Forward(next)
-            | Binding::PromoteForward(next)
-            | Binding::ForwardToFirstUse(next)
-            | Binding::Narrow(next, _, _) => idx = *next,
+            Binding::Narrow(next, _, _) => idx = *next,
+            binding if let Some(next) = binding.forward_target() => idx = next,
             // Navigation selects one source at joins. An edit must not select one
             // branch or ignore imports carried over from another loop iteration.
             Binding::Phi(..) | Binding::LoopPhi(..) => return None,

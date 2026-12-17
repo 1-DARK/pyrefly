@@ -62,10 +62,8 @@ fn unambiguous_reference(transaction: &Transaction<'_>, handle: &Handle, referen
             return true;
         }
         match binding {
-            Binding::Forward(next)
-            | Binding::PromoteForward(next)
-            | Binding::ForwardToFirstUse(next)
-            | Binding::Narrow(next, _, _) => index = *next,
+            Binding::Narrow(next, _, _) => index = *next,
+            binding if let Some(next) = binding.forward_target() => index = next,
             Binding::Module(module)
                 if let (Key::ModuleAlias(..), Some(previous)) = (current_key, module.2) =>
             {

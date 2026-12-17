@@ -267,18 +267,12 @@ impl<'a> CapturedVariableVisitor<'a> {
 
     fn get_definition_from_forward(&self, idx: Idx<Key>) -> Option<FunctionRef> {
         let binding = self.module_context.answers_context.bindings().get(idx);
-        match binding {
-            Binding::Forward(definition_idx)
-            | Binding::PromoteForward(definition_idx)
-            | Binding::ForwardToFirstUse(definition_idx) => {
-                self.get_definition_from_idx(
-                    *definition_idx,
-                    /* seen */ SmallSet::new(),
-                    /* depth */ 0,
-                )
-            }
-            _ => None,
-        }
+        let definition_idx = binding.forward_target()?;
+        self.get_definition_from_idx(
+            definition_idx,
+            /* seen */ SmallSet::new(),
+            /* depth */ 0,
+        )
     }
 
     fn get_definition_from_idx(
@@ -305,10 +299,10 @@ impl<'a> CapturedVariableVisitor<'a> {
 
         let binding = self.module_context.answers_context.bindings().get(idx);
         match binding {
-            Binding::Forward(idx)
-            | Binding::PromoteForward(idx)
-            | Binding::ForwardToFirstUse(idx)
-            | Binding::Narrow(idx, _, _) => self.get_definition_from_idx(*idx, seen, depth),
+            Binding::Narrow(idx, _, _) => self.get_definition_from_idx(*idx, seen, depth),
+            binding if let Some(idx) = binding.forward_target() => {
+                self.get_definition_from_idx(idx, seen, depth)
+            }
             Binding::Phi(_, branches, _) => {
                 for branch in branches {
                     if let Some(function_ref) =

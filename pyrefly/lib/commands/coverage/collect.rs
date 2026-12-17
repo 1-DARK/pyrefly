@@ -551,11 +551,11 @@ fn parse_variables(
             | Binding::Import(..)
             | Binding::Function { .. }
             | Binding::ClassDef(..) => true,
-            Binding::Forward(i)
-            | Binding::PromoteForward(i)
-            | Binding::ForwardToFirstUse(i)
-            | Binding::Narrow(i, _, _) => involves_import_or_def(bindings, *i, seen),
+            Binding::Narrow(i, _, _) => involves_import_or_def(bindings, *i, seen),
             Binding::Gated(x) => involves_import_or_def(bindings, x.1, seen),
+            binding if let Some(i) = binding.forward_target() => {
+                involves_import_or_def(bindings, i, seen)
+            }
             Binding::Phi(_, branches, _) => branches
                 .iter()
                 .any(|b| involves_import_or_def(bindings, b.value_key, seen)),
@@ -1344,18 +1344,16 @@ fn cython_attr<'a>(bindings: &'a Bindings, expr: &'a Expr) -> Option<&'a str> {
             continue; // LoopPhi can be cyclic
         }
         let found = match (bindings.get(idx), attr) {
-            (
-                Binding::Forward(i)
-                | Binding::ForwardToFirstUse(i)
-                | Binding::PromoteForward(i)
-                | Binding::Narrow(i, _, _),
-                _,
-            ) => {
+            (Binding::Narrow(i, _, _), _) => {
                 pending.push(*i);
                 continue;
             }
             (Binding::Gated(x), _) => {
                 pending.push(x.1);
+                continue;
+            }
+            (binding, _) if let Some(i) = binding.forward_target() => {
+                pending.push(i);
                 continue;
             }
             (Binding::Phi(_, branches, _), _) => {

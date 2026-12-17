@@ -3465,9 +3465,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Binding::UnpackedValue(x) => self.target_value_range(self.bindings().get(x.source)),
             // Comprehension unpacking forwards to its iteration value, chained assignment shares
             // its right-hand side, and a sequence pattern narrows the match subject.
-            Binding::Forward(idx)
-            | Binding::MultiTargetAssign(_, idx, _, _)
-            | Binding::Narrow(idx, _, _) => self.target_value_range(self.bindings().get(*idx)),
+            Binding::MultiTargetAssign(_, idx, _, _) | Binding::Narrow(idx, _, _) => {
+                self.target_value_range(self.bindings().get(*idx))
+            }
+            binding if let Some(idx) = binding.forward_target() => {
+                self.target_value_range(self.bindings().get(idx))
+            }
             _ => None,
         }
     }
@@ -3918,15 +3921,16 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             .bindings()
             .read_target(ShortIdentifier::expr_name(name))
             .expect("a name read in a solved binding has a read");
-        while let Binding::Forward(next)
-        | Binding::ForwardToFirstUse(next)
-        | Binding::PromoteForward(next)
-        | Binding::Narrow(next, ..)
-        | Binding::Phi(JoinStyle::NarrowOf(next), ..) = self.bindings().get(idx)
-        {
-            idx = *next;
+        loop {
+            let binding = self.bindings().get(idx);
+            idx = match binding {
+                Binding::Narrow(next, ..) | Binding::Phi(JoinStyle::NarrowOf(next), ..) => *next,
+                binding => match binding.forward_target() {
+                    Some(next) => next,
+                    None => return idx,
+                },
+            };
         }
-        idx
     }
 
     pub(crate) fn solve_expectation(

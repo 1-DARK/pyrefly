@@ -110,11 +110,11 @@ pub(crate) fn find_definition_key_from(bindings: &Bindings, idx: Idx<Key>) -> Op
             Binding::IterableValueComprehension(..) | Binding::IterableValueLoop(..) => {
                 return Some(current_key);
             }
-            Binding::Forward(k)
-            | Binding::PromoteForward(k)
-            | Binding::ForwardToFirstUse(k)
-            | Binding::Narrow(k, _, _) => {
+            Binding::Narrow(k, _, _) => {
                 current_idx = *k;
+            }
+            binding if let Some(k) = binding.forward_target() => {
+                current_idx = k;
             }
             Binding::LoopPhi(phi) => current_idx = phi.entering,
             // A value that a join takes only where its path is live is defined where the value is.
@@ -159,9 +159,7 @@ pub(crate) fn create_intermediate_definition_from(
 
     while !gas.stop() {
         match current_binding {
-            Binding::Forward(k) | Binding::PromoteForward(k) | Binding::ForwardToFirstUse(k) => {
-                current_binding = bindings.get(*k)
-            }
+            binding if let Some(k) = binding.forward_target() => current_binding = bindings.get(k),
             Binding::Import(x) => {
                 return Some(IntermediateDefinition::NamedImport(
                     def_key.range(),

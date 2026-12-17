@@ -981,10 +981,13 @@ impl Bindings {
                         match self.table.types.1.get(source) {
                             Some(Binding::LambdaParameter(id, _)) => break Some(*id),
                             Some(
-                                Binding::Forward(parent)
-                                | Binding::Narrow(parent, ..)
+                                Binding::Narrow(parent, ..)
                                 | Binding::Phi(JoinStyle::NarrowOf(parent), ..),
                             ) => source = *parent,
+                            Some(Binding::PromoteForward(_)) => break None,
+                            Some(binding) if let Some(parent) = binding.forward_target() => {
+                                source = parent
+                            }
                             _ => break None,
                         }
                     };
@@ -1043,18 +1046,18 @@ impl Bindings {
     pub(crate) fn original_binding(&self, mut idx: Idx<Key>) -> Option<(Idx<Key>, &Binding)> {
         let mut gas = Gas::new(100);
         loop {
-            match self.get(idx) {
-                Binding::Forward(next)
-                | Binding::PromoteForward(next)
-                | Binding::ForwardToFirstUse(next)
-                | Binding::Phi(JoinStyle::NarrowOf(next), ..) => {
-                    if gas.stop() {
-                        return None;
-                    }
-                    idx = *next;
-                }
-                binding => return Some((idx, binding)),
+            let binding = self.get(idx);
+            let next = match binding {
+                Binding::Phi(JoinStyle::NarrowOf(next), ..) => *next,
+                binding => match binding.forward_target() {
+                    Some(next) => next,
+                    None => return Some((idx, binding)),
+                },
+            };
+            if gas.stop() {
+                return None;
             }
+            idx = next;
         }
     }
 
@@ -2715,11 +2718,8 @@ impl<'a> BindingsBuilder<'a> {
     /// Return an available parent binding when a wrapper preserves runtime identity.
     fn special_export_identity_parent(&self, binding: &Binding) -> Option<Idx<Key>> {
         match binding {
-            Binding::Forward(idx)
-            | Binding::PromoteForward(idx)
-            | Binding::ForwardToFirstUse(idx)
-            | Binding::Narrow(idx, ..)
-            | Binding::Phi(JoinStyle::NarrowOf(idx), ..) => Some(*idx),
+            Binding::Narrow(idx, ..) | Binding::Phi(JoinStyle::NarrowOf(idx), ..) => Some(*idx),
+            binding if let Some(idx) = binding.forward_target() => Some(idx),
             _ => None,
         }
     }
@@ -3427,13 +3427,6 @@ impl<'a> BindingsBuilder<'a> {
             seen.insert(current);
 
             match self.idx_to_binding(current) {
-                Some(
-                    Binding::Forward(target)
-                    | Binding::PromoteForward(target)
-                    | Binding::ForwardToFirstUse(target),
-                ) => {
-                    current = *target;
-                }
                 Some(Binding::NameAssign(na)) if na.def_idx.is_some() => {
                     return (current, Some((current, na.first_use.clone())));
                 }
@@ -3445,6 +3438,9 @@ impl<'a> BindingsBuilder<'a> {
                         (def_idx, Some(partial)) => (def_idx, Some(partial)),
                         (_, None) => (current, None),
                     };
+                }
+                Some(binding) if let Some(target) = binding.forward_target() => {
+                    current = target;
                 }
                 // An `except` clause or a `finally` body sees a value that its `try` statement
                 // held at its start through the join of the states where the body may raise, so
@@ -4151,11 +4147,9 @@ impl<'a> BindingsBuilder<'a> {
                     | Binding::Delete(_)
                     | Binding::ClearFacets(_),
                 ) => return false,
-                Some(
-                    Binding::Forward(next)
-                    | Binding::PromoteForward(next)
-                    | Binding::ForwardToFirstUse(next),
-                ) => pending.push((*next, test)),
+                Some(binding) if let Some(next) = binding.forward_target() => {
+                    pending.push((next, test))
+                }
                 Some(Binding::Narrow(base, ..)) => pending.push((*base, false)),
                 Some(Binding::Phi(JoinStyle::NarrowOf(base), branches, _)) => {
                     pending.push((*base, false));
@@ -4196,17 +4190,16 @@ impl<'a> BindingsBuilder<'a> {
         // Short circuit if there are too many forwards - it may mean there's a cycle.
         let mut original_binding = self.idx_to_binding(original_idx);
         let mut gas = Gas::new(100);
-        while let Some(
-            Binding::Forward(fwd_idx)
-            | Binding::PromoteForward(fwd_idx)
-            | Binding::ForwardToFirstUse(fwd_idx)
-            | Binding::Phi(JoinStyle::NarrowOf(fwd_idx), ..),
-        ) = original_binding
+        while let Some(binding) = original_binding
+            && let Some(fwd_idx) = match binding {
+                Binding::Phi(JoinStyle::NarrowOf(fwd_idx), ..) => Some(*fwd_idx),
+                binding => binding.forward_target(),
+            }
         {
             if gas.stop() {
                 return None;
             } else {
-                original_idx = *fwd_idx;
+                original_idx = fwd_idx;
                 original_binding = self.idx_to_binding(original_idx);
             }
         }

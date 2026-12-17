@@ -111,9 +111,7 @@ mod impl_ {
         let mut seen = SmallSet::new();
         while seen.insert(current) {
             match bindings.get(current) {
-                Binding::Forward(next)
-                | Binding::PromoteForward(next)
-                | Binding::ForwardToFirstUse(next) => current = *next,
+                binding if let Some(next) = binding.forward_target() => current = next,
                 Binding::Narrow(prior, op, _) => {
                     let Key::Narrow(x) = bindings.idx_to_key(current) else {
                         break;
@@ -150,10 +148,8 @@ mod impl_ {
                 return Some(*short_identifier);
             }
             match bindings.get(current) {
-                Binding::Forward(next)
-                | Binding::PromoteForward(next)
-                | Binding::ForwardToFirstUse(next)
-                | Binding::Narrow(next, ..) => current = *next,
+                Binding::Narrow(next, ..) => current = *next,
+                binding if let Some(next) = binding.forward_target() => current = next,
                 Binding::LoopPhi(phi) => current = phi.entering,
                 // A value that a join takes only where its path is live is defined where the
                 // value is.

@@ -267,9 +267,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     fn binding_origin(&self, mut idx: Idx<Key>) -> &Binding {
         for _ in 0..16 {
             match self.bindings().get(idx) {
-                Binding::Forward(inner)
-                | Binding::PromoteForward(inner)
-                | Binding::ForwardToFirstUse(inner) => idx = *inner,
+                binding if let Some(inner) = binding.forward_target() => idx = inner,
                 binding => return binding,
             }
         }
