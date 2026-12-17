@@ -362,6 +362,8 @@ pub(crate) enum SpecializationKind {
     EffectiveBase,
     /// The read, assignment and override types of a field.
     Field,
+    /// A file field also retains its stored value type for queries.
+    FileField,
     /// Guaranteed additional instance fields, stored as a `Type::AnonymousTypedDict`.
     InstanceFields,
     /// The source, explicit output type and default of a Django expression.
@@ -377,6 +379,7 @@ impl SpecializationKind {
             | Self::EffectiveBase
             | Self::InstanceFields => 1,
             Self::Field | Self::DjangoExpression => 3,
+            Self::FileField => 4,
         }
     }
 }
@@ -401,6 +404,7 @@ impl Visit<Type> for TArgs {
                 SpecializationKind::PartialMethod
                 | SpecializationKind::TargetPkType
                 | SpecializationKind::Field
+                | SpecializationKind::FileField
                 | SpecializationKind::InstanceFields
                 | SpecializationKind::DjangoExpression,
             ) => specialization.iter().for_each(|ty| ty.visit(f)),
@@ -429,6 +433,7 @@ impl VisitMut<Type> for TArgs {
                 SpecializationKind::PartialMethod
                 | SpecializationKind::TargetPkType
                 | SpecializationKind::Field
+                | SpecializationKind::FileField
                 | SpecializationKind::InstanceFields
                 | SpecializationKind::DjangoExpression,
             ) => specialization.iter_mut().for_each(|ty| ty.visit_mut(f)),
@@ -531,6 +536,15 @@ impl TArgs {
                     get_type,
                     set_type,
                     override_type,
+                    query_type: get_type,
+                }
+            }
+            (SpecializationKind::FileField, [get_type, set_type, override_type, query_type]) => {
+                DjangoSpecialization::Field {
+                    get_type,
+                    set_type,
+                    override_type,
+                    query_type,
                 }
             }
             (SpecializationKind::InstanceFields, [_]) => return None,
@@ -3151,6 +3165,7 @@ mod tests {
             Type::None,
             t.clone(),
             Type::None,
+            None,
         );
         assert!(field.targs().is_empty());
         assert!(matches!(

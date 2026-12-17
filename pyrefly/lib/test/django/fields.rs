@@ -166,6 +166,49 @@ assert_type(Contact.address.field.max_length, int | None)
 "#,
 );
 
+django_testcase!(
+    test_file_field_access,
+    r#"
+from typing import assert_type
+from django.db import models
+from django.db.models.fields.files import FieldFile, FileDescriptor, ImageFieldFile
+
+class CustomFieldFile(FieldFile):
+    pass
+
+class CustomFileField(models.FileField):
+    attr_class = CustomFieldFile
+
+class TypedFileField[_GT](models.FileField):
+    pass
+
+class Document(models.Model):
+    pdf = models.FileField(null=True)
+    image = models.ImageField(null=True)
+    attachment = models.FileField()
+    thumbnail = models.ImageField()
+    custom = CustomFileField(null=True)
+    typed = TypedFileField[CustomFieldFile](null=True)
+    pages = models.IntegerField(null=True)
+
+def update(document: Document) -> None:
+    assert_type(Document.pdf, FileDescriptor)
+    assert_type(document.pdf, FieldFile)
+    assert_type(document.pdf.path, str)
+    assert_type(document.image, ImageFieldFile)
+    assert_type(document.attachment, FieldFile)
+    assert_type(document.thumbnail, ImageFieldFile)
+    assert_type(document.custom, CustomFieldFile)
+    assert_type(document.typed, CustomFieldFile)
+    assert_type(document.pages, int | None)
+
+    document.pdf = None
+    assert_type(document.pdf, FieldFile)
+    document.pdf = "document.pdf"
+    assert_type(document.pdf, FieldFile)
+"#,
+);
+
 // https://github.com/pyrefly-org/pyrefly/issues/5322
 django_testcase!(
     test_field_expression_assignment,

@@ -101,6 +101,8 @@ const MANYRELATEDMANAGER: Name = Name::new_static("ManyRelatedManager");
 const SYMMETRICAL: Name = Name::new_static("symmetrical");
 const AS_MANAGER: Name = Name::new_static("as_manager");
 const FROM_QUERYSET: Name = Name::new_static("from_queryset");
+const DESCRIPTOR_CLASS: Name = Name::new_static("descriptor_class");
+const ATTR_CLASS: Name = Name::new_static("attr_class");
 
 /// Find a keyword argument by name and return its value expression.
 fn find_keyword<'a>(call_expr: &'a ExprCall, name: &Name) -> Option<&'a Expr> {
@@ -734,9 +736,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 }
                 let ty = if let Type::ClassType(model) = &base
                     && let Some(field) = self.get_class_member(model.class_object(), &name)
-                    && let Some((get_type, _)) = self.django_field_instance_types(&field.ty())
+                    && let Some(query_type) = self.django_field_query_type(&field.ty())
                 {
-                    get_type
+                    query_type
                 } else {
                     if !self.has_attr(&base, &name) {
                         // Default reverse query names omit the accessor's `_set` suffix.
@@ -902,11 +904,21 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 let Type::ClassType(field) = self.solver().force(member.clone(), self) else {
                     unreachable!("forcing a field instance preserves its class type")
                 };
-                let override_type = if !infer_arguments
-                    && field.targs().iter_paired().any(|(param, arg)| {
-                        param.name().as_str() == "_ST"
-                            && !matches!(arg, Type::Any(AnyStyle::Implicit))
-                    }) {
+                let is_explicit = |name: &str| {
+                    !infer_arguments
+                        && field.targs().iter_paired().any(|(param, arg)| {
+                            param.name().as_str() == name
+                                && !matches!(arg, Type::Any(AnyStyle::Implicit))
+                        })
+                };
+                let (get_type, query_type) = if !is_explicit("_GT")
+                    && let Some(wrapper) = self.django_file_field_read_type(field.class_object())
+                {
+                    (wrapper, Some(get_type))
+                } else {
+                    (get_type, None)
+                };
+                let override_type = if is_explicit("_ST") {
                     set_type.clone()
                 } else {
                     get_type.clone()
@@ -917,13 +929,40 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     set_type.clone(),
                     infer_arguments,
                 );
-                self.heap
-                    .mk_class_type(field.with_django_field(get_type, set_type, override_type))
+                self.heap.mk_class_type(field.with_django_field(
+                    get_type,
+                    set_type,
+                    override_type,
+                    query_type,
+                ))
             } else {
                 get_type
             }
         });
         (specialized != *ty).then_some(specialized)
+    }
+
+    /// SQL expressions use the stored value, before any file descriptor wraps it.
+    fn django_field_query_type(&self, ty: &Type) -> Option<Type> {
+        match ty {
+            Type::ClassType(cls) => match cls.django_specialization()? {
+                DjangoSpecialization::Field { query_type, .. } => Some(query_type.clone()),
+                _ => None,
+            },
+            Type::Union(_) => {
+                let mut found = false;
+                let result = self.distribute_over_union(ty, |member| {
+                    if let Some(query_type) = self.django_field_query_type(member) {
+                        found = true;
+                        query_type
+                    } else {
+                        member.clone()
+                    }
+                });
+                found.then_some(result)
+            }
+            _ => None,
+        }
     }
 
     /// Resolve constructed fields to their instance read and assignment contracts.
@@ -964,6 +1003,37 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             }
             _ => None,
         }
+    }
+
+    /// Django wraps stored file names, including `None`, when a model attribute is read.
+    fn django_file_field_read_type(&self, field: &Class) -> Option<Type> {
+        let mro = self.get_mro_for_class(field);
+        let default = iter::once(field.known())
+            .chain(mro.ancestors_no_object().iter().map(ClassType::known))
+            .find_map(|known| match known {
+                Some(KnownClass::DjangoFileField) => Some("FieldFile"),
+                Some(KnownClass::DjangoImageField) => Some("ImageFieldFile"),
+                _ => None,
+            })?;
+        if let Some(member) = self.get_class_member_with_defining_class(field, &DESCRIPTOR_CLASS)
+            && !matches!(
+                member.defining_class.known(),
+                Some(KnownClass::DjangoFileField | KnownClass::DjangoImageField)
+            )
+        {
+            return None;
+        }
+        if let Some(member) = self.get_class_member(field, &ATTR_CLASS)
+            && let Some((_, ty)) = self.unwrap_class_object_silently(&member.ty())
+        {
+            return Some(ty);
+        }
+        // Older django-stubs omit the built-in attr_class declarations.
+        let wrapper = self.try_get_from_export(
+            ModuleName::from_str("django.db.models.fields.files"),
+            Name::new_static(default),
+        )?;
+        self.unwrap_class_object_silently(wrapper).map(|(_, ty)| ty)
     }
 
     /// Return the read and assignment types of a Django field.
@@ -1386,6 +1456,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 get_type,
                 set_type,
                 override_type,
+                ..
             } => {
                 if name == &dunder::GET {
                     if let Some(field) = self.get_class_member(cls.class_object(), name) {

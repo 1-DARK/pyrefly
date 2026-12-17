@@ -649,11 +649,12 @@ pub enum DjangoSpecialization<'a> {
     /// The effective base of a strict subclass of a Django manager or queryset.
     EffectiveBase(&'a ClassType),
     /// The types of a model field: what reading it from a model instance gives, what assigning
-    /// it accepts, and what an override in a subclass must accept.
+    /// it accepts, what an override in a subclass must accept, and what a query returns.
     Field {
         get_type: &'a Type,
         set_type: &'a Type,
         override_type: &'a Type,
+        query_type: &'a Type,
     },
     /// Expression sources, an explicit output type and a default. `None` marks an absent
     /// output type or default. All expressions store their sources as a tuple.
@@ -770,14 +771,24 @@ impl ClassType {
 
     /// Attach the types of a model field. The caller checks that the class inherits from
     /// Django's `Field`, which needs the class's MRO.
-    pub fn with_django_field(self, get_type: Type, set_type: Type, override_type: Type) -> Self {
-        Self(
-            self.0,
-            self.1.with_specialization(
+    pub fn with_django_field(
+        self,
+        get_type: Type,
+        set_type: Type,
+        override_type: Type,
+        query_type: Option<Type>,
+    ) -> Self {
+        let targs = match query_type {
+            Some(query_type) => self.1.with_specialization(
+                SpecializationKind::FileField,
+                [get_type, set_type, override_type, query_type],
+            ),
+            None => self.1.with_specialization(
                 SpecializationKind::Field,
                 [get_type, set_type, override_type],
             ),
-        )
+        };
+        Self(self.0, targs)
     }
 
     /// Attach additional, guaranteed read-write instance fields. This specialization does not
