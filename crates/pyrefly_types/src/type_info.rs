@@ -7,10 +7,10 @@
 
 use std::fmt;
 use std::fmt::Display;
-use std::mem;
 use std::slice;
 use std::sync::Arc;
 
+use itertools::Either;
 use itertools::Itertools;
 use pyrefly_derive::TypeEq;
 use pyrefly_derive::Visit;
@@ -21,7 +21,9 @@ use pyrefly_util::display::Fmt;
 use pyrefly_util::visit::Visit;
 use pyrefly_util::visit::VisitMut;
 use ruff_python_ast::name::Name;
+use starlark_map::Hashed;
 use starlark_map::small_map::SmallMap;
+use starlark_map::small_set::SmallSet;
 use starlark_map::smallmap;
 use vec1::Vec1;
 
@@ -204,7 +206,7 @@ impl WrittenFacets {
 #[derive(Debug, Clone, PartialEq, Eq, Visit, VisitMut, TypeEq)]
 pub struct TypeInfo {
     ty: Type,
-    facets: Option<Box<NarrowedFacets>>,
+    facets: Option<NarrowedFacets>,
 }
 
 impl TypeInfo {
@@ -228,9 +230,7 @@ impl TypeInfo {
 
     pub fn record_key_completion(&mut self, facets: &Vec1<FacetKind>, ty: Option<Type>) {
         if let Some((facet, rest)) = facets.as_slice().split_first() {
-            let narrowed = self
-                .facets
-                .get_or_insert_with(|| Box::new(NarrowedFacets::default()));
+            let narrowed = self.facets.get_or_insert_with(NarrowedFacets::default);
             narrowed.ensure_completion_path(facet, rest, ty);
         }
     }
@@ -238,7 +238,7 @@ impl TypeInfo {
     /// Record that the facet chain `facets` is known to be present, without a narrowed value.
     pub fn record_present(&mut self, facets: &Vec1<FacetKind>) {
         self.facets
-            .get_or_insert_with(|| Box::new(NarrowedFacets::default()))
+            .get_or_insert_with(NarrowedFacets::default)
             .record_present(facets);
     }
 
@@ -266,11 +266,11 @@ impl TypeInfo {
             Some(NarrowedFacet::Leaf(ty)) => Self::of_ty(ty.clone()),
             Some(NarrowedFacet::WithoutRoot { facets, .. }) => Self {
                 ty: fallback(),
-                facets: Some(Box::new(facets.clone())),
+                facets: Some(facets.clone()),
             },
             Some(NarrowedFacet::WithRoot(ty, narrowed_facets)) => Self {
                 ty: ty.clone(),
-                facets: Some(Box::new(narrowed_facets.clone())),
+                facets: Some(narrowed_facets.clone()),
             },
         }
     }
@@ -306,7 +306,7 @@ impl TypeInfo {
             n => {
                 let (tys, facets_branches): (Vec<Type>, Vec<Option<NarrowedFacets>>) = branches
                     .into_iter()
-                    .map(|TypeInfo { ty, facets }| (ty, facets.map(|x| *x)))
+                    .map(|TypeInfo { ty, facets }| (ty, facets))
                     .unzip();
                 // A join of narrows keeps an unchanged error-derived `Any` rather than adding
                 // concrete alternatives to it. The joins of facets do not use this rule.
@@ -343,7 +343,7 @@ impl TypeInfo {
                         is_subset_eq,
                         env,
                         join_style.as_ref().map(|base| FacetsBase {
-                            narrowed: base.info.facets.as_ref().map(|f| f.as_ref().clone()),
+                            narrowed: base.info.facets.clone(),
                             flow: base,
                         }),
                         written,
@@ -353,10 +353,7 @@ impl TypeInfo {
                     // at least one branch had empty facets, we should drop facets from the join
                     None
                 };
-                Self {
-                    ty,
-                    facets: facets.map(Box::new),
-                }
+                Self { ty, facets }
             }
         }
     }
@@ -368,11 +365,7 @@ impl TypeInfo {
             if let Some(narrowed_facets) = &mut self.facets {
                 narrowed_facets.add_narrow(facet, more_facets, ty);
             } else {
-                self.facets = Some(Box::new(NarrowedFacets::of_narrow(
-                    facet.clone(),
-                    more_facets,
-                    ty,
-                )));
+                self.facets = Some(NarrowedFacets::of_narrow(facet.clone(), more_facets, ty));
             }
         } else {
             unreachable!(
@@ -391,11 +384,7 @@ impl TypeInfo {
                 narrowed_facets.update_for_assignment(facet, more_facets, ty);
             } else if let Some(ty) = ty {
                 // If there is no existing narrow and a Type is available, we should create a narrow.
-                self.facets = Some(Box::new(NarrowedFacets::of_narrow(
-                    facet.clone(),
-                    more_facets,
-                    ty,
-                )));
+                self.facets = Some(NarrowedFacets::of_narrow(facet.clone(), more_facets, ty));
             } // ... else we have no type nor an existing narrow, nothing to do
         } else {
             unreachable!(
@@ -420,7 +409,6 @@ impl TypeInfo {
     pub fn key_facets_at(&self, prefix: &[FacetKind]) -> Vec<(String, Option<Type>)> {
         fn collect_keys(facets: &NarrowedFacets) -> Vec<(String, Option<Type>)> {
             facets
-                .0
                 .iter()
                 .filter_map(|(facet, narrowed)| {
                     if let FacetKind::Key(key) = facet {
@@ -444,7 +432,7 @@ impl TypeInfo {
             prefix: &[FacetKind],
         ) -> Option<&'a NarrowedFacets> {
             for facet in prefix {
-                let narrowed = current.0.get(facet)?;
+                let narrowed = current.get(facet)?;
                 match narrowed {
                     NarrowedFacet::Leaf(_) => return None,
                     NarrowedFacet::WithRoot(_, nested) => {
@@ -461,8 +449,8 @@ impl TypeInfo {
         match &self.facets {
             Some(facets) => {
                 if prefix.is_empty() {
-                    collect_keys(facets.as_ref())
-                } else if let Some(target) = descend(facets.as_ref(), prefix) {
+                    collect_keys(facets)
+                } else if let Some(target) = descend(facets, prefix) {
                     collect_keys(target)
                 } else {
                     Vec::new()
@@ -489,6 +477,31 @@ impl TypeInfo {
         Arc::unwrap_or_clone(self)
     }
 
+    /// Visit the types that are new in this `TypeInfo`: its type, and the facets in the layers that
+    /// were created since the facets it starts from were sealed (see `TypeInfo::seal`).
+    pub fn visit_fresh<'a>(&'a self, f: &mut dyn FnMut(&'a Type)) {
+        f(&self.ty);
+        if let Some(facets) = &self.facets {
+            facets.visit_fresh(f);
+        }
+    }
+
+    /// Like `visit_fresh`, mutably.
+    pub fn visit_fresh_mut(&mut self, f: &mut dyn FnMut(&mut Type)) {
+        f(&mut self.ty);
+        if let Some(facets) = &mut self.facets {
+            facets.visit_fresh_mut(f);
+        }
+    }
+
+    /// Record that the types that `visit_fresh` visits have been processed for an answer: pinned,
+    /// expanded and sanitized. A `TypeInfo` that starts from this one visits only what it adds.
+    pub fn seal(&mut self) {
+        if let Some(facets) = &mut self.facets {
+            facets.seal();
+        }
+    }
+
     fn get_at_facet(&self, facet: &FacetKind) -> Option<&NarrowedFacet> {
         if let Some(narrowed_facets) = &self.facets {
             narrowed_facets.get(facet)
@@ -503,7 +516,6 @@ impl TypeInfo {
             return Vec::new();
         };
         facets
-            .0
             .iter()
             .filter_map(|(kind, _)| match kind {
                 FacetKind::Attribute(name) => self.type_at_facet(kind).map(|ty| (name, ty)),
@@ -540,63 +552,310 @@ impl<'e> DisplayWith<dyn TypeEnv + 'e> for TypeInfo {
     }
 }
 
-/// Limit on the size of [NarrowedFacets].
+/// The facets one level down.
 ///
-/// In order to avoid O(n^2) performance of things like x.a = 1; x.b = 2 ....
-/// we cap the number of facets at one level.
+/// A narrow or a write of one facet of a value starts from the facets of the value before it, and
+/// every binding's answer holds its own facets. To keep that cheap when a value has many facets,
+/// the facets are a chain of layers: a narrow or write of a facet adds a layer that holds only the
+/// facets it changes, on top of the layers it starts from, which it shares. A chain with few facets
+/// is kept in one layer, and a chain deeper than [MAX_FACET_LAYERS] is flattened into one layer, so
+/// a lookup walks a bounded number of layers.
 ///
-/// Note that we don't cap the overall size of a [TypeInfo], merely the fanout at
-/// each level. We may need to cap the overall size, if that becomes a problem.
-const NARROWED_FACETS_LIMIT: usize = 50;
+/// A layer is sealed once the types in it, including the nested facets of its entries, have been
+/// processed as part of an answer (see `TypeInfo::seal`): `TypeInfo::visit_fresh` and
+/// `TypeInfo::visit_fresh_mut` visit only the layers above the sealed ones, at every level of
+/// nested facets, which are the ones a binding created.
+#[derive(Clone)]
+struct NarrowedFacets(Arc<FacetLayer>);
 
-/// The facets one level down, bounded by [NARROWED_FACETS_LIMIT].
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct NarrowedFacets(SmallMap<FacetKind, NarrowedFacet>);
+/// A chain with at most this many facets is kept in one layer.
+const SMALL_FACETS: usize = 16;
 
-/// Facets are kept in the order they were narrowed in, which follows the order in which the
-/// bindings that narrow them are solved, so they compare equal in any order, as `PartialEq` does.
-impl TypeEq for NarrowedFacets {
-    fn type_eq(&self, other: &Self, ctx: &mut TypeEqCtx) -> bool {
-        self.0.len() == other.0.len()
-            && self.0.iter().all(|(facet, narrowed)| {
-                other
-                    .0
-                    .get(facet)
-                    .is_some_and(|other| narrowed.type_eq(other, ctx))
-            })
-    }
+/// A chain is flattened into one layer before it gets deeper than this.
+const MAX_FACET_LAYERS: u32 = 32;
+
+#[derive(Clone)]
+struct FacetLayer {
+    /// The facets this layer sets, in the order they were first set. `None` removes a facet that a
+    /// layer below has.
+    own: SmallMap<FacetKind, Option<NarrowedFacet>>,
+    /// The layer below, if any.
+    below: Option<NarrowedFacets>,
+    /// The number of layers below.
+    depth: u32,
+    /// The number of facets in this layer and the layers below.
+    len: usize,
+    /// Whether the types in this layer and the layers below have been processed.
+    sealed: bool,
 }
 
 impl Default for NarrowedFacets {
     fn default() -> Self {
-        Self(SmallMap::new())
+        Self::of_entries(SmallMap::new())
+    }
+}
+
+impl fmt::Debug for NarrowedFacets {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let entries: SmallMap<_, _> = self.iter().collect();
+        f.debug_tuple("NarrowedFacets").field(&entries).finish()
+    }
+}
+
+impl PartialEq for NarrowedFacets {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+            || (self.len() == other.len()
+                && self
+                    .iter()
+                    .all(|(facet, value)| other.get(facet) == Some(value)))
+    }
+}
+
+impl Eq for NarrowedFacets {}
+
+/// Like `PartialEq`, ignores the order of the facets, which follows the order in which the bindings
+/// that narrow them are solved and depends on how the layers were built.
+impl TypeEq for NarrowedFacets {
+    fn type_eq(&self, other: &Self, ctx: &mut TypeEqCtx) -> bool {
+        self.len() == other.len()
+            && self.iter().all(|(facet, value)| {
+                other
+                    .get(facet)
+                    .is_some_and(|other_value| value.type_eq(other_value, ctx))
+            })
     }
 }
 
 impl NarrowedFacets {
-    fn insert(&mut self, facet: FacetKind, value: NarrowedFacet) {
-        // Only insert if there is space, or if the key is already present (so we overwrite)
-        if self.0.len() < NARROWED_FACETS_LIMIT || self.0.contains_key(&facet) {
-            self.0.insert(facet, value);
+    /// A single unsealed layer with `entries`.
+    fn of_entries(entries: SmallMap<FacetKind, NarrowedFacet>) -> Self {
+        Self(Arc::new(FacetLayer {
+            len: entries.len(),
+            own: entries.into_iter().map(|(k, v)| (k, Some(v))).collect(),
+            below: None,
+            depth: 0,
+            sealed: false,
+        }))
+    }
+
+    fn len(&self) -> usize {
+        self.0.len
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.len == 0
+    }
+
+    fn get(&self, facet: &FacetKind) -> Option<&NarrowedFacet> {
+        let facet = Hashed::new(facet);
+        let mut layer = &self.0;
+        loop {
+            if let Some(entry) = layer.own.get_hashed(facet) {
+                return entry.as_ref();
+            }
+            layer = &layer.below.as_ref()?.0;
+        }
+    }
+
+    /// The facets, in the order they were first recorded.
+    fn iter(&self) -> impl Iterator<Item = (&FacetKind, &NarrowedFacet)> {
+        if self.0.below.is_none() {
+            return Either::Left(
+                self.0
+                    .own
+                    .iter()
+                    .filter_map(|(facet, entry)| Some((facet, entry.as_ref()?))),
+            );
+        }
+        let mut layers = Vec::with_capacity(self.0.depth as usize + 1);
+        let mut layer = Some(self);
+        while let Some(facets) = layer {
+            layers.push(&facets.0);
+            layer = facets.0.below.as_ref();
+        }
+        let mut merged: SmallMap<&FacetKind, &NarrowedFacet> = SmallMap::with_capacity(self.len());
+        for layer in layers.into_iter().rev() {
+            for (facet, entry) in layer.own.iter_hashed() {
+                match entry {
+                    Some(entry) => {
+                        merged
+                            .insert_hashed(Hashed::new_unchecked(facet.hash(), facet.key()), entry);
+                    }
+                    None => {
+                        merged
+                            .shift_remove_hashed(Hashed::new_unchecked(facet.hash(), facet.key()));
+                    }
+                }
+            }
+        }
+        Either::Right(merged.into_iter())
+    }
+
+    /// The facets in one layer, with `sealed`.
+    fn flattened(&self, sealed: bool) -> Self {
+        let mut layers = Vec::with_capacity(self.0.depth as usize + 1);
+        let mut layer = Some(self);
+        while let Some(facets) = layer {
+            layers.push(&facets.0);
+            layer = facets.0.below.as_ref();
+        }
+        let mut own: SmallMap<FacetKind, Option<NarrowedFacet>> =
+            SmallMap::with_capacity(self.len());
+        for layer in layers.into_iter().rev() {
+            for (facet, entry) in layer.own.iter_hashed() {
+                match entry {
+                    Some(_) => {
+                        own.insert_hashed(facet.cloned(), entry.clone());
+                    }
+                    None => {
+                        own.shift_remove_hashed(facet);
+                    }
+                }
+            }
+        }
+        Self(Arc::new(FacetLayer {
+            len: own.len(),
+            own,
+            below: None,
+            depth: 0,
+            sealed,
+        }))
+    }
+
+    /// A layer that a change can be made in: the top layer if it is unsealed and not shared, or else
+    /// a new one, on top of this chain or of a flattened copy of it.
+    fn top_mut(&mut self) -> &mut FacetLayer {
+        let reuse = !self.0.sealed && Arc::get_mut(&mut self.0).is_some();
+        if !reuse {
+            let len = self.len();
+            *self = if len <= SMALL_FACETS && self.0.below.is_none() {
+                let mut layer = (*self.0).clone();
+                layer.sealed = false;
+                Self(Arc::new(layer))
+            } else if len <= SMALL_FACETS {
+                self.flattened(false)
+            } else {
+                let below = if self.0.depth + 1 >= MAX_FACET_LAYERS {
+                    self.flattened(self.0.sealed)
+                } else {
+                    self.clone()
+                };
+                Self(Arc::new(FacetLayer {
+                    own: SmallMap::new(),
+                    depth: below.0.depth + 1,
+                    len,
+                    below: Some(below),
+                    sealed: false,
+                }))
+            };
+        }
+        Arc::get_mut(&mut self.0).expect("the top layer is not shared")
+    }
+
+    /// Change the entry of `facet` to what `update` returns given its current entry, if any. Every
+    /// change to the facets goes through here.
+    fn update(
+        &mut self,
+        facet: &FacetKind,
+        update: impl FnOnce(Option<NarrowedFacet>) -> Option<NarrowedFacet>,
+    ) {
+        // When the top layer can be changed in place and holds the entry, take the entry out of it
+        // rather than copy it, so that the entry's nested facets are not shared with a copy and can
+        // change in place too. The layer holds a removal until the new entry replaces it.
+        let taken = match Arc::get_mut(&mut self.0) {
+            Some(layer) if !layer.sealed => layer.own.get_mut(facet).map(Option::take),
+            _ => None,
+        };
+        let current = match taken {
+            Some(entry) => entry,
+            None => self.get(facet).cloned(),
+        };
+        let existed = current.is_some();
+        let new = update(current);
+        if !existed && new.is_none() {
+            return;
+        }
+        let exists = new.is_some();
+        let layer = self.top_mut();
+        let below_has = layer
+            .below
+            .as_ref()
+            .is_some_and(|below| below.get(facet).is_some());
+        if new.is_none() && !below_has {
+            layer.own.shift_remove(facet);
+        } else {
+            layer.own.insert(facet.clone(), new);
+        }
+        layer.len = layer.len + usize::from(exists) - usize::from(existed);
+    }
+
+    /// Mark the layers created since the last seal as processed, together with the nested facets of
+    /// their entries. Only sealed layers lie below a sealed layer, so the unsealed layers are sealed
+    /// from the bottom up, and none of them is sealed if one of them is shared.
+    fn seal(&mut self) {
+        if self.0.sealed {
+            return;
+        }
+        let Some(layer) = Arc::get_mut(&mut self.0) else {
+            return;
+        };
+        if let Some(below) = &mut layer.below {
+            below.seal();
+            if !below.0.sealed {
+                return;
+            }
+        }
+        for entry in layer.own.values_mut().flatten() {
+            entry.seal();
+        }
+        layer.sealed = true;
+    }
+
+    /// Visit the types in the layers above the sealed ones, and in the same way the nested facets of
+    /// their entries.
+    fn visit_fresh<'a>(&'a self, f: &mut dyn FnMut(&'a Type)) {
+        let mut layer = Some(self);
+        while let Some(facets) = layer
+            && !facets.0.sealed
+        {
+            for entry in facets.0.own.values().flatten() {
+                entry.visit_fresh(f);
+            }
+            layer = facets.0.below.as_ref();
+        }
+    }
+
+    /// Like `visit_fresh`, mutably.
+    fn visit_fresh_mut(&mut self, f: &mut dyn FnMut(&mut Type)) {
+        if self.0.sealed {
+            return;
+        }
+        let layer = Arc::make_mut(&mut self.0);
+        for entry in layer.own.values_mut().flatten() {
+            entry.visit_fresh_mut(f);
+        }
+        if let Some(below) = &mut layer.below {
+            below.visit_fresh_mut(f);
         }
     }
 
     /// Returns true if this facets structure has any content that would be displayed.
     /// Empty `WithoutRoot` entries don't contribute to display output.
     fn has_displayable_content(&self) -> bool {
-        self.0.iter().any(|(_, value)| match value {
+        self.iter().any(|(_, value)| match value {
             NarrowedFacet::Leaf(_) | NarrowedFacet::WithRoot(_, _) => true,
             NarrowedFacet::WithoutRoot { facets, .. } => facets.has_displayable_content(),
         })
     }
 
     fn add_narrow(&mut self, facet: &FacetKind, more_facets: &[FacetKind], ty: Type) {
-        match self.0.get_mut(facet) {
-            Some(narrowed_facet) => {
-                narrowed_facet.add_narrow(more_facets, ty);
-            }
-            None => self.insert(facet.clone(), NarrowedFacet::new(more_facets, ty)),
-        };
+        self.update(facet, |current| {
+            Some(match current {
+                Some(narrowed_facet) => narrowed_facet.with_narrow(more_facets, ty),
+                None => NarrowedFacet::new(more_facets, ty),
+            })
+        });
     }
 
     fn record_present(&mut self, facets: &Vec1<FacetKind>) {
@@ -607,27 +866,38 @@ impl NarrowedFacets {
     }
 
     fn record_present_at(&mut self, facet: &FacetKind, rest: &[FacetKind]) {
-        self.0
-            .entry(facet.clone())
-            .or_insert_with(|| NarrowedFacet::WithoutRoot {
+        self.update(facet, |current| {
+            let narrowed_facet = current.unwrap_or(NarrowedFacet::WithoutRoot {
                 completion_ty: None,
                 facets: NarrowedFacets::default(),
                 present: false,
-            })
-            .record_present(rest);
+            });
+            Some(narrowed_facet.with_present(rest))
+        });
     }
 
     fn clear_index_narrows(&mut self, facets: &[FacetKind]) {
         match facets {
             [] => {
-                self.0.retain(|k, _| !k.invalidate_on_unknown_assignment());
-            }
-            [facet, more_facets @ ..] => match self.0.get_mut(facet) {
-                Some(narrowed_facet) => {
-                    narrowed_facet.clear_index_narrows(more_facets);
+                let cleared = self
+                    .iter()
+                    .filter(|(facet, _)| facet.invalidate_on_unknown_assignment())
+                    .map(|(facet, _)| facet.clone())
+                    .collect::<Vec<_>>();
+                for facet in cleared {
+                    self.update(&facet, |_| None);
                 }
-                _ => {}
-            },
+            }
+            [facet, more_facets @ ..] => {
+                if self.get(facet).is_some() {
+                    self.update(facet, |current| {
+                        current.map(|mut narrowed_facet| {
+                            narrowed_facet.clear_index_narrows(more_facets);
+                            narrowed_facet
+                        })
+                    })
+                }
+            }
         }
     }
 
@@ -638,39 +908,29 @@ impl NarrowedFacets {
         ty: Option<Type>,
     ) {
         match more_facets {
-            [] => {
-                if let Some(ty) = ty {
-                    self.insert(facet.clone(), NarrowedFacet::new(more_facets, ty));
-                } else {
-                    self.0.shift_remove(facet);
-                }
-            }
+            [] => self.update(facet, |_| ty.map(|ty| NarrowedFacet::new(more_facets, ty))),
             [next_facet, remaining_facets @ ..] => {
-                if let Some(narrowed_facet) = self.0.get_mut(facet) {
-                    match narrowed_facet {
-                        NarrowedFacet::Leaf(..) if let Some(ty) = ty => {
-                            narrowed_facet.add_narrow(more_facets, ty);
-                        }
-                        NarrowedFacet::Leaf(..) => {}
-                        NarrowedFacet::WithoutRoot { facets, .. }
-                        | NarrowedFacet::WithRoot(_, facets) => {
-                            facets.update_for_assignment(next_facet, remaining_facets, ty);
-                        }
+                self.update(facet, |mut current| match current {
+                    Some(narrowed_facet @ NarrowedFacet::Leaf(..)) => Some(match ty {
+                        Some(ty) => narrowed_facet.with_narrow(more_facets, ty),
+                        None => narrowed_facet,
+                    }),
+                    Some(
+                        NarrowedFacet::WithoutRoot { ref mut facets, .. }
+                        | NarrowedFacet::WithRoot(_, ref mut facets),
+                    ) => {
+                        facets.update_for_assignment(next_facet, remaining_facets, ty);
+                        current
                     }
-                } else if let Some(ty) = ty {
-                    self.insert(facet.clone(), NarrowedFacet::new(more_facets, ty));
-                }
-                // ... else there is no existing narrow and no narrow type, so do nothing.
+                    // There is no existing narrow and no narrow type, so do nothing.
+                    None => ty.map(|ty| NarrowedFacet::new(more_facets, ty)),
+                })
             }
         }
     }
 
-    fn get(&self, facet: &FacetKind) -> Option<&NarrowedFacet> {
-        self.0.get(facet)
-    }
-
     fn of_narrow(facet: FacetKind, more_facets: &[FacetKind], ty: Type) -> Self {
-        Self(smallmap! {facet => NarrowedFacet::new(more_facets, ty)})
+        Self::of_entries(smallmap! {facet => NarrowedFacet::new(more_facets, ty)})
     }
 
     fn ensure_completion_path(
@@ -679,29 +939,36 @@ impl NarrowedFacets {
         rest: &[FacetKind],
         completion_ty: Option<Type>,
     ) {
-        let entry = self.0.entry(facet.clone()).or_insert_with(|| {
-            if rest.is_empty() {
-                NarrowedFacet::WithoutRoot {
-                    completion_ty: None,
-                    facets: NarrowedFacets::default(),
-                    present: false,
-                }
-            } else {
-                let mut nested = NarrowedFacets::default();
-                nested.ensure_completion_path(&rest[0], &rest[1..], completion_ty.clone());
-                NarrowedFacet::WithoutRoot {
-                    completion_ty: None,
-                    facets: nested,
-                    present: false,
-                }
+        self.update(facet, |current| {
+            let mut entry = current.unwrap_or(NarrowedFacet::WithoutRoot {
+                completion_ty: None,
+                facets: NarrowedFacets::default(),
+                present: false,
+            });
+            match rest.split_first() {
+                Some((next, tail)) => entry.ensure_completion_child(next, tail, completion_ty),
+                None => entry.set_completion_ty(completion_ty),
             }
+            Some(entry)
         });
+    }
 
-        if let Some((next, tail)) = rest.split_first() {
-            entry.ensure_completion_child(next, tail, completion_ty);
-        } else {
-            entry.set_completion_ty(completion_ty);
+    /// The facets that `branches` changed since `base`, if every branch is `base` with layers on
+    /// top, in the order the first branch changed them.
+    fn changed_since(branches: &[Self], base: &Self) -> Option<Vec<FacetKind>> {
+        let mut changed: SmallSet<FacetKind> = SmallSet::new();
+        for branch in branches {
+            let mut layer = branch;
+            let mut layers = Vec::new();
+            while !Arc::ptr_eq(&layer.0, &base.0) {
+                layers.push(layer);
+                layer = layer.0.below.as_ref()?;
+            }
+            for layer in layers.into_iter().rev() {
+                changed.extend(layer.0.own.keys().cloned());
+            }
         }
+        Some(changed.into_iter().collect())
     }
 
     fn join(
@@ -713,72 +980,103 @@ impl NarrowedFacets {
         written: Option<&WrittenFacets>,
         prefix: &[FacetKind],
     ) -> Option<Self> {
-        match branches.len() {
-            0 => None,
-            1 => Some(branches.pop().unwrap()),
-            _ => {
-                // In a join of narrows of a base whose writes are known, a branch that lacks a
-                // facet of the base that no branch wrote holds the base's facet, since the branches
-                // only narrowed it. A branch can lack it when its value comes from an answer that a
-                // cycle computed before the facet was known, such as the first answer of a loop's
-                // head.
-                let base = match (&join_style, written) {
-                    (
-                        JoinStyle::NarrowOf(FacetsBase {
-                            narrowed: Some(base),
-                            ..
-                        }),
-                        Some(written),
-                    ) => Some((base, written)),
-                    _ => None,
-                };
-                let first = &branches[0];
-                let facets: SmallMap<_, _> = first
-                    .0
-                    .keys()
-                    .chain(base.iter().flat_map(|(base, _)| {
-                        base.0.keys().filter(|facet| !first.0.contains_key(*facet))
-                    }))
-                    .filter_map(|facet| {
-                        let base_facet = base.and_then(|(base, written)| {
-                            if written.writes(facet) {
-                                None
-                            } else {
-                                base.get(facet)
-                            }
-                        });
-                        // If a branch lacks this facet and the base cannot stand in for it, the
-                        // join drops it.
-                        let facet_branches = branches
-                            .iter()
-                            .map(|facets| facets.get(facet).or(base_facet).cloned())
-                            .collect::<Option<Vec<_>>>()?;
-                        let facet_style = join_style.map(|base| FacetBase {
-                            narrowed: base.narrowed.as_ref().and_then(|f| f.get(facet)).cloned(),
-                            flow: base.flow,
-                        });
-                        let (facet_style, written) = match written {
-                            Some(written) => written.at(facet, facet_style),
-                            None => (facet_style, None),
-                        };
-                        NarrowedFacet::join(
-                            facet_branches,
-                            union_types,
-                            is_subset_eq,
-                            env,
-                            facet_style,
-                            written,
-                            Vec1::from_vec_push(prefix.to_vec(), facet.clone()),
-                        )
-                        .map(|narrowed_facet| (facet.clone(), narrowed_facet))
-                    })
-                    .collect();
-                if facets.is_empty() {
+        let n = branches.len();
+        match n {
+            0 => return None,
+            1 => return branches.pop(),
+            _ => {}
+        }
+        // In a join of narrows of a base whose writes are known, a branch that lacks a facet of the
+        // base that no branch wrote holds the base's facet, since the branches only narrowed it. A
+        // branch can lack it when its value comes from an answer that a cycle computed before the
+        // facet was known, such as the first answer of a loop's head.
+        let stand_in = match (&join_style, written) {
+            (
+                JoinStyle::NarrowOf(FacetsBase {
+                    narrowed: Some(base),
+                    ..
+                }),
+                Some(written),
+            ) => Some((base, written)),
+            _ => None,
+        };
+        // The join of `facet`. If a branch lacks it and the base cannot stand in for it, the join
+        // drops it. In a join of narrows, a facet that every branch has as the base has it is the
+        // base's: no branch changed it, so it is not joined.
+        let join_facet = |facet: &FacetKind| {
+            let stand_in_facet = stand_in.and_then(|(base, written)| {
+                if written.writes(facet) {
                     None
                 } else {
-                    Some(Self(facets))
+                    base.get(facet)
                 }
+            });
+            let facet_branches = branches
+                .iter()
+                .map(|facets| facets.get(facet).or(stand_in_facet).cloned())
+                .collect::<Option<Vec<_>>>()?;
+            let base_facet = match &join_style {
+                JoinStyle::NarrowOf(base) => base.narrowed.as_ref().and_then(|f| f.get(facet)),
+                _ => None,
+            };
+            if let Some(base_facet) = base_facet
+                && facet_branches.iter().all(|branch| branch == base_facet)
+            {
+                return Some(base_facet.clone());
             }
+            let facet_style = join_style.map(|base| FacetBase {
+                narrowed: base.narrowed.as_ref().and_then(|f| f.get(facet)).cloned(),
+                flow: base.flow,
+            });
+            let (facet_style, written) = match written {
+                Some(written) => written.at(facet, facet_style),
+                None => (facet_style, None),
+            };
+            NarrowedFacet::join(
+                facet_branches,
+                union_types,
+                is_subset_eq,
+                env,
+                facet_style,
+                written,
+                Vec1::from_vec_push(prefix.to_vec(), facet.clone()),
+            )
+        };
+        // When every branch starts from the base's facets, the facets that no branch changed are the
+        // base's in every branch, so only the changed ones need joining.
+        if let JoinStyle::NarrowOf(FacetsBase {
+            narrowed: Some(base),
+            ..
+        }) = &join_style
+            && base.len() > SMALL_FACETS
+            && let Some(changed) = Self::changed_since(&branches, base)
+        {
+            let mut result = base.clone();
+            for facet in changed {
+                let joined = join_facet(&facet);
+                result.update(&facet, |_| joined);
+            }
+            return if result.is_empty() {
+                None
+            } else {
+                Some(result)
+            };
+        }
+        let first = &branches[0];
+        let facets: SmallMap<_, _> = first
+            .iter()
+            .map(|(facet, _)| facet)
+            .chain(stand_in.iter().flat_map(|(base, _)| {
+                base.iter()
+                    .map(|(facet, _)| facet)
+                    .filter(|facet| first.get(facet).is_none())
+            }))
+            .filter_map(|facet| Some((facet.clone(), join_facet(facet)?)))
+            .collect();
+        if facets.is_empty() {
+            None
+        } else {
+            Some(Self::of_entries(facets))
         }
     }
 
@@ -789,7 +1087,7 @@ impl NarrowedFacets {
         f: &mut fmt::Formatter<'_>,
     ) -> fmt::Result {
         let mut first = true;
-        for (facet, value) in self.0.iter() {
+        for (facet, value) in self.iter() {
             // Skip WithoutRoot entries with no displayable content
             if matches!(value, NarrowedFacet::WithoutRoot { facets, .. } if !facets.has_displayable_content())
             {
@@ -850,19 +1148,22 @@ impl NarrowedFacets {
 
 impl Visit<Type> for NarrowedFacets {
     fn recurse<'a>(&'a self, f: &mut dyn FnMut(&'a Type)) {
-        let facets = &self.0;
-        facets.values().for_each(|value| {
+        for (_, value) in self.iter() {
             value.visit(f);
-        })
+        }
     }
 }
 
 impl VisitMut<Type> for NarrowedFacets {
     fn recurse_mut(&mut self, f: &mut dyn FnMut(&mut Type)) {
-        let facets = &mut self.0;
-        facets.values_mut().for_each(|value| {
+        if self.0.below.is_some() {
+            *self = self.flattened(false);
+        }
+        let layer = Arc::make_mut(&mut self.0);
+        layer.sealed = false;
+        for value in layer.own.values_mut().flatten() {
             value.visit_mut(f);
-        })
+        }
     }
 }
 
@@ -894,19 +1195,6 @@ impl NarrowedFacet {
                 present: false,
             },
         }
-    }
-
-    fn add_narrow(&mut self, facets: &[FacetKind], narrowed_ty: Type) {
-        // Take ownership of self so we can destructure it and potentially change enum variants.
-        let mut current = NarrowedFacet::Leaf(Type::None);
-        mem::swap(self, &mut current);
-        *self = current.with_narrow(facets, narrowed_ty)
-    }
-
-    fn record_present(&mut self, facets: &[FacetKind]) {
-        let mut current = NarrowedFacet::Leaf(Type::None);
-        mem::swap(self, &mut current);
-        *self = current.with_present(facets);
     }
 
     fn with_present(self, facets: &[FacetKind]) -> Self {
@@ -946,6 +1234,56 @@ impl NarrowedFacet {
                     Self::WithRoot(root_ty, nested)
                 }
             },
+        }
+    }
+
+    /// Seal the nested facets (see `NarrowedFacets::seal`).
+    fn seal(&mut self) {
+        match self {
+            Self::Leaf(_) => {}
+            Self::WithRoot(_, facets) | Self::WithoutRoot { facets, .. } => facets.seal(),
+        }
+    }
+
+    /// Visit this facet's own types, and the nested facets in their layers above the sealed ones.
+    fn visit_fresh<'a>(&'a self, f: &mut dyn FnMut(&'a Type)) {
+        match self {
+            Self::Leaf(ty) => f(ty),
+            Self::WithRoot(ty, facets) => {
+                f(ty);
+                facets.visit_fresh(f);
+            }
+            Self::WithoutRoot {
+                completion_ty,
+                facets,
+                ..
+            } => {
+                if let Some(ty) = completion_ty {
+                    f(ty);
+                }
+                facets.visit_fresh(f);
+            }
+        }
+    }
+
+    /// Like `visit_fresh`, mutably.
+    fn visit_fresh_mut(&mut self, f: &mut dyn FnMut(&mut Type)) {
+        match self {
+            Self::Leaf(ty) => f(ty),
+            Self::WithRoot(ty, facets) => {
+                f(ty);
+                facets.visit_fresh_mut(f);
+            }
+            Self::WithoutRoot {
+                completion_ty,
+                facets,
+                ..
+            } => {
+                if let Some(ty) = completion_ty {
+                    f(ty);
+                }
+                facets.visit_fresh_mut(f);
+            }
         }
     }
 
@@ -1237,6 +1575,7 @@ fn dedup_compatible_type_vars(mut types: Vec<Type>, env: &dyn TypeEnv) -> Vec<Ty
 #[cfg(test)]
 mod tests {
     use pyrefly_util::display::DisplayWithCtx;
+    use pyrefly_util::visit::Visit;
     use ruff_python_ast::name::Name;
     use vec1::Vec1;
 
@@ -1248,6 +1587,7 @@ mod tests {
     use crate::test_type_env::TestTypeEnv;
     use crate::type_info::JoinBase;
     use crate::type_info::JoinStyle;
+    use crate::type_info::NarrowedFacet;
     use crate::type_info::TypeInfo;
     use crate::type_info::WrittenFacets;
     use crate::types::TArgs;
@@ -1290,6 +1630,90 @@ mod tests {
             !one.type_eq(&fewer, &mut TypeEqCtx::default()),
             "facets that differ should not be equal"
         );
+        // The order also depends on how the layers were built: after a removal and a new narrow,
+        // and in a join that takes the fast path and one that does not.
+        let type_eq =
+            |a: &TypeInfo, b: &TypeInfo| a == b && a.type_eq(b, &mut TypeEqCtx::default());
+        for prefix in [vec![], vec![FacetKind::Attribute(Name::new_static("foo"))]] {
+            let at = |facet: FacetKind| Vec1::from_vec_push(prefix.clone(), facet);
+            let index = at(FacetKind::Index(0));
+            let x = at(FacetKind::Attribute(Name::new_static("x")));
+            let mut fresh = TypeInfo::of_ty(fake_class_type(&env, "Foo"));
+            fresh.add_narrow(&index, fake_class_type(&env, "Bar"));
+            fresh.add_narrow(&x, fake_class_type(&env, "Baz"));
+            // An assignment through an unknown index removes the narrow of `[0]`, and a new narrow
+            // of it comes after the narrow of `x`.
+            let mut reinserted = fresh.clone();
+            reinserted.invalidate_all_indexes_for_assignment(&prefix);
+            reinserted.add_narrow(&index, fake_class_type(&env, "Bar"));
+            assert!(type_eq(&fresh, &reinserted), "{prefix:?}");
+        }
+        // A join of branches that share the base's layers, against a join of copies of them, where
+        // the first branch moved a facet to the end.
+        let mut base = TypeInfo::of_ty(fake_class_type(&env, "Foo"));
+        base.add_narrow(
+            &Vec1::new(FacetKind::Index(0)),
+            fake_class_type(&env, "Bar"),
+        );
+        for i in 0..40 {
+            base.add_narrow(&attribute(i), fake_class_type(&env, "Bar"));
+        }
+        base.seal();
+        let mut moved = base.clone();
+        moved.invalidate_all_indexes_for_assignment(&[]);
+        moved.seal();
+        moved.add_narrow(
+            &Vec1::new(FacetKind::Index(0)),
+            fake_class_type(&env, "Baz"),
+        );
+        moved.seal();
+        let mut other = base.clone();
+        other.add_narrow(&attribute(5), fake_class_type(&env, "Qux"));
+        other.seal();
+        let copy = |type_info: &TypeInfo| TypeInfo {
+            ty: type_info.ty.clone(),
+            facets: type_info
+                .facets
+                .as_ref()
+                .map(|facets| facets.flattened(true)),
+        };
+        let join = |branches: Vec<TypeInfo>| {
+            TypeInfo::join(
+                branches,
+                &|ts| Type::union(ts),
+                &|_, _| true,
+                &env,
+                JoinStyle::NarrowOf(JoinBase {
+                    info: &base,
+                    facet_ty: &|_, _| fake_class_type(&env, "Unnarrowed"),
+                }),
+                Some(&WrittenFacets::default()),
+            )
+        };
+        let shared = join(vec![moved.clone(), other.clone()]);
+        let copied = join(vec![copy(&moved), copy(&other)]);
+        assert!(type_eq(&shared, &copied));
+    }
+
+    fn join_narrows(
+        env: &TestTypeEnv,
+        branches: Vec<TypeInfo>,
+        base: &TypeInfo,
+        written: &WrittenFacets,
+    ) -> String {
+        TypeInfo::join(
+            branches,
+            &|ts| Type::union(ts),
+            &|_, _| true,
+            env,
+            JoinStyle::NarrowOf(JoinBase {
+                info: base,
+                facet_ty: &|_, _| fake_class_type(env, "Unnarrowed"),
+            }),
+            Some(written),
+        )
+        .display_with(env)
+        .to_string()
     }
 
     #[test]
@@ -1500,25 +1924,142 @@ mod tests {
     /// type counts as a subset of every other, so that only the join style decides whether the join
     /// of a facet simplifies to the base's facet. A facet that `base` does not narrow has the type
     /// `Unnarrowed` there.
-    fn join_narrows(
-        env: &TestTypeEnv,
-        branches: Vec<TypeInfo>,
-        base: &TypeInfo,
-        written: &WrittenFacets,
-    ) -> String {
-        TypeInfo::join(
-            branches,
-            &|ts| Type::union(ts),
-            &|_, _| true,
-            env,
-            JoinStyle::NarrowOf(JoinBase {
-                info: base,
-                facet_ty: &|_, _| fake_class_type(env, "Unnarrowed"),
-            }),
-            Some(written),
+    fn attribute(i: usize) -> Vec1<FacetKind> {
+        Vec1::new(FacetKind::Attribute(Name::new(format!("x{i}"))))
+    }
+
+    /// The attribute `x{i}` of the attribute `foo`.
+    fn nested_attribute(i: usize) -> Vec1<FacetKind> {
+        Vec1::from_vec_push(
+            vec![FacetKind::Attribute(Name::new_static("foo"))],
+            FacetKind::Attribute(Name::new(format!("x{i}"))),
         )
-        .display_with(env)
-        .to_string()
+    }
+
+    /// `Foo` with its attributes `x0` to `x39` narrowed to `Bar`, sealed as an answer is, so that
+    /// a type info that starts from it shares its layers.
+    fn many_narrows(env: &TestTypeEnv) -> TypeInfo {
+        let mut type_info = TypeInfo::of_ty(fake_class_type(env, "Foo"));
+        for i in 0..40 {
+            type_info.add_narrow(&attribute(i), fake_class_type(env, "Bar"));
+        }
+        type_info.seal();
+        type_info
+    }
+
+    #[test]
+    fn test_type_info_shared_layers_join_as_copies() {
+        let env = TestTypeEnv::new();
+        let base = many_narrows(&env);
+        let branch = |i: usize, class_name: &str| {
+            let mut branch = base.clone();
+            branch.add_narrow(&attribute(i), fake_class_type(&env, class_name));
+            branch.seal();
+            branch
+        };
+        // The same facets in one layer of their own, which share nothing with the base.
+        let copy = |type_info: &TypeInfo| TypeInfo {
+            ty: type_info.ty.clone(),
+            facets: type_info
+                .facets
+                .as_ref()
+                .map(|facets| facets.flattened(true)),
+        };
+        let mut written = WrittenFacets::default();
+        written.add(&attribute(3));
+        let branches = vec![branch(3, "Baz"), branch(5, "Qux")];
+        let shared = join_narrows(&env, branches.clone(), &base, &written);
+        let copied = join_narrows(&env, branches.iter().map(copy).collect(), &base, &written);
+        assert_eq!(shared, copied);
+        assert!(
+            shared.contains("_.x3: Baz | Bar, _.x4: Bar, _.x5: Bar,"),
+            "{shared}"
+        );
+    }
+
+    #[test]
+    fn test_type_info_visit_fresh_skips_sealed_layers() {
+        let env = TestTypeEnv::new();
+        let mut type_info = many_narrows(&env);
+        type_info.add_narrow(&attribute(40), fake_class_type(&env, "Baz"));
+        let mut visited = Vec::new();
+        type_info.visit_fresh(&mut |ty| visited.push(ty.clone()));
+        assert_eq!(
+            visited,
+            vec![fake_class_type(&env, "Foo"), fake_class_type(&env, "Baz")]
+        );
+        // Every type is still visited by a plain visit.
+        let mut count = 0;
+        type_info.visit(&mut |_| count += 1);
+        assert_eq!(count, 42);
+    }
+
+    #[test]
+    fn test_type_info_visit_fresh_skips_sealed_nested_layers() {
+        let env = TestTypeEnv::new();
+        // Narrow the attributes `x0` to `x39` of the attribute `foo`, sealing after each narrow as
+        // an answer is sealed, so that each narrow starts from the sealed layers of the one before.
+        let mut type_info = TypeInfo::of_ty(fake_class_type(&env, "Foo"));
+        for i in 0..40 {
+            type_info.add_narrow(&nested_attribute(i), fake_class_type(&env, "Bar"));
+            type_info.seal();
+        }
+        type_info.add_narrow(&nested_attribute(40), fake_class_type(&env, "Baz"));
+        let mut visited = Vec::new();
+        type_info.visit_fresh(&mut |ty| visited.push(ty.clone()));
+        assert_eq!(
+            visited,
+            vec![fake_class_type(&env, "Foo"), fake_class_type(&env, "Baz")]
+        );
+        let mut count = 0;
+        type_info.visit_fresh_mut(&mut |_| count += 1);
+        assert_eq!(count, 2);
+        // Every type is still visited by a plain visit.
+        let mut count = 0;
+        type_info.visit(&mut |_| count += 1);
+        assert_eq!(count, 42);
+    }
+
+    #[test]
+    fn test_type_info_seals_layers_stacked_by_one_answer() {
+        let env = TestTypeEnv::new();
+        // Each answer narrows two or three attributes of the attribute `foo` before it is sealed, so
+        // each of its narrows after the first stacks a layer on the unsealed layer before it.
+        let mut type_info = TypeInfo::of_ty(fake_class_type(&env, "Foo"));
+        let mut i = 0;
+        for narrows in [2, 3].into_iter().cycle().take(16) {
+            for _ in 0..narrows {
+                type_info.add_narrow(&nested_attribute(i), fake_class_type(&env, "Bar"));
+                i += 1;
+            }
+            type_info.seal();
+        }
+        type_info.add_narrow(&nested_attribute(i), fake_class_type(&env, "Baz"));
+        let mut visited = Vec::new();
+        type_info.visit_fresh(&mut |ty| visited.push(ty.clone()));
+        assert_eq!(
+            visited,
+            vec![fake_class_type(&env, "Foo"), fake_class_type(&env, "Baz")]
+        );
+    }
+
+    #[test]
+    fn test_type_info_one_answer_changes_nested_facets_in_place() {
+        let env = TestTypeEnv::new();
+        // One answer narrows the attributes `x0` to `x39` of the attribute `foo`, as a dict literal
+        // records its keys.
+        let mut type_info = TypeInfo::of_ty(fake_class_type(&env, "Foo"));
+        for i in 0..40 {
+            type_info.add_narrow(&nested_attribute(i), fake_class_type(&env, "Bar"));
+        }
+        let facets = type_info.facets.as_ref().expect("`foo` is narrowed");
+        let Some(NarrowedFacet::WithoutRoot { facets: nested, .. }) =
+            facets.get(&FacetKind::Attribute(Name::new_static("foo")))
+        else {
+            panic!("`foo` has nested facets and no narrow of its own");
+        };
+        // All its narrows go to one layer, at every level.
+        assert_eq!((facets.0.depth, nested.0.depth, nested.len()), (0, 0, 40));
     }
 
     #[test]

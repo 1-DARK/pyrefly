@@ -3413,7 +3413,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         } else {
             self.binding_to_type_info(binding, errors)
         };
-        type_info.visit_mut(&mut |ty| {
+        // The facets that the answer shares with the answers it starts from were pinned and
+        // expanded with those answers.
+        type_info.visit_fresh_mut(&mut |ty| {
             self.pin_all_placeholder_types(ty, true, range, errors);
             self.expand_mut(ty);
         });

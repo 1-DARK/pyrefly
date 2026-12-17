@@ -5,6 +5,9 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use std::fmt::Write;
+
+use crate::test::util::TestEnv;
 use crate::testcase;
 
 testcase!(
@@ -7218,4 +7221,98 @@ def through_join(p: T, flag: bool) -> None:
         assert (y or (x := 17)) is y  # E: This code is unreachable
     p.a = p  # E: Assigning to attribute `a` on an object with type `Never` # E: This code is unreachable
     "#,
+);
+
+// A method that writes many attributes of `self` keeps the narrows of all of them, so the narrow of
+// an attribute written after the others holds where it is read.
+fn env_narrow_after_many_attribute_writes() -> TestEnv {
+    const N: usize = 60;
+    let mut code = String::from(
+        "from typing import assert_type\n\nclass Foo:\n    def __init__(self, x: str | None) -> None:\n",
+    );
+    for i in 0..N {
+        writeln!(code, "        self.a{i} = {i}").unwrap();
+    }
+    code.push_str("        self.x = x\n        if self.x is not None:\n");
+    code.push_str("            assert_type(self.x, str)\n            self.y = int(self.x)\n");
+    TestEnv::one("gen", &code)
+}
+
+testcase!(
+    test_narrow_after_many_attribute_writes,
+    env_narrow_after_many_attribute_writes(),
+    r#"
+from gen import Foo
+"#,
+);
+
+// A dict with more than 50 keys keeps the narrows of the keys written after them.
+fn env_dict_with_many_keys_keeps_key_narrows() -> TestEnv {
+    const N: usize = 60;
+    let mut code = String::from(
+        "from typing import assert_type\n\nclass Foo: ...\nclass Bar: ...\n\ndef f() -> None:\n    mapping: dict[str, list[Foo] | list[Bar]] = {",
+    );
+    for i in 0..N {
+        write!(code, "\"k{i}\": [Foo()], ").unwrap();
+    }
+    code.push_str(
+        "}\n    mapping[\"foo\"] = [Foo()]\n    assert_type(mapping[\"foo\"], list[Foo])\n",
+    );
+    TestEnv::one("gen", &code)
+}
+
+testcase!(
+    test_dict_with_many_keys_keeps_key_narrows,
+    env_dict_with_many_keys_keeps_key_narrows(),
+    r#"
+from gen import f
+"#,
+);
+
+// A join keeps the entry of a facet that no branch changed, such as the entry that a key of a dict
+// literal records for completions, so a later narrow of that key keeps the key's place.
+testcase!(
+    test_join_keeps_facet_that_no_branch_changed,
+    r#"
+from typing import reveal_type
+def f(cond: bool) -> None:
+    d = {"a": 1, "b": 2}
+    d["c"] = 3
+    if cond:
+        d["c"] = 4
+    d["b"] = 5
+    reveal_type(d)  # E: revealed type: dict[str, int] (_["b"]: Literal[5], _["c"]: Literal[3, 4])
+"#,
+);
+
+// A loop whose body reassigns a name and writes many of its attributes makes the loop's head, the
+// reassignment and the writes one cycle, whose answers carry the attributes' narrows from one
+// iteration of the cycle to the next.
+fn env_cycle_with_many_attribute_narrows() -> TestEnv {
+    const N: usize = 40;
+    let mut code = String::from(
+        "from typing import Literal, assert_type\n\nclass Node:\n    next: \"Node\"\n",
+    );
+    for i in 0..N {
+        writeln!(code, "    a{i}: int | None").unwrap();
+    }
+    code.push_str("\ndef f(x: Node, n: int) -> None:\n");
+    for i in 0..N {
+        writeln!(code, "    x.a{i} = 0").unwrap();
+    }
+    code.push_str("    while n > 0:\n        n -= 1\n        assert_type(x.a0, Literal[0, 1])\n");
+    code.push_str("        x = x.next\n");
+    for i in 0..N {
+        writeln!(code, "        x.a{i} = 1").unwrap();
+    }
+    writeln!(code, "    assert_type(x.a{}, Literal[0, 1])", N - 1).unwrap();
+    TestEnv::one("gen", &code)
+}
+
+testcase!(
+    test_cycle_with_many_attribute_narrows,
+    env_cycle_with_many_attribute_narrows(),
+    r#"
+from gen import f
+"#,
 );

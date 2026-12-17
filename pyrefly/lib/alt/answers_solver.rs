@@ -78,7 +78,6 @@ use pyrefly_util::display::DisplayWithCtx;
 use pyrefly_util::display::Fmt;
 use pyrefly_util::recurser::Guard;
 use pyrefly_util::uniques::UniqueFactory;
-use pyrefly_util::visit::Visit;
 use pyrefly_util::visit::VisitMut;
 use ruff_python_ast::name::Name;
 use ruff_text_size::TextRange;
@@ -3134,7 +3133,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 raw_answer
             };
             self.sanitize_answer_vars::<K>(&answer, range, &local_errors);
-            let answer = self.force_exported_answer::<K>(answer);
+            let mut answer = self.force_exported_answer::<K>(answer);
+            K::seal(&mut answer);
             // Also store in SccNodeState::Done for SCC-local isolation (the SCC
             // uses these answers via SccLocalAnswer without touching shared slots).
             let answer_erased = AnyAnswer::new::<K>(AnswerBox::new(answer));
@@ -3158,7 +3158,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             match solve_result {
                 SolveResult::Answer(raw_answer) => {
                     self.sanitize_answer_vars::<K>(&raw_answer, range, &local_errors);
-                    let raw_answer = self.force_exported_answer::<K>(raw_answer);
+                    let mut raw_answer = self.force_exported_answer::<K>(raw_answer);
+                    K::seal(&mut raw_answer);
                     self.current().record(
                         idx,
                         AnswerBox::new(raw_answer),
@@ -3192,7 +3193,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         errors: &ErrorCollector,
     ) {
         let mut vars = Vec::new();
-        answer.visit(&mut |ty| vars.extend(ty.collect_all_vars()));
+        K::visit_unsanitized(answer, &mut |ty| vars.extend(ty.collect_all_vars()));
         for error in self.solver().sanitize_vars(vars, true, self) {
             self.report_pin_error(error, range, errors);
         }
@@ -3366,6 +3367,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // answers can appear different due to unresolved Var IDs.
         let mut forced = answer;
         forced.visit_mut(&mut |x| self.current.solver().force_mut(x, self));
+        K::seal(&mut forced);
 
         let answer_erased = AnyAnswer::new::<K>(AnswerBox::new(forced));
 

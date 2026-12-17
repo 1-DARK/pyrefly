@@ -606,6 +606,35 @@ Completion Results:
     );
 }
 
+// A join keeps the completion entries of the keys that no branch changed.
+#[test]
+fn dict_key_completion_from_literal_after_join() {
+    let code = r#"
+def use_dict(cond: bool):
+    data = {"foo": 1, "bar": 2}
+    data["baz"] = 3
+    if cond:
+        data["baz"] = 4
+    data[""]
+#        ^
+"#;
+    let report =
+        get_batched_lsp_operations_report_allow_error(&[("main", code)], get_default_test_report());
+    let report = strip_ansi(&report);
+    assert!(
+        report.trim().contains(
+            r#"
+Completion Results:
+- (Field) bar: Literal[2]
+- (Field) baz: Literal[3, 4]
+- (Field) foo: Literal[1]
+"#
+            .trim()
+        ),
+        "got: {report}"
+    );
+}
+
 #[test]
 fn dict_key_completion_from_nested_literal() {
     let code = r#"
