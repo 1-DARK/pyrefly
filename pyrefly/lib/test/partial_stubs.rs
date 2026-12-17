@@ -328,6 +328,24 @@ fn test_upstream_import_outside_partial_file() {
 }
 
 #[test]
+fn test_module_beneath_from_source_db() {
+    // `TestEnv` resolves its in-memory modules through a source database.
+    let mut env = TestEnv::new();
+    env.add_with_path("foo", "foo/__init__.py", "def g() -> int: ...\n");
+    env.add_with_path(
+        "foo",
+        "foo-shape-stubs/__init__.pyi",
+        "# pyrefly: partial\nfrom __upstream__ import g as g\n",
+    );
+    env.add_with_path(
+        "main",
+        "main.py",
+        "from typing import assert_type\nfrom foo import g\nassert_type(g(), int)\n",
+    );
+    check_main_in(env);
+}
+
+#[test]
 fn test_module_beneath_refers_to_overlay_by_shared_name() {
     // Two shape-stub packages for `foo`, of which the finder picks the first. A module beneath the
     // second still refers to the second by the name they share.

@@ -738,7 +738,7 @@ pub(crate) fn find_import_with_mode(
         Some(module) => (module, true),
         None => (module, false),
     };
-    // Source database mappings are explicit, so shape stub discovery does not apply to them.
+    // Source databases skip shape stubs for the module beneath in `lookup_upstream`.
     let include_shape_stubs = !is_upstream && config.use_shape_comments_and_stubs();
     let bundled_typeshed_origin =
         origin.is_some_and(|path| matches!(path.details(), ModulePathDetails::BundledTypeshed(_)));
@@ -775,7 +775,11 @@ pub(crate) fn find_import_with_mode(
     {
         path
     } else if let Some(sourcedb) = config.source_db.as_ref()
-        && let Some(path) = sourcedb.lookup(module, origin_path, style_filter)
+        && let Some(path) = if is_upstream {
+            sourcedb.lookup_upstream(module, origin_path, style_filter)
+        } else {
+            sourcedb.lookup(module, origin_path, style_filter)
+        }
     {
         FindingOrError::new_finding(path.clone())
     } else if let Some(path) = find_module(
@@ -4330,8 +4334,6 @@ mod tests {
             &[],
             PythonVersion::new(3, 12, 0),
         );
-        // Bug: the module beneath the partial shape-stub file is the file itself, not
-        // `deps/foo/__init__.py`.
         assert_eq!(
             find_from_source(
                 &config,
@@ -4339,7 +4341,7 @@ mod tests {
                 ModuleName::upstream(ModuleName::from_str("foo")).as_str(),
                 ImportLookupMode::TypeChecking
             ),
-            ModulePath::filesystem(root.join("deps/foo-shape-stubs/__init__.pyi"))
+            ModulePath::filesystem(root.join("deps/foo/__init__.py"))
         );
     }
 
