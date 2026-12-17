@@ -1019,25 +1019,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         enclosing.visible_in_body().then_some(enclosing.quantified)
     }
 
-    /// Whether a type at `range` can use `q`. A PEP 695 type parameter of a class is in scope in
-    /// the class's header and body, including its methods, but not in a nested class, although
-    /// the nested class can see it at runtime.
-    fn scoped_class_tparam_in_scope(&self, q: &Quantified, range: TextRange) -> bool {
-        let identity = q.identity();
-        let (QuantifiedOrigin::Pep695(_), QuantifiedAnchor::Class(owner)) =
-            (&identity.origin, identity.anchor.anchor)
-        else {
-            return true;
-        };
-        let bindings = self.bindings();
-        let innermost_class = bindings.class_header(range).or_else(|| {
-            bindings
-                .body_scopes(range)
-                .find_map(|scope| Some(scope.class?.1))
-        });
-        innermost_class.is_none_or(|class| class == owner)
-    }
-
     /// Replace the raw legacy type variables in `ty`, which are not in scope where `ty` is
     /// written, with the type parameters of the definition whose key is `legacy` that they name.
     pub(crate) fn quantify_raw_legacy_type_variables(
@@ -9330,17 +9311,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             // A quantified *value* (e.g. an `IntVar` used in value position) is
             // validated like its type form: convert via `to_type` so the same
             // kind check applies.
-            Type::QuantifiedValue(q) | Type::ArgsValue(q) | Type::KwargsValue(q)
-                if !self.scoped_class_tparam_in_scope(&q, range) =>
-            {
-                self.error(
-                    errors,
-                    range,
-                    ErrorKind::InvalidTypeVar,
-                    format!("Type variable `{}` is not in scope", q.name()),
-                );
-                Some(self.heap.mk_any_error())
-            }
             Type::QuantifiedValue(q) => Some(self.validate_untyped_type_var_context(
                 q.to_type(self.heap),
                 range,

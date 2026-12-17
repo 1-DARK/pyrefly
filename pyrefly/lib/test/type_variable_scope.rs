@@ -287,7 +287,7 @@ class B[**P]:
     def apply[T = Callable[Concatenate[int, P], int]](self) -> None: ...  # E: Default of type parameter `T` refers to out-of-scope type parameter `P`
 
 class C[T]:
-    class D[V = T]: ...  # E: Type variable `T` is not in scope
+    class D[V = T]: ...  # E: Default of type parameter `V` refers to out-of-scope type parameter `T`
 
 def f(a: A[str]):
     assert_type(a.m(), dict[int, Any])
@@ -680,7 +680,7 @@ reveal_type(C.D.f)  # E: [T](self: C.D, x: T) -> T
 );
 
 testcase!(
-    test_outer_class_typevar_is_out_of_scope_in_default_and_body,
+    test_outer_class_typevar_in_nested_class_default_and_body,
     r#"
 from typing import Any, Generic, TypeVar, assert_type
 
@@ -696,17 +696,15 @@ assert_type(A.B().x, Any)
 assert_type(A.B().y, Any)
 
 class C[Outer]:
-    class D[Inner = Outer]:  # E: not in scope
-        x: Outer  # E: not in scope
+    class D[Inner = Outer]:  # E: refers to out-of-scope type parameter
         y: Inner
 
-assert_type(C.D().x, Any)
 assert_type(C.D().y, Any)
     "#,
 );
 
 testcase!(
-    test_outer_class_typevar_is_out_of_scope_in_bases,
+    test_outer_class_typevar_in_nested_class_bases,
     r#"
 from typing import Generic, TypeVar
 
@@ -717,7 +715,7 @@ class A(Generic[LegacyT]):
         pass
 
 class C[T]:
-    class D(list[T]):  # E: not in scope
+    class D(list[T]):
         pass
     "#,
 );
@@ -730,21 +728,40 @@ class A[T]:
         def inner(y: T) -> T:
             return y
         class Local:
-            z: T  # E: not in scope
+            z: T
         return inner(x)
 
     type Alias = list[T]
 
-    class B[U: T]:  # E: not in scope
-        type Alias = list[T]  # E: not in scope
+    class B[U: T]:  # E: Type variable bounds and constraints must be concrete
+        type Alias = list[T]
         runtime_value = T
 
-        def method(self, x: T) -> U: ...  # E: not in scope
+        def method(self, x: T) -> U: ...
+    "#,
+);
+
+// https://github.com/pyrefly-org/pyrefly/issues/6016
+testcase!(
+    test_outer_class_scoped_tparam_in_nested_class_method,
+    r#"
+from typing import reveal_type
+class Foo[T]:
+    class Bar:
+        def fn(self, value: T) -> T:
+            return value
+
+    def method(self, value: T) -> T:
+        return Foo.Bar().fn(value)
+
+reveal_type(Foo[int].Bar().fn)  # E: revealed type: (value: T) -> T
+# Nothing outside `Foo` decides what `T` is.
+Foo[int].Bar().fn(1)  # E: not assignable to parameter `value` with type `T`
     "#,
 );
 
 testcase!(
-    test_outer_class_param_spec_is_out_of_scope,
+    test_outer_class_scoped_param_spec_in_nested_class,
     r#"
 class A[**P]:
     def method(self, *args: P.args, **kwargs: P.kwargs) -> None: ...
@@ -752,8 +769,8 @@ class A[**P]:
     class B:
         def f(
             self,
-            *args: P.args,  # E: Type variable `P` is not in scope
-            **kwargs: P.kwargs,  # E: Type variable `P` is not in scope
+            *args: P.args,
+            **kwargs: P.kwargs,
         ) -> None: ...
     "#,
 );
@@ -787,7 +804,7 @@ from typing import Generic, TypeVar, assert_type
 T = TypeVar("T")
 class A[T]:
     def f1(self):
-        class C(list[T]): ...  # E: not in scope
+        class C(list[T]): ...
     def f2(self):
         class C[T](list[T]): ...  # E: shadows
 class B(Generic[T]):

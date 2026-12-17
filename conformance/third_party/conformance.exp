@@ -7377,13 +7377,13 @@
     },
     {
       "code": -2,
-      "column": 31,
-      "concise_description": "Type variable `V` is not in scope",
-      "description": "Type variable `V` is not in scope",
+      "column": 21,
+      "concise_description": "Type variable bounds and constraints must be concrete",
+      "description": "Type variable bounds and constraints must be concrete",
       "line": 44,
-      "name": "invalid-type-var",
+      "name": "invalid-annotation",
       "severity": "error",
-      "stop_column": 32,
+      "stop_column": 33,
       "stop_line": 44
     },
     {

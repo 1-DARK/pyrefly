@@ -3455,16 +3455,14 @@ def f():
 testcase!(
     test_class_nested_inside_generic_class,
     r#"
-from typing import Any, assert_type
+from typing import assert_type, reveal_type
 class Outer[T]:
     class Inner:
-        x: T | None = None  # E: not in scope
+        x: T | None = None
 assert_type(Outer[int].Inner, type[Outer.Inner])
 assert_type(Outer.Inner, type[Outer.Inner])
-assert_type(Outer[int].Inner.x, Any | None)
-assert_type(Outer.Inner.x, Any | None)
-assert_type(Outer[int].Inner().x, Any | None)
-assert_type(Outer.Inner().x, Any | None)
+reveal_type(Outer[int].Inner.x)  # E: revealed type: T | None
+reveal_type(Outer.Inner().x)  # E: revealed type: T | None
    "#,
 );
 
