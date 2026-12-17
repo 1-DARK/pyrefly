@@ -81,6 +81,9 @@ def check(c: ClsSetattr) -> None:
 "#,
 );
 
+// A class body's assignment on some paths may leave the class attribute unset, whatever the methods
+// assign. A declaration without a value initializes nothing on any path, so the methods that assign
+// a declared attribute initialize it, as they do one declared on every path.
 testcase!(
     test_class_body_initialization_is_independent_of_methods,
     TestEnv::new().enable_possibly_uninitialized_attribute_error(),
@@ -90,7 +93,7 @@ def cond() -> bool: ...
 class Constructor:
     if cond():
         x = 1  # E: Attribute `x` may be uninitialized
-        y: int  # E: Attribute `y` may be uninitialized
+        y: int
 
     def __init__(self) -> None:
         self.x = 2
@@ -102,6 +105,81 @@ class Helper:
 
     def initialize(self) -> None:
         self.x = 2
+"#,
+);
+
+// A declaration without a value initializes nothing, so a class attribute that the class body
+// declares and then sets on some paths may be uninitialized, as one that it only sets on some paths
+// is. One that it sets on every path is initialized.
+testcase!(
+    test_class_body_declared_attribute_set_on_some_paths,
+    TestEnv::new().enable_possibly_uninitialized_attribute_error(),
+    r#"
+def cond() -> bool: ...
+
+class SetOnOnePath:
+    x: int  # E: Attribute `x` may be uninitialized
+    if cond():
+        x = 1
+
+class SetOnEveryPath:
+    x: int
+    if cond():
+        x = 1
+    else:
+        x = 2
+"#,
+);
+
+// A declaration that no path follows with a value, under a condition that is always true or in a
+// loop, declares the attribute as one on every path does, and `__init__` initializes it.
+testcase!(
+    test_class_body_declaration_under_condition_that_always_holds,
+    TestEnv::new().enable_possibly_uninitialized_attribute_error(),
+    r#"
+SYNC = False
+
+class Reader:
+    if not SYNC:
+        closed: bool
+
+    def __init__(self) -> None:
+        if not SYNC:
+            self.closed = False
+
+class Counter:
+    for _ in range(3):
+        count: int
+
+    def __init__(self) -> None:
+        self.count = 0
+"#,
+);
+
+fn uninitialized_attribute_env() -> TestEnv {
+    TestEnv::new()
+        .enable_uninitialized_instance_variable_error()
+        .enable_possibly_uninitialized_attribute_error()
+}
+
+// A declaration that no method initializes leaves the attribute declared but never initialized,
+// whether it is under a condition, in a loop or neither.
+testcase!(
+    test_class_body_declaration_without_initialization,
+    uninitialized_attribute_env(),
+    r#"
+def cond() -> bool: ...
+
+class Conditional:
+    if cond():
+        y: int  # E: Instance attribute `y` is declared but never initialized
+
+class Repeated:
+    for _ in range(3):
+        y: int  # E: Instance attribute `y` is declared but never initialized
+
+class Unconditional:
+    y: int  # E: Instance attribute `y` is declared but never initialized
 "#,
 );
 

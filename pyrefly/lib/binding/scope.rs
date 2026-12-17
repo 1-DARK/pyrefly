@@ -1346,6 +1346,18 @@ pub(crate) enum FlowStyle {
 }
 
 impl FlowStyle {
+    /// Whether a name with this style is unset: deleted, or declared without a value, which in a
+    /// class body has the style of a class field without one.
+    fn leaves_unset(&self) -> bool {
+        matches!(
+            self,
+            FlowStyle::Uninitialized
+                | FlowStyle::ClassField {
+                    initial_value: None
+                }
+        )
+    }
+
     fn merged(
         defined_in_all_branches: bool,
         mut styles: impl Iterator<Item = FlowStyle>,
@@ -1407,6 +1419,9 @@ impl FlowStyle {
             // least some of them.
             match merged {
                 FlowStyle::Uninitialized => FlowStyle::Uninitialized,
+                FlowStyle::ClassField {
+                    initial_value: None,
+                } => merged,
                 _ => FlowStyle::PossiblyUninitialized,
             }
         }
@@ -2244,7 +2259,7 @@ impl RaiseValues {
         if info
             .value
             .as_ref()
-            .is_none_or(|value| matches!(value.style, FlowStyle::Uninitialized))
+            .is_none_or(|value| value.style.leaves_unset())
         {
             return None;
         }
@@ -8017,9 +8032,10 @@ impl<'a> BindingsBuilder<'a> {
                 && merge_branch.termination_key.is_some();
             n_possibly_set_branches += usize::from(unset_unless_terminated);
             // A branch with FlowStyle::Uninitialized (e.g., after exception variable
-            // unbinding via mark_as_deleted) does not define the variable.
-            let defines = style.is_some_and(|style| !matches!(style, FlowStyle::Uninitialized))
-                && !unset_unless_terminated;
+            // unbinding via mark_as_deleted) does not define the variable, and nor does a class
+            // body's declaration without a value, which has the style of a class field without one.
+            let defines =
+                style.is_some_and(|style| !style.leaves_unset()) && !unset_unless_terminated;
             if !defines && Some(position) != base_position {
                 match merge_branch.termination_key {
                     Some(termination_key) => missing_branch_termination_keys.push(termination_key),
@@ -8209,7 +8225,7 @@ impl<'a> BindingsBuilder<'a> {
                     true,
                     styles
                         .into_iter()
-                        .filter(|style| !matches!(style, FlowStyle::Uninitialized))
+                        .filter(|style| !style.leaves_unset())
                         .chain(unset_here.map(|node| FlowStyle::MaybeInitialized(vec![node]))),
                 ),
                 DefinitionStatus::Defined => FlowStyle::merged(true, styles.into_iter()),
@@ -9122,23 +9138,13 @@ impl<'a> BindingsBuilder<'a> {
             })
         };
         let may_set = |name: &Name| is_local(name) && names.bound.contains(name);
-        // A name deleted, or only declared, before the loop has an entry that leaves it unset. In a
-        // class body, a declaration gives it the style of a class field without a value.
-        let leaves_unset = |style: &FlowStyle| {
-            matches!(
-                style,
-                FlowStyle::Uninitialized
-                    | FlowStyle::ClassField {
-                        initial_value: None
-                    }
-            )
-        };
+        // A name deleted, or only declared, before the loop has an entry that leaves it unset.
         let deleted_entering: SmallSet<NameId> = entering
             .iter()
             .filter(|(id, info)| {
                 info.value
                     .as_ref()
-                    .is_some_and(|value| leaves_unset(&value.style))
+                    .is_some_and(|value| value.style.leaves_unset())
                     && may_set(scope.flow.name(*id))
             })
             .map(|(id, _)| *id)
@@ -9261,7 +9267,7 @@ impl<'a> BindingsBuilder<'a> {
             // so it may be set at the head.
             if deleted_entering.contains(&id)
                 && let Some(value) = &mut entry.value
-                && leaves_unset(&value.style)
+                && value.style.leaves_unset()
             {
                 value.style = FlowStyle::PossiblyUninitialized;
             }

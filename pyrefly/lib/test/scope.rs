@@ -23,6 +23,91 @@ class C:
 "#,
 );
 
+// A declaration such as `x: int` leaves a class body's name unset, as it does a function's, so
+// where the class body has set the name on some paths, a later read may find it unset, unless the
+// other paths stop. The function is a control.
+testcase!(
+    test_class_body_read_of_declared_name_set_on_some_paths,
+    r#"
+from typing import Literal, NoReturn, assert_type
+
+def cond() -> bool: ...
+def stop() -> NoReturn: ...
+
+items: list[int] = []
+
+class SetOnOnePath:
+    x: int
+    if cond():
+        x = 1
+    assert_type(x, int)  # E: `x` may be uninitialized
+
+class OtherPathStops:
+    x: int
+    if cond():
+        x = 1
+    else:
+        stop()
+    assert_type(x, Literal[1])
+
+class SetInLoop:
+    x: int
+    for _ in items:
+        x = 1
+    assert_type(x, int)  # E: `x` may be uninitialized
+
+class SetOnEveryPath:
+    x: int
+    if cond():
+        x = 1
+    else:
+        x = 2
+    assert_type(x, Literal[1, 2])
+
+def in_function() -> None:
+    class InFunction:
+        x: int
+        if cond():
+            x = 1
+        assert_type(x, int)  # E: `x` may be uninitialized
+
+def function_control() -> None:
+    x: int
+    if cond():
+        x = 1
+    assert_type(x, int)  # E: `x` may be uninitialized
+"#,
+);
+
+// A name that a class body only declares, and only on some paths, is unset on every path, as such a
+// name in a function is: a read finds the global, if the module has one, and is reported otherwise.
+// The function is a control.
+testcase!(
+    test_class_body_read_of_name_declared_on_some_paths,
+    r#"
+from typing import Literal, assert_type
+
+def cond() -> bool: ...
+
+class DeclaredOnOnePath:
+    if cond():
+        x: int
+    x  # E: Could not find name `x`
+
+g = ""
+
+class DeclaredWithGlobal:
+    if cond():
+        g: int
+    assert_type(g, Literal[""])
+
+def function_control() -> None:
+    if cond():
+        x: int
+    x  # E: `x` is uninitialized
+"#,
+);
+
 testcase!(
     test_method_can_access_dunder_class,
     r#"
