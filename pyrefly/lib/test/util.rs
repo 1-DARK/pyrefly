@@ -157,7 +157,8 @@ pub(crate) fn shape_extensions_env() -> TestEnv {
 
 /// A source database built the way `pyrefly buck-check` builds one. The manifests list
 /// module-relative paths of the checked target's files under `root/src`, of dependency files
-/// under `root/deps`, and of toolchain typeshed files under `root/typeshed`.
+/// under `root/deps`, and of toolchain typeshed files under `root/typeshed`. As in fbcode's BUCK
+/// files, a file in a top-level `X-shape-stubs` directory is installed in `X-stubs`.
 pub(crate) fn buck_check_source_db(
     root: &Path,
     sources: &[&str],
@@ -165,8 +166,14 @@ pub(crate) fn buck_check_source_db(
     typeshed: &[&str],
     sys_info: SysInfo,
 ) -> BuckCheckSourceDatabase {
+    let installed_path = |file: &str| match file.split_once('/') {
+        Some((dir, rest)) if let Some(package) = dir.strip_suffix("-shape-stubs") => {
+            format!("{package}-stubs/{rest}")
+        }
+        _ => file.to_owned(),
+    };
     let manifest = |dir: &str, files: &[&str]| {
-        let entries = files.map(|file| (*file, root.join(dir).join(file), "test"));
+        let entries = files.map(|file| (installed_path(file), root.join(dir).join(file), "test"));
         let path = root.join(format!("{dir}.json"));
         fs_anyhow::write(&path, serde_json::to_vec(&entries).unwrap()).unwrap();
         path
