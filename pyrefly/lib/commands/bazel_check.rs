@@ -765,6 +765,23 @@ impl BazelCheckSourceDatabase {
     }
 }
 
+impl BazelCheckSourceDatabase {
+    /// The first of `entries` with the requested style, or else the first of them.
+    fn select<'a>(
+        mut entries: impl Iterator<Item = &'a ExplicitModuleEntry> + Clone,
+        style_filter: Option<ModuleStyle>,
+    ) -> Option<ModulePath> {
+        style_filter
+            .and_then(|style| {
+                entries
+                    .clone()
+                    .find(|entry| entry.module_path.style() == style)
+            })
+            .or_else(|| entries.next())
+            .map(|entry| entry.module_path.dupe())
+    }
+}
+
 impl SourceDatabase for BazelCheckSourceDatabase {
     fn may_contain_module(&self, module: ModuleName) -> bool {
         self.candidates.contains_key(&module)
@@ -776,15 +793,20 @@ impl SourceDatabase for BazelCheckSourceDatabase {
         _: Option<&Path>,
         style_filter: Option<ModuleStyle>,
     ) -> Option<ModulePath> {
-        let candidates = self.candidates.get(&module)?;
-        style_filter
-            .and_then(|style| {
-                candidates
-                    .iter()
-                    .find(|entry| entry.module_path.style() == style)
-            })
-            .or_else(|| Some(candidates.first()))
-            .map(|entry| entry.module_path.dupe())
+        Self::select(self.candidates.get(&module)?.iter(), style_filter)
+    }
+
+    fn lookup_upstream(
+        &self,
+        module: ModuleName,
+        _: Option<&Path>,
+        style_filter: Option<ModuleStyle>,
+    ) -> Option<ModulePath> {
+        let entries = self.candidates.get(&module)?.iter();
+        Self::select(
+            entries.filter(|entry| !entry.module_path.is_shape_stub(module)),
+            style_filter,
+        )
     }
 
     fn handle_from_module_path(&self, module_path: &ModulePath) -> Option<Handle> {
@@ -1923,6 +1945,53 @@ mod tests {
         assert_eq!(
             source_db.lookup(ModuleName::from_str("foo.bar"), None, None),
             Some(ModulePath::filesystem(path("stubs/foo-stubs/bar.pyi"))),
+        );
+    }
+
+    #[test]
+    fn source_db_lookup_upstream_skips_shape_stubs() {
+        let shape_stub = explicit_module_entry(
+            "foo",
+            "external/foo-shape-stubs/__init__.pyi",
+            "stubs/foo-shape-stubs/__init__.pyi",
+            false,
+            ExplicitModuleRank {
+                is_stub_package: Reverse(true),
+                search_root_order: 1,
+                extension_priority: 0,
+            },
+        );
+        let runtime = explicit_module_entry(
+            "foo",
+            "_main/foo/__init__.py",
+            "runtime/foo/__init__.py",
+            false,
+            ExplicitModuleRank {
+                is_stub_package: Reverse(false),
+                search_root_order: 0,
+                extension_priority: 1,
+            },
+        );
+        let foo = ModuleName::from_str("foo");
+
+        let source_db =
+            BazelCheckSourceDatabase::new(vec![runtime, shape_stub.clone()], SysInfo::default());
+        assert_eq!(
+            source_db.lookup(foo, None, None),
+            Some(ModulePath::filesystem(path(
+                "stubs/foo-shape-stubs/__init__.pyi"
+            ))),
+        );
+        assert_eq!(
+            source_db.lookup_upstream(foo, None, None),
+            Some(ModulePath::filesystem(path("runtime/foo/__init__.py"))),
+        );
+
+        let source_db = BazelCheckSourceDatabase::new(vec![shape_stub], SysInfo::default());
+        assert_eq!(
+            source_db.lookup_upstream(foo, None, None),
+            None,
+            "a shape stub is never the module beneath itself",
         );
     }
 
