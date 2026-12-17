@@ -55,6 +55,21 @@ impl DerefMut for MapDatabase {
     }
 }
 
+impl MapDatabase {
+    /// The first of `paths` with the given style, or else the last of them.
+    fn select<'a>(
+        mut paths: impl DoubleEndedIterator<Item = &'a ModulePath> + Clone,
+        style: Option<ModuleStyle>,
+    ) -> Option<ModulePath> {
+        let style = style.unwrap_or(ModuleStyle::Interface);
+        paths
+            .clone()
+            .find(|p| p.style() == style)
+            .or_else(|| paths.next_back())
+            .map(|p| p.dupe())
+    }
+}
+
 impl SourceDatabase for MapDatabase {
     fn may_contain_module(&self, module: ModuleName) -> bool {
         self.0.contains_key(&module)
@@ -66,12 +81,17 @@ impl SourceDatabase for MapDatabase {
         _: Option<&Path>,
         style: Option<ModuleStyle>,
     ) -> Option<ModulePath> {
-        let paths = self.0.get(&module)?;
-        let style = style.unwrap_or(ModuleStyle::Interface);
-        if let Some(result) = paths.iter().find(|p| p.style() == style) {
-            return Some(result.dupe());
-        }
-        Some(paths.last().dupe())
+        Self::select(self.0.get(&module)?.iter(), style)
+    }
+
+    fn lookup_upstream(
+        &self,
+        module: ModuleName,
+        _: Option<&Path>,
+        style: Option<ModuleStyle>,
+    ) -> Option<ModulePath> {
+        let paths = self.0.get(&module)?.iter();
+        Self::select(paths.filter(|p| !p.is_shape_stub(module)), style)
     }
 
     fn handle_from_module_path(&self, module_path: &ModulePath) -> Option<Handle> {
@@ -111,5 +131,25 @@ mod tests {
 
         assert!(db.may_contain_module(ModuleName::from_str("present")));
         assert!(!db.may_contain_module(ModuleName::from_str("missing")));
+    }
+
+    #[test]
+    fn test_lookup_upstream_skips_shape_stubs() {
+        let foo = ModuleName::from_str("foo");
+        let shape_stub =
+            ModulePath::filesystem(Path::new("/foo-shape-stubs/__init__.pyi").to_path_buf());
+        let runtime = ModulePath::filesystem(Path::new("/foo/__init__.py").to_path_buf());
+
+        let mut db = MapDatabase::new(SysInfo::default());
+        db.insert(foo, shape_stub.dupe());
+        assert_eq!(
+            db.lookup_upstream(foo, None, None),
+            None,
+            "a shape stub is never the module beneath itself"
+        );
+
+        db.insert(foo, runtime.dupe());
+        assert_eq!(db.lookup(foo, None, None), Some(shape_stub));
+        assert_eq!(db.lookup_upstream(foo, None, None), Some(runtime));
     }
 }

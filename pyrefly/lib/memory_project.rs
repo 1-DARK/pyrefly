@@ -107,6 +107,15 @@ impl SourceDatabase for SharedMapDatabase {
         self.0.lock().lookup(module, origin, style_filter)
     }
 
+    fn lookup_upstream(
+        &self,
+        module: ModuleName,
+        origin: Option<&Path>,
+        style_filter: Option<ModuleStyle>,
+    ) -> Option<ModulePath> {
+        self.0.lock().lookup_upstream(module, origin, style_filter)
+    }
+
     fn handle_from_module_path(&self, module_path: &ModulePath) -> Option<Handle> {
         self.0.lock().handle_from_module_path(module_path)
     }
