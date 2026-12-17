@@ -16,6 +16,7 @@ use std::fmt;
 use std::fmt::Debug;
 use std::fmt::Display;
 use std::hash::Hash;
+use std::ops::Bound;
 #[cfg(test)]
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -1332,16 +1333,27 @@ impl CalcStack {
     /// Find the first member in the top SCC's iteration state that is `Fresh`.
     ///
     /// Returns `None` if all members have been processed or there is no top
-    /// SCC. BTreeMap iteration order gives deterministic results.
+    /// SCC. BTreeMap iteration order gives deterministic results. The search
+    /// starts at the member the previous one found, since none before it is
+    /// `Fresh` any more (see `Scc::fresh_from`), so a pass that drives the
+    /// members one at a time takes time linear, not quadratic, in their number.
     fn next_fresh_member(&self) -> Option<CalcId> {
-        let scc_stack = self.scc_stack.borrow();
-        let top_scc = scc_stack.last()?;
-        for (calc_id, state) in &top_scc.node_state {
-            if matches!(state, SccNodeState::Fresh) {
-                return Some(calc_id.dupe());
-            }
+        let mut scc_stack = self.scc_stack.borrow_mut();
+        let top_scc = scc_stack.last_mut()?;
+        let from = match &top_scc.fresh_from {
+            Some(from) => Bound::Included(from.as_ref().dupe()),
+            None => Bound::Unbounded,
+        };
+        let fresh = top_scc
+            .node_state
+            .range((from, Bound::Unbounded))
+            .find(|(_, state)| matches!(state, SccNodeState::Fresh))
+            .map(|(calc_id, _)| calc_id.dupe());
+        match (&mut top_scc.fresh_from, &fresh) {
+            (Some(from), Some(calc_id)) => **from = calc_id.dupe(),
+            (from, calc_id) => *from = calc_id.as_ref().map(|calc_id| Box::new(calc_id.dupe())),
         }
-        None
+        fresh
     }
 
     fn record_placeholder_read(&self) {
@@ -1592,6 +1604,11 @@ struct Scc {
     /// State of each participant in this SCC.
     /// Keys are all participants; values track their computation state.
     node_state: BTreeMap<CalcId, SccNodeState>,
+    /// No member before this one in `node_state`'s order is `Fresh`, so the driver looks for the
+    /// next `Fresh` member from here (see `CalcStack::next_fresh_member`). `None` means from the
+    /// first member: a reset makes every member `Fresh`, and a merge can add a `Fresh` one
+    /// anywhere. Boxed, because recursion repeats frames that hold an `Scc`.
+    fresh_from: Option<Box<CalcId>>,
     /// Where we detected the SCC (for debugging only)
     detected_at: CalcId,
     /// Stack position of the SCC anchor (the position of the detected_at CalcId).
@@ -1673,6 +1690,7 @@ impl Scc {
 
         Scc {
             node_state,
+            fresh_from: None,
             detected_at,
             bottom_pos_inclusive,
             owner,
@@ -1776,6 +1794,7 @@ impl Scc {
                 }
             }
         }
+        self.fresh_from = None;
         // Keep the smallest detected_at for consistency/determinism
         self.detected_at = self.detected_at.min(other.detected_at);
         // Keep the minimum anchor position
@@ -1912,6 +1931,7 @@ impl Scc {
         for state in self.node_state.values_mut() {
             *state = SccNodeState::Fresh;
         }
+        self.fresh_from = None;
         self.iterative = SccIterationState {
             iteration: 1,
             answers: SccAnswers::new(),
@@ -1942,6 +1962,7 @@ impl Scc {
         for state in self.node_state.values_mut() {
             *state = SccNodeState::Fresh;
         }
+        self.fresh_from = None;
         self.iterative.iteration = current_iteration + 1;
         self.iterative.has_changed = false;
         self.iterative.recursion_breaks.clear();
@@ -4784,6 +4805,7 @@ mod scc_tests {
         }
         Scc {
             node_state,
+            fresh_from: None,
             detected_at,
             bottom_pos_inclusive,
             owner: SccOwner::Phase0(0),
@@ -4867,6 +4889,47 @@ mod scc_tests {
             .pop_and_take_completed_scc()
             .expect("caller completion should release the SCC");
         assert_eq!(completed.start_driver(), SccDriver(0));
+    }
+
+    // The driver's search for the next `Fresh` member resumes at the member the previous search
+    // found, and starts over after a reset or a merge, either of which can make an earlier member
+    // `Fresh`.
+    #[test]
+    fn test_next_fresh_member_resumes_until_a_reset_or_merge() {
+        let a = CalcId::for_test("m", 0);
+        let b = CalcId::for_test("m", 1);
+        let c = CalcId::for_test("m", 2);
+        let calc_stack = make_calc_stack(&[]);
+        let mut scc = make_test_scc(fresh_nodes(&[a.dupe(), b.dupe(), c.dupe()]), a.dupe(), 0);
+        scc.iterative.iteration = 1;
+        calc_stack.push_scc(scc);
+        assert_eq!(calc_stack.next_fresh_member(), Some(a.dupe()));
+        calc_stack.set_iteration_node_in_progress(&a);
+        assert_eq!(calc_stack.next_fresh_member(), Some(b.dupe()));
+        calc_stack.remove_unstarted_iteration_member(&b);
+        assert_eq!(calc_stack.next_fresh_member(), Some(c.dupe()));
+        calc_stack.set_iteration_node_in_progress(&c);
+        assert_eq!(calc_stack.next_fresh_member(), None);
+
+        // A cold restart makes every member `Fresh` again.
+        calc_stack
+            .scc_stack
+            .borrow_mut()
+            .last_mut()
+            .expect("the SCC is on the stack")
+            .reset_for_cold_start();
+        assert_eq!(calc_stack.next_fresh_member(), Some(a.dupe()));
+        calc_stack.set_iteration_node_in_progress(&a);
+        assert_eq!(calc_stack.next_fresh_member(), Some(c.dupe()));
+
+        // A merge adds a `Fresh` member before the one the search found.
+        let scc = calc_stack
+            .scc_stack
+            .borrow_mut()
+            .pop()
+            .expect("the SCC is on the stack");
+        calc_stack.push_scc(scc.merge(make_test_scc(fresh_nodes(&[b.dupe()]), b.dupe(), 0)));
+        assert_eq!(calc_stack.next_fresh_member(), Some(b.dupe()));
     }
 
     //   Driver / CalcStack                         Publisher
@@ -5445,6 +5508,7 @@ mod scc_tests {
             node_state.insert(b.dupe(), SccNodeState::Fresh);
             Scc {
                 node_state,
+                fresh_from: None,
                 detected_at: a.dupe(),
                 bottom_pos_inclusive: 0,
                 owner: SccOwner::Driver(0),
@@ -5466,6 +5530,7 @@ mod scc_tests {
             node_state.insert(e.dupe(), SccNodeState::Fresh);
             Scc {
                 node_state,
+                fresh_from: None,
                 detected_at: d.dupe(),
                 bottom_pos_inclusive: 3,
                 owner: SccOwner::Driver(1),
