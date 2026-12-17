@@ -36,6 +36,7 @@ use crate::query::QueryResult;
 use crate::query::SourceDbQuerier;
 use crate::query::TargetManifestDatabase;
 use crate::query::path_is_from_stubs_package;
+use crate::query::same_module_path_compare;
 use crate::source_db::ConfigName;
 use crate::source_db::LiveSourceDatabase;
 use crate::source_db::ModulePathCache;
@@ -426,6 +427,33 @@ impl SourceDatabase for QuerySourceDatabase {
         }
 
         None
+    }
+
+    /// Searches every target rather than starting from the origin's, because a partial
+    /// shape-stub file's target doesn't depend on the package beneath it.
+    fn lookup_upstream(
+        &self,
+        module: ModuleName,
+        _: Option<&Path>,
+        style_filter: Option<ModuleStyle>,
+    ) -> Option<ModulePath> {
+        let read = self.inner.read();
+        if !read.known_modules.contains(&module) {
+            return None;
+        }
+        let style = style_filter.unwrap_or(ModuleStyle::Interface);
+        read.db
+            .values()
+            .filter_map(|manifest| manifest.srcs.get(&module))
+            .flat_map(|paths| paths.iter())
+            .map(|path| self.cached_modules.get(path))
+            .filter(|path| !path.is_shape_stub(module))
+            .min_by(|left, right| {
+                (left.style() != style)
+                    .cmp(&(right.style() != style))
+                    .then_with(|| same_module_path_compare(left.as_path(), right.as_path()))
+                    .then_with(|| left.as_path().cmp(right.as_path()))
+            })
     }
 
     fn handle_from_module_path(&self, module_path: &ModulePath) -> Option<Handle> {
@@ -979,6 +1007,61 @@ mod tests {
             Some(ModulePath::filesystem(root.join(
                 "pyrefly/tensor-shapes/pyrefly-torch-stubs/torch-stubs/__init__.pyi"
             )))
+        );
+    }
+
+    #[test]
+    fn test_lookup_upstream_skips_shape_stubs() {
+        let raw_db = TargetManifestDatabase::new(
+            smallmap! {
+                Target::from_string("//app:lib".to_owned()) => TargetManifest::lib(
+                    &[("app.model", &["app/model.py"])],
+                    &[
+                        "//aaa/torch:torch",
+                        "//zzz/torch-stubs:torch-stubs",
+                    ],
+                    "app/BUCK",
+                    &[],
+                    None,
+                ),
+                Target::from_string("//aaa/torch:torch".to_owned()) => TargetManifest::lib(
+                    &[("torch", &["third-party/torch/torch/__init__.pyi"])],
+                    &[],
+                    "third-party/torch/BUCK",
+                    &[],
+                    None,
+                ),
+                // Like trunk's shape-stub targets, this one doesn't depend on `torch`.
+                Target::from_string("//zzz/torch-stubs:torch-stubs".to_owned()) => TargetManifest::lib(
+                    &[("torch-stubs", &["pyrefly/tensor-shapes/pyrefly-torch-stubs/torch-shape-stubs/__init__.pyi"])],
+                    &[],
+                    "pyrefly/tensor-shapes/BUCK",
+                    &[],
+                    None,
+                ),
+            },
+            PathBuf::from("/repo"),
+        );
+        let root = raw_db.root.to_path_buf();
+        let files = smallset! { root.join("app/model.py") };
+        let db = QuerySourceDatabase::from_target_manifest_db(raw_db, &root, &files);
+        let torch = ModuleName::from_str("torch");
+        let shape_stub =
+            root.join("pyrefly/tensor-shapes/pyrefly-torch-stubs/torch-shape-stubs/__init__.pyi");
+
+        assert_eq!(
+            db.lookup(torch, Some(&root.join("app/model.py")), None),
+            Some(ModulePath::filesystem(shape_stub.clone()))
+        );
+        assert_eq!(
+            db.lookup_upstream(torch, Some(&shape_stub), None),
+            Some(ModulePath::filesystem(
+                root.join("third-party/torch/torch/__init__.pyi")
+            ))
+        );
+        assert_eq!(
+            db.lookup_upstream(ModuleName::from_str("missing"), Some(&shape_stub), None),
+            None
         );
     }
 
