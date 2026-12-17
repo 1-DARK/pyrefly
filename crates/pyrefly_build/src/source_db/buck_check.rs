@@ -131,6 +131,8 @@ fn create_manifest_item_index(
 #[derive(Debug)]
 pub struct BuckCheckSourceDatabase {
     lookup: SmallMap<ModuleName, ModulePath>,
+    /// For each module that `lookup` resolves to a shape stub, the first other path for it.
+    upstream: SmallMap<ModuleName, ModulePath>,
     modules_to_check: Vec<Handle>,
     path_to_handle: SmallMap<ModulePath, Handle>,
 }
@@ -147,6 +149,22 @@ impl SourceDatabase for BuckCheckSourceDatabase {
         _: Option<ModuleStyle>,
     ) -> Option<ModulePath> {
         self.lookup.get(&module).map(|path| path.dupe())
+    }
+
+    fn lookup_upstream(
+        &self,
+        module: ModuleName,
+        _: Option<&Path>,
+        _: Option<ModuleStyle>,
+    ) -> Option<ModulePath> {
+        self.upstream
+            .get(&module)
+            .or_else(|| {
+                self.lookup
+                    .get(&module)
+                    .filter(|path| !path.is_shape_stub(module))
+            })
+            .map(|path| path.dupe())
     }
 
     fn handle_from_module_path(&self, module_path: &ModulePath) -> Option<Handle> {
@@ -225,6 +243,19 @@ impl BuckCheckSourceDatabase {
                 .iter()
                 .map(|(name, paths)| (name.dupe(), paths.first().dupe())),
         );
+        let upstream = lookup
+            .iter()
+            .filter(|(name, path)| path.is_shape_stub(**name))
+            .filter_map(|(name, _)| {
+                sources
+                    .get(name)
+                    .into_iter()
+                    .chain(dependencies.get(name))
+                    .flat_map(|paths| paths.iter())
+                    .find(|path| !path.is_shape_stub(*name))
+                    .map(|path| (name.dupe(), path.dupe()))
+            })
+            .collect();
         for (name, path) in implicit_init {
             lookup.entry(name).or_insert(path);
         }
@@ -256,6 +287,7 @@ impl BuckCheckSourceDatabase {
 
         Self {
             lookup,
+            upstream,
             modules_to_check,
             path_to_handle,
         }
@@ -399,6 +431,50 @@ mod tests {
         assert_eq!(
             source_db.lookup_for_test(ModuleName::from_str("foo")),
             Some(stub_path)
+        );
+    }
+
+    #[test]
+    fn test_lookup_upstream_skips_shape_stubs() {
+        let foo = ModuleName::from_str("foo");
+        let item = |path: &str| ManifestItem {
+            module_name: foo,
+            module_path: ModulePath::filesystem(PathBuf::from_str(path).unwrap()),
+        };
+        let shape_stub = item("/root/foo-shape-stubs/__init__.pyi");
+        let runtime = item("/root/foo/__init__.py");
+        let source_db = |items: Vec<ManifestItem>| {
+            BuckCheckSourceDatabase::from_manifest_items(
+                vec![],
+                items,
+                vec![],
+                SysInfo::default(),
+                false,
+                Vec::new(),
+            )
+        };
+
+        let with_runtime = source_db(vec![runtime.clone(), shape_stub.clone()]);
+        assert_eq!(
+            with_runtime.lookup_for_test(foo),
+            Some(shape_stub.module_path.dupe())
+        );
+        assert_eq!(
+            with_runtime.lookup_upstream(foo, None, None),
+            Some(runtime.module_path.dupe())
+        );
+
+        let shape_stub_only = source_db(vec![shape_stub]);
+        assert_eq!(
+            shape_stub_only.lookup_upstream(foo, None, None),
+            None,
+            "a shape stub is never the module beneath itself"
+        );
+
+        let runtime_only = source_db(vec![runtime.clone()]);
+        assert_eq!(
+            runtime_only.lookup_upstream(foo, None, None),
+            Some(runtime.module_path)
         );
     }
 
