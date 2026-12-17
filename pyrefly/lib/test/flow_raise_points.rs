@@ -2433,6 +2433,94 @@ def deleted_before_loop(items: list[int], holder: Holder) -> None:
 "#,
 );
 
+// A class body's loop has, at its head, the value that the loop's back edges carry for a name that
+// the path entering the loop left unset, as a function's loop does, so a raise point in the loop
+// sees that value on the paths that have not set the name yet. The loops' tests cannot raise, so no
+// raise point follows the last assignment. The functions at the end are controls.
+testcase!(
+    test_class_body_raise_point_in_loop_sees_carried_value,
+    r#"
+from typing import Literal, assert_type
+
+def ready() -> int | None: ...
+def run() -> None: ...
+
+class FinallyAfterLoop:
+    flag = ready()
+    try:
+        while flag is not None:
+            run()
+            x = 99
+        x = 50
+    finally:
+        assert_type(x, Literal[50, 99])  # E: `x` may be uninitialized
+
+class HandlerOfEndlessLoop:
+    try:
+        while True:
+            run()
+            x = 99
+    except Exception:
+        assert_type(x, Literal[99])  # E: `x` may be uninitialized
+
+class NestedLoops:
+    flag = ready()
+    try:
+        while flag is not None:
+            while flag is not None:
+                run()
+                x = 1
+            x = 2
+    except Exception:
+        assert_type(x, Literal[1, 2])  # E: `x` may be uninitialized
+
+class TryInLoop:
+    while True:
+        try:
+            run()
+            x = 1
+        except Exception:
+            assert_type(x, Literal[2])  # E: `x` may be uninitialized
+        x = 2
+
+def in_function() -> None:
+    class InFunction:
+        try:
+            while True:
+                run()
+                x = 99
+        except Exception:
+            assert_type(x, Literal[99])  # E: `x` may be uninitialized
+
+def finally_after_loop(flag: int | None) -> None:
+    try:
+        while flag is not None:
+            run()
+            x = 99
+        x = 50
+    finally:
+        assert_type(x, Literal[50, 99])  # E: `x` may be uninitialized
+
+def handler_of_endless_loop() -> None:
+    try:
+        while True:
+            run()
+            x = 99
+    except Exception:
+        assert_type(x, Literal[99])  # E: `x` may be uninitialized
+
+def nested_loops(flag: int | None) -> None:
+    try:
+        while flag is not None:
+            while flag is not None:
+                run()
+                x = 1
+            x = 2
+    except Exception:
+        assert_type(x, Literal[1, 2])  # E: `x` may be uninitialized
+"#,
+);
+
 // A declaration such as `state: int` annotates a name without binding it, so a name that only
 // declarations have given an entry is unset at an assumed raise point only because nothing has
 // bound it yet, as a name with no entry is. A `del`, a partial binding or an `except ... as`

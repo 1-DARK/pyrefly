@@ -9111,25 +9111,34 @@ impl<'a> BindingsBuilder<'a> {
         // loop's test or body binds it: the back edges may carry a value of it to the next
         // iteration, while the first iteration has it unset. A local that the loop does not bind
         // stays unset at the head, since no back edge carries a value of it (see
-        // `LoopNames::bound`). A class body reads such a name from the enclosing scopes.
-        let is_class = matches!(scope.kind, ScopeKind::Class(_));
+        // `LoopNames::bound`). Where a class body has set such a name on no path, a read in it
+        // skips the class body (see `look_up_name_for_read`).
         let is_local = |name: &Name| {
-            !is_class
-                && scope.stat.0.get(name).is_some_and(|info| {
-                    matches!(
-                        info.style,
-                        StaticStyle::Anywhere(_) | StaticStyle::SingleDef(_)
-                    )
-                })
+            scope.stat.0.get(name).is_some_and(|info| {
+                matches!(
+                    info.style,
+                    StaticStyle::Anywhere(_) | StaticStyle::SingleDef(_)
+                )
+            })
         };
         let may_set = |name: &Name| is_local(name) && names.bound.contains(name);
-        // A name deleted, or only declared, before the loop has an entry that leaves it unset.
+        // A name deleted, or only declared, before the loop has an entry that leaves it unset. In a
+        // class body, a declaration gives it the style of a class field without a value.
+        let leaves_unset = |style: &FlowStyle| {
+            matches!(
+                style,
+                FlowStyle::Uninitialized
+                    | FlowStyle::ClassField {
+                        initial_value: None
+                    }
+            )
+        };
         let deleted_entering: SmallSet<NameId> = entering
             .iter()
             .filter(|(id, info)| {
                 info.value
                     .as_ref()
-                    .is_some_and(|value| matches!(value.style, FlowStyle::Uninitialized))
+                    .is_some_and(|value| leaves_unset(&value.style))
                     && may_set(scope.flow.name(*id))
             })
             .map(|(id, _)| *id)
@@ -9143,6 +9152,7 @@ impl<'a> BindingsBuilder<'a> {
                 .loops
                 .iter()
                 .any(|open| !open.declared_entering.is_empty());
+        let is_class = matches!(scope.kind, ScopeKind::Class(_));
         let declared_entering: SmallSet<NameId> = entering
             .iter()
             .filter(|(id, info)| {
@@ -9247,11 +9257,11 @@ impl<'a> BindingsBuilder<'a> {
             let scope = self.scopes.current_mut();
             let new_loop = scope.loops.last_mut().expect("the loop is open");
             let mut entry = new_loop.head_entry(info, name, &scope.stat, value);
-            // The back edges may carry a value of a name deleted before the loop, so it may be
-            // set at the head.
+            // The back edges may carry a value of a name deleted or only declared before the loop,
+            // so it may be set at the head.
             if deleted_entering.contains(&id)
                 && let Some(value) = &mut entry.value
-                && matches!(value.style, FlowStyle::Uninitialized)
+                && leaves_unset(&value.style)
             {
                 value.style = FlowStyle::PossiblyUninitialized;
             }

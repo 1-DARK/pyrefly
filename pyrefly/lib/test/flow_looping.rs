@@ -2652,6 +2652,49 @@ def deleted_and_not_set_in_loop(items: list[int]) -> None:
 "#,
 );
 
+// A class body's loop has, at its head, the value that the loop's back edges carry for a name that
+// the path entering the loop left unset, as a function's loop does: merges and reads in the loop
+// see that value. A name only declared or deleted before the loop is unset entering it.
+testcase!(
+    test_class_body_loop_head_carries_value_of_name_unset_entering_loop,
+    r#"
+from typing import Literal, assert_type
+
+def cond() -> bool: ...
+
+class Merge:
+    while cond():
+        if cond():
+            x = 1
+        assert_type(x, Literal[1, 5])  # E: `x` may be uninitialized
+        x = 5
+
+class ReadFirst:
+    while cond():
+        assert_type(x, Literal[5])  # E: `x` may be uninitialized
+        x = 5
+
+class Declared:
+    x: int
+    while cond():
+        assert_type(x, int)  # E: `x` may be uninitialized
+        x = 5
+
+class Deleted:
+    x = 0
+    del x
+    while cond():
+        assert_type(x, Literal[0, 5])  # E: `x` may be uninitialized
+        x = 5
+
+def in_function() -> None:
+    class InFunction:
+        while cond():
+            assert_type(x, Literal[5])  # E: `x` may be uninitialized
+            x = 5
+"#,
+);
+
 // A name that the path entering a loop leaves unset is unset at the loop's head unless the loop's
 // test or body binds it in the loop's own scope, so that a back edge may carry a value of it (see
 // `test_name_bound_only_after_loop_is_unset_in_loop`). A binding in its `else` clause, in a nested
