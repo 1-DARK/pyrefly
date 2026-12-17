@@ -97,7 +97,12 @@ impl TypeCheckKind {
                 )
             }
             Self::ImplicitFunctionReturn(has_explicit_return) => {
-                if *has_explicit_return {
+                if want.is_never() {
+                    format!(
+                        "Function declared to return `{}` may implicitly return `None`",
+                        ctx.display(want),
+                    )
+                } else if *has_explicit_return {
                     format!(
                         "Function declared to return `{}`, but one or more paths are missing an explicit `return`",
                         ctx.display(want),

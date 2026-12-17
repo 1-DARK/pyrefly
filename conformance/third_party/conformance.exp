@@ -11832,8 +11832,8 @@
     {
       "code": -2,
       "column": 22,
-      "concise_description": "Function declared to return `NoReturn` but is missing an explicit `return`",
-      "description": "Function declared to return `NoReturn` but is missing an explicit `return`",
+      "concise_description": "Function declared to return `NoReturn` may implicitly return `None`",
+      "description": "Function declared to return `NoReturn` may implicitly return `None`",
       "line": 19,
       "name": "bad-return",
       "severity": "error",

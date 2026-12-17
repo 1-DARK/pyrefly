@@ -17,6 +17,23 @@ def f() -> int:  # E: Function declared to return `int` but is missing an explic
 );
 
 testcase!(
+    test_missing_return_never,
+    r#"
+from typing import Never, NoReturn
+
+def f() -> Never:  # E: Function declared to return `Never` may implicitly return `None`
+    print("hello")
+
+def stop() -> NoReturn:
+    raise RuntimeError
+
+def g(flag: bool) -> NoReturn:  # E: Function declared to return `NoReturn` may implicitly return `None`
+    if flag:
+        return stop()
+"#,
+);
+
+testcase!(
     test_missing_return_none,
     r#"
 def f() -> None:
