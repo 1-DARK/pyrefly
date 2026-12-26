@@ -361,10 +361,12 @@ pub enum ErrorKind {
     InvalidTypeVar,
     /// An error caused by incorrect usage or definition of a TypeVarTuple.
     InvalidTypeVarTuple,
-    /// An error caused by a type variable being used in a position incompatible with its declared variance,
+    /// An error caused by a type variable being used in a position incompatible with its declared variance.
     InvalidVariance,
     /// A class's data fields make its declared variance invalid.
     InvalidVarianceDataField,
+    /// An invalid-variance error in `__init_subclass__`.
+    InvalidVarianceInitSubclass,
     /// Attempting to use `yield` in a way that is not allowed.
     /// e.g. `yield from` with something that's not an iterable.
     InvalidYield,
@@ -674,7 +676,9 @@ impl ErrorKind {
             | ErrorKind::BadOverrideExplicit
             | ErrorKind::BadOverrideMutableAttribute
             | ErrorKind::BadOverrideParamName => Some(ErrorKind::BadOverride),
-            ErrorKind::InvalidVarianceDataField => Some(ErrorKind::InvalidVariance),
+            ErrorKind::InvalidVarianceDataField | ErrorKind::InvalidVarianceInitSubclass => {
+                Some(ErrorKind::InvalidVariance)
+            }
             ErrorKind::ImplicitAnyAttribute
             | ErrorKind::ImplicitAnyEmptyContainer
             | ErrorKind::ImplicitAnyLambda

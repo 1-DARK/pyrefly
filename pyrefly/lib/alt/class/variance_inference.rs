@@ -89,6 +89,13 @@ impl VarianceSource<'_> {
             Self::DataField(name) => VarianceSource::DataField(Cow::Owned(name.into_owned())),
         }
     }
+
+    fn member_name(&self) -> Option<&Name> {
+        match self {
+            Self::Base(_) => None,
+            Self::Method(name, _) | Self::DataField(name) => Some(name),
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -1142,14 +1149,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         env: &SmallMap<Class, SmallMap<Quantified, InferenceState>>,
         errors: &ErrorCollector,
     ) {
-        let (variance_requirement, error_kind) = if reduced_variance_requirement.compatible() {
-            // The variance would be valid with data fields removed.
-            (
-                full_variance_requirement,
-                ErrorKind::InvalidVarianceDataField,
-            )
+        let valid_without_data_fields = reduced_variance_requirement.compatible();
+        let variance_requirement = if valid_without_data_fields {
+            full_variance_requirement
         } else {
-            (reduced_variance_requirement, ErrorKind::InvalidVariance)
+            // The variance would still be invalid with data fields removed, so we can drop them
+            // for error reporting.
+            reduced_variance_requirement
         };
         // Report every contradicting use at its own range so that suppressing one
         // offending site leaves the others reported.
@@ -1157,9 +1163,17 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             !variance_requirement.bad_uses.is_empty(),
             "an invalid aggregate has at least one contradicting use"
         );
+        let class_name = class.name(self);
         let mut reported: SmallSet<TextRange> = SmallSet::new();
         for witness in &variance_requirement.bad_uses {
             let (range, subject) = self.variance_witness(class, &witness.source);
+            let error_kind = if valid_without_data_fields {
+                ErrorKind::InvalidVarianceDataField
+            } else if witness.source.member_name() == Some(&dunder::INIT_SUBCLASS) {
+                ErrorKind::InvalidVarianceInitSubclass
+            } else {
+                ErrorKind::InvalidVariance
+            };
             let data_field_sites = match &witness.source {
                 // Root data fields are omitted from the reduced readout, so their
                 // source witnesses always belong to the full coefficients.
@@ -1179,7 +1193,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 if !reported.insert(range) {
                     continue;
                 }
-                let class_name = class.name(self);
                 errors.error_builder(
                     range,
                     error_kind,
