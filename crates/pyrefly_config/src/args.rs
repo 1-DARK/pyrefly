@@ -451,17 +451,6 @@ pub struct ConfigOverrideArgs {
         num_args = 0..=1
     )]
     use_shape_comments_and_stubs: Option<bool>,
-    /// Whether to strictly check callable subtyping for signatures with `*args: Any, **kwargs: Any`.
-    /// When false (the default), callables with `*args: Any, **kwargs: Any` are treated as
-    /// compatible with any signature (similar to `...` behavior).
-    /// When true, parameter list compatibility is checked strictly even when `*args: Any, **kwargs: Any` is present.
-    #[arg(
-        long,
-        default_missing_value = "true",
-        require_equals = true,
-        num_args = 0..=1
-    )]
-    strict_callable_subtyping: Option<bool>,
     /// Whether to strictly check the remaining parameters of a `functools.partial(...)` when it is
     /// assigned to a callable. When false (the default), its parameters are treated as gradual
     /// (like `...`) for subtyping, matching the typeshed `partial` stub. When true, their
@@ -544,7 +533,6 @@ impl ConfigOverrideArgs {
             pytorch_efficiency_lints,
             tensor_shapes,
             use_shape_comments_and_stubs,
-            strict_callable_subtyping,
             strict_partial_subtyping,
             spec_compliant_overloads,
             legacy_overload_expansion,
@@ -577,7 +565,6 @@ impl ConfigOverrideArgs {
             || pytorch_efficiency_lints.is_some()
             || tensor_shapes.is_some()
             || use_shape_comments_and_stubs.is_some()
-            || strict_callable_subtyping.is_some()
             || strict_partial_subtyping.is_some()
             || spec_compliant_overloads.is_some()
             || legacy_overload_expansion.is_some()
@@ -752,9 +739,6 @@ impl ConfigOverrideArgs {
         }
         if let Some(x) = self.use_shape_comments_and_stubs {
             config.use_shape_comments_and_stubs = Some(x);
-        }
-        if let Some(x) = &self.strict_callable_subtyping {
-            config.root.strict_callable_subtyping = Some(*x);
         }
         if let Some(x) = &self.strict_partial_subtyping {
             config.root.strict_partial_subtyping = Some(*x);

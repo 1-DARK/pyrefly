@@ -405,12 +405,6 @@ pub struct ConfigBase {
     /// Only used when `recursion-depth-limit` is set to a non-zero value.
     pub(crate) recursion_overflow_handler: Option<RecursionOverflowHandler>,
 
-    /// Whether to strictly check callable subtyping for signatures with `*args: Any, **kwargs: Any`.
-    /// When false (the default), callables with `*args: Any, **kwargs: Any` are treated as
-    /// compatible with any signature (similar to `...` behavior).
-    /// When true, parameter list compatibility is checked strictly even when `*args: Any, **kwargs: Any` is present.
-    pub strict_callable_subtyping: Option<bool>,
-
     /// Whether to strictly check the remaining parameters of a `functools.partial(...)` when it is
     /// assigned to a callable. When false (the default), its parameters are treated as gradual
     /// (like `...`) for subtyping, matching the typeshed `partial` stub. When true, their
@@ -471,7 +465,6 @@ impl ConfigBase {
             disable_type_errors_in_ide: Some(false),
             ignore_errors_in_generated_code: Some(false),
             infer_with_first_use: Some(true),
-            strict_callable_subtyping: Some(false),
             strict_partial_subtyping: Some(false),
             legacy_overload_expansion: Some(false),
             treat_all_caps_as_final: Some(false),
@@ -505,7 +498,6 @@ impl ConfigBase {
             pytorch_efficiency_lints,
             recursion_depth_limit,
             recursion_overflow_handler,
-            strict_callable_subtyping,
             strict_partial_subtyping,
             legacy_overload_expansion,
             treat_all_caps_as_final,
@@ -540,7 +532,6 @@ impl ConfigBase {
             pytorch_efficiency_lints,
             recursion_depth_limit,
             recursion_overflow_handler,
-            strict_callable_subtyping,
             strict_partial_subtyping,
             legacy_overload_expansion,
             treat_all_caps_as_final,

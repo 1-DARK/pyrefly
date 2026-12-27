@@ -9,7 +9,7 @@
 Which kinds a preset reports is read from `error_presets.json`.
 
 The counts are approximate in one respect: presets also flip behavior settings
-(`check-unannotated-defs`, `strict-callable-subtyping`, ...) that change which
+(`check-unannotated-defs`, `strict-partial-subtyping`, ...) that change which
 errors get produced at all, not just which ones get displayed. An error that
 only exists because `all` enables strict subtyping is still counted under
 `default` if its kind is one `default` reports.

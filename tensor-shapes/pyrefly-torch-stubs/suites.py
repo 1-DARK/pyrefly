@@ -30,7 +30,6 @@ OPERATION_SUITES: list[Suite] = [
         name=f"torch-{path.stem.removeprefix('test_').replace('_', '-')}",
         patterns=(f"test/{path.name}",),
         expectations=True,
-        strict_callable_subtyping=True,
         extra_search_paths=(
             (_NUMPY_STUBS_ROOT,) if path.name == _NUMPY_INTEROP_TEST else ()
         ),
@@ -44,7 +43,6 @@ STATIC_SUITES: list[Suite] = [
         name=f"torch-{path.removeprefix('test_').removesuffix('.py').replace('_', '-')}",
         patterns=(f"test/{path}",),
         expectations=True,
-        strict_callable_subtyping=True,
     )
     for path in sorted(_STATIC_ONLY_TESTS)
 ]
@@ -58,7 +56,6 @@ SUITES: list[Suite] = [
         name="torch-numpy-unavailable",
         patterns=("test/without_numpy/test_numpy_interop.py",),
         expectations=True,
-        strict_callable_subtyping=True,
         include_site_packages=False,
     ),
     Suite(

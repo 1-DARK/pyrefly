@@ -1120,23 +1120,7 @@ assert_type(Owner().number, int)
 );
 
 testcase!(
-    test_callable_gradual_keyword_tail_control,
-    r#"
-from typing import Any, Protocol
-
-class Constructor(Protocol):
-    def __call__(self, name: str, bases: tuple[type[Any], ...], namespace: dict[str, Any], /, **kwargs: Any) -> None: ...
-
-def wrapper(self: Any, *args: Any, **kwargs: Any) -> None:
-    pass
-
-constructor: Constructor = wrapper
-"#,
-);
-
-testcase!(
-    test_callable_gradual_keyword_tail_strict_control,
-    TestEnv::new().enable_strict_callable_subtyping(),
+    test_callable_gradual_keyword_tail_retains_prefix,
     r#"
 from typing import Any, Protocol
 
@@ -1164,7 +1148,7 @@ def wrapper(self: Any, *args: Any, **kwargs: Any) -> None:
 
 constructor: Constructor = wrapper
 
-# Strict mode still validates the retained prefix and its required argument count.
+# A gradual tail does not erase required parameters or the fixed prefix.
 class Empty(Protocol):
     def __call__(self) -> None: ...
 
@@ -1382,9 +1366,7 @@ assert_type(g(x="s"), int | str)
 
 testcase!(
     test_overlapping_overload_declared_any_keyword_tail,
-    TestEnv::new()
-        .enable_strict_callable_subtyping()
-        .enable_overlapping_overload_error(),
+    TestEnv::new().enable_overlapping_overload_error(),
     r#"
 from typing import Any, Protocol, TypedDict, Unpack, assert_type, overload
 

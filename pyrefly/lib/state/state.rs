@@ -2275,8 +2275,6 @@ impl<'a> Transaction<'a> {
                 infer_with_first_use: config.infer_with_first_use(module_data.handle.path()),
                 tensor_shapes,
                 use_shape_comments_and_stubs: config.use_shape_comments_and_stubs(),
-                strict_callable_subtyping: config
-                    .strict_callable_subtyping(module_data.handle.path()),
                 strict_partial_subtyping: config
                     .strict_partial_subtyping(module_data.handle.path()),
                 legacy_overload_expansion: config

@@ -3152,9 +3152,7 @@ x8: KwTypedDict = kw_typed_dict  # E: is not assignable to `KwTypedDict`
 );
 
 testcase!(
-    bug = "The legacy flag disables gradual matching only for the paired variadic spelling",
-    test_gradual_variadics_match_ellipsis_even_with_strict_callable_subtyping,
-    TestEnv::new().enable_strict_callable_subtyping(),
+    test_gradual_variadics_match_ellipsis,
     r#"
 from typing import Any, Callable, Protocol
 
@@ -3170,7 +3168,7 @@ def narrow(x: int) -> str:
 def wide(*args: object, **kwargs: object) -> str:
     return ""
 
-gradual: Gradual = narrow  # E: is not assignable to `Gradual`
+gradual: Gradual = narrow
 ellipsis: Callable[..., str] = narrow
 any_arg: Callable[[Any], str] = narrow
 int_arg: Callable[[int], str] = any_arg

@@ -471,8 +471,8 @@ assert_type(GradualCallableTarget()(1, "two", three=3), Any)
 );
 
 testcase!(
-    test_proxy_method_callable_attribute_target_strict_override,
-    proxy_method_env().enable_strict_callable_subtyping(),
+    test_proxy_method_callable_attribute_target_literal_variadic_override,
+    proxy_method_env(),
     r#"
 from typing import Any, Callable, assert_type
 from shape_extensions import ProxyMethod
@@ -488,7 +488,7 @@ assert_type(AttributeChild()(1), str)
 
 class MethodBase:
     __call__: ProxyMethod["forward"]
-    def forward(self, *args: Any, **kwargs: Any) -> Any: ...
+    def forward(self, *args: object, **kwargs: object) -> Any: ...
 
 class MethodChild(MethodBase):
     def forward(self, x: int) -> str: ...  # E: overrides parent class `MethodBase` in an inconsistent manner

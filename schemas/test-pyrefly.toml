@@ -40,7 +40,6 @@ legacy-generator-send-type = true
 use-shape-comments-and-stubs = false
 ignore-errors-in-generated-code = false
 disable-type-errors-in-ide = false
-strict-callable-subtyping = false
 recursion-depth-limit = 100
 recursion-overflow-handler = "break-with-placeholder"
 

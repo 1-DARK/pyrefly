@@ -7,7 +7,6 @@
 
 //! Many of these tests come from <https://typing.readthedocs.io/en/latest/spec/generics.html#paramspec>.
 
-use crate::test::util::TestEnv;
 use crate::testcase;
 
 testcase!(
@@ -688,23 +687,6 @@ def greet(x: int, name: str) -> str:
     return ""
 
 assert_type(run_sync(greet, 1, "Alice"), str)
-"#,
-);
-
-testcase!(
-    test_functools_partial_reassignment_paramspec_strict,
-    TestEnv::new().enable_strict_callable_subtyping(),
-    r#"
-import functools
-from collections.abc import Callable
-from typing import ParamSpec, TypeVar
-
-P = ParamSpec("P")
-T = TypeVar("T")
-
-def run_sync(func: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
-    func = functools.partial(func, *args, **kwargs)  # E: `partial[T]` is not assignable to variable `func` with type `(ParamSpec(P)) -> T`
-    return func()  # E: Expected *-unpacked P.args and **-unpacked P.kwargs
 "#,
 );
 

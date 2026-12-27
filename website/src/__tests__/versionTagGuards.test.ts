@@ -69,7 +69,7 @@ const CONFIG_OPTIONS_IN_1_0_0 = new Set([
     'python-platform', 'python-version', 'recursion-depth-limit',
     'recursion-overflow-handler', 'replace-imports-with-any', 'search-path',
     'site-packages-path', 'skip-interpreter-query', 'skip-lsp-config-indexing',
-    'spec-compliant-overloads', 'strict-callable-subtyping', 'sub-config',
+    'spec-compliant-overloads', 'sub-config',
     'typeshed-path', 'untyped-def-behavior', 'use-ignore-files',
 ]);
 

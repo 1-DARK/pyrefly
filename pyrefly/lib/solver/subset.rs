@@ -274,23 +274,16 @@ struct FreshForall {
 }
 
 impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
-    /// Whether `*args: Any, **kwargs: Any` in `params` form a gradual tail, which is equivalent
-    /// to `...`. `strict_callable_subtyping` turns this off.
-    fn params_have_gradual_tail(&self, params: &[Param]) -> bool {
-        !self.solver.config.strict_callable_subtyping && params_are_gradual_variadic(params)
-    }
-
-    /// Like `params_have_gradual_tail`, for the signature of a callable-typed value. For a
+    /// Whether a callable signature contains the gradual `*args: Any, **kwargs: Any` pair. For a
     /// `Function` we trust the definition-time flag, so an `Any` introduced by type-parameter
     /// substitution (e.g. `Proto[Any]` over `*args: T, **kwargs: T`) does not count. A bare
     /// `Callable` has no such metadata, so we fall back to inspecting its params.
-    fn sig_has_gradual_tail(&self, ty: &Type) -> bool {
-        !self.solver.config.strict_callable_subtyping
-            && match ty {
-                Type::Function(f) => f.metadata.flags.has_gradual_variadic_params,
-                Type::Callable(c) => params_have_any_args_and_kwargs(&c.params),
-                _ => false,
-            }
+    fn sig_has_gradual_tail(ty: &Type) -> bool {
+        match ty {
+            Type::Function(f) => f.metadata.flags.has_gradual_variadic_params,
+            Type::Callable(c) => params_have_any_args_and_kwargs(&c.params),
+            _ => false,
+        }
     }
 
     fn is_subset_literal_int_size(
@@ -1256,8 +1249,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
         }
     }
 
-    /// `l_gradual` and `u_gradual` say whether `l_params` and `u_params` have a gradual tail; see
-    /// `params_have_gradual_tail`.
+    /// `l_gradual` and `u_gradual` say whether `l_params` and `u_params` have a gradual tail.
     fn is_subset_params(
         &mut self,
         l_params: &Params,
@@ -1320,7 +1312,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                     l_params,
                     &Params::List(ParamList::everything()),
                     l_gradual,
-                    !self.solver.config.strict_callable_subtyping,
+                    true,
                 )
                 // The materialized parameters do not appear in `want`.
                 .map_err(|mut e| {
@@ -3170,8 +3162,8 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                     Type::Function(f) => &f.signature,
                     _ => unreachable!("guarded by pattern above"),
                 };
-                let l_gradual = self.sig_has_gradual_tail(got);
-                let u_gradual = self.sig_has_gradual_tail(want);
+                let l_gradual = Self::sig_has_gradual_tail(got);
+                let u_gradual = Self::sig_has_gradual_tail(want);
                 let argument_side = self.active_call_context.argument_side();
                 self.with_active_call_context(
                     Some(
@@ -3857,13 +3849,13 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                 .is_subset_param_list(
                     ls.items(),
                     us.items(),
-                    self.params_have_gradual_tail(us.items()),
+                    params_are_gradual_variadic(us.items()),
                 )
                 .map_err(|e| e.error),
             (Type::ParamSpecValue(ls), Type::Concatenate(us, u_pspec)) => self
                 .is_paramlist_subset_of_paramspec(
                     ls,
-                    self.params_have_gradual_tail(ls.items()),
+                    params_are_gradual_variadic(ls.items()),
                     us,
                     u_pspec,
                 ),
@@ -3872,7 +3864,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                     ls,
                     l_pspec,
                     us,
-                    self.params_have_gradual_tail(us.items()),
+                    params_are_gradual_variadic(us.items()),
                 ),
             (Type::Concatenate(ls, l_pspec), Type::Concatenate(us, u_pspec)) => {
                 self.is_paramspec_subset_of_paramspec(ls, l_pspec, us, u_pspec)
