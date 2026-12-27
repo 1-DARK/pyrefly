@@ -1737,7 +1737,9 @@ impl Solver {
     /// instantiate the tparams that appear in the first parameter.
     ///
     /// Returns a callable with the first parameter removed, substituted with
-    /// instantiations provided by applying the first argument.
+    /// instantiations provided by applying the first argument, or `None` if the first argument
+    /// is not assignable to the first parameter or violates the bound or constraints of a type
+    /// parameter that it solves.
     pub(crate) fn instantiate_callable_self(
         &self,
         tparams: &TParams,
@@ -1747,7 +1749,7 @@ impl Solver {
         uniques: &UniqueFactory,
         is_subset: &mut dyn FnMut(&Type, &Type) -> bool,
         env: &dyn TypeEnv,
-    ) -> Callable {
+    ) -> Option<Callable> {
         // Collect tparams that appear in the first parameter.
         let mut qs = Vec::new();
         self_param.for_each_quantified(&mut |q| {
@@ -1757,7 +1759,7 @@ impl Solver {
         });
 
         if qs.is_empty() {
-            return callable;
+            return Some(callable);
         }
         // Substitute fresh vars for the quantifieds in the self param.
         let vs = self.fresh_quantified_vars(&qs, uniques, env);
@@ -1768,12 +1770,10 @@ impl Solver {
         drop(mp);
 
         // Solve for the vars created above.
-        is_subset(self_obj, &self_param);
+        let accepts_self = is_subset(self_obj, &self_param);
 
         // Either we have solutions, or we fall back to Any. We don't want Variable::Partial.
-        // If this errors, then the definition is invalid, and we should have raised an error at
-        // the definition site.
-        let _specialization_errors = self.finish_quantified_with_captures(
+        let (_, specialization, _) = self.finish_quantified_with_captures(
             vs,
             false,
             &mut |_constraints| Some(VarSnapshot::default()),
@@ -1781,7 +1781,7 @@ impl Solver {
             env,
         );
 
-        callable
+        (accepts_self && specialization.is_ok()).then_some(callable)
     }
 
     pub(crate) fn has_instantiation_errors(&self, vs: &QuantifiedHandle) -> bool {

@@ -96,7 +96,7 @@ child: Child = make(Child)
 
 def f(x: Meta):
     unsafe: type[Base] = x  # E: `Meta` is not assignable to `type[Base]`
-    make(x)  # E: Argument `Meta` is not assignable to parameter `cls`
+    make(x)  # E: `object` is not assignable to upper bound `Base` of type variable `T`
 "#,
 );
 

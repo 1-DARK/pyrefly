@@ -1288,14 +1288,15 @@ def f(b: B):
 );
 
 // Iterating an `EnumMeta` value iterates the enum class. Typeshed annotates `self` on
-// `EnumMeta.__iter__` as `type[...]`, which an `EnumMeta` instance does not match.
+// `EnumMeta.__iter__` as `type[_EnumMemberT]`, and an `EnumMeta` value is a `type[object]`.
 testcase!(
     test_iterate_enum_meta_value,
     r#"
 import enum
+from typing import assert_type
 def f(m: enum.EnumMeta):
     for x in m:
-        pass
+        assert_type(x, object)
 "#,
 );
 

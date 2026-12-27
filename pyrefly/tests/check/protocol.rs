@@ -2966,6 +2966,38 @@ def g(a: Arr[float, str]) -> HasM:
 );
 
 testcase!(
+    test_protocol_self_bound_violation,
+    r#"
+from typing import Protocol, assert_type, overload
+
+class A: ...
+class B: ...
+
+class HasM[T](Protocol):
+    def m(self) -> T: ...
+
+def get[T](x: HasM[T]) -> T: ...
+
+class Plain[T]:
+    def m[S: A](self: "Plain[S]") -> S: ...
+
+class Overloaded[T]:
+    @overload
+    def m[S: A](self: "Overloaded[S]") -> S: ...
+    @overload
+    def m(self) -> int: ...
+    def m(self) -> object: ...
+
+def f(plain_a: Plain[A], plain_b: Plain[B], overloaded_a: Overloaded[A], overloaded_b: Overloaded[B]) -> None:
+    assert_type(get(plain_a), A)
+    x: HasM[B] = plain_b  # E: not assignable
+    assert_type(get(overloaded_a), A)
+    # `B` violates the bound of `S`, so only the second overload applies.
+    assert_type(get(overloaded_b), int)
+"#,
+);
+
+testcase!(
     test_nested_function_default_is_checked,
     r#"
 from typing import Protocol

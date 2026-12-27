@@ -162,16 +162,6 @@ fn canonical_vararg_unpack_inner<'a>(ty: &'a Type, other: &Type) -> &'a Type {
     ty
 }
 
-/// Return whether `type[ty]` is broad enough to accept an arbitrary class object.
-fn accepts_all_class_objects(ty: &Type) -> bool {
-    match ty {
-        Type::Any(_) => true,
-        Type::ClassType(cls) if cls.is(KnownClass::Object) => true,
-        Type::Union(union) => union.members.iter().any(accepts_all_class_objects),
-        _ => false,
-    }
-}
-
 fn is_int_class_type(cls: &ClassType) -> bool {
     cls.is(KnownClass::ShapeExtensionsInt)
 }
@@ -3827,10 +3817,16 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                     && got_as_type.targs().is_empty()
                 {
                     match want {
-                        Type::Type(type_want) if accepts_all_class_objects(type_want) => Ok(()),
                         // A bare metaclass value proves that it is some class object, but not
-                        // which class object.
-                        Type::Type(_) | Type::ClassDef(_) => Err(SubsetError::Other),
+                        // which class object, so it is a `type[object]`.
+                        Type::Type(type_want) => self.is_subset_eq(
+                            &self
+                                .solver
+                                .heap
+                                .mk_class_type(self.type_order.stdlib().object().clone()),
+                            type_want,
+                        ),
+                        Type::ClassDef(_) => Err(SubsetError::Other),
                         // A class extending unparameterized `type` satisfies callable-like wants.
                         Type::BoundMethod(_) | Type::Callable(_) | Type::Function(_) => Ok(()),
                         _ => unreachable!("guarded by outer match on class-object-like wants"),
