@@ -413,6 +413,21 @@ def f(x: int | UnsetType) -> None:
 );
 
 testcase!(
+    test_is_not_single_member_enum_instance,
+    r#"
+from typing import Literal, assert_type
+import enum
+
+class Missing(enum.Enum):
+    MISSING = 1
+
+def f(x: int | Literal[Missing.MISSING], m: Missing) -> None:
+    if x is not m:
+        assert_type(x, int)
+    "#,
+);
+
+testcase!(
     test_is_not_final_enum,
     r#"
 from enum import Enum

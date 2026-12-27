@@ -720,6 +720,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Narrow a type by removing values identity-equal to `right` (`is not` semantics).
     fn narrow_is_not(&self, ty: &Type, right: &Type) -> Type {
+        // An instance of an enum with one member is that member, which union simplification
+        // produces from the member's literal.
+        if let Type::ClassType(cls) = right
+            && self.get_expandable_enum_member_count(cls.class_object()) == Some(1)
+            && let Some(member) = self.get_enum_members(cls.class_object()).into_iter().next()
+        {
+            return self.narrow_is_not(ty, &member.to_implicit_type());
+        }
         self.distribute_over_union(ty, |t| match (t, right) {
             (_, right) if Self::is_identity_literal(right) && Self::literal_equal(t, right) => {
                 self.heap.mk_never()
