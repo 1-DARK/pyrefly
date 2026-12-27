@@ -41,6 +41,7 @@ use vec1::Vec1;
 use crate::alt::class::class_field::ClassField;
 use crate::alt::types::pydantic::PydanticModelKind;
 use crate::alt::types::pydantic::PydanticValidationFlags;
+use crate::binding::django::DjangoManagerMeta;
 use crate::binding::pydantic::PydanticAliasGenerator;
 use crate::error::collector::ErrorCollector;
 
@@ -765,8 +766,8 @@ pub(crate) struct DjangoModelMetadata {
     pub(crate) foreign_key_like_fields: Vec<Name>,
     /// Names of fields with choices=...
     pub(crate) fields_with_choices: Vec<Name>,
-    /// Explicit `Meta.default_manager_name` declared on this model, if any.
-    pub(crate) default_manager_name: Option<Name>,
+    /// The model's own `Meta` declaration, before Django applies inheritance.
+    pub(crate) manager_meta: Option<DjangoManagerMeta>,
 }
 
 #[derive(Clone, Debug, TypeEq, PartialEq, Eq, Default)]

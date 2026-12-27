@@ -5,14 +5,18 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use pyrefly_derive::TypeEq;
 use ruff_python_ast::Expr;
 use ruff_python_ast::Stmt;
 use ruff_python_ast::name::Name;
 use ruff_text_size::TextRange;
 use starlark_map::small_map::SmallMap;
 
+use crate::binding::binding::Binding;
+use crate::binding::binding::BindingClass;
 use crate::binding::binding::ClassFieldDefinition;
 use crate::binding::binding::ExprOrBinding;
+use crate::binding::binding::KeyClassField;
 use crate::binding::bindings::BindingsBuilder;
 use crate::binding::bindings::InitializedInClass;
 
@@ -44,42 +48,18 @@ pub(crate) fn collect_django_queryset_only(body: &[Stmt]) -> SmallMap<Name, bool
     flags
 }
 
-/// Read `Meta.default_manager_name` once, before class statements are consumed.
-pub(crate) fn extract_django_default_manager_name(body: &[Stmt]) -> Option<Name> {
-    let mut default_manager_name = None;
-    for stmt in body {
-        if let Stmt::ClassDef(meta) = stmt
-            && meta.name.id == META
-        {
-            for meta_stmt in &meta.body {
-                match meta_stmt {
-                    Stmt::Assign(assign)
-                        if assign.targets.iter().any(|target| {
-                            matches!(target, Expr::Name(name) if name.id == DEFAULT_MANAGER_NAME)
-                        }) =>
-                    {
-                        default_manager_name = match assign.value.as_ref() {
-                            Expr::StringLiteral(lit) => Some(Name::new(lit.value.to_str())),
-                            _ => None,
-                        };
-                    }
-                    Stmt::AnnAssign(assign)
-                        if matches!(
-                            assign.target.as_ref(),
-                            Expr::Name(name) if name.id == DEFAULT_MANAGER_NAME
-                        ) =>
-                    {
-                        default_manager_name = match assign.value.as_deref() {
-                            Some(Expr::StringLiteral(lit)) => Some(Name::new(lit.value.to_str())),
-                            _ => None,
-                        };
-                    }
-                    _ => {}
-                }
-            }
-        }
-    }
-    default_manager_name
+#[derive(Clone, Debug, TypeEq, PartialEq, Eq)]
+pub(crate) enum DjangoDefaultManagerName {
+    Unset,
+    Literal(Name),
+    Unknown,
+}
+
+#[derive(Clone, Debug, TypeEq, PartialEq, Eq)]
+pub(crate) struct DjangoManagerMeta {
+    pub(crate) default_manager_name: DjangoDefaultManagerName,
+    /// Django leaves `Meta` visible to subclasses only when the declaring model is abstract.
+    pub(crate) is_abstract: Option<bool>,
 }
 
 /// Django-specific field information detected during binding phase.
@@ -93,18 +73,79 @@ pub(crate) struct DjangoFieldInfo {
     pub(crate) relation_fields: Vec<Name>,
     /// Names of fields with choices=...
     pub(crate) fields_with_choices: Vec<Name>,
-    /// Explicit `Meta.default_manager_name` declared in the class body, if any.
-    pub(crate) default_manager_name: Option<Name>,
+    /// The model's own `Meta` declaration, before Django applies inheritance.
+    pub(crate) manager_meta: Option<DjangoManagerMeta>,
 }
 
 impl<'a> BindingsBuilder<'a> {
+    fn django_manager_meta(&self, definition: &ClassFieldDefinition) -> Option<DjangoManagerMeta> {
+        let opaque = DjangoManagerMeta {
+            default_manager_name: DjangoDefaultManagerName::Unknown,
+            is_abstract: None,
+        };
+        let ClassFieldDefinition::NestedClass { definition } = definition else {
+            return match definition {
+                ClassFieldDefinition::DeclaredByAnnotation { .. }
+                | ClassFieldDefinition::DefinedInMethod { .. } => None,
+                ClassFieldDefinition::AssignedInBody { value, .. }
+                    if matches!(value.as_ref(), ExprOrBinding::Expr(Expr::NoneLiteral(_))) =>
+                {
+                    None
+                }
+                _ => Some(opaque),
+            };
+        };
+        let meta = match self.idx_to_binding(*definition) {
+            Some(Binding::ClassDef(meta_idx, decorators)) if decorators.is_empty() => {
+                self.idx_to_binding(*meta_idx)
+            }
+            _ => None,
+        };
+        let Some(BindingClass::ClassDef(meta)) = meta else {
+            return Some(opaque);
+        };
+        let field = |name| {
+            let idx = self.promised_idx(&KeyClassField(meta.def_index, name))?;
+            Some(&self.idx_to_binding(idx)?.definition)
+        };
+        // Only declarations on this `Meta` are read. Arbitrary bases of the nested class
+        // are outside the static default-manager selection rule.
+        let default_manager_name = match field(DEFAULT_MANAGER_NAME) {
+            Some(ClassFieldDefinition::AssignedInBody { value, .. }) => match value.as_ref() {
+                ExprOrBinding::Expr(Expr::NoneLiteral(_)) => DjangoDefaultManagerName::Unset,
+                ExprOrBinding::Expr(Expr::StringLiteral(lit)) if lit.value.is_empty() => {
+                    DjangoDefaultManagerName::Unset
+                }
+                ExprOrBinding::Expr(Expr::StringLiteral(lit)) => {
+                    DjangoDefaultManagerName::Literal(Name::new(lit.value.to_str()))
+                }
+                _ => DjangoDefaultManagerName::Unknown,
+            },
+            None | Some(ClassFieldDefinition::DeclaredByAnnotation { .. }) => {
+                DjangoDefaultManagerName::Unset
+            }
+            _ => DjangoDefaultManagerName::Unknown,
+        };
+        let is_abstract = match field(Name::new_static("abstract")) {
+            Some(ClassFieldDefinition::AssignedInBody { value, .. }) => match value.as_ref() {
+                ExprOrBinding::Expr(Expr::BooleanLiteral(lit)) => Some(lit.value),
+                _ => None,
+            },
+            None | Some(ClassFieldDefinition::DeclaredByAnnotation { .. }) => Some(false),
+            _ => None,
+        };
+        Some(DjangoManagerMeta {
+            default_manager_name,
+            is_abstract,
+        })
+    }
+
     /// Extract Django field information from class body field definitions.
     /// Scans all fields assigned in the class body for Django-specific patterns
     /// (primary_key, ForeignKey, choices).
     pub(crate) fn extract_django_fields_from_class_body(
         &self,
         field_definitions: &SmallMap<Name, (ClassFieldDefinition, TextRange, InitializedInClass)>,
-        default_manager_name: Option<Name>,
     ) -> DjangoFieldInfo {
         let mut primary_key_field = None;
         let mut foreign_key_like_fields = Vec::new();
@@ -151,7 +192,9 @@ impl<'a> BindingsBuilder<'a> {
             foreign_key_like_fields,
             relation_fields,
             fields_with_choices,
-            default_manager_name,
+            manager_meta: field_definitions
+                .get(&META)
+                .and_then(|(definition, _, _)| self.django_manager_meta(definition)),
         }
     }
 }

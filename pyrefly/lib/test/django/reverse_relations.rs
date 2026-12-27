@@ -1658,7 +1658,6 @@ assert_type(agg["total"], int)
 );
 
 django_testcase!(
-    bug = "Reverse relation ignores inherited Meta when a model declares a local manager",
     test_reverse_relation_inherited_meta_precedes_local_manager,
     r#"
 from typing import assert_type
@@ -1683,12 +1682,11 @@ class Child(AbstractChild):
 
 def check(parent: Parent) -> None:
     assert_type(Child.objects.visible(), int)
-    assert_type(parent.children.visible(), int)
+    parent.children.visible()  # E: Object of class `RelatedManager` has no attribute `visible`
 "#,
 );
 
 django_testcase!(
-    bug = "Reverse relation treats an unknown default_manager_name as absent",
     test_reverse_relation_unknown_meta_manager_does_not_guess,
     r#"
 from typing import assert_type
@@ -1712,7 +1710,7 @@ class Child(models.Model):
 
 def check(parent: Parent) -> None:
     assert_type(Child.objects.visible(), int)
-    assert_type(parent.children.visible(), int)
+    parent.children.visible()  # E: Object of class `RelatedManager` has no attribute `visible`
 "#,
 );
 

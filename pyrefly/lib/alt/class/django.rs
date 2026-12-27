@@ -63,6 +63,7 @@ use crate::binding::binding::BindingDjangoRelations;
 use crate::binding::binding::ClassFieldDefinition;
 use crate::binding::binding::ExprOrBinding;
 use crate::binding::binding::KeyClassField;
+use crate::binding::django::DjangoDefaultManagerName;
 use crate::binding::django::DjangoFieldInfo;
 use crate::error::collector::ErrorCollector;
 
@@ -105,7 +106,7 @@ pub(crate) fn django_model_metadata(
         }),
         foreign_key_like_fields: django_field_info.foreign_key_like_fields.clone(),
         fields_with_choices: django_field_info.fields_with_choices.clone(),
-        default_manager_name: django_field_info.default_manager_name.clone(),
+        manager_meta: django_field_info.manager_meta.clone(),
     })
 }
 
@@ -1485,10 +1486,40 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    /// Return the target model's default manager for a `DefaultRelatedManager`-specialized
-    /// `RelatedManager` or `ManyRelatedManager`, following Django's `Options.default_manager`:
-    /// `Meta.default_manager_name` if set, otherwise the first manager declared on the model,
-    /// walking model ancestors in MRO order.
+    /// A model uses its own `Meta`, or the first `Meta` that an abstract ancestor left visible.
+    fn django_effective_default_manager_name(&self, model: &Class) -> DjangoDefaultManagerName {
+        let local_meta = |class: &Class| {
+            self.get_metadata_for_class(class)
+                .django_model_metadata()?
+                .manager_meta
+                .as_ref()
+        };
+        if let Some(meta) = local_meta(model) {
+            return meta.default_manager_name.clone();
+        }
+        let meta_name = Name::new_static("Meta");
+        for ancestor in self.get_mro_for_class(model).ancestors_no_object() {
+            let ancestor = ancestor.class_object();
+            if let Some(meta) = local_meta(ancestor) {
+                match meta.is_abstract {
+                    Some(true) => return meta.default_manager_name.clone(),
+                    Some(false) => continue,
+                    None => return DjangoDefaultManagerName::Unknown,
+                }
+            } else if !self.get_metadata_for_class(ancestor).is_django_model()
+                && !ancestor.is(KnownClass::DjangoModel)
+                && self
+                    .get_class_fields(ancestor)
+                    .is_some_and(|fields| fields.is_field_initialized_on_class(&meta_name))
+            {
+                // A non-model mixin can shadow an abstract model's `Meta`.
+                return DjangoDefaultManagerName::Unknown;
+            }
+        }
+        DjangoDefaultManagerName::Unset
+    }
+
+    /// Return the statically known default manager of a model used by a related manager.
     fn django_related_default_manager(&self, cls: &ClassType) -> Option<ClassType> {
         let Type::ClassType(model) = cls.targs().as_slice().first()? else {
             return None;
@@ -1514,40 +1545,44 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 None
             }
         };
+        match self.django_effective_default_manager_name(model.class_object()) {
+            DjangoDefaultManagerName::Literal(name) => return resolve(&name),
+            DjangoDefaultManagerName::Unknown => return None,
+            DjangoDefaultManagerName::Unset => {}
+        }
+        let first_manager = |class: &Class| {
+            let fields = self.get_class_fields(class)?;
+            fields
+                .class_body_fields()
+                .find(|name| {
+                    !fields.is_field_def(name)
+                        && name.as_str() != "Meta"
+                        && self
+                            .get_non_synthesized_field_from_current_class_only(class, name)
+                            .is_some_and(|field| self.is_django_manager_type(&field.ty()))
+                })
+                .cloned()
+        };
+        if let Some(name) = first_manager(model.class_object()) {
+            return resolve(&name);
+        }
         let mro = self.get_mro_for_class(model.class_object());
-        for ancestor in iter::once(model.class_object()).chain(
-            mro.ancestors_no_object()
-                .iter()
-                .map(ClassType::class_object),
-        ) {
-            if ancestor.is(KnownClass::DjangoModel) {
-                break;
-            }
-            let Some(django_meta) = self
-                .get_metadata_for_class(ancestor)
-                .django_model_metadata()
-            else {
-                continue;
-            };
-            if let Some(name) = &django_meta.default_manager_name {
-                return resolve(name);
-            }
-            let Some(fields) = self.get_class_fields(ancestor) else {
-                continue;
-            };
-            for name in fields.class_body_fields() {
-                if fields.is_field_def(name) || name.as_str() == "Meta" {
-                    continue;
-                }
-                if let Some(field) =
-                    self.get_non_synthesized_field_from_current_class_only(ancestor, name)
-                    && self.is_django_manager_type(&field.ty())
-                {
-                    return resolve(name);
-                }
+        let mut parents = mro
+            .ancestors_no_object()
+            .iter()
+            .map(ClassType::class_object)
+            .take_while(|class| !class.is(KnownClass::DjangoModel))
+            .filter(|class| self.get_metadata_for_class(class).is_django_model())
+            .peekable();
+        // Without a local manager, Django consults the options of the first model parent.
+        if let Some(parent) = parents.peek() {
+            match self.django_effective_default_manager_name(parent) {
+                DjangoDefaultManagerName::Literal(name) => return resolve(&name),
+                DjangoDefaultManagerName::Unknown => return None,
+                DjangoDefaultManagerName::Unset => {}
             }
         }
-        None
+        parents.find_map(first_manager).as_ref().and_then(resolve)
     }
 
     /// Classes beyond `cls`'s own MRO whose methods instances of `cls` forward, for completions.
