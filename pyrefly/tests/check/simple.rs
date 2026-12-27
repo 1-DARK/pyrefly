@@ -1353,17 +1353,30 @@ def f(m: enum.EnumMeta):
 );
 
 // An `__iter__` that returns something that isn't an iterator, as some local stubs declare.
-// Iteration falls back to `__getitem__`.
+// As at runtime, a class that has `__iter__` doesn't fall back to `__getitem__`.
 testcase!(
-    test_iter_returning_non_iterator_falls_back_to_getitem,
+    test_iter_returning_non_iterator_is_not_iterable,
     r#"
-from typing import Any, assert_type
+from typing import Any
 class Arr[T]:
     def __getitem__(self, key: Any) -> T: ...
     def __iter__(self) -> "Arr[T]": ...
 def f(a: Arr[float]):
-    for x in a:
-        assert_type(x, float)
+    for x in a:  # E: Type `Arr[float]` is not iterable
+        pass
+"#,
+);
+
+testcase!(
+    test_metaclass_iter_returning_non_iterator_through_type_var,
+    r#"
+class Meta(type):
+    def __getitem__(cls, key: int) -> int: ...
+    def __iter__(cls) -> int: ...
+class C(metaclass=Meta): ...
+def f[T: C](t: type[T]):
+    for x in t:  # E: Type `type[C]` is not iterable
+        pass
 "#,
 );
 

@@ -5853,35 +5853,39 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Whether a class-body `__iter__` slot explicitly disables iteration.
     pub(crate) fn is_iteration_disabled(&self, ty: &Type) -> bool {
+        match ty {
+            Type::Type(inner)
+                if let Type::Quantified(q) = &**inner
+                    && q.is_type_var() =>
+            {
+                q.upper_bound(self, self.heap)
+                    .as_unions()
+                    .iter()
+                    .any(|bound| self.is_iteration_disabled(&self.heap.mk_type_of(bound.clone())))
+            }
+            Type::Quantified(q) if q.is_type_var() => q
+                .upper_bound(self, self.heap)
+                .as_unions()
+                .iter()
+                .any(|bound| self.is_iteration_disabled(bound)),
+            _ => self.class_body_iter(ty).is_some_and(|ty| ty.is_none()),
+        }
+    }
+
+    /// The type of the `__iter__` that a class body sets for `ty`. Like the runtime, this looks up
+    /// an instance's `__iter__` on its class and a class object's on its metaclass, and ignores
+    /// instance attributes and bare annotations.
+    pub(crate) fn class_body_iter(&self, ty: &Type) -> Option<Type> {
         let cls = match ty {
             Type::ClassType(cls) | Type::SelfType(cls) => cls,
             Type::ClassDef(cls) => self.get_metadata_for_class(cls).metaclass(self.stdlib),
             Type::SpecializedClassDef(cls) => self
                 .get_metadata_for_class(cls.class_object())
                 .metaclass(self.stdlib),
-            Type::Type(inner) => match &**inner {
-                Type::ClassType(cls) | Type::SelfType(cls) => self
-                    .get_metadata_for_class(cls.class_object())
-                    .metaclass(self.stdlib),
-                Type::Quantified(q) if q.is_type_var() => {
-                    return q
-                        .upper_bound(self, self.heap)
-                        .as_unions()
-                        .iter()
-                        .any(|bound| {
-                            self.is_iteration_disabled(&self.heap.mk_type_of(bound.clone()))
-                        });
-                }
-                _ => return false,
-            },
-            Type::Quantified(q) if q.is_type_var() => {
-                return q
-                    .upper_bound(self, self.heap)
-                    .as_unions()
-                    .iter()
-                    .any(|bound| self.is_iteration_disabled(bound));
-            }
-            _ => return false,
+            Type::Type(inner) if let Type::ClassType(cls) | Type::SelfType(cls) = &**inner => self
+                .get_metadata_for_class(cls.class_object())
+                .metaclass(self.stdlib),
+            _ => return None,
         };
         self.get_field_from_mro(cls.class_object(), &dunder::ITER, &|cls, name| {
             self.get_field_from_current_class_only(cls, name)
@@ -5897,7 +5901,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 .value
                 .as_raw_special_method_type(self.heap, &Instance::of_class(cls), self)
         })
-        .is_some_and(|ty| ty.is_none())
     }
 
     pub(crate) fn get_instance_attribute(

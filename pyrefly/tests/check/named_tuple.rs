@@ -658,6 +658,19 @@ class B(A):
 );
 
 testcase!(
+    test_custom_iter_returning_non_iterator,
+    r#"
+from typing import NamedTuple
+class NT(NamedTuple):
+    x: int
+    def __iter__(self) -> int: ...  # E: overrides parent class `NamedTupleFallback` in an inconsistent manner
+def f(nt: NT):
+    for x in nt:  # E: Type `NT` is not iterable
+        pass
+    "#,
+);
+
+testcase!(
     test_custom_iter,
     r#"
 from typing import assert_type, Iterator, NamedTuple

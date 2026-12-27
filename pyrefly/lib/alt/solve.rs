@@ -1839,6 +1839,18 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 // iterable protocol. Mirrors attribute access on a bounded TypeVar.
                 self.iterate(&q.upper_bound(self, self.heap), range, errors, orig_context)
             }
+            Type::Type(inner)
+                if let Type::Quantified(q) = &**inner
+                    && q.is_type_var() =>
+            {
+                // `type[T]` iterates like `type[B]`, where `B` is `T`'s upper bound.
+                self.iterate(
+                    &self.heap.mk_type_of(q.upper_bound(self, self.heap)),
+                    range,
+                    errors,
+                    orig_context,
+                )
+            }
             Type::Union(f) => f
                 .members
                 .iter()
@@ -1854,6 +1866,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 let ty = self
                     .unwrap_iteration(iterable)
                     .or_else(|| {
+                        // Like the runtime, fall back to `__getitem__` only when there is no
+                        // `__iter__`.
+                        if self.class_body_iter(iterable).is_some() {
+                            return None;
+                        }
                         let int_ty = self.heap.mk_class_type(self.stdlib.int().clone());
                         let arg = CallArg::ty(&int_ty, range);
                         self.call_magic_dunder_method(
