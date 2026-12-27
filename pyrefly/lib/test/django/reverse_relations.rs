@@ -1657,6 +1657,104 @@ assert_type(agg["total"], int)
 "#,
 );
 
+django_testcase!(
+    bug = "Reverse relation ignores inherited Meta when a model declares a local manager",
+    test_reverse_relation_inherited_meta_precedes_local_manager,
+    r#"
+from typing import assert_type
+from django.db import models
+
+class Parent(models.Model): ...
+
+class AbstractChild(models.Model):
+    plain = models.Manager()
+
+    class Meta:
+        abstract = True
+        default_manager_name = "plain"
+
+class ChildQuerySet(models.QuerySet["Child"]):
+    def visible(self) -> int:
+        return 1
+
+class Child(AbstractChild):
+    parent = models.ForeignKey(Parent, on_delete=models.CASCADE, related_name="children")
+    objects = ChildQuerySet.as_manager()
+
+def check(parent: Parent) -> None:
+    assert_type(Child.objects.visible(), int)
+    assert_type(parent.children.visible(), int)
+"#,
+);
+
+django_testcase!(
+    bug = "Reverse relation treats an unknown default_manager_name as absent",
+    test_reverse_relation_unknown_meta_manager_does_not_guess,
+    r#"
+from typing import assert_type
+from django.db import models
+
+DEFAULT_MANAGER = "plain"
+
+class Parent(models.Model): ...
+
+class ChildQuerySet(models.QuerySet["Child"]):
+    def visible(self) -> int:
+        return 1
+
+class Child(models.Model):
+    parent = models.ForeignKey(Parent, on_delete=models.CASCADE, related_name="children")
+    objects = ChildQuerySet.as_manager()
+    plain = models.Manager()
+
+    class Meta:
+        default_manager_name = DEFAULT_MANAGER
+
+def check(parent: Parent) -> None:
+    assert_type(Child.objects.visible(), int)
+    assert_type(parent.children.visible(), int)
+"#,
+);
+
+django_testcase!(
+    test_reverse_relation_manager_with_meta_base,
+    r#"
+from typing import assert_type
+from django.db import models
+
+class Parent(models.Model): ...
+
+class ChildManager(models.Manager):
+    def visible(self) -> int:
+        return 1
+
+class AbstractChild(models.Model):
+    class Meta:
+        abstract = True
+
+class Child(AbstractChild):
+    parent = models.ForeignKey(Parent, on_delete=models.CASCADE, related_name="children")
+    objects = ChildManager()
+
+    class Meta(AbstractChild.Meta):
+        ordering = ["pk"]
+
+class TypedMeta:
+    ordering: list[str]
+
+class TypedChild(models.Model):
+    parent = models.ForeignKey(Parent, on_delete=models.CASCADE, related_name="typed_children")
+    objects = ChildManager()
+
+    class Meta(TypedMeta):
+        ordering = ["pk"]
+
+def check(parent: Parent) -> None:
+    assert_type(parent.children.visible(), int)
+    assert_type(parent.typed_children.visible(), int)
+"#,
+);
+
 #[test]
 fn test_reverse_relation_custom_manager_incremental() {
     let mut env = django_env().with_django_model_modules(&["books"]);
