@@ -132,7 +132,7 @@ By default, `pyrefly suppress` places suppression comments on the line before th
 pyrefly suppress --comment-location=same-line
 ```
 
-## Baseline Files (Experimental)
+## Baseline Files
 
 Pyrefly also supports storing errors in a baseline file. Any errors matching the baseline will be ignored and only new errors will be reported.
 This is useful when introducing type checking to a project for the first time, or when rolling out changes that require many suppression comments.
@@ -310,8 +310,6 @@ Run the commands with the same working directory relative to the project root so
 that relative paths in the reports and baseline refer to the same files.
 
 </Since>
-
-This feature is experimental, so please submit any feedback or requests you have on our Github repo.
 
 ## Upgrading Pyrefly (And other changes that introduce new type errors)
 

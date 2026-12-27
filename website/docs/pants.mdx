@@ -282,7 +282,7 @@ divergences — independently of Pants.
 
 A large codebase will have pre-existing errors under a stricter configuration.
 Record them in a
-[baseline](./error-suppressions.mdx#baseline-files-experimental) so `check` only
+[baseline](./error-suppressions.mdx#baseline-files) so `check` only
 fails on *new* ones. Set the path in `pants.toml` — the plugin materializes the
 baseline into its sandbox only when `[pyrefly].baseline` names it, so a
 `baseline` key in `pyrefly.toml` has no effect here — and commit the file:
