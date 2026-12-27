@@ -261,7 +261,9 @@ impl TestTypeEnv {
                 vec![tparam("_T", Invariant, None, None)]
             }
             "tuple" | "frozenset" | "Iterable" | "Iterator" | "AsyncIterable" | "AsyncIterator"
-            | "Sequence" | "Awaitable" => vec![tparam("_T_co", Covariant, None, None)],
+            | "Sequence" | "Awaitable" | "SupportsIter" | "SupportsNext" => {
+                vec![tparam("_T_co", Covariant, None, None)]
+            }
             "dict" => vec![
                 tparam("_KT", Invariant, None, None),
                 tparam("_VT", Invariant, None, None),

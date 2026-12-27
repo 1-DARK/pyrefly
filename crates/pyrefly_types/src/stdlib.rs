@@ -86,6 +86,8 @@ pub struct Stdlib {
     enumerate: StdlibResult<(Class, Arc<TParams>)>,
     iterable: StdlibResult<(Class, Arc<TParams>)>,
     iterator: StdlibResult<(Class, Arc<TParams>)>,
+    supports_iter: StdlibResult<(Class, Arc<TParams>)>,
+    supports_next: StdlibResult<(Class, Arc<TParams>)>,
     async_iterable: StdlibResult<(Class, Arc<TParams>)>,
     mutable_sequence: StdlibResult<(Class, Arc<TParams>)>,
     sequence: StdlibResult<(Class, Arc<TParams>)>,
@@ -290,6 +292,8 @@ impl Stdlib {
             none_type: lookup_concrete(none_location, "NoneType"),
             iterable: lookup_generic(typing, "Iterable", 1),
             iterator: lookup_generic(typing, "Iterator", 1),
+            supports_iter: lookup_generic(ModuleName::from_str("_typeshed"), "SupportsIter", 1),
+            supports_next: lookup_generic(ModuleName::from_str("_typeshed"), "SupportsNext", 1),
             async_iterable: lookup_generic(typing, "AsyncIterable", 1),
             mutable_sequence: lookup_generic(typing, "MutableSequence", 1),
             sequence: lookup_generic(typing, "Sequence", 1),
@@ -587,6 +591,14 @@ impl Stdlib {
 
     pub fn iterator(&self, x: Type) -> ClassType {
         Self::apply(&self.iterator, vec![x])
+    }
+
+    pub fn supports_iter(&self, x: Type) -> ClassType {
+        Self::apply(&self.supports_iter, vec![x])
+    }
+
+    pub fn supports_next(&self, x: Type) -> ClassType {
+        Self::apply(&self.supports_next, vec![x])
     }
 
     pub fn async_iterable(&self, x: Type) -> ClassType {

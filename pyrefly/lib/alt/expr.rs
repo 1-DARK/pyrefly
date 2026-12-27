@@ -2358,8 +2358,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     // elements unless it overrides `__iter__`; the iterable fallback below would only
                     // recover their joined type.
                     let ty = if let Type::ClassType(cls) | Type::SelfType(cls) = &ty
-                        && !self.has_iter_override(cls)
                         && let Some(tuple) = self.as_tuple(cls)
+                        && !self.has_tuple_iter_override(cls)
                     {
                         self.heap.mk_tuple(tuple)
                     } else {

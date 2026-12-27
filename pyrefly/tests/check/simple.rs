@@ -1287,6 +1287,35 @@ def f(b: B):
 "#,
 );
 
+testcase!(
+    test_tuple_subclass_overrides_iter,
+    r#"
+from typing import Iterator, assert_type
+class T(tuple[int, str]):
+    def __iter__(self) -> Iterator[int]: ...
+def f(t: T):
+    for x in t:
+        assert_type(x, int)
+"#,
+);
+
+testcase!(
+    test_iter_returning_iterator_subclass_overrides_next,
+    r#"
+from typing import Iterator, assert_type
+class It(Iterator[object]):
+    def __next__(self) -> int: ...
+class C:
+    def __iter__(self) -> It: ...
+def f(c: C, it: It):
+    for x in c:
+        assert_type(x, int)
+    # `It` inherits `__iter__` from `Iterator[object]`, so iterating it directly gives `object`.
+    for y in it:
+        assert_type(y, object)
+"#,
+);
+
 // Iterating an `EnumMeta` value iterates the enum class. Typeshed annotates `self` on
 // `EnumMeta.__iter__` as `type[_EnumMemberT]`, and an `EnumMeta` value is a `type[object]`.
 testcase!(

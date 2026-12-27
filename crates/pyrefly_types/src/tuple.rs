@@ -68,6 +68,16 @@ impl Tuple {
         }
     }
 
+    /// Whether some elements of the tuple have fixed positions: it is fixed-length, or it has
+    /// elements before or after its unbounded part.
+    pub fn has_fixed_positions(&self) -> bool {
+        match self {
+            Self::Concrete(_) => true,
+            Self::Unbounded(_) => false,
+            Self::Unpacked(parts) => !parts.prefix().is_empty() || !parts.suffix().is_empty(),
+        }
+    }
+
     pub fn unpacked(prefix: Vec<Type>, middle: Type, suffix: Vec<Type>) -> Tuple {
         if prefix.is_empty()
             && suffix.is_empty()

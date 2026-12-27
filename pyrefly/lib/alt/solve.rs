@@ -1719,37 +1719,19 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    /// Whether `cls` gets `__iter__` from a class that isn't a known builtin such as `tuple`,
-    /// `list` or the typeshed base of a `NamedTuple`. For those, the element type that the
-    /// `Iterable` base gives is the one that `__iter__` returns, so iteration doesn't call it.
-    pub(crate) fn has_iter_override(&self, cls: &ClassType) -> bool {
-        self.get_non_synthesized_class_member_and_defining_class(cls.class_object(), &dunder::ITER)
-            .is_some_and(|iter_method| iter_method.defining_class.known().is_none())
-    }
-
-    /// The element type from calling an overridden `__iter__` with no arguments, or `None` if the
-    /// call has a hard error (e.g. a metaclass `__iter__` whose `self` is annotated `type[...]`) or
-    /// doesn't return an iterator; iteration then falls back to the `Iterable` base and
-    /// `__getitem__`. The call is not recorded for hover, and its errors are dropped, since the
-    /// iterable is not an argument the user wrote.
-    fn iterate_with_iter_override(&self, iterable: &Type, range: TextRange) -> Option<Type> {
-        let call_errors = self.error_collector();
-        let iter_ty = self.without_tracing(|| {
-            self.call_magic_dunder_method(
-                iterable,
-                &dunder::ITER,
-                range,
-                &[],
-                &[],
-                &call_errors,
-                None,
-                false,
-            )
-        })?;
-        if call_errors.len_hard() > 0 {
-            return None;
-        }
-        self.unwrap_iterator(&iter_ty)
+    /// Whether `cls` gets `__iter__` from a class other than `tuple` or the typeshed base of a
+    /// `NamedTuple`. A tuple subclass that overrides `__iter__` iterates through it rather than as
+    /// its underlying tuple.
+    pub(crate) fn has_tuple_iter_override(&self, cls: &ClassType) -> bool {
+        let Some(iter_method) = self
+            .get_non_synthesized_class_member_and_defining_class(cls.class_object(), &dunder::ITER)
+        else {
+            return false;
+        };
+        !matches!(
+            iter_method.defining_class.known(),
+            Some(KnownClass::Tuple | KnownClass::TypeshedNamedTupleFallback)
+        )
     }
 
     /// Given an `iterable` type, determine the iteration type; this is the type
@@ -1800,28 +1782,15 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     context().format(self),
                 ))]
             }
+            // A tuple subclass keeps the types of its fixed positions. One without fixed positions
+            // uses the iteration protocol below, because iterating it as its tuple reports false
+            // `bad-unpacking` errors on a subclass of a generic tuple subclass.
             Type::ClassType(cls) | Type::SelfType(cls)
-                if self.has_iter_override(cls)
-                    && let Some(ty) = self.iterate_with_iter_override(iterable, range) =>
+                if let Some(tuple) = self.as_tuple(cls)
+                    && tuple.has_fixed_positions()
+                    && !self.has_tuple_iter_override(cls) =>
             {
-                vec![Iterable::OfType(ty)]
-            }
-            Type::ClassType(cls) | Type::SelfType(cls)
-                if let Some(Tuple::Concrete(elts)) = self.as_tuple(cls) =>
-            {
-                vec![Iterable::FixedLen(elts.clone())]
-            }
-            Type::ClassType(cls) | Type::SelfType(cls)
-                if let Some(Tuple::Unpacked(tuple)) = self.as_tuple(cls)
-                    && let (prefix, _, suffix) = tuple.parts()
-                    && (!prefix.is_empty() || !suffix.is_empty()) =>
-            {
-                self.iterate(
-                    &self.heap.mk_tuple(Tuple::Unpacked(tuple)),
-                    range,
-                    errors,
-                    orig_context,
-                )
+                self.iterate(&self.heap.mk_tuple(tuple), range, errors, orig_context)
             }
             Type::IntTuple(int_tuple) => self.iterate_int_tuple(int_tuple),
             Type::Tuple(Tuple::Concrete(elts)) => vec![Iterable::FixedLen(elts.clone())],
@@ -1883,7 +1852,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             }
             _ => {
                 let ty = self
-                    .unwrap_iterable(iterable)
+                    .unwrap_iteration(iterable)
                     .or_else(|| {
                         let int_ty = self.heap.mk_class_type(self.stdlib.int().clone());
                         let arg = CallArg::ty(&int_ty, range);
