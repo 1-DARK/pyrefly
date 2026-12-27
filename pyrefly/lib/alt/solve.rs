@@ -9126,7 +9126,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 let mut ty = self.expr_infer(&x.value, errors);
                 let res = if let Some(generator) = self.unwrap_generator(&ty) {
                     YieldFromResult::from_generator(generator)
-                } else if let Some(yield_ty) = self.unwrap_iterable(&ty) {
+                } else if let Some(yield_ty) = self.unwrap_iteration(&ty) {
                     // Promote the type to a generator for the check below to succeed.
                     // Per PEP-380, if None is sent to the delegating generator, the
                     // iterator's __next__() method is called, so promote to a generator
@@ -9193,7 +9193,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 let ty = self.expr_infer(&x.value, errors);
                 if let Some(generator) = self.unwrap_generator(&ty) {
                     YieldFromResult::from_generator(generator)
-                } else if let Some(yield_ty) = self.unwrap_iterable(&ty) {
+                } else if let Some(yield_ty) = self.unwrap_iteration(&ty) {
                     YieldFromResult::from_iterable(self.heap, yield_ty)
                 } else {
                     YieldFromResult::any_error(self.heap)

@@ -1278,12 +1278,17 @@ def f(x: Iterable[int]):
 testcase!(
     test_iterable_subclass_overrides_iter,
     r#"
-from typing import Iterable, Iterator, assert_type
+from typing import Generator, Iterable, Iterator, assert_type
 class B(Iterable[object]):
     def __iter__(self) -> Iterator[int]: ...
 def f(b: B):
     for y in b:
         assert_type(y, int)
+def g(b: B) -> Generator[int, None, None]:
+    yield from b
+def h(b: B):
+    yield from b
+assert_type(h(B()), Generator[int, object, None])
 "#,
 );
 
