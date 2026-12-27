@@ -1105,6 +1105,24 @@ def union_lhs(xs: list[int] | None, ys: list[Any]) -> None:
 );
 
 testcase!(
+    test_is_class_object_by_type_any,
+    r#"
+# We explicitly test for `builtins.str` and `builtins.int` because the test
+# narrows the local `str` and `int` names.
+import builtins
+from typing import Any, assert_type
+
+def bare_type(cls: type) -> None:
+    if str is cls:
+        assert_type(str, type[builtins.str])
+
+def type_any(cls: type[Any]) -> None:
+    if int is cls:
+        assert_type(int, type[builtins.int])
+    "#,
+);
+
+testcase!(
     test_isinstance,
     r#"
 from typing import assert_type

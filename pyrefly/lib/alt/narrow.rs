@@ -464,6 +464,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 self.heap
                     .mk_type_of(self.refine_gradual_intersection(left, right)?),
             ),
+            // A class object stays itself when compared with `type[Any]`, which a bare `type`
+            // also means.
+            (Type::ClassDef(_), Type::Type(right)) if right.is_any() => Some(left.clone()),
+            (Type::ClassDef(_) | Type::Type(_), Type::ClassType(right))
+                if right == self.stdlib.builtins_type() =>
+            {
+                Some(left.clone())
+            }
             _ => None,
         }
     }
