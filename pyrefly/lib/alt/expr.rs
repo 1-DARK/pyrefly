@@ -2355,8 +2355,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 Expr::Starred(ExprStarred { value, .. }) => {
                     let ty = self.expr_infer(value, errors);
                     // Unpacking a tuple subclass, such as a `NamedTuple`, uses its underlying tuple's
-                    // elements unless it overrides `__iter__`; the iterable fallback below would only
-                    // recover their joined type.
+                    // elements unless it overrides `__iter__`; the fallback below would only recover
+                    // their joined type.
                     let ty = if let Type::ClassType(cls) | Type::SelfType(cls) = &ty
                         && let Some(tuple) = self.as_tuple(cls)
                         && !self.has_tuple_iter_override(cls)
@@ -2384,7 +2384,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             hint_ts_iter.nth(usize::MAX);
                         }
                         _ => {
-                            if let Some(iterable_ty) = self.unwrap_iterable(&ty) {
+                            if let Some(iterable_ty) = self.unwrap_iteration(&ty) {
                                 if !unbounded.is_empty() {
                                     unbounded
                                         .push(self.heap.mk_unbounded_tuple(self.unions(suffix)));
@@ -3728,18 +3728,17 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 } else {
                     (self.expr_infer_with_hint(value, hint, errors), None)
                 };
-                let unpacked_ty = self.promote_with_hint(
-                    unpacked_ty,
-                    value.range(),
-                    hint,
-                    HintCoercion::BestEffort,
-                );
-                if let Some(iterable_ty) = self.unwrap_iterable(&unpacked_ty) {
+                if let Some(iterable_ty) = self.unwrap_iteration(&unpacked_ty) {
                     self.observe_iteration_element(
                         observed.as_ref().unwrap_or(&iterable_ty),
                         iteration_types.as_mut(),
                     );
-                    iterable_ty
+                    self.promote_with_hint(
+                        iterable_ty,
+                        value.range(),
+                        elt_hint,
+                        HintCoercion::BestEffort,
+                    )
                 } else {
                     let ty = self.error(
                         errors,

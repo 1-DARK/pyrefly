@@ -667,6 +667,8 @@ class NT(NamedTuple):
 nt = NT(0)
 for x in nt:
     assert_type(x, str)
+assert_type((*nt,), tuple[str, ...])
+assert_type([*nt], list[str])
     "#,
 );
 

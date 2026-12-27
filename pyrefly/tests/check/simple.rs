@@ -1284,11 +1284,27 @@ class B(Iterable[object]):
 def f(b: B):
     for y in b:
         assert_type(y, int)
+    assert_type([*b], list[int])
+    assert_type({*b}, set[int])
+    assert_type((*b,), tuple[int, ...])
+    x1: list[float] = [*b]
+    x2: set[float] = {*b}
 def g(b: B) -> Generator[int, None, None]:
     yield from b
 def h(b: B):
     yield from b
 assert_type(h(B()), Generator[int, object, None])
+"#,
+);
+
+testcase!(
+    test_unpack_union_with_empty_tuple,
+    r#"
+from typing import assert_type
+def f(xs: tuple[int] | tuple[()], ys: list[str], c: bool):
+    assert_type([*xs], list[int])
+    assert_type({*ys, *(ys if c else ())}, set[str])
+    assert_type((*ys, *(ys if c else ())), tuple[str, ...])
 "#,
 );
 
@@ -1301,6 +1317,8 @@ class T(tuple[int, str]):
 def f(t: T):
     for x in t:
         assert_type(x, int)
+    assert_type((*t,), tuple[int, ...])
+    assert_type([*t], list[int])
 "#,
 );
 
@@ -3659,7 +3677,7 @@ def f(lists: list[list[int]], sets: list[set[str]], dicts: list[dict[str, bytes]
     x: list[object] = [*l for l in lists]
     y: dict[str, object] = {**d for d in dicts}
     z: dict[Literal["a"], int] = {**{"a": 1} for _ in lists}
-    [*1 for _ in lists]  # E: Expected an iterable, got `int`
+    [*1 for _ in lists]  # E: Expected an iterable, got `Literal[1]`
     {**1 for _ in lists}  # E: Expected a mapping, got Literal[1]
 async def g(lists: AsyncIterable[list[int]]):
     assert_type((*l async for l in lists), AsyncGenerator[int, None])
