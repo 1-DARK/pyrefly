@@ -632,20 +632,22 @@ assert_bytes!(ClassType, 24);
 
 /// A Django specialization of a class instance, made where the instance is constructed.
 ///
-/// A manager bound to a model resolves generated members against its queryset. A many-to-many
-/// manager accepts the target model's primary key type where the stubs accept `int` in place of
-/// model instances. A custom manager or queryset uses its effective base for inherited members
-/// and nominal upcasts. A model field keeps the read, assignment and override types that its
-/// declaration in the model implies. Type traversal and substitution include this data, and
-/// instance binding preserves it when replacing `Self`. Explicit method return types stand
-/// alone: neither their model nor their row is rebound to the manager's model.
+/// A manager bound to a model resolves generated members against its queryset. A related manager
+/// built from a relation access forwards members from its target model's default manager, and a
+/// many-to-many manager also accepts the target model's primary key type where the stubs accept
+/// `int` in place of model instances. A custom manager or queryset uses its effective base for
+/// inherited members and nominal upcasts. A model field keeps the read, assignment and override
+/// types that its declaration in the model implies. Type traversal and substitution include this
+/// data, and instance binding preserves it when replacing `Self`. Explicit method return types
+/// stand alone: neither their model nor their row is rebound to the manager's model.
 #[derive(Debug, Clone, Copy)]
 pub enum DjangoSpecialization<'a> {
     /// The queryset of a `django.db.models.manager.Manager`. It is bound to a model on a
     /// model's manager, and unbound on a manager class that `from_queryset` returns.
     Queryset(&'a ClassType),
-    /// The primary key type of the target model of a many-to-many manager.
-    TargetPkType(&'a Type),
+    /// A `RelatedManager` or `ManyRelatedManager` built from its target model's default manager,
+    /// optionally carrying the target model's primary key type for many-to-many methods.
+    DefaultRelatedManager { target_pk_type: Option<&'a Type> },
     /// The effective base of a strict subclass of a Django manager or queryset.
     EffectiveBase(&'a ClassType),
     /// The types of a model field: what reading it from a model instance gives, what assigning
@@ -721,18 +723,28 @@ impl ClassType {
         )
     }
 
-    /// Attach the primary key type of a many-to-many manager's target model. Only
-    /// `ManyRelatedManager` itself carries one.
-    pub fn with_django_target_pk_type(self, pk_type: Type) -> Self {
+    /// Mark a related manager as built from its target model's default manager, optionally
+    /// attaching the target model's primary key type on `ManyRelatedManager`.
+    pub fn with_django_default_related_manager(self, pk_type: Option<Type>) -> Self {
         assert!(
-            self.is(KnownClass::DjangoManyRelatedManager),
-            "only `ManyRelatedManager` carries a Django target primary key type"
+            self.is(KnownClass::DjangoRelatedManager)
+                || self.is(KnownClass::DjangoManyRelatedManager),
+            "only `RelatedManager` and `ManyRelatedManager` carry a Django default related manager specialization"
         );
-        Self(
-            self.0,
-            self.1
-                .with_specialization(SpecializationKind::TargetPkType, [pk_type]),
-        )
+        let targs = match pk_type {
+            Some(pk_type) => {
+                assert!(
+                    self.is(KnownClass::DjangoManyRelatedManager),
+                    "only `ManyRelatedManager` carries a Django target primary key type"
+                );
+                self.1
+                    .with_specialization(SpecializationKind::DefaultRelatedManagerWithPk, [pk_type])
+            }
+            None => self
+                .1
+                .with_specialization(SpecializationKind::DefaultRelatedManager, []),
+        };
+        Self(self.0, targs)
     }
 
     /// Attach the effective base of a strict subclass of a Django manager or queryset.

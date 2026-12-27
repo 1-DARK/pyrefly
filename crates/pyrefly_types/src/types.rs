@@ -359,8 +359,11 @@ pub(crate) enum SpecializationKind {
     PartialMethod,
     /// A queryset, stored as a `Type::ClassType`.
     Queryset,
-    /// The primary key type of a target model.
-    TargetPkType,
+    /// A related manager built from its target model's default manager.
+    DefaultRelatedManager,
+    /// A many-to-many related manager built from its target model's default manager,
+    /// also carrying the target model's primary key type.
+    DefaultRelatedManagerWithPk,
     /// An effective base, stored as a `Type::ClassType`.
     EffectiveBase,
     /// The read, assignment and override types of a field.
@@ -376,9 +379,10 @@ pub(crate) enum SpecializationKind {
 impl SpecializationKind {
     fn len(self) -> usize {
         match self {
+            Self::DefaultRelatedManager => 0,
             Self::PartialMethod
             | Self::Queryset
-            | Self::TargetPkType
+            | Self::DefaultRelatedManagerWithPk
             | Self::EffectiveBase
             | Self::InstanceFields => 1,
             Self::Field | Self::DjangoExpression => 3,
@@ -397,7 +401,7 @@ impl Visit<Type> for TArgs {
         let (args, specialization) = inner.split();
         args.iter().for_each(|ty| ty.visit(f));
         match inner.specialization {
-            None => {}
+            None | Some(SpecializationKind::DefaultRelatedManager) => {}
             // A queryset or effective base must stay a class type, so only its contents are
             // visited.
             Some(SpecializationKind::Queryset | SpecializationKind::EffectiveBase) => {
@@ -405,7 +409,7 @@ impl Visit<Type> for TArgs {
             }
             Some(
                 SpecializationKind::PartialMethod
-                | SpecializationKind::TargetPkType
+                | SpecializationKind::DefaultRelatedManagerWithPk
                 | SpecializationKind::Field
                 | SpecializationKind::FileField
                 | SpecializationKind::InstanceFields
@@ -426,7 +430,7 @@ impl VisitMut<Type> for TArgs {
         let (args, specialization) = inner.types.split_at_mut(len);
         args.iter_mut().for_each(|ty| ty.visit_mut(f));
         match inner.specialization {
-            None => {}
+            None | Some(SpecializationKind::DefaultRelatedManager) => {}
             // A queryset or effective base must stay a class type, so only its contents are
             // visited.
             Some(SpecializationKind::Queryset | SpecializationKind::EffectiveBase) => {
@@ -434,7 +438,7 @@ impl VisitMut<Type> for TArgs {
             }
             Some(
                 SpecializationKind::PartialMethod
-                | SpecializationKind::TargetPkType
+                | SpecializationKind::DefaultRelatedManagerWithPk
                 | SpecializationKind::Field
                 | SpecializationKind::FileField
                 | SpecializationKind::InstanceFields
@@ -528,8 +532,15 @@ impl TArgs {
             (SpecializationKind::Queryset, [queryset]) => {
                 DjangoSpecialization::Queryset(class_type(queryset))
             }
-            (SpecializationKind::TargetPkType, [pk_type]) => {
-                DjangoSpecialization::TargetPkType(pk_type)
+            (SpecializationKind::DefaultRelatedManager, []) => {
+                DjangoSpecialization::DefaultRelatedManager {
+                    target_pk_type: None,
+                }
+            }
+            (SpecializationKind::DefaultRelatedManagerWithPk, [pk_type]) => {
+                DjangoSpecialization::DefaultRelatedManager {
+                    target_pk_type: Some(pk_type),
+                }
             }
             (SpecializationKind::EffectiveBase, [base]) => {
                 DjangoSpecialization::EffectiveBase(class_type(base))
@@ -3316,6 +3327,38 @@ mod tests {
         ));
         let rebuilt = ClassType::new(field.class_object().dupe(), field.targs().clone());
         assert_eq!(rebuilt.targs(), &TArgs::default());
+
+        let related = ClassType::new(
+            env.generic_class(
+                "django.db.models.fields.related_descriptors",
+                "RelatedManager",
+                TParams::new(vec![test_quantified("foo", "T")]),
+            ),
+            TArgs::new(tparams.dupe(), vec![t.clone()]),
+        );
+        let default_related = related.clone().with_django_default_related_manager(None);
+        assert_eq!(default_related.targs().as_slice(), [t.clone()]);
+        assert!(related < default_related);
+        assert!(matches!(
+            default_related.django_specialization(),
+            Some(DjangoSpecialization::DefaultRelatedManager {
+                target_pk_type: None
+            })
+        ));
+        let substituted_related = default_related.substitute_with(&none.substitution(), env);
+        assert_eq!(substituted_related.targs().as_slice(), [Type::None]);
+        assert!(matches!(
+            substituted_related.django_specialization(),
+            Some(DjangoSpecialization::DefaultRelatedManager {
+                target_pk_type: None
+            })
+        ));
+        let stripped = ClassType::new(
+            substituted_related.class_object().dupe(),
+            substituted_related.targs().clone(),
+        );
+        assert!(stripped.django_specialization().is_none());
+        assert_eq!(stripped.targs(), &none);
     }
 
     #[test]
