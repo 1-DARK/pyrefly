@@ -101,13 +101,16 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     fn suggest_enum_member_for_class_value(&self, cls: &Class, got: &Type) -> Option<String> {
-        let is_django = self.get_metadata_for_class(cls).enum_metadata()?.is_django;
+        // Avoid forcing the fields of a non-enum class.
+        if !self.get_metadata_for_class(cls).is_enum() {
+            return None;
+        }
         let mut suggestion = None;
         for lit in self.get_enum_members(cls) {
             let Lit::Enum(lit_enum) = lit else {
                 unreachable!("enum members must be represented as enum literals");
             };
-            let value_ty = self.enum_literal_to_value_type((*lit_enum).clone(), is_django);
+            let value_ty = self.enum_literal_to_value_type((*lit_enum).clone());
             if self.is_equivalent(got, &value_ty) {
                 let candidate = format!("{}.{}", lit_enum.class.name(self), lit_enum.member);
                 match &suggestion {
@@ -217,7 +220,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             let ty = if let Some(lit_enum) = enum_literal {
                 self.enum_value_lookup_on_member(class, lit_enum, enum_metadata)
             } else {
-                self.enum_value_lookup_on_class(class, enum_metadata)
+                self.enum_value_lookup_on_class(class)
             };
             ClassAttribute::read_write(ty)
         } else {
@@ -284,7 +287,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 self.heap.mk_any_implicit()
             };
         }
-        let value_ty = self.enum_literal_to_value_type(lit_enum.clone(), enum_metadata.is_django);
+        let value_ty = self.enum_literal_to_value_type(lit_enum.clone());
         // Only preserve the literal type if its base class type matches the mixin exactly.
         if let Some(ref mixed_in) = mixed_in {
             let promoted = value_ty.clone().promote(self.stdlib);
@@ -335,7 +338,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Mixins and custom construction can change that relationship, so leave them unchecked.
     fn enum_value_lookup_target(&self, cls: &ClassType) -> Option<Type> {
         let metadata = self.get_metadata_for_class(cls.class_object());
-        let enum_metadata = metadata.enum_metadata()?;
+        if !metadata.is_enum() {
+            return None;
+        }
 
         if let Some(custom_metaclass) = metadata.custom_metaclass()
             && custom_metaclass.class_object() != self.stdlib.enum_meta().class_object()
@@ -371,7 +376,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 let Lit::Enum(lit_enum) = lit else {
                     unreachable!("enum members must be represented as enum literals");
                 };
-                let value = self.enum_literal_to_value_type(*lit_enum, enum_metadata.is_django);
+                let value = self.enum_literal_to_value_type(*lit_enum);
                 self.primitive_enum_lookup_domain(&value)
             })
             .collect::<Option<Vec<_>>>()?;
@@ -475,7 +480,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Look up the `_value_` attribute for an enum type (not a specific member).
     /// Whether `_value_` should be read-write is unspecified, but we need to allow assigning
     /// it in `__init__` so we make it read-write.
-    fn enum_value_lookup_on_class(&self, class: &ClassType, enum_metadata: &EnumMetadata) -> Type {
+    fn enum_value_lookup_on_class(&self, class: &ClassType) -> Type {
         let mixed_in = self.mixed_in_enum_data_type(class.class_object());
         let has_new = self
             .get_class_fields(class.class_object())
@@ -497,7 +502,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 let Lit::Enum(lit_enum) = lit else {
                     return None;
                 };
-                let value_ty = self.enum_literal_to_value_type(*lit_enum, enum_metadata.is_django);
+                let value_ty = self.enum_literal_to_value_type(*lit_enum);
                 Some(if let Some(ref mixed_in) = mixed_in {
                     let promoted = value_ty.clone().promote(self.stdlib);
                     if &promoted == mixed_in {
@@ -553,7 +558,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Convert an enum literal's raw value type to its `.value` type.
-    fn enum_literal_to_value_type(&self, lit_enum: LitEnum, is_django: bool) -> Type {
+    fn enum_literal_to_value_type(&self, lit_enum: LitEnum) -> Type {
+        let is_django = self
+            .get_metadata_for_class(lit_enum.class.class_object())
+            .enum_metadata()
+            .is_some_and(|metadata| metadata.is_django);
         let ty = if is_django {
             transform_django_enum_value(lit_enum.ty, self.heap)
         } else {
