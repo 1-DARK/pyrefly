@@ -1338,6 +1338,129 @@ p: P = C()
     "#,
 );
 
+// B.bar's return type is inferred while A is being checked against HasFoo, which fails later, at
+// `baz`. That unfinished check must not decide the overload.
+testcase!(
+    test_protocol_getattr_inference_during_check,
+    r#"
+from typing import Any, Protocol, assert_type, overload
+
+class HasBar(Protocol):
+    def bar(self) -> int: ...
+    def baz(self) -> int: ...
+class HasFoo(Protocol):
+    @property
+    def foo(self) -> HasBar: ...
+class A:
+    def __getattr__(self, name: str) -> "B": ...
+
+@overload
+def f(x: HasFoo) -> int: ...
+@overload
+def f(x: object) -> str: ...
+def f(x) -> Any: ...
+
+def g() -> None:
+    x: HasFoo = A()  # E: `A` is not assignable to `HasFoo`
+
+class B:
+    def bar(self):
+        return f(A())
+    def baz(self) -> str: ...
+
+assert_type(B().bar(), str)
+"#,
+);
+
+fn env_overloaded_protocol_self() -> TestEnv {
+    TestEnv::one(
+        "foo",
+        r#"
+from typing import Any, Protocol, overload
+
+class HasNum(Protocol):
+    def num(self) -> int: ...
+class HasBar(Protocol):
+    def bar(self) -> HasNum: ...
+    def baz(self) -> int: ...
+class HasFoo(Protocol):
+    def foo(self) -> int: ...
+
+@overload
+def f(x: HasFoo) -> int: ...
+@overload
+def f(x: object) -> str: ...
+def f(x) -> Any: ...
+
+class A:
+    @overload
+    def foo(self: HasBar) -> int: ...
+    @overload
+    def foo(self) -> str: ...
+    def foo(self) -> Any: ...
+    def bar(self) -> "B": ...
+    def baz(self) -> str: ...
+class B:
+    def num(self):
+        return f(A())
+"#,
+    )
+}
+
+// The same for the check of A against the `self` type of an overload.
+testcase!(
+    test_protocol_overload_self_inference_during_check,
+    env_overloaded_protocol_self(),
+    r#"
+from typing import assert_type
+from foo import A, B, HasFoo
+
+x: HasFoo = A()  # E: `A` is not assignable to `HasFoo`
+assert_type(B().num(), str)
+"#,
+);
+
+fn env_getattr_inference_cycle() -> TestEnv {
+    TestEnv::one(
+        "foo",
+        r#"
+from typing import Any, Protocol, overload
+
+class HasBar(Protocol):
+    def bar(self) -> int: ...
+class HasFoo(Protocol):
+    @property
+    def foo(self) -> HasBar: ...
+class A:
+    def __getattr__(self, name: str) -> "B": ...
+
+@overload
+def f(x: HasFoo) -> int: ...
+@overload
+def f(x: object) -> str: ...
+def f(x) -> Any: ...
+
+class B:
+    def bar(self):
+        return f(A())
+"#,
+    )
+}
+
+// Whether A implements HasFoo depends on B.bar's return type, which depends on whether A implements
+// HasFoo. The answer must be the same whether we start with the check, as here, or with B.bar.
+testcase!(
+    test_protocol_getattr_inference_cycle,
+    env_getattr_inference_cycle(),
+    r#"
+from typing import assert_type
+from foo import A, B, HasFoo
+
+x: HasFoo = A()  # E: `A` is not assignable to `HasFoo`
+assert_type(B().bar(), str)
+"#,
+);
+
 // Python does not consult `__getattr__` for `+`, so `C` does not implement `HasAdd`. pyright agrees;
 // mypy accepts `f(C())` but rejects `C() + 1`.
 testcase!(

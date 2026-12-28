@@ -2160,11 +2160,16 @@ pub(crate) struct ThreadState {
     /// `(self_type, self_param)` pairs whose overload-self-type compatibility
     /// check is currently in progress, used as a coinductive guard against
     /// self-referential protocols. See `filter_overloads_by_self_type`.
-    overload_self_filter_stack: RefCell<FxHashSet<(Type, Type)>>,
+    ///
+    /// Keyed by CalcStack height, so that only the calculation that started a check assumes its
+    /// result. A nested calculation publishes its answer before that check is done, so it checks
+    /// again. If this leads back to a calculation in progress, the CalcStack finds the cycle.
+    overload_self_filter_stack: RefCell<FxHashSet<(usize, (Type, Type))>>,
     /// `(got_type, protocol_class_type, attr_name)` tuples whose protocol-member check is
     /// currently in progress, used as a coinductive guard against recursive protocol checks
-    /// (e.g. `__getattr__` annotated with a protocol).
-    protocol_member_guard_stack: RefCell<FxHashSet<(Type, ClassType, Name)>>,
+    /// (e.g. `__getattr__` annotated with a protocol). Keyed by CalcStack height, like
+    /// `overload_self_filter_stack`.
+    protocol_member_guard_stack: RefCell<FxHashSet<(usize, (Type, ClassType, Name))>>,
     /// Tracks whether any coinductive assumption was used during solving
     /// (e.g. recursive protocol member resolution via dynamic fallback).
     coinductive_assumptions_used: Cell<bool>,
@@ -2988,46 +2993,46 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Mark an overload-self-type compatibility check `(self_type, self_param)` as in
-    /// progress. Returns `true` if it was already active, signaling a coinductive cycle
-    /// (a self-referential protocol). See `filter_overloads_by_self_type`.
+    /// progress. Returns `true` if it was already active in this calculation, signaling a
+    /// coinductive cycle (a self-referential protocol). See `filter_overloads_by_self_type`.
     pub(crate) fn enter_overload_self_filter(&self, key: (Type, Type)) -> bool {
         let is_cycle = !self
             .thread_state
             .overload_self_filter_stack
             .borrow_mut()
-            .insert(key);
+            .insert((self.stack().len(), key));
         if is_cycle {
             self.set_coinductive_assumptions_used(true);
         }
         is_cycle
     }
 
-    pub(crate) fn exit_overload_self_filter(&self, key: &(Type, Type)) {
+    pub(crate) fn exit_overload_self_filter(&self, key: (Type, Type)) {
         self.thread_state
             .overload_self_filter_stack
             .borrow_mut()
-            .remove(key);
+            .remove(&(self.stack().len(), key));
     }
 
     /// Mark a protocol member check `(got, protocol_class_type, attr_name)` as in progress.
-    /// Returns `true` if it was already active, signaling a coinductive cycle.
+    /// Returns `true` if it was already active in this calculation, signaling a coinductive cycle.
     pub(crate) fn enter_protocol_member_check(&self, key: (Type, ClassType, Name)) -> bool {
         let is_cycle = !self
             .thread_state
             .protocol_member_guard_stack
             .borrow_mut()
-            .insert(key);
+            .insert((self.stack().len(), key));
         if is_cycle {
             self.thread_state.coinductive_assumptions_used.set(true);
         }
         is_cycle
     }
 
-    pub(crate) fn exit_protocol_member_check(&self, key: &(Type, ClassType, Name)) {
+    pub(crate) fn exit_protocol_member_check(&self, key: (Type, ClassType, Name)) {
         self.thread_state
             .protocol_member_guard_stack
             .borrow_mut()
-            .remove(key);
+            .remove(&(self.stack().len(), key));
     }
 
     pub(crate) fn coinductive_assumptions_used(&self) -> bool {

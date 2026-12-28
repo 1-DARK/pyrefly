@@ -1743,7 +1743,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             continue;
                         }
                         let res = self.is_attribute_subset(got_attr, &want, is_subset);
-                        self.exit_protocol_member_check(&guard_key);
+                        self.exit_protocol_member_check(guard_key);
                         res
                     } else {
                         // Filter overloaded got-side methods by self-type so the subset

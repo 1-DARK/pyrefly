@@ -4048,7 +4048,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         return true;
                     }
                     let applies = self.is_subset_eq(self_type, &p);
-                    self.exit_overload_self_filter(&key);
+                    self.exit_overload_self_filter(key);
                     applies
                 })
             })
