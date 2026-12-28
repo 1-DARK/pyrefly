@@ -2160,6 +2160,46 @@ def f[T: Color](x: T) -> None:
 );
 
 testcase!(
+    test_protocol_member_mentions_type_var,
+    r#"
+from typing import Any, Generator, Iterator, Protocol, Self, assert_type
+
+class A:
+    def __await__(self) -> Generator[Any, None, Self]: ...
+    def __iter__(self) -> Iterator[Self]: ...
+    def copy(self) -> Self: ...
+    async def enter(self) -> Self:
+        assert_type(list(self), list[Self])
+        return await self
+
+class Copy[T](Protocol):
+    def copy(self) -> T: ...
+
+def copy[T](x: Copy[T]) -> T: ...
+
+async def f[T: A](x: T) -> T:
+    assert_type(list(x), list[T])
+    assert_type(copy(x), T)
+    return await x
+
+class B(Copy[int]): ...
+
+def nominal[T: B](x: T) -> None:
+    assert_type(copy(x), int)
+
+class CopySelf(Protocol):
+    def copy(self) -> Self: ...
+
+class C:
+    def copy(self) -> "C": ...
+
+# `C` matches the protocol, so its subclasses do, even if their `copy` returns a `C`.
+def bound[T: C](x: T) -> CopySelf:
+    return x
+"#,
+);
+
+testcase!(
     test_binop_on_two_typevars_after_narrow_one,
     r#"
 from typing import reveal_type

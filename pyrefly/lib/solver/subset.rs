@@ -2822,6 +2822,24 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
             {
                 Ok(())
             }
+            // The members of a type variable can mention it, as the result of
+            // `def __await__(self) -> Generator[Any, None, Self]` does. Matching only its bound,
+            // which is the next case, would infer the class that bounds it.
+            (Type::Quantified(_), u @ Type::ClassType(want))
+                if self.type_order.is_protocol(want.class_object())
+                    && let Some(got_class) = got.general_class_type(&type_order)
+                    && self
+                        .type_order
+                        .as_superclass(&got_class, want.class_object())
+                        .is_none()
+                    && self
+                        .with_snapshot(&u.collect_maybe_placeholder_vars(), |me| {
+                            me.is_subset_protocol(got.clone(), want.clone(), index)
+                        })
+                        .is_ok() =>
+            {
+                Ok(())
+            }
             // Given `A | B <: C | D` we must always split the LHS first, but a quantified might be hiding a LHS union in its bounds.
             // Given (Quantified(bounds = A | B), A | B), we need to examine the bound _before_ splitting up the RHS union.
             // But given (T@Quantified(bounds = ...), T | Something), we need to split the union.
