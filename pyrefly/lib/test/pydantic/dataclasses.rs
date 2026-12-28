@@ -62,3 +62,124 @@ c = C()
 c._x = 1  # E: frozen
     "#,
 );
+
+pydantic_testcase!(
+    bug = "The decorator's `config` argument is ignored",
+    test_decorator_config,
+    r#"
+from pydantic import ConfigDict, Field
+from pydantic.dataclasses import dataclass
+
+@dataclass(config=ConfigDict(strict=True))
+class Strict:
+    x: int
+# Strict mode rejects this at runtime.
+Strict(x="1")
+
+@dataclass(config=ConfigDict(validate_by_name=True))
+class ByName:
+    x: int = Field(validation_alias="y")
+ByName(x=1)  # E: Missing argument `y` # E: Unexpected keyword argument `x`
+ByName(y=1)
+
+@dataclass(config=ConfigDict(frozen=True))
+class Frozen:
+    x: int
+Frozen(x=1).x = 2
+    "#,
+);
+
+pydantic_testcase!(
+    bug = "`__pydantic_config__` is ignored",
+    test_dunder_pydantic_config,
+    r#"
+from pydantic import ConfigDict
+from pydantic.dataclasses import dataclass
+
+@dataclass
+class Strict:
+    __pydantic_config__ = ConfigDict(strict=True)
+    x: int
+Strict(x="1")
+
+# The decorator's `config` argument takes priority over `__pydantic_config__`.
+@dataclass(config=ConfigDict(strict=False))
+class Lax:
+    __pydantic_config__ = ConfigDict(strict=True)
+    x: int
+Lax(x="1")
+    "#,
+);
+
+pydantic_testcase!(
+    test_model_config_is_ignored,
+    r#"
+from pydantic import ConfigDict
+from pydantic.dataclasses import dataclass
+
+# Unlike a model, a pydantic dataclass does not read `model_config`.
+@dataclass
+class A:
+    model_config = ConfigDict(strict=True)
+    x: int
+A(x="1")
+    "#,
+);
+
+pydantic_testcase!(
+    bug = "Config inherited from a parent pydantic dataclass is ignored",
+    test_inherited_config,
+    r#"
+from pydantic import ConfigDict
+from pydantic.dataclasses import dataclass
+
+@dataclass(config=ConfigDict(strict=True))
+class Parent:
+    x: int
+
+@dataclass
+class Child(Parent):
+    y: int = 0
+Child(x="1")
+    "#,
+);
+
+pydantic_testcase!(
+    bug = "Frozen inheritance rules are not checked",
+    test_frozen_inheritance,
+    r#"
+from pydantic.dataclasses import dataclass
+
+@dataclass(frozen=True)
+class Frozen:
+    x: int
+
+# Like a standard dataclass, this raises a `TypeError` at runtime.
+@dataclass
+class NotFrozen(Frozen):
+    y: int
+NotFrozen(x=1, y=1).x = 2
+
+@dataclass
+class Base:
+    x: int
+
+@dataclass(frozen=True)
+class FrozenChild(Base):
+    y: int
+    "#,
+);
+
+pydantic_testcase!(
+    bug = "`Field(frozen=True)` has no effect on a pydantic dataclass",
+    test_field_frozen_is_ignored,
+    r#"
+from pydantic import Field
+from pydantic.dataclasses import dataclass
+
+@dataclass
+class A:
+    x: int = Field(default=0, frozen=True)
+A().x = 1  # E: Cannot set field `x`
+    "#,
+);
