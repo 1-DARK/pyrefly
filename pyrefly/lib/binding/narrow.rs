@@ -1192,15 +1192,6 @@ impl NarrowOps {
         }
     }
 
-    pub(crate) fn and_single_narrow_op(
-        &mut self,
-        expr: &Expr,
-        op: AtomicNarrowOp,
-        range: TextRange,
-    ) {
-        self.and_lazy(expr, || op, range);
-    }
-
     /// Only a walrus can have more than one subject. Don't copy the operands of a
     /// comparison or call when nothing can be narrowed, or clone the op for one subject.
     fn and_lazy(&mut self, expr: &Expr, make: impl FnOnce() -> AtomicNarrowOp, range: TextRange) {
@@ -1220,7 +1211,7 @@ impl NarrowOps {
 
     pub(crate) fn from_single_narrow_op(left: &Expr, op: AtomicNarrowOp, range: TextRange) -> Self {
         let mut narrow_ops = Self::new();
-        narrow_ops.and_single_narrow_op(left, op, range);
+        narrow_ops.and_lazy(left, || op, range);
         narrow_ops
     }
 
@@ -1231,7 +1222,7 @@ impl NarrowOps {
     /// The narrows of one comparison, `left cmp_op right`. Except for `in` and `not in`, the
     /// comparison is equivalent to its mirror image, such as `right > left` for `left < right`,
     /// so it narrows both operands, each by the other.
-    fn from_comparison(
+    pub(crate) fn from_comparison(
         builder: &BindingsBuilder,
         left: &Expr,
         cmp_op: CmpOp,

@@ -3160,6 +3160,26 @@ class MyTest(TestCase):
 );
 
 testcase!(
+    test_unittest_assert_narrows_like_comparison,
+    r#"
+from typing import TypedDict, assert_type
+from unittest import TestCase
+class A(TypedDict, closed=True):
+    a: int
+class B(TypedDict, closed=True):
+    b: int
+class MyTest(TestCase):
+    def test_len(self, t: tuple[int] | tuple[int, int]) -> None:
+        self.assertEqual(len(t), 1)
+        assert_type(t, tuple[int])
+
+    def test_key(self, d: A | B) -> None:
+        self.assertIn("a", d)
+        assert_type(d, A)
+"#,
+);
+
+testcase!(
     test_in_mapping_narrows_key,
     r#"
 from typing import assert_type

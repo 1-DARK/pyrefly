@@ -18,6 +18,7 @@ use pyrefly_types::types::AnyStyle;
 use pyrefly_util::visit::Visit;
 use pyrefly_util::visit::VisitMut;
 use ruff_python_ast::AtomicNodeIndex;
+use ruff_python_ast::CmpOp;
 use ruff_python_ast::Comprehension;
 use ruff_python_ast::Decorator;
 use ruff_python_ast::Expr;
@@ -272,26 +273,12 @@ enum TestAssertion {
     AssertIsNotNone,
     AssertIsInstance,
     AssertNotIsInstance,
-    AssertIs,
-    AssertIsNot,
-    AssertEqual,
-    AssertNotEqual,
-    AssertIn,
-    AssertNotIn,
+    /// An assertion that two arguments satisfy a comparison, such as `assertEqual(a, b)` for
+    /// `a == b`. It narrows like the comparison.
+    Compare(CmpOp),
 }
 
 impl TestAssertion {
-    fn symmetric_narrow_ops(
-        args: &[Expr],
-        make_op: fn(Expr) -> AtomicNarrowOp,
-    ) -> Option<NarrowOps> {
-        let arg0 = args.first()?;
-        let arg1 = args.get(1)?;
-        let mut ops = NarrowOps::from_single_narrow_op(arg0, make_op(arg1.clone()), arg0.range());
-        ops.and_single_narrow_op(arg1, make_op(arg0.clone()), arg1.range());
-        Some(ops)
-    }
-
     fn to_narrow_ops(&self, builder: &BindingsBuilder, args: &[Expr]) -> Option<NarrowOps> {
         match self {
             Self::AssertTrue if let Some(arg0) = args.first() => {
@@ -340,29 +327,8 @@ impl TestAssertion {
                     arg0.range(),
                 ))
             }
-            Self::AssertEqual => Self::symmetric_narrow_ops(args, AtomicNarrowOp::Eq),
-            Self::AssertNotEqual => Self::symmetric_narrow_ops(args, AtomicNarrowOp::NotEq),
-            Self::AssertIs => Self::symmetric_narrow_ops(args, AtomicNarrowOp::Is),
-            Self::AssertIsNot => Self::symmetric_narrow_ops(args, AtomicNarrowOp::IsNot),
-            Self::AssertIn
-                if let Some(arg0) = args.first()
-                    && let Some(arg1) = args.get(1) =>
-            {
-                Some(NarrowOps::from_single_narrow_op(
-                    arg0,
-                    AtomicNarrowOp::In(arg1.clone()),
-                    arg0.range(),
-                ))
-            }
-            Self::AssertNotIn
-                if let Some(arg0) = args.first()
-                    && let Some(arg1) = args.get(1) =>
-            {
-                Some(NarrowOps::from_single_narrow_op(
-                    arg0,
-                    AtomicNarrowOp::NotIn(arg1.clone()),
-                    arg0.range(),
-                ))
+            Self::Compare(cmp_op) if let [left, right, ..] = args => {
+                Some(NarrowOps::from_comparison(builder, left, *cmp_op, right))
             }
             _ => None,
         }
@@ -724,12 +690,12 @@ impl<'a> BindingsBuilder<'a> {
             "assertIsNotNone" => TestAssertion::AssertIsNotNone,
             "assertIsInstance" => TestAssertion::AssertIsInstance,
             "assertNotIsInstance" => TestAssertion::AssertNotIsInstance,
-            "assertIs" => TestAssertion::AssertIs,
-            "assertIsNot" => TestAssertion::AssertIsNot,
-            "assertEqual" => TestAssertion::AssertEqual,
-            "assertNotEqual" => TestAssertion::AssertNotEqual,
-            "assertIn" => TestAssertion::AssertIn,
-            "assertNotIn" => TestAssertion::AssertNotIn,
+            "assertIs" => TestAssertion::Compare(CmpOp::Is),
+            "assertIsNot" => TestAssertion::Compare(CmpOp::IsNot),
+            "assertEqual" => TestAssertion::Compare(CmpOp::Eq),
+            "assertNotEqual" => TestAssertion::Compare(CmpOp::NotEq),
+            "assertIn" => TestAssertion::Compare(CmpOp::In),
+            "assertNotIn" => TestAssertion::Compare(CmpOp::NotIn),
             _ => return None,
         };
         let class_name = self.scopes.enclosing_class_name()?.as_str();
