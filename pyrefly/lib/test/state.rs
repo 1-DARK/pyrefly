@@ -359,6 +359,86 @@ fn test_overload_error_policy_config_reload() {
     enabled_state.commit_transaction(enabled, None);
 }
 
+/// A dependency's errors are not collected, so its overload sets are not checked for
+/// consistency until a request needs its errors, as opening the file in an editor does.
+#[test]
+fn test_overload_consistency_only_where_errors_are_collected() {
+    let root = TempDir::new().unwrap();
+    fs::write(
+        root.path().join(ConfigFile::PYREFLY_FILE_NAME),
+        "skip-interpreter-query = true\n",
+    )
+    .unwrap();
+    let overloads = "from typing import Any, overload\n\
+         @overload\ndef f(x: object) -> int: ...\n\
+         @overload\ndef f(x: int) -> str: ...\n\
+         def f(x: Any) -> Any: ...\n";
+    fs::write(root.path().join("lib.py"), overloads).unwrap();
+    let source_path = root.path().join("main.py");
+    fs::write(&source_path, format!("{overloads}from lib import f as g\n")).unwrap();
+    let state = State::new(default_config_finder(None), TEST_THREAD_COUNT);
+    let handle = Handle::new(
+        ModuleName::from_str("main"),
+        ModulePath::filesystem(source_path),
+        SysInfo::default(),
+    );
+    let overlap_count = |errors: Vec<Error>| {
+        errors
+            .iter()
+            .filter(|error| error.error_kind() == ErrorKind::OverlappingOverload)
+            .count()
+    };
+    let mut transaction = state.new_committable_transaction(Require::Exports, None);
+    transaction
+        .as_mut()
+        .run(&[handle.dupe()], Require::Errors, None);
+    let dependency = transaction
+        .as_mut()
+        .import_handle(&handle, ModuleName::from_str("lib"), None)
+        .finding()
+        .unwrap();
+    assert_eq!(
+        overlap_count(
+            transaction
+                .as_mut()
+                .get_errors([&handle])
+                .collect_display_errors()
+        ),
+        1
+    );
+    assert!(
+        !transaction
+            .as_mut()
+            .get_answers(&dependency)
+            .unwrap()
+            .overload_check_required(),
+        "a dependency whose errors are discarded must not run the check"
+    );
+    assert_eq!(
+        overlap_count(
+            transaction
+                .as_mut()
+                .get_errors([&dependency])
+                .collect_display_errors()
+        ),
+        0
+    );
+    transaction
+        .as_mut()
+        .run(&[dependency.dupe()], Require::Errors, None);
+    assert_eq!(
+        overlap_count(
+            transaction
+                .as_mut()
+                .get_errors([&dependency])
+                .collect_display_errors()
+        ),
+        1,
+        "requesting a dependency's errors must run the check"
+    );
+    state.commit_transaction(transaction, None);
+}
+
 #[test]
 fn test_ignored_overload_raw_diagnostics_reentry() {
     let root = TempDir::new().unwrap();
