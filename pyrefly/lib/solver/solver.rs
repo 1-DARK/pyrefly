@@ -4704,14 +4704,15 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
             Restriction::ShapeExtension(extension) if is_shape_extension_binding_source => {
                 let accepted = extension.accepts_specialization(
                     t1,
-                    |member| match member {
-                        Type::ClassType(cls) | Type::SelfType(cls) => {
-                            self.type_order.has_superclass(
-                                cls.class_object(),
-                                self.type_order.stdlib().str().class_object(),
-                            )
-                        }
-                        _ => false,
+                    |member| {
+                        member
+                            .general_class_type(&self.type_order)
+                            .is_some_and(|cls| {
+                                self.type_order.has_superclass(
+                                    cls.class_object(),
+                                    self.type_order.stdlib().str().class_object(),
+                                )
+                            })
                     },
                     &self.type_order,
                 );

@@ -1595,7 +1595,7 @@ def test(
     consume(*bad)  # E: Type `NotIterable` is not iterable
 
 def bound[T: NotIterable](value: T) -> T:
-    for item in value:  # E: Type `NotIterable` is not iterable
+    for item in value:  # E: Type `T` is not iterable
         pass
     iter(value)  # E: is not iterable
     return value

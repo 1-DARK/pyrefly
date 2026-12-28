@@ -1648,21 +1648,12 @@ impl<'a> CallGraphVisitor<'a> {
                     is_class_def: true,
                 }
             }
-            Type::Type(inner)
-                if is_class_method && matches!(*inner, Type::SelfType(_) | Type::ClassType(_)) =>
-            {
-                let class_type = match &*inner {
-                    Type::SelfType(ct) | Type::ClassType(ct) => ct,
-                    _ => unreachable!("guarded by matches! above"),
-                };
-                ReceiverClassResult {
-                    class: Some(ClassRef::from_class(
-                        class_type.class_object(),
-                        self.module_context,
-                    )),
-                    is_class_def: false,
-                }
-            }
+            Type::Type(inner) if is_class_method => ReceiverClassResult {
+                class: inner
+                    .general_class_type(self.module_context.resolver.type_env())
+                    .map(|class| ClassRef::from_class(class.class_object(), self.module_context)),
+                is_class_def: false,
+            },
             Type::AnonymousTypedDict(_) => ReceiverClassResult {
                 class: Some(ClassRef::from_class(
                     self.module_answers_context.stdlib.dict_object(),
@@ -3713,13 +3704,15 @@ impl<'a> CallGraphVisitor<'a> {
     fn resolve_and_register_return_shim(&mut self, return_stmt: &StmtReturn) {
         let extract_inner_class_and_argument_mapping = |type_| match type_ {
             Type::ClassDef(class) => Some((class, ReturnShimArgumentMapping::ReturnExpression)),
-            Type::ClassType(class_type) | Type::SelfType(class_type) => {
+            _ => {
+                let class_type =
+                    type_.general_class_type(self.module_context.resolver.type_env())?;
                 let class_object = class_type.class_object();
                 let mut targs = class_type.targs().iter_paired().map(|(_, targ)| targ);
                 if let Some(targ) = targs.next()
                     && (class_object == self.module_answers_context.stdlib.list_object()
                         || class_object == self.module_answers_context.stdlib.set_object()
-                        || class_type == self.module_answers_context.stdlib.sequence(targ.clone()))
+                        || *class_type == self.module_answers_context.stdlib.sequence(targ.clone()))
                 {
                     match targ {
                         Type::ClassType(class_type) => Some((
@@ -3732,7 +3725,6 @@ impl<'a> CallGraphVisitor<'a> {
                     Some((*class_object, ReturnShimArgumentMapping::ReturnExpression))
                 }
             }
-            _ => None,
         };
         if let Some(Some(graphql_decorator)) = self.matching_graphql_decorators.last()
             && let Some(return_expression_type) =

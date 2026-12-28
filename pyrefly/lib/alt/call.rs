@@ -608,17 +608,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     fn proxy_method_call_error(&self, ty: &Type) -> Option<NoAccessReason> {
-        match ty {
-            Type::ClassType(cls) | Type::SelfType(cls) => {
-                match self
-                    .get_instance_attribute(cls, &dunder::CALL)
-                    .map(|found| found.attribute)
-                {
-                    Some(ClassAttribute::NoAccess(
-                        error @ NoAccessReason::ProxyMethodTargetInvalid { .. },
-                    )) => Some(error),
-                    _ => None,
-                }
+        match self
+            .get_instance_attribute(&*ty.general_class_type(self)?, &dunder::CALL)?
+            .attribute
+        {
+            ClassAttribute::NoAccess(error @ NoAccessReason::ProxyMethodTargetInvalid { .. }) => {
+                Some(error)
             }
             _ => None,
         }
@@ -636,18 +631,16 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             CallTarget::BoundMethod(obj, _) | CallTarget::BoundMethodOverload(obj, ..) => match obj
             {
                 Type::ClassDef(_) | Type::SuperInstance(_) => true,
-                Type::ClassType(cls) | Type::SelfType(cls) => {
-                    let metadata = self.get_metadata_for_class(cls.class_object());
-                    metadata.is_final() && !metadata.is_protocol()
-                }
-                Type::Type(inner) => match &**inner {
-                    Type::ClassType(cls) | Type::SelfType(cls) => {
+                obj => {
+                    let instance = match obj {
+                        Type::Type(instance) => instance,
+                        instance => instance,
+                    };
+                    instance.general_class_type(self).is_some_and(|cls| {
                         let metadata = self.get_metadata_for_class(cls.class_object());
                         metadata.is_final() && !metadata.is_protocol()
-                    }
-                    _ => false,
-                },
-                _ => false,
+                    })
+                }
             },
             _ => false,
         }

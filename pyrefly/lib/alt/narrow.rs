@@ -5,7 +5,6 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-use dupe::Dupe;
 use num_traits::ToPrimitive;
 use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_graph::index::Idx;
@@ -158,20 +157,20 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Return the most specific disjoint base for a type per PEP 800.
     ///
-    /// `Self` inherits the representative of its class, since every value it can
-    /// denote is an instance of that class. Falls back to `object` for anything
-    /// not explicitly disjoint.
+    /// A type variable, such as `Self`, inherits the representative of the class that bounds it,
+    /// since every value it can denote is an instance of that class. Falls back to `object` for
+    /// anything not explicitly disjoint.
     fn disjoint_base(&self, t: &Type) -> Class {
         match t {
-            Type::ClassType(cls) | Type::SelfType(cls) => {
-                let class = cls.class_object();
-                self.get_disjoint_base_for_class(class)
-                    .representative()
-                    .copied()
-                    .unwrap_or_else(|| self.stdlib.object().class_object().dupe())
-            }
             Type::Tuple(_) => *self.stdlib.tuple_object(),
-            _ => *self.stdlib.object().class_object(),
+            _ => t
+                .general_class_type(self)
+                .and_then(|cls| {
+                    self.get_disjoint_base_for_class(cls.class_object())
+                        .representative()
+                        .copied()
+                })
+                .unwrap_or_else(|| *self.stdlib.object().class_object()),
         }
     }
 
@@ -632,12 +631,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         .clone(),
                 ),
             ),
-            Type::Literal(lit) => Some(
-                self.heap
-                    .mk_class_type(lit.value.general_class_type(self.stdlib).clone()),
-            ),
-            Type::LiteralString(_) => Some(self.heap.mk_class_type(self.stdlib.str().clone())),
-            Type::None => Some(self.heap.mk_class_type(self.stdlib.none_type().clone())),
+            Type::Literal(_) | Type::LiteralString(_) | Type::None => ty
+                .general_class_type(self)
+                .map(|cls| self.heap.mk_class_type(cls.into_owned())),
             Type::Tuple(_) => Some(
                 self.heap
                     .mk_class_type(self.stdlib.tuple(self.heap.mk_any_implicit())),
@@ -672,8 +668,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         match ty {
             Type::Any(_) => true,
             Type::Intersect(intersection) => intersection.0.iter().any(Type::is_any),
-            Type::ClassType(cls) | Type::SelfType(cls) => self.extends_any(cls.class_object()),
-            _ => false,
+            _ => ty
+                .general_class_type(self)
+                .is_some_and(|cls| self.extends_any(cls.class_object())),
         }
     }
 
@@ -1068,10 +1065,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         ) {
             return false;
         }
-        let left = match left {
-            Type::ClassType(cls) | Type::SelfType(cls) => cls,
-            Type::Literal(lit) => lit.value.general_class_type(self.stdlib),
-            _ => return false,
+        let Some(left) = left.general_class_type(self) else {
+            return false;
         };
         !self.extends_any(left.class_object())
             && !self.has_superclass(left.class_object(), right.class_object())
@@ -1259,14 +1254,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             return narrowed;
         }
         self.distribute_over_union(&narrowed, |t| {
-            let member = match t {
-                Type::ClassType(c) => Some(c.class_object()),
-                Type::Literal(lit) => {
-                    Some(lit.value.general_class_type(self.stdlib).class_object())
-                }
-                _ => None,
-            };
-            match member {
+            let member = t.general_class_type(self);
+            match member.as_ref().map(|cls| cls.class_object()) {
                 // The runtime class of a `NewType` value is the underlying class, so we can't
                 // rule it out by its declared subclass relationship.
                 Some(member)

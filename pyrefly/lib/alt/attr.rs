@@ -3177,12 +3177,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     self.stdlib.typed_dict_fallback().clone(),
                 )))
             }
-            Type::LiteralString(_) => acc.push(AttributeBase1::ClassObject(ClassBase::ClassType(
-                self.stdlib.str().clone(),
-            ))),
-            Type::Literal(lit) => acc.push(AttributeBase1::ClassObject(ClassBase::ClassType(
-                lit.value.general_class_type(self.stdlib).clone(),
-            ))),
+            Type::Literal(_) | Type::LiteralString(_) | Type::None
+                if let Some(class) = ty.general_class_type(self) =>
+            {
+                acc.push(AttributeBase1::ClassObject(ClassBase::ClassType(
+                    class.into_owned(),
+                )))
+            }
             Type::Tuple(tuple) => acc.push(AttributeBase1::GenericAlias(ClassBase::ClassType(
                 self.erase_tuple_type(tuple),
             ))),
@@ -3338,9 +3339,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             ))),
             Type::KwargsValue(_) => acc.push(AttributeBase1::ClassObject(ClassBase::ClassType(
                 self.stdlib.param_spec_kwargs().clone(),
-            ))),
-            Type::None => acc.push(AttributeBase1::ClassObject(ClassBase::ClassType(
-                self.stdlib.none_type().clone(),
             ))),
             Type::Function(_) | Type::Callable(_) | Type::Overload(_) => {
                 acc.push(AttributeBase1::ClassObject(ClassBase::ClassType(

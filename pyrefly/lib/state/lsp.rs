@@ -3112,15 +3112,20 @@ impl<'a> Transaction<'a> {
                 );
                 defs
             }
-            Type::ClassType(cls) | Type::SelfType(cls) => {
+            _ if let Some(cls) = ty.general_class_type(&self.type_env(handle)) => {
                 if let Some(defs) =
-                    self.find_nn_module_forward_definitions(handle, preference, cls, &ty)
+                    self.find_nn_module_forward_definitions(handle, preference, &cls, &ty)
                 {
                     return defs.into_vec();
                 }
-                self.find_attribute_definition_for_base_type(handle, preference, ty, &dunder::CALL)
-                    .map(Vec1::into_vec)
-                    .unwrap_or_default()
+                self.find_attribute_definition_for_base_type(
+                    handle,
+                    preference,
+                    ty.clone(),
+                    &dunder::CALL,
+                )
+                .map(Vec1::into_vec)
+                .unwrap_or_default()
             }
             _ => vec![],
         }

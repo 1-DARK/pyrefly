@@ -388,16 +388,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let Type::BoundMethod(method) = callee else {
             return None;
         };
-        let (Type::ClassType(receiver) | Type::SelfType(receiver)) = &method.obj else {
-            return None;
-        };
+        let receiver = method.obj.general_class_type(self)?;
         // Positional arguments require Django's generated expression aliases.
         if !args.is_empty() || keywords.is_empty() {
             return None;
         }
         let base = self
-            .django_queryset_base(receiver)
-            .or_else(|| self.django_known_base(receiver, KnownClass::DjangoBaseManager))?;
+            .django_queryset_base(&receiver)
+            .or_else(|| self.django_known_base(&receiver, KnownClass::DjangoBaseManager))?;
         let row = if base.is(KnownClass::DjangoQuerySet) {
             let [model, row] = base.targs().as_slice() else {
                 return None;

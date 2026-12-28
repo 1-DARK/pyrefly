@@ -10,7 +10,6 @@
 use pyrefly_build::handle::Handle;
 use pyrefly_types::class::Class;
 use pyrefly_types::known_class::KnownClass;
-use pyrefly_types::types::Type;
 use ruff_text_size::TextRange;
 
 use crate::state::state::Transaction;
@@ -58,9 +57,11 @@ fn is_instance_of(
     receiver: TextRange,
     classes: &[KnownClass],
 ) -> bool {
-    let Some(Type::ClassType(instance) | Type::SelfType(instance)) =
-        transaction.get_type_trace(handle, receiver)
-    else {
+    let Some(receiver) = transaction.get_type_trace(handle, receiver) else {
+        return false;
+    };
+    let env = transaction.type_env(handle);
+    let Some(instance) = receiver.general_class_type(&env) else {
         return false;
     };
     let matches = |class: &Class| class.known().is_some_and(|known| classes.contains(&known));

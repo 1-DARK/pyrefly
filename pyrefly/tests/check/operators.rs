@@ -2499,3 +2499,12 @@ def f(x: None, n: int) -> None:
     x[n + "a"]  # E: `None` is not subscriptable  # E: `+` is not supported between `int` and `Literal['a']`
 "#,
 );
+
+testcase!(
+    test_incompatible_comparison_of_type_var,
+    TestEnv::new().enable_incompatible_comparison_error(),
+    r#"
+def compare[T: int](x: T, y: str) -> None:
+    x == y  # E: Comparison `==` between incompatible types `T` and `str`
+"#,
+);

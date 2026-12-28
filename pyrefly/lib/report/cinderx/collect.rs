@@ -157,10 +157,9 @@ fn lookup_attr_type(
     handle: &Handle,
 ) -> Option<Type> {
     let base_ty = answers.get_type_trace(attr.value.range())?;
-    let class = match &base_ty {
-        Type::ClassType(ct) | Type::SelfType(ct) => ct.class_object(),
-        _ => return None,
-    };
+    let env = transaction.type_env(handle);
+    let class = base_ty.general_class_type(&env)?;
+    let class = class.class_object();
     let class_handle = transaction.imported_handle(handle, class.module_key());
     let class_answers = transaction.get_answers(&class_handle)?;
     let class_bindings = class_answers.bindings();

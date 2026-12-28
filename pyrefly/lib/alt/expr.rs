@@ -752,16 +752,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Only known builtin implementations use the standard format mini-language.
     fn uses_custom_or_unknown_format(&self, ty: &Type) -> bool {
-        let cls = match ty {
-            Type::ClassType(cls) | Type::SelfType(cls) => cls,
-            Type::Literal(lit) => lit.value.general_class_type(self.stdlib),
-            _ => return false,
+        let Some(cls) = ty.general_class_type(self) else {
+            return false;
         };
         let mro = self.get_mro_for_class(cls.class_object());
         if !mro.linearization_complete() || self.extends_any(cls.class_object()) {
             return true;
         }
-        once(cls)
+        once(&*cls)
             .chain(mro.ancestors_no_object())
             .find(|ancestor| {
                 self.get_field_from_current_class_only(ancestor.class_object(), &dunder::FORMAT)
@@ -2357,9 +2355,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     // Unpacking a tuple subclass, such as a `NamedTuple`, uses its underlying tuple's
                     // elements unless it overrides `__iter__`; the fallback below would only recover
                     // their joined type.
-                    let ty = if let Type::ClassType(cls) | Type::SelfType(cls) = &ty
-                        && let Some(tuple) = self.as_tuple(cls)
-                        && !self.has_tuple_iter_override(cls)
+                    let ty = if let Some(cls) = ty.general_class_type(self)
+                        && let Some(tuple) = self.as_tuple(&cls)
+                        && !self.has_tuple_iter_override(&cls)
                     {
                         self.heap.mk_tuple(tuple)
                     } else {
@@ -3769,15 +3767,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     fn is_enum_class_type(&self, ty: &Type) -> bool {
         match ty {
-            Type::ClassType(cls) | Type::SelfType(cls) => {
-                self.has_superclass(cls.class_object(), self.stdlib.enum_class().class_object())
-            }
             Type::Union(f) => f
                 .members
                 .iter()
                 .all(|variant| self.is_enum_class_type(variant)),
             Type::Intersect(f) => f.0.iter().any(|conjunct| self.is_enum_class_type(conjunct)),
-            _ => false,
+            _ => ty.general_class_type(self).is_some_and(|cls| {
+                self.has_superclass(cls.class_object(), self.stdlib.enum_class().class_object())
+            }),
         }
     }
 

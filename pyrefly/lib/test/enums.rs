@@ -1732,6 +1732,28 @@ ListEnum([1.0, 2.0])
 );
 
 testcase!(
+    test_unpack_enum_member_that_is_a_named_tuple,
+    r#"
+from enum import Enum
+from typing import NamedTuple, assert_type
+
+class Pair(NamedTuple):
+    a: int
+    b: str
+
+class Member(Pair, Enum):
+    ONE = (1, "a")
+
+def f(a: int, b: str) -> None: ...
+
+f(*Member.ONE)
+a, b = Member.ONE
+assert_type(a, int)
+assert_type(b, str)
+"#,
+);
+
+testcase!(
     test_enum_call_custom_metaclass_contextual_inference,
     r#"
 from enum import Enum, EnumMeta

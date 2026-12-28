@@ -2109,6 +2109,27 @@ def g[T: (A, B)](t: type[T]) -> T:
 );
 
 testcase!(
+    test_narrow_type_var_by_the_class_that_bounds_it,
+    r#"
+from typing import reveal_type
+
+class Base: ...
+class A(Base):
+    def f(self) -> None:
+        # The class of `self` is `A` or a subclass of it.
+        if type(self) == Base:
+            reveal_type(self)  # E: revealed type: Never
+
+def f[T: int, U: A](x: T, y: U) -> None:
+    # An `int` is assignable to `float`, but not an instance of it.
+    if isinstance(x, float):
+        reveal_type(x)  # E: revealed type: Never
+    if type(y) == Base:
+        reveal_type(y)  # E: revealed type: Never
+"#,
+);
+
+testcase!(
     test_binop_on_two_typevars_after_narrow_one,
     r#"
 from typing import reveal_type

@@ -40,21 +40,20 @@ use crate::binding::binding::KeyClassMro;
 
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     // Given a constructor (__new__ or metaclass __call__) that returns `ty`, return true if the type is:
-    // - SelfType or ClassType representing some subclass of `class`
+    // - an instance of some subclass of `class`, or a type variable, such as `Self`, bounded by one
     // - union only containing the aforementioned types
     // Docs:
     // https://typing.python.org/en/latest/spec/constructors.html#new-method
     // https://typing.python.org/en/latest/spec/constructors.html#converting-a-constructor-to-callable
     pub(crate) fn is_compatible_constructor_return(&self, ty: &Type, class: &Class) -> bool {
         match ty {
-            Type::SelfType(ty_cls) | Type::ClassType(ty_cls) => {
-                self.has_superclass(ty_cls.class_object(), class)
-            }
             Type::Union(f) => f
                 .members
                 .iter()
                 .all(|x| self.is_compatible_constructor_return(x, class)),
-            _ => false,
+            _ => ty
+                .general_class_type(self)
+                .is_some_and(|ty_cls| self.has_superclass(ty_cls.class_object(), class)),
         }
     }
 

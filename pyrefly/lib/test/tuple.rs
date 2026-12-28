@@ -563,7 +563,7 @@ testcase!(
     test_unpack_typevar_bound_not_iterable,
     r#"
 def f[Z: int](x: Z):
-    a, b = x  # E: Type `int` is not iterable
+    a, b = x  # E: Type `Z` is not iterable
 "#,
 );
 

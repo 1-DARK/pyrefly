@@ -1753,7 +1753,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 |ctx| ctx(),
             )
         };
-        if let Type::ClassType(cls) | Type::SelfType(cls) = iterable
+        let cls = iterable.general_class_type(self);
+        if let Some(cls) = &cls
             && let Some(generator) = self.as_superclass(cls, self.stdlib.generator_object())
             && let [_, send_ty, _] = generator.targs().as_slice()
             && !self.is_subset_eq(&Type::None, send_ty)
@@ -1771,7 +1772,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             );
         }
         match iterable {
-            Type::ClassType(_) | Type::SelfType(_) | Type::ClassDef(_) | Type::Type(_)
+            Type::ClassType(_)
+            | Type::SelfType(_)
+            | Type::Quantified(_)
+            | Type::ClassDef(_)
+            | Type::Type(_)
                 if self.is_iteration_disabled(iterable) =>
             {
                 vec![Iterable::OfType(self.error(
@@ -1784,10 +1789,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             // A tuple subclass keeps the types of its fixed positions. One without fixed positions
             // uses the iteration protocol below, because iterating it as its tuple reports false
             // `bad-unpacking` errors on a subclass of a generic tuple subclass.
-            Type::ClassType(cls) | Type::SelfType(cls)
-                if let Some(tuple) = self.as_tuple(cls)
-                    && tuple.has_fixed_positions()
-                    && !self.has_tuple_iter_override(cls) =>
+            _ if let Some(cls) = &cls
+                && let Some(tuple) = self.as_tuple(cls)
+                && tuple.has_fixed_positions()
+                && !self.has_tuple_iter_override(cls) =>
             {
                 self.iterate(&self.heap.mk_tuple(tuple), range, errors, orig_context)
             }
@@ -1832,7 +1837,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 errors,
                 orig_context,
             ),
-            Type::Quantified(q) if q.is_type_var() => {
+            Type::Quantified(q) if q.is_type_var() && cls.is_none() => {
                 // A TypeVar iterates like its upper bound: `Z: tuple[str, int]` must
                 // unpack positionally rather than collapse to the element join via the
                 // iterable protocol. Mirrors attribute access on a bounded TypeVar.
@@ -9573,13 +9578,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 self.heap.mk_class_def(*self.stdlib.dict_object())
             }
             Type::ClassType(_) | Type::SelfType(_) => self.heap.mk_type_of(ty),
-            Type::Literal(lit) => self
-                .heap
-                .mk_class_def(*lit.value.general_class_type(self.stdlib).class_object()),
-            Type::LiteralString(_) => self.heap.mk_class_def(*self.stdlib.str().class_object()),
-            Type::None => self
-                .heap
-                .mk_class_def(*self.stdlib.none_type().class_object()),
+            Type::Literal(_) | Type::LiteralString(_) | Type::None
+                if let Some(cls) = ty.general_class_type(self) =>
+            {
+                self.heap.mk_class_def(*cls.class_object())
+            }
             Type::Tuple(_) => self.heap.mk_class_def(*self.stdlib.tuple_object()),
             Type::AnonymousTypedDict(_) | Type::PartialTypedDict(_) => {
                 self.heap.mk_class_def(*self.stdlib.dict_object())

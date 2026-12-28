@@ -2011,6 +2011,28 @@ impl Type {
         visit(self, f, &mut Vec::new());
     }
 
+    /// The class that every value of this type is an instance of. For example, `Literal[1]` is
+    /// converted to `int`, and a type variable, such as `Self`, to the class that bounds it. `None`
+    /// is returned for a type that is not described by one class, and for a tuple, because its
+    /// class only has the union of the element types.
+    pub fn general_class_type<'a, E: TypeEnv + ?Sized>(
+        &'a self,
+        env: &'a E,
+    ) -> Option<Cow<'a, ClassType>> {
+        match self {
+            Type::ClassType(cls) | Type::SelfType(cls) => Some(Cow::Borrowed(cls)),
+            Type::Literal(lit) => Some(Cow::Borrowed(lit.value.general_class_type(env.stdlib()))),
+            Type::LiteralString(_) => Some(Cow::Borrowed(env.stdlib().str())),
+            Type::None => Some(Cow::Borrowed(env.stdlib().none_type())),
+            Type::Quantified(q) => match q.restriction(env) {
+                Cow::Borrowed(Restriction::Bound(Type::ClassType(cls))) => Some(Cow::Borrowed(cls)),
+                Cow::Owned(Restriction::Bound(Type::ClassType(cls))) => Some(Cow::Owned(cls)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     pub fn collect_quantifieds<'a>(&'a self, acc: &mut SmallSet<&'a Quantified>) {
         self.for_each_quantified(&mut |q| {
             acc.insert(q);

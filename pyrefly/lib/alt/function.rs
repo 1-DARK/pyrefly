@@ -3114,12 +3114,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         if matches!(domain, Type::ClassType(cls) if cls.is(KnownClass::Object)) {
             return Some(true);
         }
-        let class = match value {
-            Type::ClassType(cls) if self.predicate_nominal_class(cls) => cls,
-            Type::Literal(lit) => lit.value.general_class_type(self.stdlib),
-            Type::None => self.stdlib.none_type(),
-            _ => return None,
-        };
+        let class = value
+            .general_class_type(self)
+            .filter(|cls| self.predicate_nominal_class(cls))?;
         let mut unknown = false;
         for ty in domain.as_unions() {
             let member = match ty {

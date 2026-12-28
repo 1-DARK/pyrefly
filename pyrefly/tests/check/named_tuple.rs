@@ -1161,6 +1161,29 @@ assert_type(o, ImplementedModel)
 "#,
 );
 
+testcase!(
+    test_iterate_type_var_of_tuple_class,
+    r#"
+from typing import Iterator, NamedTuple, assert_type
+
+class A(NamedTuple):
+    x: int
+    y: str
+
+class B(tuple[int, str]):
+    def __iter__(self) -> Iterator[bytes]: ...  # E: Class member `B.__iter__` overrides parent class `tuple`
+
+def f[T: A, U: B](a: T, b: U) -> None:
+    x, y = a
+    assert_type(x, int)
+    assert_type(y, str)
+    assert_type((*a,), tuple[int, str])
+    for i in b:
+        assert_type(i, bytes)
+    assert_type((*b,), tuple[bytes, ...])
+"#,
+);
+
 // https://github.com/pyrefly-org/pyrefly/issues/2924
 testcase!(
     test_named_tuple_reserved_method_override,

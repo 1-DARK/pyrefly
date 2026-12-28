@@ -59,15 +59,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Suggest an enum member when a raw literal matches exactly one expected enum value.
     pub(crate) fn suggest_enum_member_for_value(&self, got: &Type, want: &Type) -> Option<String> {
         match want {
-            Type::ClassType(cls) | Type::SelfType(cls) => {
-                self.suggest_enum_member_for_class_value(cls.class_object(), got)
-            }
-            Type::Literal(lit) => match &lit.value {
-                Lit::Enum(lit_enum) => {
-                    self.suggest_enum_member_for_class_value(lit_enum.class.class_object(), got)
-                }
-                _ => None,
-            },
             Type::Union(f) => {
                 let mut suggestion = None;
                 for member in &f.members {
@@ -80,7 +71,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 }
                 suggestion
             }
-            _ => None,
+            _ => want
+                .general_class_type(self)
+                .and_then(|cls| self.suggest_enum_member_for_class_value(cls.class_object(), got)),
         }
     }
 
@@ -392,13 +385,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             .into_unions()
             .into_iter()
             .map(|value| {
-                let cls = match &value {
-                    Type::Literal(lit) => lit.value.general_class_type(self.stdlib),
-                    Type::LiteralString(_) => self.stdlib.str(),
-                    Type::ClassType(cls) => cls,
-                    _ => return None,
-                };
-                let promoted = self.heap.mk_class_type(cls.clone());
+                let cls = value.general_class_type(self)?;
+                let promoted = self.heap.mk_class_type((*cls).clone());
                 if cls.is(KnownClass::Int)
                     || cls.is(KnownClass::Float)
                     || cls.is(KnownClass::Complex)

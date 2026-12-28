@@ -1270,8 +1270,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     );
                 }
             }
-            Type::ClassType(expected) | Type::SelfType(expected)
-                if let Expr::Dict(actual) = actual =>
+            _ if let Expr::Dict(actual) = actual
+                && let Some(expected) = expected.general_class_type(self) =>
             {
                 let cls = expected.class_object();
                 let metadata = self.get_metadata_for_class(cls);

@@ -1374,11 +1374,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             },
             TypeShapeDslInputDomain::Flag(domain) => domain.accepts_with_str_subclasses(
                 ty,
-                |member| match member {
-                    Type::ClassType(cls) | Type::SelfType(cls) => {
+                |member| {
+                    member.general_class_type(self).is_some_and(|cls| {
                         self.has_superclass(cls.class_object(), self.stdlib.str().class_object())
-                    }
-                    _ => false,
+                    })
                 },
                 self,
             ),

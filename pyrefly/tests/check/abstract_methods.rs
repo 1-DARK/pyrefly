@@ -1131,3 +1131,19 @@ class C(ABC):
     def ok_no_type_check(self) -> None: ...
 "#,
 );
+
+testcase!(
+    test_call_abstract_method_through_type_var_of_final_class,
+    r#"
+from abc import ABC, abstractmethod
+from typing import final
+
+@final
+class A(ABC):  # E: Final class `A` cannot have unimplemented abstract members: `method`
+    @abstractmethod
+    def method(self) -> int: ...
+
+def f[T: A](x: T) -> None:
+    x.method()  # E: Cannot call abstract method `A.method`
+"#,
+);
