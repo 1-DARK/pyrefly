@@ -657,7 +657,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ) {
         // Guard on the trace sink before building the (per-signature cloned) traces, which
         // would otherwise be wasted work in a normal non-tracing check.
-        if !self.current().tracing_enabled() {
+        if !self.traces_at(range) {
             return;
         }
         let overload_trace = |target: &TargetWithTParams<Function>| {

@@ -2543,6 +2543,8 @@ impl<Ans: LookupAnswer> Drop for SccReservationGuard<'_, '_, '_, Ans> {
 }
 
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
+    /// Run an inference that repeats one that another binding records, or that stands for no
+    /// expression of the source, without recording its traces.
     pub(crate) fn without_tracing<T>(&self, f: impl FnOnce() -> T) -> T {
         self.thread_state.without_tracing(f)
     }
@@ -2937,7 +2939,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     fn record_expected_type_trace(&self, loc: TextRange, ty: &Type) {
         // Guard on the trace sink before cloning: in a normal (non-tracing) check
         // there is no sink installed, so the clone would be pure waste.
-        if self.current().tracing_enabled() {
+        if self.traces_at(loc) {
             self.trace_state()
                 .record_expected_type_trace(loc, Arc::new(ty.clone()));
         }

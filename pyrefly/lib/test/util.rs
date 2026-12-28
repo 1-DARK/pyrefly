@@ -6,6 +6,7 @@
  */
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::path::Path;
 
 use dupe::Dupe;
@@ -194,27 +195,68 @@ pub(crate) fn code_frame_of_source_at_position(source: &str, position: TextSize)
 ///
 /// The position will be the position of `2` in Line 1.
 pub(crate) fn extract_cursors_for_test(source: &str) -> Vec<TextSize> {
-    let mut ranges = Vec::new();
-    let mut prev_line = "";
     let index = LineIndex::from_source_text(source);
-    for (line_index, line_str) in source.lines().enumerate() {
-        for (row_index, _) in line_str.match_indices('^') {
-            if prev_line.len() < row_index {
-                panic!("Invalid cursor at {line_index}:{row_index}");
+    marked_columns(source)
+        .into_iter()
+        .flat_map(|(line, columns)| columns.map(move |column| (line, column)))
+        .map(|(line, column)| offset_of_column(&index, source, line, column))
+        .collect()
+}
+
+/// Given `source`, this function will find all the ranges underlined by the special `# ^^^`
+/// comments.
+///
+/// e.g. for
+/// ```
+/// Line 1: x = 42 + 1
+/// Line 2: #   ^^
+/// Line 3: #   ^^^^^^
+/// ```
+///
+/// The ranges will be those of `42` and `42 + 1` in Line 1.
+pub(crate) fn extract_ranges_for_test(source: &str) -> Vec<TextRange> {
+    let index = LineIndex::from_source_text(source);
+    marked_columns(source)
+        .into_iter()
+        .map(|(line, columns)| {
+            TextRange::new(
+                offset_of_column(&index, source, line, columns.start),
+                offset_of_column(&index, source, line, columns.end),
+            )
+        })
+        .collect()
+}
+
+/// The columns of each run of `^` in `source`, with the index of the line that they mark: the
+/// closest line above that is not itself a comment of markers.
+fn marked_columns(source: &str) -> Vec<(usize, Range<usize>)> {
+    let mut marked = Vec::new();
+    let mut target = (0, "");
+    for (line_index, line) in source.lines().enumerate() {
+        let mut end = 0;
+        while let Some(start) = line[end..].find('^').map(|start| end + start) {
+            end = start + line[start..].bytes().take_while(|b| *b == b'^').count();
+            if target.1.len() + 1 < end {
+                panic!("Invalid marker at {line_index}:{start}");
             }
-            let position = index.offset(
-                SourceLocation {
-                    line: OneIndexed::from_zero_indexed(line_index - 1),
-                    character_offset: OneIndexed::from_zero_indexed(row_index),
-                },
-                source,
-                PositionEncoding::Utf32,
-            );
-            ranges.push(position);
+            marked.push((target.0, start..end));
         }
-        prev_line = line_str;
+        if end == 0 || !line.trim_matches(['#', ' ', '^']).is_empty() {
+            target = (line_index, line);
+        }
     }
-    ranges
+    marked
+}
+
+fn offset_of_column(index: &LineIndex, source: &str, line: usize, column: usize) -> TextSize {
+    index.offset(
+        SourceLocation {
+            line: OneIndexed::from_zero_indexed(line),
+            character_offset: OneIndexed::from_zero_indexed(column),
+        },
+        source,
+        PositionEncoding::Utf32,
+    )
 }
 
 pub(crate) fn mk_multi_file_state(

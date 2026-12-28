@@ -3516,15 +3516,17 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // Step 3: Store partial answer that the first-use solve will read and potentially pin.
         self.store_partial_answer(def_idx, Arc::new(type_info.clone()));
 
-        // Step 4: Evaluate the first-use; throw away both the result and errors, this is
-        // *purely* for side-effects.
+        // Step 4: Evaluate the first-use; throw away the result, errors and traces, this is
+        // *purely* for its effects on the partial types.
         //
         // Note that if the first use is a NameAssign, this will *not* recursively trigger
         // first-use, because we're using `binding_to_type_info` which is a lower layer and
         // the first-use pin is in `solve_binding`. This is good - we don't want to consume
         // length-of-chain stack space.
         let first_use_binding = self.bindings().get(first_use_idx);
-        let _ = self.binding_to_type_info(first_use_binding, &self.error_swallower());
+        let _ = self.without_tracing(|| {
+            self.binding_to_type_info(first_use_binding, &self.error_swallower())
+        });
 
         // Step 5: Remove the partial answer, we've finished with it, and proceed to
         // pinning as usual before we expose this result as an answer.
@@ -3685,11 +3687,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     .ty
                     .as_bool()
             };
-            if self.current().tracing_enabled() {
-                self.without_tracing(infer_bool)
-            } else {
-                infer_bool()
-            }
+            self.without_tracing(infer_bool)
         })
     }
 
@@ -4147,15 +4145,18 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             } => {
                 let annotation = self.get_idx(*annotation).annotation.get_type().clone();
                 let implicit_return = self.get_idx(*implicit_return);
-                self.check_implicit_return_against_annotation(
-                    implicit_return,
-                    &annotation,
-                    *is_async,
-                    *is_generator,
-                    *has_explicit_return,
-                    range,
-                    errors,
-                );
+                // The error is at the return annotation, which does not itself have that type.
+                self.without_tracing(|| {
+                    self.check_implicit_return_against_annotation(
+                        implicit_return,
+                        &annotation,
+                        *is_async,
+                        *is_generator,
+                        *has_explicit_return,
+                        range,
+                        errors,
+                    )
+                });
                 if *diverges_without_exit
                     && !has_explicit_return
                     && !is_generator
@@ -6986,13 +6987,17 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         if let Some(ann) = ann.map(|idx| self.get_idx(idx)) {
             self.check_final_reassignment(ann, range, errors);
             if let Some(want) = ann.ty(self.heap, self.stdlib) {
-                return self.check_and_return_type(got, &want, range, errors, &|| {
-                    TypeCheckContext::of_kind(TypeCheckKind::UnpackedAssign)
+                // `range` is all of the targets, and only this one has the type `want`.
+                return self.without_tracing(|| {
+                    self.check_and_return_type(got, &want, range, errors, &|| {
+                        TypeCheckContext::of_kind(TypeCheckKind::UnpackedAssign)
+                    })
                 });
             }
         }
         if let Some(receiver) = receiver {
-            return self.check_against_receiver(got, receiver, range, errors);
+            return self
+                .without_tracing(|| self.check_against_receiver(got, receiver, range, errors));
         }
         got
     }
@@ -7666,7 +7671,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             written
         });
         // A join has no position of its own, so the facets of its base are looked up at a
-        // synthesized one, as narrowing looks up attributes.
+        // synthesized one.
         let facet_ty = |info: &TypeInfo, facets: &Vec1<FacetKind>| {
             self.get_facet_chain_type(info, &FacetChain::new(facets.clone()), TextRange::default())
         };

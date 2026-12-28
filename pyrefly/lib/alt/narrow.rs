@@ -2362,6 +2362,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         })
     }
 
+    /// The type at `facet_chain` of a value. `range` is the condition or the join that needs the
+    /// type, not an expression for the value at the facets, so the lookups record no traces.
     pub(crate) fn get_facet_chain_type(
         &self,
         base: &TypeInfo,
@@ -2372,13 +2374,15 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // separately for type checking, and there might be error context then we don't have here.
         let ignore_errors = self.error_swallower();
         let (first_facet, remaining_facets) = facet_chain.facets().clone().split_off_first();
-        self.narrowable_for_facet_chain(
-            base,
-            &first_facet,
-            &remaining_facets,
-            range,
-            &ignore_errors,
-        )
+        self.without_tracing(|| {
+            self.narrowable_for_facet_chain(
+                base,
+                &first_facet,
+                &remaining_facets,
+                range,
+                &ignore_errors,
+            )
+        })
     }
 
     fn narrowable_for_facet_chain(
@@ -2390,37 +2394,26 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         errors: &ErrorCollector,
     ) -> Type {
         match first_facet {
-            FacetKind::Attribute(first_attr_name) => {
-                // Use a synthesized fake range for the attribute lookup itself to avoid
-                // overwriting typing traces (e.g. property getters, overload callees) keyed
-                // on the real `range`, which typically points at unrelated code such as the
-                // RHS of an equality narrow. The real `range` is still threaded through to
-                // recursive facet-chain narrowing so that errors there remain locatable.
-                let fake_range = TextRange::default();
-                match remaining_facets.split_first() {
-                    None => match base.type_at_facet(first_facet) {
-                        Some(ty) => self.force_for_narrowing(ty, range, errors),
-                        None => {
-                            self.narrowable_for_attr(base.ty(), first_attr_name, fake_range, errors)
-                        }
-                    },
-                    Some((next_name, remaining_facets)) => {
-                        let base = self.attr_infer(base, first_attr_name, fake_range, errors, None);
-                        self.narrowable_for_facet_chain(
-                            &base,
-                            next_name,
-                            remaining_facets,
-                            range,
-                            errors,
-                        )
-                    }
+            FacetKind::Attribute(first_attr_name) => match remaining_facets.split_first() {
+                None => match base.type_at_facet(first_facet) {
+                    Some(ty) => self.force_for_narrowing(ty, range, errors),
+                    None => self.narrowable_for_attr(base.ty(), first_attr_name, range, errors),
+                },
+                Some((next_name, remaining_facets)) => {
+                    let base = self.attr_infer(base, first_attr_name, range, errors, None);
+                    self.narrowable_for_facet_chain(
+                        &base,
+                        next_name,
+                        remaining_facets,
+                        range,
+                        errors,
+                    )
                 }
-            }
+            },
             FacetKind::Index(idx) => {
                 // We synthesize a slice expression for the subscript here.
                 // For negative indices, we must produce `UnaryOp(USub, NumberLiteral(abs))`
                 // to match what the parser generates for e.g. `xs[-1]`.
-                // Use a synthesized fake range to avoid overwriting typing traces.
                 let synthesized_slice = synthesize_int_slice(*idx);
                 match remaining_facets.split_first() {
                     None => match base.type_at_facet(first_facet) {
@@ -2451,8 +2444,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 }
             }
             FacetKind::Key(key) => {
-                // We synthesize a slice expression for the subscript here
-                // Use a synthesized fake range to avoid overwriting typing traces
+                // We synthesize a slice expression for the subscript here.
                 let synthesized_slice = Ast::str_expr(key, TextRange::empty(TextSize::from(0)));
                 match remaining_facets.split_first() {
                     None => match base.type_at_facet(first_facet) {

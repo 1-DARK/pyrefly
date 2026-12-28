@@ -2301,6 +2301,23 @@ impl Answers {
         lock.overloaded_callees.get(&range)?.chosen_type()
     }
 
+    /// Every range that has a type, an expected type, a callee or a property getter, in order.
+    #[cfg(test)]
+    pub(crate) fn traced_ranges(&self) -> Vec<TextRange> {
+        let lock = self.trace.as_ref().expect("traces are enabled").lock();
+        let mut ranges: Vec<TextRange> = lock
+            .types
+            .keys()
+            .chain(lock.expected_types.keys())
+            .chain(lock.overloaded_callees.keys())
+            .chain(lock.invoked_properties.keys())
+            .copied()
+            .collect();
+        ranges.sort_by_key(|range| (range.start(), range.end()));
+        ranges.dedup();
+        ranges
+    }
+
     /// The selected declaration and all source declarations in its overload set.
     pub(crate) fn get_chosen_overload_definitions(
         &self,
@@ -2349,8 +2366,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         &self.current().solver
     }
 
+    /// Whether to record what is inferred at `loc`. An empty range is not the range of an
+    /// expression: internal lookups, such as the call of a context manager's `__exit__`, have it.
+    pub(crate) fn traces_at(&self, loc: TextRange) -> bool {
+        self.current().tracing_enabled() && !loc.is_empty()
+    }
+
     pub(crate) fn record_resolved_trace(&self, loc: TextRange, ty: &Type) {
-        if self.current().trace.is_some()
+        if self.traces_at(loc)
             && let Some(callable) = ty.clone().to_callable()
         {
             let receiver = if matches!(ty, Type::BoundMethod(_)) {
@@ -2376,7 +2399,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         closest_overload: OverloadTrace,
         is_closest_overload_chosen: bool,
     ) {
-        if self.current().trace.is_some() {
+        if self.traces_at(loc) {
             self.trace_state().record_overload_trace(
                 loc,
                 OverloadedCallee::Candidates {
@@ -2534,14 +2557,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     pub(crate) fn record_property_getter(&self, loc: TextRange, getter_ty: &Type) {
-        if self.current().trace.is_some() && !loc.is_empty() {
+        if self.traces_at(loc) {
             self.trace_state()
                 .record_property_getter_trace(loc, Arc::new(getter_ty.clone()));
         }
     }
 
     pub(crate) fn record_type_trace(&self, loc: TextRange, ty: &Type) {
-        if self.current().trace.is_some() && !loc.is_empty() {
+        if self.traces_at(loc) {
             self.trace_state()
                 .record_type_trace(loc, Arc::new(ty.clone()));
         }
