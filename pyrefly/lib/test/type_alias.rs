@@ -1936,3 +1936,163 @@ def f(x: A[int]):
     assert_type(x, list[int])
     "#,
 );
+
+// The value of an implicit alias in a display keeps the alias, and an expected type that does the
+// same, such as the other side of an invariant type argument, accepts it.
+testcase!(
+    test_implicit_alias_value_in_invariant_position,
+    r#"
+from typing import Generic, TypeVar
+T = TypeVar("T")
+class Size(Generic[T]): ...
+class _Foo: ...
+class _Bar: ...
+foo = Size[_Foo]
+bar = Size[_Bar]
+a = [foo]
+b: list[type[foo]] = a
+c = [foo, bar]
+d: list[type[foo] | type[bar]] = c
+e = {1: foo, 2: bar}
+f: dict[int, type[foo] | type[bar]] = e
+g: list[type[Size[_Foo]]] = a
+    "#,
+);
+
+// A value of one implicit alias is not accepted where another alias's value is expected.
+testcase!(
+    test_implicit_alias_value_mismatch_in_invariant_position,
+    r#"
+from typing import Generic, TypeVar
+T = TypeVar("T")
+class Size(Generic[T]): ...
+class _Foo: ...
+class _Bar: ...
+foo = Size[_Foo]
+bar = Size[_Bar]
+a = [bar]
+b: list[type[foo]] = a  # E: `list[type[bar]]` is not assignable to `list[type[Size[_Foo]]]`
+    "#,
+);
+
+// A recursive alias whose value appears on both sides of an invariant check terminates.
+testcase!(
+    test_recursive_alias_value_in_invariant_position,
+    r#"
+from typing import TypeAlias
+Json: TypeAlias = dict[str, "Json"] | list["Json"] | int
+Other: TypeAlias = dict[str, "Other"] | list["Other"] | str
+a = [Json]
+b: list[type[Json]] = a
+c = [Other]
+d: list[type[Json]] = c  # E: not assignable
+X = int | list["X"]
+e = [X]
+f: list[type[X]] = e
+    "#,
+);
+
+// Narrowing a scoped alias's value to `TypeAliasType` keeps the alias, since another
+// `TypeAliasType` instance is not that alias's value.
+testcase!(
+    test_scoped_alias_value_narrowed_to_type_alias_type,
+    r#"
+from typing import TypeAliasType, TypeAlias
+type Foo = int
+assert isinstance(Foo, TypeAliasType)
+type Bar = Foo | str
+x: Bar = 1
+y: Bar = "a"
+z: Bar = b""  # E: `Literal[b'']` is not assignable to `int | str`
+Baz: TypeAlias = Foo | bytes
+w: Baz = b""
+    "#,
+);
+
+// A list display keeps the scoped alias of its element, whose value is a `TypeAliasType`
+// instance, so the list is a `list[TypeAliasType]` at runtime.
+testcase!(
+    bug = "The element type of a display should forget the scoped alias, like a literal's value",
+    test_scoped_alias_value_in_display,
+    r#"
+from typing import TypeAliasType
+type Foo = int
+a = [Foo]
+b: list[TypeAliasType] = a  # E: `list[type[Foo]]` is not assignable to `list[TypeAliasType]`
+    "#,
+);
+
+// Scoped aliases of the same type are interchangeable, as values as well as in annotations.
+testcase!(
+    test_scoped_alias_value_in_attribute,
+    r#"
+type Foo = int
+type Bar = int
+type Baz = str
+class C:
+    def __init__(self) -> None:
+        self.x = Foo
+c = C()
+c.x = Foo
+c.x = Bar
+# The attribute's inferred type could be `TypeAliasType`, which `Baz`'s value also is.
+c.x = Baz  # E: `TypeAlias[Baz, type[str]]` is not assignable to attribute `x` with type `TypeAlias[Foo, type[int]]`
+    "#,
+);
+
+testcase!(
+    test_scoped_aliases_of_one_type_in_annotations,
+    r#"
+type Foo = int
+type Bar = int
+def f(x: list[Foo], y: list[Bar]) -> None:
+    a: list[Bar] = x
+    b: list[Foo] = y
+    "#,
+);
+
+// An attribute whose type was inferred from an implicit alias's value accepts that value written
+// another way.
+testcase!(
+    test_implicit_alias_value_in_attribute,
+    r#"
+from typing import Generic, TypeVar
+T = TypeVar("T")
+class Size(Generic[T]): ...
+class _Foo: ...
+foo = Size[_Foo]
+class C:
+    def __init__(self) -> None:
+        self.x = foo
+C().x = Size[_Foo]
+C().x = Size[int]  # E: `type[Size[int]]` is not assignable to attribute `x` with type `type[Size[_Foo]]`
+    "#,
+);
+
+// A class attribute declared as an explicit alias of a class accepts a subclass on reassignment,
+// since the alias's value is the class itself.
+testcase!(
+    test_explicit_alias_class_attribute_reassigned,
+    r#"
+from typing import TypeAlias
+class Foo: ...
+class SubFoo(Foo): ...
+class Bar: ...
+class C:
+    kind: TypeAlias = Foo
+class D(C): ...
+D.kind = SubFoo
+D.kind = Bar  # E: `type[Bar]` is not assignable to attribute `kind` with type `TypeAlias[kind, type[Foo]]`
+    "#,
+);
+
+// The value of an `Annotated` alias is not the annotated class.
+testcase!(
+    bug = "The value of an `Annotated` alias should be assignable to `type` of the class it annotates",
+    test_annotated_alias_value,
+    r#"
+from typing import Annotated
+Foo = Annotated[int, "foo"]
+x: type[int] = Foo  # E: `Annotated[int]` is not assignable to `type[int]`
+    "#,
+);

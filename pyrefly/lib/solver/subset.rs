@@ -44,6 +44,7 @@ use pyrefly_types::special_form::SpecialForm;
 use pyrefly_types::tuple::Tuple;
 use pyrefly_types::type_alias::TypeAliasData;
 use pyrefly_types::type_alias::TypeAliasRef;
+use pyrefly_types::type_alias::TypeAliasStyle;
 use pyrefly_types::type_var::Restriction;
 use pyrefly_types::type_var::Variance;
 use pyrefly_types::typed_dict::ANONYMOUS_TYPED_DICT;
@@ -2790,6 +2791,17 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                         .as_value(self.type_order.stdlib()),
                     want,
                 )
+            }
+            // A legacy alias's value is the aliased object itself, so it is transparent on both
+            // sides: a type of that object is a type of the value. A scoped (`type` statement)
+            // alias's value is a `TypeAliasType` instance where it is the actual type, but where
+            // it is expected, only an alias of the same type is accepted (see above), not any
+            // `TypeAliasType` instance.
+            (_, Type::TypeAlias(want))
+                if let alias = self.type_order.get_type_alias(want)
+                    && alias.style != TypeAliasStyle::Scoped =>
+            {
+                self.is_subset_eq(got, &alias.as_value(self.type_order.stdlib()))
             }
             (Type::UntypedAlias(_), Type::UntypedAlias(_))
                 if let Some(result) = self.is_subset_compact_tuple(got, want) =>
