@@ -3944,10 +3944,15 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// A merge in which every branch only narrowed the name, as after an earlier `if name:`,
     /// starts from the binding it narrowed.
     pub(crate) fn binding_before_narrowing(&self, name: &ExprName) -> Idx<Key> {
-        let mut idx = self
-            .bindings()
-            .read_target(ShortIdentifier::expr_name(name))
-            .expect("a name read in a solved binding has a read");
+        self.before_narrowing(
+            self.bindings()
+                .read_target(ShortIdentifier::expr_name(name))
+                .expect("a name read in a solved binding has a read"),
+        )
+    }
+
+    /// The binding that `idx` starts from, before any forwarding or flow narrowing.
+    fn before_narrowing(&self, mut idx: Idx<Key>) -> Idx<Key> {
         while let Some(next) = self.bindings().get(idx).before_narrowing_step() {
             idx = next;
         }
@@ -8092,7 +8097,23 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 self.get_idx(*k).clone()
             }
             Binding::Narrow(k, op, range) => {
-                self.narrow(self.get_idx(*k), op, range.range(), errors)
+                let type_info = self.get_idx(*k);
+                let narrowed = self.narrow(type_info, op, range.range(), errors);
+                // A class or module object is the only value of its type, so a narrow that rules
+                // it out shows only that the branch is unreachable, not that the object is
+                // something else. The object keeps its type instead of becoming `Never`. A
+                // variable that holds a class only after an earlier narrow, such as `x` after
+                // `isinstance(x, type)`, still becomes `Never`, so that a join drops the branch.
+                if narrowed.ty().is_never()
+                    && matches!(
+                        self.get_idx(self.before_narrowing(*k)).ty(),
+                        Type::ClassDef(_) | Type::Module(_)
+                    )
+                {
+                    narrowed.with_ty(type_info.ty().clone())
+                } else {
+                    narrowed
+                }
             }
             Binding::Phi(join_style, branches, written_facets) => {
                 self.binding_to_type_info_phi(join_style, branches, *written_facets)

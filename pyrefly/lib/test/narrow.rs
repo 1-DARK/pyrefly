@@ -439,6 +439,82 @@ def f(x: int) -> None:
     "#,
 );
 
+// A class object is the only value of its type, so a narrow that rules it out shows only that
+// the branch is unreachable. `cls`, a value of type `type[E]`, is still narrowed to `Never`.
+testcase!(
+    test_impossible_narrow_keeps_class_object,
+    r#"
+from enum import Enum
+from typing import Never, assert_type
+class E(Enum):
+    A = 1
+    B = 2
+def f(x: E) -> None:
+    if x == E.A:
+        pass
+    elif E.B == x:
+        pass
+    else:
+        assert_type(E, type[E])
+def g(x: E) -> None:
+    if x is E.A:
+        pass
+    elif E.B is x:
+        pass
+    else:
+        assert_type(E, type[E])
+def h(x: E, cls: type[E]) -> None:
+    if x == E.A:
+        pass
+    elif cls.B == x:
+        pass
+    else:
+        assert_type(cls, Never)
+def k(cls: type[int]) -> None:
+    if E is cls:
+        assert_type(E, type[E])
+    "#,
+);
+
+// `y` holds a class object only after `isinstance(y, type)`, so ruling out that class still
+// narrows `y` to `Never`, and the class drops out of `y`'s type after the `return`.
+testcase!(
+    test_impossible_narrow_of_narrowed_class_object,
+    r#"
+from typing import assert_type
+def f(x: dict[str, int]) -> None:
+    y = ValueError if x else x
+    if isinstance(y, type) and issubclass(y, Exception):
+        return
+    assert_type(y, dict[str, int])
+def g(x: dict[str, int]) -> None:
+    y = ValueError if x else x
+    if isinstance(y, type):
+        if issubclass(y, Exception):
+            return
+    assert_type(y, dict[str, int])
+    "#,
+);
+
+testcase!(
+    test_impossible_narrow_keeps_module,
+    TestEnv::one(
+        "config",
+        "from typing import Final\nA: Final = 'a'\nB: Final = 'b'"
+    ),
+    r#"
+from typing import Literal, assert_type
+import config
+def f(x: Literal["a", "b"]) -> None:
+    if x == config.A:
+        pass
+    elif config.B == x:
+        pass
+    else:
+        assert_type(config.A, Literal["a"])
+    "#,
+);
+
 testcase!(
     test_is_not_final_enum,
     r#"
