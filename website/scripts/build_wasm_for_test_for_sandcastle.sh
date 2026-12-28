@@ -18,5 +18,5 @@ cd -- "$(dirname -- "$0")/.."
 # shellcheck source=/dev/null
 source scripts/setup_cargo.sh
 
-cargo install wasm-opt
+cargo install --locked wasm-opt --version 0.116.1
 scripts/build_wasm_for_test.sh
