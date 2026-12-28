@@ -1361,7 +1361,7 @@ impl<'a> Transaction<'a> {
 
     /// Set a hook called per solved module while its answers are still live (before
     /// eviction), letting per-module analyses (e.g. `coverage`) read them without retaining them.
-    pub(crate) fn set_solutions_hook(
+    pub fn set_solutions_hook(
         &mut self,
         hook: Option<Box<dyn Fn(&Handle, &Transaction) + Send + Sync + 'a>>,
     ) {
@@ -1420,13 +1420,13 @@ impl<'a> Transaction<'a> {
     }
 
     /// Returns a handle that can be used to cancel ongoing work in this transaction.
-    pub(crate) fn get_cancellation_handle(&self) -> CancellationHandle {
+    pub fn get_cancellation_handle(&self) -> CancellationHandle {
         self.data.todo.get_cancellation_handle()
     }
 
     /// Replace the internal cancellation handle so that a previously cancelled
     /// transaction can run work again.
-    pub(crate) fn reset_cancellation(&mut self) {
+    pub fn reset_cancellation(&mut self) {
         self.data.todo.reset_cancellation();
     }
 

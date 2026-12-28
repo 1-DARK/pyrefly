@@ -5,7 +5,8 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-//! What `State::commit_transaction` costs, over a synthetic project.
+//! What `State::commit_transaction` costs, and what a check after cancelled ones costs, over a
+//! synthetic project.
 //!
 //! Committing takes the `State` write lock, which blocks every reader including
 //! in-flight LSP requests, and then frees whatever the new state displaced.
@@ -25,6 +26,11 @@
 //!   reference to each one's previous AST, bindings, answers and solutions and
 //!   frees them. Rare in practice, kept as the upper bound.
 //!
+//! The `recheck` group instead times a check that completes after cancelled ones,
+//! as when a user types faster than the language server checks. Each cancelled
+//! check leaves the edited module unsolved. The time must not grow with the number
+//! of edits, which it does if the transaction keeps data from every cancelled check.
+//!
 //! The project is synthetic, but each module carries enough — a class with
 //! methods, a few functions, imports of several earlier modules — to produce
 //! real AST nodes, bindings, answers and solutions and a non-trivial dep graph.
@@ -37,6 +43,8 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 
 use criterion::BatchSize;
 use criterion::Bencher;
@@ -238,6 +246,51 @@ fn prepare_find<'a>(
     transaction
 }
 
+/// Edit `mod0` `edits` times in one transaction, and cancel the check of each edit once an importer
+/// of `mod0` is solved, so that `mod0` is read but not solved. The last edit is left to check.
+fn prepare_cancelled_edits<'a>(state: &'a State, edits: usize) -> CommittingTransaction<'a> {
+    let importer = module_name(1);
+    let mut transaction = state.new_committable_transaction(Require::Exports, None);
+    let edit = |transaction: &mut CommittingTransaction<'a>, index: usize, nonce: usize| {
+        let mut text = source(index);
+        text.push_str(&format!("\n_touch: int = {nonce}\n"));
+        transaction.as_mut().set_memory(vec![(
+            memory_path(index),
+            Some(Arc::new(FileContents::from_source(text))),
+        )]);
+    };
+    for nonce in 0..edits {
+        // The importer is queued first, so it is solved first.
+        edit(&mut transaction, 1, nonce);
+        edit(&mut transaction, 0, nonce);
+        let cancellation = transaction.as_ref().get_cancellation_handle();
+        let solved_edited = Arc::new(AtomicBool::new(false));
+        let solved = solved_edited.dupe();
+        transaction
+            .as_mut()
+            .set_solutions_hook(Some(Box::new(move |handle, _| {
+                if handle.module() == importer {
+                    cancellation.cancel();
+                } else if handle.module() == module_name(0) {
+                    solved.store(true, Ordering::Relaxed);
+                }
+            })));
+        transaction.as_mut().run(&[], Require::Errors, None);
+        assert!(
+            transaction
+                .as_ref()
+                .get_cancellation_handle()
+                .is_cancelled()
+                && !solved_edited.load(Ordering::Relaxed),
+            "the check should be cancelled before it solves the edited module"
+        );
+        transaction.as_mut().set_solutions_hook(None);
+        transaction.as_mut().reset_cancellation();
+    }
+    edit(&mut transaction, 0, edits);
+    transaction
+}
+
 /// Time committing each transaction that `setup` prepares.
 ///
 /// This uses `iter_batched_ref` because a `CommittingTransaction` holds the
@@ -291,5 +344,20 @@ fn commit(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, commit);
+fn recheck(c: &mut Criterion) {
+    let (state, handles) = checked_state();
+    let mut group = c.benchmark_group("recheck");
+    for edits in [1, 100] {
+        group.bench_function(format!("after_{edits}_cancelled_edits"), |b| {
+            b.iter_batched_ref(
+                || prepare_cancelled_edits(&state, edits),
+                |transaction| transaction.as_mut().run(&handles, Require::Errors, None),
+                BatchSize::PerIteration,
+            )
+        });
+    }
+    group.finish();
+}
+
+criterion_group!(benches, commit, recheck);
 criterion_main!(benches);
