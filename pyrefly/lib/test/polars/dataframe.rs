@@ -1904,6 +1904,20 @@ def f(k: str) -> None:
 );
 
 polars_testcase!(
+    test_class_attribute_keeps_schema,
+    r#"
+import polars as pl
+from typing import reveal_type
+class C:
+    df = pl.DataFrame({"a": [1]})
+    def __init__(self) -> None:
+        self.other = pl.DataFrame({"b": ["x"]})
+reveal_type(C.df)  # E: revealed type: DataFrame[a: Int64]
+reveal_type(C().other)  # E: revealed type: DataFrame[b: String]
+"#,
+);
+
+polars_testcase!(
     test_select_method_resolves_name_inside_col,
     r#"
 import polars as pl

@@ -2382,13 +2382,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             || ann.is_final()
                             || ann.has_qualifier(&Qualifier::ReadOnly)
                     });
-                    let value_ty =
-                        if annotation_fixes_type || matches!(value_ty, Type::DataFrame(_)) {
-                            // Column inference needs DataFrame literals kept.
-                            value_ty
-                        } else {
-                            value_ty.promote(self.stdlib)
-                        };
+                    let value_ty = if annotation_fixes_type {
+                        value_ty
+                    } else {
+                        value_ty.promote(self.stdlib)
+                    };
                     union_types.push(value_ty);
                     if overall_annotation.is_none() {
                         overall_annotation = annotation;
@@ -2574,35 +2572,29 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         );
 
         // Determine the final type, promoting literals when appropriate.
-        // Skip literal promotion for DataFrame types: their columns must
-        // preserve literal types for column inference.
-        let (ty, unpromoted_ty) = if matches!(value_ty, Type::DataFrame(_)) {
-            (value_ty, None)
+        let mut has_promotable = value_ty.is_promotable();
+        if !has_promotable
+            && matches!(
+                initialization,
+                ClassFieldInitialization::Method | ClassFieldInitialization::ClassMethod
+            )
+        {
+            value_ty.universe(&mut |current_type_node| {
+                has_promotable |= current_type_node.is_promotable();
+            });
+        }
+        // Save any unpromoted literal types, we need them for enums
+        let (ty, unpromoted_ty) = if annotation
+            .as_ref()
+            .and_then(|ann| ann.ty.as_ref())
+            .is_none()
+            && matches!(read_only_reason, None | Some(ReadOnlyReason::NamedTuple))
+            && has_promotable
+        {
+            let pre = value_ty.clone();
+            (value_ty.promote(self.stdlib), Some(pre))
         } else {
-            let mut has_promotable = value_ty.is_promotable();
-            if !has_promotable
-                && matches!(
-                    initialization,
-                    ClassFieldInitialization::Method | ClassFieldInitialization::ClassMethod
-                )
-            {
-                value_ty.universe(&mut |current_type_node| {
-                    has_promotable |= current_type_node.is_promotable();
-                });
-            }
-            // Save any unpromoted literal types, we need them for enums
-            if annotation
-                .as_ref()
-                .and_then(|ann| ann.ty.as_ref())
-                .is_none()
-                && matches!(read_only_reason, None | Some(ReadOnlyReason::NamedTuple))
-                && has_promotable
-            {
-                let pre = value_ty.clone();
-                (value_ty.promote(self.stdlib), Some(pre))
-            } else {
-                (value_ty, None)
-            }
+            (value_ty, None)
         };
 
         // ClassVar[Final] is invalid except in dataclasses, where it's the recommended
