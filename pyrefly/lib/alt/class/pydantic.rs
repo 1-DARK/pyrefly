@@ -17,6 +17,7 @@ use pyrefly_types::callable::Param;
 use pyrefly_types::callable::ParamList;
 use pyrefly_types::callable::Required;
 use pyrefly_types::class::Class;
+use pyrefly_types::class::ClassType;
 use pyrefly_types::function::FuncDefId;
 use pyrefly_types::function::FuncMetadata;
 use pyrefly_types::function::Function;
@@ -26,6 +27,7 @@ use pyrefly_types::keywords::DataclassFieldKeywords;
 use pyrefly_types::known_class::KnownClass;
 use pyrefly_types::lit_int::LitInt;
 use pyrefly_types::literal::Lit;
+use pyrefly_types::read_only::ReadOnlyReason;
 use pyrefly_types::types::Forallable;
 use pyrefly_types::types::Type;
 use pyrefly_util::gas::Gas;
@@ -122,7 +124,44 @@ enum PydanticParamKey {
     Name(Name),
 }
 
+/// Why a field of a Pydantic class is read-only, if it is.
+pub(crate) fn pydantic_read_only_reason(
+    kind: &PydanticModelKind,
+    dm: &DataclassMetadata,
+    name: &Name,
+    field_kws: Option<&DataclassFieldKeywords>,
+) -> Option<ReadOnlyReason> {
+    if dm.kws.frozen && dm.fields.contains_key(name) {
+        (!kind.excludes_field_name(name)).then_some(ReadOnlyReason::PydanticFrozen)
+    } else if field_kws.is_some_and(|kws| kws.frozen == Some(true)) {
+        Some(ReadOnlyReason::PydanticFrozenField)
+    } else {
+        None
+    }
+}
+
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
+    /// Whether an assignment through `instance_class` may ignore `reason`. In Pydantic, a
+    /// non-frozen model can assign the fields it inherits from a frozen model, unless a field is
+    /// individually frozen.
+    pub(crate) fn pydantic_unfreezes_inherited_field(
+        &self,
+        reason: &ReadOnlyReason,
+        instance_class: Option<&ClassType>,
+    ) -> bool {
+        if matches!(reason, ReadOnlyReason::PydanticFrozenField) {
+            return false;
+        }
+        let Some(instance_class) = instance_class else {
+            return false;
+        };
+        let metadata = self.get_metadata_for_class(instance_class.class_object());
+        metadata.is_pydantic_model()
+            && metadata
+                .dataclass_metadata()
+                .is_some_and(|dm| !dm.kws.frozen)
+    }
+
     /// Whether the function is one of Pydantic's field functions: `Field`, `PrivateAttr` or
     /// `NoInitField`.
     pub(crate) fn is_pydantic_field_function(&self, id: &FuncDefId) -> bool {

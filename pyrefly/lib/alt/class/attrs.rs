@@ -121,6 +121,19 @@ fn attrs_type_is_frozen_setter(ty: &Type, env: &dyn TypeEnv) -> bool {
     }
 }
 
+/// Whether attrs `on_setattr` hooks make a field read-only, or `None` if no hook applies to it. A
+/// per-field `on_setattr` overrides the class-level one, so a field declared with e.g.
+/// `setters.NO_OP` stays writable.
+pub(crate) fn attrs_setattr_frozen(
+    dm: &DataclassMetadata,
+    name: &Name,
+    field_kws: Option<&DataclassFieldKeywords>,
+) -> Option<bool> {
+    field_kws
+        .and_then(|kws| kws.attrs_setattr_frozen)
+        .or_else(|| (dm.kws.attrs_setattr_frozen && dm.fields.contains_key(name)).then_some(true))
+}
+
 /// The `__init__`/`__replace__` parameter name attrs derives for a field. attrs strips leading
 /// underscores from private fields (`_x` -> `x`).
 pub(crate) enum AttrsInitName {

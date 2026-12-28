@@ -99,7 +99,9 @@ use crate::alt::attr::ClassBase;
 use crate::alt::attr::NoAccessReason;
 use crate::alt::call::CallTargetLookup;
 use crate::alt::callable::AnyTypeSite;
+use crate::alt::class::attrs::attrs_setattr_frozen;
 use crate::alt::class::attrs::is_attrs_function;
+use crate::alt::class::pydantic::pydantic_read_only_reason;
 use crate::alt::types::class_bases::ClassBases;
 use crate::alt::types::class_metadata::ClassMetadata;
 use crate::alt::types::class_metadata::DataclassKind;
@@ -3439,34 +3441,24 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             return Some(ReadOnlyReason::NamedTuple);
         }
         // ClassVars in dataclasses are class attributes rather than frozen instance fields.
-        let is_classvar = annotation.is_some_and(|ann| ann.has_qualifier(&Qualifier::ClassVar));
-        // A per-field `on_setattr` overrides the class-level attrs frozen-all default, so a field
-        // declared with e.g. `setters.NO_OP` (`Some(false)`) stays writable.
-        if let ClassFieldInitialization::ClassBody(Some(field_kws)) = initialization
-            && let Some(frozen) = field_kws.attrs_setattr_frozen
-            && !is_classvar
-        {
-            return frozen.then_some(ReadOnlyReason::AttrsFrozen);
-        }
         if let Some(dm) = metadata.dataclass_metadata()
-            && (dm.kws.frozen || dm.kws.attrs_setattr_frozen)
-            && !is_classvar
-            && dm.fields.contains_key(name)
+            && !annotation.is_some_and(|ann| ann.has_qualifier(&Qualifier::ClassVar))
         {
-            let reason = if let Some(pydantic) = metadata.pydantic_model_kind() {
-                (!pydantic.excludes_field_name(name)).then_some(ReadOnlyReason::PydanticFrozen)
-            } else if dm.kws.frozen {
-                Some(ReadOnlyReason::FrozenDataclass)
-            } else {
-                Some(ReadOnlyReason::AttrsFrozen)
+            let field_kws = match initialization {
+                ClassFieldInitialization::ClassBody(Some(kws)) => Some(&**kws),
+                _ => None,
             };
-            return reason;
-        }
-        if metadata.is_pydantic_model()
-            && let ClassFieldInitialization::ClassBody(Some(kws)) = initialization
-            && kws.frozen == Some(true)
-        {
-            return Some(ReadOnlyReason::PydanticFrozenField);
+            let reason = if let Some(pydantic) = metadata.pydantic_model_kind() {
+                pydantic_read_only_reason(&pydantic, dm, name, field_kws)
+            } else if let Some(frozen) = attrs_setattr_frozen(dm, name, field_kws) {
+                frozen.then_some(ReadOnlyReason::AttrsFrozen)
+            } else {
+                (dm.kws.frozen && dm.fields.contains_key(name))
+                    .then_some(ReadOnlyReason::FrozenDataclass)
+            };
+            if reason.is_some() {
+                return reason;
+            }
         }
 
         // Nested class definitions are read-only
@@ -6527,22 +6519,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 None
             }
             ClassAttribute::ReadOnly(attr_ty, reason) => {
-                // In pydantic, if a non-frozen model inherits from a frozen model,
-                // attributes of the frozen model are no longer readonly.
-                let should_raise_error = if matches!(reason, ReadOnlyReason::PydanticFrozenField) {
-                    true
-                } else if let Some(instance_class) = instance_class {
-                    let class = instance_class.class_object();
-                    let metadata = self.get_metadata_for_class(class);
-                    !(metadata.is_pydantic_model()
-                        && metadata
-                            .dataclass_metadata()
-                            .is_some_and(|dm| !dm.kws.frozen))
-                } else {
-                    true
-                };
-
-                if !should_raise_error
+                if self.pydantic_unfreezes_inherited_field(&reason, instance_class)
                     || (allow_assign_to_final
                         && matches!(
                             reason,
