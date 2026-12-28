@@ -7,6 +7,7 @@
 
 use pyrefly_derive::TypeEq;
 use pyrefly_derive::VisitMut;
+use ruff_python_ast::name::Name;
 
 use crate::binding::pydantic::PydanticAliasGenerator;
 
@@ -59,4 +60,14 @@ pub(crate) enum PydanticModelKind {
     BaseSettings,
     /// A class decorated with `@pydantic.dataclasses.dataclass`.
     DataClass,
+}
+
+impl PydanticModelKind {
+    /// Whether Pydantic excludes `name` from the class's fields. A model treats every name with a
+    /// leading underscore, including dunder names, as a private attribute or plain class
+    /// attribute, so it is neither a field nor frozen. A Pydantic dataclass follows the standard
+    /// dataclass rules, which have no such exclusion.
+    pub(crate) fn excludes_field_name(&self, name: &Name) -> bool {
+        *self != Self::DataClass && name.starts_with('_')
+    }
 }

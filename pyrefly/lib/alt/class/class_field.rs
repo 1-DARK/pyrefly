@@ -106,7 +106,6 @@ use crate::alt::types::class_metadata::DataclassKind;
 use crate::alt::types::class_metadata::DataclassMetadata;
 use crate::alt::types::instance::Instance;
 use crate::alt::types::instance::InstanceKind;
-use crate::alt::types::pydantic::PydanticModelKind;
 use crate::binding::binding::Binding;
 use crate::binding::binding::BindingAnnotation;
 use crate::binding::binding::ClassFieldDefinition;
@@ -3455,16 +3454,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             && dm.fields.contains_key(name)
         {
             let reason = if let Some(pydantic) = metadata.pydantic_model_kind() {
-                if pydantic != PydanticModelKind::DataClass
-                    && name.starts_with('_')
-                    && !name.starts_with("__")
-                {
-                    // Names with a single leading underscore are not treated as fields by Pydantic
-                    // and therefore not frozen.
-                    None
-                } else {
-                    Some(ReadOnlyReason::PydanticFrozen)
-                }
+                (!pydantic.excludes_field_name(name)).then_some(ReadOnlyReason::PydanticFrozen)
             } else if dm.kws.frozen {
                 Some(ReadOnlyReason::FrozenDataclass)
             } else {
@@ -3865,15 +3855,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let Some(member) = self.get_non_synthesized_dataclass_member_impl(cls, name) else {
             return DataclassMember::NotAField;
         };
-        if name.as_str().starts_with('_')
-            && matches!(
-                self.get_metadata_for_class(cls).pydantic_model_kind(),
-                Some(
-                    PydanticModelKind::BaseModel
-                        | PydanticModelKind::RootModel
-                        | PydanticModelKind::BaseSettings
-                )
-            )
+        if self
+            .get_metadata_for_class(cls)
+            .pydantic_model_kind()
+            .is_some_and(|pydantic| pydantic.excludes_field_name(name))
         {
             return DataclassMember::NotAField;
         }

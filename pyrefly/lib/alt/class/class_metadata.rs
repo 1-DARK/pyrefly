@@ -73,7 +73,6 @@ use crate::alt::types::class_metadata::TotalOrderingMetadata;
 use crate::alt::types::class_metadata::TypedDictMetadata;
 use crate::alt::types::decorated_function::Decorator;
 use crate::alt::types::pydantic::PydanticConfig;
-use crate::alt::types::pydantic::PydanticModelKind;
 use crate::binding::base_class::BaseClass;
 use crate::binding::base_class::BaseClassExpr;
 use crate::binding::base_class::BaseClassGeneric;
@@ -1350,19 +1349,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let Some(class_fields) = self.get_class_fields(cls) else {
             return (instance, pseudo_overrides, pydantic_privates);
         };
-        let pydantic_drops_private = pydantic_config.is_some_and(|pydantic| {
-            matches!(
-                pydantic.pydantic_model_kind,
-                PydanticModelKind::BaseModel
-                    | PydanticModelKind::RootModel
-                    | PydanticModelKind::BaseSettings
-            )
-        });
         for name in class_fields.class_body_fields() {
             if !class_fields.is_field_annotated(name) {
                 continue;
             }
-            if pydantic_drops_private && name.as_str().starts_with('_') {
+            if pydantic_config
+                .is_some_and(|pydantic| pydantic.pydantic_model_kind.excludes_field_name(name))
+            {
                 pydantic_privates.insert(name.clone());
                 continue;
             }

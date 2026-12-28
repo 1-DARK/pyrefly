@@ -1793,3 +1793,18 @@ model = Model()
 model._private = 1
     "#,
 );
+
+pydantic_testcase!(
+    test_double_underscore_attr_is_not_frozen,
+    r#"
+from pydantic import BaseModel, ConfigDict
+
+class Model(BaseModel):
+    model_config = ConfigDict(frozen=True)
+    __private: int = 0
+
+model = Model()
+# Like a private attribute, a name with a double leading underscore is not a field.
+model.__private = 1
+    "#,
+);
