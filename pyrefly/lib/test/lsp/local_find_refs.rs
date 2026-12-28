@@ -636,6 +636,38 @@ References:
     );
 }
 
+/// A keyword refers to the parameter of the function, also if an import gives the function another name.
+#[test]
+fn references_from_a_keyword_of_a_function_imported_under_another_name() {
+    let main = r#"
+from lib import foo as bar
+bar(x=1)
+#   ^
+bar(x=2)
+"#;
+    let report = get_batched_lsp_operations_report(
+        &[("main", main), ("lib", "def foo(x): ...\n")],
+        |state, handle, position| get_test_report(state, handle, position, true),
+    );
+    assert_eq!(
+        r#"
+# main.py
+3 | bar(x=1)
+        ^
+References:
+3 | bar(x=1)
+        ^
+5 | bar(x=2)
+        ^
+
+
+# lib.py
+"#
+        .trim(),
+        report.trim(),
+    );
+}
+
 #[test]
 fn pytest_fixture_references_include_injected_parameters() {
     let code = r#"

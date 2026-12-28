@@ -4775,6 +4775,52 @@ lib.py:5: def f(renamed: int) -> None: ...
     );
 }
 
+/// A keyword names a parameter of the function, also if an import gives the function another name, or
+/// if the caller imports it from a file that has two definitions of it.
+// Bug: in the second case, rename leaves the parameter of the other definition alone.
+#[test]
+fn test_rename_parameter_from_a_keyword_of_an_imported_function() {
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                ("lib.py", "def foo(x): ...\n"),
+                ("main.py", "from lib import foo as bar\nbar(x=1)\n"),
+            ],
+            "x"
+        ),
+        r#"From lib.py:1:9, main.py:2:5:
+lib.py:1: def foo(renamed): ...
+main.py:2: bar(renamed=1)
+"#,
+    );
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                ("fast.py", "def foo(x): ...\n"),
+                ("lib.py", "def foo(x): ...\n"),
+                (
+                    "main.py",
+                    "try:\n    from fast import foo\nexcept ImportError:\n    from lib import foo\nfoo(x=1)\n"
+                ),
+                (
+                    "other.py",
+                    "import main\nfrom main import foo\nfoo(x=1)\nmain.foo(x=1)\n"
+                ),
+            ],
+            "x"
+        ),
+        r#"From fast.py:1:9, main.py:5:5, other.py:3:5, other.py:4:10:
+fast.py:1: def foo(renamed): ...
+main.py:5: foo(renamed=1)
+other.py:3: foo(renamed=1)
+other.py:4: main.foo(renamed=1)
+
+From lib.py:1:9:
+lib.py:1: def foo(renamed): ...
+"#,
+    );
+}
+
 #[test]
 fn test_rename_global_from_each_occurrence() {
     let lib = "counter = 0\ndef inc():\n    global counter\n    counter += 1\n    return counter\n";

@@ -3632,6 +3632,11 @@ impl<'a> Transaction<'a> {
         preference: FindPreference,
         get_ast: impl Fn(&Module) -> Arc<ModModule>,
     ) -> Vec<FindDefinitionItem> {
+        // The parameter is that of the function, whatever imports lead to it.
+        let preference = FindPreference {
+            import_behavior: ImportBehavior::JumpThroughEverything,
+            ..preference
+        };
         let callee_range = match callee_kind {
             CalleeKind::Function(name) => name.range,
             CalleeKind::Method(base_range, name) => base_range.cover(name.range),
