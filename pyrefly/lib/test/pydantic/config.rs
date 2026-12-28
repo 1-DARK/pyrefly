@@ -164,6 +164,38 @@ assert_type(m.x, Literal[10])
 );
 
 pydantic_testcase!(
+    test_non_frozen_model_keeps_other_read_only_fields,
+    r#"
+from typing import ClassVar, Final
+from pydantic import BaseModel, ConfigDict
+
+class Model(BaseModel):
+    x: Final[int] = 1
+    y: Final[int]
+    cv: ClassVar[int] = 0
+    class Inner: ...
+
+m = Model(y=1)
+m.x = 2  # E: Cannot set field `x`
+m.y = 2  # E: Cannot set field `y`
+m.cv = 1  # E: Cannot set field `cv`
+m.Inner = Model.Inner  # E: Cannot set field `Inner`
+
+class Frozen(BaseModel):
+    model_config = ConfigDict(frozen=True)
+    a: int
+    b: Final[int] = 1
+
+class Child(Frozen):
+    model_config = ConfigDict(frozen=False)
+
+c = Child(a=1)
+c.a = 2
+c.b = 2  # E: Cannot set field `b`
+"#,
+);
+
+pydantic_testcase!(
     test_frozen_model_default,
     r#"
 from pydantic import BaseModel

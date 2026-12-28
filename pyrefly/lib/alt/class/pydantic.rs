@@ -142,24 +142,20 @@ pub(crate) fn pydantic_read_only_reason(
 
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Whether an assignment through `instance_class` may ignore `reason`. In Pydantic, a
-    /// non-frozen model can assign the fields it inherits from a frozen model, unless a field is
-    /// individually frozen.
+    /// non-frozen model can assign the fields it inherits from a frozen model.
     pub(crate) fn pydantic_unfreezes_inherited_field(
         &self,
         reason: &ReadOnlyReason,
         instance_class: Option<&ClassType>,
     ) -> bool {
-        if matches!(reason, ReadOnlyReason::PydanticFrozenField) {
-            return false;
-        }
-        let Some(instance_class) = instance_class else {
-            return false;
-        };
-        let metadata = self.get_metadata_for_class(instance_class.class_object());
-        metadata.is_pydantic_model()
-            && metadata
-                .dataclass_metadata()
-                .is_some_and(|dm| !dm.kws.frozen)
+        matches!(reason, ReadOnlyReason::PydanticFrozen)
+            && instance_class.is_some_and(|instance_class| {
+                let metadata = self.get_metadata_for_class(instance_class.class_object());
+                metadata.is_pydantic_model()
+                    && metadata
+                        .dataclass_metadata()
+                        .is_some_and(|dm| !dm.kws.frozen)
+            })
     }
 
     /// Whether the function is one of Pydantic's field functions: `Field`, `PrivateAttr` or
