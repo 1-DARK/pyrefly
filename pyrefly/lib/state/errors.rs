@@ -730,12 +730,22 @@ impl Errors {
         Self::merge_display_errors(errors.ordinary, errors.directives)
     }
 
+    #[cfg(test)]
     pub(crate) fn collect_display_errors_with_unused_ignores(&self) -> Vec<Error> {
+        self.collect_display_and_suppressed_errors().0
+    }
+
+    /// The displayed errors, including unused-suppression diagnostics, and the errors that
+    /// ignore comments suppress.
+    pub(crate) fn collect_display_and_suppressed_errors(&self) -> (Vec<Error>, Vec<Error>) {
         let collected = self.collect_errors();
         let unused = self.collect_unused_ignore_errors_for_display(&collected);
         let mut ordinary = collected.ordinary;
         ordinary.extend(unused.ordinary);
-        Self::merge_display_errors(ordinary, collected.directives)
+        (
+            Self::merge_display_errors(ordinary, collected.directives),
+            collected.suppressed,
+        )
     }
 
     /// Every unused-suppression diagnostic, whether or not it is shown.

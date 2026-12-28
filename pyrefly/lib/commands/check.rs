@@ -1674,6 +1674,24 @@ pub struct IncrementalCheckResult {
     pub diagnostics: Vec<Error>,
     /// Configuration errors discovered while resolving or checking the file set.
     pub config_errors: Vec<ConfigError>,
+    /// Errors that ignore comments suppress in the configured file set.
+    suppressed: Vec<Error>,
+}
+
+impl IncrementalCheckResult {
+    /// Count the errors that ignore comments suppress in the files that `is_requested` accepts.
+    pub fn suppressed_counts(
+        &self,
+        relative_to: &Path,
+        is_requested: impl Fn(&Path) -> bool,
+    ) -> Vec<SuppressedCount> {
+        SuppressedCount::from_suppressed(
+            relative_to,
+            self.suppressed
+                .iter()
+                .filter(|error| is_requested(error.path().as_path())),
+        )
+    }
 }
 
 /// An incremental transaction that runs before exposing results and commits afterward.
@@ -1736,14 +1754,15 @@ impl IncrementalChecker {
     ) -> IncrementalCheckResult {
         self.prepare_check(events, additional_files).run(
             |transaction, handles, mut sourcedb_errors| {
-                let diagnostics = transaction
+                let (diagnostics, suppressed) = transaction
                     .get_errors(handles)
-                    .collect_display_errors_with_unused_ignores();
+                    .collect_display_and_suppressed_errors();
                 let mut config_errors = transaction.get_config_errors();
                 config_errors.append(&mut sourcedb_errors);
                 IncrementalCheckResult {
                     diagnostics,
                     config_errors,
+                    suppressed,
                 }
             },
         )
@@ -3940,6 +3959,25 @@ def go(w: Widget) -> int:
         assert!(
             !checker.all_files_are_configured(std::slice::from_ref(&outside)),
             "the excluded file should not be configured"
+        );
+    }
+
+    #[test]
+    fn incremental_check_counts_suppressed_errors_in_requested_files() {
+        let temp = TempDir::new().unwrap();
+        let main = temp.path().join("main.py");
+        let other = temp.path().join("other.py");
+        for path in [&main, &other] {
+            fs::write(path, "x: int = ''  # pyrefly: ignore[bad-assignment]\n").unwrap();
+        }
+        let mut checker = incremental_checker(temp.path(), vec![main.clone(), other]);
+        let result = check(&mut checker, &CategorizedEvents::default());
+
+        assert!(result.diagnostics.is_empty());
+        assert_eq!(
+            serde_json::to_value(result.suppressed_counts(temp.path(), |path| path == main))
+                .unwrap(),
+            serde_json::json!([{"path": "main.py", "name": "bad-assignment", "count": 1}]),
         );
     }
 
