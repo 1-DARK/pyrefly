@@ -3528,16 +3528,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // the `obj` and `objtype` arguments. When it is accessed on a class, it gets `None` as `obj`
         // and the class object as `objtype`.
         let (objtype, obj) = match base {
-            DescriptorBase::Instance(classtype) => (
-                self.heap
-                    .mk_type_of(self.heap.mk_class_type(classtype.clone())),
-                self.heap.mk_class_type(classtype),
-            ),
-            DescriptorBase::SelfInstance(classtype) => (
-                self.heap
-                    .mk_type_of(self.heap.mk_self_type(classtype.clone())),
-                self.heap.mk_self_type(classtype),
-            ),
+            DescriptorBase::Instance { obj, .. } => (self.heap.mk_type_of(obj.clone()), obj),
             DescriptorBase::MetaclassInstance { cls, metaclass } => (
                 self.heap.mk_type_of(self.heap.mk_class_type(metaclass)),
                 cls.to_type(self.heap),
@@ -3572,8 +3563,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // Descriptor setters cannot be called on a class (an attempt to assign will overwrite the
         // descriptor itself rather than call the setter).
         let instance = match base {
-            DescriptorBase::Instance(ct) => self.heap.mk_class_type(ct),
-            DescriptorBase::SelfInstance(ct) => self.heap.mk_self_type(ct),
+            DescriptorBase::Instance { obj, .. } => obj,
             DescriptorBase::MetaclassInstance { cls, .. } => cls.to_type(self.heap),
             DescriptorBase::ClassDef(_) => {
                 unreachable!("descriptor setter is never called on a class")

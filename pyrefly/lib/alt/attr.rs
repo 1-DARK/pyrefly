@@ -1962,9 +1962,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             let projected;
             let attribute = if let Attribute::ClassAttribute(ClassAttribute::Descriptor(
                 desc,
-                DescriptorBase::Instance(_)
-                | DescriptorBase::SelfInstance(_)
-                | DescriptorBase::MetaclassInstance { .. },
+                DescriptorBase::Instance { .. } | DescriptorBase::MetaclassInstance { .. },
             )) = attribute
             {
                 projected = Attribute::class_attribute(self.descriptor_as_attribute(desc)?);

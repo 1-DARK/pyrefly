@@ -167,12 +167,14 @@ impl<'a> Instance<'a> {
         }
     }
 
-    pub(crate) fn to_descriptor_base(&self) -> DescriptorBase {
+    pub(crate) fn to_descriptor_base(&self, heap: &TypeHeap, env: &dyn TypeEnv) -> DescriptorBase {
         match &self.kind {
-            InstanceKind::SelfType => {
-                DescriptorBase::SelfInstance(ClassType::new(self.class.dupe(), self.targs.clone()))
+            InstanceKind::ClassType(_) | InstanceKind::TypeVar(_) | InstanceKind::SelfType => {
+                DescriptorBase::Instance {
+                    obj: self.to_type(heap, env),
+                    class: *self.class,
+                }
             }
-            InstanceKind::ClassType(cls) => DescriptorBase::Instance((*cls).clone()),
             InstanceKind::Metaclass(cls) => DescriptorBase::MetaclassInstance {
                 cls: cls.clone(),
                 metaclass: ClassType::new(self.class.dupe(), self.targs.clone()),
@@ -180,11 +182,11 @@ impl<'a> Instance<'a> {
             // A descriptor is never constructed for a TypedDict field, which is a dict key
             // rather than an attribute, so `TypedDict` needs no special case here.
             // TODO(rechen): a descriptor in a TypedDict should be an error at class creation time.
-            InstanceKind::TypedDict
-            | InstanceKind::Protocol(..)
-            | InstanceKind::TypeVar(..)
-            | InstanceKind::LiteralString => {
-                DescriptorBase::Instance(ClassType::new(self.class.dupe(), self.targs.clone()))
+            InstanceKind::TypedDict | InstanceKind::Protocol(..) | InstanceKind::LiteralString => {
+                DescriptorBase::Instance {
+                    obj: heap.mk_class_type(ClassType::new(self.class.dupe(), self.targs.clone())),
+                    class: *self.class,
+                }
             }
         }
     }

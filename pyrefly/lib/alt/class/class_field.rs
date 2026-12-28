@@ -347,10 +347,12 @@ pub(crate) struct Descriptor {
 
 #[derive(Clone, Debug)]
 pub(crate) enum DescriptorBase {
-    Instance(ClassType),
-    /// Descriptor accessed on a `Self` instance. The `ClassType` is the bounding class,
-    /// but the `obj` and `objtype` arguments to `__get__`/`__set__` should use `SelfType`.
-    SelfInstance(ClassType),
+    /// Descriptor on `class`, accessed on an instance whose type is `obj`: the class itself, or a
+    /// type variable that it bounds.
+    Instance {
+        obj: Type,
+        class: Class,
+    },
     /// Descriptor on a metaclass, accessed through a class. The class is the `obj` argument to
     /// `__get__`/`__set__`, and `metaclass` is its type.
     MetaclassInstance {
@@ -4110,7 +4112,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 }
             }
             ClassFieldInner::Descriptor { descriptor, .. } => {
-                ClassAttribute::descriptor(descriptor, instance.to_descriptor_base())
+                ClassAttribute::descriptor(descriptor, instance.to_descriptor_base(self.heap, self))
             }
             ClassFieldInner::Method {
                 mut ty,
@@ -4198,7 +4200,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 match (descriptor_union, ty) {
                     (true, Type::Union(union)) => ClassAttribute::DescriptorRead {
                         union,
-                        base: instance.to_descriptor_base(),
+                        base: instance.to_descriptor_base(self.heap, self),
                         read_only_reason,
                         is_instance_var: false,
                     },
@@ -6628,9 +6630,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 Some(AttrSetter::PropertySetter(setter))
             }
             ClassAttribute::Descriptor(x, base) => match base {
-                DescriptorBase::Instance(_)
-                | DescriptorBase::SelfInstance(_)
-                | DescriptorBase::MetaclassInstance { .. }
+                DescriptorBase::Instance { .. } | DescriptorBase::MetaclassInstance { .. }
                     if let Some(attribute) = self.descriptor_as_attribute(&x) =>
                 {
                     self.resolve_class_attr_setter(
@@ -6644,9 +6644,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         context,
                     )
                 }
-                DescriptorBase::Instance(_)
-                | DescriptorBase::SelfInstance(_)
-                | DescriptorBase::MetaclassInstance { .. }
+                DescriptorBase::Instance { .. } | DescriptorBase::MetaclassInstance { .. }
                     if let Some(setter) =
                         self.resolve_descriptor_setter(attr_name, &x, range, errors) =>
                 {
@@ -6657,14 +6655,23 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     // class.
                     Some(AttrSetter::DescriptorSetter(setter, base))
                 }
-                DescriptorBase::Instance(class_type)
-                | DescriptorBase::SelfInstance(class_type)
-                | DescriptorBase::MetaclassInstance {
-                    metaclass: class_type,
-                    ..
-                } => {
-                    let e =
-                        NoAccessReason::SettingReadOnlyDescriptor(class_type.class_object().dupe());
+                base => {
+                    let class = match base {
+                        DescriptorBase::Instance { class, .. } => class,
+                        DescriptorBase::MetaclassInstance { metaclass, .. } => {
+                            metaclass.into_class_object()
+                        }
+                        // Class-level assignment bypasses the descriptor protocol.
+                        // __set__ only intercepts instance assignments, so we check
+                        // that the value is assignable to the descriptor type.
+                        DescriptorBase::ClassDef(_) => {
+                            return Some(AttrSetter::Declared {
+                                ty: self.heap.mk_class_type(x.cls.clone()),
+                                narrow: AttrNarrowing::Never,
+                            });
+                        }
+                    };
+                    let e = NoAccessReason::SettingReadOnlyDescriptor(class);
                     self.error_with_context(
                         errors,
                         range,
@@ -6673,15 +6680,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         context,
                     );
                     None
-                }
-                DescriptorBase::ClassDef(_) => {
-                    // Class-level assignment bypasses the descriptor protocol.
-                    // __set__ only intercepts instance assignments, so we check
-                    // that the value is assignable to the descriptor type.
-                    Some(AttrSetter::Declared {
-                        ty: self.heap.mk_class_type(x.cls.clone()),
-                        narrow: AttrNarrowing::Never,
-                    })
                 }
             },
             attr @ ClassAttribute::DescriptorRead { .. } => self.resolve_class_attr_setter(

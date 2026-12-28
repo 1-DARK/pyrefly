@@ -2200,6 +2200,31 @@ def bound[T: C](x: T) -> CopySelf:
 );
 
 testcase!(
+    test_descriptor_gets_type_var,
+    r#"
+from typing import Any, assert_type, overload
+
+class Me:
+    def __get__[O](self, obj: O, owner: type[O]) -> O: ...
+
+class Item:
+    @overload
+    def __get__(self, obj: "A[int]", owner: Any) -> int: ...
+    @overload
+    def __get__(self, obj: "A[str]", owner: Any) -> str: ...
+    def __get__(self, obj: Any, owner: Any) -> Any: ...
+
+class A[T]:
+    me = Me()
+    item = Item()
+
+def f[T: A[int]](x: T) -> T:
+    assert_type(x.item, int)
+    return x.me
+"#,
+);
+
+testcase!(
     test_binop_on_two_typevars_after_narrow_one,
     r#"
 from typing import reveal_type

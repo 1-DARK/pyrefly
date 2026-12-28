@@ -2575,3 +2575,29 @@ assert_type(C().field, int)
 C().field = 1
     "#,
 );
+
+testcase!(
+    test_descriptor_on_generic_metaclass,
+    r#"
+from typing import Any, assert_type
+
+class Desc:
+    def __get__[O](self, obj: object, objtype: type[O]) -> O: ...
+class SetterDesc(Desc):
+    def __set__(self, obj: object, value: int) -> None: ...
+class Meta[T](type):
+    d = Desc()
+    s = SetterDesc()
+class C(metaclass=Meta[int]):
+    def f(self) -> None:
+        assert_type(type(self).d, Meta[int])
+class Bare(metaclass=Meta): ...
+assert_type(C.d, Meta[int])
+assert_type(C.s, Meta[int])
+assert_type(Bare.d, Meta[Any])
+def f[T: C](cls: type[T]) -> None:
+    assert_type(cls.d, Meta[int])
+C.s = ""  # E: `Literal['']` is not assignable to parameter `value` with type `int`
+C.d = 1  # E: Attribute `d` of class `Meta` is a read-only descriptor
+"#,
+);
