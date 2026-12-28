@@ -9,6 +9,7 @@ use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::iter;
+use std::mem;
 use std::ptr;
 
 use itertools::EitherOrBoth;
@@ -64,6 +65,7 @@ use pyrefly_util::owner::Owner;
 use pyrefly_util::visit::Visit;
 use ruff_python_ast::name::Name;
 use ruff_text_size::TextRange;
+use starlark_map::small_map::Entry;
 use starlark_map::small_map::SmallMap;
 use starlark_map::small_set::SmallSet;
 
@@ -80,6 +82,7 @@ use crate::solver::shape::type_as_intvar_solution;
 use crate::solver::solver::AdditionalKeywordSource;
 use crate::solver::solver::AdditionalKeywordsError;
 use crate::solver::solver::ArgumentSide;
+use crate::solver::solver::Assumption;
 use crate::solver::solver::CallableSubsetError;
 use crate::solver::solver::KeywordAlreadyPositionalError;
 use crate::solver::solver::MatchedArgument;
@@ -89,6 +92,7 @@ use crate::solver::solver::ParamsSubsetError;
 use crate::solver::solver::QuantifiedHandle;
 use crate::solver::solver::Subset;
 use crate::solver::solver::SubsetCacheEntry;
+use crate::solver::solver::SubsetCacheIndex;
 use crate::solver::solver::SubsetError;
 use crate::solver::solver::SubsetWithSnapshotResult;
 use crate::solver::solver::TypedDictKeywordBindingError;
@@ -1323,7 +1327,13 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
         }
     }
 
-    fn is_subset_protocol(&mut self, got: Type, protocol: ClassType) -> Result<(), SubsetError> {
+    /// `index` is the comparison's place in `subset_cache`, as in `is_subset_eq_no_recursive_check`.
+    fn is_subset_protocol(
+        &mut self,
+        got: Type,
+        protocol: ClassType,
+        index: Option<SubsetCacheIndex>,
+    ) -> Result<(), SubsetError> {
         let want = Type::ClassType(protocol.clone());
         let has_no_vars = got.collect_all_vars().is_empty() && want.collect_all_vars().is_empty();
 
@@ -1331,13 +1341,6 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
         if has_no_vars && let Some(result) = self.solver.check_protocol_cache(&got, &want) {
             return result;
         }
-
-        // Save coinductive state so we can detect if any coinductive assumptions
-        // were used during this protocol check.
-        let prev_coinductive =
-            self.coinductive_assumptions_used || self.type_order.coinductive_assumptions_used();
-        self.coinductive_assumptions_used = false;
-        self.type_order.set_coinductive_assumptions_used(false);
 
         // For class-level coinductive reasoning: if the `got` type's type arguments
         // contain Vars, we're likely in a recursive pattern (e.g., checking method return
@@ -1347,12 +1350,16 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
             && got.may_contain_placeholder_var()
         {
             let key = (*got_class.class_object(), *protocol.class_object());
-            if !self.class_protocol_assumptions.insert(key) {
-                // Coinductive: assume this recursive class-level check succeeds.
-                // Mark that a coinductive assumption was used so callers don't
-                // cache results that depend on this optimistic assumption.
-                self.coinductive_assumptions_used = true;
-                return Ok(());
+            match self.class_protocol_assumptions.entry(key) {
+                Entry::Occupied(entry) => {
+                    // Coinductive: assume this recursive class-level check succeeds.
+                    let assumption = *entry.get();
+                    self.assume(assumption);
+                    return Ok(());
+                }
+                Entry::Vacant(entry) => {
+                    entry.insert(index.map_or(Assumption::Outside, Assumption::Comparison));
+                }
             }
             Some(key)
         } else {
@@ -1360,31 +1367,47 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
         };
         let scc_local_reads = self.type_order.scc_local_reads();
         let res = self.is_subset_protocol_inner(got.clone(), protocol);
-        // Clean up assumptions
         if let Some(key) = class_check {
-            self.class_protocol_assumptions.shift_remove(&key);
+            let popped = self.class_protocol_assumptions.pop();
+            debug_assert!(
+                popped.is_some_and(|(added, _)| added == key),
+                "a nested check must pop the pair that it added"
+            );
         }
 
         // Only cache in the persistent cross-call cache when:
         // 1. Neither type contains Vars (so the result is context-independent)
-        // 2. No coinductive assumptions were used during this check
-        //    (otherwise the result may be contingent on an assumption
-        //    that could be invalidated by rollback)
+        // 2. The check assumes nothing but its own success, so checking it again in another
+        //    query would give the same result
         // 3. The check read no provisional SCC-local answer. Outside an SCC, every answer is
         //    final; inside one, the check may still have read only final answers.
-        let used_coinductive =
-            self.coinductive_assumptions_used || self.type_order.coinductive_assumptions_used();
         let is_final = !self.type_order.has_active_scc()
             || self.type_order.scc_local_reads() == scc_local_reads;
-        if has_no_vars && !used_coinductive && is_final {
+        let is_independent = index
+            .is_some_and(|index| self.assumption >= Assumption::Comparison(index))
+            && !self.type_order.coinductive_assumptions_used();
+        if has_no_vars && is_independent && is_final {
             self.solver.store_protocol_cache(&got, &want, &res);
         }
+        res
+    }
 
-        // Restore: propagate any coinductive usage upward
-        self.coinductive_assumptions_used = prev_coinductive || used_coinductive;
-        self.type_order
-            .set_coinductive_assumptions_used(prev_coinductive || used_coinductive);
+    /// Record that the innermost comparison in progress depends on `assumption`.
+    fn assume(&mut self, assumption: Assumption) {
+        self.assumption = self.assumption.min(assumption);
+    }
 
+    /// Run `f`, which can start other queries, and record whether they assumed something about a
+    /// check in progress outside of this query.
+    fn with_outside_assumptions<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let previous = self.type_order.coinductive_assumptions_used();
+        self.type_order.set_coinductive_assumptions_used(false);
+        let res = f(self);
+        if self.type_order.coinductive_assumptions_used() {
+            self.assume(Assumption::Outside);
+        } else {
+            self.type_order.set_coinductive_assumptions_used(previous);
+        }
         res
     }
 
@@ -1997,23 +2020,15 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
         if cacheable && let Some(result) = self.solver.check_typed_dict_cache(got, want) {
             return result;
         }
-        // Save coinductive state so we can detect if any coinductive assumptions
-        // were used during field comparisons (e.g., a field with a protocol type
-        // that recursively references this TypedDict).
-        let prev_coinductive =
-            self.coinductive_assumptions_used || self.type_order.coinductive_assumptions_used();
-        self.coinductive_assumptions_used = false;
-        self.type_order.set_coinductive_assumptions_used(false);
-        let res = self.is_subset_typed_dict_inner(got, want);
-        let used_coinductive =
-            self.coinductive_assumptions_used || self.type_order.coinductive_assumptions_used();
-        if cacheable && !used_coinductive {
+        // Separate what this comparison assumes from what came before it, e.g. when a field has a
+        // protocol type that refers back to this TypedDict.
+        let previous = mem::replace(&mut self.assumption, Assumption::None);
+        let res = self.with_outside_assumptions(|me| me.is_subset_typed_dict_inner(got, want));
+        if cacheable && self.assumption == Assumption::None {
             self.solver
                 .store_typed_dict_cache(got, want, &res, self.type_order);
         }
-        self.coinductive_assumptions_used = prev_coinductive || used_coinductive;
-        self.type_order
-            .set_coinductive_assumptions_used(prev_coinductive || used_coinductive);
+        self.assume(previous);
         res
     }
 
@@ -2636,53 +2651,62 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
             // do not suppress context-sensitive side effects.
             // The vast majority of checks run under `Default` context.
             let key = (got.clone(), want.clone(), context_key);
-            if let Some(entry) = self.subset_cache.get(&key) {
-                return match entry {
+            if let Some((index, _, entry)) = self.subset_cache.get_full(&key) {
+                let (res, mut assumption) = match entry {
                     SubsetCacheEntry::InProgress => {
-                        self.coinductive_assumptions_used = true;
-                        Ok(())
+                        (Ok(()), Assumption::Comparison(SubsetCacheIndex(index)))
                     }
-                    SubsetCacheEntry::Ok => Ok(()),
-                    SubsetCacheEntry::Err(err) => Err(err.clone()),
+                    SubsetCacheEntry::Done(res, assumption) => (res.clone(), *assumption),
                 };
-            }
-            Some(key)
-        } else {
-            None
-        };
-        let cache_size = if let Some(key) = &cache_key {
-            let size = self.subset_cache.len();
-            self.subset_cache
-                .insert(key.clone(), SubsetCacheEntry::InProgress);
-            Some(size)
-        } else {
-            None
-        };
-        let res = self.is_subset_eq_no_recursive_check(got, want);
-        if let Some(key) = cache_key {
-            match &res {
-                Ok(()) => {
-                    self.subset_cache.insert(key, SubsetCacheEntry::Ok);
+                // The entry may predate the end of the comparison that it assumed. That one has
+                // succeeded, or this entry would be gone, so what it assumed itself is left.
+                while let Assumption::Comparison(index) = assumption
+                    && let Some((_, SubsetCacheEntry::Done(_, inner))) =
+                        self.subset_cache.get_index(index.0)
+                {
+                    assumption = *inner;
                 }
-                Err(err) => {
-                    // Roll back entries added during our computation. These entries
-                    // may have depended on a coinductive assumption (our InProgress
-                    // entry being treated as Ok) that this failure invalidates.
-                    // Entries from before our computation are preserved — they are
-                    // independent and not tainted by our failure.
-                    self.truncate_subset_cache(cache_size.unwrap());
-                    self.subset_cache
-                        .insert(key, SubsetCacheEntry::Err(err.clone()));
-                }
+                self.assume(assumption);
+                return res;
             }
+            key
+        } else {
+            return self.is_subset_eq_no_recursive_check(got, want, None);
+        };
+        let index = SubsetCacheIndex(self.subset_cache.len());
+        self.subset_cache
+            .insert(cache_key.clone(), SubsetCacheEntry::InProgress);
+        let previous = mem::replace(&mut self.assumption, Assumption::None);
+        let res = self.with_outside_assumptions(|me| {
+            me.is_subset_eq_no_recursive_check(got, want, Some(index))
+        });
+        if res.is_err() {
+            // Roll back entries added during our computation. These entries
+            // may have depended on a coinductive assumption (our InProgress
+            // entry being treated as Ok) that this failure invalidates.
+            // Entries from before our computation are preserved — they are
+            // independent and not tainted by our failure.
+            self.truncate_subset_cache(index.0);
         }
+        // This comparison is done, so its own success is no longer an assumption.
+        if self.assumption >= Assumption::Comparison(index) {
+            self.assumption = Assumption::None;
+        }
+        self.subset_cache.insert(
+            cache_key,
+            SubsetCacheEntry::Done(res.clone(), self.assumption),
+        );
+        self.assume(previous);
         res
     }
 
+    /// `index` is the comparison's place in `subset_cache`, or `None` if it isn't recursive and so
+    /// has no entry.
     fn is_subset_eq_no_recursive_check(
         &mut self,
         got: &Type,
         want: &Type,
+        index: Option<SubsetCacheIndex>,
     ) -> Result<(), SubsetError> {
         let type_order = self.type_order;
         match (got, want) {
@@ -3126,7 +3150,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
             (Type::Overload(_), Type::ClassType(want))
                 if self.type_order.is_protocol(want.class_object()) =>
             {
-                self.is_subset_protocol(got.clone(), want.clone())
+                self.is_subset_protocol(got.clone(), want.clone(), index)
             }
             (Type::Overload(overload), want) => self.is_subset_overload(overload, want),
             (Type::BoundMethod(method), Type::Callable(_) | Type::Function(_))
@@ -3433,6 +3457,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                     None if want_is_protocol => self.is_subset_protocol(
                         self.solver.heap.mk_class_type(got.clone()),
                         want.clone(),
+                        index,
                     ),
                     _ => Err(SubsetError::Other),
                 }
@@ -3459,7 +3484,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                 self.check_targs(&got, want)
             }
             (_, Type::ClassType(want)) if self.type_order.is_protocol(want.class_object()) => {
-                self.is_subset_protocol(got.clone(), want.clone())
+                self.is_subset_protocol(got.clone(), want.clone(), index)
             }
             // Protocols/classes that define __call__
             (

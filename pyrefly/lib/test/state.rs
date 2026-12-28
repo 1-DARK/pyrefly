@@ -1112,6 +1112,32 @@ def g(n: int):
     assert_eq!(answers.solver().protocol_cache_len(), 1);
 }
 
+/// A recursive check assumes its own success while it runs. Once it is done, nothing is left to
+/// assume, so another query can reuse the result.
+#[test]
+fn test_recursive_protocol_check_is_cached() {
+    let mut env = TestEnv::new();
+    env.add(
+        "main",
+        r#"
+from __future__ import annotations
+from typing import Protocol
+class Foo(Protocol):
+    def foo(self) -> Foo: ...
+class A:
+    def foo(self) -> A: ...
+def takes(x: Foo) -> None: ...
+takes(A())
+"#,
+    );
+    let (state, handle) = env.to_state();
+    let answers = state
+        .transaction()
+        .get_answers(&handle("main"))
+        .expect("a checked module should retain its answers");
+    assert_eq!(answers.solver().protocol_cache_len(), 1);
+}
+
 /// Regression for the TSP type converter's export-location resolution.
 ///
 /// `convert_type_in_transaction` resolves an exported symbol's definition by

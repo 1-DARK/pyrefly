@@ -2991,11 +2991,15 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// progress. Returns `true` if it was already active, signaling a coinductive cycle
     /// (a self-referential protocol). See `filter_overloads_by_self_type`.
     pub(crate) fn enter_overload_self_filter(&self, key: (Type, Type)) -> bool {
-        !self
+        let is_cycle = !self
             .thread_state
             .overload_self_filter_stack
             .borrow_mut()
-            .insert(key)
+            .insert(key);
+        if is_cycle {
+            self.set_coinductive_assumptions_used(true);
+        }
+        is_cycle
     }
 
     pub(crate) fn exit_overload_self_filter(&self, key: &(Type, Type)) {

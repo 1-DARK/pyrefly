@@ -3295,8 +3295,8 @@ impl Solver {
             active_call_context: CallContext::outside(),
             subset_cache: SmallMap::new(),
             deferred_int_comparisons: None,
-            class_protocol_assumptions: SmallSet::new(),
-            coinductive_assumptions_used: false,
+            class_protocol_assumptions: SmallMap::new(),
+            assumption: Assumption::None,
         }
     }
 }
@@ -3846,10 +3846,23 @@ pub(crate) enum SubsetCacheEntry {
     /// Treated as `Ok(())`: if we encounter a pair already being checked,
     /// we optimistically assume the check succeeds (coinductive reasoning).
     InProgress,
-    /// Computed and succeeded.
-    Ok,
-    /// Computed and failed.
-    Err(SubsetError),
+    /// Computed, taking the assumption for granted.
+    Done(Result<(), SubsetError>, Assumption),
+}
+
+/// The place of a comparison in `Subset::subset_cache`. A nested comparison has a larger one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct SubsetCacheIndex(pub(crate) usize);
+
+/// What the result of a comparison takes for granted. If there are several assumptions, this is
+/// the one that is resolved last, so the smallest one: comparisons in progress are nested.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Assumption {
+    /// A check in progress outside of this query, elsewhere on the call stack, succeeds.
+    Outside,
+    /// The comparison in progress at this index of `subset_cache` succeeds.
+    Comparison(SubsetCacheIndex),
+    None,
 }
 
 /// Which side of a call argument check we are currently analyzing.
@@ -4319,17 +4332,14 @@ pub(crate) struct Subset<'solver, 'subset, Ans: LookupAnswer> {
     /// (indicating we're in a recursive pattern), we track (got_class, protocol_class)
     /// pairs to detect cycles. This enables coinductive reasoning for recursive protocols
     /// like Functor/Maybe without falsely assuming success for unrelated protocol checks.
-    pub(crate) class_protocol_assumptions: SmallSet<(Class, Class)>,
-    /// Tracks whether a coinductive assumption (InProgress → Ok) was used during
-    /// the current computation. Used to avoid caching protocol results in the
-    /// persistent cross-call cache when they depend on coinductive assumptions.
-    pub(crate) coinductive_assumptions_used: bool,
-}
-
-struct SubsetStateSnapshot {
-    subset_cache_size: usize,
-    class_protocol_assumptions: SmallSet<(Class, Class)>,
-    coinductive_assumptions_used: bool,
+    /// Each pair maps to what a nested check assumes if it relies on the pair. A check pops the
+    /// pair that it added when it is done, whatever the result, so rolling back a failed branch
+    /// has nothing to restore here.
+    pub(crate) class_protocol_assumptions: SmallMap<(Class, Class), Assumption>,
+    /// What the innermost comparison in progress has assumed so far. A result can go in a cache
+    /// that outlives the query only if it assumes nothing that is still unresolved. Rolling back
+    /// a failed branch keeps its assumptions, because the failure may depend on them too.
+    pub(crate) assumption: Assumption,
 }
 
 impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
@@ -4355,30 +4365,16 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
         }
     }
 
-    fn snapshot_subset_state(&self) -> SubsetStateSnapshot {
-        SubsetStateSnapshot {
-            subset_cache_size: self.subset_cache.len(),
-            class_protocol_assumptions: self.class_protocol_assumptions.clone(),
-            coinductive_assumptions_used: self.coinductive_assumptions_used,
-        }
-    }
-
-    fn restore_subset_state(&mut self, snapshot: SubsetStateSnapshot) {
-        self.truncate_subset_cache(snapshot.subset_cache_size);
-        self.class_protocol_assumptions = snapshot.class_protocol_assumptions;
-        self.coinductive_assumptions_used = snapshot.coinductive_assumptions_used;
-    }
-
     /// Run `f` as a speculative subset check, rolling back to the current state if it fails.
     pub(crate) fn with_snapshot(
         &mut self,
         vars: &[Var],
         f: impl FnOnce(&mut Self) -> Result<(), SubsetError>,
     ) -> SubsetWithSnapshotResult {
-        let subset_snapshot = self.snapshot_subset_state();
+        let subset_cache_size = self.subset_cache.len();
         let res = self.with_immediate_int_checks(|me| me.solver.with_snapshot(vars, || f(me)));
         if !res.is_ok() {
-            self.restore_subset_state(subset_snapshot);
+            self.truncate_subset_cache(subset_cache_size);
         }
         res
     }
@@ -4405,10 +4401,10 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
         vars_snapshot: VarSnapshot,
         f: impl FnOnce(&mut Self, &VarSnapshot) -> T,
     ) -> T {
-        let subset_snapshot = self.snapshot_subset_state();
+        let subset_cache_size = self.subset_cache.len();
         let result = self.with_immediate_int_checks(|me| f(me, &vars_snapshot));
         self.solver.restore_vars(vars_snapshot);
-        self.restore_subset_state(subset_snapshot);
+        self.truncate_subset_cache(subset_cache_size);
         result
     }
 
@@ -4605,7 +4601,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
     fn check_restricted_answer(&mut self, got: &Type, v: Var, param: &Quantified) {
         let is_shape_extension_binding_source = self.is_shape_extension_binding_source(param, v);
         let param_ty = Type::Quantified(param.clone());
-        let subset_snapshot = self.snapshot_subset_state();
+        let subset_cache_size = self.subset_cache.len();
         let var_snapshot = self.solver.snapshot_reachable_vars(&[got, &param_ty]);
         let (_, error) = self.is_subset_eq_quantified(
             got,
@@ -4616,7 +4612,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
             None,
         );
         self.solver.restore_vars(var_snapshot);
-        self.restore_subset_state(subset_snapshot);
+        self.truncate_subset_cache(subset_cache_size);
         let Some(error) = error else { return };
         // Re-read under a fresh lock: the answer is only still the place to record against if it is
         // still awaiting a restriction check.

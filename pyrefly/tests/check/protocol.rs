@@ -21,6 +21,101 @@ class ProxyMethod[T]: ...
     )
 }
 
+// Checking P assumes that A implements P, so Q succeeds recursively. R then reuses
+// that success. Neither may escape the failure at z when we try the next union arm.
+testcase!(
+    test_protocol_transitive_assumption_rollback,
+    r#"
+from __future__ import annotations
+from typing import Protocol
+
+class P(Protocol):
+    def b(self) -> Q: ...
+    def c(self) -> R: ...
+    def z(self) -> int: ...
+class Q(Protocol):
+    def a(self) -> P: ...
+class R(Protocol):
+    def b(self) -> Q: ...
+class A:
+    def a(self) -> A: return self
+    def b(self) -> A: return self
+    def c(self) -> A: return self
+    def z(self) -> str: return ""
+
+def foo(x: A) -> None:
+    y: P | R = x  # E: is not assignable to
+"#,
+);
+
+// A provisional success for Q can also produce a provisional failure for R.
+// Under the assumption, f matches the first tuple and infers T = int. Without
+// it, only the second tuple matches, giving T = A as required by R.
+testcase!(
+    test_protocol_transitive_assumption_negative_result,
+    r#"
+from __future__ import annotations
+from typing import Protocol
+
+class P(Protocol):
+    def b(self) -> Q: ...
+    def c(self) -> R: ...
+    def z(self) -> int: ...
+class Q(Protocol):
+    def a(self) -> P: ...
+class R(Protocol):
+    def f(self, x: tuple[A, int]) -> A: ...
+class A:
+    def a(self) -> A: ...
+    def b(self) -> A: ...
+    def c(self) -> A: ...
+    def z(self) -> str: ...
+    def f[T](self, x: tuple[Q, T] | tuple[T, int]) -> T: ...
+
+def foo(x: A) -> None:
+    y: P | R = x
+"#,
+);
+
+// Checking B.m against its `self` type R asks whether X implements P again, which assumes that
+// foo matches. The first arm of bar's return type then assumes that G implements S, and fails.
+// Rolling that arm back must not lose track of the assumption about foo, which fails at z.
+testcase!(
+    test_protocol_outside_assumption_survives_rollback,
+    r#"
+from __future__ import annotations
+from typing import Any, Protocol, overload
+
+class P(Protocol):
+    @property
+    def foo(self) -> Q: ...
+    def bar(self) -> tuple[S, str] | tuple[object, int]: ...
+class Q(Protocol):
+    def m(self) -> int: ...
+    def z(self) -> int: ...
+class R(Protocol):
+    def n(self) -> S: ...
+class S(Protocol):
+    def k(self) -> P: ...
+class G[T]:
+    def k(self) -> X: ...
+class X:
+    def __getattr__(self, name: str) -> B: ...
+    def bar[T](self) -> tuple[G[T], int]: ...
+class B:
+    @overload
+    def m(self: R) -> int: ...
+    @overload
+    def m(self) -> str: ...
+    def m(self) -> Any: ...
+    def n[T](self) -> G[T]: ...
+    def z(self) -> str: ...
+
+def f(x: X) -> None:
+    y: P = x  # E: `X` is not assignable to `P`
+"#,
+);
+
 testcase!(
     test_protocol,
     r#"
