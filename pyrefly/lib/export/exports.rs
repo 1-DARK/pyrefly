@@ -506,13 +506,10 @@ impl Exports {
             }
         }
 
-        // A partial file's names also change when the module beneath it adds or removes a name,
-        // or when the file gains or loses its partial directive, without any change to the file's
-        // own definitions. Only compare if the old exports were forced, since otherwise no rdep
-        // read them.
-        if (self.upstream.is_some() || other.upstream.is_some())
-            && let Some(old_exports) = self.exports.get()
-        {
+        // Star imports, and the module beneath a partial file, add names that are not in the
+        // module's own definitions. Only compare if the old exports were forced, since otherwise
+        // no rdep read them.
+        if let Some(old_exports) = self.exports.get() {
             let new_exports = other.exports(lookup);
             for name in old_exports
                 .keys()

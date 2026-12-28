@@ -6536,7 +6536,6 @@ fn test_star_imported_name_is_removed_after_cancelled_run() {
 
 /// `main` reads only the exports of `bar`, so `bar` has no bindings. `foo` then gains `x`.
 #[test]
-#[should_panic(expected = "`main` differs from a clean check")]
 fn test_name_added_through_star_import_of_unsolved_module() {
     let mut i = Incremental::single_threaded(&["foo", "bar", "main"]);
     i.set("foo", "");
