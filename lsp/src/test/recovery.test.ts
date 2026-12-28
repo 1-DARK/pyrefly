@@ -101,4 +101,41 @@ suite('language server recovery', () => {
     assert.notStrictEqual(hooks!.currentCommand(), second);
     assert.strictEqual(hooks!.clientState(), State.Running);
   });
+
+  test('changing an initialization option applies without a window reload', async function () {
+    const document = await vscode.workspace.openTextDocument({
+      language: 'python',
+      content: '# First ----\nx = 1\n\n# Second ----\ny = 2\n',
+    });
+    await vscode.window.showTextDocument(document);
+    const hasCommentSections = async () => {
+      const ranges = await vscode.commands.executeCommand<
+        vscode.FoldingRange[] | undefined
+      >('vscode.executeFoldingRangeProvider', document.uri);
+      return (ranges ?? []).some(
+        range => range.kind === vscode.FoldingRangeKind.Region,
+      );
+    };
+    const setCommentFolding = async (value: boolean | undefined) =>
+      await vscode.workspace
+        .getConfiguration()
+        .update(
+          'pyrefly.commentFoldingRanges',
+          value,
+          vscode.ConfigurationTarget.Global,
+        );
+
+    assert.strictEqual(await hasCommentSections(), false);
+    try {
+      await setCommentFolding(true);
+      // The restart happens in a configuration listener, so there is nothing to
+      // await. Mocha's timeout bounds this loop.
+      while (!(await hasCommentSections())) {
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+    } finally {
+      await setCommentFolding(undefined);
+      await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+    }
+  });
 });

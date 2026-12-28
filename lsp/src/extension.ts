@@ -269,36 +269,40 @@ export async function activate(
     outputChannel,
   );
 
-  // `getConfiguration` returns a `WorkspaceConfiguration` proxy, not a
-  // plain object: spread (`{...cfg}`) and `Object.assign({}, cfg)` rely
-  // on own enumerable properties and may silently drop the configured
-  // values. JSON-roundtrip via the proxy's `toJSON` (the same path
-  // `vscode-languageclient` itself takes when serializing
-  // `initializationOptions`) gives us a faithful plain object to merge
-  // with.
-  const rawInitialisationOptions = JSON.parse(
-    JSON.stringify(vscode.workspace.getConfiguration('pyrefly') ?? {}),
-  );
   // Proposed APIs are omitted at runtime when the editor has not granted access.
   // In that case, let vscode-languageclient register the ordinary LSP hover provider.
   const supportsHoverVerbosity = vscode.VerboseHover !== undefined;
 
-  // Opt into the V2 wire shape for the typeErrorDisplayStatus request.
-  // An older binary that doesn't know V2 still returns its V1 bare
-  // string when the field is absent / unrecognized, so declaring V2 is
-  // safe even against pre-V2 binaries — V1's bare-string response is
-  // distinguishable by shape (`typeof resp === 'string'`) and the V1
-  // renderer below handles it.
-  const initializationOptions = {
-    ...rawInitialisationOptions,
-    pyrefly: {
-      ...((rawInitialisationOptions as any).pyrefly ?? {}),
-      typeErrorDisplayStatusVersion: TYPE_ERROR_DISPLAY_STATUS_VERSION,
-      customHoverProvider: supportsHoverVerbosity,
-      findFileUsages: true,
-      pushTypeErrorDisplayStatus: true,
-      supportsReferencesCodeLens: true,
-    },
+  // `LanguageClient` calls this on every start, so a restart sends the
+  // current settings.
+  const initializationOptions = () => {
+    // `getConfiguration` returns a `WorkspaceConfiguration` proxy, not a
+    // plain object: spread (`{...cfg}`) and `Object.assign({}, cfg)` rely
+    // on own enumerable properties and may silently drop the configured
+    // values. JSON-roundtrip via the proxy's `toJSON` (the same path
+    // `vscode-languageclient` itself takes when serializing
+    // `initializationOptions`) gives us a faithful plain object to merge
+    // with.
+    const rawInitialisationOptions = JSON.parse(
+      JSON.stringify(vscode.workspace.getConfiguration('pyrefly') ?? {}),
+    );
+    return {
+      ...rawInitialisationOptions,
+      pyrefly: {
+        ...((rawInitialisationOptions as any).pyrefly ?? {}),
+        // Opt into the V2 wire shape for the typeErrorDisplayStatus request.
+        // An older binary that doesn't know V2 still returns its V1 bare
+        // string when the field is absent / unrecognized, so declaring V2 is
+        // safe even against pre-V2 binaries — V1's bare-string response is
+        // distinguishable by shape (`typeof resp === 'string'`) and the V1
+        // renderer below handles it.
+        typeErrorDisplayStatusVersion: TYPE_ERROR_DISPLAY_STATUS_VERSION,
+        customHoverProvider: supportsHoverVerbosity,
+        findFileUsages: true,
+        pushTypeErrorDisplayStatus: true,
+        supportsReferencesCodeLens: true,
+      },
+    };
   };
 
   // Options to control the language client
@@ -423,6 +427,20 @@ export async function activate(
           context.extensionUri,
           'the configured Pyrefly executable changed',
         );
+      }
+      if (
+        event.affectsConfiguration('pyrefly.commentFoldingRanges') ||
+        event.affectsConfiguration('pyrefly.ipythonUriSchemes')
+      ) {
+        await queueRestart(async () => {
+          // Without a running server, the next start sends the new settings.
+          if (client.state === State.Running) {
+            outputChannel.appendLine(
+              'Restarting the Pyrefly language server because its initialization options changed.',
+            );
+            await restartOrRevert({...launchSpec});
+          }
+        });
       }
       await updateStatusBar(client);
     }),
