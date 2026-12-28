@@ -66,6 +66,7 @@ use pyrefly_util::owner::Owner;
 use pyrefly_util::visit::Visit;
 use ruff_python_ast::name::Name;
 use ruff_text_size::TextRange;
+use starlark_map::Hashed;
 use starlark_map::small_map::Entry;
 use starlark_map::small_map::SmallMap;
 use starlark_map::small_set::SmallSet;
@@ -2651,8 +2652,8 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
             // Cache keys include which argument is being matched, so argument-scoped comparisons
             // do not suppress context-sensitive side effects.
             // The vast majority of checks run under `Default` context.
-            let key = (got.clone(), want.clone(), context_key);
-            if let Some((index, _, entry)) = self.subset_cache.get_full(&key) {
+            let key = Hashed::new((got.clone(), want.clone(), context_key));
+            if let Some((index, _, entry)) = self.subset_cache.get_full_hashed(key.as_ref()) {
                 let (res, mut assumption) = match entry {
                     SubsetCacheEntry::InProgress => {
                         (Ok(()), Assumption::Comparison(SubsetCacheIndex(index)))
@@ -2676,7 +2677,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
         };
         let index = SubsetCacheIndex(self.subset_cache.len());
         self.subset_cache
-            .insert(cache_key.clone(), SubsetCacheEntry::InProgress);
+            .insert_hashed_unique_unchecked(cache_key, SubsetCacheEntry::InProgress);
         let previous = mem::replace(&mut self.assumption, Assumption::None);
         let res = self.with_outside_assumptions(|me| {
             me.is_subset_eq_no_recursive_check(got, want, Some(index))
@@ -2687,16 +2688,18 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
             // entry being treated as Ok) that this failure invalidates.
             // Entries from before our computation are preserved — they are
             // independent and not tainted by our failure.
-            self.truncate_subset_cache(index.0);
+            self.truncate_subset_cache(index.0 + 1);
         }
         // This comparison is done, so its own success is no longer an assumption.
         if self.assumption >= Assumption::Comparison(index) {
             self.assumption = Assumption::None;
         }
-        self.subset_cache.insert(
-            cache_key,
-            SubsetCacheEntry::Done(res.clone(), self.assumption),
-        );
+        *self
+            .subset_cache
+            .values_mut()
+            .nth(index.0)
+            .expect("only entries added after this one were removed") =
+            SubsetCacheEntry::Done(res.clone(), self.assumption);
         self.assume(previous);
         res
     }
