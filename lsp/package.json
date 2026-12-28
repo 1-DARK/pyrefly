@@ -417,6 +417,14 @@
                     "default": false,
                     "description": "Controls whether comment section folding ranges are included in the editor. When true, comments following the pattern '# Section Name ----' (with 4+ trailing dashes) create collapsible regions, similar to R's code section convention."
                 },
+                "pyrefly.ipythonUriSchemes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "default": [],
+                    "description": "URI schemes of text documents to parse as IPython, so that magics, shell commands, etc. are ignored. Reload the window for changes to take effect."
+                },
                 "python.pyrefly.configPath": {
                     "type": "string",
                     "default": "",

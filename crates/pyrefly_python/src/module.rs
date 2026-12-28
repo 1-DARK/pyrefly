@@ -52,7 +52,16 @@ struct ModuleInner {
     ignore: OnceLock<Ignore>,
     is_generated: bool,
     contents: LinedBuffer,
-    notebook: Option<Arc<Notebook>>,
+    kind: SourceKind,
+}
+
+/// The kind of source that a module's contents came from.
+#[derive(Debug, Clone)]
+enum SourceKind {
+    Python,
+    /// IPython source that is not divided into cells, such as the input of a console.
+    IPython,
+    Notebook(Arc<Notebook>),
 }
 
 impl Debug for Module {
@@ -73,7 +82,12 @@ impl Module {
     /// Create the module with `key`. Will NOT read the key's path, but use the value from
     /// `contents` instead.
     pub fn from_key(key: ModuleKey, contents: Arc<String>) -> Self {
-        Self::from_parts(key, contents, None)
+        Self::from_parts(key, contents, SourceKind::Python)
+    }
+
+    /// Create the module with `key`, whose `contents` may use IPython syntax.
+    pub fn ipython_from_key(key: ModuleKey, contents: Arc<String>) -> Self {
+        Self::from_parts(key, contents, SourceKind::IPython)
     }
 
     pub fn new_notebook(name: ModuleName, path: ModulePath, notebook: Arc<Notebook>) -> Self {
@@ -83,10 +97,10 @@ impl Module {
     /// Create the notebook module with `key`.
     pub fn notebook_from_key(key: ModuleKey, notebook: Arc<Notebook>) -> Self {
         let contents = Arc::from(notebook.source_code().to_owned());
-        Self::from_parts(key, contents, Some(notebook))
+        Self::from_parts(key, contents, SourceKind::Notebook(notebook))
     }
 
-    fn from_parts(key: ModuleKey, contents: Arc<String>, notebook: Option<Arc<Notebook>>) -> Self {
+    fn from_parts(key: ModuleKey, contents: Arc<String>, kind: SourceKind) -> Self {
         let is_generated = contents.contains(GENERATED_TOKEN);
         let contents = LinedBuffer::new(contents);
         Self(ArcId::new(ModuleInner {
@@ -94,7 +108,7 @@ impl Module {
             ignore: OnceLock::new(),
             is_generated,
             contents,
-            notebook,
+            kind,
         }))
     }
 
@@ -179,15 +193,16 @@ impl Module {
     }
 
     pub fn is_notebook(&self) -> bool {
-        self.0.notebook.is_some()
+        self.notebook().is_some()
     }
 
     /// Whether top-level `await`, `async for`, and `async with` are permitted in
-    /// this module. True for Jupyter notebooks (`.ipynb`) and for shebang-based
-    /// `.py` notebooks (files with a `--kernel <name>` shebang), since both
-    /// runtimes evaluate top-level code in an implicit async context.
+    /// this module. True for Jupyter notebooks (`.ipynb`), for other IPython
+    /// source, and for shebang-based `.py` notebooks (files with a
+    /// `--kernel <name>` shebang), since these runtimes evaluate top-level code
+    /// in an implicit async context.
     pub fn allows_top_level_await(&self) -> bool {
-        self.is_notebook() || is_notebook_shebang(self.0.contents.contents())
+        self.source_type().is_ipynb() || is_notebook_shebang(self.0.contents.contents())
     }
 
     pub fn is_generated(&self) -> bool {
@@ -240,14 +255,18 @@ impl Module {
     }
 
     pub fn notebook(&self) -> Option<&Notebook> {
-        self.0.notebook.as_deref()
+        match &self.0.kind {
+            SourceKind::Notebook(notebook) => Some(notebook),
+            SourceKind::Python | SourceKind::IPython => None,
+        }
     }
 
+    /// The syntax to parse this module with. `PySourceType::Ipynb` means IPython
+    /// syntax, which does not imply that the module is a notebook.
     pub fn source_type(&self) -> PySourceType {
-        if self.is_notebook() {
-            PySourceType::Ipynb
-        } else {
-            PySourceType::Python
+        match &self.0.kind {
+            SourceKind::Python => PySourceType::Python,
+            SourceKind::IPython | SourceKind::Notebook(_) => PySourceType::Ipynb,
         }
     }
 }
@@ -317,6 +336,17 @@ mod tests {
             "shebang-based .py notebook is not an .ipynb notebook"
         );
         assert_eq!(module.source_type(), PySourceType::Python);
+    }
+
+    #[test]
+    fn test_ipython_module_is_not_a_notebook() {
+        let module = Module::ipython_from_key(
+            py_module("").key(),
+            Arc::new("!pwd\nawait f()\n".to_owned()),
+        );
+        assert_eq!(module.source_type(), PySourceType::Ipynb);
+        assert!(module.allows_top_level_await());
+        assert!(!module.is_notebook());
     }
 
     #[test]

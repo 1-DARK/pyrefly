@@ -1297,6 +1297,9 @@ pub(crate) struct Server {
     /// Whether to include comment section folding ranges (FoldingRangeKind::Region).
     /// Defaults to false.
     comment_folding_ranges: bool,
+    /// URI schemes whose text documents are parsed as IPython, from
+    /// `initializationOptions.ipythonUriSchemes`.
+    ipython_uri_schemes: Vec<String>,
     /// During a recheck with a committable transaction, we stream diagnostics to the client
     /// as files are validated. This field tracks the snapshot of open files that are
     /// eligible for streaming.
@@ -2333,7 +2336,12 @@ impl Server {
                 if self.uris_pending_close.lock().contains_key(uri.path()) {
                     telemetry_event.cancel_reason = Some(TelemetryCancelReason::PendingClose);
                 } else {
-                    let contents = Arc::new(LspFile::from_source(text, language_id.into()));
+                    let is_ipython = self
+                        .ipython_uri_schemes
+                        .iter()
+                        .any(|scheme| scheme == uri.scheme());
+                    let contents =
+                        Arc::new(LspFile::from_source(text, language_id.into(), is_ipython));
                     self.did_open(
                         ide_transaction_manager,
                         telemetry,
@@ -3249,6 +3257,16 @@ impl Server {
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
 
+        let ipython_uri_schemes = initialize_params
+            .initialization_options
+            .as_ref()
+            .and_then(|opts| opts.get("ipythonUriSchemes"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|scheme| scheme.as_str().map(str::to_owned))
+            .collect();
+
         let type_error_display_status_version = negotiate_type_error_display_status_version(
             initialize_params.initialization_options.as_ref(),
         );
@@ -3316,6 +3334,7 @@ impl Server {
             agent_session_id,
             agent_invocation_id,
             comment_folding_ranges,
+            ipython_uri_schemes,
             currently_streaming_diagnostics_for_handles: RwLock::new(None),
             diagnostic_markdown_support,
             type_error_display_status_version,

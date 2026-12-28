@@ -285,6 +285,16 @@ Set to `'verbose'` to enable LSP trace output in the console. Useful for debuggi
 
 Controls whether comment section folding ranges are included in the editor. When `true`, comments following the pattern `# Section Name ----` (with 4+ trailing dashes) create collapsible regions, similar to R's code section convention.
 
+<Since version="1.6.0">
+
+#### `pyrefly.ipythonUriSchemes`
+
+**Type:** array of strings &nbsp; **Default:** `[]`
+
+URI schemes of text documents to parse as IPython, so that they can contain magics (`%matplotlib inline`), shell commands (`!ls`), and top-level `await`. Notebooks are always parsed as IPython. Reload the window for changes to take effect.
+
+</Since>
+
 #### `python.defaultInterpreterPath`
 
 **Type:** string
@@ -297,13 +307,14 @@ When used with non-VSCode editors, the options above can also be configured by s
 
 The keys are the VSCode setting names with the leading `python.` stripped, so `python.pyrefly.typeCheckingMode` becomes `pyrefly.typeCheckingMode` and `python.analysis.importFormat` becomes `analysis.importFormat`. `analysis` is also accepted under `pyrefly` (`pyrefly.analysis.importFormat`) — the two are equivalent. Everything is optional; omitted keys keep their defaults.
 
-Two exceptions: `commentFoldingRanges` sits at the top level rather than under `pyrefly`, and `pyrefly.pyreflyExecutable` / `pyrefly.lspPath` / `pyrefly.lspArguments` / `pyrefly.trace.server` have no `initializationOptions` equivalent at all — they tell the VSCode extension how to launch the server, which your client already does itself.
+Two exceptions: `commentFoldingRanges` and `ipythonUriSchemes` sit at the top level rather than under `pyrefly`, and `pyrefly.pyreflyExecutable` / `pyrefly.lspPath` / `pyrefly.lspArguments` / `pyrefly.trace.server` have no `initializationOptions` equivalent at all — they tell the VSCode extension how to launch the server, which your client already does itself.
 
 The example shows the main settings and their default values:
 ```json
 {
   "pythonPath": "/usr/bin/python3",
   "commentFoldingRanges": false,
+  "ipythonUriSchemes": [],
   "analysis": {
     "diagnosticMode": "openFilesOnly",
     "importFormat": "absolute",

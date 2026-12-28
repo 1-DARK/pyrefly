@@ -102,7 +102,8 @@ impl OpenFiles {
 }
 
 impl LspFile {
-    /// Apply text edits while preserving the language ID; notebooks require their own updates.
+    /// Apply text edits while preserving the language ID and whether the source is IPython.
+    /// Notebooks require their own updates.
     pub(crate) fn apply_text_changes(
         &self,
         changes: Vec<TextDocumentContentChangeEvent>,
@@ -111,9 +112,11 @@ impl LspFile {
             Self::Source {
                 contents,
                 language_id,
+                is_ipython,
             } => Ok(Self::Source {
                 contents: Arc::new(apply_change_events(contents, changes)),
                 language_id: Arc::clone(language_id),
+                is_ipython: *is_ipython,
             }),
             Self::Notebook(_) => Err(anyhow!("Expected text file, but got notebook")),
         }
@@ -179,7 +182,7 @@ mod tests {
     use crate::state::notebook::LspNotebook;
 
     fn source(text: &str) -> LspFile {
-        LspFile::from_source(text.to_owned(), "python".to_owned())
+        LspFile::from_source(text.to_owned(), "python".to_owned(), false)
     }
 
     #[test]

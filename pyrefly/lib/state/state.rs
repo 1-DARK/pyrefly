@@ -2023,7 +2023,12 @@ impl<'a> Transaction<'a> {
             if self_error.is_some()
                 || match &file_contents {
                     FileContents::Source(code) => {
+                        old_load.module_info.source_type().is_ipynb()
+                            || code.as_str() != old_load.module_info.contents().as_str()
+                    }
+                    FileContents::IPython(code) => {
                         old_load.module_info.is_notebook()
+                            || !old_load.module_info.source_type().is_ipynb()
                             || code.as_str() != old_load.module_info.contents().as_str()
                     }
                     FileContents::Notebook(notebook) => {

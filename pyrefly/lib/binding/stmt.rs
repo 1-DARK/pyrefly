@@ -3313,7 +3313,7 @@ impl<'a> BindingsBuilder<'a> {
                 self.add_loop_exitpoint(LoopExit::Continue);
             }
             Stmt::IpyEscapeCommand(x) => {
-                if self.module_info.is_notebook() {
+                if self.module_info.source_type().is_ipynb() {
                     // No-op
                 } else {
                     self.error(

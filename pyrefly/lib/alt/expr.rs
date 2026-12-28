@@ -1811,7 +1811,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 self.specialize(&self.stdlib.slice_class_object(), elts, x.range(), errors)
             }
             Expr::IpyEscapeCommand(x) => {
-                if self.module().is_notebook() {
+                if self.module().source_type().is_ipynb() {
                     self.heap.mk_any_implicit()
                 } else {
                     self.error(

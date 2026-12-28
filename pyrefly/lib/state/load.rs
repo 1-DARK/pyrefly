@@ -36,6 +36,8 @@ use crate::state::state::TransactionTimingCounters;
 #[derive(Clone, Dupe, Debug, Eq, PartialEq)]
 pub enum FileContents {
     Source(Arc<String>),
+    /// IPython source that is not divided into cells, such as the input of a console.
+    IPython(Arc<String>),
     Notebook(Arc<Notebook>),
 }
 
@@ -52,6 +54,8 @@ pub(crate) enum LspFile {
     Source {
         contents: Arc<String>,
         language_id: Arc<str>,
+        /// Whether to parse `contents` as IPython rather than plain Python.
+        is_ipython: bool,
     },
     Notebook(Arc<LspNotebook>),
 }
@@ -65,16 +69,26 @@ impl LspFile {
         }
     }
 
-    pub(crate) fn from_source(source: String, language_id: String) -> Self {
+    pub(crate) fn from_source(source: String, language_id: String, is_ipython: bool) -> Self {
         Self::Source {
             contents: Arc::new(source),
             language_id: language_id.into(),
+            is_ipython,
         }
     }
 
     pub(crate) fn to_file_contents(&self) -> FileContents {
         match self {
-            Self::Source { contents, .. } => FileContents::Source(Arc::clone(contents)),
+            Self::Source {
+                contents,
+                is_ipython: true,
+                ..
+            } => FileContents::IPython(Arc::clone(contents)),
+            Self::Source {
+                contents,
+                is_ipython: false,
+                ..
+            } => FileContents::Source(Arc::clone(contents)),
             Self::Notebook(notebook) => {
                 FileContents::Notebook(Arc::clone(notebook.ruff_notebook()))
             }
@@ -169,6 +183,7 @@ impl Load {
     ) -> Self {
         let module_info = match file_contents {
             FileContents::Source(code) => Module::from_key(key, code),
+            FileContents::IPython(code) => Module::ipython_from_key(key, code),
             FileContents::Notebook(notebook) => Module::notebook_from_key(key, notebook),
         };
         let load_errors = ErrorCollector::new(module_info.dupe(), error_style);
