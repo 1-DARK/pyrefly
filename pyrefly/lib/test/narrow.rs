@@ -315,6 +315,84 @@ def f(x: str | None):
 );
 
 testcase!(
+    test_comparison_narrows_right_operand,
+    r#"
+from typing import assert_type, Literal
+def f(x: Literal[0, 1], y: str | None, t: tuple[int] | tuple[int, int], z: int | str):
+    if 0 == x:
+        assert_type(x, Literal[0])
+    else:
+        assert_type(x, Literal[1])
+    if None is not y:
+        assert_type(y, str)
+    else:
+        assert_type(y, None)
+    if 1 == len(t):
+        assert_type(t, tuple[int])
+    if int == type(z):
+        assert_type(z, int)
+    if 1 < len(t):
+        assert_type(t, tuple[int, int])
+    else:
+        assert_type(t, tuple[int])
+def g(x: Literal[0, 1], y: Literal[0]):
+    if y != x:
+        assert_type(x, Literal[1])
+    "#,
+);
+
+testcase!(
+    test_comparison_of_two_type_calls,
+    r#"
+from typing import assert_type
+def f(x: int | str, y: int):
+    if type(x) is type(y):
+        assert_type(x, int)
+    if type(y) == type(x):
+        assert_type(x, int)
+class C:
+    def __init__(self, v: int) -> None:
+        self.v = v
+    def __eq__(self, other: object) -> bool:
+        if type(other) is type(self):
+            return self.v == other.v
+        return NotImplemented
+    "#,
+);
+
+testcase!(
+    test_comparison_keeps_class_on_right,
+    r#"
+from typing import Any, reveal_type
+def f(x: int | Any, cls: type, t: type[Any]):
+    if type(x) is str:
+        reveal_type(str)  # E: revealed type: type[str]
+    if cls is str:
+        reveal_type(str)  # E: revealed type: type[str]
+    if t is int:
+        reveal_type(int)  # E: revealed type: type[int]
+    "#,
+);
+
+testcase!(
+    test_negated_comparison_of_two_attributes_of_one_name,
+    r#"
+from typing import Final, Literal, assert_type
+class C:
+    A: Final = "a"
+    state: Literal["a", "b"]
+    def f(self) -> None:
+        if self.state != self.A:
+            return
+        assert_type(self.state, Literal["a"])
+    def g(self) -> None:
+        if self.state == self.A:
+            return
+        assert_type(self.state, Literal["b"])
+    "#,
+);
+
+testcase!(
     test_is_not_none_type,
     r#"
 from typing import assert_type
@@ -7520,10 +7598,11 @@ def f(xs: list[float], flag: bool | None, box: Box) -> None:
 "#,
 );
 
-// `a < b < c` is `a < b and b < c`, so each comparison narrows its own left operand, and the
-// earlier operands that `is`, or `is` and `==`, chain to it are the same object, or equal to it.
+// `a < b < c` is `a < b and b < c`, so each comparison narrows its own operands, and the
+// earlier operands that `is`, or `is` and `==`, chain to a right operand are the same object as
+// it, or equal to it.
 testcase!(
-    test_chained_comparison_narrows_each_left_operand,
+    test_chained_comparison_narrows_operands_of_each_comparison,
     r#"
 from typing import Literal, assert_type
 def length(t: tuple[()] | tuple[int], n: Literal[0, 1]) -> None:
@@ -7532,7 +7611,7 @@ def length(t: tuple[()] | tuple[int], n: Literal[0, 1]) -> None:
         assert_type(n, Literal[1])
 def length_in_middle(t: tuple[()] | tuple[int] | tuple[int, int]) -> None:
     if 0 < len(t) <= 1:
-        assert_type(t, tuple[()] | tuple[int])
+        assert_type(t, tuple[int])
 def is_not(x: bool | None, y: Literal[True]) -> None:
     if x is not None is not y:  # E: Identity comparison `None is not True` is always True
         assert_type(x, bool)

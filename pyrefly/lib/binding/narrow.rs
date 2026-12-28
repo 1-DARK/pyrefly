@@ -6,6 +6,7 @@
  */
 
 use std::fmt;
+use std::iter;
 use std::mem;
 use std::mem::Discriminant;
 use std::sync::Arc;
@@ -1227,34 +1228,58 @@ impl NarrowOps {
         Self::from_expr_helper(builder, test, StoredConditions::Expand(SmallSet::new()))
     }
 
-    /// The narrows of one comparison, `left cmp_op right`: of `left`, or of the argument of a
-    /// `len()`, `type()` or `getattr()` call in `left`, and, for a string literal `in` a mapping,
-    /// of the mapping.
+    /// The narrows of one comparison, `left cmp_op right`. Except for `in` and `not in`, the
+    /// comparison is equivalent to its mirror image, such as `right > left` for `left < right`,
+    /// so it narrows both operands, each by the other.
     fn from_comparison(
         builder: &BindingsBuilder,
         left: &Expr,
         cmp_op: CmpOp,
         right: &Expr,
     ) -> Self {
-        let mut left = left;
-        // If the left expression is a call to `getattr()` we store attribute name and default
-        let mut getattr_name = None;
-        let mut special_export = None;
-        // If the left expression is a call to `len()` or `type()`, we're narrowing the first argument
-        if let Expr::Call(ExprCall {
-            func, arguments, ..
-        }) = left
-            && arguments.args.len() == 1
-            && arguments.keywords.is_empty()
-        {
-            special_export = builder.as_special_export(func);
-            if matches!(
-                special_export,
-                Some(SpecialExport::Len | SpecialExport::BuiltinsType)
-            ) {
-                left = &arguments.args[0];
+        let mut narrow_ops = Self::new();
+        let mirrored_op = match cmp_op {
+            CmpOp::Eq | CmpOp::NotEq | CmpOp::Is | CmpOp::IsNot => Some(cmp_op),
+            CmpOp::Lt => Some(CmpOp::Gt),
+            CmpOp::LtE => Some(CmpOp::GtE),
+            CmpOp::Gt => Some(CmpOp::Lt),
+            CmpOp::GtE => Some(CmpOp::LtE),
+            CmpOp::In | CmpOp::NotIn => None,
+        };
+        let mirrored = mirrored_op.map(|op| (right, op, left));
+        for (left, cmp_op, right) in iter::once((left, cmp_op, right)).chain(mirrored) {
+            if let Some((subject, op)) = Self::directed_comparison(builder, left, cmp_op, right) {
+                // Each narrow alone is equivalent to the comparison, so unlike `and_all`, this
+                // adds no placeholders, which would block narrowing when the comparison fails.
+                // It keeps only the first narrow of a name, as in `self.x == self.y`, because
+                // two narrows combined with `and` negate to an `or`, which narrows neither.
+                for (name, narrow) in Self::from_single_narrow_op(subject, op, right.range()).0 {
+                    narrow_ops.0.entry(name).or_insert(narrow);
+                }
             }
         }
+        narrow_ops
+    }
+
+    /// The narrow of `left cmp_op right` read in one direction: of `left`, or of the argument of
+    /// a `len()`, `type()` or `getattr()` call in `left`, or, for a string literal `in` a
+    /// mapping, of the mapping.
+    fn directed_comparison<'a>(
+        builder: &BindingsBuilder,
+        left: &'a Expr,
+        cmp_op: CmpOp,
+        right: &'a Expr,
+    ) -> Option<(&'a Expr, AtomicNarrowOp)> {
+        // If the left expression is a call to `len()` or `type()`, we're narrowing its argument.
+        let (mut left, mut special_export) = match Self::len_or_type_call(builder, left) {
+            Some((special_export, arg)) => (arg, Some(special_export)),
+            // In `C is type(x)` or `n == len(x)`, the mirrored direction narrows `x`. `C` and `n`
+            // are only what `x` is compared with, so they are not narrowed by the call's result.
+            None if Self::len_or_type_call(builder, right).is_some() => return None,
+            None => (left, None),
+        };
+        // If the left expression is a call to `getattr()` we store attribute name and default
+        let mut getattr_name = None;
         // If we have something like `getattr(x, "attr") != None` or `getattr(x, "attr", None) is not None`
         // we can perform a `hasattr(x, "attr")` narrow.
         if let Expr::Call(ExprCall {
@@ -1271,7 +1296,6 @@ impl NarrowOps {
                 getattr_name = Some(Name::new(value.to_string()));
             }
         }
-        let range = right.range();
         let op = match (cmp_op, special_export) {
             (CmpOp::Is | CmpOp::Eq, Some(SpecialExport::BuiltinsType)) => {
                 AtomicNarrowOp::TypeEq(right.clone())
@@ -1285,7 +1309,7 @@ impl NarrowOps {
             {
                 AtomicNarrowOp::HasAttr(attr.clone())
             }
-            (_, Some(SpecialExport::GetAttr)) => return Self::new(),
+            (_, Some(SpecialExport::GetAttr)) => return None,
             (CmpOp::Is, None) => AtomicNarrowOp::Is(right.clone()),
             (CmpOp::IsNot, None) => AtomicNarrowOp::IsNot(right.clone()),
             (CmpOp::Eq, Some(SpecialExport::Len)) => AtomicNarrowOp::LenEq(right.clone()),
@@ -1309,13 +1333,33 @@ impl NarrowOps {
                 } else {
                     AtomicNarrowOp::NotHasKey(key)
                 };
-                return Self::from_single_narrow_op(right, op, range);
+                return Some((right, op));
             }
             (CmpOp::In, None) => AtomicNarrowOp::In(right.clone()),
             (CmpOp::NotIn, None) => AtomicNarrowOp::NotIn(right.clone()),
-            _ => return Self::new(),
+            _ => return None,
         };
-        Self::from_single_narrow_op(left, op, range)
+        Some((left, op))
+    }
+
+    /// The function and argument of `expr` if it is a call to `len()` or `type()` with one
+    /// argument.
+    fn len_or_type_call<'a>(
+        builder: &BindingsBuilder,
+        expr: &'a Expr,
+    ) -> Option<(SpecialExport, &'a Expr)> {
+        if let Expr::Call(ExprCall {
+            func, arguments, ..
+        }) = expr
+            && let [arg] = &*arguments.args
+            && arguments.keywords.is_empty()
+            && let Some(special_export @ (SpecialExport::Len | SpecialExport::BuiltinsType)) =
+                builder.as_special_export(func)
+        {
+            Some((special_export, arg))
+        } else {
+            None
+        }
     }
 
     fn from_expr_helper<'a>(
@@ -1334,7 +1378,7 @@ impl NarrowOps {
                 operands,
             }) => {
                 // `a < b < c` is `a < b and b < c`, with `b` evaluated once, so each comparison
-                // narrows its own left operand. A comparison that narrows nothing is still a test
+                // narrows its own operands. A comparison that narrows nothing is still a test
                 // that may fail, which `and_all` records for the names the others narrow.
                 let mut comparisons = cmp_ops.iter().enumerate().map(|(i, cmp_op)| {
                     let right = &operands[i + 1];
