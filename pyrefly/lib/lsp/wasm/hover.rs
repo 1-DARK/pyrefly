@@ -52,6 +52,7 @@ use ruff_python_ast::ExprContext;
 use ruff_python_ast::Identifier;
 use ruff_python_ast::ModModule;
 use ruff_python_ast::Stmt;
+use ruff_python_ast::StmtFunctionDef;
 use ruff_python_ast::UnaryOp;
 use ruff_python_ast::name::Name;
 use ruff_python_ast::token::Token;
@@ -1610,6 +1611,54 @@ fn inherited_method_docstring(
     })
 }
 
+/// `def` statement whose name is at `name_range` in `ast`
+fn find_function_def(ast: &ModModule, name_range: TextRange) -> Option<&StmtFunctionDef> {
+    for node in Ast::locate_node(ast, name_range.start()) {
+        if let AnyNodeRef::StmtFunctionDef(func) = node
+            && func.name.range() == name_range
+        {
+            return Some(func);
+        }
+    }
+    None
+}
+
+/// when Python sets `__doc__`to the wrapper's docstring, returns the wrapper's docstring in that case, otherwise `None`
+fn decorator_wrapper_docstring(
+    transaction: &Transaction<'_>,
+    handle: &Handle,
+    type_: &Type,
+    definition: &FindDefinitionItemWithDocstring,
+) -> Option<Docstring> {
+    // in case the wrapper is decorated with `functools.wraps`, Python copies the original docstrings
+    let metadata = type_.toplevel_func_metadata()?;
+    if metadata.flags.wrapped.is_some() {
+        return None;
+    }
+
+    // hovered type is the function after decoration, find where it is defined
+    let func_def_id = metadata.kind.as_func_def_id()?;
+    let env = transaction.type_env(handle);
+    let qname = &func_def_id.def(&env).qname;
+
+    // if it is the hovered `def` itself, the decorator did not replace it
+    let same_file = qname.module_path() == definition.module.path();
+    let same_def = qname.range() == definition.definition_range;
+    if same_file && same_def {
+        return None;
+    }
+
+    // only a `def` with decorators can be replaced by a wrapper
+    let hovered_ast = transaction.get_ast_or_parse_module(handle, &definition.module);
+    let hovered_def = find_function_def(&hovered_ast, definition.definition_range)?;
+    if hovered_def.decorator_list.is_empty() {
+        return None;
+    }
+
+    // else show the wrapper's own docstring
+    docstring_for_func_def(transaction, handle, func_def_id).and_then(nonempty_docstring)
+}
+
 pub(crate) fn get_hover(
     transaction: &Transaction<'_>,
     handle: &Handle,
@@ -1811,6 +1860,9 @@ pub(crate) fn get_hover_with_verbosity(
                 Some(Docstring(doc_ranges.docstring()?, interface.module))
             })
     });
+    let wrapper_docstring = definition
+        .as_ref()
+        .and_then(|item| decorator_wrapper_docstring(transaction, handle, &type_, item));
     let hover_constructor_dunder = definition
         .as_ref()
         .is_some_and(|item| is_constructor_dunder(item.display_name.as_deref()));
@@ -1842,6 +1894,7 @@ pub(crate) fn get_hover_with_verbosity(
         .as_ref()
         .and_then(|(selected, _)| docstring_for_func_def(transaction, handle, selected))
         .and_then(nonempty_docstring)
+        .or(wrapper_docstring)
         .or_else(|| interface_docstring.and_then(nonempty_docstring))
         .or_else(|| fallback_docstring.and_then(nonempty_docstring))
         .or_else(|| {
