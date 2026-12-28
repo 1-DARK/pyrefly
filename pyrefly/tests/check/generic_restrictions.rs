@@ -2383,3 +2383,19 @@ class C[T: (A, int)]: ...
 def f(c: C[foo.A]): ...  # E: Expected one of constraints `main.A`, `int` of type variable `T`, got `foo.A`
     "#,
 );
+
+testcase!(
+    test_rejected_hint_does_not_bound_outer_call,
+    r#"
+from typing import assert_type
+class A: ...
+class B: ...
+class Box[T]:
+    x: list[T]
+def bounded[U: Box[A] | Box[B]](x: U) -> U: ...
+def same[T](x: Box[T]) -> Box[T]: ...
+def test(a: Box[A], b: Box[B]) -> None:
+    assert_type(bounded(same(a)), Box[A])
+    assert_type(bounded(same(b)), Box[B])
+"#,
+);

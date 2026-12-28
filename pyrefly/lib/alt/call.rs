@@ -3337,6 +3337,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             if !call_errors_no_hint.has_hard()
                 && let Some((callable, self_obj)) = retry_input
             {
+                let snapshot = self.solver().snapshot_reachable_vars(
+                    &hint
+                        .iter()
+                        .flat_map(|hint| hint.types())
+                        .collect::<Vec<_>>(),
+                );
                 let mut ctor_targs_with_hint = ctor_targs.as_ref().map(|x| (**x).clone());
                 let arg_errors_with_hint = self.error_collector();
                 let call_errors_with_hint = self.error_collector();
@@ -3365,6 +3371,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         res_with_hint,
                     )
                 } else {
+                    // A hint that does not fit must not bound the variables in it.
+                    self.solver().restore_vars(snapshot);
                     (
                         ctor_targs_no_hint,
                         call_errors_no_hint,
