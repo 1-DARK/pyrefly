@@ -6481,7 +6481,6 @@ fn test_edit_after_cancelled_run_invalidates_readers_of_missing_name() {
 
 /// `bar` loses `x` in the same check in which `new_reader` first reads it.
 #[test]
-#[should_panic(expected = "`new_reader` differs from a clean check")]
 fn test_name_removed_from_lazy_module_invalidates_new_reader() {
     let mut i = Incremental::single_threaded(&["foo", "bar", "old_reader", "new_reader"]);
     i.set("foo", "x: int = 1");

@@ -1464,8 +1464,9 @@ impl Solutions {
     /// exist — e.g., the module was previously only computed up to Answers and is
     /// now computed to Solutions for the first time.
     ///
-    /// If a calculation in old answers was never forced, we skip it — nothing
-    /// could have depended on it, so there's no change to propagate.
+    /// If a calculation in old answers was never forced, a change to its value is
+    /// skipped, because nothing could have read it. A removed key is always reported,
+    /// because a module can depend on the existence of a name without reading its value.
     pub(crate) fn changed_exports_vs_answers(
         &self,
         old_answers: &Answers,
@@ -1506,6 +1507,13 @@ impl Solutions {
                         // Key didn't exist in old bindings — new export, treat as changed.
                         k.add_changed_answer(None, Some(new_val), ctx, changed);
                     }
+                }
+            }
+
+            for idx in old_bindings.keys::<K>() {
+                let k = old_bindings.idx_to_key(idx);
+                if !new_solutions.contains_key(k) {
+                    k.add_changed_answer(old_answers.get_idx::<K>(idx), None, ctx, changed);
                 }
             }
         }
