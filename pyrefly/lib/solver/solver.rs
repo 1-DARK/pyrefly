@@ -1837,6 +1837,11 @@ impl Solver {
             if !can_absorb(&first) || !can_absorb(&bound) {
                 let _ = is_subset(&bound, &first); // Ignore the result, just pin vars
                 None
+            } else if bound == first {
+                // An identical bound is absorbed as is. Checking it against its materialization
+                // instead would compare every nested invariant type argument in both
+                // directions, which doubles the work at each level of nesting.
+                Some(first)
             } else if is_subset(&bound.materialize(env), &first).is_ok() {
                 // `bound <: first`: lower bounds keep `first` (the supertype), upper
                 // bounds keep `bound` (the subtype).

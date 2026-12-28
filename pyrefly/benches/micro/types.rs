@@ -282,6 +282,38 @@ result: Base[object] = {expression}
     )
 }
 
+/// Single-key dict displays nested `depth` deep through `f(x: dict[str, T]) -> dict[str, T]`, with
+/// a gradual leaf, under a gradual hint. Each call's type variable receives the same nested lower
+/// bound twice: from the display inferred under the parameter type, and from the argument check.
+/// The erroring cases call `to_bad` wrongly at the leaf (`bad_level` 0), pass `f` an extra argument
+/// at level `bad_level`, or give the whole expression a hint it does not fit (`hint`).
+fn nested_generic_dict_displays(depth: usize, bad_level: Option<usize>, hint: &str) -> String {
+    let leaf_call = if bad_level == Some(0) {
+        "to_bad()"
+    } else {
+        "to_bad(1)"
+    };
+    let mut expression = format!(r#"{{"k": a, "j": {leaf_call}}}"#);
+    for level in 1..=depth {
+        let extra = if bad_level == Some(level) { ", 1" } else { "" };
+        expression = format!(r#"f({{"k": {expression}}}{extra})"#);
+    }
+    format!(
+        r#"
+from typing import Any
+
+class Bad: ...
+
+def to_bad(x: object) -> Bad: ...
+
+def f[T](x: dict[str, T]) -> dict[str, T]: ...
+
+def g(a: Any) -> None:
+    x: {hint} = {expression}
+"#
+    )
+}
+
 /// Repeated contextual attempts check each child against the same union hint.
 fn nested_init_only_constructor_hints(depth: usize, value_type: &str, callbacks: bool) -> String {
     let callback = if callbacks { "lambda arg: None, " } else { "" };
@@ -660,6 +692,19 @@ def f(value: int | str) -> None:
         nested_generic_constructor_soft_error(12),
         1,
     );
+    for (case, bad_level, hint) in [
+        ("", None, "dict[str, Any]"),
+        ("_wrong_leaf", Some(0), "dict[str, Any]"),
+        ("_wrong_middle", Some(8), "dict[str, Any]"),
+        ("_wrong_outer", None, "int"),
+    ] {
+        measure(
+            c,
+            &format!("nested_generic_dict_displays{case}_16"),
+            nested_generic_dict_displays(16, bad_level, hint),
+            usize::from(!case.is_empty()),
+        );
+    }
     for depth in [8, 12] {
         measure(
             c,
