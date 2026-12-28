@@ -4627,14 +4627,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             return false;
         }
 
-        // These frameworks use a nested `Meta` class for configuration, and child classes
-        // define their own `Meta` without inheriting from the parent's `Meta`.
-        if (class_metadata.is_django_model()
-            || class_metadata.is_marshmallow_schema()
-            || class_metadata.is_factory_boy_factory()
-            || class_metadata.is_django_rest_framework_model_serializer())
-            && field_name.as_str() == "Meta"
-        {
+        if class_metadata.uses_nested_meta_config() && field_name.as_str() == "Meta" {
             return false;
         }
 

@@ -345,6 +345,15 @@ impl ClassMetadata {
             == Some(DjangoRestFrameworkSerializerKind::ModelSerializer)
     }
 
+    /// Whether the class belongs to a framework that uses a nested `Meta` class for configuration.
+    /// Child classes define their own `Meta` without inheriting from the parent's `Meta`.
+    pub(crate) fn uses_nested_meta_config(&self) -> bool {
+        self.is_django_model()
+            || self.is_marshmallow_schema
+            || self.is_factory_boy_factory
+            || self.is_django_rest_framework_model_serializer()
+    }
+
     /// Whether this class is a metaclass (i.e., a subclass of `type`).
     pub(crate) fn is_metaclass(&self) -> bool {
         self.is_metaclass
