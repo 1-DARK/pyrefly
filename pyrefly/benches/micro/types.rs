@@ -256,6 +256,28 @@ fn overload_resolution(overloads: usize, calls: usize) -> String {
     src
 }
 
+/// `overloads` `@overload` signatures whose inputs pair a class with a protocol that the other
+/// classes lack a member of, so every pair of signatures has disjoint inputs and incompatible
+/// returns. Exercises the overload consistency checks, which compare every pair of signatures;
+/// no errors.
+fn overload_consistency(overloads: usize) -> String {
+    let mut src = String::from("from typing import Protocol, overload\n");
+    for i in 0..overloads {
+        let _ = writeln!(
+            src,
+            "class Foo{i}:\n    def __len__(self) -> int: ...\n    def bar{i}(self) -> int: ...\nclass HasBar{i}(Protocol):\n    def __len__(self) -> int: ...\n    def bar{i}(self) -> int: ..."
+        );
+    }
+    for i in 0..overloads {
+        let _ = writeln!(
+            src,
+            "@overload\ndef baz(x: Foo{i} | HasBar{i}, y: list[Foo{i}]) -> Foo{i}: ..."
+        );
+    }
+    src.push_str("def baz(x, y): return x\n");
+    src
+}
+
 /// Each layer pushes `Base[object]` inward. Treating the leaf's soft diagnostic as
 /// a failed contextual attempt makes every layer retry, producing exponential work.
 fn nested_generic_constructor_soft_error(depth: usize) -> String {
@@ -650,6 +672,7 @@ fn overloads(c: &mut Criterion) {
         overload_resolution(10, 20),
         1,
     );
+    measure(c, "overload_consistency_64", overload_consistency(64), 0);
 }
 
 fn nested_generic_constructor(c: &mut Criterion) {
