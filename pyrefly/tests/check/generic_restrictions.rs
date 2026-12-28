@@ -2145,6 +2145,21 @@ def f[T: A](x: T, cls: type[T]) -> None:
 );
 
 testcase!(
+    test_value_of_type_var_bounded_by_enum,
+    r#"
+from enum import Enum
+from typing import Literal, assert_type
+
+class Color(Enum):
+    RED = 1
+    BLUE = 2
+
+def f[T: Color](x: T) -> None:
+    assert_type(x.value, Literal[1, 2])
+"#,
+);
+
+testcase!(
     test_binop_on_two_typevars_after_narrow_one,
     r#"
 from typing import reveal_type

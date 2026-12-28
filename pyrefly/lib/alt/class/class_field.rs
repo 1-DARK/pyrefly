@@ -6046,16 +6046,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         upper_bound: &ClassType,
         name: &Name,
     ) -> Option<FoundClassAttribute> {
-        self.get_class_member_with_defining_class(upper_bound.class_object(), name)
-            .map(|member| {
-                FoundClassAttribute::declared(
-                    self.as_instance_attribute(
-                        name,
-                        member.value.as_ref(),
-                        &Instance::of_type_var(quantified, upper_bound),
-                    ),
-                    member.defining_class,
-                )
+        let metadata = self.get_metadata_for_class(upper_bound.class_object());
+        self.special_case_enum_attr_lookup(upper_bound, None, metadata, name)
+            .or_else(|| {
+                let instance = Instance::of_type_var(quantified, upper_bound);
+                self.get_member_as_instance_attribute(upper_bound, name, &instance)
             })
     }
 
