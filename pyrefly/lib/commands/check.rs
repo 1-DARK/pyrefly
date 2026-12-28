@@ -132,9 +132,8 @@ pub struct CheckResult {
     pub legacy_errors: Vec<LegacyError>,
     /// Number of CLI-visible diagnostics, including those beyond `legacy_errors`.
     pub error_count: usize,
-    /// Errors that ignore comments or a baseline suppress. `None` when the check did not
-    /// report them.
-    pub suppressed_counts: Option<Vec<SuppressedCount>>,
+    /// Errors that ignore comments or a baseline suppress.
+    pub suppressed_counts: Vec<SuppressedCount>,
     /// Number of files (modules) that were checked.
     pub checked_file_count: usize,
 }
@@ -154,7 +153,7 @@ impl CheckResult {
         Self {
             legacy_errors: LegacyErrors::from_errors(relative_to, logged).errors,
             error_count: errors.len(),
-            suppressed_counts: Some(SuppressedCount::from_suppressed(relative_to, suppressed)),
+            suppressed_counts: SuppressedCount::from_suppressed(relative_to, suppressed),
             checked_file_count,
         }
     }
