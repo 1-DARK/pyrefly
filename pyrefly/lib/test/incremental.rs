@@ -6423,7 +6423,6 @@ fn test_new_of_class_with_changed_type_parameters() {
 /// `Solutions`. The next edit does not change its type again, but `bar` still has to be rechecked,
 /// because it read the `int`.
 #[test]
-#[should_panic(expected = "`bar` differs from a clean check")]
 fn test_edit_after_cancelled_run_invalidates_readers_of_first_version() {
     let mut i = Incremental::single_threaded(&["foo", "bar", "trigger"]);
     i.set("foo", "x: int = 1");
@@ -6460,6 +6459,23 @@ fn test_edit_after_cancelled_run_invalidates_readers_of_cancelled_version() {
         ],
         "bar",
         &[("foo", "x: int = 1")],
+    );
+}
+
+/// `foo` loses `x` and gets it back with another type, but `bar` read the version without `x`
+/// before the first run was cancelled.
+#[test]
+fn test_edit_after_cancelled_run_invalidates_readers_of_missing_name() {
+    let mut i = Incremental::single_threaded(&["foo", "bar"]);
+    i.set("foo", "x: int = 1");
+    i.set("bar", "from foo import x");
+    i.unchecked(&["bar"]);
+    i.check_after_cancelled_run(
+        &["bar"],
+        // `bar` is set first, so it reads `foo`, and then cancels the run before `foo` is solved.
+        &[("bar", "from foo import x\ny = 1"), ("foo", "")],
+        "bar",
+        &[("foo", "x: str = ''")],
     );
 }
 

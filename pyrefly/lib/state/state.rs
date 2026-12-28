@@ -891,9 +891,22 @@ impl ModuleDep {
     }
 }
 
-/// Pre-rebuild data saved for diffing at the Solutions step.
-/// Populated during `clean()`, consumed during `demand()` at Solutions.
+/// What other modules may have read from a module before it was rebuilt, saved for diffing at the
+/// Solutions step. Populated during `clean()`, consumed during `demand()` at Solutions.
 #[derive(Debug, Default)]
+enum ReadVersions {
+    /// No version that is not yet compared with the new solutions.
+    #[default]
+    None,
+    /// One version.
+    One(OldData),
+    /// More than one version, because a cancelled run left the module unsolved after others could
+    /// read it. The versions are not kept, so everything that read the module is invalidated.
+    Many,
+}
+
+/// The data of one version of a module.
+#[derive(Debug)]
 pub(crate) struct OldData {
     pub(crate) exports: Option<Arc<Exports>>,
     pub(crate) answers: Option<Arc<Answers>>,
@@ -932,9 +945,7 @@ struct ModuleDataMut {
     handle: Handle,
     config: RwLock<ArcId<ConfigFile>>,
     state: ModuleStateMut,
-    /// Pre-rebuild data saved for diffing at the Solutions step.
-    /// Populated during `clean()`, consumed during `demand()` at Solutions.
-    old: Mutex<OldData>,
+    old: Mutex<ReadVersions>,
     /// Import resolution cache: module names from import statements → resolved handles.
     /// Only contains deps that were resolved via `find_import`.
     imports: RwLock<Arc<HashMap<ModuleName, FindingOrError<Handle>, BuildNoHash>>>,
@@ -1991,7 +2002,15 @@ impl<'a> Transaction<'a> {
             let deps = mem::take(&mut *deps_lock);
             *module_data.django_model_modules.write() = None;
             *module_data.django_settings_module.write() = None;
-            guard.rebuild(clear_ast, self.read_token(), &mut module_data.old.lock());
+            let version = guard.rebuild(clear_ast, self.read_token());
+            // Other modules read at least the Exports, so without them nothing read this version.
+            if version.exports.is_some() {
+                let mut old = module_data.old.lock();
+                *old = match *old {
+                    ReadVersions::None => ReadVersions::One(version),
+                    ReadVersions::One(_) | ReadVersions::Many => ReadVersions::Many,
+                };
+            }
             for dep_handle in deps.keys() {
                 let mut rdeps = self.get_module(dep_handle).rdeps.lock();
                 let removed = Arc::make_mut(&mut rdeps).remove(&module_data.handle);
@@ -2346,48 +2365,51 @@ impl<'a> Transaction<'a> {
             // saved during reset_for_rebuild().
             let mut changed = ModuleChanges::default();
             if todo == Step::Solutions {
-                // Take old step data saved during clean/rebuild.
-                let mut old = module_data.old.lock();
-                let old_exports = old.exports.take();
-                let old_answers = old.answers.take();
-                let old_solutions = old.solutions.take();
-                drop(old);
+                // Take the old versions first, so that the lock is not held while diffing.
+                let old = mem::take(&mut *module_data.old.lock());
+                match old {
+                    ReadVersions::None => {}
+                    ReadVersions::Many => changed.0.wildcard = true,
+                    ReadVersions::One(old) => {
+                        let new_exports = module_data
+                            .state
+                            .get_exports(self.read_token())
+                            .expect("exports must exist after computing Solutions");
+                        let new_solutions = module_data
+                            .state
+                            .get_solutions(self.read_token())
+                            .expect("solutions must exist after computing Solutions");
 
-                // Exports diffing: compare old vs new exports.
-                if let Some(old_exp) = old_exports {
-                    let new_exports = module_data
-                        .state
-                        .get_exports(self.read_token())
-                        .expect("exports must exist after computing Solutions");
-                    old_exp.changed_exports(&new_exports, ctx.lookup, &mut changed);
-                }
+                        // Exports diffing: compare old vs new exports.
+                        if let Some(old_exports) = old.exports {
+                            old_exports.changed_exports(&new_exports, ctx.lookup, &mut changed);
+                        }
 
-                // Solutions diffing: compare old vs new solutions.
-                let new_solutions = module_data
-                    .state
-                    .get_solutions(self.read_token())
-                    .expect("solutions must exist after computing Solutions");
-                // Class rows: the fields each class declares and its definition facts, which other
-                // modules read from the row rather than through an exported key. Without old
-                // answers or solutions, no module could have read them.
-                let old_metadata = match (&old_solutions, &old_answers) {
-                    (Some(solutions), _) => Some(solutions.metadata().dupe()),
-                    (None, Some(answers)) => Some(answers.bindings().metadata().dupe()),
-                    (None, None) => None,
-                };
-                if let Some(old_metadata) = old_metadata {
-                    for (class, change) in old_metadata.changed_class_rows(new_solutions.metadata())
-                    {
-                        changed.add_class_row(class, change);
+                        // Class rows: the fields each class declares and its definition facts,
+                        // which other modules read from the row rather than through an exported
+                        // key. Without old answers or solutions, no module could have read them.
+                        let old_metadata = match (&old.solutions, &old.answers) {
+                            (Some(solutions), _) => Some(solutions.metadata().dupe()),
+                            (None, Some(answers)) => Some(answers.bindings().metadata().dupe()),
+                            (None, None) => None,
+                        };
+                        if let Some(old_metadata) = old_metadata {
+                            for (class, change) in
+                                old_metadata.changed_class_rows(new_solutions.metadata())
+                            {
+                                changed.add_class_row(class, change);
+                            }
+                        }
+
+                        // Solutions diffing: compare old vs new solutions.
+                        if let Some(old_solutions) = old.solutions {
+                            old_solutions.changed_exports(&new_solutions, &mut changed);
+                        } else if let Some(old_answers) = old.answers {
+                            // The old version was computed to Answers but not Solutions.
+                            // Diff new solutions against its answers.
+                            new_solutions.changed_exports_vs_answers(&old_answers, &mut changed);
+                        }
                     }
-                }
-                if let Some(old_sol) = old_solutions {
-                    old_sol.changed_exports(&new_solutions, &mut changed);
-                } else if let Some(old_ans) = old_answers {
-                    // Old solutions were None but old exports existed — module
-                    // was previously computed to Answers but not Solutions.
-                    // Diff new solutions against old answers.
-                    new_solutions.changed_exports_vs_answers(&old_ans, &mut changed);
                 }
             }
             if !changed.is_empty() {

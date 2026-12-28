@@ -432,9 +432,11 @@ impl CleanGuard<'_> {
     /// `current_step`.
     ///
     /// `clear_ast`: if true, also clear the AST (e.g., load contents changed).
-    pub(crate) fn rebuild(&self, clear_ast: bool, token: ReadToken<'_>, old: &mut OldData) {
+    ///
+    /// Returns the data of the version being replaced, for later diffing.
+    pub(crate) fn rebuild(&self, clear_ast: bool, token: ReadToken<'_>) -> OldData {
         let now = token.now();
-        self.writer().reset_for_rebuild(token, clear_ast, old);
+        let old = self.writer().reset_for_rebuild(token, clear_ast);
 
         // Atomically set computed = now and clear all dirty flags.
         //
@@ -460,6 +462,7 @@ impl CleanGuard<'_> {
         // Any reader that subsequently observes `checked == now` via
         // acquire-load is guaranteed to see all the writes above.
         self.writer().set_checked(token);
+        old
     }
 
     /// Finish clean without rebuild: module was not actually dirty.

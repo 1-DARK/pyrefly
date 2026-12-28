@@ -585,26 +585,23 @@ impl StepsWriter<'_> {
 
     /// Reset steps for recomputation. Optionally clears AST, always clears
     /// exports/answers/solutions (returning them as `OldData` for later diffing).
-    pub(crate) fn reset_for_rebuild(
-        &self,
-        token: ReadToken<'_>,
-        clear_ast: bool,
-        old: &mut OldData,
-    ) {
+    pub(crate) fn reset_for_rebuild(&self, token: ReadToken<'_>, clear_ast: bool) -> OldData {
         let steps = self.0;
         assert!(
             !steps.is_checked(token.now),
             "a module is reset only before it is checked in the current epoch"
         );
         // SAFETY: as in `StepsWriter::store_load`.
-        unsafe {
+        let old = unsafe {
             if clear_ast {
                 drop(steps.ast.remove(&steps.reclaim));
             }
-            old.exports = steps.exports.remove(&steps.reclaim);
-            old.answers = steps.answers.remove(&steps.reclaim);
-            old.solutions = steps.solutions.remove(&steps.reclaim);
-        }
+            OldData {
+                exports: steps.exports.remove(&steps.reclaim),
+                answers: steps.answers.remove(&steps.reclaim),
+                solutions: steps.solutions.remove(&steps.reclaim),
+            }
+        };
         // SAFETY: the module is not checked in the current epoch, so nothing evicts the Ast.
         let has_ast = unsafe { self.get(&steps.ast) }.is_some();
         let new_last_step = if has_ast {
@@ -617,6 +614,7 @@ impl StepsWriter<'_> {
         // Relaxed is fine here because the caller will release-store on `checked`,
         // which synchronizes this write with readers.
         steps.current_step.store(new_last_step, Ordering::Relaxed);
+        old
     }
 }
 
