@@ -1441,30 +1441,23 @@ impl<'a> BindingsBuilder<'a> {
                     },
                 );
             }
-            let binding = match (&match_subject, negated_prev_subject) {
-                // A field can narrow to `Never` while the subject itself is still possible.
-                (MatchSubject::Expression(_), Some((op, range))) => {
-                    Binding::Narrow(subject_idx, Box::new(op), NarrowUseLocation::Span(range))
-                }
-                (subject, negations) => {
-                    let narrow_entries = if subject.has_local_subject()
-                        && let Some((op, range)) = negations
-                    {
-                        vec![(subject_idx, Box::new(op), range)]
-                    } else if let Some(subject) = subject.as_single()
-                        && let Some(idx) = subject_start_idx
-                        && let Some((op, range)) = negated_prev_ops.0.get(subject.name())
-                    {
-                        let idx = self.flow_idx_key(subject.name(), idx);
-                        vec![(idx, Box::new(op.clone()), *range)]
-                    } else {
-                        self.build_narrow_entries(&negated_prev_ops)
-                    };
-                    Binding::Exhaustive(Box::new(ExhaustiveBinding {
-                        kind: ExhaustivenessKind::Match,
-                        narrow_entries,
-                    }))
-                }
+            // A field can narrow to `Never` while the subject itself is still possible.
+            let binding = if let Some((op, range)) = negated_prev_subject {
+                Binding::Narrow(subject_idx, Box::new(op), NarrowUseLocation::Span(range))
+            } else {
+                let narrow_entries = if let Some(subject) = match_subject.as_single()
+                    && let Some(idx) = subject_start_idx
+                    && let Some((op, range)) = negated_prev_ops.0.get(subject.name())
+                {
+                    let idx = self.flow_idx_key(subject.name(), idx);
+                    vec![(idx, Box::new(op.clone()), *range)]
+                } else {
+                    self.build_narrow_entries(&negated_prev_ops)
+                };
+                Binding::Exhaustive(Box::new(ExhaustiveBinding {
+                    kind: ExhaustivenessKind::Match,
+                    narrow_entries,
+                }))
             };
             let exhaustive_key =
                 self.insert_binding(Key::Exhaustive(ExhaustivenessKind::Match, x.range), binding);
