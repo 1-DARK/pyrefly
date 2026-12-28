@@ -6533,3 +6533,46 @@ fn test_star_imported_name_is_removed_after_cancelled_run() {
         &[("foo", "")],
     );
 }
+
+/// `main` reads only the exports of `bar`, so `bar` has no bindings. `foo` then gains `x`.
+#[test]
+#[should_panic(expected = "`main` differs from a clean check")]
+fn test_name_added_through_star_import_of_unsolved_module() {
+    let mut i = Incremental::single_threaded(&["foo", "bar", "main"]);
+    i.set("foo", "");
+    i.set("bar", "from foo import *\nz: int = 1");
+    i.set("main", "import bar\nbar.x");
+    i.unchecked(&["main"]);
+    i.set("foo", "x: int = 1");
+    i.check_matches_clean(&["main"]);
+}
+
+/// `bar` has exports but no bindings when `foo` loses `x`. `main` is set first, so it finds `x` in
+/// the old exports of `bar`, but the bindings of `bar` are built after the edit and lack `x`.
+#[test]
+#[should_panic(expected = "We should have checked Exports before calling this")]
+fn test_attribute_removed_through_star_import_of_unsolved_module() {
+    let mut i = Incremental::single_threaded(&["foo", "bar", "main"]);
+    i.set("foo", "x: int = 1");
+    i.set("bar", "from foo import *\nz: int = 1");
+    i.set("main", "import bar\nbar.missing");
+    i.unchecked(&["main"]);
+    i.set("main", "import bar\nbar.x");
+    i.set("foo", "");
+    i.check_matches_clean(&["main"]);
+}
+
+/// Like `test_attribute_removed_through_star_import_of_unsolved_module`, but `main` imports `x`
+/// from `bar`.
+#[test]
+#[should_panic(expected = "We should have checked Exports before calling this")]
+fn test_import_removed_through_star_import_of_unsolved_module() {
+    let mut i = Incremental::single_threaded(&["foo", "bar", "main"]);
+    i.set("foo", "x: int = 1");
+    i.set("bar", "from foo import *\nz: int = 1");
+    i.set("main", "import bar\nbar.missing");
+    i.unchecked(&["main"]);
+    i.set("main", "from bar import x");
+    i.set("foo", "");
+    i.check_matches_clean(&["main"]);
+}
