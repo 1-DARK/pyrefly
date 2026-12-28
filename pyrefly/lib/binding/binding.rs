@@ -1231,8 +1231,8 @@ pub(crate) enum KeyExpect {
     ImplicitAliasCheck(TextRange),
     /// Validate an implementation's implicit return against its annotation.
     ValidateImplicitReturn(TextRange),
-    /// Check an overload implementation against its overloads.
-    OverloadImplementation(TextRange),
+    /// Check an overload set for consistency among its signatures and with its implementation.
+    OverloadConsistency(TextRange),
     /// Reachability of the code following a `with` whose body ended in a jump.
     GatedSuiteReachability(TextRange),
     /// Reachability of all suites in an `if`/`elif`/`else` chain.
@@ -1257,7 +1257,7 @@ impl Ranged for KeyExpect {
             | KeyExpect::ForwardRefUnion(range)
             | KeyExpect::ImplicitAliasCheck(range)
             | KeyExpect::ValidateImplicitReturn(range)
-            | KeyExpect::OverloadImplementation(range)
+            | KeyExpect::OverloadConsistency(range)
             | KeyExpect::GatedSuiteReachability(range)
             | KeyExpect::BranchSuiteReachability(range) => *range,
         }
@@ -1282,7 +1282,7 @@ impl DisplayWith<Module> for KeyExpect {
             KeyExpect::ForwardRefUnion(r) => ("ForwardRefUnion", r),
             KeyExpect::ImplicitAliasCheck(r) => ("ImplicitAliasCheck", r),
             KeyExpect::ValidateImplicitReturn(r) => ("ValidateImplicitReturn", r),
-            KeyExpect::OverloadImplementation(r) => ("OverloadImplementation", r),
+            KeyExpect::OverloadConsistency(r) => ("OverloadConsistency", r),
             KeyExpect::GatedSuiteReachability(r) => ("GatedSuiteReachability", r),
             KeyExpect::BranchSuiteReachability(r) => ("BranchSuiteReachability", r),
         };
@@ -1564,12 +1564,14 @@ pub(crate) enum BindingExpect {
         has_explicit_return: bool,
         diverges_without_exit: bool,
     },
-    /// Check that a function that follows `@overload` definitions is consistent with them, if it
-    /// is their implementation. This is separate from the function's binding so that the
-    /// overloaded type, which is all that callers see, doesn't depend on the implementation's
-    /// type, which includes its inferred return type.
-    OverloadImplementation {
-        implementation: Idx<KeyDecoratedFunction>,
+    /// If `function` ends an overload set, check the set's signatures against each other and, if
+    /// `function` is their implementation, against it. This is separate from the function's
+    /// binding so that the overloaded type, which is all that callers see, doesn't depend on the
+    /// implementation's type, which includes its inferred return type. It also keeps the checks
+    /// out of an exported answer, which several threads may compute at once, so that each set is
+    /// checked once.
+    OverloadConsistency {
+        function: Idx<KeyDecoratedFunction>,
         predecessor: Idx<Key>,
     },
     /// Expression used in a boolean context (`bool()`, `if`, or `while`)
@@ -1750,13 +1752,13 @@ impl DisplayWith<Bindings> for BindingExpect {
                 ctx.display(*annotation),
                 ctx.display(*implicit_return),
             ),
-            Self::OverloadImplementation {
-                implementation,
+            Self::OverloadConsistency {
+                function,
                 predecessor,
             } => write!(
                 f,
-                "OverloadImplementation({}, {})",
-                ctx.display(*implementation),
+                "OverloadConsistency({}, {})",
+                ctx.display(*function),
                 ctx.display(*predecessor),
             ),
             Self::PrivateAttributeAccess(expectation) => write!(

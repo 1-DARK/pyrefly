@@ -482,8 +482,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         defs,
                         errors,
                     );
-                    // The implementation's signature is checked by
-                    // `BindingExpect::OverloadImplementation`.
+                    // The signatures are checked against each other and the implementation by
+                    // `BindingExpect::OverloadConsistency`.
                     Type::Overload(Overload {
                         signatures: sigs.mapped(|(_, sig)| sig),
                         metadata: Box::new(metadata),
@@ -2798,22 +2798,32 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         acc
     }
 
-    /// If `implementation` implements the `@overload` definitions before it, check that its
-    /// signature is consistent with theirs.
-    pub(crate) fn check_overload_implementation(
+    /// If `function` ends an overload set, check the set's signatures against each other and, if
+    /// `function` is their implementation, against it. The set ends at an implementation, or at
+    /// the last `@overload` definition of a chain without one.
+    pub(crate) fn check_overload_consistency(
         &self,
-        implementation: Idx<KeyDecoratedFunction>,
+        function: Idx<KeyDecoratedFunction>,
         predecessor: Idx<Key>,
         errors: &ErrorCollector,
     ) {
-        let undecorated = self.get_idx(self.bindings().get(implementation).undecorated_idx);
-        if undecorated.metadata.flags.is_overload {
+        let function_binding = self.bindings().get(function);
+        let undecorated = self.get_idx(function_binding.undecorated_idx);
+        let is_overload = undecorated.metadata.flags.is_overload;
+        if is_overload && function_binding.successor.is_some() {
             return;
         }
-        // With a single overload, there is no overloaded type to check against, and building the
+        let mut overloads = self.preceding_overloads(&mut Some(predecessor));
+        if is_overload {
+            overloads.push((
+                self.function_name_range(function_binding.undecorated_idx),
+                (*self.get_idx(function)).clone(),
+                undecorated.metadata.clone(),
+            ));
+        }
+        // With a single overload, there is no overloaded type to check, and building the
         // function's type reports that.
-        let Ok(overloads) = Vec1::try_from_vec(self.preceding_overloads(&mut Some(predecessor)))
-        else {
+        let Ok(overloads) = Vec1::try_from_vec(overloads) else {
             return;
         };
         if overloads.len() == 1 {
@@ -2826,7 +2836,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             overloads,
             &silent,
         );
-        self.check_signature_consistency(&sigs, self.get_idx(implementation), undecorated, errors);
+        self.check_overlapping_overloads(&sigs, errors);
+        if !is_overload {
+            self.check_signature_consistency(&sigs, self.get_idx(function), undecorated, errors);
+        }
     }
 
     // Given the index to a function binding, return the previous function binding, if any.
@@ -2855,7 +2868,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         ts: Vec1<(TextRange, Type, FuncMetadata)>,
         errors: &ErrorCollector,
     ) -> Vec1<(TextRange, OverloadType)> {
-        let signatures = ts.mapped(|(range, t, metadata)| {
+        ts.mapped(|(range, t, metadata)| {
             (
                 range,
                 match t {
@@ -2917,9 +2930,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     }
                 },
             )
-        });
-        self.check_overlapping_overloads(&signatures, errors);
-        signatures
+        })
     }
 
     /// Check overload coverage and return compatibility independently of an implementation.

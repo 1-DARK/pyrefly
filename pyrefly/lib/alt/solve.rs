@@ -4127,11 +4127,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     );
                 }
             }
-            BindingExpect::OverloadImplementation {
-                implementation,
+            BindingExpect::OverloadConsistency {
+                function,
                 predecessor,
             } => {
-                self.check_overload_implementation(*implementation, *predecessor, errors);
+                self.check_overload_consistency(*function, *predecessor, errors);
             }
             BindingExpect::ValidateImplicitReturn {
                 annotation,

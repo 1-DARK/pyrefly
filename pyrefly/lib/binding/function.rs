@@ -1607,9 +1607,9 @@ impl<'a> BindingsBuilder<'a> {
         );
         if let Some(predecessor) = pred_idx {
             self.insert_binding(
-                KeyExpect::OverloadImplementation(func_name.range),
-                BindingExpect::OverloadImplementation {
-                    implementation: function_idx,
+                KeyExpect::OverloadConsistency(func_name.range),
+                BindingExpect::OverloadConsistency {
+                    function: function_idx,
                     predecessor,
                 },
             );
