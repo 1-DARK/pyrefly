@@ -105,6 +105,15 @@ impl Incremental {
         Self::with_site_packages(files, threads, Vec::new())
     }
 
+    /// Checks on one thread, so that modules are checked in a fixed order. Within a check, edited
+    /// modules are checked in the order in which they were set.
+    fn single_threaded(files: &[&str]) -> Self {
+        Self::with_files_and_threads(
+            files.map(|x| (*x).to_owned()),
+            ThreadCount::NumThreads(NonZeroUsize::new(1).unwrap()),
+        )
+    }
+
     /// Like `with_files_and_threads`, but imports that no file provides also resolve against the
     /// packages in `site_package_path`.
     fn with_site_packages(
@@ -6281,10 +6290,7 @@ fn test_django_manager_loses_manager_base_through_cycle() {
 /// that a fresh check reports. https://github.com/pyrefly-org/pyrefly/issues/4216
 #[test]
 fn test_comment_edit_in_recursive_cycle_keeps_non_convergence_warning() {
-    let mut i = Incremental::with_files_and_threads(
-        vec!["m_0".to_owned(), "m_1".to_owned()],
-        ThreadCount::NumThreads(NonZeroUsize::new(1).unwrap()),
-    );
+    let mut i = Incremental::single_threaded(&["m_0", "m_1"]);
     let m_0 = "from m_1 import f as f_1  # E: Fixpoint iteration did not converge\nf = (0, f_1)\n";
     i.set("m_0", m_0);
     i.set("m_1", "from m_0 import f as f_0\nf = (1, f_0)\n");
@@ -6381,11 +6387,7 @@ class Mixed(Generic[{parameter}, U]):
 /// `baz` and `main`.
 #[test]
 fn test_cancelled_run_keeps_the_modules_it_queued() {
-    let files = ["foo", "bar", "baz", "main"];
-    let mut i = Incremental::with_files_and_threads(
-        files.map(|x| x.to_owned()).to_vec(),
-        ThreadCount::NumThreads(NonZeroUsize::new(1).unwrap()),
-    );
+    let mut i = Incremental::single_threaded(&["foo", "bar", "baz", "main"]);
     i.set("foo", "x: int = 1");
     i.set("bar", "import foo\ny = foo.x");
     i.set("baz", "import bar\nz = bar.y");
@@ -6414,5 +6416,105 @@ fn test_new_of_class_with_changed_type_parameters() {
     assert!(
         errors.contains("upper bound `Foo[Unknown, ...]`"),
         "{errors}"
+    );
+}
+
+/// `foo.x` changes from `int` to `str`, and the check is cancelled before `foo` reaches
+/// `Solutions`. The next edit does not change its type again, but `bar` still has to be rechecked,
+/// because it read the `int`.
+#[test]
+#[should_panic(expected = "`bar` differs from a clean check")]
+fn test_edit_after_cancelled_run_invalidates_readers_of_first_version() {
+    let mut i = Incremental::single_threaded(&["foo", "bar", "trigger"]);
+    i.set("foo", "x: int = 1");
+    i.set("bar", "import foo\ny: int = foo.x");
+    i.set("trigger", "import foo\na = foo.x");
+    i.unchecked(&["bar", "trigger"]);
+    i.check_after_cancelled_run(
+        &["bar", "trigger"],
+        // `trigger` is set first, so it reads `foo.x`, and then cancels the run before `foo` is
+        // solved.
+        &[
+            ("trigger", "import foo\nb = foo.x"),
+            ("foo", "x: str = 'a'"),
+        ],
+        "trigger",
+        &[("foo", "x: str = 'b'")],
+    );
+}
+
+/// `foo.x` changes from `int` to `str` and back, but `bar` read the `str` before the first run was
+/// cancelled. Comparing `foo` only with its version from before the transaction would miss this.
+#[test]
+fn test_edit_after_cancelled_run_invalidates_readers_of_cancelled_version() {
+    let mut i = Incremental::single_threaded(&["foo", "bar"]);
+    i.set("foo", "x: int = 1");
+    i.set("bar", "import foo\ny: int = foo.x");
+    i.unchecked(&["bar"]);
+    i.check_after_cancelled_run(
+        &["bar"],
+        // `bar` is set first, so it reads `foo.x`, and then cancels the run before `foo` is solved.
+        &[
+            ("bar", "import foo\nz: int = foo.x"),
+            ("foo", "x: str = ''"),
+        ],
+        "bar",
+        &[("foo", "x: int = 1")],
+    );
+}
+
+/// `bar` loses `x` in the same check in which `new_reader` first reads it.
+#[test]
+#[should_panic(expected = "`new_reader` differs from a clean check")]
+fn test_name_removed_from_lazy_module_invalidates_new_reader() {
+    let mut i = Incremental::single_threaded(&["foo", "bar", "old_reader", "new_reader"]);
+    i.set("foo", "x: int = 1");
+    i.set("bar", "from foo import *");
+    // This solves `bar.x`, so `new_reader` gets the saved answer.
+    i.set("old_reader", "import bar\nbar.x");
+    i.set("new_reader", "import bar");
+    i.unchecked(&["new_reader", "old_reader"]);
+    // `new_reader` is set first, so it reads `bar.x` before `foo` invalidates `bar`.
+    i.set("new_reader", "import bar\nbar.x");
+    i.set("foo", "");
+    i.check_matches_clean(&["new_reader", "old_reader"]);
+}
+
+/// `bar` loses `x` in the same check in which `main` first reads it. Nothing solved `bar.x` before,
+/// so solving it looks up `foo.x`, which is gone.
+#[test]
+#[should_panic(expected = "We should have checked Exports before calling this")]
+fn test_first_read_of_star_import_after_name_is_removed() {
+    let mut i = Incremental::single_threaded(&["foo", "bar", "main"]);
+    i.set("foo", "x: int = 1");
+    i.set("bar", "from foo import *\nz: int = 1");
+    i.set("main", "import bar\nbar.z");
+    i.unchecked(&["main"]);
+    // `main` is set first, so it reads `bar.x` before `foo` invalidates `bar`.
+    i.set("main", "import bar\nbar.x");
+    i.set("foo", "");
+    i.check_matches_clean(&["main"]);
+}
+
+/// The cancelled run computes the bindings of `bar`, which record that `foo` has `x`, but does not
+/// solve them. `foo` then loses `x` before the next run solves them.
+#[test]
+#[should_panic(expected = "We should have checked Exports before calling this")]
+fn test_star_imported_name_is_removed_after_cancelled_run() {
+    let mut i = Incremental::single_threaded(&["foo", "bar", "trigger"]);
+    i.set("foo", "x: int = 1");
+    i.set("bar", "from foo import *\nz: int = 1");
+    i.set("trigger", "import bar\na = bar.z");
+    i.unchecked(&["bar", "trigger"]);
+    i.check_after_cancelled_run(
+        &["bar", "trigger"],
+        // `trigger` is set first, so it reads `bar.z`, and then cancels the run before `bar` is
+        // solved.
+        &[
+            ("trigger", "import bar\nb = bar.z"),
+            ("bar", "from foo import *\nz: int = 2"),
+        ],
+        "trigger",
+        &[("foo", "")],
     );
 }
