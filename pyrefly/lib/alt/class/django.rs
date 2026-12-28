@@ -10,11 +10,14 @@ use std::iter;
 use pyrefly_python::dunder;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_name::is_python_identifier;
+use pyrefly_types::annotation::Annotation;
+use pyrefly_types::annotation::Qualifier;
 use pyrefly_types::callable::Callable;
 use pyrefly_types::callable::Param;
 use pyrefly_types::callable::ParamList;
 use pyrefly_types::callable::Required;
 use pyrefly_types::class::Class;
+use pyrefly_types::class::ClassFields;
 use pyrefly_types::class::ClassType;
 use pyrefly_types::class::DjangoSpecialization;
 use pyrefly_types::function::DescriptorSetterMetadata;
@@ -37,6 +40,7 @@ use ruff_python_ast::Expr;
 use ruff_python_ast::ExprCall;
 use ruff_python_ast::ExprStringLiteral;
 use ruff_python_ast::name::Name;
+use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
 use starlark_map::Hashed;
 use starlark_map::small_map::SmallMap;
@@ -44,6 +48,7 @@ use vec1::vec1;
 
 use crate::alt::answers::LookupAnswer;
 use crate::alt::answers_solver::AnswersSolver;
+use crate::alt::callable::AnyTypeSite;
 use crate::alt::callable::CallArg;
 use crate::alt::callable::CallKeyword;
 use crate::alt::class::class_field::ClassAttribute;
@@ -129,6 +134,11 @@ pub(crate) fn django_rest_framework_serializer_kind(
     } else {
         None
     }
+}
+
+/// Whether `cls` is `Manager` or `BaseManager`, rather than a custom manager.
+fn is_standard_django_manager(cls: &ClassType) -> bool {
+    cls.is(KnownClass::DjangoManager) || cls.is(KnownClass::DjangoBaseManager)
 }
 
 /// Strip the label element from a Django enum tuple value.
@@ -1272,13 +1282,54 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             .any(|ancestor| ancestor.is(KnownClass::DjangoField))
     }
 
-    /// Bind a constructor or `as_manager()` assignment to its receiving model.
-    pub(crate) fn get_django_manager_assignment_type(
+    /// The type of a Django REST framework serializer field that `value` declares, if any.
+    pub(crate) fn django_rest_framework_declared_field_type(
+        &self,
+        serializer: &Class,
+        name: &Name,
+        value: &Expr,
+        errors: &ErrorCollector,
+    ) -> Option<Type> {
+        if !self
+            .get_metadata_for_class(serializer)
+            .is_django_rest_framework_serializer()
+        {
+            return None;
+        }
+        let Type::ClassType(field) =
+            self.attribute_expr_infer(value, None, name, &self.error_swallower())
+        else {
+            return None;
+        };
+        iter::once(&field)
+            .chain(
+                self.get_mro_for_class(field.class_object())
+                    .ancestors_no_object(),
+            )
+            .any(|field| field.class_object().is(KnownClass::RestFrameworkField))
+            .then(|| self.attribute_expr_infer(value, None, name, errors))
+    }
+
+    /// Bind a constructor or `as_manager()` assignment on a Django model to the model, returning
+    /// the manager type and the annotation that the field keeps from `inherited_annotation`.
+    pub(crate) fn django_manager_assignment(
         &self,
         model: &Class,
         initial_value_expr: &Expr,
+        inherited_annotation: Option<&Annotation>,
         errors: &ErrorCollector,
-    ) -> Option<Type> {
+    ) -> Option<(Type, Option<Annotation>)> {
+        // Standard manager interfaces allow model rebinding. Explicit custom interfaces
+        // retain their declared type and use ordinary assignment checking.
+        if !self.get_metadata_for_class(model).is_django_model()
+            || inherited_annotation
+                .and_then(|ann| ann.ty.as_ref())
+                .is_some_and(
+                    |ty| !matches!(ty, Type::ClassType(cls) if is_standard_django_manager(cls)),
+                )
+        {
+            return None;
+        }
         let call = initial_value_expr.as_call_expr()?;
         let callee = self.expr_infer(&call.func, &self.error_swallower());
         let constructor = if let Some(DjangoCall::AsManager) = callee
@@ -1315,9 +1366,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 self.get_mro_for_class(constructor.class_object())
                     .ancestors(self.stdlib),
             )
-            .find(|base| {
-                base.is(KnownClass::DjangoManager) || base.is(KnownClass::DjangoBaseManager)
-            })?
+            .find(|base| is_standard_django_manager(base))?
             .clone();
         let [original_model] = base.targs().as_slice() else {
             return None;
@@ -1365,7 +1414,27 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             // and no subclass can express a queryset in them.
             manager.with_django_base(base)
         };
-        Some(self.heap.mk_class_type(manager))
+        let mut manager = self.heap.mk_class_type(manager);
+        self.expand_mut(&mut manager);
+        self.error_any_type(
+            AnyTypeSite::UnannotatedAttribute,
+            &manager,
+            initial_value_expr.range(),
+            errors,
+        );
+        let annotation = inherited_annotation.and_then(|ann| {
+            let qualifiers: Vec<_> = ann
+                .qualifiers
+                .iter()
+                .filter(|q| matches!(q, Qualifier::ClassVar | Qualifier::Final))
+                .cloned()
+                .collect();
+            (!qualifiers.is_empty()).then_some(Annotation {
+                qualifiers,
+                ty: None,
+            })
+        });
+        Some((manager, annotation))
     }
 
     /// Record the queryset on the manager class that `from_queryset` returns, so that its
@@ -1454,6 +1523,30 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 cls.django_specialization(),
                 Some(DjangoSpecialization::Field { .. } | DjangoSpecialization::Expression { .. })
             ) && self.django_known_base(cls, KnownClass::DjangoBaseManager).is_some())
+    }
+
+    /// Whether a Django model's field may replace an inherited manager without the ordinary
+    /// override checks.
+    pub(crate) fn is_allowed_django_manager_override(
+        &self,
+        metadata: &ClassMetadata,
+        cls_fields: &ClassFields,
+        field_name: &Name,
+        class_field: &ClassField,
+        want_class_field: &ClassField,
+    ) -> bool {
+        if !(metadata.is_django_model()
+            && self.is_django_manager_type(&class_field.ty())
+            && self.is_django_manager_type(&want_class_field.ty()))
+        {
+            return false;
+        }
+        let parent_is_inferred = want_class_field.has_inferred_attribute_type();
+        let parent_is_standard = matches!(want_class_field.ty(), Type::ClassType(cls) if
+            is_standard_django_manager(&cls));
+        // Inferred interfaces allow replacements; declared standard interfaces only
+        // permit implicit rebinding. Other declared interfaces keep ordinary checks.
+        parent_is_inferred || (parent_is_standard && !cls_fields.is_field_annotated(field_name))
     }
 
     /// Return `cls` or its ancestor that is the known Django class, with `cls`'s type arguments

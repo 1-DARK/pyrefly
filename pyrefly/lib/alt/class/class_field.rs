@@ -1372,6 +1372,18 @@ impl ClassField {
         }
     }
 
+    /// Whether the field is an attribute whose type is inferred from its value. An annotation with
+    /// only qualifiers, like a bare `ClassVar`, does not declare a type.
+    pub(crate) fn has_inferred_attribute_type(&self) -> bool {
+        matches!(
+            &self.0,
+            ClassFieldInner::Descriptor { annotation, .. }
+                | ClassFieldInner::ClassAttribute { annotation, .. }
+                | ClassFieldInner::InstanceAttribute { annotation, .. }
+                if annotation.as_ref().is_none_or(|ann| ann.ty.is_none())
+        )
+    }
+
     pub(crate) fn has_explicit_annotation(&self) -> bool {
         match &self.0 {
             ClassFieldInner::Property { .. } => false,
@@ -3560,63 +3572,22 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         };
         if !inferred_from_method
             && direct_annotation.is_none()
-            && self
-                .get_metadata_for_class(class)
-                .is_django_rest_framework_serializer()
             && let ExprOrBinding::Expr(e) = value
+            && let Some(ty) = self.django_rest_framework_declared_field_type(class, name, e, errors)
         {
-            let inferred_ty = self.attribute_expr_infer(e, None, name, &self.error_swallower());
-            let is_declared_field = match &inferred_ty {
-                Type::ClassType(field) => iter::once(field)
-                    .chain(
-                        self.get_mro_for_class(field.class_object())
-                            .ancestors_no_object(),
-                    )
-                    .any(|field| field.class_object().is(KnownClass::RestFrameworkField)),
-                _ => false,
-            };
-            if is_declared_field {
-                // SerializerMetaclass removes declared fields from the class namespace, so an
-                // inherited Field attribute with the same name is not being reassigned.
-                return (
-                    self.attribute_expr_infer(e, None, name, errors),
-                    None,
-                    IsInherited::No,
-                );
-            }
+            // SerializerMetaclass removes declared fields from the class namespace, so an
+            // inherited Field attribute with the same name is not being reassigned.
+            return (ty, None, IsInherited::No);
         }
         // Otherwise, analyze the value to determine the type
         let (inherited_field, inherited_annotation) =
             self.get_inherited_field_and_annotation(class, name);
         if !inferred_from_method
             && direct_annotation.is_none()
-            && self.get_metadata_for_class(class).is_django_model()
-            && inherited_annotation
-                .as_ref()
-                .and_then(|ann| ann.ty.as_ref())
-                .is_none_or(|ty| {
-                    matches!(ty, Type::ClassType(cls) if
-                        cls.is(KnownClass::DjangoManager)
-                        || cls.is(KnownClass::DjangoBaseManager))
-                })
             && let ExprOrBinding::Expr(e) = value
-            && let Some(mut manager) = self.get_django_manager_assignment_type(class, e, errors)
+            && let Some((manager, annotation)) =
+                self.django_manager_assignment(class, e, inherited_annotation.as_ref(), errors)
         {
-            // Standard manager interfaces allow model rebinding. Explicit custom interfaces
-            // retain their declared type and use ordinary assignment checking below.
-            self.expand_mut(&mut manager);
-            self.error_any_type(
-                AnyTypeSite::UnannotatedAttribute,
-                &manager,
-                e.range(),
-                errors,
-            );
-            let annotation = inherited_annotation.and_then(|mut ann| {
-                ann.ty = None;
-                ann.qualifiers
-                    .retain(|q| matches!(q, Qualifier::ClassVar | Qualifier::Final));
-                (!ann.qualifiers.is_empty()).then_some(ann)
-            });
             return (manager, annotation, IsInherited::Maybe);
         }
         let mut is_inherited = if inherited_field.is_none() {
@@ -4996,28 +4967,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     continue;
                 }
             }
-            if metadata.is_django_model()
-                && self.is_django_manager_type(&class_field.ty())
-                && self.is_django_manager_type(&want_class_field.ty())
-            {
-                // Qualifier-only annotations do not declare a manager interface.
-                let parent_is_inferred = matches!(
-                    &want_class_field.0,
-                    ClassFieldInner::Descriptor { annotation, .. }
-                        | ClassFieldInner::ClassAttribute { annotation, .. }
-                        | ClassFieldInner::InstanceAttribute { annotation, .. }
-                        if annotation.as_ref().is_none_or(|ann| ann.ty.is_none())
-                );
-                let parent_is_standard = matches!(want_class_field.ty(), Type::ClassType(cls) if
-                    cls.is(KnownClass::DjangoManager)
-                    || cls.is(KnownClass::DjangoBaseManager));
-                // Inferred interfaces allow replacements; declared standard interfaces only
-                // permit implicit rebinding. Other declared interfaces keep ordinary checks.
-                if parent_is_inferred
-                    || (parent_is_standard && !cls_fields.is_field_annotated(field_name))
-                {
-                    continue;
-                }
+            if self.is_allowed_django_manager_override(
+                metadata,
+                cls_fields,
+                field_name,
+                class_field,
+                &want_class_field,
+            ) {
+                continue;
             }
             let want_is_static = want_class_field.is_staticmethod();
             let want_is_class = want_class_field.is_classmethod();

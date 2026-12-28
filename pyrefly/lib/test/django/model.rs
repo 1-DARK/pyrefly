@@ -232,6 +232,15 @@ class Other(models.Model): ...
 
 class InvalidModel(StandardParent):
     objects: ClassVar[models.Manager[Other]] = models.Manager()  # E: overrides parent class `StandardParent` in an inconsistent manner
+
+def as_custom_manager(cls: type) -> CustomManager["NestedClassParent"]: ...
+
+class NestedClassParent(models.Model):
+    @as_custom_manager
+    class objects: ...
+
+class InvalidNestedClassOverride(NestedClassParent):
+    objects: ClassVar[SiblingManager] = SiblingManager()  # E: overrides parent class `NestedClassParent` in an inconsistent manner
 "#,
 );
 
