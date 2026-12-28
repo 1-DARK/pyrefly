@@ -1604,7 +1604,7 @@ fn inherited_method_docstring(
     })
 }
 
-/// `def` statement whose name is at `name_range` in `ast`
+/// The `def` statement in `ast` whose name is at `name_range`.
 fn find_function_def(ast: &ModModule, name_range: TextRange) -> Option<&StmtFunctionDef> {
     for node in Ast::locate_node(ast, name_range.start()) {
         if let AnyNodeRef::StmtFunctionDef(func) = node
@@ -1616,7 +1616,8 @@ fn find_function_def(ast: &ModModule, name_range: TextRange) -> Option<&StmtFunc
     None
 }
 
-/// when Python sets `__doc__`to the wrapper's docstring, returns the wrapper's docstring in that case, otherwise `None`
+/// The docstring of the wrapper that a decorator returns in place of the hovered `def`.
+/// Returns `None` when the decorated function's `__doc__` is not the wrapper's docstring.
 fn decorator_wrapper_docstring(
     transaction: &Transaction<'_>,
     handle: &Handle,
