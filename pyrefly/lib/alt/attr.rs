@@ -608,7 +608,9 @@ pub(crate) enum ClassBase {
     ClassType(ClassType),
     Quantified(Quantified, ClassType),
     SelfType(ClassType),
-    Protocol(ClassType, Type),
+    /// The class, accessed through a type that says more about its `Self`: the type that is
+    /// compared with a protocol, or a type variable that is narrowed to the class.
+    WithSelf(ClassType, Type),
 }
 
 impl ClassBase {
@@ -618,7 +620,7 @@ impl ClassBase {
             | ClassBase::ClassType(c)
             | ClassBase::Quantified(_, c)
             | ClassBase::SelfType(c)
-            | ClassBase::Protocol(c, _) => c,
+            | ClassBase::WithSelf(c, _) => c,
         }
     }
 
@@ -632,7 +634,7 @@ impl ClassBase {
             ClassBase::ClassType(c)
             | ClassBase::Quantified(_, c)
             | ClassBase::SelfType(c)
-            | ClassBase::Protocol(c, _) => Some(c.targs()),
+            | ClassBase::WithSelf(c, _) => Some(c.targs()),
         }
     }
 
@@ -642,7 +644,7 @@ impl ClassBase {
             ClassBase::ClassType(c) => heap.mk_type_of(heap.mk_class_type(c)),
             ClassBase::Quantified(q, _) => heap.mk_type_of(q.to_type(heap)),
             ClassBase::SelfType(c) => heap.mk_type_of(heap.mk_self_type(c)),
-            ClassBase::Protocol(_, self_type) => heap.mk_type_of(self_type),
+            ClassBase::WithSelf(_, self_type) => heap.mk_type_of(self_type),
         }
     }
 
@@ -652,7 +654,7 @@ impl ClassBase {
             ClassBase::ClassType(c) => heap.mk_class_type(c),
             ClassBase::Quantified(q, _) => q.to_type(heap),
             ClassBase::SelfType(c) => heap.mk_self_type(c),
-            ClassBase::Protocol(_, self_type) => self_type,
+            ClassBase::WithSelf(_, self_type) => self_type,
         }
     }
 }

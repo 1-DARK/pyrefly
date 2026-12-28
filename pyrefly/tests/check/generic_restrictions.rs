@@ -2225,6 +2225,25 @@ def f[T: A[int]](x: T) -> T:
 );
 
 testcase!(
+    test_classmethod_of_narrowed_type_var,
+    r#"
+from typing import Self, reveal_type
+
+class A: ...
+
+class B:
+    @classmethod
+    def make(cls) -> Self: ...
+
+def f[T: A](x: T) -> T:
+    if isinstance(x, B):
+        reveal_type(x.make())  # E: revealed type: B & T
+        return x.make()
+    return x
+"#,
+);
+
+testcase!(
     test_binop_on_two_typevars_after_narrow_one,
     r#"
 from typing import reveal_type

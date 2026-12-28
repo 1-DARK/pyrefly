@@ -4140,8 +4140,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     ty = self.wrap_with_quantified(ty, quantified);
                 }
                 let ty = make_bound_method(self, instance, ty).unwrap_or_else(|ty| {
-                    make_bound_classmethod(self.heap, &instance.to_class_base(), ty, self)
-                        .into_inner()
+                    make_bound_classmethod(
+                        self.heap,
+                        &instance.to_class_base(self.heap, self),
+                        ty,
+                        self,
+                    )
+                    .into_inner()
                 });
                 if is_classvar {
                     ClassAttribute::read_only(ty, ReadOnlyReason::ClassVar)
@@ -5050,7 +5055,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     self.as_class_attribute(
                         field_name,
                         want_class_field.as_ref(),
-                        &parent_instance.to_class_base(),
+                        &parent_instance.to_class_base(self.heap, self),
                     )
                 } else {
                     self.as_instance_attribute(
@@ -5322,7 +5327,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 let want_class_attribute = relax_parent_attribute(self.as_class_attribute(
                     field_name,
                     &specialized_parent_field,
-                    &parent_instance.to_class_base(),
+                    &parent_instance.to_class_base(self.heap, self),
                 ));
                 let got_class_attribute = got_class_attribute.get_or_insert_with(|| {
                     self.as_class_attribute(

@@ -149,21 +149,14 @@ impl<'a> Instance<'a> {
 
     /// Looking up a classmethod/staticmethod from an instance base has class-like
     /// lookup behavior. When this happens, we convert from an instance base to a class base.
-    pub(crate) fn to_class_base(&self) -> ClassBase {
+    pub(crate) fn to_class_base(&self, heap: &TypeHeap, env: &dyn TypeEnv) -> ClassBase {
+        let cls = ClassType::new(self.class.dupe(), self.targs.clone());
         match &self.kind {
-            InstanceKind::ClassType(cls) => ClassBase::ClassType((*cls).clone()),
-            InstanceKind::SelfType => {
-                ClassBase::SelfType(ClassType::new(self.class.dupe(), self.targs.clone()))
+            InstanceKind::SelfType => ClassBase::SelfType(cls),
+            InstanceKind::Protocol(_) | InstanceKind::TypeVar(_) => {
+                ClassBase::WithSelf(cls, self.to_type(heap, env))
             }
-            InstanceKind::Protocol(self_type) => ClassBase::Protocol(
-                ClassType::new(self.class.dupe(), self.targs.clone()),
-                self_type.clone(),
-            ),
-            InstanceKind::TypeVar(q) => ClassBase::Quantified(
-                q.clone(),
-                ClassType::new(self.class.dupe(), self.targs.clone()),
-            ),
-            _ => ClassBase::ClassType(ClassType::new(self.class.dupe(), self.targs.clone())),
+            _ => ClassBase::ClassType(cls),
         }
     }
 
