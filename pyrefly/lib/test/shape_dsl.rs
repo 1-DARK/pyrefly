@@ -12552,6 +12552,24 @@ def test(concrete: Tensor[[2, 3]], gradual: Tensor, partial: Tensor[[2, int]], b
 );
 
 testcase!(
+    test_is_shapeless_tensor_keeps_shape,
+    shape_extensions_env_with_torch(),
+    r#"
+from shape_extensions import IntTuple
+from torch import Tensor
+from typing import assert_type
+
+def f(
+    x: Tensor[[2]], y: Tensor[IntTuple], xs: list[Tensor[[2]]], ys: list[Tensor[IntTuple]]
+) -> None:
+    if x is y:
+        assert_type(x, Tensor[[2]])
+    if xs is ys:
+        assert_type(xs, list[Tensor[[2]]])
+"#,
+);
+
+testcase!(
     test_type_shape_dsl_prod,
     shape_extensions_env_with_torch(),
     r#"

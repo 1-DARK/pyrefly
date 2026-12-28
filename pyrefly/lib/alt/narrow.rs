@@ -434,10 +434,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Refine corresponding gradual slots without combining distinct static type arguments.
     fn refine_gradual_intersection(&self, left: &Type, right: &Type) -> Option<Type> {
-        if left == right || right.is_any() {
+        // A shapeless tensor shape is gradual in the same way as `Any`.
+        let is_gradual =
+            |t: &Type| t.is_any() || matches!(t, Type::IntTuple(shape) if shape.is_shapeless());
+        if left == right || is_gradual(right) {
             return Some(left.clone());
         }
-        if left.is_any() {
+        if is_gradual(left) {
             return Some(right.clone());
         }
         match (left, right) {
