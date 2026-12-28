@@ -2243,6 +2243,47 @@ def f[T: A](x: T) -> T:
 "#,
 );
 
+// The value is an instance of the class that bounds the type variable and of the class that it is
+// narrowed to.
+testcase!(
+    test_narrowed_type_var_has_attributes_of_both_classes,
+    r#"
+from typing import Self, assert_type
+
+class A:
+    a: int
+    @classmethod
+    def make(cls) -> Self: ...
+
+class B:
+    b: str
+    def narrow_self(self) -> None:
+        if isinstance(self, A):
+            assert_type(self.a, int)
+            assert_type(self.b, str)
+
+def narrow[T: A](x: T, cls: type[T]) -> T:
+    if isinstance(x, B):
+        assert_type(x.a, int)
+        assert_type(x.b, str)
+        return x.make()
+    if issubclass(cls, B):
+        assert_type(cls.a, int)
+        assert_type(cls.b, str)
+        {cls: "a class object is hashable"}
+        return cls.make()
+    return x
+
+# The same goes for the attributes of a value that has the type of a class.
+def narrow_class(x: A) -> A:
+    if isinstance(x, B):
+        assert_type(x.a, int)
+        assert_type(x.b, str)
+        return x.make()
+    return x
+"#,
+);
+
 testcase!(
     test_binop_on_two_typevars_after_narrow_one,
     r#"

@@ -597,6 +597,23 @@ impl AttributeBase1 {
     fn to_attr_base(self) -> AttributeBase {
         AttributeBase(Vec1::new(self))
     }
+
+    /// The base for comparing the value with a protocol. That looks up some attributes of a class
+    /// object in its metaclass first, which has to be decided for each of several bases.
+    fn into_protocol_subset(self) -> Self {
+        match self {
+            AttributeBase1::Composite {
+                bases,
+                fallback,
+                combine,
+            } => AttributeBase1::Composite {
+                bases: bases.into_map(AttributeBase1::into_protocol_subset),
+                fallback: fallback.into_map(AttributeBase1::into_protocol_subset),
+                combine,
+            },
+            base => AttributeBase1::ProtocolSubset(Box::new(base)),
+        }
+    }
 }
 
 /// A normalized type for attribute lookup which has "class-like" lookup behavior. For example,
@@ -1694,11 +1711,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         if let Some(got_attrs) = self
             .as_attribute_base(got.clone())
             .map(|got_base| {
-                let got_base = AttributeBase(
-                    got_base
-                        .0
-                        .mapped(|base| AttributeBase1::ProtocolSubset(Box::new(base))),
-                );
+                let got_base =
+                    AttributeBase(got_base.0.mapped(AttributeBase1::into_protocol_subset));
                 self.lookup_attr(got_base, attr_name)
             })
             .and_then(|lookup_result| {
@@ -3104,7 +3118,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Type::Intersect(_)
                 if let Some((q, Some(Type::ClassType(cls)))) = ty.as_quantified() =>
             {
-                acc.push(AttributeBase1::Quantified(q.clone(), cls.clone()));
+                acc.push(self.narrowed_type_var_base(q, cls, &AttributeBase1::Quantified));
             }
             Type::Overloaded(branches) => {
                 let mut acc_branches = Vec::new();
@@ -3159,6 +3173,29 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 name,
                 self.heap.mk_any_implicit(),
             )),
+        }
+    }
+
+    /// The attributes of a type variable that is narrowed to `cls`. If `cls` does not inherit from
+    /// the class that bounds the type variable, these are the attributes of both classes.
+    fn narrowed_type_var_base(
+        &self,
+        q: &Quantified,
+        cls: &ClassType,
+        base: &dyn Fn(Quantified, ClassType) -> AttributeBase1,
+    ) -> AttributeBase1 {
+        let narrowed = base(q.clone(), cls.clone());
+        match &*q.restriction(self) {
+            Restriction::Bound(Type::ClassType(bound))
+                if !self.has_superclass(cls.class_object(), bound.class_object()) =>
+            {
+                AttributeBase1::Composite {
+                    bases: vec![narrowed.clone(), base(q.clone(), bound.clone())],
+                    fallback: vec![narrowed],
+                    combine: Combine::Intersect,
+                }
+            }
+            _ => narrowed,
         }
     }
 
@@ -3371,6 +3408,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 for ty in u.members {
                     self.as_attribute_base1(self.heap.mk_type_of(ty), acc)
                 }
+            }
+            Type::Intersect(_)
+                if let Some((q, Some(Type::ClassType(cls)))) = ty.as_quantified() =>
+            {
+                acc.push(self.narrowed_type_var_base(q, cls, &|_, cls| {
+                    AttributeBase1::ClassObject(ClassBase::WithSelf(cls, ty.clone()))
+                }));
             }
             Type::Intersect(intersect) => {
                 // TODO(rechen): implement attribute access on `type[A & B]`
