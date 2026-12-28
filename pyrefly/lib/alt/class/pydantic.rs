@@ -17,6 +17,7 @@ use pyrefly_types::callable::Param;
 use pyrefly_types::callable::ParamList;
 use pyrefly_types::callable::Required;
 use pyrefly_types::class::Class;
+use pyrefly_types::function::FuncDefId;
 use pyrefly_types::function::FuncMetadata;
 use pyrefly_types::function::Function;
 use pyrefly_types::function::FunctionKind;
@@ -122,6 +123,18 @@ enum PydanticParamKey {
 }
 
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
+    /// Whether the function is one of Pydantic's field functions: `Field`, `PrivateAttr` or
+    /// `NoInitField`.
+    pub(crate) fn is_pydantic_field_function(&self, id: &FuncDefId) -> bool {
+        id.has_toplevel_qname(self, "pydantic.fields", "Field")
+            || id.has_toplevel_qname(self, "pydantic.fields", "PrivateAttr")
+            || id.has_toplevel_qname(
+                self,
+                "pydantic._internal._model_construction",
+                "NoInitField",
+            )
+    }
+
     pub(crate) fn get_pydantic_root_model_type_via_mro(
         &self,
         class: &Class,

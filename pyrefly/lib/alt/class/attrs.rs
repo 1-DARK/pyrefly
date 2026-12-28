@@ -21,6 +21,7 @@ use pyrefly_types::callable::Param;
 use pyrefly_types::class::Class;
 use pyrefly_types::class::ClassType;
 use pyrefly_types::env::TypeEnv;
+use pyrefly_types::function::FuncDefId;
 use pyrefly_types::function::FunctionKind;
 use pyrefly_types::keywords::DataclassFieldDefault;
 use pyrefly_types::keywords::DataclassFieldKeywords;
@@ -64,6 +65,11 @@ pub(crate) fn is_attrs_nothing(ty: &Type) -> bool {
         _ => return false,
     };
     class.is(KnownClass::AttrNothing) || class.is(KnownClass::AttrsNothing)
+}
+
+/// Whether the function is defined in the `attr` or `attrs` module.
+pub(crate) fn is_attrs_function(id: &FuncDefId) -> bool {
+    id.module_name() == ModuleName::attr() || id.module_name() == ModuleName::attrs()
 }
 
 /// Recognizes `attr.setters.frozen` / `attrs.setters.frozen` (an `on_setattr` hook that makes an
@@ -174,11 +180,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     pub(crate) fn field_specifiers_reference_attrs(field_specifiers: &[CalleeKind]) -> bool {
         field_specifiers.iter().any(|callee| {
-            matches!(callee,
-                CalleeKind::Function(FunctionKind::Def(id))
-                    if id.module_name() == ModuleName::attr()
-                        || id.module_name() == ModuleName::attrs()
-            )
+            matches!(callee, CalleeKind::Function(FunctionKind::Def(id)) if is_attrs_function(id))
         })
     }
 

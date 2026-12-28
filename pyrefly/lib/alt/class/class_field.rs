@@ -21,7 +21,6 @@ use pyrefly_derive::VisitMut;
 use pyrefly_graph::index::Idx;
 use pyrefly_python::ast::Ast;
 use pyrefly_python::dunder;
-use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModuleStyle;
 use pyrefly_types::annotation::Annotation;
 use pyrefly_types::annotation::Qualifier;
@@ -100,6 +99,7 @@ use crate::alt::attr::ClassBase;
 use crate::alt::attr::NoAccessReason;
 use crate::alt::call::CallTargetLookup;
 use crate::alt::callable::AnyTypeSite;
+use crate::alt::class::attrs::is_attrs_function;
 use crate::alt::types::class_bases::ClassBases;
 use crate::alt::types::class_metadata::ClassMetadata;
 use crate::alt::types::class_metadata::DataclassKind;
@@ -1821,15 +1821,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Some(CalleeKind::Function(FunctionKind::Def(id))) => Some(id),
             _ => None,
         };
-        if function_id.is_some_and(|id| {
-            id.has_toplevel_qname(self, "pydantic.fields", "Field")
-                || id.has_toplevel_qname(self, "pydantic.fields", "PrivateAttr")
-                || id.has_toplevel_qname(
-                    self,
-                    "pydantic._internal._model_construction",
-                    "NoInitField",
-                )
-        }) {
+        if function_id.is_some_and(|id| self.is_pydantic_field_function(id)) {
             return;
         }
 
@@ -1854,10 +1846,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
 
         // Special case attrs, which doesn't support default_factory
-        let attrs_function = function_id.filter(|id| {
-            id.module_name() == ModuleName::attr() || id.module_name() == ModuleName::attrs()
-        });
-        if let Some(id) = attrs_function {
+        if let Some(id) = function_id.filter(|id| is_attrs_function(id)) {
             let has_positional_default =
                 id.has_toplevel_qname(self, "attr", "attrib") && !call.arguments.args.is_empty();
             if !has_factory || !has_default && !has_positional_default {
