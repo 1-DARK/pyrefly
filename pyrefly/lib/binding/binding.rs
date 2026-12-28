@@ -155,7 +155,7 @@ assert_words!(BindingAnnotation, 11);
 assert_words!(BindingClass, 10);
 assert_words!(BindingTParams, 6);
 assert_words!(BindingClassBaseType, 3);
-assert_words!(BindingClassMetadata, 11);
+assert_words!(BindingClassMetadata, 8);
 assert_words!(BindingDjangoRelations, 2);
 assert_bytes!(BindingClassMro, 4);
 assert_bytes!(BindingClassChecks, 4);
@@ -4552,12 +4552,19 @@ pub(crate) struct BindingClassMetadata {
     pub(crate) decorators: Box<[Idx<KeyDecorator>]>,
     /// Is this a new type? True only for synthesized classes created from a `NewType` call.
     pub(crate) is_new_type: bool,
+    /// `None` when the class body has no information for any third-party library.
+    pub(crate) third_party: Option<Box<ThirdPartyClassInfo>>,
+}
+
+/// Information from a class body that only third-party library support uses.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct ThirdPartyClassInfo {
     pub(crate) pydantic_config_dict: PydanticConfigDict,
     /// Field names targeted by `@field_validator(..., mode='before'|'plain')` decorators.
     /// These fields accept `Any` in `__init__` because the validator can transform arbitrary input.
     pub(crate) pydantic_before_validator_fields: Box<[Name]>,
     /// Django-specific field information.
-    pub(crate) django_field_info: Box<DjangoFieldInfo>,
+    pub(crate) django_field_info: DjangoFieldInfo,
 }
 
 impl DisplayWith<Bindings> for BindingClassMetadata {

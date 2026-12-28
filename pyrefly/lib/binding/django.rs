@@ -63,7 +63,7 @@ pub(crate) struct DjangoManagerMeta {
 }
 
 /// Django-specific field information detected during binding phase.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct DjangoFieldInfo {
     /// The name of the field that has primary_key=True, if any.
     pub(crate) primary_key_field: Option<Name>,

@@ -210,7 +210,7 @@ impl<'a> Iterator for PydanticConfigExprIter<'a> {
 /// If a class body contains a `model_config` attribute assigned to a `pydantic.ConfigDict`, the
 /// configuration options from the `ConfigDict`. In the answers phase, this will be merged with
 /// configuration options from the class keywords to produce a full Pydantic model configuration.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct PydanticConfigDict {
     pub(crate) frozen: Option<bool>,
     pub(crate) extra: Option<bool>,

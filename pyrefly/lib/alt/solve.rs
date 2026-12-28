@@ -202,6 +202,7 @@ use crate::binding::binding::SizeExpectation;
 use crate::binding::binding::SuiteGate;
 use crate::binding::binding::SuperStyle;
 use crate::binding::binding::TParamRestrictionSyntax;
+use crate::binding::binding::ThirdPartyClassInfo;
 use crate::binding::binding::TypeAliasParams;
 use crate::binding::binding::TypeParameter;
 use crate::binding::binding::UnpackedPosition;
@@ -1092,9 +1093,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             keywords,
             decorators,
             is_new_type,
-            pydantic_config_dict,
-            pydantic_before_validator_fields,
-            django_field_info,
+            third_party,
         } = binding;
 
         match &self.get_idx(*k).0 {
@@ -1105,9 +1104,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 keywords,
                 decorators,
                 *is_new_type,
-                pydantic_config_dict,
-                pydantic_before_validator_fields,
-                django_field_info,
+                third_party
+                    .as_deref()
+                    .unwrap_or(&ThirdPartyClassInfo::default()),
                 errors,
             ),
         }

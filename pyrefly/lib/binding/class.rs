@@ -82,6 +82,7 @@ use crate::binding::binding::KeyTParams;
 use crate::binding::binding::KeyVariance;
 use crate::binding::binding::LegacyTypeParamsSignature;
 use crate::binding::binding::MethodSelfKind;
+use crate::binding::binding::ThirdPartyClassInfo;
 use crate::binding::bindings::BindingsBuilder;
 use crate::binding::bindings::CurrentIdx;
 use crate::binding::bindings::InitializedInClass;
@@ -759,6 +760,11 @@ impl<'a> BindingsBuilder<'a> {
                 class_idx: class_indices.class_idx,
             },
         );
+        let third_party = ThirdPartyClassInfo {
+            pydantic_config_dict,
+            pydantic_before_validator_fields: pydantic_before_validator_fields.into_boxed_slice(),
+            django_field_info,
+        };
         self.insert_binding_idx(
             class_indices.metadata_idx,
             BindingClassMetadata {
@@ -767,10 +773,8 @@ impl<'a> BindingsBuilder<'a> {
                 keywords: keywords.into(),
                 decorators: decorators.into_boxed_slice(),
                 is_new_type: false,
-                pydantic_config_dict,
-                pydantic_before_validator_fields: pydantic_before_validator_fields
-                    .into_boxed_slice(),
-                django_field_info: Box::new(django_field_info),
+                third_party: (third_party != ThirdPartyClassInfo::default())
+                    .then(|| Box::new(third_party)),
             },
         );
         self.insert_binding_idx(
@@ -1246,9 +1250,7 @@ impl<'a> BindingsBuilder<'a> {
                 keywords,
                 decorators: Box::new([]),
                 is_new_type,
-                pydantic_config_dict: PydanticConfigDict::default(),
-                pydantic_before_validator_fields: Box::default(),
-                django_field_info: Box::default(),
+                third_party: None,
             },
         );
         self.insert_binding_idx(

@@ -132,7 +132,6 @@ mod tests {
     use crate::binding::binding::BindingClass;
     use crate::binding::binding::BindingClassMetadata;
     use crate::binding::binding::Key;
-    use crate::binding::pydantic::PydanticConfigDict;
 
     #[test]
     fn test_binding_memory() {
@@ -172,9 +171,7 @@ mod tests {
             keywords: Default::default(),
             decorators: Default::default(),
             is_new_type: false,
-            pydantic_config_dict: PydanticConfigDict::default(),
-            pydantic_before_validator_fields: Box::default(),
-            django_field_info: Box::default(),
+            third_party: None,
         };
         assert_eq!(
             ReportKey::new(module, &v),

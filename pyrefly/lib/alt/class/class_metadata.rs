@@ -83,9 +83,8 @@ use crate::binding::binding::Key;
 use crate::binding::binding::KeyAnnotation;
 use crate::binding::binding::KeyClassField;
 use crate::binding::binding::KeyDecorator;
-use crate::binding::django::DjangoFieldInfo;
+use crate::binding::binding::ThirdPartyClassInfo;
 use crate::binding::pydantic::EXTRA;
-use crate::binding::pydantic::PydanticConfigDict;
 use crate::binding::pydantic::VALIDATION_ALIAS;
 use crate::error::collector::ErrorCollector;
 use crate::error::style::ErrorStyle;
@@ -244,11 +243,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         raw_keywords: &[Keyword],
         decorators: &[Idx<KeyDecorator>],
         is_new_type: bool,
-        pydantic_config_dict: &PydanticConfigDict,
-        pydantic_before_validator_fields: &[Name],
-        django_field_info: &DjangoFieldInfo,
+        third_party: &ThirdPartyClassInfo,
         errors: &ErrorCollector,
     ) -> ClassMetadata {
+        let ThirdPartyClassInfo {
+            pydantic_config_dict,
+            pydantic_before_validator_fields,
+            django_field_info,
+        } = third_party;
         // Get class decorators.
         let decorators = decorators.map(|decorator_key| {
             (
