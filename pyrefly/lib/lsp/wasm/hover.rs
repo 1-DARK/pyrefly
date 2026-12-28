@@ -1491,14 +1491,7 @@ pub(crate) fn func_def_doc_ranges(
     let definition_handle = transaction.imported_handle(handle, qname.module().key());
     let module = transaction.get_module_info(&definition_handle)?;
     let ast = transaction.get_ast_or_parse_module(handle, &module);
-    let function = Ast::locate_node(ast.as_ref(), qname.range().start())
-        .into_iter()
-        .find_map(|node| match node {
-            AnyNodeRef::StmtFunctionDef(function) if function.name.range == qname.range() => {
-                Some(function)
-            }
-            _ => None,
-        })?;
+    let function = find_function_def(&ast, qname.range())?;
     Some((function_doc_ranges(function), module))
 }
 
