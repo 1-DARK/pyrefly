@@ -90,6 +90,28 @@ fn protocol_binding_mismatch(methods: usize, bindings: usize) -> String {
     )
 }
 
+/// Check a class against a protocol `checks` times. The `methods` methods of each return the
+/// protocol or the class itself, so checking a member leads back to the check in progress. With
+/// `errors`, the last member doesn't match.
+fn recursive_protocol_checks(methods: usize, checks: usize, errors: bool) -> String {
+    let declare = |returns: &str, last: &str| {
+        let methods = joined(methods, "\n", |i| {
+            format!("    def foo{i}(self) -> {returns}: ...")
+        });
+        format!("{methods}\n    def bar(self) -> {last}: ...")
+    };
+    let foo = declare("Foo", "int");
+    let a = declare("A", if errors { "str" } else { "int" });
+    let checks = joined(checks, "\n", |i| format!("x{i}: Foo = a"));
+    format!(
+        "from __future__ import annotations\n\
+         from typing import Protocol\n\
+         class Foo(Protocol):\n{foo}\n\
+         class A:\n{a}\n\
+         a = A()\n{checks}\n"
+    )
+}
+
 /// Union of `count` dataclasses read back through an exhaustive class-pattern
 /// `match`. Exercises union construction plus pattern narrowing; no errors.
 fn union_pattern_read(count: usize) -> String {
@@ -570,6 +592,20 @@ fn protocol_mismatch(c: &mut Criterion) {
     );
 }
 
+fn recursive_protocol(c: &mut Criterion) {
+    for (name, errors) in [
+        ("recursive_protocol_checks_30x300", false),
+        ("recursive_protocol_errors_30x300", true),
+    ] {
+        measure(
+            c,
+            name,
+            recursive_protocol_checks(30, 300, errors),
+            if errors { 300 } else { 0 },
+        );
+    }
+}
+
 /// Reading a type parameter's default or bound must stay cheap: displaying a type compares each
 /// argument with its parameter's default, and hashing a type hashes its parameters' identities.
 fn type_parameter_defaults(c: &mut Criterion) {
@@ -884,6 +920,7 @@ criterion_group!(
     enum_exhaustiveness,
     disabled_open_match_exhaustiveness_check,
     protocol_mismatch,
+    recursive_protocol,
     type_parameter_defaults,
     union_narrowing,
     isinstance_narrowing,
