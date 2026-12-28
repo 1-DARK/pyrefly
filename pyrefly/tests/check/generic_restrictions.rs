@@ -2130,6 +2130,21 @@ def f[T: int, U: A](x: T, y: U) -> None:
 );
 
 testcase!(
+    test_attribute_of_type_var_with_unknown_base,
+    r#"
+from typing import Any, assert_type
+
+class A(Any):
+    a: int
+
+def f[T: A](x: T, cls: type[T]) -> None:
+    assert_type(x.a, int)
+    assert_type(x.unknown, Any)
+    assert_type(cls.unknown, Any)
+"#,
+);
+
+testcase!(
     test_binop_on_two_typevars_after_narrow_one,
     r#"
 from typing import reveal_type

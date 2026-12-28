@@ -2327,6 +2327,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             AttributeBase1::Quantified(q, bound) => {
                 match self.get_bounded_quantified_attribute(q.clone(), bound, attr_name) {
                     Some(attr) => acc.found_class_attribute(attr, base),
+                    None if self
+                        .get_metadata_for_class(bound.class_object())
+                        .has_base_any() =>
+                    {
+                        acc.found_type(self.heap.mk_any_implicit(), base)
+                    }
                     None => {
                         acc.not_found(NotFoundOn::ClassInstance(bound.class_object().dupe(), base))
                     }
