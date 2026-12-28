@@ -181,7 +181,16 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         } else if Self::enum_instance(right, left).is_some() {
             left.clone()
         } else if self.is_subset_eq(right, left) {
-            if left.is_toplevel_callable()
+            if let (Type::ClassType(left_cls), Type::ClassType(right_cls)) = (left, right)
+                && left_cls.class_object() != right_cls.class_object()
+                && self
+                    .get_metadata_for_class(left_cls.class_object())
+                    .is_final()
+            {
+                // A final class has no subclasses, so `right` is assignable only through an
+                // `Any` base, as `int` is to `NotImplementedType`.
+                left.clone()
+            } else if left.is_toplevel_callable()
                 && right.is_toplevel_callable()
                 && self.is_subset_eq(left, right)
             {

@@ -428,6 +428,18 @@ def f(x: int | Literal[Missing.MISSING], m: Missing) -> None:
 );
 
 testcase!(
+    test_is_not_implemented,
+    r#"
+from typing import reveal_type
+def f(x: int) -> None:
+    if NotImplemented is x:
+        # Note: we can't use `assert_type` here due to
+        # https://github.com/pyrefly-org/pyrefly/issues/6109
+        reveal_type(NotImplemented)  # E: revealed type: NotImplementedType
+    "#,
+);
+
+testcase!(
     test_is_not_final_enum,
     r#"
 from enum import Enum
