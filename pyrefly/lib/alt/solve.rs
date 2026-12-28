@@ -7396,8 +7396,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 }
                 error_builder.emit();
             }
-            self.get_from_export(LookupModule::Import(m), &KeyExport(name.clone()))
-                .clone()
+            // In an incremental check, `m` can lose the name after its existence was verified. `m`
+            // then reports the removed name, so this module is rechecked and the placeholder does
+            // not survive.
+            self.get_from_module(LookupModule::Import(m), &KeyExport(name.clone()))
+                .map_or_else(|| self.heap.mk_any_error(), |ty| ty.clone())
         };
         let Some(fallback) = &x.fallback else {
             // Pre-verified existence: fast path.
@@ -10037,7 +10040,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         } else {
             return None;
         };
-        let export_ty = self.get_from_export(module, &KeyExport(name));
+        let export_ty = self.get_from_module(module, &KeyExport(name))?;
         let silent = ErrorCollector::new(errors.module().dupe(), ErrorStyle::Never);
         let ty = self.untype_opt((*export_ty).clone(), x.range(), &silent)?;
         let typeform_ty = self.heap.mk_typeform(ty);

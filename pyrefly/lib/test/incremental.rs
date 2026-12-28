@@ -6498,7 +6498,6 @@ fn test_name_removed_from_lazy_module_invalidates_new_reader() {
 /// `bar` loses `x` in the same check in which `main` first reads it. Nothing solved `bar.x` before,
 /// so solving it looks up `foo.x`, which is gone.
 #[test]
-#[should_panic(expected = "We should have checked Exports before calling this")]
 fn test_first_read_of_star_import_after_name_is_removed() {
     let mut i = Incremental::single_threaded(&["foo", "bar", "main"]);
     i.set("foo", "x: int = 1");
@@ -6514,7 +6513,6 @@ fn test_first_read_of_star_import_after_name_is_removed() {
 /// The cancelled run computes the bindings of `bar`, which record that `foo` has `x`, but does not
 /// solve them. `foo` then loses `x` before the next run solves them.
 #[test]
-#[should_panic(expected = "We should have checked Exports before calling this")]
 fn test_star_imported_name_is_removed_after_cancelled_run() {
     let mut i = Incremental::single_threaded(&["foo", "bar", "trigger"]);
     i.set("foo", "x: int = 1");
@@ -6549,7 +6547,6 @@ fn test_name_added_through_star_import_of_unsolved_module() {
 /// `bar` has exports but no bindings when `foo` loses `x`. `main` is set first, so it finds `x` in
 /// the old exports of `bar`, but the bindings of `bar` are built after the edit and lack `x`.
 #[test]
-#[should_panic(expected = "We should have checked Exports before calling this")]
 fn test_attribute_removed_through_star_import_of_unsolved_module() {
     let mut i = Incremental::single_threaded(&["foo", "bar", "main"]);
     i.set("foo", "x: int = 1");
@@ -6564,7 +6561,6 @@ fn test_attribute_removed_through_star_import_of_unsolved_module() {
 /// Like `test_attribute_removed_through_star_import_of_unsolved_module`, but `main` imports `x`
 /// from `bar`.
 #[test]
-#[should_panic(expected = "We should have checked Exports before calling this")]
 fn test_import_removed_through_star_import_of_unsolved_module() {
     let mut i = Incremental::single_threaded(&["foo", "bar", "main"]);
     i.set("foo", "x: int = 1");

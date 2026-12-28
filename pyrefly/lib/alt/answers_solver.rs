@@ -4110,7 +4110,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         panic!("Recursion depth limit exceeded - stack overflow prevented");
     }
 
-    fn get_from_module<K: Solve<Ans> + Exported>(
+    pub(crate) fn get_from_module<K: Solve<Ans> + Exported>(
         &self,
         module: LookupModule,
         k: &K,
@@ -4158,15 +4158,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub(crate) fn get_from_export(&self, module: LookupModule, k: &KeyExport) -> &'answer Type {
-        self.get_from_module(module, k).unwrap_or_else(|| {
-            panic!(
-                "We should have checked Exports before calling this, {} {k:?}",
-                module.name()
-            )
-        })
-    }
-
+    /// The type of `attr` in `module`, or `None` if `module` does not export it. In an incremental
+    /// check, the exports of `module` can list a name that its newer bindings no longer have. `module`
+    /// then reports the removed name, so the current module is rechecked.
     pub(crate) fn try_get_from_export(
         &self,
         module: ModuleName,
@@ -4174,7 +4168,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ) -> Option<&'answer Type> {
         self.exports
             .export_exists(module, &attr)
-            .then(|| self.get_from_export(LookupModule::Import(module), &KeyExport(attr)))
+            .then(|| self.get_from_module(LookupModule::Import(module), &KeyExport(attr)))
+            .flatten()
     }
 
     /// Might return None if the class is no longer present on the underlying module.
