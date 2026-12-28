@@ -1853,9 +1853,6 @@ pub(crate) fn get_hover_with_verbosity(
                 Some(Docstring(doc_ranges.docstring()?, interface.module))
             })
     });
-    let wrapper_docstring = definition
-        .as_ref()
-        .and_then(|item| decorator_wrapper_docstring(transaction, handle, &type_, item));
     let hover_constructor_dunder = definition
         .as_ref()
         .is_some_and(|item| is_constructor_dunder(item.display_name.as_deref()));
@@ -1866,19 +1863,19 @@ pub(crate) fn get_hover_with_verbosity(
             module,
             doc_ranges,
             display_name,
-        }) = definition
+        }) = &definition
         {
             let kind = metadata.symbol_kind();
             let name = hover_name_from_definition_snippet(
-                module.code_at(definition_location),
+                module.code_at(*definition_location),
                 display_name.as_deref(),
                 fallback_name_from_type,
             );
-            let parameter_docs = doc_ranges.parameter_docs(&module).collect::<Vec<_>>();
+            let parameter_docs = doc_ranges.parameter_docs(module).collect::<Vec<_>>();
             let docstring = doc_ranges
                 .docstring()
-                .filter(|_| is_fallback_definition(&module, definition_location))
-                .map(|range| Docstring(range, module));
+                .filter(|_| is_fallback_definition(module, *definition_location))
+                .map(|range| Docstring(range, module.dupe()));
             (kind, name, docstring, parameter_docs)
         } else {
             (None, fallback_name_from_type, None, Vec::new())
@@ -1887,7 +1884,7 @@ pub(crate) fn get_hover_with_verbosity(
         .as_ref()
         .and_then(|(selected, _)| docstring_for_func_def(transaction, handle, selected))
         .and_then(nonempty_docstring)
-        .or(wrapper_docstring)
+        .or_else(|| decorator_wrapper_docstring(transaction, handle, &type_, definition.as_ref()?))
         .or_else(|| interface_docstring.and_then(nonempty_docstring))
         .or_else(|| fallback_docstring.and_then(nonempty_docstring))
         .or_else(|| {
