@@ -38,12 +38,15 @@ pub(crate) fn create_state(module_name: &str, python_code: &str) -> State {
     state
 }
 
+/// The handle of module `module_name`. For a module with a typeshed overlay, this is the module
+/// beneath the overlay, which defines every name that the overlay does not patch.
 pub(crate) fn get_handle_for_module_name(module_name: &str, transaction: &Transaction) -> Handle {
     // This is slow, but we don't care in tests.
     transaction
         .handles()
         .into_iter()
-        .find(|handle| handle.module().as_str() == module_name)
+        .filter(|handle| handle.module().as_str() == module_name)
+        .max_by_key(|handle| handle.key().overlay().is_some())
         .unwrap_or_else(|| panic!("expected valid module name, got `{module_name}`"))
 }
 
