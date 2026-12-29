@@ -36,6 +36,7 @@ use crate::class::ClassType;
 use crate::data_frame::SchemaCompleteness;
 use crate::declaration::DeclarationPosition;
 use crate::env::TypeEnv;
+use crate::function::FuncMetadata;
 use crate::function::Function;
 use crate::function::FunctionKind;
 use crate::heap::TypeHeap;
@@ -829,6 +830,47 @@ impl<'a> TypeDisplayContext<'a> {
         }
     }
 
+    /// Formats a top-level function as `def name[tparams](signature): ...`. Hover shows the
+    /// signature over several lines, and `ProvideType` leaves out the `: ...`.
+    fn fmt_def(
+        &self,
+        metadata: &FuncMetadata,
+        tparams: Option<&TParams>,
+        signature: &Callable,
+        output: &mut impl TypeOutput,
+    ) -> fmt::Result {
+        output.write_str("def ")?;
+        self.write_func_fqn(
+            output,
+            &metadata.kind.function_name(self.env),
+            &metadata.kind,
+        )?;
+        let _scope = match tparams {
+            Some(tparams) => {
+                output.write_str("[")?;
+                write!(
+                    output,
+                    "{}",
+                    commas_iter(|| tparams.iter().enumerate().map(|(index, param)| {
+                        Fmt(move |f| self.fmt_tparam(tparams, index, param, f))
+                    }))
+                )?;
+                output.write_str("]")?;
+                Some(self.push_forall_scope(tparams.iter()))
+            }
+            None => None,
+        };
+        match self.lsp_display_mode {
+            LspDisplayMode::Hover => self.fmt_callable_hover(signature, output, 0)?,
+            _ => signature.fmt_with_type(output, &|t, o| self.fmt_helper_generic(t, false, o))?,
+        }
+        if self.lsp_display_mode == LspDisplayMode::ProvideType {
+            Ok(())
+        } else {
+            output.write_str(": ...")
+        }
+    }
+
     /// Push forall-bound type variable uniques onto the tracking stack, returning a guard
     /// that restores the stack on drop.
     fn push_forall_scope<'b, I>(&'b self, tparams: I) -> ForallScope<'b>
@@ -1391,24 +1433,7 @@ impl<'a> TypeDisplayContext<'a> {
                     | LspDisplayMode::ProvideType
                         if is_toplevel && !matches!(metadata.kind, FunctionKind::Lambda(_)) =>
                     {
-                        let func_name = metadata.kind.function_name(self.env);
-                        output.write_str("def ")?;
-                        self.write_func_fqn(output, &func_name, &metadata.kind)?;
-                        match self.lsp_display_mode {
-                            LspDisplayMode::Hover => {
-                                self.fmt_callable_hover(signature, output, 0)?;
-                            }
-                            _ => {
-                                signature.fmt_with_type(output, &|t, o| {
-                                    self.fmt_helper_generic(t, false, o)
-                                })?;
-                            }
-                        }
-                        if self.lsp_display_mode == LspDisplayMode::ProvideType {
-                            Ok(())
-                        } else {
-                            output.write_str(": ...")
-                        }
+                        self.fmt_def(metadata, None, signature, output)
                     }
                     _ => {
                         if self.lsp_display_mode == LspDisplayMode::Hover {
@@ -1494,86 +1519,27 @@ impl<'a> TypeDisplayContext<'a> {
                     | LspDisplayMode::ProvideType
                         if is_toplevel =>
                     {
+                        // Strip the `self` parameter only in ProvideType mode;
+                        // hover/signature help should show the full signature.
+                        let signature = |signature: &Callable| {
+                            (self.lsp_display_mode == LspDisplayMode::ProvideType)
+                                .then(|| signature.strip_first_param())
+                                .flatten()
+                                .unwrap_or_else(|| signature.clone())
+                        };
                         match func {
                             BoundMethodType::Function(Function {
-                                signature,
+                                signature: sig,
                                 metadata,
-                            }) => {
-                                let func_name = metadata.kind.function_name(self.env);
-                                output.write_str("def ")?;
-                                self.write_func_fqn(output, &func_name, &metadata.kind)?;
-                                // Strip the `self` parameter only in ProvideType mode;
-                                // hover/signature help should show the full signature.
-                                let effective_sig = if self.lsp_display_mode
-                                    == LspDisplayMode::ProvideType
-                                    && let Some(stripped_signature) = signature.strip_first_param()
-                                {
-                                    stripped_signature
-                                } else {
-                                    signature.clone()
-                                };
-                                match self.lsp_display_mode {
-                                    LspDisplayMode::Hover => {
-                                        self.fmt_callable_hover(&effective_sig, output, 0)?;
-                                    }
-                                    _ => {
-                                        effective_sig.fmt_with_type(output, &|t, o| {
-                                            self.fmt_helper_generic(t, false, o)
-                                        })?;
-                                    }
-                                }
-                                if self.always_display_module_name {
-                                    Ok(())
-                                } else {
-                                    output.write_str(": ...")
-                                }
-                            }
+                            }) => self.fmt_def(metadata, None, &signature(sig), output),
                             BoundMethodType::Forall(Forall {
                                 tparams,
                                 body:
                                     Function {
-                                        signature,
+                                        signature: sig,
                                         metadata,
                                     },
-                            }) => {
-                                let func_name = metadata.kind.function_name(self.env);
-                                output.write_str("def ")?;
-                                self.write_func_fqn(output, &func_name, &metadata.kind)?;
-                                output.write_str("[")?;
-                                write!(
-                                    output,
-                                    "{}",
-                                    commas_iter(|| tparams.iter().enumerate().map(
-                                        |(index, param)| Fmt(
-                                            move |f| self.fmt_tparam(tparams, index, param, f)
-                                        )
-                                    ))
-                                )?;
-                                output.write_str("]")?;
-                                let effective_sig = if self.lsp_display_mode
-                                    == LspDisplayMode::ProvideType
-                                    && let Some(stripped_signature) = signature.strip_first_param()
-                                {
-                                    stripped_signature
-                                } else {
-                                    signature.clone()
-                                };
-                                let _scope = self.push_forall_scope(tparams.iter());
-                                let result = match self.lsp_display_mode {
-                                    LspDisplayMode::Hover => {
-                                        self.fmt_callable_hover(&effective_sig, output, 0)
-                                    }
-                                    _ => effective_sig.fmt_with_type(output, &|t, o| {
-                                        self.fmt_helper_generic(t, false, o)
-                                    }),
-                                };
-                                result?;
-                                if self.always_display_module_name {
-                                    Ok(())
-                                } else {
-                                    output.write_str(": ...")
-                                }
-                            }
+                            }) => self.fmt_def(metadata, Some(tparams), &signature(sig), output),
                             BoundMethodType::Overload(_) => {
                                 // Use display instead of display_internal to show overloads w/ top-level formatting
                                 self.fmt_helper_generic(&func.clone().as_type(), true, output)
@@ -1660,32 +1626,7 @@ impl<'a> TypeDisplayContext<'a> {
                         | LspDisplayMode::ProvideType
                             if is_toplevel =>
                         {
-                            let func_name = metadata.kind.function_name(self.env);
-                            output.write_str("def ")?;
-                            self.write_func_fqn(output, &func_name, &metadata.kind)?;
-                            output.write_str("[")?;
-                            write!(
-                                output,
-                                "{}",
-                                commas_iter(|| tparams.iter().enumerate().map(|(index, param)| {
-                                    Fmt(move |f| self.fmt_tparam(tparams, index, param, f))
-                                }))
-                            )?;
-                            output.write_str("]")?;
-                            let _scope = self.push_forall_scope(tparams.iter());
-                            match self.lsp_display_mode {
-                                LspDisplayMode::Hover => {
-                                    self.fmt_callable_hover(signature, output, 0)
-                                }
-                                _ => signature.fmt_with_type(output, &|t, o| {
-                                    self.fmt_helper_generic(t, false, o)
-                                }),
-                            }?;
-                            if self.always_display_module_name {
-                                Ok(())
-                            } else {
-                                output.write_str(": ...")
-                            }
+                            self.fmt_def(metadata, Some(tparams), signature, output)
                         }
                         _ => {
                             output.write_str("[")?;
