@@ -82,6 +82,40 @@ def f(x: bool) -> None:
 );
 
 testcase!(
+    test_type_of_class_ok,
+    r#"
+def test_str(cls: type[str], x: str) -> str:
+    return cls(x)  # OK - `cls` may be a subclass of `str`
+def test_int(cls: type[int], x: int) -> int:
+    return cls(x)  # OK - `cls` may be a subclass of `int`
+def test_bytes(cls: type[bytes], x: bytes) -> bytes:
+    return cls(x)  # OK - `cls` may be a subclass of `bytes`
+def test_type_var[T: str](cls: type[T], x: str) -> T:
+    return cls(x)  # OK - `T` may be a subclass of `str`
+"#,
+);
+
+// `bool` has no subclasses, so this call does nothing, but only calls that name the class are
+// reported.
+testcase!(
+    test_type_of_bool_ok,
+    r#"
+def test(cls: type[bool], x: bool) -> bool:
+    return cls(x)
+"#,
+);
+
+testcase!(
+    test_explicit_alias_of_class,
+    r#"
+from typing import TypeAlias
+S: TypeAlias = str
+def f(x: str) -> None:
+    y = S(x)  # E: Unnecessary `str()` call; argument is already of type `str`
+"#,
+);
+
+testcase!(
     test_literal_bool_ok,
     r#"
 from typing import Literal

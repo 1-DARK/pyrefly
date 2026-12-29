@@ -1152,10 +1152,13 @@ f(B())  # E: Argument `B` is not assignable to parameter `x` with type `Hashable
 testcase!(
     test_protocol_instantiation,
     r#"
-from typing import Protocol
+from typing import Protocol, TypeAlias
 class A(Protocol):
     pass
 a: A = A()  # E: Cannot instantiate `A` because it is a protocol
+
+AliasA: TypeAlias = A
+a = AliasA()  # E: Cannot instantiate `A` because it is a protocol
 
 class B(A):
     pass

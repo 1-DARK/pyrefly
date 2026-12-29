@@ -65,8 +65,8 @@ class G[T](ABC):
 
 AA: TypeAlias = A
 GA: TypeAlias = G
-AA()
-GA()
+AA()  # E: Cannot instantiate `A`
+GA()  # E: Cannot instantiate `G`
 
 Specialized: TypeAlias = G[int]
 Specialized()  # E: Cannot instantiate `G`

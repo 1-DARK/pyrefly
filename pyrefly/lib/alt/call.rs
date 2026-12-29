@@ -139,7 +139,7 @@ fn nests_calls(x: &Expr, depth: u32) -> bool {
 pub(crate) enum ConstructorKind {
     // `MyClass`
     BareClassName,
-    // `MyClass[int]`
+    // `MyClass[int]`, or an alias of `MyClass`
     SpecializedClassName,
     // `type[MyClass]`
     TypeOfClass,
@@ -1011,6 +1011,17 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     // This comes from an expression like `int | str`, which is not callable.
                     Type::Type(f) if matches!(&*f, Type::Union(_)) => {
                         CallTargetLookup::Error(Type::TypeAlias(ta), vec![])
+                    }
+                    // An alias of a class is the class itself, with its type arguments fixed by
+                    // the alias, not a `type[...]` value that may hold a subclass.
+                    Type::Type(f) if matches!(&*f, Type::ClassType(_)) => {
+                        let Type::ClassType(cls) = *f else {
+                            unreachable!("guarded by matches! above")
+                        };
+                        CallTargetLookup::Ok(Box::new(CallTarget::Class(
+                            cls,
+                            ConstructorKind::SpecializedClassName,
+                        )))
                     }
                     _ => self
                         .as_call_target_impl(body, quantified)
@@ -2624,7 +2635,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         }
                     }
                 };
-                self.check_unnecessary_type_conversion(&cls, args, arguments_range, errors);
+                // A `type[str]` value can hold a subclass of `str`, whose call is a real conversion.
+                if is_direct_class {
+                    self.check_unnecessary_type_conversion(&cls, args, arguments_range, errors);
+                }
                 let is_deprecated = cls.is(KnownClass::WarningsDeprecated)
                     || cls.is(KnownClass::TypingExtensionsDeprecated);
                 // Share message inference with constructor checking so collecting metadata
