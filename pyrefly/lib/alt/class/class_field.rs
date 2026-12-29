@@ -343,6 +343,9 @@ pub(crate) struct Descriptor {
     /// decorators (e.g. `@classproperty`) become a `ClassType`, which can't carry the
     /// function metadata flag, so we record it here from the undecorated function.
     is_override: bool,
+    /// Whether the field is annotated `Final`, which forbids replacing the descriptor on the
+    /// class. Assignments through an instance go to `__set__` instead.
+    is_final: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -2720,6 +2723,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 is_method: matches!(field_definition, ClassFieldDefinition::MethodLike { .. }),
                 initialization: initialization.clone(),
                 is_override: descriptor_is_override,
+                is_final: annotation.as_ref().is_some_and(|ann| ann.is_final()),
             }
         });
 
@@ -3562,16 +3566,19 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         } else {
             IsInherited::Maybe
         };
+        let is_descriptor = |ty: &Type| matches!(ty, Type::ClassType(cls) if self.has_instance_special_method(cls, &dunder::GET));
         if !inferred_from_method
-            && inherited_annotation.is_some()
+            && let Some(inherited_ty) = inherited_annotation
+                .as_ref()
+                .and_then(|ann| ann.ty.as_ref())
+            && !is_descriptor(inherited_ty)
             && let ExprOrBinding::Expr(expr) = value
         {
             let field_ty = self.attribute_expr_infer(expr, None, name, &self.error_swallower());
-            if matches!(&field_ty, Type::ClassType(cls)
-                if self.has_instance_special_method(cls, &dunder::GET))
-            {
+            if is_descriptor(&field_ty) {
                 // The initializer installs a descriptor, whose instance contract is checked by the
-                // override check. The inherited value annotation cannot type its initializer.
+                // override check. An inherited annotation of what instances read cannot type the
+                // initializer, but one that names a descriptor type does, below.
                 return (
                     self.attribute_expr_infer(expr, None, name, errors),
                     None,
@@ -6663,6 +6670,19 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     // this and use an intersection type between the setter and the descriptor
                     // class.
                     Some(AttrSetter::DescriptorSetter(setter, base))
+                }
+                DescriptorBase::ClassDef(_) if x.is_final => {
+                    errors
+                        .error_builder(
+                            range,
+                            ErrorKind::ReadOnly,
+                            format!("Cannot set field `{attr_name}`"),
+                        )
+                        .with_detail(
+                            ReadOnlyReason::Final(IsFinalVariableInitialized::Yes).error_message(),
+                        )
+                        .emit();
+                    None
                 }
                 base => {
                     let class = match base {

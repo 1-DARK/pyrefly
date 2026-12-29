@@ -451,7 +451,13 @@ class ScoreField(
     Generic[_GT_Score_co, _ST_Score_contra],
 ): ...
 
-class Tally(models.Count):
+class Tally(models.Aggregate):
+    function = "COUNT"
+    output_field = ScoreField()
+
+# `Count` declares `output_field: ClassVar[IntegerField]`. An override without its own annotation
+# takes that declared type, so a `Count` subclass reads as an integer whatever field it assigns.
+class ScoreCount(models.Count):
     output_field = ScoreField()
 
 class Book(models.Model):
@@ -460,8 +466,10 @@ class Book(models.Model):
 for book in Book.objects.annotate(
     wrapped=models.ExpressionWrapper(models.F("pages"), output_field=ScoreField()),
     tally=Tally("pk"),
+    score_count=ScoreCount("pk"),
 ):
     assert_type(book.wrapped, str)
-    assert_type(book.tally, str)
+    assert_type(book.tally, str | None)
+    assert_type(book.score_count, int)
 "#,
 );

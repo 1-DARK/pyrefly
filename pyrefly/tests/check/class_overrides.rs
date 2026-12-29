@@ -3428,7 +3428,7 @@ class Grandchild(Child):
     value = Descriptor[str]()
 
 class IncompatibleChild(Base[str]):
-    value = Descriptor[bytes]()  # E: Class access to `IncompatibleChild.value` is incompatible with parent class `Base`
+    value = Descriptor[bytes]()  # E: `Descriptor[bytes]` is not assignable to attribute `value` with type `Descriptor[str]`
 
 assert_type(Child.value, str)
 assert_type(Grandchild.value, str)

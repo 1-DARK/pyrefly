@@ -2495,6 +2495,57 @@ v = C().d  # E: Missing argument `extra` in function `foo.D.__get__`  # E: Expec
 );
 
 testcase!(
+    test_final_descriptor_class_assignment,
+    r#"
+from typing import Any, Final
+
+class D:
+    def __get__(self, instance: object, owner: Any) -> int: ...
+
+class Data:
+    def __get__(self, instance: object, owner: Any) -> int: ...
+    def __set__(self, instance: object, value: int) -> None: ...
+
+class A:
+    fixed: Final = D()
+    fixed_data: Final = Data()
+    free = D()
+
+A.fixed = D()  # E: Cannot set field `fixed`
+A.fixed_data = Data()  # E: Cannot set field `fixed_data`
+A.free = D()
+"#,
+);
+
+testcase!(
+    test_inherited_descriptor_annotation_types_initializer,
+    r#"
+from typing import Any, Generic, Self, TypeVar, assert_type, overload
+
+T = TypeVar("T")
+
+class D(Generic[T]):
+    @overload
+    def __get__(self, instance: None, owner: Any) -> Self: ...
+    @overload
+    def __get__(self, instance: object, owner: Any) -> T: ...
+    def __get__(self, instance: object, owner: Any) -> Any: ...
+
+class Base:
+    value: D[int] = D()
+
+class Child(Base):
+    value = D()
+
+class Wrong(Base):
+    value = D[str]()  # E: `D[str]` is not assignable to attribute `value` with type `D[int]`
+
+assert_type(Child.value, D[int])
+assert_type(Child().value, int)
+"#,
+);
+
+testcase!(
     test_metaclass_descriptor_get_receives_class,
     r#"
 from typing import ClassVar, Generic, TypeVar, assert_type
