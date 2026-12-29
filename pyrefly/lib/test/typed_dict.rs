@@ -3623,6 +3623,33 @@ def constrained(data: C) -> None:
 );
 
 testcase!(
+    test_not_required_key_get_narrowed_on_type_var,
+    TestEnv::new().enable_not_required_key_access_error(),
+    r#"
+from typing import NotRequired, TypedDict, assert_type
+
+class Data(TypedDict):
+    value: NotRequired[int]
+
+def get_guard[T: Data](data: T) -> None:
+    if data.get("value") is not None:
+        data["value"]
+
+def get_after_in_guard[T: Data](data: T) -> None:
+    if "value" in data:
+        value = data.get("value")
+        assert_type(value, int)
+
+class Reader[T: Data]:
+    data: T
+
+    def read(self) -> None:
+        if self.data.get("value") is not None:
+            self.data["value"]
+"#,
+);
+
+testcase!(
     test_fields_agree_with_generic_extra_items_of_base,
     r#"
 from typing import NotRequired, TypedDict

@@ -3082,8 +3082,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         )
     }
 
-    // Is this type a `TypedDict` or subtype of `dict`, but not `Any`?
+    // Is this type a `TypedDict` or subtype of `dict`, but not `Any`? A type variable is dict-like
+    // if its upper bound is.
     pub(crate) fn is_dict_like(&self, ty: &Type) -> bool {
+        if let Type::Quantified(q) = ty
+            && q.is_type_var()
+        {
+            return self.is_dict_like(&q.upper_bound(self, self.heap));
+        }
         if ty.is_any() {
             return false;
         }
