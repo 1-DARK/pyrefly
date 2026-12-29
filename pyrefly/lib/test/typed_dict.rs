@@ -3587,6 +3587,42 @@ def f(c: type[TD], g: type[GTD[int]]) -> None:
 );
 
 testcase!(
+    test_not_required_key_narrowed_on_type_var,
+    TestEnv::new().enable_not_required_key_access_error(),
+    r#"
+from typing import NotRequired, TypedDict, TypeVar, assert_type
+
+class Data(TypedDict):
+    value: NotRequired[int]
+
+class Other(TypedDict):
+    value: NotRequired[str]
+
+C = TypeVar("C", Data, Other)
+
+def unguarded[T: Data](data: T) -> None:
+    data["value"]  # E: TypedDict key `value` may be absent
+
+def present[T: Data](data: T) -> None:
+    if "value" in data:
+        assert_type(data["value"], int)
+
+def early_return[T: Data](data: T) -> None:
+    if "value" not in data:
+        return
+    data["value"]
+
+def union_bound[T: Data | Other](data: T) -> None:
+    if "value" in data:
+        data["value"]
+
+def constrained(data: C) -> None:
+    if "value" in data:
+        data["value"]
+"#,
+);
+
+testcase!(
     test_fields_agree_with_generic_extra_items_of_base,
     r#"
 from typing import NotRequired, TypedDict
