@@ -6,13 +6,9 @@
  */
 
 use pyrefly_python::dunder;
-use pyrefly_types::callable::Callable;
 use pyrefly_types::callable::Param;
-use pyrefly_types::callable::ParamList;
 use pyrefly_types::callable::Required;
 use pyrefly_types::class::Class;
-use pyrefly_types::function::FuncMetadata;
-use pyrefly_types::function::Function;
 use pyrefly_types::known_class::KnownClass;
 use pyrefly_types::types::Type;
 use ruff_python_ast::name::Name;
@@ -43,11 +39,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             self.class_self_param(cls, false),
             Param::Pos(Name::new_static("_x"), base_type, Required::Required),
         ];
-        let ty = self.heap.mk_function(Function {
-            signature: Callable::list(ParamList::new(params), self.instantiate(cls)),
-            metadata: FuncMetadata::method(self, cls, dunder::INIT),
-        });
-        ClassSynthesizedField::new(ty)
+        let ret = self.instantiate(cls);
+        ClassSynthesizedField::new(self.synthesized_method(cls, dunder::INIT, params, ret))
     }
 
     fn get_new_type_new(&self, cls: &Class, base_type: Type) -> ClassSynthesizedField {
@@ -59,11 +52,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             ),
             Param::Pos(Name::new_static("_x"), base_type, Required::Required),
         ];
-        let ty = self.heap.mk_function(Function {
-            signature: Callable::list(ParamList::new(params), self.instantiate(cls)),
-            metadata: FuncMetadata::method(self, cls, dunder::NEW),
-        });
-        ClassSynthesizedField::new(ty)
+        let ret = self.instantiate(cls);
+        ClassSynthesizedField::new(self.synthesized_method(cls, dunder::NEW, params, ret))
     }
 
     pub(crate) fn get_new_type_synthesized_fields(

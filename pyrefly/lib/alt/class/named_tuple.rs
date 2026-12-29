@@ -7,14 +7,10 @@
 
 use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_python::dunder;
-use pyrefly_types::callable::Callable;
 use pyrefly_types::callable::Param;
-use pyrefly_types::callable::ParamList;
 use pyrefly_types::callable::Required;
 use pyrefly_types::class::Class;
 use pyrefly_types::class::ClassType;
-use pyrefly_types::function::FuncMetadata;
-use pyrefly_types::function::Function;
 use pyrefly_types::literal::Lit;
 use pyrefly_types::types::Type;
 use ruff_python_ast::name::Name;
@@ -159,14 +155,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         } else {
             params.extend(self.get_named_tuple_field_params(cls, elements));
         }
-        let ty = self.heap.mk_function(Function {
-            signature: Callable::list(
-                ParamList::new(params),
-                self.heap.mk_self_type(self.as_class_type_unchecked(cls)),
-            ),
-            metadata: FuncMetadata::method(self, cls, dunder::NEW),
-        });
-        ClassSynthesizedField::new(ty)
+        let ret = self.heap.mk_self_type(self.as_class_type_unchecked(cls));
+        ClassSynthesizedField::new(self.synthesized_method(cls, dunder::NEW, params, ret))
     }
 
     fn get_named_tuple_init(&self, cls: &Class) -> ClassSynthesizedField {
@@ -176,11 +166,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Param::Varargs(None, self.heap.mk_any_implicit()),
             Param::Kwargs(None, self.heap.mk_any_implicit()),
         ];
-        let ty = self.heap.mk_function(Function {
-            signature: Callable::list(ParamList::new(params), self.heap.mk_none()),
-            metadata: FuncMetadata::method(self, cls, dunder::INIT),
-        });
-        ClassSynthesizedField::new(ty)
+        let ret = self.heap.mk_none();
+        ClassSynthesizedField::new(self.synthesized_method(cls, dunder::INIT, params, ret))
     }
 
     fn get_named_tuple_replace(

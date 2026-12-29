@@ -964,14 +964,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             self.heap.mk_class_type(self.stdlib.str().clone()),
             self.get_typed_dict_value_type_from_fields(cls, fields),
         );
-        let metadata = FuncMetadata::method(self, cls, method);
-        ClassSynthesizedField::new(self.heap.mk_function(Function {
-            signature: Callable::list(
-                ParamList::new(vec![self.class_self_param(cls, false)]),
-                self.heap.mk_class_type(view_type),
-            ),
-            metadata,
-        }))
+        ClassSynthesizedField::new(self.synthesized_method(
+            cls,
+            method,
+            vec![self.class_self_param(cls, false)],
+            self.heap.mk_class_type(view_type),
+        ))
     }
 
     fn all_items_are_removable(&self, cls: &Class, fields: &SmallMap<Name, bool>) -> bool {
@@ -992,14 +990,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         if !self.all_items_are_removable(cls, fields) {
             return None;
         }
-        Some(ClassSynthesizedField::new(self.heap.mk_function(
-            Function {
-                signature: Callable::list(
-                    ParamList::new(vec![self.class_self_param(cls, true)]),
-                    self.heap.mk_none(),
-                ),
-                metadata: FuncMetadata::method(self, cls, CLEAR_METHOD),
-            },
+        Some(ClassSynthesizedField::new(self.synthesized_method(
+            cls,
+            CLEAR_METHOD,
+            vec![self.class_self_param(cls, true)],
+            self.heap.mk_none(),
         )))
     }
 
@@ -1011,17 +1006,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         if !self.all_items_are_removable(cls, fields) {
             return None;
         }
-        Some(ClassSynthesizedField::new(self.heap.mk_function(
-            Function {
-                signature: Callable::list(
-                    ParamList::new(vec![self.class_self_param(cls, true)]),
-                    self.heap.mk_concrete_tuple(vec![
-                        self.heap.mk_class_type(self.stdlib.str().clone()),
-                        self.get_typed_dict_value_type_from_fields(cls, fields),
-                    ]),
-                ),
-                metadata: FuncMetadata::method(self, cls, POPITEM_METHOD),
-            },
+        Some(ClassSynthesizedField::new(self.synthesized_method(
+            cls,
+            POPITEM_METHOD,
+            vec![self.class_self_param(cls, true)],
+            self.heap.mk_concrete_tuple(vec![
+                self.heap.mk_class_type(self.stdlib.str().clone()),
+                self.get_typed_dict_value_type_from_fields(cls, fields),
+            ]),
         )))
     }
 
