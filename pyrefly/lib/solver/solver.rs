@@ -4440,6 +4440,9 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
     }
 
     pub(crate) fn is_equivalent(&mut self, got: &Type, want: &Type) -> Result<(), SubsetError> {
+        if got == want {
+            return Ok(());
+        }
         self.is_consistent(&got.materialize(&self.type_order), want)?;
         self.is_consistent(got, &want.materialize(&self.type_order))
     }

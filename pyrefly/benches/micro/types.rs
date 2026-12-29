@@ -301,6 +301,37 @@ fn overload_consistency(overloads: usize) -> String {
     src
 }
 
+/// `overloads` `@overload` signatures that differ only in a literal first parameter and share
+/// three parameters whose type is a union of `members` generic classes specialized with `Any`,
+/// plus `calls` functions that pass an unannotated parameter as the first argument. Every
+/// signature matches each call, so choosing between them asks, for each shared parameter,
+/// whether its type is equivalent in every signature. With `unknown_names`, each call's last
+/// argument is an undefined name, so `calls` errors; otherwise none.
+fn overload_shared_params(
+    members: usize,
+    overloads: usize,
+    calls: usize,
+    unknown_names: bool,
+) -> String {
+    let classes = joined(members, "\n", |i| format!("class Foo{i}(Generic[T]): ..."));
+    let value = joined(members, " | ", |i| format!("Foo{i}[Any]"));
+    let signatures = joined(overloads, "\n", |i| {
+        format!(
+            "@overload\ndef bar(mode: Literal[\"m{i}\"], a: Value, b: Value, c: Value) -> Foo{i}[int]: ..."
+        )
+    });
+    let last = if unknown_names { "missing" } else { "x" };
+    let functions = joined(calls, "\n", |i| {
+        format!(
+            "def baz{i}(mode, x: Foo{}[int]):\n    return bar(mode, x, x, {last})",
+            i % members
+        )
+    });
+    format!(
+        "from typing import Any, Generic, Literal, TypeVar, overload\nT = TypeVar(\"T\")\n{classes}\nValue = {value} | None\n{signatures}\ndef bar(mode, a, b, c): return a\n{functions}\n"
+    )
+}
+
 /// Each layer pushes `Base[object]` inward. Treating the leaf's soft diagnostic as
 /// a failed contextual attempt makes every layer retry, producing exponential work.
 fn nested_generic_constructor_soft_error(depth: usize) -> String {
@@ -948,6 +979,31 @@ fn overloads(c: &mut Criterion) {
         1,
     );
     measure(c, "overload_consistency_64", overload_consistency(64), 0);
+    let mut group = c.benchmark_group("overload_shared_params");
+    for (name, unknown_names, expected_errors) in
+        [("well_typed_32", false, 0), ("unknown_names_32", true, 32)]
+    {
+        let code = Arc::new(FileContents::from_source(overload_shared_params(
+            32,
+            8,
+            32,
+            unknown_names,
+        )));
+        group.bench_function(
+            name,
+            checked(
+                || {
+                    assert_eq!(
+                        check_module(code.dupe(), "bench", BENCH_FILE),
+                        expected_errors,
+                        "{name}"
+                    )
+                },
+                || check_module(code.dupe(), "bench", BENCH_FILE),
+            ),
+        );
+    }
+    group.finish();
 }
 
 fn nested_generic_constructor(c: &mut Criterion) {
