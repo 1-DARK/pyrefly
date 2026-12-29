@@ -91,6 +91,7 @@ use ruff_python_ast::ExprNumberLiteral;
 use ruff_python_ast::ExprSlice;
 use ruff_python_ast::ExprStarred;
 use ruff_python_ast::ExprStringLiteral;
+use ruff_python_ast::ExprSubscript;
 use ruff_python_ast::ExprTuple;
 use ruff_python_ast::FStringPartRef;
 use ruff_python_ast::InterpolatedStringElement;
@@ -1027,10 +1028,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         self.expr_infer_without_shape_comment_impl(x, hint, errors, type_form_context, None)
     }
 
-    /// Every inference of an expression goes through here, with two exceptions: the callee
-    /// attribute of a call, which is inferred once per inference of its call, and a type form with
-    /// a shape comment. Tests count inferences here, excluding those inside a type form such as an
-    /// annotation.
     fn expr_infer_without_shape_comment_impl(
         &self,
         x: &Expr,
@@ -1039,10 +1036,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         type_form_context: Option<TypeFormContext<'_>>,
         iteration_element: Option<&Cell<Option<Type>>>,
     ) -> TypeInfo {
-        #[cfg(test)]
-        record_inference(self.module().name(), x.range(), type_form_context.is_some());
         // Assignment values and branches of conditional and boolean expressions are checked separately.
-        let mut check_deprecation = !matches!(x, Expr::Named(..) | Expr::If(..) | Expr::BoolOp(..));
+        let check_deprecation = !matches!(x, Expr::Named(..) | Expr::If(..) | Expr::BoolOp(..));
         let res = match x {
             Expr::Name(x) => self.expr_infer_name(x, errors, type_form_context),
             Expr::Attribute(x) => {
@@ -1057,46 +1052,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     TypeInfo::of_ty(self.heap.mk_type_of(ty))
                 } else {
                     let base = self.expr_infer_impl(&x.value, None, errors, type_form_context);
-                    self.record_typed_dict_key_index(base.ty(), &x.slice);
-                    if let Type::Forall(forall) = base.ty()
-                        && matches!(forall.body, Forallable::TypeAlias(_))
-                    {
-                        // Specializing a generic alias produces the alias again, and `base` has
-                        // already been checked.
-                        check_deprecation = false;
-                    }
-                    if let Some(context) = type_form_context
-                        && let Type::ClassDef(class) = base.ty()
-                        && let Some(lookup) =
-                            self.try_type_lookup_subscript(*class, x, context, errors)
-                    {
-                        TypeInfo::of_ty(lookup)
-                    // A qualifier like `NotRequired[int]` is a legal runtime value, which
-                    // typeshed types as `object`.
-                    } else if type_form_context.is_none()
-                        && let Type::Type(inner) = base.ty()
-                        && matches!(
-                            **inner,
-                            Type::SpecialForm(
-                                SpecialForm::ClassVar
-                                    | SpecialForm::Final
-                                    | SpecialForm::ReadOnly
-                                    | SpecialForm::Required
-                                    | SpecialForm::NotRequired
-                            )
-                        )
-                    {
-                        self.expr_infer(&x.slice, errors);
-                        TypeInfo::of_ty(self.heap.mk_class_type(self.stdlib.object().clone()))
-                    } else {
-                        self.subscript_infer(
-                            &base,
-                            &x.slice,
-                            x.range(),
-                            type_form_context.unwrap_or(TypeFormContext::TypeExpression),
-                            errors,
-                        )
-                    }
+                    return self.subscript_access_infer(x, &base, errors, type_form_context);
                 }
             }
             Expr::Named(x) => match &*x.target {
@@ -1116,11 +1072,96 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 iteration_element,
             )),
         };
-        if check_deprecation {
-            self.check_for_deprecated_call(res.ty(), x.range(), errors);
-        }
-        self.record_type_trace(x.range(), res.ty());
+        self.finish_inference(
+            x.range(),
+            &res,
+            type_form_context,
+            check_deprecation,
+            errors,
+        );
         res
+    }
+
+    /// Infer the subscript `x` from its already inferred base, including the checks that
+    /// `finish_inference` makes. Factored from the `Expr::Subscript` arm, like `attr_access_infer`,
+    /// so that a caller that has already inferred the base can reuse it.
+    fn subscript_access_infer(
+        &self,
+        x: &ExprSubscript,
+        base: &TypeInfo,
+        errors: &ErrorCollector,
+        type_form_context: Option<TypeFormContext<'_>>,
+    ) -> TypeInfo {
+        self.record_typed_dict_key_index(base.ty(), &x.slice);
+        let res = if let Some(context) = type_form_context
+            && let Type::ClassDef(class) = base.ty()
+            && let Some(lookup) = self.try_type_lookup_subscript(*class, x, context, errors)
+        {
+            TypeInfo::of_ty(lookup)
+        // A qualifier like `NotRequired[int]` is a legal runtime value, which typeshed types as
+        // `object`.
+        } else if type_form_context.is_none()
+            && let Type::Type(inner) = base.ty()
+            && matches!(
+                **inner,
+                Type::SpecialForm(
+                    SpecialForm::ClassVar
+                        | SpecialForm::Final
+                        | SpecialForm::ReadOnly
+                        | SpecialForm::Required
+                        | SpecialForm::NotRequired
+                )
+            )
+        {
+            self.expr_infer(&x.slice, errors);
+            TypeInfo::of_ty(self.heap.mk_class_type(self.stdlib.object().clone()))
+        } else {
+            self.subscript_infer(
+                base,
+                &x.slice,
+                x.range(),
+                type_form_context.unwrap_or(TypeFormContext::TypeExpression),
+                errors,
+            )
+        };
+        // Specializing a generic alias produces the alias again, and `base` has already been
+        // checked.
+        let check_deprecation = !matches!(
+            base.ty(),
+            Type::Forall(forall) if matches!(forall.body, Forallable::TypeAlias(_))
+        );
+        self.finish_inference(
+            x.range(),
+            &res,
+            type_form_context,
+            check_deprecation,
+            errors,
+        );
+        res
+    }
+
+    /// Every inference of an expression ends here, with two exceptions: the callee attribute of a
+    /// call, which is inferred once per inference of its call, and a type form with a shape
+    /// comment. Tests count inferences here, excluding those inside a type form such as an
+    /// annotation.
+    fn finish_inference(
+        &self,
+        range: TextRange,
+        res: &TypeInfo,
+        #[cfg_attr(
+            not(test),
+            expect(unused_variables, reason = "only tests count inferences")
+        )]
+        type_form_context: Option<TypeFormContext<'_>>,
+        check_deprecation: bool,
+        errors: &ErrorCollector,
+    ) {
+        #[cfg(test)]
+        record_inference(self.module().name(), range, type_form_context.is_some());
+        if check_deprecation {
+            self.check_for_deprecated_call(res.ty(), range, errors);
+        }
+        self.record_type_trace(range, res.ty());
     }
 
     /// The enclosing binding that a type expression falls back to when it reads a class-body
