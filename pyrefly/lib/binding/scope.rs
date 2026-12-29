@@ -2646,9 +2646,6 @@ pub(crate) struct Scope {
     variables: SmallMap<Name, VariableUsage>,
     /// Depth of finally blocks we're in. Resets in new function scopes (PEP 765).
     finally_depth: usize,
-    /// Depth of `try` statements we're in, counting their `except`, `else`, and `finally`
-    /// clauses. Resets in a new scope, as CPython's check for `lazy` imports does (PEP 810).
-    try_depth: usize,
     /// The first source position where relations cannot feed future cleanup or eager scopes.
     relations_start: TextSize,
     /// Stack of active `with` bodies. Resets in new function scopes.
@@ -2742,7 +2739,6 @@ impl Scope {
             has_future_annotations: false,
             variables: SmallMap::new(),
             finally_depth: 0,
-            try_depth: 0,
             relations_start: TextSize::new(0),
             with_blocks: Vec::new(),
             try_fallbacks: Vec::new(),
@@ -3609,16 +3605,6 @@ impl Scopes {
     /// Exit a finally block (PEP 765).
     pub(crate) fn exit_finally(&mut self) {
         self.current_mut().finally_depth -= 1;
-    }
-
-    /// Enter a `try` statement, including its `except`, `else`, and `finally` clauses.
-    pub(crate) fn enter_try(&mut self) {
-        self.current_mut().try_depth += 1;
-    }
-
-    /// Exit a `try` statement.
-    pub(crate) fn exit_try(&mut self) {
-        self.current_mut().try_depth -= 1;
     }
 
     /// Enter the body of a `try` statement with a `finally` body.
@@ -5025,10 +5011,6 @@ impl Scopes {
             .filter(|(_, info)| matches!(info.style, StaticStyle::NestedGlobal { .. }))
             .map(|(name, info)| (name.clone(), info.range))
             .collect()
-    }
-
-    pub(crate) fn get_current_flow_idx(&self, name: &Name) -> Option<FlowIdx> {
-        self.current().flow_value(Hashed::new(name)).map(|v| v.idx)
     }
 
     /// PEP 572: walrus operators inside comprehensions bind to the enclosing

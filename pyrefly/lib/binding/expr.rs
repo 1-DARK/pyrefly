@@ -1150,7 +1150,7 @@ impl<'a> BindingsBuilder<'a> {
                 // the enclosing (non-comprehension) scope.
                 if self.scopes.in_comprehension()
                     && let Expr::Name(name) = &*x.target
-                    && let Some(idx) = self.scopes.get_current_flow_idx(&name.id)
+                    && let Some(idx) = self.scopes.current_flow_idx(&name.id)
                 {
                     let idx = self.flow_idx_key(&name.id, idx);
                     self.bind_name_in_enclosing_non_comprehension_scope(&name.id, idx);

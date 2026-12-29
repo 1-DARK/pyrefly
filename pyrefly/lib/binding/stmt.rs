@@ -2663,7 +2663,6 @@ impl<'a> BindingsBuilder<'a> {
                 self.scopes.mark_flow_termination(TerminationKind::Raise);
             }
             Stmt::Try(x) => {
-                self.scopes.enter_try();
                 // Handlers can observe writes made before an exception, not just entry values.
                 self.scopes.clear_relational_facts();
                 // A `finally` body that assigns attributes directly initializes them on the paths
@@ -2928,7 +2927,6 @@ impl<'a> BindingsBuilder<'a> {
                     self.scopes.restore_termination(termination);
                 }
                 self.scopes.exit_finally();
-                self.scopes.exit_try();
             }
             Stmt::Assert(x) => {
                 self.assert(
