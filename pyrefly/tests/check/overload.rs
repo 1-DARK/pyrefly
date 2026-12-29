@@ -5535,3 +5535,14 @@ class A:
         return x
 "#,
 );
+
+testcase!(
+    test_overload_error_marks_only_one_closest_match,
+    r#"
+import re
+
+x: re.Pattern[str] = re.compile("")
+# Two overloads look identical here, but only the closest one should be marked.
+x.match(b"oops")  # E: (string: str, ...) -> Match[str] | None [closest match]\n    (string: str, ...) -> Match[str] | None\n  Argument
+"#,
+);
