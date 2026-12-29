@@ -490,6 +490,51 @@ def f(test: bool):
 );
 
 testcase!(
+    test_enum_union_narrowed_and_declared_literals,
+    r#"
+from typing import assert_type, Literal
+from enum import Enum
+
+class E(Enum):
+    ZERO = "0"
+    ONE = "1"
+    TWO = "2"
+
+def not_zero() -> Literal[E.ONE, E.TWO]:
+    return E.ONE
+
+def takes_non_zero(x: Literal[E.ONE, E.TWO]) -> None: ...
+
+def f(value: E):
+    if value is E.ZERO:
+        norm = not_zero()
+    else:
+        norm = value
+    assert_type(norm, Literal[E.ONE, E.TWO])
+    takes_non_zero(norm)
+    "#,
+);
+
+testcase!(
+    test_enum_union_does_not_repeat_members,
+    r#"
+from typing import reveal_type, Literal
+from enum import Enum
+
+class E(Enum):
+    A = 1
+    B = 2
+    C = 3
+    D = 4
+    F = 5
+
+def f(value: E, test: bool, declared: Literal[E.B, E.C]):
+    if value is E.B or value is E.C:
+        reveal_type(value if test else declared)  # E: revealed type: Literal[E.B, E.C]
+    "#,
+);
+
+testcase!(
     test_enum_subset_of_union,
     r#"
 from typing import assert_type, Literal

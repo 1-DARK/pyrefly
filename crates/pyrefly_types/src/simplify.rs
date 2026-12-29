@@ -52,6 +52,7 @@ fn flatten_and_dedup(xs: Vec<Type>, ctx: &TypeOrdCtx, heap: &TypeHeap) -> Vec<Ty
     flattened.retain(|x| !x.is_never());
     sort_union_members(&mut flattened, ctx);
     flattened.dedup();
+    dedup_literal_styles(&mut flattened);
     // Keep only the strongest `Any` style, matching `AnyStyle::merge`.
     if let Some(strongest) = flattened
         .iter()
@@ -64,6 +65,19 @@ fn flatten_and_dedup(xs: Vec<Type>, ctx: &TypeOrdCtx, heap: &TypeHeap) -> Vec<Ty
         flattened.retain(|x| !matches!(x, Type::Any(style) if *style != strongest));
     }
     flattened
+}
+
+/// Merge literals that have the same value but a different `LitStyle`, keeping `Explicit`.
+/// Otherwise `collapse_literals` counts the same enum member twice.
+/// Relies on `xs` being sorted, which makes such literals adjacent.
+fn dedup_literal_styles(xs: &mut Vec<Type>) {
+    xs.dedup_by(|next, kept| match (next, kept) {
+        (Type::Literal(next), Type::Literal(kept)) if next.value == kept.value => {
+            kept.style = kept.style.max(next.style);
+            true
+        }
+        _ => false,
+    });
 }
 
 /// Unions with at most this many members are sorted by comparing their members directly, which
