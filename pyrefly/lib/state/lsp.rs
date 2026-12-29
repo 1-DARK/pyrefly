@@ -2897,15 +2897,18 @@ impl<'a> Transaction<'a> {
         &self,
         handle: &Handle,
         identifier: &Identifier,
-        symbol_kind: SymbolKind,
-    ) -> Result<FindDefinitionItem, EmptyResponseReason> {
-        Ok(FindDefinitionItem {
-            metadata: DefinitionMetadata::Variable(Some(symbol_kind)),
+        metadata: DefinitionMetadata,
+        doc_ranges: DocRanges,
+    ) -> Result<Vec1<FindDefinitionItemWithDocstring>, EmptyResponseReason> {
+        Ok(vec1![FindDefinitionItemWithDocstring {
+            metadata,
             module: self
                 .get_module_info(handle)
                 .ok_or(EmptyResponseReason::ModuleInfoNotFound)?,
             definition_range: identifier.range,
-        })
+            doc_ranges,
+            display_name: Some(identifier.id.to_string()),
+        }])
     }
 
     fn find_export_for_key(
@@ -4045,46 +4048,30 @@ impl<'a> Transaction<'a> {
             Some(IdentifierWithContext {
                 identifier,
                 context: IdentifierContext::MethodDef { doc_ranges },
-            }) => {
-                let module = self
-                    .get_module_info(handle)
-                    .ok_or(EmptyResponseReason::ModuleInfoNotFound)?;
-                Ok(vec1![FindDefinitionItemWithDocstring {
-                    metadata: DefinitionMetadata::Attribute,
-                    module,
-                    definition_range: identifier.range,
-                    doc_ranges,
-                    display_name: Some(identifier.id.to_string()),
-                }])
-            }
+            }) => self.find_definition_for_simple_def(
+                handle,
+                &identifier,
+                DefinitionMetadata::Attribute,
+                doc_ranges,
+            ),
             Some(IdentifierWithContext {
                 identifier,
                 context: IdentifierContext::FunctionDef { doc_ranges },
-            }) => {
-                let item =
-                    self.find_definition_for_simple_def(handle, &identifier, SymbolKind::Function)?;
-                Ok(vec1![FindDefinitionItemWithDocstring {
-                    metadata: item.metadata,
-                    definition_range: item.definition_range,
-                    module: item.module,
-                    doc_ranges,
-                    display_name: Some(identifier.id.to_string()),
-                }])
-            }
+            }) => self.find_definition_for_simple_def(
+                handle,
+                &identifier,
+                DefinitionMetadata::Variable(Some(SymbolKind::Function)),
+                doc_ranges,
+            ),
             Some(IdentifierWithContext {
                 identifier,
                 context: IdentifierContext::ClassDef { doc_ranges },
-            }) => {
-                let item =
-                    self.find_definition_for_simple_def(handle, &identifier, SymbolKind::Class)?;
-                Ok(vec1![FindDefinitionItemWithDocstring {
-                    metadata: item.metadata,
-                    definition_range: item.definition_range,
-                    module: item.module,
-                    doc_ranges,
-                    display_name: Some(identifier.id.to_string()),
-                }])
-            }
+            }) => self.find_definition_for_simple_def(
+                handle,
+                &identifier,
+                DefinitionMetadata::Variable(Some(SymbolKind::Class)),
+                doc_ranges,
+            ),
             Some(IdentifierWithContext {
                 identifier,
                 context: IdentifierContext::Parameter,
@@ -4097,51 +4084,32 @@ impl<'a> Transaction<'a> {
                 ) {
                     Ok(pytest_definitions)
                 } else {
-                    let item = self.find_definition_for_simple_def(
+                    self.find_definition_for_simple_def(
                         handle,
                         &identifier,
-                        SymbolKind::Parameter,
-                    )?;
-                    Ok(vec1![FindDefinitionItemWithDocstring {
-                        metadata: item.metadata,
-                        definition_range: item.definition_range,
-                        module: item.module,
-                        doc_ranges: DocRanges::default(),
-                        display_name: Some(identifier.id.to_string()),
-                    }])
+                        DefinitionMetadata::Variable(Some(SymbolKind::Parameter)),
+                        DocRanges::default(),
+                    )
                 }
             }
             Some(IdentifierWithContext {
                 identifier,
                 context: IdentifierContext::TypeParameter,
-            }) => {
-                let item = self.find_definition_for_simple_def(
-                    handle,
-                    &identifier,
-                    SymbolKind::TypeParameter,
-                )?;
-                Ok(vec1![FindDefinitionItemWithDocstring {
-                    metadata: item.metadata,
-                    definition_range: item.definition_range,
-                    module: item.module,
-                    doc_ranges: DocRanges::default(),
-                    display_name: Some(identifier.id.to_string()),
-                }])
-            }
+            }) => self.find_definition_for_simple_def(
+                handle,
+                &identifier,
+                DefinitionMetadata::Variable(Some(SymbolKind::TypeParameter)),
+                DocRanges::default(),
+            ),
             Some(IdentifierWithContext {
                 identifier,
                 context: IdentifierContext::ExceptionHandler | IdentifierContext::PatternMatch(_),
-            }) => {
-                let item =
-                    self.find_definition_for_simple_def(handle, &identifier, SymbolKind::Variable)?;
-                Ok(vec1![FindDefinitionItemWithDocstring {
-                    metadata: item.metadata,
-                    definition_range: item.definition_range,
-                    module: item.module,
-                    doc_ranges: DocRanges::default(),
-                    display_name: Some(identifier.id.to_string()),
-                }])
-            }
+            }) => self.find_definition_for_simple_def(
+                handle,
+                &identifier,
+                DefinitionMetadata::Variable(Some(SymbolKind::Variable)),
+                DocRanges::default(),
+            ),
             Some(IdentifierWithContext {
                 identifier,
                 context: IdentifierContext::KeywordArgument(callee_kind),
