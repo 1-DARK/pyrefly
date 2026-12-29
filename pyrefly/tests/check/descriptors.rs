@@ -2514,6 +2514,8 @@ class A:
 A.fixed = D()  # E: Cannot set field `fixed`
 A.fixed_data = Data()  # E: Cannot set field `fixed_data`
 A.free = D()
+del A.fixed  # E: Cannot delete field `fixed`
+del A.free
 "#,
 );
 

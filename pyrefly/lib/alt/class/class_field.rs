@@ -6757,6 +6757,23 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     .with_detail(reason.error_message())
                     .emit();
             }
+            ClassAttribute::Descriptor(
+                Descriptor {
+                    cls,
+                    is_final: Some(initialized),
+                    ..
+                },
+                DescriptorBase::ClassDef(_),
+            ) => self.check_class_attr_delete(
+                ClassAttribute::read_only(
+                    self.heap.mk_class_type(cls),
+                    ReadOnlyReason::Final(initialized),
+                ),
+                attr_name,
+                range,
+                errors,
+                context,
+            ),
             ClassAttribute::ReadWrite { .. }
             | ClassAttribute::Property(..)
             | ClassAttribute::Descriptor(..) => {
