@@ -25,6 +25,7 @@ use pyrefly_types::function::Deprecation;
 use pyrefly_types::function::FuncMetadata;
 use pyrefly_types::function::Function;
 use pyrefly_types::function::FunctionKind;
+use pyrefly_types::heap::TypeHeap;
 use pyrefly_types::keywords::CallWithMetadata;
 use pyrefly_types::keywords::KwCall;
 use pyrefly_types::keywords::TypeMap;
@@ -142,6 +143,21 @@ pub(crate) enum ConstructorKind {
     TypeOfClass,
     // `type[Self]`
     TypeOfSelf,
+    // `type[T]`, where `T` is bounded by the class
+    TypeOfTypeVar(Quantified),
+}
+
+impl ConstructorKind {
+    /// The type of the instances that the class object creates. `cls` provides the constructor.
+    fn instance_type(&self, cls: ClassType, heap: &TypeHeap) -> Type {
+        match self {
+            Self::BareClassName | Self::SpecializedClassName | Self::TypeOfClass => {
+                heap.mk_class_type(cls)
+            }
+            Self::TypeOfSelf => heap.mk_self_type(cls),
+            Self::TypeOfTypeVar(quantified) => Type::Quantified(quantified.clone()),
+        }
+    }
 }
 
 /// A thing that can be called (see as_call_target and call_infer).
@@ -155,11 +171,8 @@ pub(crate) enum CallTarget {
     Function(TargetWithTParams<Function>),
     /// Method of a class. The `Type` is the self/cls argument.
     BoundMethod(Type, TargetWithTParams<Function>),
-    /// A class object.
-    /// The optional Quantified argument is for the case where this call target
-    /// occurs in a bounded type var, where the current class is being used as
-    /// the upper bound.
-    Class(ClassType, ConstructorKind, Option<Quantified>),
+    /// A class object. The class provides the constructor.
+    Class(ClassType, ConstructorKind),
     /// A TypedDict.
     TypedDict(ClassType),
     /// An overloaded function.
@@ -711,20 +724,17 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 Type::ClassType(cls) => CallTargetLookup::Ok(Box::new(CallTarget::Class(
                     cls,
                     ConstructorKind::BareClassName,
-                    None,
                 ))),
                 _ => unreachable!(),
             },
             Type::SpecializedClassDef(cls) => CallTargetLookup::Ok(Box::new(CallTarget::Class(
                 cls,
                 ConstructorKind::SpecializedClassName,
-                None,
             ))),
             Type::Type(inner) if matches!(&*inner, Type::SpecializedClassDef(_)) => {
                 CallTargetLookup::Ok(Box::new(CallTarget::Class(
                     self.stdlib.generic_alias().clone(),
                     ConstructorKind::TypeOfClass,
-                    None,
                 )))
             }
             Type::Type(f) if matches!(&*f, Type::ClassType(_)) => {
@@ -734,7 +744,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 CallTargetLookup::Ok(Box::new(CallTarget::Class(
                     cls,
                     ConstructorKind::TypeOfClass,
-                    None,
                 )))
             }
             // `type[A | B]` is equivalent to `type[A] | type[B]` for call target resolution.
@@ -771,7 +780,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 CallTargetLookup::Ok(Box::new(CallTarget::Class(
                     cls,
                     ConstructorKind::TypeOfSelf,
-                    None,
                 )))
             }
             Type::Type(f) if matches!(&*f, Type::Tuple(_)) => {
@@ -781,7 +789,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 CallTargetLookup::Ok(Box::new(CallTarget::Class(
                     self.erase_tuple_type(tuple),
                     ConstructorKind::TypeOfClass,
-                    None,
                 )))
             }
             Type::Type(f) if matches!(&*f, Type::Quantified(_)) => {
@@ -803,11 +810,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         // Use the bound to determine call target, but keep
                         // the original quantified for the return type to allow
                         // type variables in the return type to be resolved.
-                        CallTarget::Class(
-                            cls.clone(),
-                            ConstructorKind::TypeOfClass,
-                            Some(quantified),
-                        )
+                        CallTarget::Class(cls.clone(), ConstructorKind::TypeOfTypeVar(quantified))
                     }
                     Restriction::ShapeExtension(extension) => {
                         let targets = extension
@@ -824,8 +827,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                                 };
                                 CallTarget::Class(
                                     cls,
-                                    ConstructorKind::TypeOfClass,
-                                    Some(quantified.clone()),
+                                    ConstructorKind::TypeOfTypeVar(quantified.clone()),
                                 )
                             })
                             .collect::<Vec<_>>();
@@ -1033,7 +1035,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 CallTargetLookup::Ok(Box::new(CallTarget::Class(
                     cls,
                     ConstructorKind::TypeOfClass,
-                    None,
                 )))
             }
             Type::Quantified(q) if q.is_type_var() => match &*q.restriction(self) {
@@ -1625,7 +1626,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     fn construct_class(
         &self,
         cls: ClassType,
-        constructor_kind: ConstructorKind,
+        constructor_kind: &ConstructorKind,
         args: &[CallArg],
         keywords: &[CallKeyword],
         arguments_range: TextRange,
@@ -1638,7 +1639,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ) -> Type {
         let enum_lookup = self.prepare_enum_lookup(
             &cls,
-            &constructor_kind,
+            constructor_kind,
             args,
             keywords,
             arg_errors,
@@ -1687,7 +1688,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             })
             .chain(keywords.iter().map(|k| &k.value))
             .any(is_deeply_nested)
-            && checks_args_twice(&cls, constructor_kind == ConstructorKind::TypeOfSelf);
+            && checks_args_twice(&cls, *constructor_kind == ConstructorKind::TypeOfSelf);
 
         let call = CallWithTypes::new();
         let flattened = flatten_nested.then(|| {
@@ -1717,7 +1718,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let (args, keywords) = prepared.prepare(args, keywords);
 
         // An IntVar is one dimension, so distinct union arms need separate instances.
-        let distribute_without_hint = constructor_kind == ConstructorKind::BareClassName
+        let distribute_without_hint = *constructor_kind == ConstructorKind::BareClassName
             && cls
                 .targs()
                 .tparams()
@@ -1732,7 +1733,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             |solver, args, keywords, hint| {
                 solver.construct_class_inner(
                     cls.clone(),
-                    constructor_kind.clone(),
+                    constructor_kind,
                     args,
                     keywords,
                     arguments_range,
@@ -1755,7 +1756,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     fn construct_class_inner(
         &self,
         mut cls: ClassType,
-        constructor_kind: ConstructorKind,
+        constructor_kind: &ConstructorKind,
         args: &[CallArg],
         keywords: &[CallKeyword],
         arguments_range: TextRange,
@@ -1765,7 +1766,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ) -> ConstructedInstance {
         // Only a bare class name introduces slots for this call to infer. An explicit
         // argument can be the very same quantified type found in the class declaration.
-        let infer_class_targs = constructor_kind == ConstructorKind::BareClassName;
+        let infer_class_targs = *constructor_kind == ConstructorKind::BareClassName;
         let (vs, matched_hint) = if let Some(hint) = hint {
             let vs = if infer_class_targs {
                 self.solver()
@@ -1839,7 +1840,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             // member lookup by value. A custom enum __new__ is used for member creation
             // during class definition and should not be re-applied at call sites.
             if class_metadata.is_enum() {
-                let ty = if constructor_kind == ConstructorKind::TypeOfSelf {
+                let ty = if *constructor_kind == ConstructorKind::TypeOfSelf {
                     self.heap.mk_self_type(cls)
                 } else {
                     ret
@@ -1874,7 +1875,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let mut ctor_targs = ConstructorTArgs::new(cls.targs().clone(), infer_class_targs);
         let mut dunder_new_ret = None;
         let mut new_signature_targs = None;
-        let preserve_self = constructor_kind == ConstructorKind::TypeOfSelf;
+        let preserve_self = *constructor_kind == ConstructorKind::TypeOfSelf;
         let (overrides_new, dunder_new_has_errors) =
             if let Some(new_method) = self.get_dunder_new(&cls, preserve_self) {
                 new_signature_targs = infer_class_targs.then(|| cls.targs().clone());
@@ -1943,7 +1944,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         .any(|(signature, _)| matches!(signature.ret, Type::Quantified(_))),
                     _ => false,
                 };
-                if constructor_kind == ConstructorKind::TypeOfSelf {
+                if *constructor_kind == ConstructorKind::TypeOfSelf {
                     // Pyright, mypy, and ty all infer `Self` for `type[Self]` construction
                     // regardless of the resolved `__new__` return annotation.
                     // TODO: flag incompatible `__new__` return annotations at the method definition.
@@ -2072,10 +2073,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 ret.subst_mut(&cls.targs().inferred_args_substitution(signature_targs));
             }
             ret
-        } else if constructor_kind == ConstructorKind::TypeOfSelf {
-            self.heap.mk_self_type(cls)
         } else {
-            self.heap.mk_class_type(cls)
+            constructor_kind.instance_type(cls, self.heap)
         };
         // Build an instance per solution to preserve correlations between its type arguments.
         let result = if let Some(ctor_table) = ctor_table {
@@ -2458,7 +2457,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         };
         let wrapped_arg = self.functools_wrapped_arg(metadata, args, keywords, errors);
         let outcome = match call_target {
-            CallTarget::Class(cls, constructor_kind, as_quantified_bound) => {
+            CallTarget::Class(cls, constructor_kind) => {
                 if cls.is(KnownClass::TypingAny) {
                     return CallOutcome::of_ty(self.error_with_context(
                         call_errors,
@@ -2554,7 +2553,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 let class_object = *cls.class_object();
                 let constructed_type = self.construct_class(
                     cls,
-                    constructor_kind,
+                    &constructor_kind,
                     args,
                     keywords,
                     arguments_range,
@@ -2569,7 +2568,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 // this class is being called via a quantified type with a class
                 // bound, to allow calls on TypeVars with class bounds to work
                 // as expected.
-                let ty = if let Some(quantified) = as_quantified_bound
+                let ty = if let ConstructorKind::TypeOfTypeVar(quantified) = constructor_kind
                     && self.is_compatible_constructor_return(&constructed_type, &class_object)
                 {
                     Type::Quantified(quantified)
@@ -2961,7 +2960,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         CallTarget::Class(
                             class,
                             ConstructorKind::TypeOfClass | ConstructorKind::BareClassName,
-                            None,
                         ) if self.constructor_witness_matches(witness, class)
                     )
                 })
@@ -3163,7 +3161,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             return CallOutcome::of_ty(self.heap.mk_any_error());
         };
         let class_of = |index: usize| match &targets[index].target {
-            CallTarget::Class(class, _, _) => Some(class.class_object()),
+            CallTarget::Class(class, _) => Some(class.class_object()),
             _ => None,
         };
         // A constructor can accept the call and return something other than an instance of its class.

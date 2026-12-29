@@ -2289,7 +2289,7 @@ impl<'a> CallGraphVisitor<'a> {
                         method_callees(&function.1, callee_type, /* is_bound_method */ false)
                     }))
                 }
-                CallTarget::Class(class_type, _, _) => {
+                CallTarget::Class(class_type, _) => {
                     // Constructing a class instance.
                     let (init_method, new_method) = self
                         .module_context
