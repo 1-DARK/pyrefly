@@ -27,6 +27,56 @@ def f() -> None:
 );
 
 testcase!(
+    test_no_errors_after_noreturn_call,
+    r#"
+from typing import NoReturn
+
+def stop() -> NoReturn:
+    raise ValueError()
+
+def f() -> None:
+    stop()
+    x: int = "foo"  # E: This code is unreachable
+    undefined_name
+"#,
+);
+
+testcase!(
+    test_no_errors_in_suite_ruled_out_by_type,
+    r#"
+from typing import Literal
+
+def f(flag: Literal[False]) -> None:
+    if flag:
+        x: int = "foo"  # E: This code is unreachable
+        undefined_name
+"#,
+);
+
+testcase!(
+    test_no_errors_after_exhaustive_match,
+    r#"
+def f(x: bool) -> None:
+    match x:
+        case True:
+            return
+        case False:
+            return
+    y: int = "foo"  # E: This code is unreachable
+"#,
+);
+
+testcase!(
+    test_no_errors_after_with_that_cannot_swallow,
+    r#"
+def f() -> None:
+    with open("foo"):
+        raise ValueError()
+    x: int = "foo"  # E: This code is unreachable
+"#,
+);
+
+testcase!(
     test_syntax_errors_in_unchecked_code_are_kept,
     r#"
 def f() -> None:
