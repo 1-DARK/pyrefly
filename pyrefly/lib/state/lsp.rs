@@ -50,6 +50,7 @@ use pyrefly_types::globals::ImplicitGlobal;
 use pyrefly_types::known_class::KnownClass;
 use pyrefly_types::literal::Lit;
 use pyrefly_types::module::ModuleType;
+use pyrefly_types::stdlib::Stdlib;
 use pyrefly_types::type_alias::TypeAliasData;
 use pyrefly_types::type_var::Restriction;
 use pyrefly_types::types::AnyStyle;
@@ -116,7 +117,9 @@ use crate::export::exports::ExportLocation;
 use crate::export::exports::Exports;
 use crate::lsp::module_helpers::collect_symbol_def_paths;
 use crate::lsp::wasm::completion::CompletionOptions;
+use crate::lsp::wasm::hover::callee_at_position;
 use crate::lsp::wasm::signature_help::CallInfo;
+use crate::lsp::wasm::signature_help::is_constructor_call;
 use crate::module::finder::ImportReplacementPolicy;
 use crate::state::ide::ImportEdit;
 use crate::state::ide::IntermediateDefinition;
@@ -712,6 +715,32 @@ pub(crate) struct AttributeSymbol {
     /// Whether the attribute is a field that is declared `Final` or has a constant name, or a
     /// property without a setter.
     pub(crate) is_readonly: bool,
+}
+
+/// Adds the classes of which `ty` is a class object or an instance. A type variable stands for its
+/// bound, or for each of its constraints.
+fn collect_classes(ty: &Type, env: &dyn TypeEnv, stdlib: &Stdlib, classes: &mut SmallSet<Class>) {
+    let mut collect = |ty: &Type| collect_classes(ty, env, stdlib, classes);
+    match ty {
+        Type::Type(instance) => collect(instance),
+        Type::Union(union) => union.members.iter().for_each(collect),
+        Type::Intersect(intersection) => intersection.0.iter().for_each(collect),
+        Type::Quantified(variable) => match &*variable.restriction(env) {
+            Restriction::Bound(bound) => collect(bound),
+            Restriction::Constraints(constraints) => constraints.iter().for_each(collect),
+            Restriction::ShapeExtension(_) | Restriction::Unrestricted => {}
+        },
+        Type::ClassDef(cls) => {
+            classes.insert(*cls);
+        }
+        Type::SpecializedClassDef(cls) | Type::ClassType(cls) | Type::SelfType(cls) => {
+            classes.insert(*cls.class_object());
+        }
+        Type::Tuple(_) => {
+            classes.insert(*stdlib.tuple_object());
+        }
+        _ => {}
+    }
 }
 
 /// Whether a class member is a property getter without a setter.
@@ -4508,6 +4537,34 @@ impl<'a> Transaction<'a> {
         handle: &Handle,
         position: TextSize,
     ) -> Result<Vec<TextRangeWithModule>, EmptyResponseReason> {
+        // For the callee of a call, `get_type_at` returns the signature that the call was checked
+        // against. For a class, that is the signature of a constructor, but the type definition is
+        // the class itself, or each class that the name is bound to.
+        let callee = self
+            .get_ast(handle)
+            .and_then(|ast| callee_at_position(self, handle, &ast, position))
+            .filter(|(_, _, on_name)| *on_name)
+            .and_then(|(callee_range, _, _)| self.get_type_trace(handle, callee_range));
+        if let Some(callee) = callee
+            && callee
+                .as_unions()
+                .iter()
+                .all(|ty| ty.is_any() || is_constructor_call(ty.clone()))
+        {
+            let env = self.type_env(handle);
+            let mut classes = SmallSet::new();
+            collect_classes(&callee, &env, &self.get_stdlib(handle), &mut classes);
+            if !classes.is_empty() {
+                return Ok(classes
+                    .iter()
+                    .map(|cls| {
+                        let qname = cls.qname(&env);
+                        TextRangeWithModule::new(qname.module().clone(), qname.range())
+                    })
+                    .collect());
+            }
+        }
+
         let type_ = self.get_type_at(handle, position);
 
         if let Some(t) = type_ {

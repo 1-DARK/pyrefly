@@ -1328,7 +1328,7 @@ fn in_keyword_hover(
 
 /// Find the innermost call enclosing the cursor, if the cursor is in its callee.
 /// The returned ranges identify the callee and arguments; the flag excludes receivers and indices.
-fn callee_at_position(
+pub(crate) fn callee_at_position(
     transaction: &Transaction<'_>,
     handle: &Handle,
     ast: &ModModule,
