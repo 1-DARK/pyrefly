@@ -144,6 +144,8 @@ use crate::error::context::ErrorContext;
 use crate::error::context::TypeCheckContext;
 use crate::error::context::TypeCheckKind;
 use crate::solver::solver::CallContext;
+#[cfg(test)]
+use crate::test::inference_counts::record_inference;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum TypeOrExpr<'a> {
@@ -1026,6 +1028,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         self.expr_infer_without_shape_comment_impl(x, hint, errors, type_form_context, None)
     }
 
+    /// Every inference of an expression goes through here, with two exceptions: the callee
+    /// attribute of a call, which is inferred once per inference of its call, and a type form with
+    /// a shape comment. Tests count inferences here, excluding those inside a type form such as an
+    /// annotation.
     fn expr_infer_without_shape_comment_impl(
         &self,
         x: &Expr,
@@ -1034,6 +1040,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         type_form_context: Option<TypeFormContext<'_>>,
         iteration_element: Option<&Cell<Option<Type>>>,
     ) -> TypeInfo {
+        #[cfg(test)]
+        record_inference(self.module().name(), x.range(), type_form_context.is_some());
         // Assignment values and branches of conditional and boolean expressions are checked separately.
         let mut check_deprecation = !matches!(x, Expr::Named(..) | Expr::If(..) | Expr::BoolOp(..));
         let res = match x {

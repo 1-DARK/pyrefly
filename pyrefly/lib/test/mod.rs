@@ -34,6 +34,7 @@ mod import_cycles;
 mod imports;
 mod incremental;
 mod inference;
+pub(crate) mod inference_counts;
 mod lsp;
 mod map_int_tuples_binding;
 mod marshmallow;
