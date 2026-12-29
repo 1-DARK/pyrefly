@@ -2572,6 +2572,8 @@ pub(crate) struct BindingUndecoratedFunction {
     pub(crate) is_return_inferred: bool,
     /// `true` when the body directly calls `super(...).<this function>(...)`.
     pub(crate) calls_super_method: bool,
+    /// `true` when the function has no annotations and `check-unannotated-defs` is off.
+    pub(crate) is_unchecked_unannotated: bool,
     pub(crate) class_key: Option<Idx<KeyClass>>,
     /// The legacy type parameters, if the function has annotations that could use any.
     pub(crate) legacy_tparams: Option<Idx<KeyLegacyTypeParams>>,

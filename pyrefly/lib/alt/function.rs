@@ -549,6 +549,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         body_kind: BodyKind,
         is_return_inferred: bool,
         calls_super_method: bool,
+        is_unchecked_unannotated: bool,
         class_key: Option<&Idx<KeyClass>>,
         decorators: &[Idx<KeyDecorator>],
         legacy_tparams: Option<Idx<KeyLegacyTypeParams>>,
@@ -575,6 +576,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             body_kind,
             is_return_inferred,
             calls_super_method,
+            is_unchecked_unannotated,
             ..Default::default()
         };
         let pytest_param_hints = self.pytest_parametrize_parameter_types(decorators, errors);

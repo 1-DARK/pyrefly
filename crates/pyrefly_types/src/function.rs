@@ -280,6 +280,9 @@ pub struct FuncFlags {
     pub is_return_inferred: bool,
     /// Whether the function body directly calls `super(...).<this function>(...)`.
     pub calls_super_method: bool,
+    /// The function has no annotations and `check-unannotated-defs` is off, so its body
+    /// isn't checked. Override checks skip it too.
+    pub is_unchecked_unannotated: bool,
     /// A function decorated with `typing.dataclass_transform(...)`, turning it into a
     /// `dataclasses.dataclass`-like decorator. Stores the keyword values passed to the
     /// `dataclass_transform` call. See

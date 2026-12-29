@@ -9009,6 +9009,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             x.body_kind,
             x.is_return_inferred,
             x.calls_super_method,
+            x.is_unchecked_unannotated,
             x.class_key.as_ref(),
             &x.decorators,
             x.legacy_tparams,

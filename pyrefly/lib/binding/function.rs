@@ -1302,7 +1302,7 @@ impl<'a> BindingsBuilder<'a> {
         parent: &NestingContext,
         undecorated_idx: Idx<KeyUndecoratedFunction>,
         class_key: Option<Idx<KeyClass>>,
-    ) -> (BodyKind, bool, bool, Option<SelfAssignments>) {
+    ) -> (BodyKind, bool, bool, bool, Option<SelfAssignments>) {
         // If the first statement in the body is a docstring, remove it
         let body_no_docstring = if let Some(s) = body.first()
             && is_docstring(s)
@@ -1450,7 +1450,13 @@ impl<'a> BindingsBuilder<'a> {
             (is_return_inferred, self_assignments)
         };
 
-        (body_kind, !skips_body, is_return_inferred, self_assignments)
+        (
+            body_kind,
+            !skips_body,
+            is_return_inferred,
+            is_unannotated,
+            self_assignments,
+        )
     }
 
     pub(crate) fn function_def(&mut self, mut x: StmtFunctionDef, parent: &NestingContext) {
@@ -1557,7 +1563,13 @@ impl<'a> BindingsBuilder<'a> {
         let docstring_range = Docstring::range_from_stmts(x.body.as_slice());
         let calls_super_method = SuperMethodCallFinder::find(&func_name.id, &x.body);
         let previous_tracking = mem::replace(&mut self.track_classmethod_uses, false);
-        let (body_kind, is_body_bound, is_return_inferred, self_assignments) = self.function_body(
+        let (
+            body_kind,
+            is_body_bound,
+            is_return_inferred,
+            is_unchecked_unannotated,
+            self_assignments,
+        ) = self.function_body(
             &mut x.parameters,
             mem::take(&mut x.body),
             &decorators,
@@ -1586,6 +1598,7 @@ impl<'a> BindingsBuilder<'a> {
                 body_kind,
                 is_return_inferred,
                 calls_super_method,
+                is_unchecked_unannotated,
                 class_key,
                 decorators: decorator_keys.into_boxed_slice(),
                 legacy_tparams,

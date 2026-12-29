@@ -831,3 +831,54 @@ _ = c.phantom
     assert_eq!(errs.len(), 1);
     assert!(errs[0].msg().contains("has no attribute `phantom`"));
 }
+
+testcase!(
+    test_unannotated_override_skipped,
+    TestEnv::new_with_untyped_def_behavior(UntypedDefBehavior::SkipAndInferReturnAny),
+    r#"
+from typing import final
+
+class A:
+    kind: int = 0
+    def f(self, x: int) -> int:
+        return x
+    def g(self, x):
+        return x
+    def h(self, x: int) -> int:
+        return x
+    @final
+    def k(self):
+        pass
+
+class B(A):
+    @property
+    def kind(self):
+        return 1
+    def f(self, x, y):
+        return x
+    def g(self):
+        pass
+    def h(self, x: str) -> int:  # E: `B.h` overrides parent class `A` in an inconsistent manner
+        return 0
+    def k(self):  # E: `k` is declared as final in parent class `A`
+        pass
+"#,
+);
+
+testcase!(
+    test_unannotated_override_checked,
+    TestEnv::new_with_untyped_def_behavior(UntypedDefBehavior::CheckAndInferReturnAny),
+    r#"
+class A:
+    def f(self, x: int) -> int:
+        return x
+    def g(self, x):
+        return x
+
+class B(A):
+    def f(self, x, y):  # E: `B.f` overrides parent class `A` in an inconsistent manner
+        return x
+    def g(self):  # E: `B.g` overrides parent class `A` in an inconsistent manner
+        pass
+"#,
+);
