@@ -3335,7 +3335,7 @@ mod tests {
             TArgs::new(tparams.dupe(), vec![t.clone()]),
         );
         let default_related = related.clone().with_django_default_related_manager(None);
-        assert_eq!(default_related.targs().as_slice(), [t.clone()]);
+        assert_eq!(default_related.targs().as_slice(), [t]);
         assert!(related < default_related);
         assert!(matches!(
             default_related.django_specialization(),
