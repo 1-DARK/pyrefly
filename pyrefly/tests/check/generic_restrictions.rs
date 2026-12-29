@@ -2419,6 +2419,72 @@ def constrained[T: (A, C)](x: T, bs: list[B]) -> None:
 );
 
 testcase!(
+    test_type_is_excludes_type_var,
+    r#"
+from typing import TypeIs, assert_type, final
+
+class A: ...
+@final
+class B: ...
+
+def is_instance[T](x: object, cls: type[T]) -> TypeIs[T]: ...
+
+def f[T: A, U, V: (A, str)](x: T | int, y: U | int, z: V | int, t: type[T], u: type[U], v: type[V]) -> None:
+    if not is_instance(x, t):
+        assert_type(x, int)
+    if not is_instance(y, u):
+        assert_type(y, int)
+    if not is_instance(z, v):
+        assert_type(z, int)
+    # The value is an `A`, but not every `A` is a `T`.
+    a: A | int = x
+    if not is_instance(a, t):
+        assert_type(a, A | int)
+
+# There is only one class that `cls` can be.
+def g[T: B](x: T | int, cls: type[T]) -> None:
+    if not isinstance(x, cls):
+        assert_type(x, int)
+"#,
+);
+
+// Nothing is known about the values of these type variables, so no check rules any of them out.
+testcase!(
+    test_narrow_type_var_with_unknown_bound,
+    r#"
+from typing import Any, TypeVar, reveal_type
+from foo import Base  # E: Cannot find module `foo`
+
+T = TypeVar("T", bound=Any)
+U = TypeVar("U", bound=Base)
+V = TypeVar("V", bound=int | Any)
+
+def any_bound(x: T, y: T | None, cls: type[T]) -> T:
+    if isinstance(x, list):
+        return x
+    reveal_type(x)  # E: revealed type: Any
+    if not isinstance(y, int):
+        reveal_type(y)  # E: revealed type: Any | None
+    if not issubclass(cls, int):
+        reveal_type(cls)  # E: revealed type: type[Any]
+    match x:
+        case int():
+            pass
+        case _:
+            reveal_type(x)  # E: revealed type: Any
+    return x
+
+def unknown_bound(x: U) -> None:
+    if not callable(x):
+        reveal_type(x)  # E: revealed type: Unknown
+
+def union_with_any(x: V) -> None:
+    if not isinstance(x, (int, str)):
+        reveal_type(x)  # E: revealed type: Any
+"#,
+);
+
+testcase!(
     test_binop_on_two_typevars_after_narrow_one,
     r#"
 from typing import reveal_type

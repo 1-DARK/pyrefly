@@ -690,6 +690,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             // narrows the else branch to str instead of leaving it as T.
             if let Type::Quantified(q) = left {
                 let concrete = q.upper_bound(self, self.heap);
+                let mut bounds = concrete.clone().into_unions().into_iter();
+                if !bounds.any(|bound| self.is_toplevel_gradual(&bound))
+                    && self.is_subset_eq(left, right)
+                {
+                    return self.heap.mk_never();
+                }
                 let subtraction = self.subtract(&concrete, right);
                 return self.intersect_with_fallback(left, &subtraction, IntersectFallback::Right);
             }
