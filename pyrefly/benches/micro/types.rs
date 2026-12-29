@@ -862,6 +862,23 @@ fn protocol_mismatch(c: &mut Criterion) {
     );
 }
 
+/// Assign a value of a large generic type to a protocol `count` times. The first assignment
+/// checks the protocol; the others reuse the module's cached result, so a lookup must not copy
+/// the types it compares.
+fn protocol_cache_hits(count: usize) -> String {
+    let uses = joined(count, "\n", |i| format!("    y{i}: SupportsFoo = x"));
+    format!(
+        "from typing import Protocol\n\
+         class SupportsFoo(Protocol):\n    def foo(self) -> int: ...\n\
+         class Foo[T]:\n    def foo(self) -> int: ...\n\
+         def bar(x: Foo[dict[str, list[tuple[int, str, bytes, float, complex, bool]]]]) -> None:\n{uses}\n"
+    )
+}
+
+fn protocol_cache(c: &mut Criterion) {
+    measure(c, "protocol_cache_hits_1000", protocol_cache_hits(1000), 0);
+}
+
 fn recursive_protocol(c: &mut Criterion) {
     for (name, errors) in [
         ("recursive_protocol_checks_30x300", false),
@@ -1295,6 +1312,7 @@ criterion_group!(
     disabled_open_match_exhaustiveness_check,
     protocol_mismatch,
     recursive_protocol,
+    protocol_cache,
     type_parameter_defaults,
     union_narrowing,
     isinstance_narrowing,

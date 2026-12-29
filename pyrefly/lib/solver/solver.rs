@@ -10,7 +10,6 @@ use std::cell::Cell;
 use std::cell::Ref;
 use std::cell::RefCell;
 use std::cell::RefMut;
-use std::collections::HashMap;
 use std::fmt;
 use std::hash::Hash;
 use std::mem;
@@ -75,6 +74,7 @@ use pyrefly_util::visit::Visit;
 use pyrefly_util::visit::VisitMut;
 use ruff_python_ast::name::Name;
 use ruff_text_size::TextRange;
+use starlark_map::Equivalent;
 use starlark_map::small_map::Entry;
 use starlark_map::small_map::SmallMap;
 use starlark_map::small_set::SmallSet;
@@ -635,7 +635,7 @@ pub(crate) struct Solver {
     /// Only caches results for types that contain no Vars, keyed by the call context they were
     /// computed in, to ensure soundness across different subset contexts.
     persistent_subset_cache:
-        CachePadded<Mutex<HashMap<(Type, Type, PersistentCacheContext), Result<(), SubsetError>>>>,
+        CachePadded<Mutex<SmallMap<PersistentCacheKey<Type>, Result<(), SubsetError>>>>,
     pub(crate) heap: TypeHeap,
     pub(crate) config: SolverConfig,
 }
@@ -710,7 +710,7 @@ impl Solver {
     ) -> Option<Result<(), SubsetError>> {
         self.persistent_subset_cache
             .lock()
-            .get(&(got.clone(), want.clone(), context))
+            .get(&PersistentCacheKey { got, want, context })
             .cloned()
     }
 
@@ -728,9 +728,14 @@ impl Solver {
         context: PersistentCacheContext,
         result: &Result<(), SubsetError>,
     ) {
-        self.persistent_subset_cache
-            .lock()
-            .insert((got.clone(), want.clone(), context), result.clone());
+        self.persistent_subset_cache.lock().insert(
+            PersistentCacheKey {
+                got: got.clone(),
+                want: want.clone(),
+                context,
+            },
+            result.clone(),
+        );
     }
 
     /// Force all non-recursive Vars in `vars`.
@@ -3845,6 +3850,20 @@ impl ArgumentSide {
             Self::Want => Self::Got,
             Self::NotAnalyzingACall => Self::NotAnalyzingACall,
         }
+    }
+}
+
+/// A key of the persistent subset cache. Lookups borrow the types; only stored keys own them.
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct PersistentCacheKey<T> {
+    got: T,
+    want: T,
+    context: PersistentCacheContext,
+}
+
+impl Equivalent<PersistentCacheKey<Type>> for PersistentCacheKey<&Type> {
+    fn equivalent(&self, key: &PersistentCacheKey<Type>) -> bool {
+        *self.got == key.got && *self.want == key.want && self.context == key.context
     }
 }
 
