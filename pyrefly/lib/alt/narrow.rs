@@ -27,7 +27,6 @@ use pyrefly_types::type_alias::TypeAliasData;
 use pyrefly_types::type_info::JoinBase;
 use pyrefly_types::type_info::JoinStyle;
 use pyrefly_types::type_info::TypeInfo;
-use pyrefly_types::type_var::Restriction;
 use pyrefly_types::typed_dict::ExtraItems;
 use pyrefly_types::types::CalleeKind;
 use pyrefly_types::types::TParams;
@@ -1612,21 +1611,17 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         })
     }
 
-    /// Unlike `is_dict_like`, this treats unions member-wise and looks through the bound or
-    /// constraints of a type variable.
+    /// Unlike `is_dict_like`, this treats unions member-wise, including a union that is the upper
+    /// bound of a type variable.
     fn has_dict_like_member(&self, ty: &Type) -> bool {
         match ty {
             Type::Union(union) => union
                 .members
                 .iter()
                 .any(|member| self.has_dict_like_member(member)),
-            Type::Quantified(q) if q.is_type_var() => match q.restriction(self).as_ref() {
-                Restriction::Bound(bound) => self.has_dict_like_member(bound),
-                Restriction::Constraints(constraints) => constraints
-                    .iter()
-                    .any(|constraint| self.has_dict_like_member(constraint)),
-                Restriction::ShapeExtension(_) | Restriction::Unrestricted => false,
-            },
+            Type::Quantified(q) if q.is_type_var() => {
+                self.has_dict_like_member(&q.upper_bound(self, self.heap))
+            }
             _ => self.is_dict_like(ty),
         }
     }
