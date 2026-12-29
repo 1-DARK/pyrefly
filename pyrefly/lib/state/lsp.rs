@@ -98,12 +98,12 @@ use crate::alt::attr::AttrInfo;
 use crate::alt::call::CallTargetLookup;
 use crate::alt::class::class_field::ClassField;
 use crate::binding::binding::Binding;
-use crate::binding::binding::BranchInfo;
 use crate::binding::binding::ImportAlias;
 use crate::binding::binding::Key;
 use crate::binding::binding::KeyAnnotation;
 use crate::binding::binding::KeyExport;
 use crate::binding::bindings::Bindings;
+use crate::binding::bindings::ScopedName;
 use crate::binding::metadata::BindingsMetadata;
 use crate::binding::scope::is_constant_name;
 use crate::binding::use_def::UseDefWalk;
@@ -638,33 +638,6 @@ fn binding_at(bindings: &Bindings, name: &Name, range: TextRange) -> Option<Idx<
     ]
     .iter()
     .find_map(|key| bindings.key_to_idx_hashed_opt(Hashed::new(key)))
-}
-
-/// The assignments to one name in the scope owning `definition_range`, and that scope's
-/// static definition range. Assignment membership distinguishes same-name shadowed scopes.
-fn reference_assignment_group<'a>(
-    bindings: &'a Bindings,
-    expected_name: &Name,
-    definition_range: TextRange,
-) -> Option<(TextRange, &'a [BranchInfo])> {
-    bindings.keys::<Key>().find_map(|idx| {
-        let Key::Anywhere(name_and_range) = bindings.idx_to_key(idx) else {
-            return None;
-        };
-        if &name_and_range.0 != expected_name {
-            return None;
-        }
-        let Binding::Phi(_, branches, _) = bindings.get(idx) else {
-            unreachable!("An Anywhere binding must merge assignments");
-        };
-        // The scope's static range is its first definition of the name, which the group leaves
-        // out when it is a parameter.
-        (name_and_range.1 == definition_range
-            || branches
-                .iter()
-                .any(|branch| bindings.idx_to_key(branch.value_key).range() == definition_range))
-        .then_some((name_and_range.1, branches.as_ref()))
-    })
 }
 
 #[derive(Clone, Debug)]
@@ -6079,32 +6052,24 @@ impl<'a> Transaction<'a> {
         let module = bindings.module();
         let links = bindings.linked_definitions();
         let name = Name::new(module.code_at(range));
-        let assignments = |range: TextRange| {
-            let (static_range, branches) = reference_assignment_group(bindings, &name, range)?;
-            // A parameter is bound before the assignments in its body, so it is the scope's
-            // static definition of the name, and the assignment group leaves it out.
-            let parameter = Key::Definition(ShortIdentifier::from_text_range(static_range));
-            let parameter = bindings
-                .key_to_idx_hashed_opt(Hashed::new(&parameter))
-                .filter(|idx| bindings.get(*idx).symbol_kind() == Some(SymbolKind::Parameter));
-            let ranges = branches
+        // The definitions of `scoped_name` that are one symbol with it.
+        let assignments = |scoped_name: ScopedName| {
+            scoped_name
+                .definitions
                 .iter()
-                .map(|branch| branch.value_key)
-                .chain(parameter)
                 .filter(|idx| {
-                    let key = bindings.idx_to_key(*idx);
+                    let key = bindings.idx_to_key(**idx);
                     let is_name = module.code_at(key.range()) == name.as_str();
                     if takes_imports {
                         // `import a.b` binds `a` at the range of `a.b`.
-                        let is_module = matches!(bindings.get(*idx), Binding::Module(_));
+                        let is_module = matches!(bindings.get(**idx), Binding::Module(_));
                         is_name || is_module && matches!(key, Key::Import(_))
                     } else {
                         is_name && self.local_definition_range(handle, key).is_some()
                     }
                 })
-                .map(|idx| bindings.idx_to_key(idx).range())
-                .collect::<Vec<_>>();
-            Some((static_range, ranges))
+                .map(|idx| bindings.idx_to_key(*idx).range())
+                .collect::<Vec<_>>()
         };
         let is_declaration = |range: &TextRange| {
             takes_imports
@@ -6112,8 +6077,11 @@ impl<'a> Transaction<'a> {
                     .is_some_and(|idx| matches!(bindings.idx_to_key(idx), Key::Import(_)))
         };
         let mut declarations = smallset! { range };
-        // Every assignment to the name in a scope has the same group, so one of them is enough.
+        // Every assignment to the name in a scope has the same scoped name, so one of them is
+        // enough.
         let mut assigned = SmallSet::new();
+        let mut scoped_names = SmallSet::new();
+        let mut captured = None;
         let mut next = 0;
         while let Some(&declaration) = declarations.get_index(next) {
             next += 1;
@@ -6130,21 +6098,44 @@ impl<'a> Transaction<'a> {
                     )
                     .filter(is_declaration),
             );
-            if !assigned.contains(&declaration)
-                && let Some((_, ranges)) = assignments(declaration)
-            {
+            if assigned.contains(&declaration) {
+                continue;
+            }
+            let Some(scoped_name) = bindings.scoped_name_of(declaration) else {
+                continue;
+            };
+            // A capture leads to the definition that it captures, and that definition to its
+            // captures.
+            if scoped_name.first == declaration {
+                declarations.extend(scoped_name.captures.iter().copied().filter(is_declaration));
+            } else if scoped_name.captures.contains(&declaration) {
+                captured.get_or_insert(scoped_name.first);
+                declarations.extend(Some(scoped_name.first).filter(is_declaration));
+            }
+            if scoped_names.insert(scoped_name.first) {
+                let ranges = assignments(scoped_name);
+                if ranges.contains(&scoped_name.first) {
+                    declarations
+                        .extend(scoped_name.captures.iter().copied().filter(is_declaration));
+                }
                 assigned.extend(ranges.iter().copied());
                 declarations.extend(ranges);
             }
         }
         // Each link goes to a definition that has no link of its own, so a group has at most one
         // link target.
+        let first = |range: TextRange| {
+            bindings
+                .scoped_name_of(range)
+                .map(|scoped_name| scoped_name.first)
+        };
         let static_range = match declarations
             .iter()
-            .find_map(|declaration| links.get(declaration))
+            .find_map(|declaration| links.get(declaration).copied())
+            .or(captured)
         {
-            Some(&definition) => assignments(definition).map_or(definition, |(range, _)| range),
-            None => assignments(range)?.0,
+            Some(definition) => first(definition).unwrap_or(definition),
+            None => first(range)?,
         };
         let declarations = declarations
             .into_iter()
@@ -6589,14 +6580,10 @@ impl<'a> Transaction<'a> {
         // the name in its scope, which can rebind a class, and the imports of the name, as
         // `from m import x` in `m` is, also through a module that re-exports `x`. An import under
         // another name binds that name, whose reads are not references of this one.
-        let scope = reference_assignment_group(bindings, expected_name, definition_range)
+        let scope = bindings
+            .scoped_name_of(definition_range)
             .into_iter()
-            .flat_map(|(static_range, branches)| {
-                branches
-                    .iter()
-                    .map(|branch| branch.value_key)
-                    .chain(definition_key(static_range))
-            });
+            .flat_map(|scoped_name| scoped_name.definitions.iter().copied());
         let imports = index.imports().iter().copied().filter(|idx| {
             matches!(
                 bindings.get(*idx),

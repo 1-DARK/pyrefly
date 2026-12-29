@@ -118,6 +118,24 @@ fn overload_chain(c: &mut Criterion) {
     );
 }
 
+/// The parameter of a function with 400 `@overload` signatures, which are all definitions of it.
+fn overload_parameter(c: &mut Criterion) {
+    measure_requests(
+        c,
+        "overload_parameter_400",
+        "x",
+        || {
+            let signatures = joined(400, "", |i| {
+                format!("@overload\ndef foo(x: Literal[{i}]) -> int: ...\n")
+            });
+            format!(
+                "from typing import Literal, overload\n{signatures}def foo(x: int) -> int:\n    return x\n"
+            )
+        },
+        &[(HIGHLIGHTS, 402)],
+    );
+}
+
 /// A name that 300 functions assign through `global`.
 fn global_statements(c: &mut Criterion) {
     measure_requests(
@@ -185,6 +203,7 @@ criterion_group!(
     benches,
     reassigned_import,
     overload_chain,
+    overload_parameter,
     global_statements,
     ordinary_file,
 );

@@ -1045,6 +1045,38 @@ References:
 }
 
 #[test]
+fn repeated_parameter() {
+    let code = r#"
+def f(xy, xy):
+#         ^
+    xy = 1
+    return xy
+"#;
+    let report = get_batched_lsp_operations_report_allow_error(
+        &[("main", code)],
+        |state, handle, position| get_test_report(state, handle, position, true),
+    );
+    assert_eq!(
+        r#"
+# main.py
+2 | def f(xy, xy):
+              ^
+References:
+2 | def f(xy, xy):
+          ^^
+2 | def f(xy, xy):
+              ^^
+4 |     xy = 1
+        ^^
+5 |     return xy
+               ^^
+"#
+        .trim(),
+        report.trim(),
+    );
+}
+
+#[test]
 fn include_declaration() {
     let code = r#"
 xy = 1

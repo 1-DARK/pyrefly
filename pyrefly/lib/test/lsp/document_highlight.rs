@@ -62,6 +62,39 @@ class Reducer:
 }
 
 #[test]
+fn document_highlight_repeated_parameter() {
+    let code = r#"
+def f(xy, xy):
+#         ^
+    xy = 1
+    return xy
+"#;
+    let report = get_batched_lsp_operations_report_allow_error(&[("main", code)], get_test_report);
+    assert_eq!(
+        r#"
+# main.py
+2 | def f(xy, xy):
+              ^
+Highlights:
+DocumentHighlightKind::Write:
+2 | def f(xy, xy):
+          ^^
+DocumentHighlightKind::Write:
+2 | def f(xy, xy):
+              ^^
+DocumentHighlightKind::Write:
+4 |     xy = 1
+        ^^
+DocumentHighlightKind::Read:
+5 |     return xy
+               ^^
+"#
+        .trim(),
+        report.trim(),
+    );
+}
+
+#[test]
 fn document_highlight_includes_read_write_kind() {
     let code = r#"
 x = 1

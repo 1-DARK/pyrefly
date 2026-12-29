@@ -57,6 +57,7 @@ this file; `pytorch/rename.rs` measures renames across a project.
 - `reassigned_import`: an import binds the name, and many assignments bind it
   again.
 - `overload_chain`: the name of a function with many `@overload` signatures.
+- `overload_parameter`: a parameter of such a function.
 - `global_statements`: many functions assign the name through `global`.
 - `ordinary_file`: a function with a few calls, in a file of ordinary size.
 
