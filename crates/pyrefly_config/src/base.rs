@@ -554,6 +554,8 @@ impl ConfigBase {
                 } else {
                     Tool::default_enabled()
                 });
+                // Setting both is an error, so a resolved config must not keep this one.
+                self.permissive_ignores = None;
                 Ok(())
             }
         }

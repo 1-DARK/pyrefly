@@ -386,6 +386,22 @@ pub fn typeshed() -> anyhow::Result<&'static BundledTypeshedStdlib> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn test_written_stub_config_loads_without_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        BundledTypeshedStdlib::config()
+            .write_to_toml_in_directory(dir.path())
+            .unwrap();
+        let (mut config, mut errors) =
+            pyrefly_config::config::ConfigFile::from_file(&dir.path().join("pyrefly.toml"));
+        errors.extend(config.configure());
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(
+            config.root.enabled_ignores,
+            Some(pyrefly_python::ignore::Tool::all())
+        );
+    }
+
     use super::*;
     use crate::module::bundled::assert_bundle_order_independent;
 
