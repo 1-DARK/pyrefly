@@ -2903,10 +2903,10 @@ class C(Base):
     # not on the implementation
     @final
     @overload
-    def f3(x: int) -> int: ...  # E: `@final` should only be applied to the implementation of an overloaded function
+    def f4(x: int) -> int: ...  # E: `@final` should only be applied to the implementation of an overloaded function
     @overload
-    def f3(x: str) -> str: ...
-    def f3(x: int | str):
+    def f4(x: str) -> str: ...
+    def f4(x: int | str):
         return x
     "#,
 );
@@ -3093,7 +3093,7 @@ def f(x: int | str) -> int | str: # E: @overload declarations must come before f
     return x
 
 @overload
-def f(x: int) -> int: ...
+def f(x: int) -> int: ...  # E: Redefinition of `f`
 
 @overload
 def f(x: str) -> str: ...

@@ -2576,7 +2576,11 @@ x.meaning = 0
 
 ## redefinition
 
-Pyrefly reports this error when a name is annotated again with a different type, or a class or function replaces another of the same name. Re-annotating the same variable can lead to confusing types; prefer introducing a new name instead.
+Pyrefly reports this error when a name that already has an annotation in the current scope is annotated again with a different type. Re-annotating the same variable can lead to confusing types; prefer introducing a new name instead.
+
+<Since version="1.6.0">
+Pyrefly also reports a class or function definition that replaces an earlier class or function of the same name in the same scope.
+</Since>
 
 ```python
 def f(x: int) -> None:

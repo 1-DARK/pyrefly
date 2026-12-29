@@ -1502,6 +1502,11 @@ impl<'a> BindingsBuilder<'a> {
         self.maybe_record_pytest_fixture_definition(&x, class_key);
 
         let receiver_uses = self.classmethod_receiver_uses(&x);
+        // Decorators such as `@p.setter` and `@p.deleter` use the previous definition.
+        let decorator_uses_previous = x.decorator_list.iter().any(|decorator| {
+            matches!(&decorator.expression, Expr::Attribute(attr)
+                if matches!(attr.value.as_ref(), Expr::Name(name) if name.id == func_name.id))
+        });
         let decorator_keys =
             self.ensure_and_bind_decorators(mem::take(&mut x.decorator_list), def_idx.usage());
         let is_decorated = !decorator_keys.is_empty();
@@ -1615,11 +1620,11 @@ impl<'a> BindingsBuilder<'a> {
             );
         }
 
+        // The decorators are applied once the function is created, before its name is bound.
         if is_decorated {
-            // The decorators are applied once the function is created, before its name is bound.
             self.scopes.raise_point(Op::Decorator);
-        } else {
-            // Decorators such as `@x.setter` or `@register` legitimately reuse a name.
+        }
+        if !decorator_uses_previous {
             self.check_for_definition_redefinition(&func_name);
         }
         self.bind_current_as(

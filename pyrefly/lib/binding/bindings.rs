@@ -4162,24 +4162,25 @@ impl<'a> BindingsBuilder<'a> {
         }
     }
 
-    /// Reports a class or function definition that directly replaces an earlier class or
-    /// non-overload function definition of the same name in the same flow. Definitions in
-    /// different branches never reach this check because their flow is merged, and the
-    /// placeholder name `_` is exempt.
+    /// Reports a class or function definition that replaces an earlier class or non-overload
+    /// function on the same path, unless the previous definition is outside the current branch.
     pub(crate) fn check_for_definition_redefinition(&self, name: &Identifier) {
         if name.id == "_" {
             return;
         }
-        if matches!(
-            self.scopes.current_flow_style(&name.id),
-            Some(
-                FlowStyle::ClassDef { .. }
-                    | FlowStyle::FunctionDef {
-                        is_overload: false,
-                        ..
-                    }
-            )
-        ) {
+        let previous = match self.scopes.current_flow_style(&name.id) {
+            Some(FlowStyle::ClassDef { class_idx, .. }) => self.idx_to_key(class_idx).range(),
+            Some(FlowStyle::FunctionDef {
+                function_idx,
+                is_overload: false,
+                ..
+            }) => self.idx_to_key(function_idx).range(),
+            _ => return,
+        };
+        if self
+            .scopes
+            .definition_is_in_current_branch(previous.start())
+        {
             self.error(
                 name.range,
                 ErrorKind::Redefinition,
