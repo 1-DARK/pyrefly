@@ -4028,6 +4028,20 @@ def test(x: tuple[int, int], y: tuple[int, *tuple[int, ...], int], z: tuple[int,
 "#,
 );
 
+testcase!(
+    test_narrow_len_out_of_range_literal,
+    r#"
+from typing import assert_type, Never
+def test(x: tuple[int, int]) -> None:
+    if len(x) == -1:
+        assert_type(x, Never)
+    if len(x) <= -1:
+        assert_type(x, Never)
+    if len(x) < 100000000000000000000:
+        assert_type(x, tuple[int, int])
+"#,
+);
+
 // Regression test for https://github.com/pyrefly-org/pyrefly/issues/1616
 testcase!(
     test_dict_literal_key_isinstance_narrowing,

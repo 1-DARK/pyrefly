@@ -5,7 +5,6 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-use num_traits::ToPrimitive;
 use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_graph::index::Idx;
 use pyrefly_python::ast::Ast;
@@ -38,6 +37,7 @@ use pyrefly_util::prelude::SliceExt;
 use pyrefly_util::visit::Visit;
 use ruff_python_ast::Arguments;
 use ruff_python_ast::AtomicNodeIndex;
+use ruff_python_ast::CmpOp;
 use ruff_python_ast::Expr;
 use ruff_python_ast::ExprBinOp;
 use ruff_python_ast::ExprNumberLiteral;
@@ -1937,7 +1937,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     ty.clone()
                 }
             }
-            AtomicNarrowOp::LenEq(v) => {
+            AtomicNarrowOp::Len(op, v) => {
                 let right = self.expr_infer(v, errors);
                 let Type::Literal(f) = &right else {
                     return ty.clone();
@@ -1945,99 +1945,42 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 let Lit::Int(lit) = &f.value else {
                     return ty.clone();
                 };
-                let Some(len) = lit.as_i64().and_then(|i| i.to_usize()) else {
+                let Some(len) = lit.as_i64() else {
                     return ty.clone();
                 };
-                self.distribute_over_union(ty, |ty| match ty {
-                    Type::ClassType(class)
-                        if let Some(Tuple::Concrete(elts)) = self.as_tuple(class)
-                            && elts.len() != len =>
-                    {
-                        self.heap.mk_never()
-                    }
-                    Type::Tuple(tuple) => self.tuple_len_eq(tuple, len, range, errors),
-                    _ => ty.clone(),
-                })
-            }
-            AtomicNarrowOp::LenNotEq(v) => {
-                let right = self.expr_infer(v, errors);
-                let Type::Literal(f) = &right else {
-                    return ty.clone();
+                // `len(x) <= n` is `len(x) < n + 1`, and `len(x) >= n` is `len(x) > n - 1`.
+                let (op, len) = match op {
+                    CmpOp::LtE => (CmpOp::Lt, len.saturating_add(1)),
+                    CmpOp::GtE => (CmpOp::Gt, len.saturating_sub(1)),
+                    op => (*op, len),
                 };
-                let Lit::Int(lit) = &f.value else {
-                    return ty.clone();
-                };
-                let Some(len) = lit.as_i64().and_then(|i| i.to_usize()) else {
-                    return ty.clone();
-                };
-                self.distribute_over_union(ty, |ty| match ty {
-                    Type::ClassType(class)
-                        if let Some(Tuple::Concrete(elts)) = self.as_tuple(class)
-                            && elts.len() == len =>
-                    {
-                        self.heap.mk_never()
-                    }
-                    Type::Tuple(tuple) => self.tuple_len_not_eq(tuple, len, range, errors),
-                    _ => ty.clone(),
-                })
-            }
-            AtomicNarrowOp::LenGt(v) => {
-                let right = self.expr_infer(v, errors);
-                let Type::Literal(f) = &right else {
-                    return ty.clone();
-                };
-                let Lit::Int(lit) = &f.value else {
-                    return ty.clone();
-                };
-                let Some(len) = lit.as_i64().and_then(|i| i.to_usize()) else {
-                    return ty.clone();
-                };
-                self.narrow_length_greater(ty, len)
-            }
-            AtomicNarrowOp::LenGte(v) => {
-                let right = self.expr_infer(v, errors);
-                let Type::Literal(f) = &right else {
-                    return ty.clone();
-                };
-                let Lit::Int(lit) = &f.value else {
-                    return ty.clone();
-                };
-                let Some(len) = lit.as_i64().and_then(|i| i.to_usize()) else {
-                    return ty.clone();
-                };
-                if len == 0 {
-                    return ty.clone();
+                match (op, usize::try_from(len)) {
+                    (CmpOp::Eq, Err(_)) | (CmpOp::Lt, Err(_) | Ok(0)) => self.heap.mk_never(),
+                    (CmpOp::NotEq | CmpOp::Gt, Err(_)) => ty.clone(),
+                    (CmpOp::Eq, Ok(len)) => self.distribute_over_union(ty, |ty| match ty {
+                        Type::ClassType(class)
+                            if let Some(Tuple::Concrete(elts)) = self.as_tuple(class)
+                                && elts.len() != len =>
+                        {
+                            self.heap.mk_never()
+                        }
+                        Type::Tuple(tuple) => self.tuple_len_eq(tuple, len, range, errors),
+                        _ => ty.clone(),
+                    }),
+                    (CmpOp::NotEq, Ok(len)) => self.distribute_over_union(ty, |ty| match ty {
+                        Type::ClassType(class)
+                            if let Some(Tuple::Concrete(elts)) = self.as_tuple(class)
+                                && elts.len() == len =>
+                        {
+                            self.heap.mk_never()
+                        }
+                        Type::Tuple(tuple) => self.tuple_len_not_eq(tuple, len, range, errors),
+                        _ => ty.clone(),
+                    }),
+                    (CmpOp::Gt, Ok(len)) => self.narrow_length_greater(ty, len),
+                    (CmpOp::Lt, Ok(len)) => self.narrow_length_less_than(ty, len),
+                    _ => unreachable!("the binder builds `Len` only from `==`, `!=` and orderings"),
                 }
-                self.narrow_length_greater(ty, len - 1)
-            }
-            AtomicNarrowOp::LenLt(v) => {
-                let right = self.expr_infer(v, errors);
-                let Type::Literal(f) = &right else {
-                    return ty.clone();
-                };
-                let Lit::Int(lit) = &f.value else {
-                    return ty.clone();
-                };
-                let Some(len) = lit.as_i64().and_then(|i| i.to_usize()) else {
-                    return self.heap.mk_never();
-                };
-                if len == 0 {
-                    return self.heap.mk_never();
-                }
-                self.narrow_length_less_than(ty, len)
-            }
-            AtomicNarrowOp::LenLte(v) => {
-                let right = self.expr_infer(v, errors);
-                let Type::Literal(f) = &right else {
-                    return ty.clone();
-                };
-                let Lit::Int(lit) = &f.value else {
-                    return ty.clone();
-                };
-                let Some(len) = lit.as_i64().and_then(|i| i.to_usize()) else {
-                    return ty.clone();
-                };
-                self.narrow_length_less_than(ty, len + 1)
             }
             AtomicNarrowOp::AnyElementIsNone => ty.clone(),
             AtomicNarrowOp::NoElementIsNone => self.narrow_tuple_elements_not_none(ty),
@@ -2242,14 +2185,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             }
             AtomicNarrowOp::IsNotSubclass(v) => self.narrow_is_not_subclass(ty, v, errors),
             // `hasattr` and `getattr` are handled in `narrow`
-            AtomicNarrowOp::Gt(_)
-            | AtomicNarrowOp::Gte(_)
-            | AtomicNarrowOp::Lt(_)
-            | AtomicNarrowOp::Lte(_)
-            | AtomicNarrowOp::NotGt(_)
-            | AtomicNarrowOp::NotGte(_)
-            | AtomicNarrowOp::NotLt(_)
-            | AtomicNarrowOp::NotLte(_) => ty.clone(),
+            AtomicNarrowOp::Compare(..) | AtomicNarrowOp::NotCompare(..) => ty.clone(),
             AtomicNarrowOp::HasAttr(_) => ty.clone(),
             AtomicNarrowOp::NotHasAttr(_) => ty.clone(),
             AtomicNarrowOp::HasKey(_) => ty.clone(),
@@ -3218,8 +3154,7 @@ fn classify_match_case_op(op: &NarrowOp) -> (bool, bool) {
             _,
             AtomicNarrowOp::IsSequence
             | AtomicNarrowOp::IsMapping
-            | AtomicNarrowOp::LenEq(_)
-            | AtomicNarrowOp::LenGte(_)
+            | AtomicNarrowOp::Len(CmpOp::Eq | CmpOp::GtE, _)
             // The gate never narrows positively, so an enclosing
             // `IsInstance` has to supply the trigger.
             | AtomicNarrowOp::ClassCoverageGate(_),

@@ -14,6 +14,7 @@ use pyrefly_python::short_identifier::ShortIdentifier;
 use pyrefly_types::facet::UnresolvedFacetChain;
 use pyrefly_types::facet::UnresolvedFacetKind;
 use ruff_python_ast::AtomicNodeIndex;
+use ruff_python_ast::CmpOp;
 use ruff_python_ast::Expr;
 use ruff_python_ast::ExprNumberLiteral;
 use ruff_python_ast::ExprStringLiteral;
@@ -543,7 +544,7 @@ impl<'a> BindingsBuilder<'a> {
                     .count();
                 // If every sub-pattern is irrefutable -- i.e., patterns that always match
                 // like wildcards (`_`), bare names (e.g., `x`), or `*rest` -- the structural
-                // `IsSequence + LenEq/LenGte` narrow on the subject fully captures what the
+                // `IsSequence + Len` narrow on the subject fully captures what the
                 // pattern proves. A star is irrefutable only within a sequence, so Ruff does
                 // not classify it as irrefutable on its own. Spurious Placeholders added by
                 // `and_all` for empty sub-pattern narrow ops would otherwise block negative
@@ -565,11 +566,12 @@ impl<'a> BindingsBuilder<'a> {
                 // Narrow the match subject by:
                 // 1. IsSequence - confirms the subject is a sequence type
                 // 2. Length - confirms the sequence has the right length
-                let len_narrow_op = if num_patterns == num_non_star_patterns {
-                    AtomicNarrowOp::LenEq(synthesized_len)
+                let len_op = if num_patterns == num_non_star_patterns {
+                    CmpOp::Eq
                 } else {
-                    AtomicNarrowOp::LenGte(synthesized_len)
+                    CmpOp::GtE
                 };
+                let len_narrow_op = AtomicNarrowOp::Len(len_op, synthesized_len);
                 let combined_narrow_op = NarrowOp::And(vec![
                     NarrowOp::Atomic(None, AtomicNarrowOp::IsSequence),
                     NarrowOp::Atomic(None, len_narrow_op.clone()),

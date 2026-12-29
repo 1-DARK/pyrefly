@@ -77,17 +77,11 @@ pub(crate) enum AtomicNarrowOp {
     IsNot(Expr),
     Eq(Expr),
     NotEq(Expr),
-    /// Ordering comparisons. They narrow no types, but let a repeated test guard
-    /// initialization. Negating one gives its `Not` form rather than the opposite
-    /// comparison, because the two differ for values such as NaN.
-    Gt(Expr),
-    Gte(Expr),
-    Lt(Expr),
-    Lte(Expr),
-    NotGt(Expr),
-    NotGte(Expr),
-    NotLt(Expr),
-    NotLte(Expr),
+    /// An ordering comparison (`<`, `<=`, `>` or `>=`) and its negation. They narrow no types,
+    /// but let a repeated test guard initialization. Negating a comparison gives its `Not` form
+    /// rather than the opposite comparison, because the two differ for values such as NaN.
+    Compare(CmpOp, Expr),
+    NotCompare(CmpOp, Expr),
     /// The source indicates whether this came from an isinstance() call (already validated)
     /// or a match pattern (needs validation during narrowing).
     IsInstance(Expr, NarrowSource),
@@ -114,13 +108,9 @@ pub(crate) enum AtomicNarrowOp {
     HasKey(Name),
     /// The negated version of `HasKey`, representing `'key' not in <subject>`.
     NotHasKey(Name),
-    /// Used to narrow tuple types based on length
-    LenEq(Expr),
-    LenNotEq(Expr),
-    LenGt(Expr),
-    LenGte(Expr),
-    LenLt(Expr),
-    LenLte(Expr),
+    /// Used to narrow tuple types based on length: `len(subject) <op> expr`, where `op` is `==`,
+    /// `!=`, `<`, `<=`, `>` or `>=`.
+    Len(CmpOp, Expr),
     /// At least one subject element is `None`. Does not narrow when true.
     AnyElementIsNone,
     /// No element of the subject is `None`.
@@ -209,14 +199,12 @@ impl DisplayWith<Module> for AtomicNarrowOp {
             AtomicNarrowOp::IsNot(expr) => write!(f, "IsNot({})", expr.display_with(ctx)),
             AtomicNarrowOp::Eq(expr) => write!(f, "Eq({})", expr.display_with(ctx)),
             AtomicNarrowOp::NotEq(expr) => write!(f, "NotEq({})", expr.display_with(ctx)),
-            AtomicNarrowOp::Gt(expr) => write!(f, "Gt({})", expr.display_with(ctx)),
-            AtomicNarrowOp::Gte(expr) => write!(f, "Gte({})", expr.display_with(ctx)),
-            AtomicNarrowOp::Lt(expr) => write!(f, "Lt({})", expr.display_with(ctx)),
-            AtomicNarrowOp::Lte(expr) => write!(f, "Lte({})", expr.display_with(ctx)),
-            AtomicNarrowOp::NotGt(expr) => write!(f, "NotGt({})", expr.display_with(ctx)),
-            AtomicNarrowOp::NotGte(expr) => write!(f, "NotGte({})", expr.display_with(ctx)),
-            AtomicNarrowOp::NotLt(expr) => write!(f, "NotLt({})", expr.display_with(ctx)),
-            AtomicNarrowOp::NotLte(expr) => write!(f, "NotLte({})", expr.display_with(ctx)),
+            AtomicNarrowOp::Compare(op, expr) => {
+                write!(f, "Compare({op} {})", expr.display_with(ctx))
+            }
+            AtomicNarrowOp::NotCompare(op, expr) => {
+                write!(f, "NotCompare({op} {})", expr.display_with(ctx))
+            }
             AtomicNarrowOp::IsInstance(expr, source) => {
                 let source_str = match source {
                     NarrowSource::Call => "Call",
@@ -276,12 +264,7 @@ impl DisplayWith<Module> for AtomicNarrowOp {
             AtomicNarrowOp::NotIn(expr) => write!(f, "NotIn({})", expr.display_with(ctx)),
             AtomicNarrowOp::HasKey(key) => write!(f, "HasKey({key})"),
             AtomicNarrowOp::NotHasKey(key) => write!(f, "NotHasKey({key})"),
-            AtomicNarrowOp::LenEq(expr) => write!(f, "LenEq({})", expr.display_with(ctx)),
-            AtomicNarrowOp::LenNotEq(expr) => write!(f, "LenNotEq({})", expr.display_with(ctx)),
-            AtomicNarrowOp::LenGt(expr) => write!(f, "LenGt({})", expr.display_with(ctx)),
-            AtomicNarrowOp::LenGte(expr) => write!(f, "LenGte({})", expr.display_with(ctx)),
-            AtomicNarrowOp::LenLt(expr) => write!(f, "LenLt({})", expr.display_with(ctx)),
-            AtomicNarrowOp::LenLte(expr) => write!(f, "LenLte({})", expr.display_with(ctx)),
+            AtomicNarrowOp::Len(op, expr) => write!(f, "Len({op} {})", expr.display_with(ctx)),
             AtomicNarrowOp::IsSequence => write!(f, "IsSequence"),
             AtomicNarrowOp::AnyElementIsNone => write!(f, "AnyElementIsNone"),
             AtomicNarrowOp::NoElementIsNone => write!(f, "NoElementIsNone"),
@@ -362,14 +345,10 @@ impl AtomicNarrowOp {
             Self::IsNot(expr) => Some(format!("{subject} is not {}", snippet(expr.range())?)),
             Self::Eq(expr) => Some(format!("{subject} == {}", snippet(expr.range())?)),
             Self::NotEq(expr) => Some(format!("{subject} != {}", snippet(expr.range())?)),
-            Self::Gt(expr) => Some(format!("{subject} > {}", snippet(expr.range())?)),
-            Self::Gte(expr) => Some(format!("{subject} >= {}", snippet(expr.range())?)),
-            Self::Lt(expr) => Some(format!("{subject} < {}", snippet(expr.range())?)),
-            Self::Lte(expr) => Some(format!("{subject} <= {}", snippet(expr.range())?)),
-            Self::NotGt(expr) => Some(format!("not {subject} > {}", snippet(expr.range())?)),
-            Self::NotGte(expr) => Some(format!("not {subject} >= {}", snippet(expr.range())?)),
-            Self::NotLt(expr) => Some(format!("not {subject} < {}", snippet(expr.range())?)),
-            Self::NotLte(expr) => Some(format!("not {subject} <= {}", snippet(expr.range())?)),
+            Self::Compare(op, expr) => Some(format!("{subject} {op} {}", snippet(expr.range())?)),
+            Self::NotCompare(op, expr) => {
+                Some(format!("not {subject} {op} {}", snippet(expr.range())?))
+            }
             Self::IsInstance(expr, _) => {
                 Some(format!("isinstance({subject}, {})", snippet(expr.range())?))
             }
@@ -406,12 +385,7 @@ impl AtomicNarrowOp {
             }
             Self::HasKey(key) => Some(format!("\"{key}\" in {subject}")),
             Self::NotHasKey(key) => Some(format!("\"{key}\" not in {subject}")),
-            Self::LenEq(expr) => Some(format!("len({subject}) == {}", snippet(expr.range())?)),
-            Self::LenNotEq(expr) => Some(format!("len({subject}) != {}", snippet(expr.range())?)),
-            Self::LenGt(expr) => Some(format!("len({subject}) > {}", snippet(expr.range())?)),
-            Self::LenGte(expr) => Some(format!("len({subject}) >= {}", snippet(expr.range())?)),
-            Self::LenLt(expr) => Some(format!("len({subject}) < {}", snippet(expr.range())?)),
-            Self::LenLte(expr) => Some(format!("len({subject}) <= {}", snippet(expr.range())?)),
+            Self::Len(op, expr) => Some(format!("len({subject}) {op} {}", snippet(expr.range())?)),
             Self::AnyElementIsNone => Some(format!("any(x is None for x in {subject})")),
             Self::NoElementIsNone => Some(format!("not any(x is None for x in {subject})")),
             Self::IsSequence => Some(format!("isinstance({subject}, Sequence)")),
@@ -469,24 +443,13 @@ impl AtomicNarrowOp {
             Self::NotGetAttr(attr, default) => Self::GetAttr(attr.clone(), default.clone()),
             Self::Eq(v) => Self::NotEq(v.clone()),
             Self::NotEq(v) => Self::Eq(v.clone()),
-            Self::Gt(v) => Self::NotGt(v.clone()),
-            Self::NotGt(v) => Self::Gt(v.clone()),
-            Self::Gte(v) => Self::NotGte(v.clone()),
-            Self::NotGte(v) => Self::Gte(v.clone()),
-            Self::Lt(v) => Self::NotLt(v.clone()),
-            Self::NotLt(v) => Self::Lt(v.clone()),
-            Self::Lte(v) => Self::NotLte(v.clone()),
-            Self::NotLte(v) => Self::Lte(v.clone()),
+            Self::Compare(op, v) => Self::NotCompare(*op, v.clone()),
+            Self::NotCompare(op, v) => Self::Compare(*op, v.clone()),
             Self::In(v) => Self::NotIn(v.clone()),
             Self::NotIn(v) => Self::In(v.clone()),
             Self::HasKey(k) => Self::NotHasKey(k.clone()),
             Self::NotHasKey(k) => Self::HasKey(k.clone()),
-            Self::LenEq(v) => Self::LenNotEq(v.clone()),
-            Self::LenGt(v) => Self::LenLte(v.clone()),
-            Self::LenGte(v) => Self::LenLt(v.clone()),
-            Self::LenLte(v) => Self::LenGt(v.clone()),
-            Self::LenLt(v) => Self::LenGte(v.clone()),
-            Self::LenNotEq(v) => Self::LenEq(v.clone()),
+            Self::Len(op, v) => Self::Len(op.negate(), v.clone()),
             Self::AnyElementIsNone => Self::NoElementIsNone,
             Self::NoElementIsNone => Self::AnyElementIsNone,
             Self::IsSequence => Self::IsNotSequence,
@@ -888,35 +851,26 @@ impl AtomicNarrowOp {
     /// reassigned. Other ops have no key.
     pub(crate) fn value_test_key(
         &self,
-    ) -> Option<(Discriminant<Self>, Option<ComparableExpr<'_>>)> {
-        let literal = match self {
-            Self::IsTruthy | Self::IsFalsy => None,
-            Self::Is(x)
-            | Self::IsNot(x)
-            | Self::Eq(x)
-            | Self::NotEq(x)
-            | Self::Gt(x)
-            | Self::Gte(x)
-            | Self::Lt(x)
-            | Self::Lte(x)
-            | Self::NotGt(x)
-            | Self::NotGte(x)
-            | Self::NotLt(x)
-            | Self::NotLte(x)
-                if matches!(
-                    x,
-                    Expr::NoneLiteral(_)
-                        | Expr::BooleanLiteral(_)
-                        | Expr::NumberLiteral(_)
-                        | Expr::StringLiteral(_)
-                        | Expr::BytesLiteral(_)
-                ) =>
-            {
-                Some(ComparableExpr::from(x))
-            }
+    ) -> Option<(
+        Discriminant<Self>,
+        Option<CmpOp>,
+        Option<ComparableExpr<'_>>,
+    )> {
+        let (op, x) = match self {
+            Self::IsTruthy | Self::IsFalsy => return Some((mem::discriminant(self), None, None)),
+            Self::Is(x) | Self::IsNot(x) | Self::Eq(x) | Self::NotEq(x) => (None, x),
+            Self::Compare(op, x) | Self::NotCompare(op, x) => (Some(*op), x),
             _ => return None,
         };
-        Some((mem::discriminant(self), literal))
+        matches!(
+            x,
+            Expr::NoneLiteral(_)
+                | Expr::BooleanLiteral(_)
+                | Expr::NumberLiteral(_)
+                | Expr::StringLiteral(_)
+                | Expr::BytesLiteral(_)
+        )
+        .then(|| (mem::discriminant(self), op, Some(ComparableExpr::from(x))))
     }
 
     /// Whether both ops are the same truthiness test or the same comparison against a
@@ -1303,18 +1257,15 @@ impl NarrowOps {
             (_, Some(SpecialExport::GetAttr)) => return None,
             (CmpOp::Is, None) => AtomicNarrowOp::Is(right.clone()),
             (CmpOp::IsNot, None) => AtomicNarrowOp::IsNot(right.clone()),
-            (CmpOp::Eq, Some(SpecialExport::Len)) => AtomicNarrowOp::LenEq(right.clone()),
-            (CmpOp::NotEq, Some(SpecialExport::Len)) => AtomicNarrowOp::LenNotEq(right.clone()),
-            (CmpOp::Gt, Some(SpecialExport::Len)) => AtomicNarrowOp::LenGt(right.clone()),
-            (CmpOp::GtE, Some(SpecialExport::Len)) => AtomicNarrowOp::LenGte(right.clone()),
-            (CmpOp::Lt, Some(SpecialExport::Len)) => AtomicNarrowOp::LenLt(right.clone()),
-            (CmpOp::LtE, Some(SpecialExport::Len)) => AtomicNarrowOp::LenLte(right.clone()),
+            (
+                CmpOp::Eq | CmpOp::NotEq | CmpOp::Gt | CmpOp::GtE | CmpOp::Lt | CmpOp::LtE,
+                Some(SpecialExport::Len),
+            ) => AtomicNarrowOp::Len(cmp_op, right.clone()),
             (CmpOp::Eq, _) => AtomicNarrowOp::Eq(right.clone()),
             (CmpOp::NotEq, _) => AtomicNarrowOp::NotEq(right.clone()),
-            (CmpOp::Gt, None) => AtomicNarrowOp::Gt(right.clone()),
-            (CmpOp::GtE, None) => AtomicNarrowOp::Gte(right.clone()),
-            (CmpOp::Lt, None) => AtomicNarrowOp::Lt(right.clone()),
-            (CmpOp::LtE, None) => AtomicNarrowOp::Lte(right.clone()),
+            (CmpOp::Gt | CmpOp::GtE | CmpOp::Lt | CmpOp::LtE, None) => {
+                AtomicNarrowOp::Compare(cmp_op, right.clone())
+            }
             (CmpOp::In | CmpOp::NotIn, None)
                 if let Expr::StringLiteral(ExprStringLiteral { value: key, .. }) = left =>
             {
@@ -1923,14 +1874,8 @@ impl NarrowOps {
             | AtomicNarrowOp::IsNot(..)
             | AtomicNarrowOp::Eq(..)
             | AtomicNarrowOp::NotEq(..)
-            | AtomicNarrowOp::Gt(..)
-            | AtomicNarrowOp::Gte(..)
-            | AtomicNarrowOp::Lt(..)
-            | AtomicNarrowOp::Lte(..)
-            | AtomicNarrowOp::NotGt(..)
-            | AtomicNarrowOp::NotGte(..)
-            | AtomicNarrowOp::NotLt(..)
-            | AtomicNarrowOp::NotLte(..)
+            | AtomicNarrowOp::Compare(..)
+            | AtomicNarrowOp::NotCompare(..)
             // Technically the `__class__` attribute can be mutated, but code that does that
             // probably isn't statically analyzable anyway.
             | AtomicNarrowOp::IsInstance(..)
@@ -1940,12 +1885,7 @@ impl NarrowOps {
             | AtomicNarrowOp::TypeEq(..)
             | AtomicNarrowOp::TypeNotEq(..)
             // The len ops are only applied to tuples, which are immutable.
-            | AtomicNarrowOp::LenEq(..)
-            | AtomicNarrowOp::LenNotEq(..)
-            | AtomicNarrowOp::LenGt(..)
-            | AtomicNarrowOp::LenGte(..)
-            | AtomicNarrowOp::LenLt(..)
-            | AtomicNarrowOp::LenLte(..)
+            | AtomicNarrowOp::Len(..)
             // Non-concrete union members are unchanged, and concrete tuple elements cannot
             // become `None` without reassigning the subject.
             | AtomicNarrowOp::AnyElementIsNone
