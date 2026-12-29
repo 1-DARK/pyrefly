@@ -91,7 +91,6 @@ use thiserror::Error;
 use vec1::Vec1;
 use vec1::vec1;
 
-use crate::alt::answers::Index;
 use crate::alt::answers::IndexedAttributeReference;
 use crate::alt::answers_solver::AnswersSolver;
 use crate::alt::attr::AttrDefinition;
@@ -4357,7 +4356,26 @@ impl<'a> Transaction<'a> {
             .into_map(|(_, declaration)| declaration)
     }
 
-    /// See `RdepTransaction::topmost_overridden_declarations`.
+    /// The declarations that the class member at `range` overrides, and the ancestors of its
+    /// class, leaving out `object`. Inherited members of `object` are not indexed, so a search
+    /// through `object` finds only receivers typed as `object`, which could be anything, and it
+    /// visits every file.
+    fn overridden_declarations_to_search(
+        &self,
+        handle: &Handle,
+        range: TextRange,
+    ) -> (Vec<TextRangeWithModule>, HashSet<Class>) {
+        let (declarations, ancestors) = self.overridden_declarations(handle, range, false, false);
+        (
+            declarations.into_map(|(_, declaration)| declaration),
+            ancestors,
+        )
+    }
+
+    /// The declarations that the class member at `range` overrides and that override no other
+    /// declaration, leaving out `object` as `overridden_declarations_to_search` does. A
+    /// declaration that rename may not edit is left out too, so that a search does not reach its
+    /// file; `prepare_rename` refuses such a rename.
     fn topmost_overridden_declarations(
         &self,
         handle: &Handle,
@@ -7128,235 +7146,31 @@ fn reduce_symbol_matches(results: &mut Vec<SymbolMatch>, memory_paths: &HashSet<
     });
 }
 
+/// What the reverse-dependency search needs from a transaction: running a
+/// `CancellableTransaction` can be cancelled, while a plain `Transaction` runs to completion.
 trait RdepTransaction {
-    fn is_cancelled(&self) -> bool;
-    fn has_memory(&self, path: &Path) -> bool;
-    fn solutions_index(&self, handle: &Handle) -> Option<Arc<Mutex<Index>>>;
-    fn bindings_metadata(&self, handle: &Handle) -> Option<Arc<BindingsMetadata>>;
-    fn module_info(&self, handle: &Handle) -> Option<Module>;
-    fn transitive_rdeps(&self, handle: Handle) -> HashSet<Handle>;
-    /// See `Transaction::get_importers`.
-    fn importers(&self, names: &SmallSet<ModuleName>) -> Vec<Handle>;
+    fn transaction(&self) -> &Transaction<'_>;
     fn run_for_handles(&mut self, handles: &[Handle], require: Require) -> Result<(), Cancelled>;
-    fn canonical_reference_range(
-        &self,
-        handle: &Handle,
-        range: TextRange,
-        takes_imports: bool,
-    ) -> Option<TextRange>;
-    fn find_paired_definition(
-        &self,
-        sys_info: SysInfo,
-        definition: &TextRangeWithModule,
-    ) -> Option<TextRangeWithModule>;
-    /// The declarations that the class member at `range` overrides, and the ancestors of its
-    /// class, leaving out `object`. Inherited members of `object` are not indexed, so a search
-    /// through `object` finds only receivers typed as `object`, which could be anything, and it
-    /// visits every file.
-    fn overridden_declarations_to_search(
-        &self,
-        handle: &Handle,
-        range: TextRange,
-    ) -> (Vec<TextRangeWithModule>, HashSet<Class>);
-    /// The declarations that the class member at `range` overrides and that override no other
-    /// declaration, leaving out `object` as `overridden_declarations_to_search` does. A
-    /// declaration that rename may not edit is left out too, so that a search does not reach its
-    /// file; `prepare_rename` refuses such a rename.
-    fn topmost_overridden_declarations(
-        &self,
-        handle: &Handle,
-        range: TextRange,
-    ) -> Vec<TextRangeWithModule>;
-    fn local_references_from_definition(
-        &self,
-        handle: &Handle,
-        definition_kind: DefinitionMetadata,
-        range: TextRange,
-        module: &Module,
-        options: ReferenceOptions,
-        dispatch_ancestors: Option<&HashSet<Class>>,
-    ) -> Option<Vec<TextRange>>;
 }
 
 impl<'a> RdepTransaction for Transaction<'a> {
-    fn is_cancelled(&self) -> bool {
-        self.get_cancellation_handle().is_cancelled()
-    }
-
-    fn has_memory(&self, path: &Path) -> bool {
-        Transaction::has_memory(self, path)
-    }
-
-    fn solutions_index(&self, handle: &Handle) -> Option<Arc<Mutex<Index>>> {
-        self.get_solutions(handle)
-            .and_then(|solutions| solutions.get_index())
-    }
-
-    fn bindings_metadata(&self, handle: &Handle) -> Option<Arc<BindingsMetadata>> {
-        self.get_bindings_metadata(handle)
-    }
-
-    fn module_info(&self, handle: &Handle) -> Option<Module> {
-        self.get_module_info(handle)
-    }
-
-    fn transitive_rdeps(&self, handle: Handle) -> HashSet<Handle> {
-        self.get_transitive_rdeps(handle)
-    }
-
-    fn importers(&self, names: &SmallSet<ModuleName>) -> Vec<Handle> {
-        self.get_importers(names)
+    fn transaction(&self) -> &Transaction<'_> {
+        self
     }
 
     fn run_for_handles(&mut self, handles: &[Handle], require: Require) -> Result<(), Cancelled> {
         self.run(handles, require, None);
         Ok(())
     }
-
-    fn canonical_reference_range(
-        &self,
-        handle: &Handle,
-        range: TextRange,
-        takes_imports: bool,
-    ) -> Option<TextRange> {
-        Transaction::canonical_reference_range(self, handle, range, takes_imports)
-    }
-
-    fn find_paired_definition(
-        &self,
-        sys_info: SysInfo,
-        definition: &TextRangeWithModule,
-    ) -> Option<TextRangeWithModule> {
-        self.find_paired_definition(sys_info, definition)
-    }
-
-    fn overridden_declarations_to_search(
-        &self,
-        handle: &Handle,
-        range: TextRange,
-    ) -> (Vec<TextRangeWithModule>, HashSet<Class>) {
-        let (declarations, ancestors) = self.overridden_declarations(handle, range, false, false);
-        (
-            declarations.into_map(|(_, declaration)| declaration),
-            ancestors,
-        )
-    }
-
-    fn topmost_overridden_declarations(
-        &self,
-        handle: &Handle,
-        range: TextRange,
-    ) -> Vec<TextRangeWithModule> {
-        self.topmost_overridden_declarations(handle, range)
-    }
-
-    fn local_references_from_definition(
-        &self,
-        handle: &Handle,
-        definition_kind: DefinitionMetadata,
-        range: TextRange,
-        module: &Module,
-        options: ReferenceOptions,
-        dispatch_ancestors: Option<&HashSet<Class>>,
-    ) -> Option<Vec<TextRange>> {
-        self.local_references_from_definition(
-            handle,
-            definition_kind,
-            range,
-            module,
-            options,
-            dispatch_ancestors,
-        )
-    }
 }
 
 impl<'a> RdepTransaction for CancellableTransaction<'a> {
-    fn is_cancelled(&self) -> bool {
-        self.get_cancellation_handle().is_cancelled()
-    }
-
-    fn has_memory(&self, path: &Path) -> bool {
-        self.as_ref().has_memory(path)
-    }
-
-    fn solutions_index(&self, handle: &Handle) -> Option<Arc<Mutex<Index>>> {
+    fn transaction(&self) -> &Transaction<'_> {
         self.as_ref()
-            .get_solutions(handle)
-            .and_then(|solutions| solutions.get_index())
-    }
-
-    fn bindings_metadata(&self, handle: &Handle) -> Option<Arc<BindingsMetadata>> {
-        self.as_ref().get_bindings_metadata(handle)
-    }
-
-    fn module_info(&self, handle: &Handle) -> Option<Module> {
-        self.as_ref().get_module_info(handle)
-    }
-
-    fn transitive_rdeps(&self, handle: Handle) -> HashSet<Handle> {
-        self.as_ref().get_transitive_rdeps(handle)
-    }
-
-    fn importers(&self, names: &SmallSet<ModuleName>) -> Vec<Handle> {
-        self.as_ref().get_importers(names)
     }
 
     fn run_for_handles(&mut self, handles: &[Handle], require: Require) -> Result<(), Cancelled> {
         self.run(handles, require, None)
-    }
-
-    fn canonical_reference_range(
-        &self,
-        handle: &Handle,
-        range: TextRange,
-        takes_imports: bool,
-    ) -> Option<TextRange> {
-        self.as_ref()
-            .canonical_reference_range(handle, range, takes_imports)
-    }
-
-    fn find_paired_definition(
-        &self,
-        sys_info: SysInfo,
-        definition: &TextRangeWithModule,
-    ) -> Option<TextRangeWithModule> {
-        self.as_ref().find_paired_definition(sys_info, definition)
-    }
-
-    fn overridden_declarations_to_search(
-        &self,
-        handle: &Handle,
-        range: TextRange,
-    ) -> (Vec<TextRangeWithModule>, HashSet<Class>) {
-        self.as_ref()
-            .overridden_declarations_to_search(handle, range)
-    }
-
-    fn topmost_overridden_declarations(
-        &self,
-        handle: &Handle,
-        range: TextRange,
-    ) -> Vec<TextRangeWithModule> {
-        self.as_ref().topmost_overridden_declarations(handle, range)
-    }
-
-    fn local_references_from_definition(
-        &self,
-        handle: &Handle,
-        definition_kind: DefinitionMetadata,
-        range: TextRange,
-        module: &Module,
-        options: ReferenceOptions,
-        dispatch_ancestors: Option<&HashSet<Class>>,
-    ) -> Option<Vec<TextRange>> {
-        self.as_ref().local_references_from_definition(
-            handle,
-            definition_kind,
-            range,
-            module,
-            options,
-            dispatch_ancestors,
-        )
     }
 }
 
@@ -7365,10 +7179,14 @@ fn find_child_implementations_impl<T: RdepTransaction>(
     handle: &Handle,
     definition: &TextRangeWithModule,
 ) -> Vec<TextRange> {
-    let Some(index) = transaction.solutions_index(handle) else {
+    let Some(index) = transaction
+        .transaction()
+        .get_solutions(handle)
+        .and_then(|solutions| solutions.get_index())
+    else {
         return Vec::new();
     };
-    let Some(metadata) = transaction.bindings_metadata(
+    let Some(metadata) = transaction.transaction().get_bindings_metadata(
         &handle.for_module(definition.module.name(), definition.module.path().dupe()),
     ) else {
         return Vec::new();
@@ -7398,7 +7216,11 @@ fn compute_transitive_rdeps_for_definition_impl<T: RdepTransaction>(
     definition: &TextRangeWithModule,
     is_module: bool,
 ) -> Result<Vec<Handle>, Cancelled> {
-    if transaction.is_cancelled() {
+    if transaction
+        .transaction()
+        .get_cancellation_handle()
+        .is_cancelled()
+    {
         return Err(Cancelled);
     }
     let mut transitive_rdeps = match definition.module.path().details() {
@@ -7408,9 +7230,11 @@ fn compute_transitive_rdeps_for_definition_impl<T: RdepTransaction>(
                 ModulePath::filesystem((**path_buf).clone()),
                 sys_info,
             );
-            let mut rdeps = transaction.transitive_rdeps(handle_of_filesystem_counterpart.dupe());
+            let mut rdeps = transaction
+                .transaction()
+                .get_transitive_rdeps(handle_of_filesystem_counterpart.dupe());
             // Imports can also resolve directly to an in-memory module.
-            rdeps.extend(transaction.transitive_rdeps(Handle::new(
+            rdeps.extend(transaction.transaction().get_transitive_rdeps(Handle::new(
                 definition.module.name(),
                 definition.module.path().dupe(),
                 sys_info,
@@ -7423,7 +7247,9 @@ fn compute_transitive_rdeps_for_definition_impl<T: RdepTransaction>(
                 definition.module.path().dupe(),
                 sys_info,
             );
-            let rdeps = transaction.transitive_rdeps(definition_handle.dupe());
+            let rdeps = transaction
+                .transaction()
+                .get_transitive_rdeps(definition_handle.dupe());
             // Same-module reference discovery reads the definition's AST and answers,
             // even though most reverse dependencies can be answered from their retained indexes.
             transaction.run_for_handles(&[definition_handle], Require::Everything)?;
@@ -7437,7 +7263,7 @@ fn compute_transitive_rdeps_for_definition_impl<T: RdepTransaction>(
             .filter(|handle| handle.path().as_path() == definition.module.path().as_path())
             .map(|handle| handle.module())
             .collect();
-        transitive_rdeps.extend(transaction.importers(&names));
+        transitive_rdeps.extend(transaction.transaction().get_importers(&names));
     }
     // Existing memory candidates take precedence, including the definition in an import cycle.
     for filesystem_handle in transitive_rdeps
@@ -7458,7 +7284,8 @@ fn compute_transitive_rdeps_for_definition_impl<T: RdepTransaction>(
         .into_iter()
         .map(|handle| match handle.path().details() {
             ModulePathDetails::FileSystem(path)
-                if handle.path() != definition.module.path() && transaction.has_memory(path) =>
+                if handle.path() != definition.module.path()
+                    && transaction.transaction().has_memory(path) =>
             {
                 handle.for_module(handle.module(), ModulePath::memory((**path).clone()))
             }
@@ -7481,7 +7308,7 @@ fn patch_definition_for_handle_impl<T: RdepTransaction>(
     match definition.module.path().details() {
         ModulePathDetails::Memory(path_buf) if handle.path() != definition.module.path() => {
             let TextRangeWithModule { module, range } = definition;
-            let new_module = if let Some(info) = transaction.module_info(
+            let new_module = if let Some(info) = transaction.transaction().get_module_info(
                 &handle.for_module(module.name(), ModulePath::filesystem((**path_buf).clone())),
             ) {
                 info
@@ -7529,7 +7356,11 @@ fn process_candidate_handles_with_definition_impl<T: RdepTransaction, R>(
 ) -> Result<Vec<R>, Cancelled> {
     let mut results = Vec::new();
     for handle in candidate_handles {
-        if transaction.is_cancelled() {
+        if transaction
+            .transaction()
+            .get_cancellation_handle()
+            .is_cancelled()
+        {
             return Err(Cancelled);
         }
         let patched_definition = patch_definition_for_handle_impl(transaction, &handle, definition);
@@ -7558,9 +7389,11 @@ fn canonical_reference_definition_impl<T: RdepTransaction>(
         sys_info,
     );
     transaction.run_for_handles(slice::from_ref(&handle), Require::Everything)?;
-    if let Some(range) =
-        transaction.canonical_reference_range(&handle, definition.range, options.alias_imports)
-    {
+    if let Some(range) = transaction.transaction().canonical_reference_range(
+        &handle,
+        definition.range,
+        options.alias_imports,
+    ) {
         definition.range = range;
     }
     Ok(definition)
@@ -7585,13 +7418,15 @@ fn find_global_references_by_handle_impl<T: RdepTransaction>(
         )],
         Require::Everything,
     )?;
-    let (definition, requested_interface) =
-        match transaction.find_paired_definition(sys_info, &definition) {
-            Some(executable) if definition.module.path().style() == ModuleStyle::Interface => {
-                (executable, Some(definition))
-            }
-            interface => (definition, interface),
-        };
+    let (definition, requested_interface) = match transaction
+        .transaction()
+        .find_paired_definition(sys_info, &definition)
+    {
+        Some(executable) if definition.module.path().style() == ModuleStyle::Interface => {
+            (executable, Some(definition))
+        }
+        interface => (definition, interface),
+    };
     let requested_definition = definition.clone();
     let definition =
         canonical_reference_definition_impl(transaction, sys_info, definition, options)?;
@@ -7655,8 +7490,9 @@ fn find_global_references_by_handle_impl<T: RdepTransaction>(
         // override, so they are references to it.
         OverriddenMembers::IncludeReferences => {
             for (handle, range) in &paired_handles {
-                let (declarations, classes) =
-                    transaction.overridden_declarations_to_search(handle, *range);
+                let (declarations, classes) = transaction
+                    .transaction()
+                    .overridden_declarations_to_search(handle, *range);
                 for declaration in declarations {
                     if !overridden_definitions
                         .iter()
@@ -7675,7 +7511,10 @@ fn find_global_references_by_handle_impl<T: RdepTransaction>(
         OverriddenMembers::IncludeAll => {
             let mut topmost = Vec::new();
             for (handle, range) in &paired_handles {
-                for declaration in transaction.topmost_overridden_declarations(handle, *range) {
+                for declaration in transaction
+                    .transaction()
+                    .topmost_overridden_declarations(handle, *range)
+                {
                     if !topmost
                         .iter()
                         .any(|seen| same_declaration(seen, &declaration))
@@ -7739,6 +7578,7 @@ fn find_global_references_by_handle_impl<T: RdepTransaction>(
             &definition,
             |transaction, handle, patched_definition| {
                 let mut references = transaction
+                    .transaction()
                     .local_references_from_definition(
                         handle,
                         definition_kind.clone(),
@@ -7800,7 +7640,7 @@ fn find_global_references_from_definition_impl<T: RdepTransaction>(
     )?;
     let mut global_references: Vec<(Module, Vec<TextRange>)> = Vec::new();
     for (handle, ranges) in references_by_handle {
-        let Some(module) = transaction.module_info(&handle) else {
+        let Some(module) = transaction.transaction().get_module_info(&handle) else {
             continue;
         };
         if let Some((_, existing_ranges)) = global_references
@@ -7915,7 +7755,11 @@ impl<'a> CancellableTransaction<'a> {
             if cancellation.is_cancelled() {
                 return Err(Cancelled);
             }
-            let Some(index) = self.solutions_index(&candidate) else {
+            let Some(index) = self
+                .as_ref()
+                .get_solutions(&candidate)
+                .and_then(|solutions| solutions.get_index())
+            else {
                 continue;
             };
             let index = index.lock();
