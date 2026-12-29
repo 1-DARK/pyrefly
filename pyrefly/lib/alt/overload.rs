@@ -1254,6 +1254,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     .into_iter()
                     .nth(idx)
                     .expect("Could not find selected overload");
+                let snapshot = self.solver().snapshot_reachable_vars(
+                    &hint
+                        .iter()
+                        .flat_map(|hint| hint.types())
+                        .collect::<Vec<_>>(),
+                );
                 // Now that we've selected an overload, use the hint to contextually type the arguments.
                 let contextual_overload = self.call_overload(
                     overload.func,
@@ -1273,6 +1279,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     if !contextual_overload.has_hard_call_errors() {
                         contextual_overload
                     } else {
+                        // A hint that does not fit must not bound the variables in it.
+                        self.solver().restore_vars(snapshot);
                         overload
                     },
                     true,

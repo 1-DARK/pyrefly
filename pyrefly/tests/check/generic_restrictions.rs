@@ -2709,3 +2709,36 @@ def test(a: Box[A], b: Box[B]) -> None:
     assert_type(bounded(same(b)), Box[B])
 "#,
 );
+
+testcase!(
+    test_rejected_hint_of_overloaded_call_does_not_bound_outer_call,
+    r#"
+from typing import Any, assert_type, overload
+class A: ...
+class B: ...
+class Box[T]:
+    x: list[T]
+def bounded[U: Box[A] | Box[B]](x: U) -> U: ...
+@overload
+def same[T](x: Box[T]) -> Box[T]: ...
+@overload
+def same[T](x: Box[T], y: int) -> Box[T | int]: ...
+def same(x: Any, y: int = 0) -> Any: ...
+def test(a: Box[A], b: Box[B]) -> None:
+    assert_type(bounded(same(a)), Box[A])
+    assert_type(bounded(same(b)), Box[B])
+"#,
+);
+
+testcase!(
+    test_rejected_hint_of_overloaded_call_does_not_solve_empty_list,
+    r#"
+from typing import assert_type
+def test(rows: list[tuple[int, int]]) -> None:
+    rates = []
+    for a, b in rows:
+        rate = a / b if b else 0
+        rates.append(round(rate, 2))
+    assert_type(rates, list[float])
+"#,
+);
