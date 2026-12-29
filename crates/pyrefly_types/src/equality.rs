@@ -344,7 +344,7 @@ mod tests {
             Forallable::Function(Function {
                 signature: Callable::list(ParamList::everything(), q.clone().to_type(heap)),
                 metadata: FuncMetadata {
-                    kind: FunctionKind::Overload,
+                    kind: FunctionKind::Lambda(ModuleName::from_str("test")),
                     flags: FuncFlags::default(),
                 },
             })

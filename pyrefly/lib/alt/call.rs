@@ -2542,8 +2542,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let kw_metadata = {
             if let Some(m) = metadata
                 && (matches!(
-                    m.kind,
-                    FunctionKind::Dataclass | FunctionKind::DataclassTransform
+                    m.kind.known(),
+                    Some(
+                        KnownFunction::DataclassesDataclass
+                            | KnownFunction::TypingDataclassTransform
+                    )
                 ) || m.kind.is_signature_preserving_decorator()
                     || m.flags.dataclass_transform_metadata.is_some())
             {
@@ -2958,7 +2961,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             argmap,
         } = outcome;
         let res = if let Some((func_metadata, wrapped)) = wrapped_arg.as_ref()
-            && func_metadata.kind == FunctionKind::FunctoolsWraps
+            && func_metadata.kind.is(KnownFunction::FunctoolsWraps)
         {
             let mut kws = TypeMap::new();
             kws.0
@@ -2974,7 +2977,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             // The call form `dataclass(C)` transforms `C` in place, so reject the same
             // class kinds as the `@dataclass` decorator (see `report_forbidden_dataclass_target`).
             // The decorator path never reaches here: a bare decorator is not a call.
-            if matches!(func_metadata.kind, FunctionKind::Dataclass) {
+            if func_metadata.kind.is(KnownFunction::DataclassesDataclass) {
                 let transformed = match &res {
                     Type::ClassDef(c) => Some(c),
                     Type::Type(t) => match t.as_ref() {
@@ -3014,7 +3017,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         };
         // Keep ordinary functions as functions so descriptor binding and function flags survive.
         let res = if let Some((metadata, wrapped)) = wrapped_arg
-            && metadata.kind == FunctionKind::FunctoolsUpdateWrapper
+            && metadata.kind.is(KnownFunction::FunctoolsUpdateWrapper)
             && let Some(mut wrapper) = self.arg_type(args, keywords, 0, "wrapper", errors)
             && wrapper.set_wrapped(wrapped)
         {
@@ -3386,9 +3389,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         errors: &ErrorCollector,
     ) -> Option<(FuncMetadata, Type)> {
         let metadata = metadata?;
-        let wrapped = match metadata.kind {
-            FunctionKind::FunctoolsWraps => self.arg_type(args, keywords, 0, "wrapped", errors),
-            FunctionKind::FunctoolsUpdateWrapper => {
+        let wrapped = match metadata.kind.known()? {
+            KnownFunction::FunctoolsWraps => self.arg_type(args, keywords, 0, "wrapped", errors),
+            KnownFunction::FunctoolsUpdateWrapper => {
                 self.arg_type(args, keywords, 1, "wrapped", errors)
             }
             _ => None,
@@ -4084,7 +4087,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     errors,
                 );
                 match ty.callee_kind(self) {
-                Some(CalleeKind::Function(FunctionKind::AssertType)) => self
+                Some(CalleeKind::Function(kind)) if kind.is(KnownFunction::TypingAssertType) => self
                     .call_assert_type(
                         &callee.expr.arguments.args,
                         &callee.expr.arguments.keywords,
@@ -4093,7 +4096,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         errors,
                     ),
                 _ if ty.toplevel_func_metadata().is_some_and(|meta| {
-                    meta.flags.is_assert_shape || meta.kind == FunctionKind::AssertShape
+                    meta.flags.is_assert_shape || meta.kind.is(KnownFunction::ShapeExtensionsAssertShape)
                 }) => self
                     .call_assert_shape(
                         ty,
@@ -4103,7 +4106,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         hint,
                         errors,
                     ),
-                Some(CalleeKind::Function(FunctionKind::RevealType)) => self
+                Some(CalleeKind::Function(kind)) if kind.is(KnownFunction::TypingRevealType) => self
                     .call_reveal_type(
                         &callee.expr.arguments.args,
                         &callee.expr.arguments.keywords,
@@ -4111,7 +4114,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         hint,
                         errors,
                     ),
-                Some(CalleeKind::Function(FunctionKind::Cast)) => {
+                Some(CalleeKind::Function(kind)) if kind.is(KnownFunction::TypingCast) => {
                     // For typing.cast, we have to hard-code a check for whether the first argument
                     // is a type, so it's simplest to special-case the entire call.
                     self.call_typing_cast(
@@ -4121,27 +4124,24 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         errors,
                     )
                 }
-                Some(CalleeKind::Function(FunctionKind::InspectUnwrap))
-                    if let Some(ret) = self.call_inspect_unwrap(callee.expr, errors) =>
+                Some(CalleeKind::Function(kind))
+                    if kind.is(KnownFunction::InspectUnwrap)
+                        && let Some(ret) = self.call_inspect_unwrap(callee.expr, errors) =>
                 {
                     ret
                 }
                 // `attr.evolve` validates kwargs like `dataclasses.replace`; `attr.assoc` validates
                 // against attribute names, including `init=False` fields. Both require an attrs class.
-                Some(CalleeKind::Function(
-                    kind @ (FunctionKind::DataclassReplace
-                    | FunctionKind::CopyReplace
-                    | FunctionKind::AttrsEvolve
-                    | FunctionKind::AttrsAssoc),
-                )) => {
-                    let replace_kind = match kind {
-                        FunctionKind::DataclassReplace | FunctionKind::CopyReplace => {
-                            ReplaceKind::Replace
+                Some(CalleeKind::Function(kind))
+                    if let Some(replace_kind) = match kind.known() {
+                        Some(KnownFunction::DataclassesReplace | KnownFunction::CopyReplace) => {
+                            Some(ReplaceKind::Replace)
                         }
-                        FunctionKind::AttrsEvolve => ReplaceKind::Evolve,
-                        FunctionKind::AttrsAssoc => ReplaceKind::Assoc,
-                        _ => unreachable!("guarded by the enclosing match arm"),
-                    };
+                        Some(KnownFunction::AttrsEvolve) => Some(ReplaceKind::Evolve),
+                        Some(KnownFunction::AttrsAssoc) => Some(ReplaceKind::Assoc),
+                        _ => None,
+                    } =>
+                {
                     self.call_dataclasses_replace(
                         replace_kind,
                         ty,
@@ -4153,7 +4153,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         errors,
                     )
                 }
-                Some(CalleeKind::Function(FunctionKind::DataclassAsdict)) => {
+                Some(CalleeKind::Function(kind)) if kind.is(KnownFunction::DataclassesAsdict) => {
                     self.call_dataclasses_asdict(
                         ty,
                         &args,
@@ -4164,9 +4164,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         errors,
                     )
                 }
-                Some(CalleeKind::Function(
-                    kind @ (FunctionKind::AttrsFields | FunctionKind::AttrsFieldsDict),
-                )) => {
+                Some(CalleeKind::Function(kind))
+                    if matches!(
+                        kind.known(),
+                        Some(KnownFunction::AttrsFields | KnownFunction::AttrsFieldsDict)
+                    ) =>
+                {
                     self.call_attrs_fields(
                         &kind.function_name(self),
                         ty,
@@ -4190,7 +4193,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         errors,
                     )
                 }
-                Some(CalleeKind::Function(FunctionKind::SqlAlchemyMappedColumn(_))) => self
+                Some(CalleeKind::Function(kind))
+                    if kind.is(KnownFunction::SqlAlchemyMappedColumn) => self
                     .call_sqlalchemy_mapped_column(
                         ty.clone(),
                         &args,
@@ -4218,18 +4222,21 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         hint,
                         errors,
                     ),
-                Some(CalleeKind::Function(FunctionKind::IsInstance))
-                    if self.has_exactly_two_posargs(&callee.expr.arguments) =>
+                Some(CalleeKind::Function(kind))
+                    if kind.is(KnownFunction::IsInstance)
+                        && self.has_exactly_two_posargs(&callee.expr.arguments) =>
                 {
-                    self.call_isinstance(&callee.expr.arguments.args[0], &callee.expr.arguments.args[1], errors)
+                    self.call_isinstance(&callee.expr.arguments.args[0], &callee.expr.arguments.args[1], &kind, errors)
                 }
-                Some(CalleeKind::Function(FunctionKind::IsSubclass))
-                    if self.has_exactly_two_posargs(&callee.expr.arguments) =>
+                Some(CalleeKind::Function(kind))
+                    if kind.is(KnownFunction::IsSubclass)
+                        && self.has_exactly_two_posargs(&callee.expr.arguments) =>
                 {
-                    self.call_issubclass(&callee.expr.arguments.args[0], &callee.expr.arguments.args[1], errors)
+                    self.call_issubclass(&callee.expr.arguments.args[0], &callee.expr.arguments.args[1], &kind, errors)
                 }
-                Some(CalleeKind::Function(FunctionKind::Len))
-                    if callee.expr.arguments.args.len() == 1
+                Some(CalleeKind::Function(kind))
+                    if kind.is(KnownFunction::Len)
+                        && callee.expr.arguments.args.len() == 1
                         && callee.expr.arguments.keywords.is_empty()
                         && !matches!(&callee.expr.arguments.args[0], Expr::Starred(_)) =>
                 {
@@ -4243,8 +4250,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         errors,
                     )
                 }
-                Some(CalleeKind::Function(FunctionKind::Def(func)))
-                    if func.is(KnownFunction::GetAttr)
+                Some(CalleeKind::Function(kind))
+                    if kind.is(KnownFunction::GetAttr)
                         && callee.expr.arguments.keywords.is_empty() =>
                 {
                     let (obj, name, default) = match args.as_slice() {
@@ -4614,8 +4621,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let is_enumerate = matches!(ty, Type::ClassDef(cls) if cls.is(KnownClass::Enumerate))
             || matches!(
                 ty.callee_kind(self),
-                Some(CalleeKind::Function(FunctionKind::Def(func)))
-                    if func.is(KnownFunction::Enumerate)
+                Some(CalleeKind::Function(kind)) if kind.is(KnownFunction::Enumerate)
             );
         if !is_enumerate {
             return None;

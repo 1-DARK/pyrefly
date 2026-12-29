@@ -37,7 +37,6 @@ use pyrefly_types::callable::Params;
 use pyrefly_types::display::TypeDisplayContext;
 use pyrefly_types::function::FuncMetadata;
 use pyrefly_types::function::Function;
-use pyrefly_types::function::FunctionKind;
 use pyrefly_types::function::UnresolvedImports;
 use pyrefly_types::known_class::KnownClass;
 use pyrefly_types::known_function::KnownFunction;
@@ -712,18 +711,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         if let Some(detail) = deprecation.as_error_detail() {
             error_builder = error_builder.with_detail(detail);
         }
-        if let FunctionKind::Def(id) = &func.metadata.kind {
-            let replacement = match id.known() {
-                Some(KnownFunction::ContextlibContextManager) => Some(ContextManagerKind::Sync),
-                Some(KnownFunction::ContextlibAsyncContextManager) => {
-                    Some(ContextManagerKind::Async)
-                }
-                _ => None,
-            };
-            if let Some(kind) = replacement {
-                error_builder = error_builder
-                    .with_quick_fix(ErrorQuickFix::ReplaceDeprecatedContextManagerReturn(kind));
-            }
+        let replacement = match func.metadata.kind.known() {
+            Some(KnownFunction::ContextlibContextManager) => Some(ContextManagerKind::Sync),
+            Some(KnownFunction::ContextlibAsyncContextManager) => Some(ContextManagerKind::Async),
+            _ => None,
+        };
+        if let Some(kind) = replacement {
+            error_builder = error_builder
+                .with_quick_fix(ErrorQuickFix::ReplaceDeprecatedContextManagerReturn(kind));
         }
         error_builder.emit();
     }

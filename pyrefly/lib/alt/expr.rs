@@ -4706,11 +4706,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     fn is_builtin_abs_call(&self, call: &ExprCall) -> bool {
-        matches!(
-            self.expr_infer(&call.func, &self.error_swallower())
-                .to_func_kind(),
-            Some(FunctionKind::Def(id)) if id.is(KnownFunction::Abs)
-        )
+        self.expr_infer(&call.func, &self.error_swallower())
+            .to_func_kind()
+            .is_some_and(|kind| kind.is(KnownFunction::Abs))
     }
 
     /// Parse a single dimension expression (recursive helper).

@@ -51,7 +51,7 @@ fn test_resolve_target_rejects_invalid_names_without_panicking() {
             .resolve_target_from_qualified_name(module, file.clone(), "builtins.len")
             .expect("The same query engine must remain usable after an invalid name");
         assert_eq!(targets.len(), 1);
-        assert_eq!(targets[0].target, "len");
+        assert_eq!(targets[0].target, "builtins.len");
     }
 }
 

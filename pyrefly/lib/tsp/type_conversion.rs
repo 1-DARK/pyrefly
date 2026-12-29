@@ -867,8 +867,8 @@ impl TypeConverter<'_> {
     /// Resolution order:
     ///  1. For a source definition, use its `FuncDefId` to resolve the binding-table range.
     ///  2. Otherwise, resolve the function by `(module, name)` through the
-    ///     export-location resolver. This covers special functions that do not
-    ///     retain source identity.
+    ///     export-location resolver. This covers functions without a source
+    ///     definition, such as synthesized functions.
     ///  3. Fall back to a zero range pointing at the known defining module, or
     ///     a synthesized declaration when the module is unknown.
     fn function_declaration(&self, kind: &FunctionKind) -> Declaration {
@@ -2294,7 +2294,7 @@ mod tests {
         let func = Function {
             signature: callable,
             metadata: FuncMetadata {
-                kind: FunctionKind::Overload,
+                kind: FunctionKind::Lambda(ModuleName::from_str("test")),
                 flags: FuncFlags::default(),
             },
         };
@@ -2370,17 +2370,19 @@ mod tests {
     }
 
     #[test]
-    fn test_function_declaration_resolves_special_function_via_export() {
+    fn test_function_declaration_resolves_synthesized_function_via_export() {
         let env = TestTypeEnv::new();
-        // `typing.overload` is FunctionKind::Overload (not a Def). The export
+        // A synthesized function has no source definition. The export
         // resolver should give it a real declaration location.
+        let module = Module::new(
+            ModuleName::typing(),
+            ModulePath::filesystem(PathBuf::from("/typeshed/typing.pyi")),
+            Arc::new(String::new()),
+        );
         let callable = Callable::list(ParamList::new(vec![]), PyreflyType::None);
         let func = Function {
             signature: callable,
-            metadata: FuncMetadata {
-                kind: FunctionKind::Overload,
-                flags: FuncFlags::default(),
-            },
+            metadata: FuncMetadata::synthesized(&module, None, Name::new("overload")),
         };
         let ty = PyreflyType::Function(Box::new(func));
         let range = lsp_types::Range {

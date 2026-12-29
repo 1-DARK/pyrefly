@@ -27,6 +27,7 @@ use pyrefly_types::env::TypeEnv;
 use pyrefly_types::function::Function;
 use pyrefly_types::function::FunctionKind;
 use pyrefly_types::known_class::KnownClass;
+use pyrefly_types::known_function::KnownFunction;
 use pyrefly_types::literal::Lit;
 use pyrefly_types::shaped_array::IntTuple;
 use pyrefly_types::shaped_array::IntTupleView;
@@ -840,9 +841,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
         let swallow = self.error_swallower();
         let callee = self.expr_infer(&call.func, &swallow);
-        let is_subclass = match callee.to_func_kind() {
-            Some(FunctionKind::IsInstance) => false,
-            Some(FunctionKind::IsSubclass) => true,
+        let is_subclass = match callee.to_func_kind().and_then(FunctionKind::known) {
+            Some(KnownFunction::IsInstance) => false,
+            Some(KnownFunction::IsSubclass) => true,
             _ => return,
         };
         let mut value = self.expr_infer(obj, &swallow);
@@ -945,9 +946,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         &self,
         obj: &Expr,
         class_or_tuple: &Expr,
+        func_kind: &FunctionKind,
         errors: &ErrorCollector,
     ) -> Type {
-        self.check_arg_is_class_object(obj, class_or_tuple, &FunctionKind::IsInstance, errors);
+        self.check_arg_is_class_object(obj, class_or_tuple, func_kind, errors);
         self.heap.mk_class_type(self.stdlib.bool().clone())
     }
 
@@ -955,23 +957,31 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         &self,
         cls: &Expr,
         class_or_tuple: &Expr,
+        func_kind: &FunctionKind,
         errors: &ErrorCollector,
     ) -> Type {
-        self.check_arg_is_class_object(cls, class_or_tuple, &FunctionKind::IsSubclass, errors);
+        self.check_arg_is_class_object(cls, class_or_tuple, func_kind, errors);
         self.heap.mk_class_type(self.stdlib.bool().clone())
     }
 
-    // isinstance(object, class_info) / issubclass(class, class_info)
+    /// Checks `isinstance(object, class_info)` or `issubclass(class, class_info)`. `func_kind` is
+    /// the function of the call, or `None` for a class pattern, which is checked like `isinstance`.
     pub(crate) fn check_type_is_class_object(
         &self,
         object_or_class: Option<Type>,
         class_info: Type,
         contains_subscript: bool,
         range: TextRange,
-        func_kind: &FunctionKind,
+        func_kind: Option<&FunctionKind>,
         errors: &ErrorCollector,
         error_kind: ErrorKind,
     ) {
+        let is_subclass = func_kind.is_some_and(|kind| kind.is(KnownFunction::IsSubclass));
+        let func_display = if is_subclass {
+            "issubclass()"
+        } else {
+            "isinstance()"
+        };
         // Decompose class_info, which could be a union or tuple
         for class_info_ty in self.as_class_info(class_info) {
             if let Type::ClassDef(class_info_cls) = &class_info_ty {
@@ -984,7 +994,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     );
                 }
                 let class_info_metadata = self.get_metadata_for_class(class_info_cls);
-                let func_display = || format!("{}()", func_kind.format(self, self.module().name()));
                 if class_info_metadata.is_new_type() {
                     self.error(
                         errors,
@@ -993,7 +1002,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         format!(
                             "NewType `{}` not allowed in {}",
                             class_info_cls.name(self),
-                            func_display(),
+                            func_display,
                         ),
                     );
                 }
@@ -1006,7 +1015,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         format!(
                             "TypedDict `{}` not allowed as second argument to {}",
                             class_info_cls.name(self),
-                            func_display()
+                            func_display
                         ),
                     );
                 }
@@ -1017,14 +1026,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             errors,
                             range,
                             error_kind,
-                            format!("Protocol `{}` is not decorated with @runtime_checkable and cannot be used with {}", class_info_cls.name(self), func_display()),
+                            format!("Protocol `{}` is not decorated with @runtime_checkable and cannot be used with {}", class_info_cls.name(self), func_display),
                         );
                     } else {
                         // Additional validation for runtime checkable protocols:
                         // issubclass() can only be used with non-data protocols
-                        if *func_kind == FunctionKind::IsSubclass
-                            && self.is_data_protocol(class_info_cls, range)
-                        {
+                        if is_subclass && self.is_data_protocol(class_info_cls, range) {
                             self.error(
                                 errors,
                                 range,
@@ -1149,7 +1156,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     &|| {
                         TypeCheckContext::of_kind(TypeCheckKind::CallArgument(
                             Some(Name::new_static("class_or_tuple")),
-                            Some(func_kind.clone()),
+                            func_kind.cloned(),
                         ))
                     },
                 );
@@ -1233,9 +1240,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             }
         });
 
-        let object_type = if matches!(func_kind, FunctionKind::IsInstance) {
+        let object_type = if func_kind.is(KnownFunction::IsInstance) {
             Some(self.expr_infer(object_or_class_expr, errors))
-        } else if matches!(func_kind, FunctionKind::IsSubclass) {
+        } else if func_kind.is(KnownFunction::IsSubclass) {
             let ty = self.expr_infer(object_or_class_expr, errors);
             // Verify that the `cls` argument has type `type`.
             self.check_type_as_call_argument(
@@ -1246,7 +1253,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 &|| {
                     TypeCheckContext::of_kind(TypeCheckKind::CallArgument(
                         Some(Name::new_static("cls")),
-                        Some(FunctionKind::IsSubclass),
+                        Some(func_kind.clone()),
                     ))
                 },
             );
@@ -1261,7 +1268,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             classinfo_type,
             contains_subscript,
             classinfo_expr.range(),
-            func_kind,
+            Some(func_kind),
             errors,
             ErrorKind::InvalidArgument,
         );
@@ -1340,7 +1347,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         errors: &ErrorCollector,
     ) -> Option<Type> {
         if let Some(call) = callee.kw_call()
-            && call.has_function_kind(FunctionKind::FunctoolsWraps)
+            && call.calls(KnownFunction::FunctoolsWraps)
             && kws.is_empty()
             && let [CallArg::Arg(arg)] = args
             && let Some(wrapped) = call.keywords.0.get(&Name::new_static("__wrapped__"))

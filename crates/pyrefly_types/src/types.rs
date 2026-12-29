@@ -61,6 +61,7 @@ use crate::keywords::CallMetadata;
 use crate::keywords::CallWithMetadata;
 use crate::keywords::KwCall;
 use crate::known_class::KnownClass;
+use crate::known_function::KnownFunction;
 use crate::literal::Lit;
 use crate::literal::LitStyle;
 use crate::literal::Literal;
@@ -831,6 +832,17 @@ pub enum CalleeKind {
     Callable,
     Function(FunctionKind),
     Class(ClassKind),
+}
+
+impl CalleeKind {
+    /// Whether this is `dataclasses.field` or the `dataclasses.Field` class.
+    pub fn is_dataclasses_field(&self) -> bool {
+        match self {
+            Self::Function(kind) => kind.is(KnownFunction::DataclassesField),
+            Self::Class(kind) => *kind == ClassKind::DataclassField,
+            Self::Callable => false,
+        }
+    }
 }
 
 /// A raw callable signature and the scope in which it is used.
@@ -3263,7 +3275,7 @@ mod tests {
         Function {
             signature: Callable::list(ParamList::new(Vec::new()), ret),
             metadata: FuncMetadata {
-                kind: FunctionKind::Overload,
+                kind: FunctionKind::Lambda(ModuleName::from_str("test")),
                 flags: FuncFlags::default(),
             },
         }
@@ -3472,7 +3484,7 @@ mod tests {
                 OverloadType::Function(test_function(Type::Quantified(q.clone()))),
             ],
             metadata: Box::new(FuncMetadata {
-                kind: FunctionKind::Overload,
+                kind: FunctionKind::Lambda(ModuleName::from_str("test")),
                 flags: FuncFlags::default(),
             }),
         });

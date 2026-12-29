@@ -18,10 +18,8 @@ use pyrefly_python::short_identifier::ShortIdentifier;
 use pyrefly_python::sys_info::PythonVersion;
 use pyrefly_types::annotation::Annotation;
 use pyrefly_types::class::Class;
-use pyrefly_types::class::ClassKind;
 use pyrefly_types::class::ClassType;
 use pyrefly_types::display::ClassDisplayContext;
-use pyrefly_types::function::FunctionKind;
 use pyrefly_types::keywords::DataclassFieldKeywords;
 use pyrefly_types::keywords::DataclassKeywords;
 use pyrefly_types::keywords::DataclassTransformMetadata;
@@ -339,7 +337,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 decorator
                     .ty
                     .kw_call()
-                    .is_some_and(|call| call.has_function_kind(FunctionKind::DataclassTransform))
+                    .is_some_and(|call| call.calls(KnownFunction::TypingDataclassTransform))
             }) || direct_metaclass.as_ref().is_some_and(|metaclass| {
                 self.get_metadata_for_class(metaclass.class_object())
                     .dataclass_transform_metadata()
@@ -485,7 +483,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let enum_metadata = self.enum_metadata(cls, metaclass, &bases_with_metadata, errors);
 
         let is_final = decorators.iter().any(|(decorator, _)| {
-            decorator.ty.callee_kind(self) == Some(CalleeKind::Function(FunctionKind::Final))
+            matches!(
+                decorator.ty.callee_kind(self),
+                Some(CalleeKind::Function(kind)) if kind.is(KnownFunction::TypingFinal)
+            )
         });
         let deprecation = self.get_deprecation_for_class(cls).cloned();
 
@@ -496,9 +497,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // an invalid TypedDict/Protocol target as disjoint would let narrowing
         // incorrectly intersect it to Never.
         let has_valid_disjoint_base_decorator = decorators.iter().any(|(decorator, range)| {
-            if decorator.ty.callee_kind(self)
-                != Some(CalleeKind::Function(FunctionKind::DisjointBase))
-            {
+            if !matches!(
+                decorator.ty.callee_kind(self),
+                Some(CalleeKind::Function(kind)) if kind.is(KnownFunction::TypingDisjointBase)
+            ) {
                 return false;
             }
             if is_typed_dict {
@@ -524,8 +526,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let total_ordering_metadata = decorators
             .iter()
             .position(|(decorator, _)| {
-                decorator.ty.callee_kind(self)
-                    == Some(CalleeKind::Function(FunctionKind::TotalOrdering))
+                matches!(
+                    decorator.ty.callee_kind(self),
+                    Some(CalleeKind::Function(kind)) if kind.is(KnownFunction::FunctoolsTotalOrdering)
+                )
             })
             .map(|decorator| TotalOrderingMetadata { decorator });
 
@@ -611,8 +615,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let has_type_lookup_marker = decorators.iter().any(|(decorator, _)| {
             matches!(
                 decorator.ty.callee_kind(self),
-                Some(CalleeKind::Function(FunctionKind::Def(id)))
-                    if id.is(KnownFunction::ShapeExtensionsTypeLookup)
+                Some(CalleeKind::Function(kind))
+                    if kind.is(KnownFunction::ShapeExtensionsTypeLookup)
             )
         });
 
@@ -916,7 +920,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
         for (decorator, range) in decorators {
             match decorator.ty.callee_kind(self) {
-                Some(CalleeKind::Function(FunctionKind::RuntimeCheckable)) => {
+                Some(CalleeKind::Function(kind))
+                    if kind.is(KnownFunction::TypingRuntimeCheckable) =>
+                {
                     if let Some(proto) = &mut protocol_metadata {
                         proto.is_runtime_checkable = true;
                     } else {
@@ -1190,7 +1196,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         for (decorator, _) in decorators {
             // `@dataclass_transform(...)`
             if let Some(call) = decorator.ty.kw_call()
-                && call.has_function_kind(FunctionKind::DataclassTransform)
+                && call.calls(KnownFunction::TypingDataclassTransform)
             {
                 dataclass_transform_metadata = Some(DataclassTransformMetadata::from_type_map(
                     &call.keywords,
@@ -1498,13 +1504,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         for (decorator, _) in decorators {
             match decorator.ty.callee_kind(self) {
                 // `@dataclass`
-                Some(CalleeKind::Function(FunctionKind::Dataclass)) => {
+                Some(CalleeKind::Function(kind))
+                    if kind.is(KnownFunction::DataclassesDataclass) =>
+                {
                     has_dataclass_decorator = true;
                     let kind = DataclassKind::Dataclass {
-                        field_specifiers: vec![
-                            CalleeKind::Function(FunctionKind::DataclassField),
-                            CalleeKind::Class(ClassKind::DataclassField),
-                        ],
+                        field_specifiers: Vec::new(),
                         is_stdlib_dataclass: true,
                     };
                     let fields = self.get_dataclass_fields(cls, bases_with_metadata, &kind);
@@ -1523,14 +1528,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 }
                 // `@dataclass(...)`
                 _ if let Some(call) = decorator.ty.kw_call()
-                    && call.has_function_kind(FunctionKind::Dataclass) =>
+                    && call.calls(KnownFunction::DataclassesDataclass) =>
                 {
                     has_dataclass_decorator = true;
                     let kind = DataclassKind::Dataclass {
-                        field_specifiers: vec![
-                            CalleeKind::Function(FunctionKind::DataclassField),
-                            CalleeKind::Class(ClassKind::DataclassField),
-                        ],
+                        field_specifiers: Vec::new(),
                         is_stdlib_dataclass: true,
                     };
                     let fields = self.get_dataclass_fields(cls, bases_with_metadata, &kind);

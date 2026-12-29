@@ -147,9 +147,8 @@ Type Definition Result:
     );
 }
 
-/// `FunctionKind` special-cases a set of well-known functions and discards their
-/// `FuncId`, so they cannot be resolved by `def_index`. `numba.jit` is one of them, and
-/// resolves instead through the module `FunctionKind` records it under.
+/// A special-cased function such as `numba.jit` goes to its `def`, even when imported
+/// through a re-export.
 #[test]
 fn special_cased_function_resolves_through_declaring_module() {
     let numba = r#"
@@ -665,11 +664,10 @@ Type Definition Result:
     );
 }
 
-/// `FunctionKind` records the *public* module a special-cased function is declared
-/// under, so importing one straight out of its private module leaves nothing to look
-/// up. Reporting nothing is deliberate: the alternative is the parameter types.
+/// A special-cased function imported straight out of the private module that defines
+/// it still goes to its `def`.
 #[test]
-fn special_cased_function_not_reexported_reports_nothing() {
+fn special_cased_function_not_reexported_goes_to_definition() {
     let numba = r#"
 "#;
     let decorators = r#"
@@ -699,7 +697,9 @@ def foo(x, y):
 # main.py
 4 | @jit
       ^
-Type Definition Result: None (definition_not_found)
+Type Definition Result:
+2 | def jit(signature_or_function=None, cache=False):
+        ^^^
 
 
 # numba.py
@@ -740,8 +740,8 @@ Type Definition Result:
     );
 }
 
-/// `register` is reached through the dispatcher rather than through `functools`, so it
-/// has no name to resolve and reports nothing.
+/// The type of a dispatcher's `register` method does not keep the method's definition,
+/// so it reports nothing.
 #[test]
 fn singledispatch_register_reports_nothing() {
     let code = r#"

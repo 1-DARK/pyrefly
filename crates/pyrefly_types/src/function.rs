@@ -552,60 +552,15 @@ impl FuncSymbol {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[derive(Visit, VisitMut, TypeEq, TypeOrd)]
 pub enum FunctionKind {
-    IsInstance,
-    IsSubclass,
-    Callable,
-    /// The builtin `len`. Special-cased so that when the argument's `__len__`
-    /// returns a subtype of `int` (e.g. a shaped array's `Int[N]`), `len(x)`
-    /// yields that type instead of typeshed's plain `int`.
-    Len,
-    Dataclass,
-    DataclassField,
-    DataclassReplace,
-    CopyReplace,
-    DataclassAsdict,
-    /// `attr.fields(C)` / `attrs.fields(C)`.
-    AttrsFields,
-    /// `attr.fields_dict(C)` / `attrs.fields_dict(C)`.
-    AttrsFieldsDict,
-    /// `attr.evolve` / `attrs.evolve`: validated like `dataclasses.replace`.
-    AttrsEvolve,
-    /// `attr.assoc` / `attrs.assoc`: validated against attribute names, including `init=False`.
-    AttrsAssoc,
-    /// `typing.dataclass_transform`. Note that this is `dataclass_transform` itself, *not* the
-    /// decorator created by a `dataclass_transform(...)` call. See
-    /// https://typing.python.org/en/latest/spec/dataclasses.html#specification.
-    DataclassTransform,
-    ClassMethod,
-    Overload,
-    Override,
-    Cast,
-    AssertType,
-    AssertShape,
-    RevealType,
-    InspectUnwrap,
-    FunctoolsWraps,
-    FunctoolsUpdateWrapper,
-    Final,
-    RuntimeCheckable,
     Synthesized(Arc<FuncSymbol>),
     Def(Arc<FuncDefId>),
     /// An anonymous Python function. Like a `def`, it is a descriptor.
     Lambda(ModuleName),
-    AbstractMethod,
-    /// A function decorated with `typing.no_type_check` or `typing_extensions.no_type_check`.
-    NoTypeCheck,
     /// Instance of a protocol with a `__call__` method. The function has the `__call__` signature.
     CallbackProtocol(Box<ClassType>),
     /// The `register` method of a `functools.singledispatch` dispatcher, tagged with the fallback's
     /// first-parameter type so the registered dispatch type can be validated against it.
     SingleDispatchRegister(Box<Type>),
-    TotalOrdering,
-    DisjointBase,
-    /// `numba.jit()`
-    NumbaJit,
-    /// `numba.njit()`
-    NumbaNjit,
     /// A user-defined type-level shape DSL function.
     ///
     /// The first field preserves ordinary function identity for generic type-system machinery.
@@ -613,19 +568,13 @@ pub enum FunctionKind {
     /// used during evaluation, so changes anywhere in the shape-specific program affect
     /// incremental equality.
     TypeShapeDsl(Arc<FuncDefId>, Arc<ResolvedTypeShapeDslFunction>),
-    /// The `shape_extensions.defines_assert_shape` decorator function itself.
-    DefinesAssertShape,
-    /// `sqlalchemy.orm.mapped_column()`.
-    SqlAlchemyMappedColumn(Arc<FuncDefId>),
 }
 
 impl FunctionKind {
     /// Return the nominal symbol carried by this function kind, if any.
     pub fn to_func_symbol<E: TypeEnv + ?Sized>(&self, env: &E) -> Option<FuncSymbol> {
         match self {
-            Self::Def(func_id)
-            | Self::SqlAlchemyMappedColumn(func_id)
-            | Self::TypeShapeDsl(func_id, ..) => {
+            Self::Def(func_id) | Self::TypeShapeDsl(func_id, ..) => {
                 let def = func_id.def(env);
                 Some(FuncSymbol {
                     module: def.qname.module().dupe(),
@@ -641,9 +590,7 @@ impl FunctionKind {
     /// Return the source definition carried by this function kind, if any.
     pub fn as_func_def_id(&self) -> Option<&FuncDefId> {
         match self {
-            Self::Def(id) | Self::SqlAlchemyMappedColumn(id) | Self::TypeShapeDsl(id, ..) => {
-                Some(id)
-            }
+            Self::Def(id) | Self::TypeShapeDsl(id, ..) => Some(id),
             _ => None,
         }
     }
@@ -651,186 +598,51 @@ impl FunctionKind {
     /// Return the source definition Arc carried by this function kind, if any.
     pub fn func_def_id_arc(&self) -> Option<Arc<FuncDefId>> {
         match self {
-            Self::Def(id) | Self::SqlAlchemyMappedColumn(id) | Self::TypeShapeDsl(id, ..) => {
-                Some(id.clone())
-            }
+            Self::Def(id) | Self::TypeShapeDsl(id, ..) => Some(id.clone()),
             _ => None,
         }
     }
 
-    /// The kind of the function `id`.
-    pub fn from_definition(id: Arc<FuncDefId>) -> Self {
-        match id.known() {
-            Some(KnownFunction::IsInstance) => Self::IsInstance,
-            Some(KnownFunction::IsSubclass) => Self::IsSubclass,
-            Some(KnownFunction::Callable) => Self::Callable,
-            Some(KnownFunction::Len) => Self::Len,
-            Some(KnownFunction::ClassMethod) => Self::ClassMethod,
-            Some(KnownFunction::DataclassesDataclass) => Self::Dataclass,
-            Some(KnownFunction::DataclassesField) => Self::DataclassField,
-            Some(KnownFunction::DataclassesReplace) => Self::DataclassReplace,
-            Some(KnownFunction::CopyReplace) => Self::CopyReplace,
-            Some(KnownFunction::DataclassesAsdict) => Self::DataclassAsdict,
-            Some(KnownFunction::AttrsFields) => Self::AttrsFields,
-            Some(KnownFunction::AttrsFieldsDict) => Self::AttrsFieldsDict,
-            Some(KnownFunction::AttrsEvolve) => Self::AttrsEvolve,
-            Some(KnownFunction::AttrsAssoc) => Self::AttrsAssoc,
-            Some(KnownFunction::TypingOverload) => Self::Overload,
-            Some(KnownFunction::TypingOverride) => Self::Override,
-            Some(KnownFunction::TypingCast) => Self::Cast,
-            Some(KnownFunction::TypingAssertType) => Self::AssertType,
-            Some(KnownFunction::ShapeExtensionsAssertShape) => Self::AssertShape,
-            Some(KnownFunction::TypingRevealType) => Self::RevealType,
-            Some(KnownFunction::InspectUnwrap) => Self::InspectUnwrap,
-            Some(KnownFunction::FunctoolsWraps) => Self::FunctoolsWraps,
-            Some(KnownFunction::FunctoolsUpdateWrapper) => Self::FunctoolsUpdateWrapper,
-            Some(KnownFunction::TypingFinal) => Self::Final,
-            Some(KnownFunction::TypingRuntimeCheckable) => Self::RuntimeCheckable,
-            Some(KnownFunction::TypingDataclassTransform) => Self::DataclassTransform,
-            Some(KnownFunction::AbcAbstractMethod) => Self::AbstractMethod,
-            Some(KnownFunction::TypingNoTypeCheck) => Self::NoTypeCheck,
-            Some(KnownFunction::FunctoolsTotalOrdering) => Self::TotalOrdering,
-            Some(KnownFunction::TypingDisjointBase) => Self::DisjointBase,
-            Some(KnownFunction::NumbaJit) => Self::NumbaJit,
-            Some(KnownFunction::NumbaNjit) => Self::NumbaNjit,
-            Some(KnownFunction::ShapeExtensionsDefinesAssertShape) => Self::DefinesAssertShape,
-            Some(KnownFunction::SqlAlchemyMappedColumn) => Self::SqlAlchemyMappedColumn(id),
-            _ => Self::Def(id),
-        }
+    /// The known function this is, if it is one.
+    pub fn known(&self) -> Option<KnownFunction> {
+        self.as_func_def_id()?.known()
+    }
+
+    /// Whether this is the known function `known`.
+    pub fn is(&self, known: KnownFunction) -> bool {
+        self.as_func_def_id().is_some_and(|id| id.is(known))
     }
 
     pub fn module_name(&self) -> ModuleName {
         match self {
-            Self::IsInstance => ModuleName::builtins(),
-            Self::IsSubclass => ModuleName::builtins(),
-            Self::Callable => ModuleName::builtins(),
-            Self::Len => ModuleName::builtins(),
-            Self::ClassMethod => ModuleName::builtins(),
-            Self::Dataclass => ModuleName::dataclasses(),
-            Self::DataclassField => ModuleName::dataclasses(),
-            Self::DataclassReplace => ModuleName::dataclasses(),
-            Self::CopyReplace => ModuleName::from_str("copy"),
-            Self::DataclassAsdict => ModuleName::dataclasses(),
-            Self::AttrsFields => ModuleName::attr(),
-            Self::AttrsFieldsDict => ModuleName::attr(),
-            Self::AttrsEvolve => ModuleName::attr(),
-            Self::AttrsAssoc => ModuleName::attr(),
-            Self::DataclassTransform => ModuleName::typing(),
-            Self::Final => ModuleName::typing(),
-            Self::Overload => ModuleName::typing(),
-            Self::Override => ModuleName::typing(),
-            Self::Cast => ModuleName::typing(),
-            Self::AssertType => ModuleName::typing(),
-            Self::AssertShape => ModuleName::from_str("shape_extensions"),
-            Self::RevealType => ModuleName::typing(),
-            Self::InspectUnwrap => ModuleName::from_str("inspect"),
-            Self::FunctoolsWraps => ModuleName::functools(),
-            Self::FunctoolsUpdateWrapper => ModuleName::functools(),
-            Self::RuntimeCheckable => ModuleName::typing(),
             Self::CallbackProtocol(cls) => cls.class_object().module_name(),
             Self::SingleDispatchRegister(_) => ModuleName::functools(),
-            Self::AbstractMethod => ModuleName::abc(),
-            Self::NoTypeCheck => ModuleName::typing(),
-            Self::TotalOrdering => ModuleName::functools(),
-            Self::DisjointBase => ModuleName::typing(),
-            Self::NumbaJit => ModuleName::from_str("numba"),
-            Self::NumbaNjit => ModuleName::from_str("numba"),
             Self::Synthesized(id) => id.module.name(),
             Self::Def(func_id) => func_id.module_name(),
             Self::Lambda(module) => *module,
             Self::TypeShapeDsl(id, _) => id.module_name(),
-            Self::DefinesAssertShape => ModuleName::from_str("shape_extensions"),
-            Self::SqlAlchemyMappedColumn(id) => id.module_name(),
         }
     }
 
     pub fn function_name<'a, E: TypeEnv + ?Sized>(&'a self, env: &'a E) -> Cow<'a, Name> {
         match self {
-            Self::IsInstance => Cow::Owned(Name::new_static("isinstance")),
-            Self::IsSubclass => Cow::Owned(Name::new_static("issubclass")),
-            Self::Callable => Cow::Owned(Name::new_static("callable")),
-            Self::Len => Cow::Owned(Name::new_static("len")),
-            Self::ClassMethod => Cow::Owned(Name::new_static("classmethod")),
-            Self::Dataclass => Cow::Owned(Name::new_static("dataclass")),
-            Self::DataclassField => Cow::Owned(Name::new_static("field")),
-            Self::DataclassReplace => Cow::Owned(Name::new_static("replace")),
-            Self::CopyReplace => Cow::Owned(Name::new_static("replace")),
-            Self::DataclassAsdict => Cow::Owned(Name::new_static("asdict")),
-            Self::AttrsFields => Cow::Owned(Name::new_static("fields")),
-            Self::AttrsFieldsDict => Cow::Owned(Name::new_static("fields_dict")),
-            Self::AttrsEvolve => Cow::Owned(Name::new_static("evolve")),
-            Self::AttrsAssoc => Cow::Owned(Name::new_static("assoc")),
-            Self::DataclassTransform => Cow::Owned(Name::new_static("dataclass_transform")),
-            Self::Final => Cow::Owned(Name::new_static("final")),
-            Self::Overload => Cow::Owned(Name::new_static("overload")),
-            Self::Override => Cow::Owned(Name::new_static("override")),
-            Self::Cast => Cow::Owned(Name::new_static("cast")),
-            Self::AssertType => Cow::Owned(Name::new_static("assert_type")),
-            Self::AssertShape => Cow::Owned(Name::new_static("assert_shape")),
-            Self::RevealType => Cow::Owned(Name::new_static("reveal_type")),
-            Self::InspectUnwrap => Cow::Owned(Name::new_static("unwrap")),
-            Self::FunctoolsWraps => Cow::Owned(Name::new_static("wraps")),
-            Self::FunctoolsUpdateWrapper => Cow::Owned(Name::new_static("update_wrapper")),
-            Self::RuntimeCheckable => Cow::Owned(Name::new_static("runtime_checkable")),
             Self::CallbackProtocol(_) => Cow::Owned(dunder::CALL),
             Self::SingleDispatchRegister(_) => Cow::Owned(Name::new_static("register")),
-            Self::AbstractMethod => Cow::Owned(Name::new_static("abstractmethod")),
-            Self::NoTypeCheck => Cow::Owned(Name::new_static("no_type_check")),
-            Self::TotalOrdering => Cow::Owned(Name::new_static("total_ordering")),
-            Self::DisjointBase => Cow::Owned(Name::new_static("disjoint_base")),
-            Self::NumbaJit => Cow::Owned(Name::new_static("jit")),
-            Self::NumbaNjit => Cow::Owned(Name::new_static("njit")),
             Self::Synthesized(id) => Cow::Borrowed(&id.name),
             Self::Def(func_id) => Cow::Borrowed(func_id.name(env)),
             Self::Lambda(_) => Cow::Owned(Name::new_static("<lambda>")),
             Self::TypeShapeDsl(id, _) => Cow::Borrowed(id.name(env)),
-            Self::DefinesAssertShape => Cow::Owned(Name::new_static("defines_assert_shape")),
-            Self::SqlAlchemyMappedColumn(id) => Cow::Borrowed(id.name(env)),
         }
     }
 
     pub fn class<E: TypeEnv + ?Sized>(&self, env: &E) -> Option<Class> {
         match self {
-            Self::IsInstance => None,
-            Self::IsSubclass => None,
-            Self::Callable => None,
-            Self::Len => None,
-            Self::ClassMethod => None,
-            Self::Dataclass => None,
-            Self::DataclassField => None,
-            Self::DataclassReplace => None,
-            Self::CopyReplace => None,
-            Self::DataclassAsdict => None,
-            Self::AttrsFields => None,
-            Self::AttrsFieldsDict => None,
-            Self::AttrsEvolve => None,
-            Self::AttrsAssoc => None,
-            Self::DataclassTransform => None,
-            Self::Final => None,
-            Self::Overload => None,
-            Self::Override => None,
-            Self::Cast => None,
-            Self::AssertType => None,
-            Self::AssertShape => None,
-            Self::RevealType => None,
-            Self::InspectUnwrap => None,
-            Self::FunctoolsWraps => None,
-            Self::FunctoolsUpdateWrapper => None,
-            Self::RuntimeCheckable => None,
-            Self::NumbaJit => None,
-            Self::NumbaNjit => None,
             Self::Synthesized(id) => id.cls,
             Self::CallbackProtocol(cls) => Some(cls.class_object().dupe()),
             Self::SingleDispatchRegister(_) => None,
-            Self::AbstractMethod => None,
-            Self::NoTypeCheck => None,
-            Self::TotalOrdering => None,
-            Self::DisjointBase => None,
             Self::Def(func_id) => func_id.def(env).cls,
             Self::Lambda(_) => None,
             Self::TypeShapeDsl(id, _) => id.def(env).cls,
-            Self::DefinesAssertShape => None,
-            Self::SqlAlchemyMappedColumn(id) => id.def(env).cls,
         }
     }
 
@@ -863,10 +675,11 @@ impl FunctionKind {
 
     /// Does this decorator require special-casing to be signature-preserving?
     pub fn is_signature_preserving_decorator(&self) -> bool {
-        match self {
-            Self::NumbaJit | Self::NumbaNjit | Self::SingleDispatchRegister(_) => true,
-            _ => false,
-        }
+        matches!(self, Self::SingleDispatchRegister(_))
+            || matches!(
+                self.known(),
+                Some(KnownFunction::NumbaJit | KnownFunction::NumbaNjit)
+            )
     }
 }
 
@@ -888,6 +701,7 @@ mod tests {
     use ruff_text_size::TextSize;
 
     use crate::function::FunctionKind;
+    use crate::known_function::KnownFunction;
     use crate::test_type_env::TestTypeEnv;
     use crate::type_ord::TypeOrd;
     use crate::type_ord::TypeOrdCtx;
@@ -942,31 +756,40 @@ mod tests {
         );
     }
 
+    /// A known function keeps its definition, and reports the module that defines it.
     #[test]
-    fn mapped_column_definition_identity() {
+    fn known_function_definition_identity() {
         let env = TestTypeEnv::new();
-        for name in ["sqlalchemy.orm", "sqlalchemy.orm._orm_constructors"] {
-            let source = "mapped_column";
+        for (name, function, known) in [
+            ("typing", "cast", KnownFunction::TypingCast),
+            ("typing_extensions", "cast", KnownFunction::TypingCast),
+            (
+                "sqlalchemy.orm._orm_constructors",
+                "mapped_column",
+                KnownFunction::SqlAlchemyMappedColumn,
+            ),
+        ] {
             let module = Module::new(
                 ModuleName::from_str(name),
                 ModulePath::memory(PathBuf::from(format!("{name}.py"))),
-                Arc::new(source.to_owned()),
+                Arc::new(function.to_owned()),
             );
             let id = env.define_function(
                 QName::new(
-                    identifier(source, "mapped_column"),
+                    identifier(function, function),
                     NestingContext::toplevel(),
                     module.dupe(),
                 ),
                 None,
             );
-            let kind = FunctionKind::from_definition(Arc::new(id));
+            let kind = FunctionKind::Def(Arc::new(id));
+            assert!(kind.is(known));
             assert_eq!(kind.as_func_def_id(), Some(&id));
             let symbol = kind
                 .to_func_symbol(&env)
-                .expect("mapped_column is a function");
+                .expect("a known function has a definition");
             assert_eq!(symbol.module.name(), module.name());
-            assert_eq!(symbol.name.as_str(), "mapped_column");
+            assert_eq!(symbol.name.as_str(), function);
             assert!(symbol.cls.is_none());
             assert_eq!(kind.module_name(), module.name());
         }

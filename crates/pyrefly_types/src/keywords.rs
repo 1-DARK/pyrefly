@@ -19,7 +19,7 @@ use crate::callable::Required;
 use crate::env::TypeEnv;
 use crate::function::Deprecation;
 use crate::function::FuncMetadata;
-use crate::function::FunctionKind;
+use crate::known_function::KnownFunction;
 use crate::literal::Lit;
 use crate::quantified::QuantifiedKind;
 use crate::tuple::Tuple;
@@ -82,8 +82,9 @@ pub struct KwCall {
 }
 
 impl KwCall {
-    pub fn has_function_kind(&self, kind: FunctionKind) -> bool {
-        self.func_metadata.kind == kind
+    /// Whether this is a call to the known function `known`.
+    pub fn calls(&self, known: KnownFunction) -> bool {
+        self.func_metadata.kind.is(known)
     }
 }
 

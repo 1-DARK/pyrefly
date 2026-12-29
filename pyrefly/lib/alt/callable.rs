@@ -1601,8 +1601,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             // iteration slot. Validate the matched element before discarding
                             // splat types; the callable/sentinel overload is unaffected.
                             if params.items().len() == 1
-                                && matches!(callable_name, Some(FunctionKind::Def(func))
-                                    if func.is(KnownFunction::Iter))
+                                && callable_name.is_some_and(|kind| kind.is(KnownFunction::Iter))
                                 && let Some(arg_ty) = &arg_ty
                             {
                                 for member in arg_ty.as_unions() {
@@ -2217,7 +2216,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         seen_names.insert(&id.id, (*ty, origin.clone(), true));
                         hint = Some((origin.clone(), *ty));
                         has_matching_param = true;
-                    } else if matches!(callable_name, Some(FunctionKind::DataclassTransform))
+                    } else if callable_name
+                        .is_some_and(|kind| kind.is(KnownFunction::TypingDataclassTransform))
                         || kwargs.is_none_or(|(_, ty)| ty.is_none())
                     {
                         unexpected_keyword_error(&id.id, id.range);

@@ -1815,11 +1815,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let callee_kind = self
             .expr_infer(&call.func, &self.error_swallower())
             .callee_kind(self);
-        if matches!(
-            &callee_kind,
-            Some(CalleeKind::Function(FunctionKind::DataclassField))
-                | Some(CalleeKind::Class(ClassKind::DataclassField))
-        ) {
+        if callee_kind
+            .as_ref()
+            .is_some_and(CalleeKind::is_dataclasses_field)
+        {
             return;
         }
 
@@ -1837,10 +1836,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         if !has_keyword_conflict
             && let Some(default) = mutable_default
             && matches!(
-                callee_kind,
-                Some(CalleeKind::Function(FunctionKind::SqlAlchemyMappedColumn(
-                    _
-                )))
+                &callee_kind,
+                Some(CalleeKind::Function(kind)) if kind.is(KnownFunction::SqlAlchemyMappedColumn)
             )
         {
             self.error(
@@ -3782,7 +3779,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let func_ty = self.expr_infer(func, &ignore_errors);
         let func_kind = func_ty.callee_kind(self);
         if let Some(func_kind) = func_kind
-            && dm.kind.field_specifiers().contains(&func_kind)
+            && dm.kind.is_field_specifier(&func_kind)
         {
             let flags = self.dataclass_field_keywords(
                 &func_ty,

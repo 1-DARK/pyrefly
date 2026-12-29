@@ -631,11 +631,12 @@ pub(crate) struct NamedTupleMetadata {
     pub(crate) directly_extends_named_tuple: bool,
 }
 
-/// The dataclass flavor. Every variant carries the `field_specifiers` recognized as field
-/// declarations (e.g. `attr.ib`).
+/// The dataclass flavor. Every variant carries the `field_specifiers` of its `dataclass_transform`,
+/// which are recognized as field declarations (e.g. `attr.ib`).
 #[derive(Clone, Debug, TypeEq, PartialEq, Eq)]
 pub(crate) enum DataclassKind {
     Dataclass {
+        /// Empty for the standard `dataclass`, which recognizes `dataclasses.field` instead.
         field_specifiers: Vec<CalleeKind>,
         is_stdlib_dataclass: bool,
     },
@@ -662,8 +663,13 @@ pub(crate) enum DataclassKind {
 }
 
 impl DataclassKind {
-    pub(crate) fn field_specifiers(&self) -> &[CalleeKind] {
-        match self {
+    /// Whether a call to `callee` declares a field of this dataclass.
+    pub(crate) fn is_field_specifier(&self, callee: &CalleeKind) -> bool {
+        let field_specifiers = match self {
+            Self::Dataclass {
+                is_stdlib_dataclass: true,
+                ..
+            } => return callee.is_dataclasses_field(),
             Self::Dataclass {
                 field_specifiers, ..
             }
@@ -676,7 +682,8 @@ impl DataclassKind {
             | Self::PydanticDataclass {
                 field_specifiers, ..
             } => field_specifiers,
-        }
+        };
+        field_specifiers.contains(callee)
     }
 
     /// The Pydantic data of a Pydantic model or dataclass.

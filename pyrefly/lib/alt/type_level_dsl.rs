@@ -972,7 +972,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let Some(CalleeKind::Function(function_kind)) = callee.callee_kind(self) else {
             return None;
         };
-        if function_kind == FunctionKind::Len {
+        if function_kind.is(KnownFunction::Len) {
             return Some(TypeShapeDslIntrinsic::Len);
         }
         if let FunctionKind::TypeShapeDsl(ref id, _) = function_kind
@@ -1043,8 +1043,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         match callee.callee_kind(self) {
             Some(CalleeKind::Function(FunctionKind::TypeShapeDsl(_, function))) => self
                 .parse_user_defined_type_level_dsl_call(call, function, type_form_context, errors),
-            Some(CalleeKind::Function(FunctionKind::Def(id)))
-                if id.is(KnownFunction::ShapeExtensionsIndexShape) =>
+            Some(CalleeKind::Function(kind))
+                if kind.is(KnownFunction::ShapeExtensionsIndexShape) =>
             {
                 self.parse_index_shape_type_level_dsl_call(call, type_form_context, errors)
             }

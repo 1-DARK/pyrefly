@@ -17,8 +17,8 @@ use pyrefly_types::facet::FacetChain;
 use pyrefly_types::facet::FacetKind;
 use pyrefly_types::facet::UnresolvedFacetChain;
 use pyrefly_types::facet::UnresolvedFacetKind;
-use pyrefly_types::function::FunctionKind;
 use pyrefly_types::known_class::KnownClass;
+use pyrefly_types::known_function::KnownFunction;
 use pyrefly_types::lit_int::LitInt;
 use pyrefly_types::literal::Lit;
 use pyrefly_types::simplify::intersect;
@@ -801,10 +801,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         if args.args.len() > 1 {
             let second_arg = &args.args[1];
             let op = match func_ty.callee_kind(self) {
-                Some(CalleeKind::Function(FunctionKind::IsInstance)) => Some(
+                Some(CalleeKind::Function(kind)) if kind.is(KnownFunction::IsInstance) => Some(
                     AtomicNarrowOp::IsInstance(second_arg.clone(), NarrowSource::Call),
                 ),
-                Some(CalleeKind::Function(FunctionKind::IsSubclass)) => {
+                Some(CalleeKind::Function(kind)) if kind.is(KnownFunction::IsSubclass) => {
                     Some(AtomicNarrowOp::IsSubclass(second_arg.clone()))
                 }
                 _ => None,
@@ -813,8 +813,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 return op;
             }
         }
-        let is_builtin_callable =
-            func_ty.callee_kind(self) == Some(CalleeKind::Function(FunctionKind::Callable));
+        let is_builtin_callable = matches!(
+            func_ty.callee_kind(self),
+            Some(CalleeKind::Function(kind)) if kind.is(KnownFunction::Callable)
+        );
         let CallTargetLookup::Ok(call_target) = self.as_call_target(func_ty) else {
             return None;
         };
@@ -2211,7 +2213,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         right.clone(),
                         contains_subscript,
                         v.range(),
-                        &FunctionKind::IsInstance,
+                        None,
                         errors,
                         ErrorKind::InvalidPattern,
                     );

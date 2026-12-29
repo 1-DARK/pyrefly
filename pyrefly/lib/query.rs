@@ -703,8 +703,7 @@ impl<'a> CalleesWithLocation<'a> {
             }
         } else {
             // Check if this is a builtins function that needs special casing.
-            if let FunctionKind::Def(def) = &metadata.kind
-                && def.is(KnownFunction::Repr)
+            if metadata.kind.is(KnownFunction::Repr)
                 && let Some(args) = call_arguments
                 && let Some(callee) = self.repr_from_arguments(args)
             {

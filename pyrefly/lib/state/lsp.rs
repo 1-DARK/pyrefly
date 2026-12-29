@@ -4461,17 +4461,14 @@ impl<'a> Transaction<'a> {
 
     /// Where a function-valued type was defined.
     ///
-    /// An ordinary function carries a `FuncDefId` whose `def_index` pins the exact `def`,
-    /// which keeps methods and nested functions distinct. The well-known functions that
-    /// `FunctionKind` special-cases (`isinstance`, `cast`, `numba.jit`, and so on)
-    /// discard their `FuncDefId`, so they are instead resolved by looking up the name
-    /// they are declared under in the module that declares them.
+    /// A function with a `def` carries a `FuncDefId` whose `def_index` pins the exact
+    /// `def`, which keeps methods and nested functions distinct.
     ///
-    /// Returns `None` only for a synthesized function, which has no definition to point
-    /// at, so that the caller can fall back to walking the type. Returns `Err` for a
-    /// function that does have a definition we failed to reach: reporting nothing is
-    /// better than reporting the parameter types, which are never the type of the
-    /// expression.
+    /// Returns `None` for a synthesized function or a lambda, which has no named
+    /// definition to point at, so that the caller can fall back to walking the type.
+    /// Returns `Err` for a function that does have a definition we failed to reach:
+    /// reporting nothing is better than reporting the parameter types, which are never
+    /// the type of the expression.
     fn function_def_location(
         &self,
         handle: &Handle,
@@ -4483,23 +4480,22 @@ impl<'a> Transaction<'a> {
             context: DefinitionContext::Definition,
         };
 
-        if let Some(func_id) = metadata.kind.as_func_def_id() {
-            let def_handle = self.imported_handle(handle, func_id.module_key());
-            // The binding table already holds the `def` name, so this stays a
-            // read-only lookup with nothing to solve.
-            let Some(answers) = self.get_answers(&def_handle) else {
-                return Some(Err(EmptyResponseReason::AnswersNotFound));
-            };
-            let bindings = answers.bindings();
-            return Some(
-                bindings
-                    .function_def_range(func_id.def_index())
-                    .map(|range| TextRangeWithModule::new(bindings.module().dupe(), range))
-                    .ok_or_else(not_found),
-            );
-        }
-
         match &metadata.kind {
+            FunctionKind::Def(func_id) | FunctionKind::TypeShapeDsl(func_id, _) => {
+                let def_handle = self.imported_handle(handle, func_id.module_key());
+                // The binding table already holds the `def` name, so this stays a
+                // read-only lookup with nothing to solve.
+                let Some(answers) = self.get_answers(&def_handle) else {
+                    return Some(Err(EmptyResponseReason::AnswersNotFound));
+                };
+                let bindings = answers.bindings();
+                Some(
+                    bindings
+                        .function_def_range(func_id.def_index())
+                        .map(|range| TextRangeWithModule::new(bindings.module().dupe(), range))
+                        .ok_or_else(not_found),
+                )
+            }
             // Synthesized functions and anonymous lambdas do not have a named definition
             // to resolve here. Fall back to the existing type or value lookup.
             FunctionKind::Synthesized(_) | FunctionKind::Lambda(_) => None,
@@ -4512,25 +4508,9 @@ impl<'a> Transaction<'a> {
                     qname.range(),
                 )))
             }
-            // Every remaining kind is a well-known function declared under a module-level
-            // name. `functools.singledispatch`'s `register` is the exception: it is
-            // reached through the dispatcher rather than through `functools`, so the
-            // lookup correctly finds nothing.
-            kind => Some(
-                self.resolve_named_import(
-                    handle,
-                    kind.module_name(),
-                    kind.function_name(&env).into_owned(),
-                    FindPreference::default(),
-                )
-                .and_then(|(def_handle, _, export)| {
-                    Some(TextRangeWithModule::new(
-                        self.get_module_info(&def_handle)?,
-                        export.location,
-                    ))
-                })
-                .ok_or_else(not_found),
-            ),
+            // `SingleDispatchRegister` replaces the kind of a dispatcher's `register`
+            // method, which discards the method's definition.
+            FunctionKind::SingleDispatchRegister(_) => Some(Err(not_found())),
         }
     }
 

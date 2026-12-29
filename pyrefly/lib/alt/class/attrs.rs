@@ -75,26 +75,14 @@ pub(crate) fn is_attrs_function(id: &FuncDefId) -> bool {
 /// Recognizes `attr.setters.frozen` / `attrs.setters.frozen` (an `on_setattr` hook that makes an
 /// attribute read-only) by the function's definition identity, which is stable across re-exports.
 pub(crate) fn is_attrs_setters_frozen(ty: &Type) -> bool {
-    if let Type::Function(f) = ty
-        && let FunctionKind::Def(id) = &f.metadata.kind
-    {
-        id.is(KnownFunction::AttrsSettersFrozen)
-    } else {
-        false
-    }
+    matches!(ty, Type::Function(f) if f.metadata.kind.is(KnownFunction::AttrsSettersFrozen))
 }
 
 /// Recognizes `attr.setters.pipe` / `attrs.setters.pipe`, the combinator that runs several
 /// `on_setattr` hooks in sequence. A `pipe(...)` containing `setters.frozen` still freezes the
 /// attribute, so we look through it at its arguments.
 fn is_attrs_setters_pipe(ty: &Type) -> bool {
-    if let Type::Function(f) = ty
-        && let FunctionKind::Def(id) = &f.metadata.kind
-    {
-        id.is(KnownFunction::AttrsSettersPipe)
-    } else {
-        false
-    }
+    matches!(ty, Type::Function(f) if f.metadata.kind.is(KnownFunction::AttrsSettersPipe))
 }
 
 /// Whether a resolved `on_setattr` type freezes the attribute: the `frozen` hook, or any element of

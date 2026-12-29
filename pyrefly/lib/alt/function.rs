@@ -45,6 +45,7 @@ use pyrefly_types::function::UnresolvedImports;
 use pyrefly_types::keywords::DataclassFieldDefault;
 use pyrefly_types::keywords::DataclassTransformMetadata;
 use pyrefly_types::known_class::KnownClass;
+use pyrefly_types::known_function::KnownFunction;
 use pyrefly_types::literal::LitStyle;
 use pyrefly_types::quantified::AnchorIndex;
 use pyrefly_types::quantified::Quantified;
@@ -836,7 +837,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             .get_function_or_placeholder(def_index)
             .known();
         let func_id = FuncDefId::new(self.module().key(), def_index, known);
-        let kind = FunctionKind::from_definition(Arc::new(func_id));
+        let kind = FunctionKind::Def(Arc::new(func_id));
 
         flags.has_gradual_variadic_params = params_are_gradual_variadic(&params);
         let metadata = FuncMetadata { kind, flags };
@@ -1354,7 +1355,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             return Some(SpecialDecorator::PropertyDeleter(&decorator.ty));
         }
         match decorator.ty.callee_kind(self) {
-            Some(CalleeKind::Function(FunctionKind::Overload)) => Some(SpecialDecorator::Overload),
+            Some(CalleeKind::Function(kind)) if kind.is(KnownFunction::TypingOverload) => {
+                Some(SpecialDecorator::Overload)
+            }
             Some(CalleeKind::Class(ClassKind::StaticMethod(name))) => {
                 Some(SpecialDecorator::StaticMethod(name))
             }
@@ -1383,8 +1386,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 Some(SpecialDecorator::CachedProperty(name, descriptor_class))
             }
             Some(CalleeKind::Class(ClassKind::EnumMember)) => Some(SpecialDecorator::EnumMember),
-            Some(CalleeKind::Function(FunctionKind::Override)) => Some(SpecialDecorator::Override),
-            Some(CalleeKind::Function(FunctionKind::Final)) => Some(SpecialDecorator::Final),
+            Some(CalleeKind::Function(kind)) if kind.is(KnownFunction::TypingOverride) => {
+                Some(SpecialDecorator::Override)
+            }
+            Some(CalleeKind::Function(kind)) if kind.is(KnownFunction::TypingFinal) => {
+                Some(SpecialDecorator::Final)
+            }
             _ if let Some(deprecation) = &decorator.deprecation => {
                 Some(SpecialDecorator::Deprecated(deprecation))
             }
@@ -1396,23 +1403,25 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 Some(SpecialDecorator::PropertySetter(&decorator.ty))
             }
             _ if let Some(call) = decorator.ty.kw_call()
-                && call.has_function_kind(FunctionKind::DataclassTransform) =>
+                && call.calls(KnownFunction::TypingDataclassTransform) =>
             {
                 Some(SpecialDecorator::DataclassTransformCall(&call.keywords))
             }
-            Some(CalleeKind::Function(FunctionKind::DefinesAssertShape)) => {
+            Some(CalleeKind::Function(kind))
+                if kind.is(KnownFunction::ShapeExtensionsDefinesAssertShape) =>
+            {
                 Some(SpecialDecorator::DefinesAssertShape)
             }
             Some(CalleeKind::Class(ClassKind::EnumNonmember)) => {
                 Some(SpecialDecorator::EnumNonmember)
             }
-            Some(CalleeKind::Function(FunctionKind::AbstractMethod)) => {
+            Some(CalleeKind::Function(kind)) if kind.is(KnownFunction::AbcAbstractMethod) => {
                 Some(SpecialDecorator::AbstractMethod)
             }
-            Some(CalleeKind::Function(FunctionKind::NoTypeCheck)) => {
+            Some(CalleeKind::Function(kind)) if kind.is(KnownFunction::TypingNoTypeCheck) => {
                 Some(SpecialDecorator::NoTypeCheck)
             }
-            Some(CalleeKind::Function(FunctionKind::DisjointBase)) => {
+            Some(CalleeKind::Function(kind)) if kind.is(KnownFunction::TypingDisjointBase) => {
                 Some(SpecialDecorator::DisjointBase)
             }
             _ => None,
@@ -2358,7 +2367,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             return decoratee;
         }
         let wrapped = if let Some(call) = decorator.kw_call()
-            && call.has_function_kind(FunctionKind::FunctoolsWraps)
+            && call.calls(KnownFunction::FunctoolsWraps)
         {
             call.keywords
                 .0
@@ -2557,10 +2566,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 || metadata.is_some_and(|meta| {
                     meta.flags.dataclass_transform_metadata.is_some()
                         || matches!(
-                            meta.kind,
-                            FunctionKind::Dataclass
-                                | FunctionKind::DataclassTransform
-                                | FunctionKind::Final
+                            meta.kind.known(),
+                            Some(
+                                KnownFunction::DataclassesDataclass
+                                    | KnownFunction::TypingDataclassTransform
+                                    | KnownFunction::TypingFinal
+                            )
                         )
                 })
             {

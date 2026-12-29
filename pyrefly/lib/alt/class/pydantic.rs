@@ -21,7 +21,6 @@ use pyrefly_types::class::ClassType;
 use pyrefly_types::function::FuncDefId;
 use pyrefly_types::function::FuncMetadata;
 use pyrefly_types::function::Function;
-use pyrefly_types::function::FunctionKind;
 use pyrefly_types::keywords::DataclassFieldDefault;
 use pyrefly_types::keywords::DataclassFieldKeywords;
 use pyrefly_types::known_class::KnownClass;
@@ -499,7 +498,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ) -> Option<PydanticConfig> {
         // Check if this class is decorated with @pydantic.dataclasses.dataclass
         // Handle both @dataclass and @dataclass(...) forms
-        let is_pydantic_dataclass_metadata = |meta: &FuncMetadata| matches!(&meta.kind, FunctionKind::Def(id) if id.is(KnownFunction::PydanticDataclass));
+        let is_pydantic_dataclass_metadata =
+            |meta: &FuncMetadata| meta.kind.is(KnownFunction::PydanticDataclass);
         let pydantic_dataclass_decorator = decorators.iter().find(|(decorator, _)| {
             decorator
                 .ty
@@ -1098,7 +1098,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     let func = self.expr_infer(&call.func, &ignore_errors);
                     !func
                         .callee_kind(self)
-                        .is_some_and(|kind| dm.kind.field_specifiers().contains(&kind))
+                        .is_some_and(|kind| dm.kind.is_field_specifier(&kind))
                 });
             // A metadata item whose `__get_pydantic_core_schema__` hook is defined outside
             // Pydantic counts as a custom schema.
