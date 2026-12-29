@@ -2495,7 +2495,7 @@ v = C().d  # E: Missing argument `extra` in function `foo.D.__get__`  # E: Expec
 );
 
 testcase!(
-    test_final_descriptor_class_assignment,
+    test_final_descriptor_assignment,
     r#"
 from typing import Any, Final
 
@@ -2505,17 +2505,24 @@ class D:
 class Data:
     def __get__(self, instance: object, owner: Any) -> int: ...
     def __set__(self, instance: object, value: int) -> None: ...
+    def __delete__(self, instance: object) -> None: ...
 
 class A:
     fixed: Final = D()
     fixed_data: Final = Data()
     free = D()
+    free_data = Data()
 
 A.fixed = D()  # E: Cannot set field `fixed`
 A.fixed_data = Data()  # E: Cannot set field `fixed_data`
 A.free = D()
 del A.fixed  # E: Cannot delete field `fixed`
 del A.free
+
+A().fixed_data = 1  # E: Cannot set field `fixed_data`
+del A().fixed_data  # E: Cannot delete field `fixed_data`
+A().free_data = 1
+del A().free_data
 "#,
 );
 

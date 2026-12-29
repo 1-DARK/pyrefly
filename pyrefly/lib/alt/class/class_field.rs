@@ -344,8 +344,8 @@ pub(crate) struct Descriptor {
     /// decorators (e.g. `@classproperty`) become a `ClassType`, which can't carry the
     /// function metadata flag, so we record it here from the undecorated function.
     is_override: bool,
-    /// Set when the field is annotated `Final`, which forbids replacing the descriptor on the
-    /// class. Assignments through an instance go to `__set__` instead.
+    /// Set when the field is annotated `Final`, which forbids assigning or deleting the field,
+    /// whether on the class or through an instance's `__set__` or `__delete__`.
     is_final: Option<IsFinalVariableInitialized>,
 }
 
@@ -6649,6 +6649,26 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             ClassAttribute::Property(_, Some(setter), _) => {
                 Some(AttrSetter::PropertySetter(setter))
             }
+            ClassAttribute::Descriptor(
+                Descriptor {
+                    cls,
+                    is_final: Some(initialized),
+                    ..
+                },
+                _,
+            ) => self.resolve_class_attr_setter(
+                ClassAttribute::read_only(
+                    self.heap.mk_class_type(cls),
+                    ReadOnlyReason::Final(initialized),
+                ),
+                instance_class,
+                class_base,
+                attr_name,
+                allow_assign_to_final,
+                range,
+                errors,
+                context,
+            ),
             ClassAttribute::Descriptor(x, base) => match base {
                 DescriptorBase::Instance { .. } | DescriptorBase::MetaclassInstance { .. }
                     if let Some(attribute) = self.descriptor_as_attribute(&x) =>
@@ -6675,20 +6695,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     // class.
                     Some(AttrSetter::DescriptorSetter(setter, base))
                 }
-                DescriptorBase::ClassDef(_) if let Some(initialized) = &x.is_final => self
-                    .resolve_class_attr_setter(
-                        ClassAttribute::read_only(
-                            self.heap.mk_class_type(x.cls.clone()),
-                            ReadOnlyReason::Final(initialized.clone()),
-                        ),
-                        instance_class,
-                        class_base,
-                        attr_name,
-                        allow_assign_to_final,
-                        range,
-                        errors,
-                        context,
-                    ),
                 base => {
                     let class = match base {
                         DescriptorBase::Instance { class, .. } => class,
@@ -6763,7 +6769,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     is_final: Some(initialized),
                     ..
                 },
-                DescriptorBase::ClassDef(_),
+                _,
             ) => self.check_class_attr_delete(
                 ClassAttribute::read_only(
                     self.heap.mk_class_type(cls),
