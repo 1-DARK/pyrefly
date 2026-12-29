@@ -782,7 +782,7 @@ version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "71958f69fb2de856c5dd51ac9377e986ca1aa5919f931bf5395a807277f889a0"
 dependencies = [
- "thiserror 2.0.24",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -2340,7 +2340,7 @@ dependencies = [
  "static_assertions",
  "tempfile",
  "thin-vec",
- "thiserror 2.0.24",
+ "thiserror 2.0.27",
  "tikv-jemallocator",
  "tokio",
  "toml",
@@ -2430,7 +2430,7 @@ dependencies = [
  "serde_with",
  "starlark_map",
  "tempfile",
- "thiserror 2.0.24",
+ "thiserror 2.0.27",
  "toml",
  "toml_edit",
  "tracing",
@@ -2511,7 +2511,7 @@ dependencies = [
  "starlark_map",
  "static_interner",
  "thin-vec",
- "thiserror 2.0.24",
+ "thiserror 2.0.27",
  "toml",
  "unicode-ident",
  "vec1",
@@ -2772,7 +2772,7 @@ dependencies = [
  "ruff_text_size",
  "serde",
  "serde_json",
- "thiserror 2.0.24",
+ "thiserror 2.0.27",
  "uuid",
 ]
 
@@ -2797,7 +2797,7 @@ dependencies = [
  "rustc-hash",
  "serde",
  "thin-vec",
- "thiserror 2.0.24",
+ "thiserror 2.0.27",
 ]
 
 [[package]]
@@ -3385,11 +3385,11 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.24"
+version = "2.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c21300cb2a837045128c2d4c73955e9e85128ad08d789c1b41c24ee1b116d8d6"
+checksum = "ea02127266918ef4da7ab8c4599b7fbd21e7bc6627fc2454b9834b3a17cfb7c6"
 dependencies = [
- "thiserror-impl 2.0.24",
+ "thiserror-impl 2.0.27",
 ]
 
 [[package]]
@@ -3405,13 +3405,14 @@ dependencies = [
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.24"
+version = "2.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a34eeede7ab47a68da2c8682932c532f95f05d48040854615b1abea0beb3f2a1"
+checksum = "8affb847cf9e2042115052c2c7103652ebffd3a83225849e2434b0266e7a0e1f"
 dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.12",
+ "unicode-ident",
 ]
 
 [[package]]
@@ -3791,7 +3792,7 @@ checksum = "a66345dba5a7fbee7c5db4bdfd63de3a7699e28f8c868c5dfdd7ad805bd43abb"
 dependencies = [
  "ref-cast",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.27",
  "url",
 ]
 
