@@ -2386,6 +2386,38 @@ def constrained[T: (int, str)](x: T) -> T:
 "#,
 );
 
+// A type variable is related to a type if its bound is, so these checks can succeed.
+testcase!(
+    test_narrow_type_var_to_subclass_of_bound,
+    r#"
+from typing import reveal_type
+
+class A: ...
+class B(A): ...
+class C: ...
+
+def bounded[T: A](x: T, cls: type[T], b: B, bs: list[B], c: C) -> None:
+    if x in bs:
+        reveal_type(x)  # E: revealed type: B & T
+    if x is b:
+        reveal_type(x)  # E: revealed type: B & T
+    if b is x:
+        reveal_type(b)  # E: revealed type: B & T
+    if x is c:
+        reveal_type(x)  # E: revealed type: Never
+    if cls in [B]:
+        reveal_type(cls)  # E: revealed type: type[B & T]
+
+def unbounded[T](x: T, cs: list[C]) -> None:
+    if x in cs:
+        reveal_type(x)  # E: revealed type: C & T
+
+def constrained[T: (A, C)](x: T, bs: list[B]) -> None:
+    if x in bs:
+        reveal_type(x)  # E: revealed type: B & T
+"#,
+);
+
 testcase!(
     test_binop_on_two_typevars_after_narrow_one,
     r#"

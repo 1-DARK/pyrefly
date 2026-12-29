@@ -253,23 +253,15 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             // intercepted by the is_subset_eq checks above. type(None) cannot be subclassed.
             self.heap.mk_never()
         } else {
-            let fallback = match fallback {
-                IntersectFallback::Never => return self.heap.mk_never(),
-                IntersectFallback::Right if right.is_never() => return right.clone(),
-                IntersectFallback::Right => right,
-            };
             let cannot_subclass = |t: &Type| matches!(t, Type::ClassType(cls) if !self.is_subclassable(cls.class_object()));
             let is_empty = match (left, right) {
                 (Type::Quantified(q), other) | (other, Type::Quantified(q)) if q.is_type_var() => {
                     // Every value of a type variable is a value of its bound or of one of its
-                    // constraints.
-                    self.intersect_with_fallback(
-                        &q.upper_bound(self, self.heap),
-                        other,
-                        IntersectFallback::Right,
-                    )
-                    .is_never()
+                    // constraints, so it is as related to the other type as those are.
+                    self.intersect_with_fallback(&q.upper_bound(self, self.heap), other, fallback)
+                        .is_never()
                 }
+                _ if right.is_never() || matches!(fallback, IntersectFallback::Never) => true,
                 (Type::ClassType(_) | Type::HasAttr(_), Type::ClassType(_) | Type::HasAttr(_))
                     if cannot_subclass(left) || cannot_subclass(right) =>
                 {
@@ -293,7 +285,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             } else {
                 intersect(
                     vec![left.clone(), right.clone()],
-                    fallback.clone(),
+                    right.clone(),
                     self,
                     self.heap,
                 )
