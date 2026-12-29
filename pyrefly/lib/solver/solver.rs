@@ -684,20 +684,6 @@ enum NewBound {
     AddBound(Type),
 }
 
-/// Result of `with_snapshot`, which performs an `is_subset_eq` call with var snapshotting.
-pub(crate) enum SubsetWithSnapshotResult {
-    /// `is_subset_eq` call was successful.
-    Ok,
-    /// `is_subset_eq` call failed.
-    Err(SubsetError),
-}
-
-impl SubsetWithSnapshotResult {
-    pub(crate) fn is_ok(&self) -> bool {
-        matches!(self, SubsetWithSnapshotResult::Ok)
-    }
-}
-
 impl Solver {
     /// Create a new solver.
     pub(crate) fn new(config: SolverConfig) -> Self {
@@ -1128,18 +1114,15 @@ impl Solver {
         &self,
         vars: &[Var],
         f: impl FnOnce() -> Result<(), SubsetError>,
-    ) -> SubsetWithSnapshotResult {
+    ) -> Result<(), SubsetError> {
         if vars.is_empty() {
             // Fast path - no var snapshotting needed.
-            return f().map_or_else(SubsetWithSnapshotResult::Err, |_| {
-                SubsetWithSnapshotResult::Ok
-            });
+            return f();
         }
         let snapshot = self.snapshot_exact_vars(vars);
         let res = match (f(), self.has_new_instantiation_errors(&snapshot)) {
-            (Ok(()), false) => SubsetWithSnapshotResult::Ok,
-            (Ok(()), true) => SubsetWithSnapshotResult::Err(SubsetError::Other),
-            (Err(e), _) => SubsetWithSnapshotResult::Err(e),
+            (Ok(()), true) => Err(SubsetError::Other),
+            (res, _) => res,
         };
         if !res.is_ok() {
             self.restore_vars(snapshot);
@@ -4370,7 +4353,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
         &mut self,
         vars: &[Var],
         f: impl FnOnce(&mut Self) -> Result<(), SubsetError>,
-    ) -> SubsetWithSnapshotResult {
+    ) -> Result<(), SubsetError> {
         let subset_cache_size = self.subset_cache.len();
         let res = self.with_immediate_int_checks(|me| me.solver.with_snapshot(vars, || f(me)));
         if !res.is_ok() {

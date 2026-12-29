@@ -96,7 +96,6 @@ use crate::solver::solver::Subset;
 use crate::solver::solver::SubsetCacheEntry;
 use crate::solver::solver::SubsetCacheIndex;
 use crate::solver::solver::SubsetError;
-use crate::solver::solver::SubsetWithSnapshotResult;
 use crate::solver::solver::TypedDictKeywordBindingError;
 use crate::solver::solver::TypedDictSubsetError;
 
@@ -554,8 +553,8 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                     let got_vars = got.collect_maybe_placeholder_vars();
                     for (want, vars) in me.solver.partial_sort_by_vars(&want_members) {
                         let vars = got_vars.iter().copied().chain(vars).collect::<Vec<_>>();
-                        if matches!(
-                            me.with_snapshot(&vars, |me| {
+                        if me
+                            .with_snapshot(&vars, |me| {
                                 let top_protocol = matches!(want, Type::ClassType(cls)
                                     if me.type_order.is_protocol(cls.class_object()));
                                 if !top_protocol
@@ -620,9 +619,9 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                                     }
                                 }
                                 me.is_subset_eq(got, want)
-                            }),
-                            SubsetWithSnapshotResult::Ok
-                        ) {
+                            })
+                            .is_ok()
+                        {
                             return Ok(());
                         }
                     }
@@ -2363,10 +2362,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                         want,
                     );
                     let vars = fresh_forall.handle.vars().to_vec();
-                    match self.with_snapshot(&vars, |me| me.is_subset_forall(fresh_forall, want)) {
-                        SubsetWithSnapshotResult::Ok => Ok(()),
-                        SubsetWithSnapshotResult::Err(e) => Err(e),
-                    }
+                    self.with_snapshot(&vars, |me| me.is_subset_forall(fresh_forall, want))
                 }
             })
             .is_ok(),
@@ -3095,8 +3091,8 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                 for (u, vs) in ordered_us {
                     let all_vs = l_vs.iter().copied().chain(vs).collect::<Vec<_>>();
                     match self.with_snapshot(&all_vs, |me| me.is_subset_eq(l, u)) {
-                        SubsetWithSnapshotResult::Ok => return Ok(()),
-                        SubsetWithSnapshotResult::Err(e) => {
+                        Ok(()) => return Ok(()),
+                        Err(e) => {
                             if error.is_none() {
                                 error = Some(e);
                             }
