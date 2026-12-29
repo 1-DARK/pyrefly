@@ -1340,7 +1340,10 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
         let context = self.active_call_context.persistent_cache_context();
 
         // Check cross-call protocol cache for types without Vars.
-        if has_no_vars && let Some(result) = self.solver.check_protocol_cache(&got, &want, context)
+        if has_no_vars
+            && let Some(result) = self
+                .solver
+                .check_persistent_subset_cache(&got, &want, context)
         {
             return result;
         }
@@ -1391,7 +1394,8 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
             .is_some_and(|index| self.assumption >= Assumption::Comparison(index))
             && !self.type_order.coinductive_assumptions_used();
         if has_no_vars && is_independent && is_final {
-            self.solver.store_protocol_cache(&got, &want, context, &res);
+            self.solver
+                .store_persistent_subset_cache(&got, &want, context, &res);
         }
         res
     }
@@ -2022,16 +2026,23 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
     ) -> Result<(), SubsetError> {
         let context = self.active_call_context.persistent_cache_context();
         let cacheable = Self::typed_dict_is_cacheable(got) && Self::typed_dict_is_cacheable(want);
-        if cacheable && let Some(result) = self.solver.check_typed_dict_cache(got, want, context) {
+        let (got_type, want_type) = (Type::ClassType(got.clone()), Type::ClassType(want.clone()));
+        if cacheable
+            && let Some(result) = self
+                .solver
+                .check_persistent_subset_cache(&got_type, &want_type, context)
+        {
             return result;
         }
         // Separate what this comparison assumes from what came before it, e.g. when a field has a
         // protocol type that refers back to this TypedDict.
         let previous = mem::replace(&mut self.assumption, Assumption::None);
         let res = self.with_outside_assumptions(|me| me.is_subset_typed_dict_inner(got, want));
-        if cacheable && self.assumption == Assumption::None {
+        // SCC-local answers are provisional until the SCC converges, so a check inside an SCC
+        // must not publish its result.
+        if cacheable && self.assumption == Assumption::None && !self.type_order.has_active_scc() {
             self.solver
-                .store_typed_dict_cache(got, want, context, &res, self.type_order);
+                .store_persistent_subset_cache(&got_type, &want_type, context, &res);
         }
         self.assume(previous);
         res

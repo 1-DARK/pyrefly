@@ -254,10 +254,10 @@ class ChildFactory(Factory[Child]): ...
 "#,
 );
 
-// Soundness test for typed_dict_cache with coinductive assumptions.
+// Soundness test for the persistent subset cache with coinductive assumptions.
 //
 // Similar to test_protocol_coinductive_cache_soundness, but the stale cache
-// entry lives in the persistent typed_dict_cache rather than the per-query
+// entry lives in the persistent subset cache rather than the per-query
 // subset_cache. The fields are ReadOnly so comparisons are covariant
 // (one-direction is_subset_eq), avoiding the invariant is_consistent check
 // that would independently catch the failure.
@@ -268,10 +268,10 @@ class ChildFactory(Factory[Child]): ...
 //   3. TypedDict ReadOnly field: `A <: P2`. Inserts InProgress(A, P2).
 //   4. Method `foo` return type: `ATD <: TD2`. ReadOnly field: `A <: P1`.
 //   5. `A <: P1` is InProgress → coinductive Ok. `ATD <: TD2` succeeds,
-//      stored in typed_dict_cache.
+//      stored in the persistent subset cache.
 //   6. `A <: P2` succeeds. `ATD <: TD1` succeeds, also cached.
 //   7. Back in `A <: P1`: method `bar` fails (A lacks `bar`). `A <: P1` fails.
-//   8. subset_cache rolls back, but typed_dict_cache retains `ATD <: TD2 → Ok`.
+//   8. subset_cache rolls back, but the persistent subset cache retains `ATD <: TD2 → Ok`.
 //   9. Union tries `A <: P2`. Method `foo`: `ATD <: TD2` — hits stale cache → Ok.
 //  10. `A <: P2` incorrectly succeeds — false positive!
 //

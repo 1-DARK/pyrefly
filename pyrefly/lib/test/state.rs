@@ -1330,7 +1330,7 @@ def g(n: int):
         .expect("lazily reached module should retain answers");
     // `A <: SupportsBar` is checked while the return types of `f` and `g` form a cycle. The
     // check reads no provisional answer from that cycle, so its result is cached.
-    assert_eq!(answers.solver().protocol_cache_len(), 1);
+    assert_eq!(answers.solver().persistent_subset_cache_len(), 1);
 }
 
 /// A recursive check assumes its own success while it runs. Once it is done, nothing is left to
@@ -1356,7 +1356,7 @@ takes(A())
         .transaction()
         .get_answers(&handle("main"))
         .expect("a checked module should retain its answers");
-    assert_eq!(answers.solver().protocol_cache_len(), 1);
+    assert_eq!(answers.solver().persistent_subset_cache_len(), 1);
 }
 
 /// Regression for the TSP type converter's export-location resolution.

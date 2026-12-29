@@ -29,7 +29,6 @@ use pyrefly_types::callable::Params;
 use pyrefly_types::callable::PrefixParam;
 use pyrefly_types::callable::Required;
 use pyrefly_types::class::Class;
-use pyrefly_types::class::ClassType;
 use pyrefly_types::dimension::ShapeError;
 use pyrefly_types::dimension::gradual_size;
 use pyrefly_types::dimension::is_gradual_size;
@@ -632,16 +631,11 @@ pub(crate) struct Solver {
     /// the fields next to it.
     variables: CachePadded<Mutex<Variables>>,
     instantiation_errors: CachePadded<RwLock<SmallMap<Var, TypeVarSpecializationError>>>,
-    /// Cross-call cache for protocol conformance results.
+    /// Cross-call cache for protocol conformance and TypedDict subset results.
     /// Only caches results for types that contain no Vars, keyed by the call context they were
     /// computed in, to ensure soundness across different subset contexts.
-    protocol_cache:
+    persistent_subset_cache:
         CachePadded<Mutex<HashMap<(Type, Type, PersistentCacheContext), Result<(), SubsetError>>>>,
-    /// Cross-call cache for TypedDict subset results.
-    /// Like protocol_cache, only caches Var-free types, keyed by call context.
-    typed_dict_cache: CachePadded<
-        Mutex<HashMap<(ClassType, ClassType, PersistentCacheContext), Result<(), SubsetError>>>,
-    >,
     pub(crate) heap: TypeHeap,
     pub(crate) config: SolverConfig,
 }
@@ -693,8 +687,7 @@ impl Solver {
         Self {
             variables: Default::default(),
             instantiation_errors: Default::default(),
-            protocol_cache: Default::default(),
-            typed_dict_cache: Default::default(),
+            persistent_subset_cache: Default::default(),
             heap: TypeHeap::new(),
             config,
         }
@@ -708,64 +701,34 @@ impl Solver {
         self.variables.lock().recurse(var, recurser)
     }
 
-    /// Look up a cached protocol conformance result.
-    pub(crate) fn check_protocol_cache(
+    /// Look up a cached protocol conformance or TypedDict subset result.
+    pub(crate) fn check_persistent_subset_cache(
         &self,
         got: &Type,
         want: &Type,
         context: PersistentCacheContext,
     ) -> Option<Result<(), SubsetError>> {
-        self.protocol_cache
+        self.persistent_subset_cache
             .lock()
             .get(&(got.clone(), want.clone(), context))
             .cloned()
     }
 
     #[cfg(test)]
-    pub(crate) fn protocol_cache_len(&self) -> usize {
-        self.protocol_cache.lock().len()
+    pub(crate) fn persistent_subset_cache_len(&self) -> usize {
+        self.persistent_subset_cache.lock().len()
     }
 
-    /// Store a protocol conformance result. The result must not depend on provisional
-    /// SCC-local answers.
-    pub(crate) fn store_protocol_cache(
+    /// Store a protocol conformance or TypedDict subset result. The result must not depend on
+    /// provisional SCC-local answers.
+    pub(crate) fn store_persistent_subset_cache(
         &self,
         got: &Type,
         want: &Type,
         context: PersistentCacheContext,
         result: &Result<(), SubsetError>,
     ) {
-        self.protocol_cache
-            .lock()
-            .insert((got.clone(), want.clone(), context), result.clone());
-    }
-
-    pub(crate) fn check_typed_dict_cache(
-        &self,
-        got: &ClassType,
-        want: &ClassType,
-        context: PersistentCacheContext,
-    ) -> Option<Result<(), SubsetError>> {
-        self.typed_dict_cache
-            .lock()
-            .get(&(got.clone(), want.clone(), context))
-            .cloned()
-    }
-
-    pub(crate) fn store_typed_dict_cache<Ans: LookupAnswer>(
-        &self,
-        got: &ClassType,
-        want: &ClassType,
-        context: PersistentCacheContext,
-        result: &Result<(), SubsetError>,
-        type_order: TypeOrder<'_, Ans>,
-    ) {
-        // SCC-local answers are provisional until the SCC converges. They may use
-        // stable cached results, but must not publish results to a persistent cache.
-        if type_order.has_active_scc() {
-            return;
-        }
-        self.typed_dict_cache
+        self.persistent_subset_cache
             .lock()
             .insert((got.clone(), want.clone(), context), result.clone());
     }
