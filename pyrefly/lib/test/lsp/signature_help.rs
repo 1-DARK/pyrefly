@@ -122,6 +122,79 @@ Signature Help Result: active=0
 }
 
 #[test]
+fn constructor_with_inherited_catch_all_new_shows_init_parameters() {
+    let code = r#"
+from typing import Any, Self
+
+class Base:
+    def __new__(cls, *args: Any, **kwargs: Any) -> Self: ...
+
+class Foo(Base):
+    def __init__(self, x: int, y: str) -> None: ...
+
+Foo(1, )
+#      ^
+"#;
+    let report = get_batched_lsp_operations_report_allow_error(&[("main", code)], get_test_report);
+    assert!(
+        report.contains("parameters=[x: int, y: str], active parameter = 1"),
+        "Expected the parameters of `__init__`, got: {report}"
+    );
+}
+
+#[test]
+fn constructor_checked_for_each_member_of_a_union_shows_each_signature() {
+    // Each member of the argument's type constructs another member of the expected type.
+    let code = r#"
+class Foo[T]:
+    def __init__(self, x: T) -> None: ...
+
+def bar(x: int | str) -> None:
+    y: Foo[int] | Foo[str] = Foo(x)
+#                                ^
+"#;
+    let report = get_batched_lsp_operations_report_allow_error(&[("main", code)], get_test_report);
+    assert!(
+        report.contains("- (x: int) -> Foo[int]") && report.contains("- (x: str) -> Foo[str]"),
+        "Expected the signature for each member, got: {report}"
+    );
+}
+
+#[test]
+fn constructor_documentation_describes_the_signature() {
+    let code = r#"
+from typing import Self
+
+class Foo:
+    def __new__(cls, x: int) -> Self:
+        """Doc of `__new__`."""
+        return super().__new__(cls)
+    def __init__(self, x: int) -> None:
+        """Doc of `__init__`."""
+
+Foo(1)
+#   ^
+
+class Bar:
+    """Doc of `Bar`."""
+
+Bar()
+#   ^
+"#;
+    let report =
+        get_batched_lsp_operations_report_allow_error(&[("main", code)], get_documentation_report);
+    assert!(
+        report.contains("Doc of `__new__`.") && !report.contains("Doc of `__init__`."),
+        "Expected the documentation of `__new__`, got: {report}"
+    );
+    // The documentation of `object.__init__` says nothing about `Bar`.
+    assert!(
+        report.contains("Doc of `Bar`."),
+        "Expected the documentation of the class, got: {report}"
+    );
+}
+
+#[test]
 fn nested_commas_do_not_affect_active_parameter_test() {
     let code = r#"
 def foo(a: str, b: int, c: bool) -> None: ...

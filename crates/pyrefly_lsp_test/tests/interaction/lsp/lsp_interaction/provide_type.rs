@@ -92,7 +92,7 @@ fn test_provide_type_from_pyi_file() {
         .expect_response(json!({
             "contents": [{
                 "kind": "plaintext",
-                "value": "(self: types_stub.MyClass, value: builtins.int) -> None"
+                "value": "(self: types_stub.MyClass, value: builtins.int) -> types_stub.MyClass"
             }]
         }))
         .unwrap();

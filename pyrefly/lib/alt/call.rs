@@ -71,6 +71,8 @@ use vec1::Vec1;
 
 use crate::alt::answers::AttributeReferenceKind;
 use crate::alt::answers::LookupAnswer;
+use crate::alt::answers::OverloadTrace;
+use crate::alt::answers::OverloadedCallee;
 use crate::alt::answers::TraceReceiver;
 use crate::alt::answers::TraceSideEffects;
 use crate::alt::answers_solver::AnswersSolver;
@@ -221,11 +223,18 @@ impl CallOutcome {
 pub(crate) struct ConstructorTArgs {
     pub(super) args: TArgs,
     pub(super) infer: bool,
+    /// The signatures that the call checked its arguments against. The call fills this in if the
+    /// module records traces.
+    pub(super) callee: Option<Box<OverloadedCallee>>,
 }
 
 impl ConstructorTArgs {
     pub(crate) fn new(args: TArgs, infer: bool) -> Self {
-        Self { args, infer }
+        Self {
+            args,
+            infer,
+            callee: None,
+        }
     }
 }
 
@@ -243,6 +252,16 @@ struct AcceptedIntersectionCall {
 pub(crate) struct TargetWithTParams<T>(pub(crate) Option<Arc<TParams>>, pub(crate) T);
 
 impl TargetWithTParams<Function> {
+    pub(crate) fn trace(&self, receiver: TraceReceiver) -> OverloadTrace {
+        let Self(tparams, function) = self;
+        OverloadTrace::new(
+            function.signature.clone(),
+            tparams.clone(),
+            receiver,
+            function.metadata.kind.func_def_id_arc(),
+        )
+    }
+
     fn into_type(self) -> Type {
         match self {
             Self(None, function) => Type::Function(Box::new(function)),
@@ -290,6 +309,22 @@ impl CallTarget {
             _ => None,
         }
     }
+
+    /// The signature of a target that has exactly one, for IDE services.
+    fn single_signature(&self) -> Option<OverloadedCallee> {
+        let callable = match self {
+            Self::Function(target) => target.trace(TraceReceiver::Unknown),
+            Self::BoundMethod(_, target) => target.trace(TraceReceiver::Present),
+            Self::Callable(TargetWithTParams(tparams, callable)) => OverloadTrace::new(
+                callable.clone(),
+                tparams.clone(),
+                TraceReceiver::Unknown,
+                None,
+            ),
+            _ => return None,
+        };
+        Some(OverloadedCallee::Resolved { callable })
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -318,6 +353,8 @@ impl CallTargetLookup {
 /// A constructor outcome whose diagnostics remain local until `take`.
 struct ConstructedInstance {
     ty: Type,
+    /// The signatures to show for the call in an IDE, see `shown_constructor_method`.
+    callee: Option<Box<OverloadedCallee>>,
     /// Does the type match the provided hint? False if no hint was provided
     matched_hint: bool,
     errors: ErrorCollector,
@@ -349,6 +386,9 @@ impl ConstructedInstance {
         context: Option<&dyn Fn() -> ErrorContext>,
         answers: &AnswersSolver<Ans>,
     ) -> Type {
+        if let Some(callee) = self.callee {
+            answers.record_callee(arguments_range, *callee);
+        }
         errors.extend(self.errors);
         arg_errors.extend(self.arg_errors);
         return_errors.extend(self.return_errors);
@@ -1312,8 +1352,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         )
     }
 
-    /// If the metaclass defines a custom `__call__`, call it. If the `__call__` comes from `type`, ignore
-    /// it because `type.__call__` behavior is baked into our constructor logic.
+    /// If the metaclass defines a custom `__call__`, call it, and return the outcome and the
+    /// signatures of `__call__`. If the `__call__` comes from `type`, ignore it because
+    /// `type.__call__` behavior is baked into our constructor logic.
     fn call_metaclass(
         &self,
         cls: &ClassType,
@@ -1326,7 +1367,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         return_errors: &ErrorCollector,
         context: Option<&dyn Fn() -> ErrorContext>,
         hint: Option<HintRef>,
-    ) -> Option<CallOutcome> {
+    ) -> Option<(CallOutcome, Option<Box<OverloadedCallee>>)> {
         let dunder_call = self.get_metaclass_dunder_call(cls)?;
         // Clone these arguments because metaclass inference must not change the class call.
         let mut ctor_targs = ConstructorTArgs::new(cls.targs().clone(), infer_class_targs);
@@ -1355,7 +1396,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             ret.ty
                 .subst_mut(&ctor_targs.args.inferred_args_substitution(cls.targs()));
         }
-        Some(ret)
+        Some((ret, ctor_targs.callee))
     }
 
     pub(crate) fn add_specialization_errors(
@@ -1563,11 +1604,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     .merge_accepted(&batch_call, probes, ConstructedInstance::diagnostics)
                     .into_iter();
                 let mut result = outcomes.next().expect("argument expansion is nonempty");
-                result.ty = self.unions(
-                    iter::once(result.ty)
-                        .chain(outcomes.map(|outcome| outcome.ty))
-                        .collect(),
-                );
+                let mut types = vec![result.ty];
+                for outcome in outcomes {
+                    types.push(outcome.ty);
+                    if let (Some(callee), Some(other)) = (&mut result.callee, outcome.callee) {
+                        callee.merge_alternative(*other);
+                    }
+                }
+                result.ty = self.unions(types);
                 Some(result)
             });
             if batch.value.is_some() {
@@ -1798,19 +1842,20 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         };
         let hint = None; // discard hint
         let class_metadata = self.get_metadata_for_class(cls.class_object());
-        // Tracks whether we've already recorded a trace for IDE features.
-        // Priority: metaclass __call__ > overridden __new__ > __init__.
-        let mut recorded_trace = false;
-        let prefer_init_trace = self.constructor_prefers_init_over_inherited_new(&cls);
+        // The signatures to show for the call, see `shown_constructor_method`.
+        let mut callee = None;
         let errors = self.error_collector();
         let arg_errors = self.error_collector();
         let return_errors = self.error_collector();
         // The solutions the constructor call settled on.
         let mut ctor_table = None;
         let mut constructor_argmap = None;
-        if let Some(CallOutcome {
-            ty: ret, argmap, ..
-        }) = self.call_metaclass(
+        if let Some((
+            CallOutcome {
+                ty: ret, argmap, ..
+            },
+            metaclass_callee,
+        )) = self.call_metaclass(
             &cls,
             infer_class_targs,
             arguments_range,
@@ -1823,19 +1868,16 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             hint,
         ) {
             constructor_argmap = Some(argmap);
-            if let Some(metaclass_dunder_call) = self.get_metaclass_dunder_call(&cls) {
-                if let Some(callee_range) = callee_range
-                    && let Some(metaclass) = class_metadata.custom_metaclass()
-                {
-                    self.record_attribute_definition_index(
-                        &self.heap.mk_class_type(metaclass.clone()),
-                        &dunder::CALL,
-                        callee_range,
-                        AttributeReferenceKind::ConstructorCall,
-                    );
-                }
-                self.record_resolved_trace(arguments_range, &metaclass_dunder_call);
-                recorded_trace = true;
+            callee = metaclass_callee;
+            if let Some(callee_range) = callee_range
+                && let Some(metaclass) = class_metadata.custom_metaclass()
+            {
+                self.record_attribute_definition_index(
+                    &self.heap.mk_class_type(metaclass.clone()),
+                    &dunder::CALL,
+                    callee_range,
+                    AttributeReferenceKind::ConstructorCall,
+                );
             }
             // Enum construction is routed through EnumMeta.__call__, which performs
             // member lookup by value. A custom enum __new__ is used for member creation
@@ -1851,6 +1893,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     .err();
                 return ConstructedInstance {
                     ty,
+                    callee,
                     matched_hint,
                     arg_errors,
                     return_errors,
@@ -1865,6 +1908,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     .err();
                 return ConstructedInstance {
                     ty: ret,
+                    callee,
                     matched_hint,
                     arg_errors,
                     return_errors,
@@ -1932,10 +1976,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         AttributeReferenceKind::ConstructorCall,
                     );
                 }
-                if !recorded_trace && !prefer_init_trace {
-                    self.record_resolved_trace(arguments_range, &new_method);
-                    recorded_trace = true;
-                }
+                let new_callee = ctor_targs.callee.take().map(|mut new_callee| {
+                    // `cls` is an argument of the call above, so the signatures still have it.
+                    new_callee.for_each_signature_mut(&mut |signature| {
+                        signature.receiver = TraceReceiver::Present;
+                    });
+                    new_callee
+                });
+                callee = Self::shown_constructor_method(callee, new_callee);
                 // An implicit `Any` that comes from a type variable declared as the return of
                 // `__new__` stands for that annotation, not for a missing one.
                 let keeps_constructed_class = match &ret {
@@ -1968,6 +2016,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         .err();
                     return ConstructedInstance {
                         ty: ret,
+                        callee,
                         matched_hint,
                         arg_errors,
                         return_errors,
@@ -2008,6 +2057,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 hint,
                 Some(&mut ctor_targs),
             );
+            let init_callee = ctor_targs
+                .callee
+                .map(|init| self.constructor_from_init(init, &cls));
+            callee = Self::shown_constructor_method(callee, init_callee);
             if infer_class_targs {
                 *cls.targs_mut() = ctor_targs.args;
             }
@@ -2026,9 +2079,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     callee_range,
                     AttributeReferenceKind::ConstructorCall,
                 );
-            }
-            if !recorded_trace {
-                self.record_resolved_trace(arguments_range, &init_method);
             }
         }
         // When no constructor method checked the arguments, the constructor is unknown (for
@@ -2113,6 +2163,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 .unwrap_or_else(|| self.heap.mk_unbounded_tuple(targ));
             ConstructedInstance {
                 ty,
+                callee,
                 matched_hint,
                 arg_errors,
                 return_errors,
@@ -2122,6 +2173,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         } else {
             ConstructedInstance {
                 ty: result,
+                callee,
                 matched_hint,
                 arg_errors,
                 return_errors,
@@ -2129,6 +2181,45 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 specialization_errors,
             }
         }
+    }
+
+    /// Of two methods that a constructor call runs, `first` and then `second`, the one that hover,
+    /// signature help and parameter-name hints show. The call checks its arguments against both, so
+    /// this is only a rule for display: show the first one, unless it takes
+    /// `*args: Any, **kwargs: Any` and the second one doesn't take only that. The second one says
+    /// more about the arguments then, even if the first one also has parameters of its own.
+    fn shown_constructor_method(
+        first: Option<Box<OverloadedCallee>>,
+        second: Option<Box<OverloadedCallee>>,
+    ) -> Option<Box<OverloadedCallee>> {
+        match (first, second) {
+            (Some(first), Some(second))
+                if first.closest_signature().has_gradual_variadic_params()
+                    && !second.closest_signature().is_catch_all() =>
+            {
+                Some(second)
+            }
+            (first, second) => first.or(second),
+        }
+    }
+
+    /// The signatures of the constructor of `cls` whose arguments `init` checks: those of `init`,
+    /// but they return the instance, which is the receiver if they have one.
+    fn constructor_from_init(
+        &self,
+        mut init: Box<OverloadedCallee>,
+        cls: &ClassType,
+    ) -> Box<OverloadedCallee> {
+        init.for_each_signature_mut(&mut |signature| {
+            if signature.callable.ret.is_none() {
+                signature.callable.ret = match signature.receiver {
+                    TraceReceiver::Present => signature.callable.get_first_param().cloned(),
+                    TraceReceiver::Unknown | TraceReceiver::Stripped => None,
+                }
+                .unwrap_or_else(|| self.heap.mk_class_type(cls.clone()));
+            }
+        });
+        init
     }
 
     fn construct_typed_dict(
@@ -2199,10 +2290,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         };
         let hint = None; // discard hint
         let init_method = self.get_typed_dict_dunder_init(&typed_dict);
-        let mut ctor_targs = ConstructorTArgs {
-            args: typed_dict.targs().clone(),
-            infer: true,
-        };
+        let mut ctor_targs = ConstructorTArgs::new(typed_dict.targs().clone(), true);
         let errors = self.error_collector();
         let arg_errors = self.error_collector();
         let return_errors = self.error_collector();
@@ -2225,6 +2313,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             hint,
             Some(&mut ctor_targs),
         );
+        let callee = ctor_targs
+            .callee
+            .map(|init| self.constructor_from_init(init, &typed_dict));
         *typed_dict.targs_mut() = ctor_targs.args;
         self.solver()
             .finish_class_targs(typed_dict.targs_mut(), self.uniques, self);
@@ -2233,6 +2324,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             .err();
         ConstructedInstance {
             ty: Type::ClassType(typed_dict),
+            callee,
             matched_hint,
             arg_errors,
             return_errors,
@@ -2406,8 +2498,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         return_errors: &ErrorCollector,
         context: Option<&dyn Fn() -> ErrorContext>,
         hint: Option<HintRef>,
-        ctor_targs: Option<&mut ConstructorTArgs>,
+        mut ctor_targs: Option<&mut ConstructorTArgs>,
     ) -> CallOutcome {
+        if let Some(targs) = &mut ctor_targs
+            && self.current().tracing_enabled()
+        {
+            // The call of an overloaded target fills in its overloads later.
+            targs.callee = call_target.single_signature().map(Box::new);
+        }
         let metadata = call_target.function_metadata();
         if let Some(FunctionKind::Synthesized(symbol)) = metadata.map(|meta| &meta.kind)
             && (symbol.name == dunder::INIT || symbol.name == dunder::NEW)
@@ -2698,6 +2796,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             arguments_range,
                             true,
                             TraceReceiver::Present,
+                            ctor_targs.as_deref_mut(),
                         );
                         self.report_deprecated_overload(
                             &overload.1,

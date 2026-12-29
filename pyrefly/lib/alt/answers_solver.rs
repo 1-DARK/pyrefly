@@ -2269,15 +2269,8 @@ impl ThreadState {
         }
     }
 
-    /// Append a resolved callee trace to the active sink.
-    pub(crate) fn record_resolved_trace(&self, loc: TextRange, callee: OverloadedCallee) {
-        if let Some(sink) = self.trace_sink.borrow_mut().as_mut() {
-            sink.overloaded_callees.insert(loc, callee);
-        }
-    }
-
-    /// Append an overload trace to the active sink.
-    pub(crate) fn record_overload_trace(&self, loc: TextRange, callee: OverloadedCallee) {
+    /// Append the signatures that hover and signature help show for a call to the active sink.
+    pub(crate) fn record_callee(&self, loc: TextRange, callee: OverloadedCallee) {
         if let Some(sink) = self.trace_sink.borrow_mut().as_mut() {
             sink.overloaded_callees.insert(loc, callee);
         }

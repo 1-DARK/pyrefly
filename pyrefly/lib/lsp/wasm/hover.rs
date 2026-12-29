@@ -8,6 +8,7 @@
 // @lint-ignore-every SPELL
 
 use std::cell::LazyCell;
+use std::sync::Arc;
 use std::sync::LazyLock;
 
 use dupe::Dupe;
@@ -71,7 +72,6 @@ use crate::lsp::module_helpers::collect_symbol_def_paths;
 use crate::lsp::module_helpers::to_real_path;
 use crate::lsp::wasm::signature_help::CallInfo;
 use crate::lsp::wasm::signature_help::is_constructor_call;
-use crate::lsp::wasm::signature_help::override_constructor_return_type;
 use crate::lsp::wasm::type_source::set_display_pos_fragment;
 use crate::lsp::wasm::type_source::type_sources_for_hover;
 use crate::state::lsp::DefinitionMetadata;
@@ -1363,41 +1363,37 @@ pub(crate) fn callee_at_position(
     Some((call.func.range(), call.arguments.range, on_name))
 }
 
-/// Resolve the type under the cursor, coercing it to a callable when hovering over a
-/// call's callee (or to the constructor's return type for a constructor call).
+/// Resolve the type under the cursor. When hovering over a call's callee, this is the signature
+/// that the call was checked against, with the function that declares it.
 fn resolve_hovered_type(
     transaction: &Transaction<'_>,
     handle: &Handle,
     callee: Option<(TextRange, TextRange, bool)>,
     position: TextSize,
-) -> Option<Type> {
-    let mut type_ = transaction
+) -> Option<(Type, Option<Arc<FuncDefId>>)> {
+    let type_ = transaction
         .subscript_operator_type_at(handle, position)
         .or_else(|| transaction.get_type_at(handle, position))
         .or_else(|| transaction.operator_type_at(handle, position))?;
 
     // A nested callee takes precedence over the surrounding call's argument list.
     // Receivers and other argument expressions retain their own types.
-    if let Some((callee_range, call_arguments_range, true)) = callee {
-        let is_constructor = transaction
-            .get_type_trace(handle, callee_range)
-            .is_some_and(is_constructor_call);
-        if is_constructor && let Some(new_type) = override_constructor_return_type(type_.clone()) {
-            type_ = new_type;
-        } else {
-            // Signature help owns navigation through an overload set. Keep the hover
-            // compact by showing the same selected (or first) signature that it starts on.
-            type_ = transaction
-                .get_callables_from_call(handle, call_arguments_range.start())
-                .and_then(|info| {
-                    info.callables
-                        .get(info.chosen_overload_index.unwrap_or(0))
-                        .map(|signature| signature.callable.clone())
-                })
-                .unwrap_or_else(|| transaction.coerce_type_to_callable(handle, type_));
-        }
-    }
-    Some(type_)
+    let Some((_, call_arguments_range, true)) = callee else {
+        return Some((type_, None));
+    };
+    // Signature help owns navigation through an overload set. Keep the hover
+    // compact by showing the same selected (or first) signature that it starts on.
+    let signature = transaction
+        .get_callables_from_call(handle, call_arguments_range.start())
+        .and_then(|info| {
+            info.callables
+                .into_iter()
+                .nth(info.chosen_overload_index.unwrap_or(0))
+        });
+    Some(match signature {
+        Some(signature) => (signature.callable, signature.function),
+        None => (transaction.coerce_type_to_callable(handle, type_), None),
+    })
 }
 
 /// Resolve parameter documentation for the symbol under the cursor: keyword-argument docs
@@ -1741,7 +1737,9 @@ pub(crate) fn get_hover_with_verbosity(
     let callee = ast
         .as_deref()
         .and_then(|ast| callee_at_position(transaction, handle, ast, position));
-    let Some(type_) = resolve_hovered_type(transaction, handle, callee, position) else {
+    let Some((type_, called_function)) =
+        resolve_hovered_type(transaction, handle, callee, position)
+    else {
         return keyword_hover;
     };
 
@@ -1881,9 +1879,17 @@ pub(crate) fn get_hover_with_verbosity(
         } else {
             (None, fallback_name_from_type, None, Vec::new())
         };
-    let docstring = overload_definitions
+    // Go-to-definition on a constructor call finds the `__init__` and the `__new__` of the class,
+    // but not which of them the hover shows, nor the `__call__` of the metaclass.
+    let constructor_method = called_function.filter(|_| hover_constructor_dunder);
+    let name = match &constructor_method {
+        Some(method) => Some(method.def(&env).qname.id().to_string()),
+        None => name,
+    };
+    let docstring = constructor_method
         .as_ref()
-        .and_then(|(selected, _)| docstring_for_func_def(transaction, handle, selected))
+        .or(overload_definitions.as_ref().map(|(selected, _)| selected))
+        .and_then(|function| docstring_for_func_def(transaction, handle, function))
         .and_then(nonempty_docstring)
         .or_else(|| decorator_wrapper_docstring(transaction, handle, &type_, definition.as_ref()?))
         .or_else(|| interface_docstring.and_then(nonempty_docstring))

@@ -36,7 +36,7 @@ a: Solutions
 b: Answers
 c: Exports
 
-(54 builtin demands hidden)
+(52 builtin demands hidden)
 a -> b::Exports(is_special_export)
 a -> b::Load(module_exists)
 a -> b::Exports(export_exists)
@@ -63,9 +63,9 @@ a -> b::KeyClassMro(ClassDefId(2846146646163701))
 a -> b::KeyClassMetadata(ClassDefId(2846146646163701))
 a -> b::KeyAbstractClassCheck(ClassDefId(2846146646163701))
   b -> abc::KeyAbstractClassCheck(ClassDefId(2697262749558013))
+a -> abc::KeyClassSynthesizedFields(ClassDefId(2118470673090911))
+a -> abc::KeyClassMro(ClassDefId(2118470673090911))
 a -> b::KeyClassSynthesizedFields(ClassDefId(2846146646163701))
 a -> b::KeyClassMro(ClassDefId(2846146646163701))
 a -> abc::KeyClassSynthesizedFields(ClassDefId(2697262749558013))
-a -> abc::KeyClassSynthesizedFields(ClassDefId(2118470673090911))
-a -> abc::KeyClassMro(ClassDefId(2118470673090911))
 ```

@@ -933,6 +933,22 @@ f(1, "x")
 }
 
 #[test]
+fn test_parameter_name_hints_for_constructor_with_inherited_catch_all_new() {
+    let code = r#"
+from typing import Any, Self
+
+class Base:
+    def __new__(cls, *args: Any, **kwargs: Any) -> Self: ...
+
+class Foo(Base):
+    def __init__(self, x: int, y: str) -> None: ...
+
+Foo(1, "a")
+"#;
+    assert_eq!(parameter_name_hint_labels(code, true), vec!["x= ", "y= "]);
+}
+
+#[test]
 fn test_parameter_name_hint_after_keyword_argument() {
     let code = r#"
 def test(a: str, b: str) -> None:

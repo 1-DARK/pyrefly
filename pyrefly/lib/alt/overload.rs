@@ -61,7 +61,7 @@ use starlark_map::small_set::SmallSet;
 use vec1::Vec1;
 
 use crate::alt::answers::LookupAnswer;
-use crate::alt::answers::OverloadTrace;
+use crate::alt::answers::OverloadedCallee;
 use crate::alt::answers::TraceReceiver;
 use crate::alt::answers_solver::AnswersSolver;
 use crate::alt::call::ConstructorTArgs;
@@ -388,7 +388,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         context: Option<&dyn Fn() -> ErrorContext>,
         hint: Option<HintRef>,
         // If we're constructing a class, its type arguments. A successful call will fill these in.
-        ctor_targs: Option<&mut ConstructorTArgs>,
+        mut ctor_targs: Option<&mut ConstructorTArgs>,
     ) -> (Type, Callable, OverloadTable, ArgMap) {
         let (self_obj, trace_receiver) = match receiver {
             OverloadReceiver::None => (None, TraceReceiver::Unknown),
@@ -567,7 +567,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         };
 
         if matched
-            && let Some(targs) = ctor_targs
+            && let Some(targs) = ctor_targs.as_deref_mut()
             && let Some(chosen_targs) = closest_overload.ctor_targs
         {
             *targs = chosen_targs;
@@ -578,6 +578,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             arguments_range,
             matched,
             trace_receiver,
+            ctor_targs,
         );
         if matched {
             self.report_deprecated_overload(
@@ -657,7 +658,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     }
 
     /// Record the overloads considered for a call and the closest one, for IDE services.
-    /// `chosen` says whether the call resolved to the closest overload.
+    /// `chosen` says whether the call resolved to the closest overload. If a constructor makes the
+    /// call, `ctor_targs` gets them instead, because the constructor records one of its methods.
     pub(crate) fn trace_overload_call(
         &self,
         overloads: &[TargetWithTParams<Function>],
@@ -665,27 +667,22 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         range: TextRange,
         chosen: bool,
         receiver: TraceReceiver,
+        ctor_targs: Option<&mut ConstructorTArgs>,
     ) {
         // Guard on the trace sink before building the (per-signature cloned) traces, which
         // would otherwise be wasted work in a normal non-tracing check.
         if !self.traces_at(range) {
             return;
         }
-        let overload_trace = |target: &TargetWithTParams<Function>| {
-            let tparams = target
-                .0
-                .as_ref()
-                .filter(|tparams| !tparams.is_empty())
-                .cloned();
-            OverloadTrace::new(
-                target.1.signature.clone(),
-                tparams,
-                receiver,
-                target.1.metadata.kind.func_def_id_arc(),
-            )
+        let callee = OverloadedCallee::Candidates {
+            all: overloads.iter().map(|x| x.trace(receiver)).collect(),
+            closest: closest.trace(receiver),
+            is_closest_chosen: chosen,
         };
-        let all_overload_traces = overloads.iter().map(overload_trace).collect();
-        self.record_overload_trace(range, all_overload_traces, overload_trace(closest), chosen);
+        match ctor_targs {
+            Some(targs) => targs.callee = Some(Box::new(callee)),
+            None => self.record_callee(range, callee),
+        }
     }
 
     /// Report a call to `func` if it is a deprecated overload signature.

@@ -31,6 +31,7 @@ use pyrefly_types::display::LspDisplayMode;
 use pyrefly_types::display::TypeDisplayContext;
 use pyrefly_types::env::TypeEnv;
 use pyrefly_types::function::FuncDefId;
+use pyrefly_types::known_class::KnownClass;
 use pyrefly_types::types::Type;
 use pyrefly_util::prelude::VecExt;
 use pyrefly_util::visit::Visit;
@@ -52,9 +53,9 @@ use crate::state::state::Transaction;
 pub(crate) struct CallSignature {
     pub(crate) callable: Type,
     pub(crate) receiver: TraceReceiver,
-    /// The definition of this overload, whose own docs take precedence over the callee docs.
-    /// `None` if the call has a single signature.
-    pub(crate) overload: Option<Arc<FuncDefId>>,
+    /// The function that declares this signature, whose own docs take precedence over the callee
+    /// docs. `None` if only the type of the callee is known, or if no function declares it.
+    pub(crate) function: Option<Arc<FuncDefId>>,
 }
 
 /// Information about a call site at the cursor position, returned by
@@ -79,25 +80,6 @@ pub(crate) fn is_constructor_call(callee_type: Type) -> bool {
         callee_type,
         Type::ClassDef(_) | Type::SpecializedClassDef(_) | Type::Type(_)
     )
-}
-
-// Normally the constructor for a class returns `None`, but for hover/signature we change it to show the class for clarity
-// So the constructor for `C` would be `(self) -> C` instead of `(self) -> None`
-pub(crate) fn override_constructor_return_type(constructor_type: Type) -> Option<Type> {
-    let mut callable = constructor_type.clone().to_callable()?;
-    if !callable.ret.is_none() {
-        return None;
-    }
-    if let Params::List(ref params_list) = callable.params
-        && let Some(Param::Pos(name, self_type, _) | Param::PosOnly(Some(name), self_type, _)) =
-            params_list.items().first()
-        && (name.as_str() == "self" || name.as_str() == "cls" || name.as_str() == "_cls")
-    {
-        callable.ret = self_type.clone();
-        Some(Type::Callable(Box::new(callable)))
-    } else {
-        None
-    }
 }
 
 /// The currently active argument in a function call for signature help.
@@ -255,7 +237,7 @@ impl Transaction<'_> {
             let callables = overloads.into_map(|trace| CallSignature {
                 callable: Type::Callable(Box::new(trace.callable)),
                 receiver: trace.receiver,
-                overload: trace.func_def_id,
+                function: trace.func_def_id,
             });
             Some(CallInfo {
                 callables,
@@ -276,7 +258,7 @@ impl Transaction<'_> {
                         .map(|s| {
                             let callable = s.as_type();
                             CallSignature {
-                                overload: callable
+                                function: callable
                                     .toplevel_func_metadata()
                                     .and_then(|metadata| metadata.kind.as_func_def_id())
                                     .map(|id| Arc::new(*id)),
@@ -297,7 +279,7 @@ impl Transaction<'_> {
                         callables: vec![CallSignature {
                             callable: coerced,
                             receiver: TraceReceiver::Unknown,
-                            overload: None,
+                            function: None,
                         }],
                         chosen_overload_index: Some(0),
                         active_argument,
@@ -585,12 +567,10 @@ impl Transaction<'_> {
                 let type_env = self.type_env(handle);
 
                 // Traces without receiver information fall back to the callee type.
-                let callee_type = self.get_type_trace(handle, callee_range);
-                let is_constructor_call = callee_type.clone().is_some_and(is_constructor_call);
-                let consumes_receiver = is_constructor_call
-                    || callee_type
-                        .map(|ty| self.coerce_type_to_callable(handle, ty))
-                        .is_some_and(|ty| matches!(ty, Type::BoundMethod(_)));
+                let consumes_receiver = self
+                    .get_type_trace(handle, callee_range)
+                    .map(|ty| self.coerce_type_to_callable(handle, ty))
+                    .is_some_and(|ty| matches!(ty, Type::BoundMethod(_)));
 
                 let signatures = callables
                     .into_iter()
@@ -598,36 +578,37 @@ impl Transaction<'_> {
                         |CallSignature {
                              callable: t,
                              receiver,
-                             overload,
+                             function,
                          }| {
-                            let overload_docs =
-                                overload.and_then(|id| func_def_doc_ranges(self, handle, &id));
-                            let overload_docstring =
-                                overload_docs.as_ref().and_then(|(doc_ranges, module)| {
+                            // The docs of a method of `object` say nothing about the class that
+                            // inherits it, unlike the docs of the callee.
+                            let own_docs = function
+                                .filter(|id| {
+                                    !id.def(&type_env)
+                                        .cls
+                                        .is_some_and(|cls| cls.is(KnownClass::Object))
+                                })
+                                .and_then(|id| func_def_doc_ranges(self, handle, &id));
+                            let own_docstring =
+                                own_docs.as_ref().and_then(|(doc_ranges, module)| {
                                     Some(Docstring(doc_ranges.docstring()?, module.dupe()))
                                 });
-                            let overload_parameter_docs =
-                                overload_docs.map(|(doc_ranges, module)| {
-                                    let mut docs = parameter_docs.clone().unwrap_or_default();
-                                    docs.extend(Self::parameter_docs_of(&doc_ranges, &module));
-                                    docs
-                                });
+                            let own_parameter_docs = own_docs.map(|(doc_ranges, module)| {
+                                let mut docs = parameter_docs.clone().unwrap_or_default();
+                                docs.extend(Self::parameter_docs_of(&doc_ranges, &module));
+                                docs
+                            });
                             let consumes_receiver = match receiver {
                                 TraceReceiver::Unknown => consumes_receiver,
                                 TraceReceiver::Present => true,
                                 TraceReceiver::Stripped => false,
                             };
-                            let t = if is_constructor_call {
-                                override_constructor_return_type(t.clone()).unwrap_or(t)
-                            } else {
-                                t
-                            };
                             Self::create_signature_information(
                                 &type_env,
                                 t,
                                 &active_argument,
-                                overload_parameter_docs.as_ref().or(parameter_docs.as_ref()),
-                                overload_docstring.as_ref().or(function_docstring.as_ref()),
+                                own_parameter_docs.as_ref().or(parameter_docs.as_ref()),
+                                own_docstring.as_ref().or(function_docstring.as_ref()),
                                 consumes_receiver,
                             )
                         },

@@ -41,6 +41,9 @@ use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModulePath;
 use pyrefly_python::short_identifier::ShortIdentifier;
 use pyrefly_types::callable::Callable;
+use pyrefly_types::callable::Param;
+use pyrefly_types::callable::Params;
+use pyrefly_types::callable::params_are_gradual_variadic;
 use pyrefly_types::class::Class;
 use pyrefly_types::class::ClassDef;
 use pyrefly_types::class::ClassDefId;
@@ -301,6 +304,9 @@ pub(crate) struct OverloadTrace {
     pub(crate) callable: Callable,
     tparams: Option<Arc<TParams>>,
     pub(crate) receiver: TraceReceiver,
+    /// The function that declares the signature, whose docs describe the call. `None` if Pyrefly
+    /// synthesizes the function, as the `__init__` of a dataclass, if the callee isn't a function,
+    /// and for special methods, see `record_resolved_trace`.
     pub(crate) func_def_id: Option<Arc<FuncDefId>>,
 }
 
@@ -313,19 +319,42 @@ impl OverloadTrace {
     ) -> Self {
         Self {
             callable,
-            tparams,
+            tparams: tparams.filter(|tparams| !tparams.is_empty()),
             receiver,
             func_def_id,
         }
     }
 
+    /// Whether the signature takes `*args: Any, **kwargs: Any`, or the equivalent `...`.
+    pub(crate) fn has_gradual_variadic_params(&self) -> bool {
+        match &self.callable.params {
+            Params::List(params) => params_are_gradual_variadic(params.items()),
+            params => matches!(params, Params::Ellipsis),
+        }
+    }
+
+    /// Whether the signature takes only `*args: Any, **kwargs: Any`, apart from the receiver, or the
+    /// equivalent `...`.
+    pub(crate) fn is_catch_all(&self) -> bool {
+        let Params::List(params) = &self.callable.params else {
+            return self.has_gradual_variadic_params();
+        };
+        let params = match params.items() {
+            // `*args` takes the receiver and also the arguments after it.
+            params @ [Param::Varargs(..), ..] => params,
+            [_, rest @ ..] if self.receiver == TraceReceiver::Present => rest,
+            params => params,
+        };
+        params.len() == 2 && params_are_gradual_variadic(params)
+    }
+
     fn as_type(&self) -> Type {
         match &self.tparams {
-            Some(tparams) if !tparams.is_empty() => Type::Forall(Box::new(Forall {
+            Some(tparams) => Type::Forall(Box::new(Forall {
                 tparams: tparams.clone(),
                 body: Forallable::Callable(self.callable.clone()),
             })),
-            _ => Type::Callable(Box::new(self.callable.clone())),
+            None => Type::Callable(Box::new(self.callable.clone())),
         }
     }
 }
@@ -345,6 +374,33 @@ pub(crate) enum OverloadedCallee {
 }
 
 impl OverloadedCallee {
+    /// The signature that the call used, or the closest one if it fits none. Of alternatives, the
+    /// signature of the first.
+    pub(crate) fn closest_signature(&self) -> &OverloadTrace {
+        match self {
+            Self::Resolved { callable }
+            | Self::Candidates {
+                closest: callable, ..
+            } => callable,
+            Self::Alternatives(alternatives) => alternatives.first().closest_signature(),
+        }
+    }
+
+    pub(crate) fn for_each_signature_mut(&mut self, f: &mut dyn FnMut(&mut OverloadTrace)) {
+        match self {
+            Self::Resolved { callable } => f(callable),
+            Self::Candidates { all, closest, .. } => {
+                all.iter_mut().for_each(&mut *f);
+                f(closest);
+            }
+            Self::Alternatives(alternatives) => {
+                for alternative in alternatives {
+                    alternative.for_each_signature_mut(f);
+                }
+            }
+        }
+    }
+
     fn chosen_signature(&self) -> Option<&OverloadTrace> {
         match self {
             Self::Resolved { callable }
@@ -386,7 +442,7 @@ impl OverloadedCallee {
         }
     }
 
-    fn merge_alternative(&mut self, other: Self) {
+    pub(crate) fn merge_alternative(&mut self, other: Self) {
         if *self == other {
             return;
         }
@@ -413,19 +469,7 @@ impl OverloadedCallee {
 
 impl VisitMut<Type> for OverloadedCallee {
     fn recurse_mut(&mut self, f: &mut dyn FnMut(&mut Type)) {
-        match self {
-            Self::Resolved { callable } => callable.callable.visit_mut(f),
-            Self::Candidates { all, closest, .. } => {
-                for trace in all.iter_mut().chain(std::iter::once(closest)) {
-                    trace.callable.visit_mut(f);
-                }
-            }
-            Self::Alternatives(alternatives) => {
-                for alternative in alternatives {
-                    alternative.recurse_mut(f);
-                }
-            }
-        }
+        self.for_each_signature_mut(&mut |trace| trace.callable.visit_mut(f));
     }
 }
 
@@ -2372,6 +2416,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         self.current().tracing_enabled() && !loc.is_empty()
     }
 
+    /// Record the signature of a special method that an operator, or a builtin such as `len`, calls.
+    /// This leaves out the function, because its docs are not those of the operator or builtin.
     pub(crate) fn record_resolved_trace(&self, loc: TextRange, ty: &Type) {
         if self.traces_at(loc)
             && let Some(callable) = ty.clone().to_callable()
@@ -2381,7 +2427,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             } else {
                 TraceReceiver::Unknown
             };
-            self.trace_state().record_resolved_trace(
+            self.record_callee(
                 loc,
                 OverloadedCallee::Resolved {
                     callable: OverloadTrace::new(callable, None, receiver, None),
@@ -2390,24 +2436,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    /// Record all the overloads and the chosen overload.
-    /// The trace will be used to power signature help and hover for overloaded functions.
-    pub(crate) fn record_overload_trace(
-        &self,
-        loc: TextRange,
-        all_overloads: Vec<OverloadTrace>,
-        closest_overload: OverloadTrace,
-        is_closest_overload_chosen: bool,
-    ) {
+    /// Record the signatures that hover and signature help show for a call.
+    pub(crate) fn record_callee(&self, loc: TextRange, callee: OverloadedCallee) {
         if self.traces_at(loc) {
-            self.trace_state().record_overload_trace(
-                loc,
-                OverloadedCallee::Candidates {
-                    all: all_overloads,
-                    closest: closest_overload,
-                    is_closest_chosen: is_closest_overload_chosen,
-                },
-            );
+            self.trace_state().record_callee(loc, callee);
         }
     }
 

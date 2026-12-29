@@ -2903,7 +2903,7 @@ HTTPStatus(200)
 "#;
     let report = get_batched_lsp_operations_report(&[("main", code)], get_test_report);
     assert!(
-        report.contains("(method) __new__") && report.contains("value: Any"),
+        report.contains("(method) __call__") && report.contains("value: Any"),
         "Expected enum call hover to show the call signature, got: {report}"
     );
     assert!(
@@ -3935,6 +3935,269 @@ Person()
             "def __init__(\n    self: Person,\n    name: str,\n    age: int\n) -> Person"
         ),
         "Expected constructor hover to show complete signature with -> Person, got: {report}"
+    );
+}
+
+#[test]
+fn hover_on_constructor_with_inherited_catch_all_new_shows_init() {
+    // The inherited `__new__` runs first, but only `__init__` says something about the arguments.
+    let code = r#"
+from typing import Any, Self
+
+class Base:
+    def __new__(cls, *args: Any, **kwargs: Any) -> Self: ...
+
+class Foo(Base):
+    def __init__(self, x: int, y: str) -> None: ...
+
+Foo(1, "a")
+#^
+"#;
+    let report = get_batched_lsp_operations_report_allow_error(&[("main", code)], get_test_report);
+    assert!(
+        report.contains("def __init__(\n    self: Foo,\n    x: int,\n    y: str\n) -> Foo"),
+        "Expected the `__init__` signature, got: {report}"
+    );
+}
+
+#[test]
+fn hover_on_constructor_through_a_name_bound_to_two_classes() {
+    let code = r#"
+class Foo:
+    def __init__(self, x: int) -> None: ...
+
+if bool():
+    Bar = Foo
+else:
+    class Bar:
+        def __init__(self, x: int) -> None: ...
+
+Bar(1)
+#^
+"#;
+    let report = get_batched_lsp_operations_report_allow_error(&[("main", code)], get_test_report);
+    assert!(
+        report.contains("x: int\n) -> Foo"),
+        "Expected the constructed class as the return type, got: {report}"
+    );
+}
+
+#[test]
+fn hover_on_constructor_whose_init_receiver_has_another_name() {
+    let code = r#"
+from typing import Any, Self
+
+class Base:
+    def __new__(cls, *args: Any, **kwargs: Any) -> Self: ...
+
+class Foo(Base):
+    def __init__(this, x: int) -> None: ...
+
+Foo(1)
+#^
+"#;
+    let report = get_batched_lsp_operations_report_allow_error(&[("main", code)], get_test_report);
+    assert!(
+        report.contains("this: Foo,\n    x: int\n) -> Foo"),
+        "Expected the constructed class as the return type, got: {report}"
+    );
+}
+
+#[test]
+fn hover_on_constructor_names_the_method_it_shows() {
+    let code = r#"
+from typing import Self
+
+class Foo:
+    def __new__(cls, x: int) -> Self: ...
+    def __init__(self, x: int) -> None: ...
+
+Foo(1)
+#^
+"#;
+    let report = get_batched_lsp_operations_report_allow_error(&[("main", code)], get_test_report);
+    assert!(
+        report
+            .contains("(method) __new__: def __new__(\n    cls: type[Foo],\n    x: int\n) -> Foo"),
+        "Expected the `__new__` signature under its own name, got: {report}"
+    );
+}
+
+#[test]
+fn hover_on_constructor_shows_first_method_before_overloaded_init() {
+    let code = r#"
+from typing import Self, overload
+
+class Foo:
+    def __new__(cls, x: int | str) -> Self: ...
+    @overload
+    def __init__(self, x: int) -> None: ...
+    @overload
+    def __init__(self, x: str) -> None: ...
+    def __init__(self, x) -> None: ...
+
+Foo(1)
+#^
+
+class Meta(type):
+    def __call__[T](cls: type[T], x: int | str) -> T: ...
+
+class Bar(metaclass=Meta):
+    @overload
+    def __init__(self, x: int) -> None: ...
+    @overload
+    def __init__(self, x: str) -> None: ...
+    def __init__(self, x) -> None: ...
+
+Bar(1)
+#^
+"#;
+    let report = get_batched_lsp_operations_report_allow_error(&[("main", code)], get_test_report);
+    assert!(
+        report.contains(
+            "(method) __new__: def __new__(\n    cls: type[Foo],\n    x: int | str\n) -> Foo"
+        ),
+        "Expected the `__new__` signature, got: {report}"
+    );
+    assert!(
+        report.contains(
+            "(method) __call__: def __call__(\n    cls: type[T],\n    x: int | str\n) -> T"
+        ),
+        "Expected the metaclass `__call__` signature, got: {report}"
+    );
+}
+
+#[test]
+fn hover_on_constructor_with_partly_catch_all_new_shows_init() {
+    // `__new__` can reject the arguments here, but `__init__` says more about them.
+    let code = r#"
+from typing import Any, Self
+
+class Foo:
+    def __new__(cls, x: int, *args: Any, **kwargs: Any) -> Self: ...
+    def __init__(self, x: int, y: str) -> None: ...
+
+Foo(1, "a")
+#^
+"#;
+    let report = get_batched_lsp_operations_report_allow_error(&[("main", code)], get_test_report);
+    assert!(
+        report.contains("def __init__(\n    self: Foo,\n    x: int,\n    y: str\n) -> Foo"),
+        "Expected the `__init__` signature, got: {report}"
+    );
+}
+
+#[test]
+fn hover_on_constructor_with_catch_all_init_keeps_parameters_of_new() {
+    let code = r#"
+from typing import Callable
+
+def deco(f) -> Callable[..., None]: ...
+
+class Foo:
+    def __new__(cls, x: int, *args, **kwargs): ...
+    def __init__(self, *args, **kwargs): ...
+
+Foo(1)
+#^
+
+class Meta(type):
+    def __call__[T](cls: type[T], x: int, *args, **kwargs) -> T: ...
+
+class Bar(metaclass=Meta):
+    def __new__(cls, *args, **kwargs): ...
+    def __init__(self, *args, **kwargs): ...
+
+Bar(1)
+#^
+
+class Baz:
+    def __new__(cls, *args, **kwargs): ...
+    def __init__(self): ...
+
+Baz()
+#^
+
+class Qux:
+    def __new__(cls, x: int, *args, **kwargs): ...
+    @deco
+    def __init__(self, *args, **kwargs): ...
+
+Qux(1)
+#^
+"#;
+    let report = get_batched_lsp_operations_report_allow_error(&[("main", code)], get_test_report);
+    assert!(
+        report.contains("(method) __new__: def __new__(\n    cls: type[Foo],\n    x: int,"),
+        "Expected the `__new__` signature, got: {report}"
+    );
+    assert!(
+        report.contains("(method) __call__: def __call__(\n    cls: type[T],\n    x: int,"),
+        "Expected the metaclass `__call__` signature, got: {report}"
+    );
+    assert!(
+        report.contains("def __init__(self: Baz) -> Baz"),
+        "Expected the `__init__` signature, got: {report}"
+    );
+    assert!(
+        report.contains("(method) __new__: def __new__(\n    cls: type[Qux],\n    x: int,"),
+        "Expected the `__new__` signature, got: {report}"
+    );
+}
+
+#[test]
+fn hover_on_constructor_with_metaclass_call() {
+    let code = r#"
+from typing import Any
+
+class Meta(type):
+    def __call__[T](cls: type[T], x: int) -> T: ...
+
+class Foo(metaclass=Meta):
+    def __init__(self, y: int) -> None: ...
+
+Foo(1)
+#^
+
+class GradualMeta(type):
+    def __call__[T](cls: type[T], *args: Any, **kwargs: Any) -> T: ...
+
+class Bar(metaclass=GradualMeta):
+    def __init__(self, y: int) -> None: ...
+
+Bar(1)
+#^
+"#;
+    let report = get_batched_lsp_operations_report_allow_error(&[("main", code)], get_test_report);
+    assert!(
+        report.contains("(method) __call__: def __call__(\n    cls: type[T],\n    x: int\n) -> T"),
+        "Expected the metaclass `__call__` under its own name, got: {report}"
+    );
+    assert!(
+        report.contains("(method) __init__: def __init__(\n    self: Bar,\n    y: int\n) -> Bar"),
+        "Expected the `__init__` signature, got: {report}"
+    );
+}
+
+#[test]
+fn hover_on_constructor_with_mismatched_overloaded_init() {
+    let code = r#"
+from typing import overload
+
+class Foo:
+    @overload
+    def __init__(self, x: int) -> None: ...
+    @overload
+    def __init__(self, x: str) -> None: ...
+    def __init__(self, x) -> None: ...
+
+Foo(1.0)
+#^
+"#;
+    let report = get_batched_lsp_operations_report_allow_error(&[("main", code)], get_test_report);
+    assert!(
+        report.contains(") -> Foo"),
+        "Expected the constructed class as the return type, got: {report}"
     );
 }
 
