@@ -43,6 +43,7 @@ use starlark_map::small_map::SmallMap;
 use crate::binding::attrs::AttrsDecoratorMethods;
 use crate::binding::attrs::collect_attrs_decorator_methods;
 use crate::binding::base_class::BaseClass;
+use crate::binding::base_class::BaseClassExpr;
 use crate::binding::base_class::BaseClassGeneric;
 use crate::binding::base_class::BaseClassGenericKind;
 use crate::binding::base_class::BaseClassSite;
@@ -365,7 +366,7 @@ impl<'a> BindingsBuilder<'a> {
             if self.shape_comments.annotations.contains_key(&base.range())
                 && !matches!(
                     self.base_class_of(base.clone(), BaseClassSite::ClassStatement),
-                    BaseClass::BaseClassExpr(_)
+                    BaseClass::BaseClassExpr(written) if written.range() == base.range()
                 )
             {
                 let comments = self
@@ -411,8 +412,6 @@ impl<'a> BindingsBuilder<'a> {
                 .get(&base.range())
                 .and_then(|comments| comments.first())
                 .map(|comment| comment.range);
-            may_have_legacy_tparams |=
-                base_comment_range.is_some() || matches!(base, Expr::Subscript(_));
             self.with_evaluated_types(|this| {
                 this.ensure_type_with_usage(
                     &mut base,
@@ -426,6 +425,12 @@ impl<'a> BindingsBuilder<'a> {
                     .insert(base.range(), comment_range);
             }
             let base_class = self.base_class_of(base.clone(), BaseClassSite::ClassStatement);
+            may_have_legacy_tparams |= base_comment_range.is_some()
+                || base_class.is_generic()
+                || matches!(
+                    base_class,
+                    BaseClass::BaseClassExpr(BaseClassExpr::Subscript { .. })
+                );
             if matches!(base_class, BaseClass::Call(..)) {
                 self.call_base_classes
                     .push((base.range(), class_indices.def_index));

@@ -992,7 +992,7 @@ testcase!(
     shaped_env(),
     r#"
 # enable-shape-type-comments
-from typing import Generic, Protocol, TypeVar
+from typing import TYPE_CHECKING, Generic, Protocol, TypeVar
 from collections import namedtuple
 from shape_extensions import IntVar
 
@@ -1028,6 +1028,10 @@ class NamedTupleForm(
 def factory() -> type[Base[int]]: ...
 class DynamicForm(
     factory(),  # shaped: int  # E: cannot specialize this base class form
+): ...
+
+class TernaryForm(
+    Base if TYPE_CHECKING else object,  # shaped: int  # E: cannot specialize this base class form
 ): ...
 "#,
 );

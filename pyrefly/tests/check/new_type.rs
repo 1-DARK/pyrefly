@@ -97,6 +97,17 @@ NoneCall = NewType("NoneCall", returns_none())  # E: Second argument to NewType 
     "#,
 );
 
+// The second argument of `NewType` must be a class expression, even when the environment
+// decides a conditional expression.
+testcase!(
+    test_new_type_conditional_base,
+    r#"
+from typing import TYPE_CHECKING, NewType
+
+Bad = NewType("Bad", int if TYPE_CHECKING else str)  # E: Second argument to NewType is invalid
+    "#,
+);
+
 testcase!(
     test_new_type_not_allowed,
     r#"

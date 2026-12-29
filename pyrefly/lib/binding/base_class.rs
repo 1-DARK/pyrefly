@@ -200,6 +200,15 @@ impl Ranged for BaseClass {
 
 impl<'a> BindingsBuilder<'a> {
     pub(crate) fn base_class_of(&self, base_expr: Expr, site: BaseClassSite) -> BaseClass {
+        // As in any other expression, a conditional expression whose test the environment
+        // decides is its live branch, and the binder binds only that branch.
+        if site == BaseClassSite::ClassStatement
+            && let Expr::If(x) = &base_expr
+            && let Some(test) = self.sys_info.evaluate_bool_with_sys_info(&x.test)
+        {
+            let live = if test { &x.body } else { &x.orelse };
+            return self.base_class_of((**live).clone(), site);
+        }
         match self.as_special_export(&base_expr) {
             Some(SpecialExport::TypedDict) => BaseClass::TypedDict(base_expr.range()),
             Some(SpecialExport::TypingNamedTuple) | Some(SpecialExport::CollectionsNamedTuple) => {

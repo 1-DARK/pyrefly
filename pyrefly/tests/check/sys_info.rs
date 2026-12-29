@@ -244,6 +244,45 @@ assert_type(nested_live, Literal[2])
 );
 
 testcase!(
+    test_ternary_base_class,
+    r#"
+from enum import Enum
+from typing import TYPE_CHECKING, Generic, Literal, TypeVar, assert_type
+import sys
+
+T = TypeVar("T")
+
+class Foo: ...
+class Bar: ...
+
+class Color(Enum if TYPE_CHECKING else object):
+    RED = 1
+assert_type(Color.RED, Literal[Color.RED])
+assert_type(Color.RED.value, Literal[1])
+
+class New(Foo if sys.version_info >= (3, 0) else Bar): ...
+class Old(Bar if sys.version_info < (3, 0) else Foo): ...
+foo1: Foo = New()
+foo2: Foo = Old()
+
+class Box(Generic[T] if TYPE_CHECKING else object):
+    def get(self) -> T: ...
+assert_type(Box[int]().get(), int)
+
+class Unread(Foo if TYPE_CHECKING else missing): ...
+
+def factory() -> type[Foo]: ...
+class Made(factory() if TYPE_CHECKING else object): ...
+foo3: Foo = Made()
+
+def check() -> bool: ...
+
+class Undecided1(Foo if True else Bar): ...  # E: Invalid expression form for base class
+class Undecided2(Foo if check() else Bar): ...  # E: Invalid expression form for base class
+"#,
+);
+
+testcase!(
     test_platform_ternary_yield_in_skipped_orelse,
     TestEnv::new_with_platform(PythonPlatform::windows()),
     r#"
