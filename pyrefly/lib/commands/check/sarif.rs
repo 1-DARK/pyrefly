@@ -14,14 +14,9 @@
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
-use std::fs::File;
-use std::io::BufWriter;
-use std::io::Write;
-use std::io::stdout;
 use std::path::Path;
 use std::path::PathBuf;
 
-use anyhow::Context as _;
 use itertools::Itertools as _;
 use lsp_types::Uri;
 use pyrefly_config::error_kind::Severity;
@@ -38,7 +33,7 @@ const SARIF_VERSION: &str = "2.1.0";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Report {
+pub(crate) struct Report {
     #[serde(rename = "$schema")]
     schema: &'static str,
     version: &'static str,
@@ -235,7 +230,7 @@ fn artifact_uri(path: &Path, relative_to: Option<&Path>) -> anyhow::Result<Strin
     })
 }
 
-fn errors_to_sarif(
+pub(crate) fn errors_to_sarif(
     version: &str,
     relative_to: &Path,
     errors: &[impl ReportedError],
@@ -356,37 +351,6 @@ fn errors_to_sarif(
             results,
         }],
     })
-}
-
-fn buffered_write_error_sarif(
-    writer: impl Write,
-    version: &str,
-    relative_to: &Path,
-    errors: &[impl ReportedError],
-) -> anyhow::Result<()> {
-    let mut writer = BufWriter::new(writer);
-    serde_json::to_writer_pretty(&mut writer, &errors_to_sarif(version, relative_to, errors)?)?;
-    writeln!(writer)?;
-    writer.flush()?;
-    Ok(())
-}
-
-pub(crate) fn write_error_sarif_to_file(
-    path: &Path,
-    version: &str,
-    relative_to: &Path,
-    errors: &[impl ReportedError],
-) -> anyhow::Result<()> {
-    buffered_write_error_sarif(File::create(path)?, version, relative_to, errors)
-        .with_context(|| format!("while writing SARIF errors to `{}`", path.display()))
-}
-
-pub(crate) fn write_error_sarif_to_console(
-    version: &str,
-    relative_to: &Path,
-    errors: &[impl ReportedError],
-) -> anyhow::Result<()> {
-    buffered_write_error_sarif(stdout().lock(), version, relative_to, errors)
 }
 
 #[cfg(test)]

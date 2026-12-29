@@ -79,8 +79,7 @@ use tracing::debug;
 use tracing::error;
 use tracing::info;
 
-use self::sarif::write_error_sarif_to_console;
-use self::sarif::write_error_sarif_to_file;
+use self::sarif::errors_to_sarif;
 use crate::commands::config_finder::ConfigConfigurerWrapper;
 use crate::commands::files::FilesArgs;
 use crate::commands::files::UpsellDecision;
@@ -789,6 +788,47 @@ impl BehaviorArgs {
     }
 }
 
+/// Write `errors` to `writer` in `format`, styling text output according to `color_choice`.
+fn write_errors(
+    format: OutputFormat,
+    writer: impl Write,
+    color_choice: ColorChoice,
+    version: &str,
+    relative_to: &Path,
+    errors: &[impl ReportedError],
+) -> anyhow::Result<()> {
+    let mut writer = BufWriter::new(writer);
+    match format {
+        OutputFormat::MinText | OutputFormat::FullText | OutputFormat::FullTextWithGithub => {
+            let renderer = ErrorRenderer::new(&mut writer, color_choice);
+            write_error_text(
+                renderer,
+                relative_to,
+                errors,
+                format != OutputFormat::MinText,
+            )?;
+            if format == OutputFormat::FullTextWithGithub {
+                write_error_github(&mut writer, errors)?;
+            }
+        }
+        OutputFormat::Json => LegacyErrors::write_json(&mut writer, relative_to, errors)?,
+        OutputFormat::Github => write_error_github(&mut writer, errors)?,
+        OutputFormat::JunitXml => write_error_junit_xml(&mut writer, relative_to, errors)?,
+        OutputFormat::CodeClimate => serde_json::to_writer_pretty(
+            &mut writer,
+            &CodeClimateIssues::from_errors(relative_to, errors),
+        )?,
+        OutputFormat::Sarif => {
+            let sarif = errors_to_sarif(version, relative_to, errors)?;
+            serde_json::to_writer_pretty(&mut writer, &sarif)?;
+            writeln!(writer)?;
+        }
+        OutputFormat::OmitErrors => {}
+    }
+    writer.flush()?;
+    Ok(())
+}
+
 fn write_errors_to_file(
     format: OutputFormat,
     path: &Path,
@@ -796,19 +836,22 @@ fn write_errors_to_file(
     relative_to: &Path,
     errors: &[impl ReportedError],
 ) -> anyhow::Result<()> {
-    match format {
-        OutputFormat::MinText => write_error_text_to_file(path, relative_to, errors, false),
-        OutputFormat::FullText => write_error_text_to_file(path, relative_to, errors, true),
-        OutputFormat::FullTextWithGithub => {
-            write_error_full_text_with_github_to_file(path, relative_to, errors)
-        }
-        OutputFormat::Json => write_error_json_to_file(path, relative_to, errors),
-        OutputFormat::Github => write_error_github_to_file(path, errors),
-        OutputFormat::JunitXml => write_error_junit_xml_to_file(path, relative_to, errors),
-        OutputFormat::CodeClimate => write_error_codeclimate_to_file(path, relative_to, errors),
-        OutputFormat::Sarif => write_error_sarif_to_file(path, version, relative_to, errors),
-        OutputFormat::OmitErrors => Ok(()),
+    if format == OutputFormat::OmitErrors {
+        return Ok(());
     }
+    File::create(path)
+        .map_err(anyhow::Error::from)
+        .and_then(|file| {
+            write_errors(
+                format,
+                file,
+                ColorChoice::Never,
+                version,
+                relative_to,
+                errors,
+            )
+        })
+        .with_context(|| format!("while writing errors to `{}`", path.display()))
 }
 
 pub(crate) fn write_errors_to_console(
@@ -817,18 +860,26 @@ pub(crate) fn write_errors_to_console(
     relative_to: &Path,
     errors: &[impl ReportedError],
 ) -> anyhow::Result<()> {
-    match format {
-        OutputFormat::MinText => write_error_text_to_console(relative_to, errors, false),
-        OutputFormat::FullText => write_error_text_to_console(relative_to, errors, true),
-        OutputFormat::FullTextWithGithub => {
-            write_error_full_text_with_github_to_console(relative_to, errors)
-        }
-        OutputFormat::Json => write_error_json_to_console(relative_to, errors),
-        OutputFormat::Github => write_error_github_to_console(errors),
-        OutputFormat::JunitXml => write_error_junit_xml_to_console(relative_to, errors),
-        OutputFormat::CodeClimate => write_error_codeclimate_to_console(relative_to, errors),
-        OutputFormat::Sarif => write_error_sarif_to_console(version, relative_to, errors),
-        OutputFormat::OmitErrors => Ok(()),
+    // `anstream` strips escape codes from text written to a stream that does not take
+    // colors, which means scanning every byte. Uncolored output has no escape codes, so it is
+    // written to the stream directly.
+    match stdout().current_choice() {
+        ColorChoice::Never => write_errors(
+            format,
+            io::stdout().lock(),
+            ColorChoice::Never,
+            version,
+            relative_to,
+            errors,
+        ),
+        color_choice => write_errors(
+            format,
+            stdout().lock(),
+            color_choice,
+            version,
+            relative_to,
+            errors,
+        ),
     }
 }
 
@@ -896,7 +947,7 @@ fn write_serializable_error_text_to_console(
         Ok(())
     }
 
-    // See `write_error_text_to_console` for why uncolored text bypasses `anstream`.
+    // See `write_errors_to_console` for why uncolored text bypasses `anstream`.
     match stdout().current_choice() {
         ColorChoice::Never => write(
             ErrorRenderer::plain(BufWriter::new(io::stdout().lock())),
@@ -935,50 +986,12 @@ fn write_error_text(
     Ok(())
 }
 
-fn write_error_text_to_file(
-    path: &Path,
-    relative_to: &Path,
-    errors: &[impl ReportedError],
-    verbose: bool,
-) -> anyhow::Result<()> {
-    write_error_text(
-        ErrorRenderer::plain(BufWriter::new(File::create(path)?)),
-        relative_to,
-        errors,
-        verbose,
-    )
-}
-
-fn write_error_text_to_console(
-    relative_to: &Path,
-    errors: &[impl ReportedError],
-    verbose: bool,
-) -> anyhow::Result<()> {
-    // `anstream` strips escape codes from text written to a stream that does not take
-    // colors, which means scanning every byte. Uncolored text has no escape codes, so it is
-    // written to the stream directly.
-    match stdout().current_choice() {
-        ColorChoice::Never => write_error_text(
-            ErrorRenderer::plain(BufWriter::new(io::stdout().lock())),
-            relative_to,
-            errors,
-            verbose,
-        ),
-        color_choice => write_error_text(
-            ErrorRenderer::new(BufWriter::new(stdout().lock()), color_choice),
-            relative_to,
-            errors,
-            verbose,
-        ),
-    }
-}
-
 pub(crate) fn write_errors_to_stderr(
     relative_to: &Path,
     errors: &[impl ReportedError],
     verbose: bool,
 ) -> anyhow::Result<()> {
-    // See `write_error_text_to_console` for why uncolored text bypasses `anstream`.
+    // See `write_errors_to_console` for why uncolored text bypasses `anstream`.
     match stderr().current_choice() {
         ColorChoice::Never => write_error_text(
             ErrorRenderer::plain(BufWriter::new(io::stderr().lock())),
@@ -993,39 +1006,6 @@ pub(crate) fn write_errors_to_stderr(
             verbose,
         ),
     }
-}
-
-fn write_error_json(
-    writer: &mut impl Write,
-    relative_to: &Path,
-    errors: &[impl ReportedError],
-) -> anyhow::Result<()> {
-    LegacyErrors::write_json(writer, relative_to, errors)?;
-    Ok(())
-}
-
-fn buffered_write_error_json(
-    writer: impl Write,
-    relative_to: &Path,
-    errors: &[impl ReportedError],
-) -> anyhow::Result<()> {
-    let mut writer = BufWriter::new(writer);
-    write_error_json(&mut writer, relative_to, errors)?;
-    writer.flush()?;
-    Ok(())
-}
-
-fn write_error_json_to_file(
-    path: &Path,
-    relative_to: &Path,
-    errors: &[impl ReportedError],
-) -> anyhow::Result<()> {
-    fn f(path: &Path, relative_to: &Path, errors: &[impl ReportedError]) -> anyhow::Result<()> {
-        let file = File::create(path)?;
-        buffered_write_error_json(file, relative_to, errors)
-    }
-    f(path, relative_to, errors)
-        .with_context(|| format!("while writing JSON errors to `{}`", path.display()))
 }
 
 fn write_baseline_errors_to_file(
@@ -1047,13 +1027,6 @@ fn write_baseline_errors_to_file(
     .map(|_| ())
 }
 
-fn write_error_json_to_console(
-    relative_to: &Path,
-    errors: &[impl ReportedError],
-) -> anyhow::Result<()> {
-    buffered_write_error_json(io::stdout().lock(), relative_to, errors)
-}
-
 fn write_error_github(
     writer: &mut impl Write,
     errors: &[impl ReportedError],
@@ -1064,68 +1037,6 @@ fn write_error_github(
         }
     }
     Ok(())
-}
-
-fn buffered_write_error_github(
-    writer: impl Write,
-    errors: &[impl ReportedError],
-) -> anyhow::Result<()> {
-    let mut writer = BufWriter::new(writer);
-    write_error_github(&mut writer, errors)?;
-    writer.flush()?;
-    Ok(())
-}
-
-fn write_error_github_to_file(path: &Path, errors: &[impl ReportedError]) -> anyhow::Result<()> {
-    let file = File::create(path)?;
-    buffered_write_error_github(file, errors)
-}
-
-fn write_error_github_to_console(errors: &[impl ReportedError]) -> anyhow::Result<()> {
-    buffered_write_error_github(io::stdout().lock(), errors)
-}
-
-fn write_error_full_text_with_github(
-    writer: impl Write,
-    color_choice: ColorChoice,
-    relative_to: &Path,
-    errors: &[impl ReportedError],
-) -> anyhow::Result<()> {
-    let mut writer = BufWriter::new(writer);
-    {
-        let mut renderer = ErrorRenderer::new(&mut writer, color_choice);
-        renderer.write_all(errors, relative_to, true)?;
-        renderer.flush()?;
-    }
-    write_error_github(&mut writer, errors)?;
-    writer.flush()?;
-    Ok(())
-}
-
-fn write_error_full_text_with_github_to_file(
-    path: &Path,
-    relative_to: &Path,
-    errors: &[impl ReportedError],
-) -> anyhow::Result<()> {
-    write_error_full_text_with_github(File::create(path)?, ColorChoice::Never, relative_to, errors)
-}
-
-fn write_error_full_text_with_github_to_console(
-    relative_to: &Path,
-    errors: &[impl ReportedError],
-) -> anyhow::Result<()> {
-    // See `write_error_text_to_console` for why uncolored text bypasses `anstream`.
-    match stdout().current_choice() {
-        ColorChoice::Never => write_error_full_text_with_github(
-            io::stdout().lock(),
-            ColorChoice::Never,
-            relative_to,
-            errors,
-        ),
-        color_choice => {
-            write_error_full_text_with_github(stdout().lock(), color_choice, relative_to, errors)
-        }
-    }
 }
 
 /// True for characters allowed by the XML 1.0 `Char` production. Everything else
@@ -1225,33 +1136,6 @@ fn write_error_junit_xml<W: Write>(
     Ok(())
 }
 
-fn buffered_write_error_junit_xml(
-    writer: impl Write,
-    relative_to: &Path,
-    errors: &[impl ReportedError],
-) -> anyhow::Result<()> {
-    let mut writer = BufWriter::new(writer);
-    write_error_junit_xml(&mut writer, relative_to, errors)?;
-    writer.flush()?;
-    Ok(())
-}
-
-fn write_error_junit_xml_to_file(
-    path: &Path,
-    relative_to: &Path,
-    errors: &[impl ReportedError],
-) -> anyhow::Result<()> {
-    let file = File::create(path)?;
-    buffered_write_error_junit_xml(file, relative_to, errors)
-}
-
-fn write_error_junit_xml_to_console(
-    relative_to: &Path,
-    errors: &[impl ReportedError],
-) -> anyhow::Result<()> {
-    buffered_write_error_junit_xml(io::stdout().lock(), relative_to, errors)
-}
-
 fn severity_to_github_command(severity: Severity) -> Option<&'static str> {
     let normalized = severity_to_str(severity);
     match normalized.as_str() {
@@ -1294,47 +1178,6 @@ fn escape_workflow_data(value: &str) -> String {
 
 fn escape_workflow_property(value: &str) -> String {
     utf8_percent_encode(value, WORKFLOW_PROPERTY_ENCODE_SET).to_string()
-}
-
-fn write_error_codeclimate(
-    writer: &mut impl Write,
-    relative_to: &Path,
-    errors: &[impl ReportedError],
-) -> anyhow::Result<()> {
-    let issues = CodeClimateIssues::from_errors(relative_to, errors);
-    serde_json::to_writer_pretty(writer, &issues)?;
-    Ok(())
-}
-
-fn buffered_write_error_codeclimate(
-    writer: impl Write,
-    relative_to: &Path,
-    errors: &[impl ReportedError],
-) -> anyhow::Result<()> {
-    let mut writer = BufWriter::new(writer);
-    write_error_codeclimate(&mut writer, relative_to, errors)?;
-    writer.flush()?;
-    Ok(())
-}
-
-fn write_error_codeclimate_to_file(
-    path: &Path,
-    relative_to: &Path,
-    errors: &[impl ReportedError],
-) -> anyhow::Result<()> {
-    fn f(path: &Path, relative_to: &Path, errors: &[impl ReportedError]) -> anyhow::Result<()> {
-        let file = File::create(path)?;
-        buffered_write_error_codeclimate(file, relative_to, errors)
-    }
-    f(path, relative_to, errors)
-        .with_context(|| format!("while writing CodeClimate issues to `{}`", path.display()))
-}
-
-fn write_error_codeclimate_to_console(
-    relative_to: &Path,
-    errors: &[impl ReportedError],
-) -> anyhow::Result<()> {
-    buffered_write_error_codeclimate(io::stdout().lock(), relative_to, errors)
 }
 
 /// Creates the state for a command that runs over `files_to_check`, with the handles of the files.
@@ -4194,8 +4037,15 @@ def go(w: Widget) -> int:
     fn full_text_with_github_output_format_writes_both() {
         let errors = vec![sample_error("bad".into()).with_baseline_status(BaselineStatus::Matched)];
         let mut buf = Vec::new();
-        write_error_full_text_with_github(&mut buf, ColorChoice::Never, Path::new("/"), &errors)
-            .unwrap();
+        write_errors(
+            OutputFormat::FullTextWithGithub,
+            &mut buf,
+            ColorChoice::Never,
+            "",
+            Path::new("/"),
+            &errors,
+        )
+        .unwrap();
         let output = String::from_utf8(buf).unwrap();
         assert!(output.contains("ERROR bad [bad-assignment] [baselined]"));
         assert!(output.contains("title=Pyrefly bad-assignment [baselined]"));
