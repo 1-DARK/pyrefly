@@ -28,6 +28,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use dupe::Dupe;
+use dupe::IterDupedExt;
 use enum_iterator::Sequence;
 use fxhash::FxHashMap;
 use fxhash::FxHashSet;
@@ -1621,7 +1622,12 @@ impl<'a> Transaction<'a> {
     ) -> Result<Vec<V>, Cancelled> {
         // Make sure all the modules are in updated_modules.
         // We have to get a mutable module data to do the lookup we need anyway.
+        // Handles that ignore import replacements are left out, as in `handles`, so that earlier IDE
+        // queries do not change the results.
         for x in self.readable.modules.keys() {
+            if x.ignore_import_replacements() {
+                continue;
+            }
             if self.data.todo.get_cancellation_handle().is_cancelled() {
                 return Err(Cancelled);
             }
@@ -1637,7 +1643,13 @@ impl<'a> Transaction<'a> {
         // add up for a large codebase. Therefore, we will parallelize the work. The work is
         // distributed in the task heap above.
         // To avoid too much lock contention, we chunk the work into size of 1000 modules.
-        for chunk in &self.data.updated_modules.iter_unordered().chunks(1000) {
+        for chunk in &self
+            .data
+            .updated_modules
+            .iter_unordered()
+            .filter(|(handle, _)| !handle.ignore_import_replacements())
+            .chunks(1000)
+        {
             tasks.push((), chunk.collect_vec(), false);
         }
         let pool = custom_thread_pool.unwrap_or(&self.data.state.threads);
@@ -1717,7 +1729,9 @@ impl<'a> Transaction<'a> {
                     .rdeps
                     .lock()
                     .iter()
-                    .filter(|rdep| rdep.path().as_path() != path)
+                    .filter(|rdep| {
+                        rdep.path().as_path() != path && !rdep.ignore_import_replacements()
+                    })
                     .cloned(),
             );
         }
@@ -1776,9 +1790,14 @@ impl<'a> Transaction<'a> {
             if !transitive_rdeps.insert(handle.dupe()) {
                 continue;
             }
-            for rdep in self.get_module(&handle).rdeps.lock().iter() {
-                work_list.push(rdep.dupe());
-            }
+            work_list.extend(
+                self.get_module(&handle)
+                    .rdeps
+                    .lock()
+                    .iter()
+                    .filter(|rdep| !rdep.ignore_import_replacements())
+                    .duped(),
+            );
         }
         transitive_rdeps
     }
@@ -1819,39 +1838,30 @@ impl<'a> Transaction<'a> {
             .collect()
     }
 
-    /// Return all handles for which there is data, in a non-deterministic order.
+    /// Return all handles for which there is data, in a non-deterministic order, except those that
+    /// ignore import replacements. Only IDE queries read those, so they must not contribute
+    /// diagnostics, references or reports.
     pub(crate) fn handles(&self) -> Vec<Handle> {
-        if self.data.updated_modules.is_empty() {
-            // Optimized path
-            self.readable.modules.keys().cloned().collect()
-        } else {
-            let mut res = self
-                .data
-                .updated_modules
-                .iter_unordered()
-                .map(|x| x.0.clone())
-                .collect::<Vec<_>>();
-            for x in self.readable.modules.keys() {
-                if self.data.updated_modules.get(x).is_none() {
-                    res.push(x.clone());
-                }
-            }
-            res
-        }
+        self.data
+            .updated_modules
+            .iter_unordered()
+            .map(|(handle, _)| handle)
+            .chain(
+                self.readable
+                    .modules
+                    .keys()
+                    .filter(|handle| self.data.updated_modules.get(handle).is_none()),
+            )
+            .filter(|handle| !handle.ignore_import_replacements())
+            .duped()
+            .collect()
     }
 
-    /// Return all modules for which there is data, in a non-deterministic order.
+    /// Return the names of the modules of `handles`, in a non-deterministic order.
     pub(crate) fn modules(&self) -> SmallSet<ModuleName> {
-        self.readable
-            .modules
-            .keys()
-            .map(|x| x.module())
-            .chain(
-                self.data
-                    .updated_modules
-                    .iter_unordered()
-                    .map(|x| x.0.module()),
-            )
+        self.handles()
+            .iter()
+            .map(|handle| handle.module())
             .collect()
     }
 
@@ -1919,7 +1929,7 @@ impl<'a> Transaction<'a> {
         path: Option<&ModulePath>,
     ) -> FindingOrError<Handle> {
         self.import_handle_with(handle, module, path, |loader| {
-            loader.find_import(module, Some(handle.path()), Some(&self.timing))
+            loader.find_import_from(module, handle, Some(&self.timing))
         })
     }
 
@@ -2124,11 +2134,7 @@ impl<'a> Transaction<'a> {
             // the result of `find_import`, so we rebuild it and compare.
             for (module_name, cached) in module_data.imports.read().iter() {
                 let fresh = loader
-                    .find_import(
-                        *module_name,
-                        Some(module_data.handle.path()),
-                        Some(&self.timing),
-                    )
+                    .find_import_from(*module_name, &module_data.handle, Some(&self.timing))
                     .map(|path| {
                         self.import_handle_at(
                             &module_data.handle,
@@ -4059,9 +4065,9 @@ impl<'a> TransactionHandle<'a> {
             .transaction
             .get_cached_loader(&config, self.module_data.handle.importer_environment());
         let finding = loader
-            .find_import(
+            .find_import_from(
                 module,
-                Some(self.module_data.handle.path()),
+                &self.module_data.handle,
                 Some(self.transaction.timing()),
             )
             .map(|path| {
@@ -4972,7 +4978,14 @@ impl State {
         importer_config: &ConfigFile,
         module: ModuleKey,
     ) -> Handle {
-        let handle = Handle::from_key(module, importer.sys_info().dupe());
+        // The standard library imports only itself, so it needs no second copy.
+        let ignore_import_replacements = importer.ignore_import_replacements()
+            && !matches!(
+                module.path().details(),
+                ModulePathDetails::BundledTypeshed(_)
+            );
+        let handle = Handle::from_key(module, importer.sys_info().dupe())
+            .with_ignore_import_replacements(ignore_import_replacements);
         // The importer's site-package path: the one on its handle if it is itself checked in an
         // importer's environment, or its config's otherwise.
         let importer_env = importer.importer_environment();

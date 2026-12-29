@@ -206,8 +206,7 @@ impl Handle {
     }
 
     /// This module, with import-replacement bypassing enabled or disabled.
-    #[expect(dead_code, reason = "preparatory plumbing for an upcoming commit")]
-    pub(crate) fn with_ignore_import_replacements(self, ignore: bool) -> Self {
+    pub fn with_ignore_import_replacements(self, ignore: bool) -> Self {
         Self {
             identity: HandleIdentity {
                 ignore_import_replacements: ignore,
@@ -249,8 +248,7 @@ impl Handle {
         self.identity.importer_environment
     }
 
-    #[expect(dead_code, reason = "preparatory plumbing for an upcoming commit")]
-    pub(crate) fn ignore_import_replacements(&self) -> bool {
+    pub fn ignore_import_replacements(&self) -> bool {
         self.identity.ignore_import_replacements
     }
 

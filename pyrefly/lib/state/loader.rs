@@ -12,6 +12,7 @@ use std::sync::Once;
 
 use anyhow::anyhow;
 use dupe::Dupe;
+use pyrefly_build::handle::Handle;
 use pyrefly_build::handle::ImporterEnvironment;
 use pyrefly_build::module_resolver::DirEntryCache;
 use pyrefly_config::config::ConfigFile;
@@ -508,6 +509,31 @@ impl LoaderFindCache {
         }
 
         result
+    }
+
+    /// Find the module that `module` names when `importer` imports it. An importer that ignores
+    /// import replacements finds the source of a replaced module.
+    pub(crate) fn find_import_from(
+        &self,
+        module: ModuleName,
+        importer: &Handle,
+        timing: Option<&TransactionTimingCounters>,
+    ) -> FindingOrError<ModulePath> {
+        let origin = importer.path();
+        let regular = self.find_import(module, Some(origin), timing);
+        if !importer.ignore_import_replacements() || !matches!(regular, FindingOrError::Error(_)) {
+            return regular;
+        }
+        find_import_with_mode(
+            &self.config,
+            module,
+            ImportLookupMode::TypeCheckingBypass,
+            FindImportOptions {
+                origin: Some(origin),
+                timing,
+                ..FindImportOptions::new(&self.dir_cache)
+            },
+        )
     }
 
     /// The key of the module that `module` resolves to at `path` when imported from the module with
