@@ -308,7 +308,10 @@ impl QuantifiedIdentity {
                 let known = Class::new(self.module, id, None).def(env).known();
                 Some(Class::new(self.module, id, known))
             }
-            QuantifiedAnchor::Function(id) => env.func_def(&FuncDefId::new(self.module, id)).cls,
+            // Which known function a function is does not change which definition it reads.
+            QuantifiedAnchor::Function(id) => {
+                env.func_def(&FuncDefId::new(self.module, id, None)).cls
+            }
             QuantifiedAnchor::None
             | QuantifiedAnchor::TypeAlias(_)
             | QuantifiedAnchor::LambdaParameter(_) => {
@@ -448,8 +451,8 @@ impl TypeOrd for Quantified {
         x.module
             .cmp(&y.module)
             .then_with(|| match (x.anchor.anchor, y.anchor.anchor) {
-                // The module is the same, and which known class a class is does not change which
-                // definition it reads.
+                // The module is the same, and which known class or function a definition is does
+                // not change which definition it reads.
                 (QuantifiedAnchor::Class(x_class), QuantifiedAnchor::Class(y_class)) => {
                     Class::new(x.module, x_class, None)
                         .type_cmp(&Class::new(y.module, y_class, None), ctx)
@@ -457,8 +460,8 @@ impl TypeOrd for Quantified {
                 (
                     QuantifiedAnchor::Function(x_function),
                     QuantifiedAnchor::Function(y_function),
-                ) => FuncDefId::new(x.module, x_function)
-                    .type_cmp(&FuncDefId::new(y.module, y_function), ctx),
+                ) => FuncDefId::new(x.module, x_function, None)
+                    .type_cmp(&FuncDefId::new(y.module, y_function, None), ctx),
                 (QuantifiedAnchor::TypeAlias(x_alias), QuantifiedAnchor::TypeAlias(y_alias)) => {
                     cmp_type_aliases(ctx.env(), (x.module, x_alias), (y.module, y_alias))
                 }

@@ -44,6 +44,7 @@ pub mod heap;
 pub mod identity;
 pub mod keywords;
 pub mod known_class;
+pub mod known_function;
 pub mod lit_int;
 pub mod literal;
 pub mod map_int_tuples;

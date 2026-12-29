@@ -533,13 +533,15 @@ impl TestTypeEnv {
         let mut function_indices = self.function_indices.borrow_mut();
         let path_index = function_indices.len() as u32;
         let index = FuncDefIndex::new(DefPath::top_level().child(qname.id(), path_index));
-        let row = self.functions.push(FuncDef {
+        let def = FuncDef {
             qname,
             cls,
             path_index,
-        });
+        };
+        let known = def.known();
+        let row = self.functions.push(def);
         function_indices.insert((module.exact(), index), row);
-        FuncDefId::new(module, index)
+        FuncDefId::new(module, index, known)
     }
 
     /// The row of `cls`. Tests read only the classes they define, so any other class is a bug in

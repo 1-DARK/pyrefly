@@ -830,8 +830,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             tparams.extend(&TParams::new(vec![receiver]));
         }
         let tparams = Arc::new(tparams);
-        let func_id = FuncDefId::new(self.module().key(), def_index);
-        let kind = FunctionKind::from_definition(Arc::new(func_id), self.func_def(&func_id));
+        let known = self
+            .bindings()
+            .metadata()
+            .get_function_or_placeholder(def_index)
+            .known();
+        let func_id = FuncDefId::new(self.module().key(), def_index, known);
+        let kind = FunctionKind::from_definition(Arc::new(func_id));
 
         flags.has_gradual_variadic_params = params_are_gradual_variadic(&params);
         let metadata = FuncMetadata { kind, flags };

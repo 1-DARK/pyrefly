@@ -7,6 +7,8 @@
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
+use std::fmt;
+use std::fmt::Debug;
 use std::hash::Hash;
 use std::hash::Hasher;
 use std::sync::Arc;
@@ -36,10 +38,12 @@ use crate::class::Class;
 use crate::class::ClassType;
 use crate::def_path::DefId;
 use crate::def_path::DefPath;
+use crate::def_path::TaggedDefId;
 use crate::def_path::cmp_defs;
 use crate::env::TypeEnv;
 use crate::equality::TypeEq;
 use crate::keywords::DataclassTransformMetadata;
+use crate::known_function::KnownFunction;
 use crate::type_level_dsl::ResolvedTypeShapeDslFunction;
 use crate::type_ord::TypeOrd;
 use crate::type_ord::TypeOrdCtx;
@@ -331,13 +335,26 @@ impl FuncDefIndex {
 }
 
 /// The identity of a source-backed function definition: the module that defines it and the id of
-/// its definition there (see `FuncDefIndex`). The definition data lives in a row of the module's
-/// metadata, which a `TypeEnv` reads (`FuncDefId::def`). Equality, hashing and `Ord` go by
-/// identity: the module, then the id.
-#[derive(Debug, Clone, Copy, Dupe, PartialEq, Eq, Hash, PartialOrd, Ord)]
+/// its definition there (see `FuncDefIndex`), plus its known function, which the identity fixes.
+/// The definition data lives in a row of the module's metadata, which a `TypeEnv` reads
+/// (`FuncDefId::def`). Equality, hashing and `Ord` go by identity: the module, then the id tagged
+/// with the known function, which the id fixes.
+#[derive(Clone, Copy, Dupe, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FuncDefId {
     module: ModuleKey,
-    def_index: FuncDefIndex,
+    /// The id of the function's definition, tagged with its known function: 0 if it is not a
+    /// known function, which only top-level functions can be, and one more than the known
+    /// function's tag if it is.
+    id_and_known: TaggedDefId,
+}
+
+impl Debug for FuncDefId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.known() {
+            Some(known) => write!(f, "{}.{known:?}", self.module_name()),
+            None => write!(f, "{}#{}", self.module_name(), self.def_index()),
+        }
+    }
 }
 
 /// A function's definition data is not part of its identity: its kind, name and enclosing scopes
@@ -376,9 +393,14 @@ impl Visit<Type> for Arc<FuncDefId> {
 }
 
 impl FuncDefId {
-    /// The function with id `def_index` in the module `module`.
-    pub fn new(module: ModuleKey, def_index: FuncDefIndex) -> Self {
-        Self { module, def_index }
+    /// The function with id `def_index` in the module `module`. `known` is the known function of
+    /// its definition (`FuncDef::known`).
+    pub fn new(module: ModuleKey, def_index: FuncDefIndex, known: Option<KnownFunction>) -> Self {
+        let known = known.map_or(0, |known| known as u8 + 1);
+        Self {
+            module,
+            id_and_known: TaggedDefId::new(def_index.0, known),
+        }
     }
 
     pub fn module_key(&self) -> ModuleKey {
@@ -390,7 +412,16 @@ impl FuncDefId {
     }
 
     pub fn def_index(&self) -> FuncDefIndex {
-        self.def_index
+        FuncDefIndex(self.id_and_known.id())
+    }
+
+    /// The known function this is, if it is one. Only top-level functions can be known functions.
+    pub fn known(&self) -> Option<KnownFunction> {
+        KnownFunction::from_tag(self.id_and_known.tag().checked_sub(1)?)
+    }
+
+    pub fn is(&self, known: KnownFunction) -> bool {
+        self.id_and_known.tag() == known as u8 + 1
     }
 
     pub fn def<'a, E: TypeEnv + ?Sized>(&'a self, env: &'a E) -> &'a FuncDef {
@@ -431,6 +462,14 @@ pub struct FuncDef {
 }
 
 impl FuncDef {
+    /// The known function this definition is, if any.
+    pub fn known(&self) -> Option<KnownFunction> {
+        if !self.qname.parent().is_toplevel() {
+            return None;
+        }
+        KnownFunction::lookup(self.qname.module_name(), self.qname.id().as_str())
+    }
+
     /// The row that a `TypeEnv` returns for a function that its module does not have, because the
     /// module was rebuilt without it.
     pub fn placeholder(module: &Module) -> Self {
@@ -635,50 +674,44 @@ impl FunctionKind {
         }
     }
 
-    /// The kind of the function `id`, whose definition data is `def`.
-    pub fn from_definition(id: Arc<FuncDefId>, def: &FuncDef) -> Self {
-        let qname = &def.qname;
-        if !qname.parent().is_toplevel() {
-            return Self::Def(id);
-        }
-        match (qname.module_name().as_str(), qname.id().as_str()) {
-            ("builtins", "isinstance") => Self::IsInstance,
-            ("builtins", "issubclass") => Self::IsSubclass,
-            ("builtins", "callable") => Self::Callable,
-            ("builtins", "len") => Self::Len,
-            ("builtins", "classmethod") => Self::ClassMethod,
-            ("dataclasses", "dataclass") => Self::Dataclass,
-            ("dataclasses", "field") => Self::DataclassField,
-            ("dataclasses", "replace") => Self::DataclassReplace,
-            ("copy", "replace") => Self::CopyReplace,
-            ("dataclasses", "asdict") => Self::DataclassAsdict,
-            ("attr" | "attrs", "fields") => Self::AttrsFields,
-            ("attr" | "attrs", "fields_dict") => Self::AttrsFieldsDict,
-            ("attr" | "attrs", "evolve") => Self::AttrsEvolve,
-            ("attr" | "attrs", "assoc") => Self::AttrsAssoc,
-            ("typing" | "typing_extensions", "overload") => Self::Overload,
-            ("typing" | "typing_extensions", "override") => Self::Override,
-            ("typing" | "typing_extensions", "cast") => Self::Cast,
-            ("typing" | "typing_extensions", "assert_type") => Self::AssertType,
-            ("shape_extensions", "assert_shape") => Self::AssertShape,
-            ("typing" | "typing_extensions", "reveal_type") => Self::RevealType,
-            ("inspect", "unwrap") => Self::InspectUnwrap,
-            ("functools", "wraps") => Self::FunctoolsWraps,
-            ("functools", "update_wrapper") => Self::FunctoolsUpdateWrapper,
-            ("typing" | "typing_extensions", "final") => Self::Final,
-            ("typing" | "typing_extensions", "runtime_checkable") => Self::RuntimeCheckable,
-            ("typing" | "typing_extensions", "dataclass_transform") => Self::DataclassTransform,
-            ("abc", "abstractmethod") => Self::AbstractMethod,
-            ("typing" | "typing_extensions", "no_type_check") => Self::NoTypeCheck,
-            ("functools", "total_ordering") => Self::TotalOrdering,
-            ("typing" | "typing_extensions", "disjoint_base") => Self::DisjointBase,
-            ("numba.core.decorators", "jit") => Self::NumbaJit,
-            ("numba.core.decorators", "njit") => Self::NumbaNjit,
-            ("shape_extensions", "defines_assert_shape") => Self::DefinesAssertShape,
-            ("sqlalchemy.orm" | "sqlalchemy.orm._orm_constructors", "mapped_column") => {
-                Self::SqlAlchemyMappedColumn(id)
-            }
-            _ => Self::Def(id),
+    /// The kind of the function `id`.
+    pub fn from_definition(id: Arc<FuncDefId>) -> Self {
+        match id.known() {
+            Some(KnownFunction::IsInstance) => Self::IsInstance,
+            Some(KnownFunction::IsSubclass) => Self::IsSubclass,
+            Some(KnownFunction::Callable) => Self::Callable,
+            Some(KnownFunction::Len) => Self::Len,
+            Some(KnownFunction::ClassMethod) => Self::ClassMethod,
+            Some(KnownFunction::DataclassesDataclass) => Self::Dataclass,
+            Some(KnownFunction::DataclassesField) => Self::DataclassField,
+            Some(KnownFunction::DataclassesReplace) => Self::DataclassReplace,
+            Some(KnownFunction::CopyReplace) => Self::CopyReplace,
+            Some(KnownFunction::DataclassesAsdict) => Self::DataclassAsdict,
+            Some(KnownFunction::AttrsFields) => Self::AttrsFields,
+            Some(KnownFunction::AttrsFieldsDict) => Self::AttrsFieldsDict,
+            Some(KnownFunction::AttrsEvolve) => Self::AttrsEvolve,
+            Some(KnownFunction::AttrsAssoc) => Self::AttrsAssoc,
+            Some(KnownFunction::TypingOverload) => Self::Overload,
+            Some(KnownFunction::TypingOverride) => Self::Override,
+            Some(KnownFunction::TypingCast) => Self::Cast,
+            Some(KnownFunction::TypingAssertType) => Self::AssertType,
+            Some(KnownFunction::ShapeExtensionsAssertShape) => Self::AssertShape,
+            Some(KnownFunction::TypingRevealType) => Self::RevealType,
+            Some(KnownFunction::InspectUnwrap) => Self::InspectUnwrap,
+            Some(KnownFunction::FunctoolsWraps) => Self::FunctoolsWraps,
+            Some(KnownFunction::FunctoolsUpdateWrapper) => Self::FunctoolsUpdateWrapper,
+            Some(KnownFunction::TypingFinal) => Self::Final,
+            Some(KnownFunction::TypingRuntimeCheckable) => Self::RuntimeCheckable,
+            Some(KnownFunction::TypingDataclassTransform) => Self::DataclassTransform,
+            Some(KnownFunction::AbcAbstractMethod) => Self::AbstractMethod,
+            Some(KnownFunction::TypingNoTypeCheck) => Self::NoTypeCheck,
+            Some(KnownFunction::FunctoolsTotalOrdering) => Self::TotalOrdering,
+            Some(KnownFunction::TypingDisjointBase) => Self::DisjointBase,
+            Some(KnownFunction::NumbaJit) => Self::NumbaJit,
+            Some(KnownFunction::NumbaNjit) => Self::NumbaNjit,
+            Some(KnownFunction::ShapeExtensionsDefinesAssertShape) => Self::DefinesAssertShape,
+            Some(KnownFunction::SqlAlchemyMappedColumn) => Self::SqlAlchemyMappedColumn(id),
+            None => Self::Def(id),
         }
     }
 
@@ -943,7 +976,7 @@ mod tests {
                 ),
                 None,
             );
-            let kind = FunctionKind::from_definition(Arc::new(id), id.def(&env));
+            let kind = FunctionKind::from_definition(Arc::new(id));
             assert_eq!(kind.as_func_def_id(), Some(&id));
             let symbol = kind
                 .to_func_symbol(&env)
