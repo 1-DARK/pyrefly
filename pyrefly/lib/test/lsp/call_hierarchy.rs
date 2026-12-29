@@ -23,6 +23,7 @@ use crate::state::state::State;
 use crate::test::util::TestEnv;
 use crate::test::util::code_frame_of_source_at_range;
 use crate::test::util::get_batched_lsp_operations_report;
+use crate::test::util::get_batched_lsp_operations_report_allow_error;
 
 #[test]
 fn outgoing_call_hierarchy_visits_nested_expressions() {
@@ -634,6 +635,27 @@ def h():
 "#;
     let report = get_batched_lsp_operations_report(&[("main", callees)], get_callees_report);
     assert!(report.contains("Callee: main.foo"), "{report}");
+}
+
+// A test calls the value of a pytest fixture, not the fixture itself.
+#[test]
+fn find_callers_of_a_pytest_fixture_that_returns_a_function() {
+    let code = r#"
+import pytest
+
+@pytest.fixture
+def foo():
+#   ^
+    return print
+
+def test_bar(foo):
+    foo(1)
+"#;
+    let report = get_batched_lsp_operations_report_allow_error(
+        &[("main", code), ("pytest", "def fixture(f): return f\n")],
+        get_callers_report,
+    );
+    assert!(report.contains("Callers Result: None"), "{report}");
 }
 
 // A call that an assignment such as `C = decorate(C)` reaches is a call of the class, also if a call

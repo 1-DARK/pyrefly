@@ -6,6 +6,7 @@
  */
 
 use pyrefly_graph::index::Idx;
+use pyrefly_python::ast::Ast;
 use pyrefly_python::docstring::Docstring;
 use ruff_python_ast::AnyNodeRef;
 use ruff_python_ast::Expr;
@@ -185,7 +186,7 @@ fn find_pytest_fixture_definition_class_key(
     stmts: &[Stmt],
     bindings: &Bindings,
     pytest_info: &PytestBindingInfo,
-    definition_range: TextRange,
+    definition_ranges: &[TextRange],
     expected_name: &Name,
     class_key: Option<Idx<KeyClass>>,
 ) -> Option<Option<Idx<KeyClass>>> {
@@ -193,7 +194,7 @@ fn find_pytest_fixture_definition_class_key(
         match stmt {
             Stmt::FunctionDef(function_def)
                 if function_def.name.id() == expected_name
-                    && function_def.name.range == definition_range
+                    && definition_ranges.contains(&function_def.name.range)
                     && is_pytest_fixture_function(function_def, class_key, pytest_info) =>
             {
                 return Some(class_key);
@@ -203,7 +204,7 @@ fn find_pytest_fixture_definition_class_key(
                     &class_def.body,
                     bindings,
                     pytest_info,
-                    definition_range,
+                    definition_ranges,
                     expected_name,
                     bindings.class_of_statement(class_def),
                 ) {
@@ -365,11 +366,12 @@ pub(crate) fn is_directly_parametrized(
     })
 }
 
-/// Returns all parameter ranges that reference the fixture definition in this module.
+/// Returns all parameter ranges that reference the fixture definition in this module, which is one of
+/// `definition_ranges`.
 pub(crate) fn find_pytest_fixture_parameter_references(
     module: &ModModule,
     bindings: &Bindings,
-    definition_range: TextRange,
+    definition_ranges: &[TextRange],
     expected_name: &Name,
 ) -> Option<Vec<TextRange>> {
     let pytest_info = bindings.pytest_info()?;
@@ -377,7 +379,7 @@ pub(crate) fn find_pytest_fixture_parameter_references(
         &module.body,
         bindings,
         pytest_info,
-        definition_range,
+        definition_ranges,
         expected_name,
         None,
     )?;
@@ -390,5 +392,15 @@ pub(crate) fn find_pytest_fixture_parameter_references(
         fixture_class_key,
         &mut references,
     );
+    // Not every parameter with the name requests the fixture: a parametrized test gets the value from
+    // its decorator, and a fixture that requests its own name gets the one that it overrides.
+    references.retain(|range| {
+        let covering_nodes = Ast::locate_node(module, range.start());
+        let is_own_parameter = covering_nodes.iter().any(|node| {
+            matches!(node, AnyNodeRef::StmtFunctionDef(function)
+                if definition_ranges.contains(&function.name.range))
+        });
+        !is_own_parameter && !is_directly_parametrized(module, &covering_nodes, expected_name)
+    });
     Some(references)
 }

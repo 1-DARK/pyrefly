@@ -58,6 +58,7 @@ this file; `pytorch/rename.rs` measures renames across a project.
   again.
 - `overload_chain`: the name of a function with many `@overload` signatures.
 - `overload_parameter`: a parameter of such a function.
+- `pytest_fixture`: a pytest fixture that many tests request.
 - `global_statements`: many functions assign the name through `global`.
 - `ordinary_file`: a function with a few calls, in a file of ordinary size.
 

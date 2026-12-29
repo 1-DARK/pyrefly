@@ -136,6 +136,23 @@ fn overload_parameter(c: &mut Criterion) {
     );
 }
 
+/// A pytest fixture that 1,000 tests request. Its references include those of the parameter of each
+/// test.
+fn pytest_fixture(c: &mut Criterion) {
+    measure_requests(
+        c,
+        "pytest_fixture_1000",
+        "foo",
+        || {
+            let tests = joined(1000, "", |i| {
+                format!("def test_{i}(foo: int) -> None:\n    assert foo == {i}\n")
+            });
+            format!("import pytest\n@pytest.fixture\ndef foo() -> int: ...\n{tests}")
+        },
+        &[(HIGHLIGHTS, 2001)],
+    );
+}
+
 /// A name that 300 functions assign through `global`.
 fn global_statements(c: &mut Criterion) {
     measure_requests(
@@ -204,6 +221,7 @@ criterion_group!(
     reassigned_import,
     overload_chain,
     overload_parameter,
+    pytest_fixture,
     global_statements,
     ordinary_file,
 );

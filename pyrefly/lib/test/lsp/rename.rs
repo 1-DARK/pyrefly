@@ -5288,3 +5288,292 @@ main.py:6:     print(renamed)
 "#,
     );
 }
+
+// A pytest fixture, the parameters that request it and their reads in the tests are one set of
+// references: rename gives the same edits from each of them.
+#[test]
+fn test_rename_a_pytest_fixture_from_each_of_its_references() {
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                ("pytest.py", "def fixture(f): return f\n"),
+                (
+                    "test_main.py",
+                    "import pytest\n@pytest.fixture\ndef foo() -> int:\n    return 1\ndef test_bar(foo: int) -> None:\n    print(foo)\ndef test_baz(foo: int) -> None:\n    assert foo\n",
+                ),
+            ],
+            "foo"
+        ),
+        r#"From test_main.py:3:5, test_main.py:5:14, test_main.py:6:11, test_main.py:7:14, test_main.py:8:12:
+test_main.py:3: def renamed() -> int:
+test_main.py:5: def test_bar(renamed: int) -> None:
+test_main.py:6:     print(renamed)
+test_main.py:7: def test_baz(renamed: int) -> None:
+test_main.py:8:     assert renamed
+"#,
+    );
+}
+
+// A module can assign the name of a pytest fixture too, so the fixture is one of several definitions
+// of one variable.
+#[test]
+fn test_rename_a_pytest_fixture_whose_name_the_module_also_assigns() {
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                ("pytest.py", "def fixture(f): return f\n"),
+                (
+                    "test_main.py",
+                    "import pytest\nfoo = 1\nprint(foo)\n@pytest.fixture\ndef foo() -> int:\n    return 1\ndef test_bar(foo: int) -> None:\n    print(foo)\n",
+                ),
+            ],
+            "foo"
+        ),
+        r#"From test_main.py:2:1, test_main.py:3:7, test_main.py:5:5, test_main.py:7:14, test_main.py:8:11:
+test_main.py:2: renamed = 1
+test_main.py:3: print(renamed)
+test_main.py:5: def renamed() -> int:
+test_main.py:7: def test_bar(renamed: int) -> None:
+test_main.py:8:     print(renamed)
+"#,
+    );
+}
+
+// A parametrized test gets the value of its parameter from the decorator, not from the pytest fixture
+// with that name.
+// Bug: rename from the parameter leaves the name in the decorator.
+#[test]
+fn test_rename_a_pytest_fixture_that_a_parametrized_test_does_not_request() {
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                ("pytest.py", "def fixture(f): return f\n"),
+                (
+                    "test_main.py",
+                    "import pytest\n@pytest.fixture\ndef foo() -> int:\n    return 1\n@pytest.mark.parametrize('foo', [1, 2])\ndef test_bar(foo: int) -> None:\n    print(foo)\ndef test_baz(foo: int) -> None:\n    print(foo)\n",
+                ),
+            ],
+            "foo"
+        ),
+        r#"From test_main.py:3:5, test_main.py:8:14, test_main.py:9:11:
+test_main.py:3: def renamed() -> int:
+test_main.py:8: def test_baz(renamed: int) -> None:
+test_main.py:9:     print(renamed)
+
+From test_main.py:5:27 (prepare rename refused):
+No definition
+
+From test_main.py:6:14, test_main.py:7:11:
+test_main.py:6: def test_bar(renamed: int) -> None:
+test_main.py:7:     print(renamed)
+"#,
+    );
+}
+
+// A pytest fixture that requests its own name gets the fixture that it overrides, as one in a conftest
+// file, so its parameter is not a reference of the fixture itself.
+#[test]
+fn test_rename_a_pytest_fixture_that_requests_the_one_it_overrides() {
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                ("pytest.py", "def fixture(f): return f\n"),
+                (
+                    "conftest.py",
+                    "import pytest\n@pytest.fixture\ndef foo() -> int:\n    return 1\n",
+                ),
+                (
+                    "test_main.py",
+                    "import pytest\n@pytest.fixture\ndef foo(foo: int) -> int:\n    return foo + 1\ndef test_bar(foo: int) -> None:\n    print(foo)\n",
+                ),
+            ],
+            "foo"
+        ),
+        r#"From conftest.py:3:5:
+conftest.py:3: def renamed() -> int:
+
+From test_main.py:3:5, test_main.py:5:14, test_main.py:6:11:
+test_main.py:3: def renamed(foo: int) -> int:
+test_main.py:5: def test_bar(renamed: int) -> None:
+test_main.py:6:     print(renamed)
+
+From test_main.py:3:9, test_main.py:4:12:
+test_main.py:3: def foo(renamed: int) -> int:
+test_main.py:4:     return renamed + 1
+"#,
+    );
+}
+
+// References and rename find the parameters of tests that are directly in the module or in a class.
+// Bug: a parameter of another test, as under an `if`, requests the fixture too, but it is renamed
+// only with its own reads, and not at all from the parameter itself.
+#[test]
+fn test_rename_a_pytest_fixture_that_a_test_under_an_if_requests() {
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                ("pytest.py", "def fixture(f): return f\n"),
+                (
+                    "test_main.py",
+                    "import pytest\n@pytest.fixture\ndef foo() -> int:\n    return 1\nif input():\n    def test_bar(foo: int) -> None:\n        print(foo)\n",
+                ),
+            ],
+            "foo"
+        ),
+        r#"From test_main.py:3:5, test_main.py:6:18:
+test_main.py:3: def renamed() -> int:
+
+From test_main.py:7:15:
+test_main.py:6:     def test_bar(renamed: int) -> None:
+test_main.py:7:         print(renamed)
+"#,
+    );
+}
+
+// A test can assign to the parameter that requests a pytest fixture, which stays the same variable, also
+// if its name is that of a constant.
+#[test]
+fn test_rename_a_pytest_fixture_whose_parameter_a_test_assigns() {
+    for name in ["foo", "FOO"] {
+        let fixtures = format!(
+            "import pytest\n@pytest.fixture\ndef {name}() -> int:\n    return 1\ndef test_bar({name}: int) -> None:\n    {name} = {name} + 1\n    print({name})\n"
+        );
+        let other = format!("from fixtures import {name}\n");
+        assert_eq!(
+            rename_from_each_occurrence(
+                &[
+                    ("pytest.py", "def fixture(f): return f\n"),
+                    ("fixtures.py", &fixtures),
+                    ("other.py", &other),
+                ],
+                name
+            ),
+            r#"From fixtures.py:3:5, fixtures.py:5:14, fixtures.py:6:5, fixtures.py:6:11, fixtures.py:7:11, other.py:1:22:
+fixtures.py:3: def renamed() -> int:
+fixtures.py:5: def test_bar(renamed: int) -> None:
+fixtures.py:6:     renamed = renamed + 1
+fixtures.py:7:     print(renamed)
+other.py:1: from fixtures import renamed
+"#,
+        );
+    }
+}
+
+// Rename from a parameter or a read in the fixture's file changes the imports of the fixture too.
+// Bug: a parameter in another file that requests the fixture through an import keeps the old name, so
+// pytest does not find the fixture there.
+#[test]
+fn test_rename_a_pytest_fixture_that_another_file_imports() {
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                ("pytest.py", "def fixture(f): return f\n"),
+                (
+                    "fixtures.py",
+                    "import pytest\n@pytest.fixture\ndef foo() -> int:\n    return 1\n@pytest.fixture\ndef bar(foo: int) -> int:\n    return foo + 1\n",
+                ),
+                (
+                    "test_main.py",
+                    "from fixtures import bar, foo\ndef test_baz(foo: int, bar: int) -> None:\n    print(foo)\n",
+                ),
+            ],
+            "foo"
+        ),
+        r#"From fixtures.py:3:5, fixtures.py:6:9, fixtures.py:7:12, test_main.py:1:27:
+fixtures.py:3: def renamed() -> int:
+fixtures.py:6: def bar(renamed: int) -> int:
+fixtures.py:7:     return renamed + 1
+test_main.py:1: from fixtures import bar, renamed
+
+From test_main.py:2:14, test_main.py:3:11:
+test_main.py:2: def test_baz(renamed: int, bar: int) -> None:
+test_main.py:3:     print(renamed)
+"#,
+    );
+}
+
+// A call that passes a parameter by its name changes with the fixture that the parameter requests.
+// Bug: a call in another file keeps the old name.
+#[test]
+fn test_rename_a_pytest_fixture_whose_parameter_a_call_names() {
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                ("pytest.py", "def fixture(f): return f\n"),
+                (
+                    "test_main.py",
+                    "import pytest\n@pytest.fixture\ndef foo() -> int:\n    return 1\ndef test_bar(foo: int) -> None:\n    print(foo)\ndef test_baz() -> None:\n    test_bar(foo=2)\n",
+                ),
+                (
+                    "other.py",
+                    "from test_main import test_bar\ntest_bar(foo=3)\n",
+                ),
+            ],
+            "foo"
+        ),
+        r#"From test_main.py:3:5, test_main.py:5:14, test_main.py:6:11, test_main.py:8:14, other.py:2:10:
+test_main.py:3: def renamed() -> int:
+test_main.py:5: def test_bar(renamed: int) -> None:
+test_main.py:6:     print(renamed)
+test_main.py:8:     test_bar(renamed=2)
+"#,
+    );
+}
+
+// References and rename look for a parameter's fixture in the test's own module, without
+// following conftest files, so a fixture in a conftest file is not renamed with the parameters that
+// request it.
+#[test]
+fn test_rename_a_pytest_fixture_from_a_conftest_file() {
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                ("pytest.py", "def fixture(f): return f\n"),
+                (
+                    "conftest.py",
+                    "import pytest\n@pytest.fixture\ndef foo() -> int:\n    return 1\n",
+                ),
+                (
+                    "test_main.py",
+                    "def test_bar(foo: int) -> None:\n    print(foo)\n",
+                ),
+            ],
+            "foo"
+        ),
+        r#"From conftest.py:3:5:
+conftest.py:3: def renamed() -> int:
+
+From test_main.py:1:14, test_main.py:2:11:
+test_main.py:1: def test_bar(renamed: int) -> None:
+test_main.py:2:     print(renamed)
+"#,
+    );
+}
+
+// A fixture that a test class defines overrides the module's fixture of the same name for the
+// tests of the class.
+#[test]
+fn test_rename_a_pytest_fixture_overridden_in_a_test_class() {
+    assert_eq!(
+        rename_from_each_occurrence(
+            &[
+                ("pytest.py", "def fixture(f): return f\n"),
+                (
+                    "test_main.py",
+                    "import pytest\n@pytest.fixture\ndef foo() -> int:\n    return 1\nclass TestBar:\n    @pytest.fixture\n    def foo(self) -> int:\n        return 2\n    def test_baz(self, foo: int) -> None:\n        print(foo)\ndef test_qux(foo: int) -> None:\n    print(foo)\n",
+                ),
+            ],
+            "foo"
+        ),
+        r#"From test_main.py:3:5, test_main.py:11:14, test_main.py:12:11:
+test_main.py:3: def renamed() -> int:
+test_main.py:11: def test_qux(renamed: int) -> None:
+test_main.py:12:     print(renamed)
+
+From test_main.py:7:9, test_main.py:9:24, test_main.py:10:15:
+test_main.py:7:     def renamed(self) -> int:
+test_main.py:9:     def test_baz(self, renamed: int) -> None:
+test_main.py:10:         print(renamed)
+"#,
+    );
+}

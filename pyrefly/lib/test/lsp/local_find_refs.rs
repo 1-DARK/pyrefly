@@ -694,6 +694,8 @@ References:
         ^^^^
 9 | def test_data(data):
                   ^^^^
+10 |     assert data == 1
+                ^^^^
 "#
         .trim(),
         report.trim(),

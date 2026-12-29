@@ -94,6 +94,59 @@ DocumentHighlightKind::Read:
     );
 }
 
+/// From a read of a parameter that a test assigns, the highlights are those of the pytest fixture that
+/// the parameter requests.
+#[test]
+fn document_highlight_of_requested_pytest_fixture() {
+    let code = r#"
+import pytest
+
+@pytest.fixture
+def foo():
+    return 1
+
+def test_bar(foo):
+    foo = foo + 1
+    print(foo)
+#         ^
+
+def test_baz(foo):
+    print(foo)
+"#;
+    let report = get_batched_lsp_operations_report_allow_error(&[("main", code)], get_test_report);
+    assert_eq!(
+        r#"
+# main.py
+10 |     print(foo)
+               ^
+Highlights:
+DocumentHighlightKind::Write:
+5 | def foo():
+        ^^^
+DocumentHighlightKind::Write:
+8 | def test_bar(foo):
+                 ^^^
+DocumentHighlightKind::Write:
+9 |     foo = foo + 1
+        ^^^
+DocumentHighlightKind::Read:
+9 |     foo = foo + 1
+              ^^^
+DocumentHighlightKind::Read:
+10 |     print(foo)
+               ^^^
+DocumentHighlightKind::Write:
+13 | def test_baz(foo):
+                  ^^^
+DocumentHighlightKind::Read:
+14 |     print(foo)
+               ^^^
+"#
+        .trim(),
+        report.trim(),
+    );
+}
+
 #[test]
 fn document_highlight_includes_read_write_kind() {
     let code = r#"

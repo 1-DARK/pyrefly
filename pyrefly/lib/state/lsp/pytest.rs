@@ -11,6 +11,7 @@ use std::iter::once_with;
 
 use pyrefly_build::handle::Handle;
 use pyrefly_config::config::ConfigSource;
+use pyrefly_python::ast::Ast;
 use pyrefly_python::docstring::DocRanges;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_name::ModuleNameWithKind;
@@ -25,6 +26,7 @@ use vec1::Vec1;
 use crate::state::lsp::DefinitionMetadata;
 use crate::state::lsp::FindDefinitionItemWithDocstring;
 use crate::state::lsp::FindPreference;
+use crate::state::lsp::binding_at;
 use crate::state::pytest::find_pytest_fixture_definitions_for_parameter;
 use crate::state::pytest::find_pytest_fixture_parameter_references;
 use crate::state::pytest::is_directly_parametrized;
@@ -121,9 +123,8 @@ impl<'a> Transaction<'a> {
         let module_info = self.get_module_info(handle)?;
         let mut definitions: Vec<_> = matches
             .into_iter()
-            .filter(|fixture| {
-                !preference.follow_pytest_conftest || fixture.range != enclosing_function_range
-            })
+            // A fixture that requests its own name gets the one that it overrides.
+            .filter(|fixture| fixture.range != enclosing_function_range)
             .map(|fixture| FindDefinitionItemWithDocstring {
                 metadata: DefinitionMetadata::Variable(Some(SymbolKind::Function)),
                 definition_range: fixture.range,
@@ -206,14 +207,60 @@ impl<'a> Transaction<'a> {
         Vec1::try_from_vec(definitions).ok()
     }
 
-    /// Find local pytest test/fixture parameters that reference a fixture definition.
+    /// The pytest fixture that the definition at `range` requests, if it is a parameter that
+    /// requests one, or an assignment to such a parameter in the body of the test. In references and
+    /// rename, such a parameter stands for the fixture, so the fixture, the parameters that request
+    /// it and their reads are one set of references. As go-to-definition at the parameter does with
+    /// the preference of references and rename, this finds only a fixture of the parameter's module.
+    /// A parameter can request several, as a fixture and its override, and the first of them is the
+    /// one that the references of each start from.
+    pub(crate) fn requested_pytest_fixture(
+        &self,
+        handle: &Handle,
+        range: TextRange,
+    ) -> Option<FindDefinitionItemWithDocstring> {
+        let answers = self.get_answers(handle)?;
+        let bindings = answers.bindings();
+        // A module that does not import pytest has none.
+        bindings.pytest_info()?;
+        let name = Name::new(bindings.module().code_at(range));
+        if !bindings.is_parameter_definition(binding_at(bindings, &name, range)?) {
+            return None;
+        }
+        let range = self
+            .canonical_reference_range(handle, range, false)
+            .unwrap_or(range);
+        let mod_module = self.get_ast(handle)?;
+        let module_info = self.get_module_info(handle)?;
+        let covering_nodes = Ast::locate_node(&mod_module, range.start());
+        let identifier = Identifier::new(Name::new(module_info.code_at(range)), range);
+        let fixtures = self.pytest_fixture_definitions_for_parameter(
+            handle,
+            &identifier,
+            &covering_nodes,
+            FindPreference::default(),
+        )?;
+        let fixture = fixtures.first();
+        // The references of the fixture leave out a parameter of a test that is not directly in the
+        // module or in a class, so such a parameter stands for itself.
+        self.local_pytest_fixture_parameter_references(
+            handle,
+            &[fixture.definition_range],
+            &identifier.id,
+        )?
+        .contains(&range)
+        .then(|| fixture.clone())
+    }
+
+    /// Find local pytest test/fixture parameters that reference a fixture definition, which is one of
+    /// `definition_ranges`.
     ///
     /// This is only used after the regular reference path has found a definition. Modules without
     /// pytest metadata return before walking the AST.
     pub(crate) fn local_pytest_fixture_parameter_references(
         &self,
         handle: &Handle,
-        definition_range: TextRange,
+        definition_ranges: &[TextRange],
         expected_name: &Name,
     ) -> Option<Vec<TextRange>> {
         let mod_module = self.get_ast(handle)?;
@@ -222,7 +269,7 @@ impl<'a> Transaction<'a> {
         find_pytest_fixture_parameter_references(
             mod_module.as_ref(),
             bindings,
-            definition_range,
+            definition_ranges,
             expected_name,
         )
     }

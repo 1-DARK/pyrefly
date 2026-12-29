@@ -74,6 +74,13 @@ pub(crate) fn invert_boolean_code_actions(
     if definition.module.path() != module_info.path() {
         return None;
     }
+    // The action cannot invert the value that a pytest fixture returns.
+    if transaction
+        .requested_pytest_fixture(handle, definition.definition_range)
+        .is_some()
+    {
+        return None;
+    }
     let references = transaction.local_references_from_definition(
         handle,
         definition.metadata.clone(),

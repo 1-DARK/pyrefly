@@ -4889,6 +4889,27 @@ def foo():
     assert_eq!(expected.trim(), updated.trim());
 }
 
+/// The action cannot invert the value that a pytest fixture returns.
+#[test]
+fn invert_boolean_rejects_requested_pytest_fixture() {
+    let code = r#"
+import pytest
+@pytest.fixture
+def foo() -> bool:
+    return True
+def test_bar(foo: bool) -> None:
+    foo = False
+    assert not foo
+def test_baz(foo: bool) -> None:
+    assert foo
+"#;
+    // The reads in `test_bar` and `test_baz`.
+    for n in [4, 6] {
+        let selection = find_nth_range(code, "foo", n);
+        assert_no_invert_boolean_action_allow_errors(code, selection);
+    }
+}
+
 #[test]
 fn invert_boolean_inverts_unary_not_assignment_value() {
     let code = r#"

@@ -5968,13 +5968,6 @@ impl<'a> Transaction<'a> {
             ]
             .concat(),
         };
-        if let Some(pytest_references) = self.local_pytest_fixture_parameter_references(
-            handle,
-            definition_range,
-            definition_name,
-        ) {
-            references.extend(pytest_references);
-        }
         if let Some(answers) = self.get_answers(handle) {
             let bindings = answers.bindings();
             let key = Key::Definition(ShortIdentifier::from_text_range(definition_range));
@@ -6157,6 +6150,13 @@ impl<'a> Transaction<'a> {
         options: ReferenceOptions,
         dispatch_ancestors: Option<&HashSet<Class>>,
     ) -> Option<Vec<TextRange>> {
+        if options.include_reassignments
+            && handle.path() == module.path()
+            && let Some(fixture) = self.requested_pytest_fixture(handle, definition_range)
+        {
+            definition_metadata = fixture.metadata;
+            definition_range = fixture.definition_range;
+        }
         let requested_range = definition_range;
         if handle.path() == module.path() {
             let canonical_range = options
@@ -6243,13 +6243,52 @@ impl<'a> Transaction<'a> {
                 dispatch_ancestors,
             ));
         }
+        let mut parameters = Vec::new();
+        if is_parameter_definition {
+            parameters.push(definition_range);
+        }
+        // A pytest fixture can be one of several declarations of its name.
+        let declarations = || {
+            options
+                .include_reassignments
+                .then(|| self.declaration_group(handle, definition_range, options.alias_imports))
+                .flatten()
+                .map_or_else(|| vec![definition_range], |(_, declarations)| declarations)
+        };
+        if !is_external
+            && self
+                .get_answers(handle)
+                .is_some_and(|answers| answers.bindings().pytest_info().is_some())
+            && let Some(fixture_parameters) = self.local_pytest_fixture_parameter_references(
+                handle,
+                &declarations(),
+                &definition_name,
+            )
+        {
+            references.extend(&fixture_parameters);
+            // A test reads the fixture's value through the parameter that requests it, so the
+            // parameter's references are the fixture's too, unless the search is for one definition:
+            // a call of the value is not a call of the fixture.
+            if options.include_reassignments {
+                references.extend(fixture_parameters.iter().flat_map(|parameter| {
+                    self.local_variable_references_from_local_definition(
+                        handle,
+                        *parameter,
+                        &definition_name,
+                        options,
+                    )
+                    .unwrap_or_default()
+                }));
+                parameters = fixture_parameters;
+            }
+        }
         // Only callable parameters need an AST scan for keyword arguments.
         // Constructor keywords that refer to class fields use the attribute index.
-        if is_parameter_definition {
-            references.extend(self.keyword_argument_references_from_parameter_definition(
+        if !parameters.is_empty() {
+            references.extend(self.keyword_argument_references_from_parameter_definitions(
                 handle,
                 module,
-                definition_range,
+                &parameters,
                 &definition_name,
             ));
         }
@@ -6479,24 +6518,26 @@ impl<'a> Transaction<'a> {
         results
     }
 
-    fn keyword_argument_references_from_parameter_definition(
+    fn keyword_argument_references_from_parameter_definitions(
         &self,
         handle: &Handle,
         definition_module: &Module,
-        definition_range: TextRange,
+        definition_ranges: &[TextRange],
         expected_name: &Name,
     ) -> Vec<TextRange> {
         let keywords = self.collect_local_keyword_arguments_by_name(handle, expected_name);
         if keywords.is_empty() {
             return Vec::new();
         }
-        let declarations = if handle.path() == definition_module.path()
-            && let Some((_, declarations)) = self.declaration_group(handle, definition_range, false)
-        {
-            declarations
-        } else {
-            vec![definition_range]
-        };
+        let declarations: Vec<TextRange> = definition_ranges
+            .iter()
+            .flat_map(|range| {
+                (handle.path() == definition_module.path())
+                    .then(|| self.declaration_group(handle, *range, false))
+                    .flatten()
+                    .map_or_else(|| vec![*range], |(_, declarations)| declarations)
+            })
+            .collect();
         let parsed = ParsedModules::default();
         keywords
             .into_iter()
@@ -7357,20 +7398,26 @@ fn canonical_reference_definition_impl<T: RdepTransaction>(
 fn find_global_references_by_handle_impl<T: RdepTransaction>(
     transaction: &mut T,
     sys_info: SysInfo,
-    definition_kind: DefinitionMetadata,
-    definition: TextRangeWithModule,
+    mut definition_kind: DefinitionMetadata,
+    mut definition: TextRangeWithModule,
     options: ReferenceOptions,
 ) -> Result<SmallMap<Handle, Vec<TextRange>>, Cancelled> {
+    let handle = Handle::new(
+        definition.module.name(),
+        definition.module.path().dupe(),
+        sys_info,
+    );
+    transaction.run_for_handles(slice::from_ref(&handle), Require::Everything)?;
+    if options.include_reassignments
+        && let Some(fixture) = transaction
+            .transaction()
+            .requested_pytest_fixture(&handle, definition.range)
+    {
+        definition_kind = fixture.metadata;
+        definition = TextRangeWithModule::new(fixture.module, fixture.definition_range);
+    }
     // The search starts from the source declaration and also searches its stub declaration, so
     // the results do not depend on which of the two the search starts from.
-    transaction.run_for_handles(
-        &[Handle::new(
-            definition.module.name(),
-            definition.module.path().dupe(),
-            sys_info,
-        )],
-        Require::Everything,
-    )?;
     let (definition, requested_interface) = match transaction
         .transaction()
         .find_paired_definition(sys_info, &definition)
