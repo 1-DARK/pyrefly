@@ -708,74 +708,34 @@ impl<'a> TypeDisplayContext<'a> {
         members: impl IntoIterator<Item = &'b Type>,
         output: &mut impl TypeOutput,
     ) -> fmt::Result {
-        let mut literal_idx = None;
+        // All literals are combined into a single `Literal[...]` at the position of the first one,
+        // which `None` marks. Example: int | Literal[1] | str | Literal[2] → int | Literal[1, 2] | str
         let mut literals = Vec::new();
-        let mut union_members: Vec<&Type> = Vec::new();
+        let mut union_members = Vec::new();
         // Track seen types to deduplicate (mainly to prettify types for functions with different names but the same signature)
         let mut seen_types = SmallSet::new();
-
         for t in members {
-            match t {
-                Type::Literal(lit) => {
-                    if literal_idx.is_none() {
-                        // First literal encountered: save this position in union_members.
-                        // All Literal types in the union will be combined into a single
-                        // "Literal[a, b, c]" output at this position for readability.
-                        // Example: int | Literal[1] | str | Literal[2] → int | Literal[1, 2] | str
-                        literal_idx = Some(union_members.len());
-                        // Insert a placeholder since we don't know all literals yet.
-                        // When outputting (line 505), we check `if i == idx` to detect this
-                        // placeholder position and output the combined literal instead.
-                        union_members.push(&Type::None);
-                    }
-                    literals.push(&lit.value)
+            if let Type::Literal(lit) = t {
+                if literals.is_empty() {
+                    union_members.push(None);
                 }
-                t if self.needs_parens_in_sequence(t) => {
-                    // These types need parentheses in union context
-                    let mut temp = String::new();
-                    {
-                        use std::fmt::Write;
-                        let temp_formatter = Fmt(|f| {
-                            let mut temp_output = DisplayOutput::new(self, f);
-                            self.fmt_helper_generic(t, false, &mut temp_output)
-                        });
-                        write!(&mut temp, "({})", temp_formatter).ok();
-                    }
-                    // Only add if we haven't seen this type string before
-                    if seen_types.insert(temp) {
-                        union_members.push(t);
-                    }
-                }
-                _ => {
-                    // Format the type to a string for deduplication
-                    let mut temp = String::new();
-                    {
-                        use std::fmt::Write;
-                        let temp_formatter = Fmt(|f| {
-                            let mut temp_output = DisplayOutput::new(self, f);
-                            self.fmt_helper_generic(t, false, &mut temp_output)
-                        });
-                        write!(&mut temp, "{}", temp_formatter).ok();
-                    }
-                    // Only add if we haven't seen this type string before
-                    if seen_types.insert(temp) {
-                        union_members.push(t);
-                    }
-                }
+                literals.push(&lit.value);
+            } else if seen_types.insert(self.display_internal(t).to_string()) {
+                union_members.push(Some(t));
             }
         }
-
-        // If we found literals, create a combined Literal type and replace the placeholder
-        if let Some(idx) = literal_idx {
-            // We need to format the combined Literal manually since it's not a real Type
-            // but a special formatting construct
-            for (i, t) in union_members.iter().enumerate() {
-                if i > 0 {
-                    output.write_str(" | ")?;
+        for (i, t) in union_members.into_iter().enumerate() {
+            if i > 0 {
+                output.write_str(" | ")?;
+            }
+            match t {
+                Some(t) if self.needs_parens_in_sequence(t) => {
+                    output.write_str("(")?;
+                    self.fmt_helper_generic(t, false, output)?;
+                    output.write_str(")")?;
                 }
-
-                if i == idx {
-                    // This is where the combined Literal goes
+                Some(t) => self.fmt_helper_generic(t, false, output)?,
+                None => {
                     let literal_qname = self.get_special_form_qname("Literal");
                     output.write_special_form("Literal", literal_qname)?;
                     output.write_str("[")?;
@@ -786,23 +746,10 @@ impl<'a> TypeDisplayContext<'a> {
                         output.write_lit(lit)?;
                     }
                     output.write_str("]")?;
-                } else {
-                    // Regular union member - use helper for just this one
-                    let needs_parens = self.needs_parens_in_sequence(t);
-                    if needs_parens {
-                        output.write_str("(")?;
-                    }
-                    self.fmt_helper_generic(t, false, output)?;
-                    if needs_parens {
-                        output.write_str(")")?;
-                    }
                 }
             }
-            Ok(())
-        } else {
-            // No literals, just use the helper directly
-            self.fmt_type_sequence(union_members, " | ", true, output)
         }
+        Ok(())
     }
 
     /// Write a fully-qualified function name (e.g. `module.Class.func`) to the output.
