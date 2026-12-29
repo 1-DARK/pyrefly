@@ -38,6 +38,7 @@ use crate::binding::binding::KeyClassField;
 use crate::binding::binding::UnpackedPosition;
 use crate::binding::bindings::Bindings;
 use crate::lsp::wasm::hover::format_parameter_docs;
+use crate::lsp::wasm::signature_help::CallSignature;
 use crate::state::annotation_renderer::AnnotationRenderer;
 use crate::state::lsp::AllOffPartial;
 use crate::state::lsp::AnnotationKind;
@@ -508,62 +509,51 @@ impl<'a> Transaction<'a> {
             let function_calls = Self::collect_function_calls_from_ast(mod_module);
 
             for call in function_calls {
-                if let Some(answers) = self.get_answers(handle) {
-                    let callee_type = if let Some((overloads, chosen_idx)) =
-                        answers.get_all_overload_trace(call.arguments.range)
-                    {
-                        // If we have overload information, use the chosen overload
-                        overloads
-                            .get(chosen_idx.unwrap_or_default())
-                            .map(|c| Type::Callable(Box::new(c.callable.clone())))
-                    } else {
-                        // Otherwise, try to get the type of the callee directly
-                        self.get_type_trace(handle, call.func.range())
-                    };
-
-                    if let Some(params) = callee_type
-                        .map(|ty| self.coerce_type_to_callable(handle, ty))
-                        .and_then(Self::normalize_singleton_function_type_into_params)
-                    {
-                        for (arg_idx, arg) in call.arguments.args.iter().enumerate() {
-                            // Account for keyword arguments omitted from `args`, including
-                            // malformed calls while an inlay edit is being applied.
-                            let positional_arg_idx = arg_idx
-                                + call
-                                    .arguments
-                                    .keywords
-                                    .iter()
-                                    .filter(|kw| kw.range().start() < arg.range().start())
-                                    .count();
-                            // Skip keyword arguments - they already show their parameter name.
-                            let is_keyword_arg = call
+                if let Some((signatures, chosen)) =
+                    self.call_signatures(handle, call.func.range(), call.arguments.range)
+                    && let Some(params) = signatures
+                        .into_iter()
+                        .nth(chosen.unwrap_or_default())
+                        .and_then(CallSignature::argument_params)
+                {
+                    for (arg_idx, arg) in call.arguments.args.iter().enumerate() {
+                        // Account for keyword arguments omitted from `args`, including
+                        // malformed calls while an inlay edit is being applied.
+                        let positional_arg_idx = arg_idx
+                            + call
                                 .arguments
                                 .keywords
                                 .iter()
-                                .any(|kw| kw.value.range() == arg.range());
+                                .filter(|kw| kw.range().start() < arg.range().start())
+                                .count();
+                        // Skip keyword arguments - they already show their parameter name.
+                        let is_keyword_arg = call
+                            .arguments
+                            .keywords
+                            .iter()
+                            .any(|kw| kw.value.range() == arg.range());
 
-                            if !is_keyword_arg
-                                && let Some(param_match) = Self::param_name_for_positional_argument(
-                                    &params,
-                                    positional_arg_idx,
-                                )
-                                && !param_match.is_vararg_repeat
-                                && param_match.name.as_str() != "self"
-                                && param_match.name.as_str() != "__self"
-                                && param_match.name.as_str() != "cls"
-                                && param_match.name.as_str() != "_cls"
-                                && !Self::inlay_hint_is_redundant(arg, &param_match)
-                            {
-                                param_hints.push((
-                                    arg.range().start(),
-                                    format!("{}= ", param_match.display_name()),
-                                    ParameterHint {
-                                        callee_start: call.func.range().start().to_u32(),
-                                        callee_end: call.func.range().end().to_u32(),
-                                        name: param_match.name.clone(),
-                                    },
-                                ));
-                            }
+                        if !is_keyword_arg
+                            && let Some(param_match) = Self::param_name_for_positional_argument(
+                                &params,
+                                positional_arg_idx,
+                            )
+                            && !param_match.is_vararg_repeat
+                            && param_match.name.as_str() != "self"
+                            && param_match.name.as_str() != "__self"
+                            && param_match.name.as_str() != "cls"
+                            && param_match.name.as_str() != "_cls"
+                            && !Self::inlay_hint_is_redundant(arg, &param_match)
+                        {
+                            param_hints.push((
+                                arg.range().start(),
+                                format!("{}= ", param_match.display_name()),
+                                ParameterHint {
+                                    callee_start: call.func.range().start().to_u32(),
+                                    callee_end: call.func.range().end().to_u32(),
+                                    name: param_match.name.clone(),
+                                },
+                            ));
                         }
                     }
                 }

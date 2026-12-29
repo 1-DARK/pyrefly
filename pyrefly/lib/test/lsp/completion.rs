@@ -3128,6 +3128,31 @@ Completion Results:
 }
 
 #[test]
+fn kwargs_completion_leaves_out_a_receiver_of_any_name() {
+    let code = r#"
+class Foo:
+    def __init__(this, x: int, y: str): ...
+
+Foo(
+#   ^
+"#;
+    let report =
+        get_batched_lsp_operations_report_allow_error(&[("main", code)], get_default_test_report());
+    assert_eq!(
+        r#"
+# main.py
+5 | Foo(
+        ^
+Completion Results:
+- (Variable) x=: int
+- (Variable) y=: str
+"#
+        .trim(),
+        report.trim(),
+    );
+}
+
+#[test]
 fn completion_django_annotate_includes_extra_attribute() {
     let code = r#"
 from django.db import models

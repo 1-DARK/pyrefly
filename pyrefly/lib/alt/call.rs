@@ -73,7 +73,6 @@ use crate::alt::answers::AttributeReferenceKind;
 use crate::alt::answers::LookupAnswer;
 use crate::alt::answers::OverloadTrace;
 use crate::alt::answers::OverloadedCallee;
-use crate::alt::answers::TraceReceiver;
 use crate::alt::answers::TraceSideEffects;
 use crate::alt::answers_solver::AnswersSolver;
 use crate::alt::attr::NoAccessReason;
@@ -252,12 +251,12 @@ struct AcceptedIntersectionCall {
 pub(crate) struct TargetWithTParams<T>(pub(crate) Option<Arc<TParams>>, pub(crate) T);
 
 impl TargetWithTParams<Function> {
-    pub(crate) fn trace(&self, receiver: TraceReceiver) -> OverloadTrace {
+    pub(crate) fn trace(&self, has_receiver: bool) -> OverloadTrace {
         let Self(tparams, function) = self;
         OverloadTrace::new(
             function.signature.clone(),
             tparams.clone(),
-            receiver,
+            has_receiver,
             function.metadata.kind.func_def_id_arc(),
         )
     }
@@ -313,14 +312,11 @@ impl CallTarget {
     /// The signature of a target that has exactly one, for IDE services.
     fn single_signature(&self) -> Option<OverloadedCallee> {
         let callable = match self {
-            Self::Function(target) => target.trace(TraceReceiver::Unknown),
-            Self::BoundMethod(_, target) => target.trace(TraceReceiver::Present),
-            Self::Callable(TargetWithTParams(tparams, callable)) => OverloadTrace::new(
-                callable.clone(),
-                tparams.clone(),
-                TraceReceiver::Unknown,
-                None,
-            ),
+            Self::Function(target) => target.trace(false),
+            Self::BoundMethod(_, target) => target.trace(true),
+            Self::Callable(TargetWithTParams(tparams, callable)) => {
+                OverloadTrace::new(callable.clone(), tparams.clone(), false, None)
+            }
             _ => return None,
         };
         Some(OverloadedCallee::Resolved { callable })
@@ -1977,9 +1973,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     );
                 }
                 let new_callee = ctor_targs.callee.take().map(|mut new_callee| {
-                    // `cls` is an argument of the call above, so the signatures still have it.
+                    // `cls` is an argument of the call above, but not of the constructor call.
                     new_callee.for_each_signature_mut(&mut |signature| {
-                        signature.receiver = TraceReceiver::Present;
+                        signature.has_receiver = true;
                     });
                     new_callee
                 });
@@ -2212,11 +2208,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ) -> Box<OverloadedCallee> {
         init.for_each_signature_mut(&mut |signature| {
             if signature.callable.ret.is_none() {
-                signature.callable.ret = match signature.receiver {
-                    TraceReceiver::Present => signature.callable.get_first_param().cloned(),
-                    TraceReceiver::Unknown | TraceReceiver::Stripped => None,
-                }
-                .unwrap_or_else(|| self.heap.mk_class_type(cls.clone()));
+                signature.callable.ret = signature
+                    .callable
+                    .get_first_param()
+                    .filter(|_| signature.has_receiver)
+                    .cloned()
+                    .unwrap_or_else(|| self.heap.mk_class_type(cls.clone()));
             }
         });
         init
@@ -2795,7 +2792,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             &overload,
                             arguments_range,
                             true,
-                            TraceReceiver::Present,
+                            true,
                             ctor_targs.as_deref_mut(),
                         );
                         self.report_deprecated_overload(

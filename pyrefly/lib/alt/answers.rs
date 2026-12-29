@@ -288,22 +288,12 @@ impl VisitMut<Type> for Traces {
     }
 }
 
-/// Receiver information that a callable signature alone cannot preserve.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TraceReceiver {
-    /// The trace lacks binding information; the callee determines receiver handling.
-    Unknown,
-    /// The implicit receiver is still present in this bound-call signature.
-    Present,
-    /// Recovery has already removed the implicit receiver from the signature.
-    Stripped,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OverloadTrace {
     pub(crate) callable: Callable,
     tparams: Option<Arc<TParams>>,
-    pub(crate) receiver: TraceReceiver,
+    /// Whether the first parameter is the receiver, which is not an argument of the call.
+    pub(crate) has_receiver: bool,
     /// The function that declares the signature, whose docs describe the call. `None` if Pyrefly
     /// synthesizes the function, as the `__init__` of a dataclass, if the callee isn't a function,
     /// and for special methods, see `record_resolved_trace`.
@@ -314,13 +304,13 @@ impl OverloadTrace {
     pub(crate) fn new(
         callable: Callable,
         tparams: Option<Arc<TParams>>,
-        receiver: TraceReceiver,
+        has_receiver: bool,
         func_def_id: Option<Arc<FuncDefId>>,
     ) -> Self {
         Self {
             callable,
             tparams: tparams.filter(|tparams| !tparams.is_empty()),
-            receiver,
+            has_receiver,
             func_def_id,
         }
     }
@@ -342,7 +332,7 @@ impl OverloadTrace {
         let params = match params.items() {
             // `*args` takes the receiver and also the arguments after it.
             params @ [Param::Varargs(..), ..] => params,
-            [_, rest @ ..] if self.receiver == TraceReceiver::Present => rest,
+            [_, rest @ ..] if self.has_receiver => rest,
             params => params,
         };
         params.len() == 2 && params_are_gradual_variadic(params)
@@ -2422,15 +2412,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         if self.traces_at(loc)
             && let Some(callable) = ty.clone().to_callable()
         {
-            let receiver = if matches!(ty, Type::BoundMethod(_)) {
-                TraceReceiver::Present
-            } else {
-                TraceReceiver::Unknown
-            };
+            let has_receiver = matches!(ty, Type::BoundMethod(_));
             self.record_callee(
                 loc,
                 OverloadedCallee::Resolved {
-                    callable: OverloadTrace::new(callable, None, receiver, None),
+                    callable: OverloadTrace::new(callable, None, has_receiver, None),
                 },
             );
         }

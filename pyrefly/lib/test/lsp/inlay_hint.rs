@@ -949,6 +949,78 @@ Foo(1, "a")
 }
 
 #[test]
+fn test_parameter_name_hints_leave_out_a_receiver_of_any_name() {
+    let code = r#"
+from typing import Self, overload
+
+class Foo:
+    def __init__(this, x: int) -> None: ...
+    def foo(this, x: int) -> None: ...
+    @overload
+    def bar(this, x: int) -> None: ...
+    @overload
+    def bar(this, x: str) -> None: ...
+    def bar(this, x) -> None: ...
+
+class Bar:
+    def __new__(klass, x: int) -> Self: ...
+
+foo = Foo(1)
+foo.foo(1)
+foo.bar(1)
+Bar(1)
+"#;
+    assert_eq!(parameter_name_hint_labels(code, false), vec!["x= "; 4]);
+}
+
+#[test]
+fn test_no_parameter_name_hints_when_the_overload_is_not_known() {
+    // The checker evaluates `cast` itself, so it doesn't choose an overload of the function.
+    let code = r#"
+from typing import cast
+
+cast(int, 1)
+"#;
+    assert_eq!(
+        parameter_name_hint_labels(code, false),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn test_parameter_name_hints_when_self_is_an_argument() {
+    // The first argument fills `self`, which gets no hint, and the second one fills `x`.
+    let code = r#"
+class Foo:
+    def foo(self, x: int) -> None: ...
+
+def bar(self: Foo, x: int) -> None: ...
+
+foo = Foo()
+Foo.foo(foo, 1)
+bar(foo, 1)
+"#;
+    let (handles, state) = mk_multi_file_state(&[("main", code)], Require::Exports, true);
+    let config = InlayHintConfig {
+        call_argument_names: AllOffPartial::All,
+        variable_types: false,
+        ..Default::default()
+    };
+    let hinted_arguments = state
+        .transaction()
+        .inlay_hints(handles.get("main").unwrap(), config, Default::default())
+        .unwrap()
+        .into_iter()
+        .map(|hint| {
+            let label: String = hint.label_parts.into_iter().map(|(text, _)| text).collect();
+            let argument = code[hint.position.to_usize()..].split([',', ')']).next();
+            format!("{label}{}", argument.unwrap())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(hinted_arguments, vec!["x= 1", "x= 1"]);
+}
+
+#[test]
 fn test_parameter_name_hint_after_keyword_argument() {
     let code = r#"
 def test(a: str, b: str) -> None:

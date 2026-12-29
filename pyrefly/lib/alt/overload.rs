@@ -62,7 +62,6 @@ use vec1::Vec1;
 
 use crate::alt::answers::LookupAnswer;
 use crate::alt::answers::OverloadedCallee;
-use crate::alt::answers::TraceReceiver;
 use crate::alt::answers_solver::AnswersSolver;
 use crate::alt::call::ConstructorTArgs;
 use crate::alt::call::TargetWithTParams;
@@ -390,10 +389,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // If we're constructing a class, its type arguments. A successful call will fill these in.
         mut ctor_targs: Option<&mut ConstructorTArgs>,
     ) -> (Type, Callable, OverloadTable, ArgMap) {
-        let (self_obj, trace_receiver) = match receiver {
-            OverloadReceiver::None => (None, TraceReceiver::Unknown),
-            OverloadReceiver::Bound(obj) => (Some(obj), TraceReceiver::Present),
-            OverloadReceiver::Stripped => (None, TraceReceiver::Stripped),
+        let is_receiver_rejected = matches!(receiver, OverloadReceiver::Stripped);
+        let self_obj = match receiver {
+            OverloadReceiver::None | OverloadReceiver::Stripped => None,
+            OverloadReceiver::Bound(obj) => Some(obj),
         };
         // There may be Expr values in args and keywords.
         // If we infer them for each overload, we may end up inferring them multiple times.
@@ -577,7 +576,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             closest_overload.func,
             arguments_range,
             matched,
-            trace_receiver,
+            self_obj.is_some(),
             ctor_targs,
         );
         if matched {
@@ -613,7 +612,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 closest_overload.argmap,
             )
         } else {
-            if trace_receiver == TraceReceiver::Stripped {
+            if is_receiver_rejected {
                 // The caller has reported that no overload accepts the receiver. What is left are
                 // errors inside of the arguments.
                 let values = args.iter().map(|arg| match arg {
@@ -666,7 +665,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         closest: &TargetWithTParams<Function>,
         range: TextRange,
         chosen: bool,
-        receiver: TraceReceiver,
+        has_receiver: bool,
         ctor_targs: Option<&mut ConstructorTArgs>,
     ) {
         // Guard on the trace sink before building the (per-signature cloned) traces, which
@@ -675,8 +674,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             return;
         }
         let callee = OverloadedCallee::Candidates {
-            all: overloads.iter().map(|x| x.trace(receiver)).collect(),
-            closest: closest.trace(receiver),
+            all: overloads.iter().map(|x| x.trace(has_receiver)).collect(),
+            closest: closest.trace(has_receiver),
             is_closest_chosen: chosen,
         };
         match ctor_targs {

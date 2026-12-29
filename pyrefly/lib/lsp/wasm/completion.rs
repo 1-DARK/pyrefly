@@ -518,17 +518,10 @@ impl Transaction<'_> {
             ..
         }) = call_info
         {
-            let callables = self.filter_compatible_overloads(
-                handle,
-                callables
-                    .into_iter()
-                    .map(|signature| signature.callable)
-                    .collect(),
-                &provided_arg_ranges,
-            );
-            for callable in callables {
-                if let Some(params) = Self::normalize_singleton_function_type_into_params(callable)
-                {
+            let callables =
+                self.filter_compatible_overloads(handle, callables, &provided_arg_ranges);
+            for signature in callables {
+                if let Some(params) = signature.argument_params() {
                     for param in params {
                         match param {
                             Param::Pos(name, ty, _)

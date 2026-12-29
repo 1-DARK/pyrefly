@@ -44,18 +44,44 @@ use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
 use vec1::Vec1;
 
-use crate::alt::answers::TraceReceiver;
+use crate::alt::answers::OverloadTrace;
 use crate::lsp::wasm::hover::func_def_doc_ranges;
 use crate::state::lsp::FindPreference;
 use crate::state::state::Transaction;
 
 /// A call signature with receiver information that its type alone cannot express.
+#[derive(Clone)]
 pub(crate) struct CallSignature {
     pub(crate) callable: Type,
-    pub(crate) receiver: TraceReceiver,
+    /// Whether the first parameter is the receiver, which is not an argument of the call.
+    has_receiver: bool,
     /// The function that declares this signature, whose own docs take precedence over the callee
     /// docs. `None` if only the type of the callee is known, or if no function declares it.
     pub(crate) function: Option<Arc<FuncDefId>>,
+}
+
+impl CallSignature {
+    fn from_trace(trace: OverloadTrace) -> Self {
+        Self {
+            callable: Type::Callable(Box::new(trace.callable)),
+            has_receiver: trace.has_receiver,
+            function: trace.func_def_id,
+        }
+    }
+
+    /// The parameters that the arguments of the call can fill. `None` if the signature has no
+    /// list of parameters.
+    pub(crate) fn argument_params(self) -> Option<Vec<Param>> {
+        let Params::List(params) = self.callable.to_callable()?.params else {
+            return None;
+        };
+        let mut params = params.into_items();
+        // `*args` takes the receiver and also the arguments after it.
+        if self.has_receiver && !matches!(params.first(), None | Some(Param::Varargs(..))) {
+            params.remove(0);
+        }
+        Some(params)
+    }
 }
 
 /// Information about a call site at the cursor position, returned by
@@ -230,65 +256,64 @@ impl Transaction<'_> {
                 gap_start = range.end();
             }
         }
-        let answers = self.get_answers(handle)?;
-        if let Some((overloads, chosen_overload_index)) =
-            answers.get_all_overload_trace(call_args_range)
+        let (mut callables, mut chosen_overload_index) =
+            self.call_signatures(handle, callee_range, call_args_range)?;
+        // If only the type of the callee is known and it is overloaded, expand it into multiple
+        // signatures, so that signature help displays each overload separately.
+        if let [
+            CallSignature {
+                callable: Type::Overload(overload),
+                ..
+            },
+        ] = callables.as_slice()
         {
-            let callables = overloads.into_map(|trace| CallSignature {
-                callable: Type::Callable(Box::new(trace.callable)),
-                receiver: trace.receiver,
-                function: trace.func_def_id,
-            });
-            Some(CallInfo {
-                callables,
-                chosen_overload_index,
-                active_argument,
-                callee_range,
-                provided_arg_ranges,
-            })
-        } else {
-            self.get_type_trace(handle, callee_range).map(|t| {
-                let coerced = self.coerce_type_to_callable(handle, t);
-                // If the coerced type is an Overload, expand it into multiple signatures
-                // so signature help displays each overload separately.
-                if let Type::Overload(overload) = coerced {
-                    let callables: Vec<CallSignature> = overload
-                        .signatures
-                        .into_iter()
-                        .map(|s| {
-                            let callable = s.as_type();
-                            CallSignature {
-                                function: callable
-                                    .toplevel_func_metadata()
-                                    .and_then(|metadata| metadata.kind.as_func_def_id())
-                                    .map(|id| Arc::new(*id)),
-                                callable,
-                                receiver: TraceReceiver::Unknown,
-                            }
-                        })
-                        .collect();
-                    CallInfo {
-                        callables,
-                        chosen_overload_index: None,
-                        active_argument,
-                        callee_range,
-                        provided_arg_ranges,
+            callables = overload
+                .signatures
+                .iter()
+                .map(|signature| {
+                    let callable = signature.as_type();
+                    CallSignature {
+                        function: callable
+                            .toplevel_func_metadata()
+                            .and_then(|metadata| metadata.kind.func_def_id_arc()),
+                        callable,
+                        has_receiver: false,
                     }
-                } else {
-                    CallInfo {
-                        callables: vec![CallSignature {
-                            callable: coerced,
-                            receiver: TraceReceiver::Unknown,
-                            function: None,
-                        }],
-                        chosen_overload_index: Some(0),
-                        active_argument,
-                        callee_range,
-                        provided_arg_ranges,
-                    }
-                }
-            })
+                })
+                .collect();
+            chosen_overload_index = None;
         }
+        Some(CallInfo {
+            callables,
+            chosen_overload_index,
+            active_argument,
+            callee_range,
+            provided_arg_ranges,
+        })
+    }
+
+    /// The signatures that the checker recorded for a call, one per overload, and the index of the
+    /// one it chose. For a call without a record, one signature with the type of the callee.
+    pub(crate) fn call_signatures(
+        &self,
+        handle: &Handle,
+        callee_range: TextRange,
+        arguments_range: TextRange,
+    ) -> Option<(Vec<CallSignature>, Option<usize>)> {
+        if let Some((overloads, chosen)) = self
+            .get_answers(handle)?
+            .get_all_overload_trace(arguments_range)
+        {
+            return Some((overloads.into_map(CallSignature::from_trace), chosen));
+        }
+        let callable =
+            self.coerce_type_to_callable(handle, self.get_type_trace(handle, callee_range)?);
+        let signature = CallSignature {
+            has_receiver: matches!(callable, Type::BoundMethod(_)),
+            callable,
+            function: None,
+        };
+        Some((vec![signature], Some(0)))
     }
 
     /// Filters a list of overloaded callables to only those whose positional
@@ -298,9 +323,9 @@ impl Transaction<'_> {
     pub(crate) fn filter_compatible_overloads(
         &self,
         handle: &Handle,
-        callables: Vec<Type>,
+        callables: Vec<CallSignature>,
         provided_arg_ranges: &[TextRange],
-    ) -> Vec<Type> {
+    ) -> Vec<CallSignature> {
         if provided_arg_ranges.is_empty() || callables.len() <= 1 {
             return callables;
         }
@@ -312,12 +337,9 @@ impl Transaction<'_> {
             return callables;
         }
 
-        let compatible: Vec<Type> = callables
-            .iter()
-            .filter(|callable| {
-                let Some(params) =
-                    Self::normalize_singleton_function_type_into_params((*callable).clone())
-                else {
+        let (compatible, incompatible): (Vec<_>, Vec<_>) =
+            callables.into_iter().partition(|signature| {
+                let Some(params) = signature.clone().argument_params() else {
                     return true; // Can't analyze — keep it
                 };
                 arg_types.iter().enumerate().all(|(i, arg_type)| {
@@ -332,12 +354,10 @@ impl Transaction<'_> {
                     })
                     .unwrap_or(true)
                 })
-            })
-            .cloned()
-            .collect();
+            });
 
         if compatible.is_empty() {
-            callables
+            incompatible
         } else {
             compatible
         }
@@ -452,25 +472,6 @@ impl Transaction<'_> {
         Some(Docstring(docstring_range, module))
     }
 
-    pub(crate) fn normalize_singleton_function_type_into_params(type_: Type) -> Option<Vec<Param>> {
-        let callable = type_.to_callable()?;
-        if let Params::List(params_list) = callable.params {
-            if let Some(Param::PosOnly(Some(name), _, _) | Param::Pos(name, _, _)) =
-                params_list.items().first()
-                && (name.as_str() == "self"
-                    || name.as_str() == "__self"
-                    || name.as_str() == "cls"
-                    || name.as_str() == "_cls")
-            {
-                let mut params = params_list.into_items();
-                params.remove(0);
-                return Some(params);
-            }
-            return Some(params_list.into_items());
-        }
-        None
-    }
-
     pub(crate) fn active_parameter_index(
         params: &[Param],
         active_argument: &ActiveArgument,
@@ -491,12 +492,11 @@ impl Transaction<'_> {
         active_argument: &ActiveArgument,
         parameter_docs: Option<&HashMap<String, String>>,
         function_docstring: Option<&Docstring>,
-        consumes_receiver: bool,
+        has_receiver: bool,
     ) -> SignatureInformation {
         let mut display_type = type_.deterministic_printing();
 
-        // Binding consumes the receiver regardless of its parameter name.
-        if consumes_receiver {
+        if has_receiver {
             display_type.transform_toplevel_callable_signatures(|callable, _| {
                 if let Some(stripped) = callable.strip_first_param() {
                     *callable = stripped;
@@ -566,18 +566,12 @@ impl Transaction<'_> {
                 let function_docstring = self.function_docstring_for_callee(handle, callee_range);
                 let type_env = self.type_env(handle);
 
-                // Traces without receiver information fall back to the callee type.
-                let consumes_receiver = self
-                    .get_type_trace(handle, callee_range)
-                    .map(|ty| self.coerce_type_to_callable(handle, ty))
-                    .is_some_and(|ty| matches!(ty, Type::BoundMethod(_)));
-
                 let signatures = callables
                     .into_iter()
                     .map(
                         |CallSignature {
                              callable: t,
-                             receiver,
+                             has_receiver,
                              function,
                          }| {
                             // The docs of a method of `object` say nothing about the class that
@@ -598,18 +592,13 @@ impl Transaction<'_> {
                                 docs.extend(Self::parameter_docs_of(&doc_ranges, &module));
                                 docs
                             });
-                            let consumes_receiver = match receiver {
-                                TraceReceiver::Unknown => consumes_receiver,
-                                TraceReceiver::Present => true,
-                                TraceReceiver::Stripped => false,
-                            };
                             Self::create_signature_information(
                                 &type_env,
                                 t,
                                 &active_argument,
                                 own_parameter_docs.as_ref().or(parameter_docs.as_ref()),
                                 own_docstring.as_ref().or(function_docstring.as_ref()),
-                                consumes_receiver,
+                                has_receiver,
                             )
                         },
                     )

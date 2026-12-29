@@ -252,6 +252,27 @@ Expected Type: `int`
     );
 }
 
+#[test]
+fn test_expected_type_call_arg_after_receiver_of_any_name() {
+    let code = r#"
+class Foo:
+    def __init__(this, x: int) -> None: ...
+Foo(1)
+#   ^
+"#;
+    let report = get_batched_lsp_operations_report_allow_error(&[("main", code)], get_test_report);
+    assert_eq!(
+        r#"
+# main.py
+4 | Foo(1)
+        ^
+Expected Type: `int`
+"#
+        .trim(),
+        report.trim(),
+    );
+}
+
 // The cases below are checked through paths that do not (yet) record an
 // expected type, so they report `None`. They document the current coverage gap.
 
