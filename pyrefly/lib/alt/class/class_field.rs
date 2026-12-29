@@ -3575,14 +3575,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             && let Some(inherited_ty) = inherited_annotation
                 .as_ref()
                 .and_then(|ann| ann.ty.as_ref())
-            && !is_descriptor(inherited_ty)
+            && !inherited_ty.as_unions().iter().any(is_descriptor)
             && let ExprOrBinding::Expr(expr) = value
         {
             let field_ty = self.attribute_expr_infer(expr, None, name, &self.error_swallower());
             if is_descriptor(&field_ty) {
                 // The initializer installs a descriptor, whose instance contract is checked by the
                 // override check. An inherited annotation of what instances read cannot type the
-                // initializer, but one that names a descriptor type does, below.
+                // initializer, but one that includes a descriptor type does, below.
                 return (
                     self.attribute_expr_infer(expr, None, name, errors),
                     None,

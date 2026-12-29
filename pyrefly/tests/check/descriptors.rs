@@ -2542,15 +2542,19 @@ class D(Generic[T]):
 
 class Base:
     value: D[int] = D()
+    optional: D[int] | None = D()
 
 class Child(Base):
     value = D()
+    optional = D()
 
 class Wrong(Base):
     value = D[str]()  # E: `D[str]` is not assignable to attribute `value` with type `D[int]`
 
 assert_type(Child.value, D[int])
 assert_type(Child().value, int)
+assert_type(Child.optional, D[int] | None)
+assert_type(Child().optional, int | None)
 "#,
 );
 
