@@ -7,6 +7,7 @@
 
 //! Tests of the `State` object.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
@@ -19,9 +20,11 @@ use std::time::Duration;
 use dupe::Dupe;
 use pyrefly_build::handle::Handle;
 use pyrefly_build::module_resolver::DirEntryCache;
+use pyrefly_build::source_db::ConfigName;
 use pyrefly_build::source_db::LiveSourceDatabase;
 use pyrefly_build::source_db::ModuleEnumerator;
 use pyrefly_build::source_db::SourceDatabase;
+use pyrefly_build::source_db::Target;
 use pyrefly_build::source_db::map_db::MapDatabase;
 use pyrefly_config::config::ConfigFile;
 use pyrefly_config::config::ConfigSource;
@@ -40,14 +43,18 @@ use pyrefly_types::types::Type;
 use pyrefly_util::arc_id::ArcId;
 use pyrefly_util::display::DisplayWithCtx;
 use pyrefly_util::events::CategorizedEvents;
+use pyrefly_util::interned_path::InternedPath;
 use pyrefly_util::lock::Mutex;
 use pyrefly_util::prelude::SliceExt;
+use pyrefly_util::telemetry::TelemetrySourceDbRebuildInstanceStats;
 use pyrefly_util::thread_pool::TEST_THREAD_COUNT;
 use pyrefly_util::thread_pool::ThreadCount;
 use pyrefly_util::thread_pool::ThreadPool;
+use pyrefly_util::watch_pattern::WatchPattern;
 use ruff_python_ast::name::Name;
 use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
+use starlark_map::small_map::SmallMap;
 use starlark_map::small_set::SmallSet;
 use tempfile::TempDir;
 
@@ -536,6 +543,220 @@ fn test_use_shape_comments_and_stubs_config_reload() {
             "only comment diagnostics should follow the compatibility setting: {errors:?}"
         );
         state.commit_transaction(transaction, None);
+    }
+}
+
+/// Settings that decide what the steps of a module compute: each with two values, the source of a
+/// module, and how many errors the module has with each value.
+const STEP_SETTINGS: [(&str, [(&str, usize); 2], &str); 5] = [
+    (
+        "check-unannotated-defs",
+        [("true", 1), ("false", 0)],
+        "def f():\n    x: int = ''\n",
+    ),
+    (
+        "infer-return-types",
+        [("\"checked\"", 1), ("\"never\"", 0)],
+        "def f(x: int):\n    return x\ny: str = f(1)\n",
+    ),
+    (
+        "infer-with-first-use",
+        [("true", 1), ("false", 0)],
+        "x = []\nx.append(1)\ny: list[str] = x\n",
+    ),
+    (
+        "treat-all-caps-as-final",
+        [("true", 1), ("false", 0)],
+        "FOO = 1\nFOO = 2\n",
+    ),
+    // An ignored error is not looked for, so the module has none to show once it is enabled.
+    (
+        "errors.overlapping-overload",
+        [("\"ignore\"", 0), ("\"error\"", 1)],
+        "from typing import overload\n\
+         @overload\n\
+         def f(x: int) -> int: ...\n\
+         @overload\n\
+         def f(x: int) -> int: ...\n\
+         def f(x: int) -> int:\n    return x\n",
+    ),
+];
+
+// A change of a setting rebuilds the modules that it applies to, though neither their sources nor
+// anything they import changes.
+#[test]
+fn test_step_settings_config_reload() {
+    for (setting, values, code) in STEP_SETTINGS {
+        let root = TempDir::new().unwrap();
+        let source_path = root.path().join("main.py");
+        fs::write(&source_path, code).unwrap();
+        let state = State::new(default_config_finder(None), TEST_THREAD_COUNT);
+        let handle = Handle::new(
+            ModuleName::from_str("main"),
+            ModulePath::filesystem(source_path),
+            SysInfo::default(),
+        );
+        for (value, count) in values.into_iter().chain(values) {
+            fs::write(
+                root.path().join(ConfigFile::PYREFLY_FILE_NAME),
+                format!("skip-interpreter-query = true\n{setting} = {value}\n"),
+            )
+            .unwrap();
+            let mut transaction = state.new_committable_transaction(Require::Exports, None);
+            transaction.as_mut().invalidate_config();
+            transaction
+                .as_mut()
+                .run(&[handle.dupe()], Require::Errors, None);
+            let errors = transaction
+                .as_mut()
+                .get_errors([&handle])
+                .collect_display_errors();
+            assert_eq!(errors.len(), count, "{setting} = {value}: {errors:?}");
+            state.commit_transaction(transaction, None);
+        }
+    }
+}
+
+/// A build system whose target of each module `foo` has the config `foo`, the module's entry in
+/// `configs`.
+#[derive(Debug)]
+pub(crate) struct TargetConfigs {
+    pub(crate) modules: MapDatabase,
+    pub(crate) configs: Arc<Mutex<HashMap<String, serde_json::Value>>>,
+}
+
+impl TargetConfigs {
+    fn name(path: &Path) -> Option<String> {
+        Some(path.file_stem()?.to_str()?.to_owned())
+    }
+}
+
+impl SourceDatabase for TargetConfigs {
+    fn may_contain_module(&self, module: ModuleName) -> bool {
+        self.modules.may_contain_module(module)
+    }
+
+    fn lookup(
+        &self,
+        module: ModuleName,
+        origin: Option<&Path>,
+        style: Option<ModuleStyle>,
+    ) -> Option<ModulePath> {
+        self.modules.lookup(module, origin, style)
+    }
+
+    fn handle_from_module_path(&self, module_path: &ModulePath) -> Option<Handle> {
+        self.modules.handle_from_module_path(module_path)
+    }
+
+    fn as_live_source_database(&self) -> Option<&dyn LiveSourceDatabase> {
+        Some(self)
+    }
+}
+
+impl LiveSourceDatabase for TargetConfigs {
+    fn query_source_db(
+        &self,
+        _: SmallSet<InternedPath>,
+        _: bool,
+    ) -> (anyhow::Result<bool>, TelemetrySourceDbRebuildInstanceStats) {
+        (Ok(true), TelemetrySourceDbRebuildInstanceStats::default())
+    }
+
+    fn get_paths_to_watch(&self) -> SmallSet<WatchPattern> {
+        SmallSet::new()
+    }
+
+    fn get_target(&self, _: Option<&Path>) -> Option<Target> {
+        Some(Target::from_string("//foo:bar".to_owned()))
+    }
+
+    fn get_generated_files(&self) -> SmallSet<InternedPath> {
+        SmallSet::new()
+    }
+
+    fn get_target_root(&self, _: Option<&Path>) -> Option<PathBuf> {
+        None
+    }
+
+    fn get_target_config_name(&self, origin: Option<&Path>) -> Option<ConfigName> {
+        serde_json::from_value(serde_json::Value::String(Self::name(origin?)?)).ok()
+    }
+
+    fn get_default_config_name(&self) -> Option<ConfigName> {
+        None
+    }
+
+    fn get_config(&self, name: &ConfigName) -> Option<serde_json::Value> {
+        self.configs.lock().get(&name.to_string()).cloned()
+    }
+
+    fn get_config_names(&self) -> Vec<ConfigName> {
+        self.configs
+            .lock()
+            .keys()
+            .filter_map(|name| serde_json::from_value(serde_json::Value::String(name.clone())).ok())
+            .collect()
+    }
+}
+
+// A reload of the build system can change the settings of a module without replacing its config.
+#[test]
+fn test_step_settings_build_system_reload() {
+    for (setting, values, code) in STEP_SETTINGS {
+        let target_config = |value: &str| {
+            let value: serde_json::Value = serde_json::from_str(value).unwrap();
+            let config = setting
+                .rsplit('.')
+                .fold(value, |value, key| serde_json::json!({key: value}));
+            HashMap::from([("main".to_owned(), config)])
+        };
+        let configs = Arc::new(Mutex::new(target_config(values[0].0)));
+        let mut config = ConfigFile::default();
+        config.python_environment.set_empty_to_default();
+        config.interpreters.skip_interpreter_query = true;
+        let sys_info = config.get_sys_info();
+        let mut modules = MapDatabase::new(sys_info.dupe());
+        let path = PathBuf::from("main.py");
+        let handle = Handle::new(
+            ModuleName::from_str("main"),
+            ModulePath::memory(path.clone()),
+            sys_info,
+        );
+        modules.insert(handle.module(), handle.path().dupe());
+        config.source_db = Some(ArcId::new(Box::new(TargetConfigs {
+            modules,
+            configs: configs.dupe(),
+        })));
+        config.configure();
+        let config = ArcId::new(config);
+        let state = State::new(ConfigFinder::new_constant(config.dupe()), TEST_THREAD_COUNT);
+        let mut memory = vec![(
+            path,
+            Some(Arc::new(FileContents::from_source(code.to_owned()))),
+        )];
+        for (value, count) in values.into_iter().chain(values) {
+            *configs.lock() = target_config(value);
+            ConfigFile::query_source_db(
+                &SmallMap::from_iter([(config.dupe(), SmallSet::new())]),
+                true,
+                None,
+            );
+            let mut transaction = state.new_committable_transaction(Require::Exports, None);
+            transaction.as_mut().set_memory(std::mem::take(&mut memory));
+            transaction
+                .as_mut()
+                .invalidate_find_for_configs(SmallSet::from_iter([config.dupe()]));
+            transaction
+                .as_mut()
+                .run(&[handle.dupe()], Require::Errors, None);
+            let errors = transaction
+                .as_mut()
+                .get_errors([&handle])
+                .collect_display_errors();
+            assert_eq!(errors.len(), count, "{setting} = {value}: {errors:?}");
+            state.commit_transaction(transaction, None);
+        }
     }
 }
 

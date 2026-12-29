@@ -39,7 +39,6 @@ use pyrefly_build::handle::ImporterEnvironment;
 use pyrefly_build::module_resolver::DirEntryCache;
 use pyrefly_config::config::ConfigFile;
 use pyrefly_config::environment::environment::PythonEnvironment;
-use pyrefly_config::error::ErrorDisplayConfig;
 use pyrefly_config::finder::ConfigError;
 use pyrefly_config::finder::ConfigFinder;
 use pyrefly_graph::index::Idx;
@@ -186,6 +185,7 @@ use crate::state::steps::ParsedModule;
 use crate::state::steps::PysaContext;
 use crate::state::steps::ReadToken;
 use crate::state::steps::Step;
+use crate::state::steps::StepSettings;
 use crate::state::subscriber::Subscriber;
 
 /// Tracks fine-grained dependency on a single exported name.
@@ -938,6 +938,8 @@ struct ModuleData {
     django_model_modules: Option<Vec<ModuleName>>,
     /// The settings module read during solving. The outer option tracks whether it was read.
     django_settings_module: Option<Option<ModuleName>>,
+    /// The settings that the last computed step was computed with, if any step was.
+    settings: Option<StepSettings>,
 }
 
 #[derive(Debug)]
@@ -972,6 +974,8 @@ struct ModuleDataMut {
     django_model_modules: RwLock<Option<Vec<ModuleName>>>,
     /// The settings module read during solving. The outer option tracks whether it was read.
     django_settings_module: RwLock<Option<Option<ModuleName>>>,
+    /// The settings that the last computed step was computed with, if any step was.
+    settings: RwLock<Option<StepSettings>>,
 }
 
 impl ModuleData {
@@ -990,6 +994,7 @@ impl ModuleData {
             tensor_shapes: RwLock::new(self.tensor_shapes),
             django_model_modules: RwLock::new(self.django_model_modules.clone()),
             django_settings_module: RwLock::new(self.django_settings_module),
+            settings: RwLock::new(self.settings),
         }
     }
 }
@@ -1007,6 +1012,7 @@ impl ModuleDataMut {
             tensor_shapes: RwLock::new(None),
             django_model_modules: RwLock::new(None),
             django_settings_module: RwLock::new(None),
+            settings: RwLock::new(None),
         }
     }
 
@@ -1023,6 +1029,7 @@ impl ModuleDataMut {
             tensor_shapes,
             django_model_modules,
             django_settings_module,
+            settings,
         } = self;
         ModuleData {
             handle,
@@ -1034,6 +1041,17 @@ impl ModuleDataMut {
             tensor_shapes: tensor_shapes.into_inner(),
             django_model_modules: django_model_modules.into_inner(),
             django_settings_module: django_settings_module.into_inner(),
+            settings: settings.into_inner(),
+        }
+    }
+
+    /// Mark the module for a rebuild if `config` gives it other settings than the ones that its
+    /// steps were computed with.
+    fn rebuild_if_settings_changed(&self, config: &ConfigFile) {
+        if self.settings.read().is_some_and(|settings| {
+            settings != StepSettings::new(config, self.handle.path(), self.state.require())
+        }) {
+            self.state.set_dirty_deps();
         }
     }
 
@@ -2274,6 +2292,8 @@ impl<'a> Transaction<'a> {
             let tensor_shapes =
                 self.tensor_shapes_available(&config, &module_data.handle, Some(&self.timing));
             *module_data.tensor_shapes.write() = Some(tensor_shapes);
+            let settings = StepSettings::new(&config, module_data.handle.path(), require);
+            *module_data.settings.write() = Some(settings);
 
             let pysa_context = self
                 .data
@@ -2292,24 +2312,8 @@ impl<'a> Transaction<'a> {
                 uniques: &self.data.state.uniques,
                 stdlib: &stdlib,
                 lookup: &self.lookup(module_data),
-                check_unannotated_defs: config.check_unannotated_defs(module_data.handle.path()),
-                infer_return_types: config.infer_return_types(module_data.handle.path()),
-                class_decorator_behavior: config
-                    .class_decorator_behavior(module_data.handle.path()),
-                infer_with_first_use: config.infer_with_first_use(module_data.handle.path()),
+                settings,
                 tensor_shapes,
-                use_shape_comments_and_stubs: config.use_shape_comments_and_stubs(),
-                strict_partial_subtyping: config
-                    .strict_partial_subtyping(module_data.handle.path()),
-                legacy_overload_expansion: config
-                    .legacy_overload_expansion(module_data.handle.path()),
-                legacy_generator_send_type: config
-                    .legacy_generator_send_type(module_data.handle.path()),
-                treat_all_caps_as_final: config.treat_all_caps_as_final(module_data.handle.path()),
-                infer_param_types_from_docstring: config
-                    .infer_param_types_from_docstring(module_data.handle.path()),
-                reveal_type_qualified_names: config.reveal_type_qualified_names,
-                recursion_limit_config: config.recursion_limit_config(),
                 pysa_context,
                 cinderx_enabled: self.data.cinderx_reporter.is_some(),
                 timing: Some(&self.timing),
@@ -3401,19 +3405,7 @@ impl<'a> Transaction<'a> {
         for (handle, module_data) in self.data.updated_modules.iter_unordered() {
             let config2 = self.data.state.get_config(handle);
             if config2 != *module_data.config.read() {
-                // Execution-policy changes need fresh evidence even when import paths are unchanged.
-                if config2.use_shape_comments_and_stubs
-                    != module_data.config.read().use_shape_comments_and_stubs
-                    || (module_data.state.require().compute_errors()
-                        && config2.errors(handle.path()).overload_check_required()
-                            != module_data
-                                .config
-                                .read()
-                                .errors(handle.path())
-                                .overload_check_required())
-                {
-                    module_data.state.set_dirty_deps();
-                }
+                module_data.rebuild_if_settings_changed(&config2);
                 *module_data.config.write() = config2;
                 module_data.state.set_dirty_find();
                 dirty_set.insert(module_data.dupe());
@@ -3423,18 +3415,8 @@ impl<'a> Transaction<'a> {
             if self.data.updated_modules.get(handle).is_none() {
                 let config2 = self.data.state.get_config(handle);
                 if module_data.config != config2 {
-                    let rebuild_required = config2.use_shape_comments_and_stubs
-                        != module_data.config.use_shape_comments_and_stubs
-                        || (module_data.state.require.compute_errors()
-                            && config2.errors(handle.path()).overload_check_required()
-                                != module_data
-                                    .config
-                                    .errors(handle.path())
-                                    .overload_check_required());
                     let module_data = self.get_module(handle);
-                    if rebuild_required {
-                        module_data.state.set_dirty_deps();
-                    }
+                    module_data.rebuild_if_settings_changed(&config2);
                     *module_data.config.write() = config2;
                     module_data.state.set_dirty_find();
                     dirty_set.insert(module_data.dupe());
@@ -3480,7 +3462,10 @@ impl<'a> Transaction<'a> {
         // Then mark all handles under that config as dirty.
         let mut dirty_set = self.data.dirty.lock();
         for module_data in self.data.updated_modules.values() {
-            if configs.contains(&*module_data.config.read()) {
+            let config = module_data.config.read();
+            if configs.contains(&*config) {
+                // A build system can give a target other settings without replacing the config.
+                module_data.rebuild_if_settings_changed(&config);
                 module_data.state.set_dirty_find();
                 dirty_set.insert(module_data.dupe());
             }
@@ -3490,6 +3475,7 @@ impl<'a> Transaction<'a> {
                 && configs.contains(&module_data.config)
             {
                 let module_data = self.get_module(handle);
+                module_data.rebuild_if_settings_changed(&module_data.config.read());
                 module_data.state.set_dirty_find();
                 dirty_set.insert(module_data.dupe());
             }
@@ -4616,13 +4602,6 @@ impl<'a> LookupAnswer for TransactionHandle<'a> {
         let module = self.module_data.config.read().django_settings_module;
         *self.module_data.django_settings_module.write() = Some(module);
         module
-    }
-
-    fn error_display_config(&self) -> Arc<ErrorDisplayConfig> {
-        self.module_data
-            .config
-            .read()
-            .errors(self.module_data.handle.path())
     }
 
     fn needs_ignored_diagnostics(&self) -> bool {

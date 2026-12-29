@@ -33,7 +33,6 @@ use dupe::Dupe;
 use dupe::OptionDupedExt;
 use pyrefly_build::handle::Handle;
 use pyrefly_config::base::RecursionLimitConfig;
-use pyrefly_config::error::ErrorDisplayConfig;
 use pyrefly_graph::index::Idx;
 use pyrefly_python::module::Module;
 use pyrefly_python::module_key::ModuleKey;
@@ -1593,9 +1592,6 @@ pub(crate) trait LookupAnswer: Sized {
 
     /// Return the configured Django settings module and track configuration changes.
     fn django_settings_module(&self) -> Option<ModuleName>;
-
-    /// Resolved diagnostic policy of the module being solved, not its importer.
-    fn error_display_config(&self) -> Arc<ErrorDisplayConfig>;
 
     /// Whether an explicit consumer needs evidence from otherwise ignored diagnostics.
     fn needs_ignored_diagnostics(&self) -> bool;
