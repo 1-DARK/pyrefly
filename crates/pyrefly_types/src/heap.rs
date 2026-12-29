@@ -28,14 +28,12 @@ use crate::keywords::CallWithMetadata;
 use crate::keywords::KwCall;
 use crate::literal::LitStyle;
 use crate::module::ModuleType;
-use crate::param_spec::ParamSpec;
 use crate::quantified::Quantified;
 use crate::sentinel::Sentinel;
 use crate::shaped_array::IntTuple;
 use crate::special_form::SpecialForm;
 use crate::tuple::Tuple;
 use crate::type_var::TypeVar;
-use crate::type_var_tuple::TypeVarTuple;
 use crate::typed_dict::AnonymousTypedDictInner;
 use crate::types::AnyStyle;
 use crate::types::BoundMethod;
@@ -308,16 +306,6 @@ impl TypeHeap {
     /// Create a `Type::TypeVar` from a TypeVar.
     pub(crate) fn mk_type_var(&self, type_var: TypeVar) -> Type {
         Type::TypeVar(type_var)
-    }
-
-    /// Create a `Type::ParamSpec` from a ParamSpec.
-    pub(crate) fn mk_param_spec(&self, param_spec: ParamSpec) -> Type {
-        Type::ParamSpec(param_spec)
-    }
-
-    /// Create a `Type::TypeVarTuple` from a TypeVarTuple.
-    pub(crate) fn mk_type_var_tuple(&self, type_var_tuple: TypeVarTuple) -> Type {
-        Type::TypeVarTuple(type_var_tuple)
     }
 
     /// Create a `Type::SpecialForm` from a SpecialForm.

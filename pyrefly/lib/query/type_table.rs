@@ -17,7 +17,6 @@ use pyrefly_types::class::ClassType;
 use pyrefly_types::heap::TypeHeap;
 use pyrefly_types::quantified::Quantified;
 use pyrefly_types::quantified::QuantifiedKind;
-use pyrefly_types::quantified::TypeVarLike;
 use pyrefly_types::tuple::Tuple;
 use pyrefly_types::type_alias::TypeAliasData;
 use pyrefly_types::type_var::Restriction;
@@ -392,16 +391,6 @@ pub(super) fn type_to_indexed_shape(
                 bounds,
             )
         }
-        Type::ParamSpec(param_spec) => insert_indexed_type_variable(
-            table,
-            param_spec.name(&context.type_env).to_string(),
-            Vec::new(),
-        ),
-        Type::TypeVarTuple(type_var_tuple) => insert_indexed_type_variable(
-            table,
-            type_var_tuple.name(&context.type_env).to_string(),
-            Vec::new(),
-        ),
         Type::ElementOfTypeVarTuple(quantified) => {
             insert_indexed_type_variable(table, quantified.name().to_string(), Vec::new())
         }

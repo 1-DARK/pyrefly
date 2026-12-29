@@ -2935,17 +2935,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Type::UntypedAlias(ta) => self.as_attribute_base1(self.untype_alias(&ta), acc),
             Type::QuantifiedValue(q) => acc.push(AttributeBase1::QuantifiedValue(q)),
             Type::Module(module) => acc.push(AttributeBase1::Module(module)),
-            Type::TypeVar(_) => acc.push(AttributeBase1::ClassInstance(
-                self.stdlib.type_var().clone(),
+            Type::TypeVar(t) => acc.push(AttributeBase1::ClassInstance(
+                t.kind().class_type(self.stdlib).clone(),
             )),
             Type::Sentinel(_) => acc.push(AttributeBase1::ClassInstance(
                 self.stdlib.sentinel().clone(),
-            )),
-            Type::ParamSpec(_) => acc.push(AttributeBase1::ClassInstance(
-                self.stdlib.param_spec().clone(),
-            )),
-            Type::TypeVarTuple(_) => acc.push(AttributeBase1::ClassInstance(
-                self.stdlib.type_var_tuple().clone(),
             )),
             Type::Args(_) => acc.push(AttributeBase1::ClassInstance(
                 self.stdlib.param_spec_args_as_tuple(self.heap),
@@ -3359,14 +3353,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 ),
                 _ => {}
             },
-            Type::TypeVar(_) => acc.push(AttributeBase1::ClassObject(ClassBase::ClassType(
-                self.stdlib.type_var().clone(),
-            ))),
-            Type::ParamSpec(_) => acc.push(AttributeBase1::ClassObject(ClassBase::ClassType(
-                self.stdlib.param_spec().clone(),
-            ))),
-            Type::TypeVarTuple(_) => acc.push(AttributeBase1::ClassObject(ClassBase::ClassType(
-                self.stdlib.type_var_tuple().clone(),
+            Type::TypeVar(t) => acc.push(AttributeBase1::ClassObject(ClassBase::ClassType(
+                t.kind().class_type(self.stdlib).clone(),
             ))),
             Type::QuantifiedValue(q) => acc.push(AttributeBase1::ClassObject(
                 ClassBase::ClassType(q.class_type(self.stdlib).clone()),

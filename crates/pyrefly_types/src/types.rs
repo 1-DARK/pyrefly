@@ -67,13 +67,11 @@ use crate::literal::LitStyle;
 use crate::literal::Literal;
 use crate::module::ModuleType;
 use crate::named_ints::NamedInts;
-use crate::param_spec::ParamSpec;
 use crate::quantified::Quantified;
 use crate::quantified::QuantifiedAnchor;
 use crate::quantified::QuantifiedId;
 use crate::quantified::QuantifiedKind;
 use crate::quantified::QuantifiedOrigin;
-use crate::quantified::TypeVarLike;
 use crate::sentinel::Sentinel;
 use crate::series::SeriesSchema;
 use crate::shaped_array::IntTuple;
@@ -90,7 +88,6 @@ use crate::type_ord::TypeOrd;
 use crate::type_ord::TypeOrdCtx;
 use crate::type_var::Restriction;
 use crate::type_var::TypeVar;
-use crate::type_var_tuple::TypeVarTuple;
 use crate::typed_dict::AnonymousTypedDictInner;
 
 /// An introduced synthetic variable to range over as yet unknown types.
@@ -209,9 +206,7 @@ impl TParams {
         // Legacy references are resolved by name; quantified references below use identity.
         default.transform_types_in_type_variable_positions(&mut |ty| {
             let (name, kind) = match &*ty {
-                Type::TypeVar(t) => (t.name(env), QuantifiedKind::TypeVar),
-                Type::TypeVarTuple(t) => (t.name(env), QuantifiedKind::TypeVarTuple),
-                Type::ParamSpec(p) => (p.name(env), QuantifiedKind::ParamSpec),
+                Type::TypeVar(t) => (t.name(env), t.kind()),
                 _ => return,
             };
             *ty = match earlier(name) {
@@ -1309,7 +1304,7 @@ pub enum Type {
     /// The type of a value which is annotated with a type var.
     Quantified(Quantified),
     /// The type of type var _value_ itself, after it has been bound to a function or a class.
-    /// This is equivalent to Type::TypeVar/ParamSpec/TypeVarTuple as a value, but when used
+    /// This is equivalent to Type::TypeVar as a value, but when used
     /// in a type annotation, it becomes Type::Quantified.
     QuantifiedValue(Quantified),
     /// When we unpack a Type::Quantified TypeVarTuple, this is what we get
@@ -1325,8 +1320,6 @@ pub enum Type {
     LiteralAlias(Box<Type>),
     Unpack(Box<Type>, UnpackKind),
     TypeVar(TypeVar),
-    ParamSpec(ParamSpec),
-    TypeVarTuple(TypeVarTuple),
     SpecialForm(SpecialForm),
     Concatenate(Box<[PrefixParam]>, Box<Type>),
     ParamSpecValue(ParamList),
@@ -1436,8 +1429,6 @@ impl Visit for Type {
             Type::Unpack(x, _) => x.visit(f),
             Type::TypeVar(x) => x.visit(f),
             Type::Sentinel(x) => x.visit(f),
-            Type::ParamSpec(x) => x.visit(f),
-            Type::TypeVarTuple(x) => x.visit(f),
             Type::SpecialForm(x) => x.visit(f),
             Type::Concatenate(prefix, pspec) => {
                 prefix.visit(f);
@@ -1500,8 +1491,6 @@ impl VisitMut for Type {
             Type::Unpack(x, _) => x.visit_mut(f),
             Type::TypeVar(x) => x.visit_mut(f),
             Type::Sentinel(x) => x.visit_mut(f),
-            Type::ParamSpec(x) => x.visit_mut(f),
-            Type::TypeVarTuple(x) => x.visit_mut(f),
             Type::SpecialForm(x) => x.visit_mut(f),
             Type::Concatenate(prefix, pspec) => {
                 prefix.visit_mut(f);
@@ -1791,8 +1780,8 @@ impl Type {
 
     pub fn is_kind_type_var_tuple(&self) -> bool {
         match self {
-            Type::TypeVarTuple(_) => true,
-            Type::Quantified(q) if q.is_type_var_tuple() => true,
+            Type::TypeVar(t) => t.kind() == QuantifiedKind::TypeVarTuple,
+            Type::Quantified(q) => q.is_type_var_tuple(),
             _ => false,
         }
     }
@@ -1801,14 +1790,7 @@ impl Type {
     /// in-scope legacy type variables in functions and classes are replaced with Quantified, so
     /// this type only appears in cases like a TypeVar definition or an out-of-scope type variable.
     pub fn is_raw_legacy_type_variable(&self) -> bool {
-        matches!(
-            TypeVariable::new(self),
-            Some(
-                TypeVariable::LegacyTypeVar(_)
-                    | TypeVariable::LegacyTypeVarTuple(_)
-                    | TypeVariable::LegacyParamSpec(_)
-            )
-        )
+        matches!(self, Type::TypeVar(_))
     }
 
     fn recurse_type_variable_positions<'a>(&'a self, f: &mut dyn FnMut(&'a Type)) {
@@ -2062,15 +2044,7 @@ impl Type {
     /// unresolved reference to a legacy type variable.
     pub fn contains_type_variable(&self) -> bool {
         let mut seen = false;
-        let mut f = |t| {
-            seen |= matches!(
-                t,
-                TypeVariable::Quantified(_)
-                    | TypeVariable::LegacyTypeVar(_)
-                    | TypeVariable::LegacyTypeVarTuple(_)
-                    | TypeVariable::LegacyParamSpec(_)
-            )
-        };
+        let mut f = |t| seen |= matches!(t, TypeVariable::Quantified(_) | TypeVariable::Legacy(_));
         self.visit_type_variables(&mut f);
         seen
     }
@@ -2080,13 +2054,9 @@ impl Type {
     /// references only appear in cases like a TypeVar definition or an out-of-scope type variable.
     pub fn collect_raw_legacy_type_variables(&self, acc: &mut Vec<Name>, env: &dyn TypeEnv) {
         let mut f = |t| {
-            let name = match t {
-                TypeVariable::LegacyTypeVar(t) => t.name(env),
-                TypeVariable::LegacyTypeVarTuple(t) => t.name(env),
-                TypeVariable::LegacyParamSpec(p) => p.name(env),
-                _ => return,
-            };
-            acc.push(name.clone());
+            if let TypeVariable::Legacy(t) = t {
+                acc.push(t.name(env).clone());
+            }
         };
         self.visit_type_variables(&mut f)
     }
@@ -2137,11 +2107,9 @@ impl Type {
 
     pub fn is_kind_param_spec(&self) -> bool {
         match self {
-            Type::Ellipsis
-            | Type::ParamSpec(_)
-            | Type::ParamSpecValue(_)
-            | Type::Concatenate(_, _) => true,
-            Type::Quantified(q) if q.is_param_spec() => true,
+            Type::Ellipsis | Type::ParamSpecValue(_) | Type::Concatenate(_, _) => true,
+            Type::TypeVar(t) => t.kind() == QuantifiedKind::ParamSpec,
+            Type::Quantified(q) => q.is_param_spec(),
             _ => false,
         }
     }
@@ -2935,13 +2903,11 @@ impl Type {
         }
     }
 
-    /// The legacy type variable that this type refers to, if it is a `TypeVar`, `ParamSpec`, or
-    /// `TypeVarTuple` that has not been resolved to a `Quantified`.
-    pub fn as_type_var_like(&self) -> Option<&dyn TypeVarLike> {
+    /// The legacy type variable that this type refers to, if it has not been resolved to a
+    /// `Quantified`.
+    pub fn as_type_var(&self) -> Option<&TypeVar> {
         match self {
             Type::TypeVar(t) => Some(t),
-            Type::ParamSpec(p) => Some(p),
-            Type::TypeVarTuple(t) => Some(t),
             _ => None,
         }
     }
@@ -2954,8 +2920,6 @@ impl Type {
             Type::ClassType(c) => Some(c.qname(env)),
             Type::PartialTypedDict(c) => Some(c.qname(env)),
             Type::TypeVar(t) => Some(t.qname(env)),
-            Type::TypeVarTuple(t) => Some(t.qname(env)),
-            Type::ParamSpec(t) => Some(t.qname(env)),
             Type::SelfType(cls) => Some(cls.qname(env)),
             Type::Literal(lit) if let Lit::Enum(e) = &lit.value => Some(e.class.qname(env)),
             // A sentinel's declaration names the variable it is assigned to.
@@ -3077,8 +3041,6 @@ impl Type {
             | Type::LiteralAlias(_)
             | Type::Unpack(..)
             | Type::TypeVar(_)
-            | Type::ParamSpec(_)
-            | Type::TypeVarTuple(_)
             | Type::Concatenate(_, _)
             | Type::ParamSpecValue(_)
             | Type::Args(_)
@@ -3171,7 +3133,9 @@ impl Type {
     pub fn is_explicit_type_variable(&self) -> bool {
         match self {
             Type::Quantified(q) => q.is_type_var(),
-            Type::TypeVar(_) => true,
+            Type::TypeVar(t) => {
+                matches!(t.kind(), QuantifiedKind::TypeVar | QuantifiedKind::IntVar)
+            }
             _ => false,
         }
     }
@@ -3188,12 +3152,8 @@ impl Type {
 enum TypeVariable<'a> {
     /// A function or class type parameter created from a reference to an in-scope legacy or scoped type variable
     Quantified(&'a Quantified),
-    /// A legacy typing.TypeVar appearing in a position where it is not resolved to an in-scope type variable
-    LegacyTypeVar(&'a TypeVar),
-    /// A legacy typing.TypeVarTuple appearing in a position where it is not resolved to an in-scope type variable
-    LegacyTypeVarTuple(&'a TypeVarTuple),
-    /// A legacy typing.ParamSpec appearing in a position where it is not resolved to an in-scope type variable
-    LegacyParamSpec(&'a ParamSpec),
+    /// A legacy type variable appearing in a position where it is not resolved to an in-scope type variable
+    Legacy(&'a TypeVar),
     /// A placeholder type that may have been instantiated from a Quantified
     Var(Var),
 }
@@ -3202,9 +3162,7 @@ impl<'a> TypeVariable<'a> {
     fn new(ty: &'a Type) -> Option<Self> {
         match ty {
             Type::Quantified(q) => Some(Self::Quantified(q)),
-            Type::TypeVar(t) => Some(Self::LegacyTypeVar(t)),
-            Type::TypeVarTuple(t) => Some(Self::LegacyTypeVarTuple(t)),
-            Type::ParamSpec(p) => Some(Self::LegacyParamSpec(p)),
+            Type::TypeVar(t) => Some(Self::Legacy(t)),
             Type::Var(v) => Some(Self::Var(*v)),
             _ => None,
         }

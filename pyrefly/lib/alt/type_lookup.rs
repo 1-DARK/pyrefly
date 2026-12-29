@@ -436,12 +436,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ) -> Result<Option<Type>, TypeLookupFailure> {
         let mut ready = true;
         for arg in lookup.args.iter() {
-            if arg.any(|ty| {
-                matches!(
-                    ty,
-                    Type::TypeVar(_) | Type::ParamSpec(_) | Type::TypeVarTuple(_)
-                )
-            }) {
+            if arg.any(|ty| matches!(ty, Type::TypeVar(_))) {
                 // Callable annotations may bind these after parsing finishes.
                 if reject_unbound_legacy {
                     return Err(TypeLookupFailure::LegacyTypeParameter);

@@ -15,12 +15,15 @@ use pyrefly_derive::TypeEq;
 use pyrefly_derive::TypeOrd;
 use pyrefly_derive::Visit;
 use pyrefly_derive::VisitMut;
+use pyrefly_python::qname::QName;
 use pyrefly_util::display::DisplayWith;
 use pyrefly_util::display::DisplayWithCtx;
 use pyrefly_util::display::commas_iter;
 use pyrefly_util::visit::Visit;
 use pyrefly_util::visit::VisitMut;
+use ruff_python_ast::name::Name;
 
+use crate::def_path::cmp_defs;
 use crate::dimension::gradual_size;
 use crate::env::TypeEnv;
 use crate::equality::TypeEq;
@@ -28,8 +31,6 @@ use crate::heap::TypeHeap;
 use crate::quantified::Quantified;
 use crate::quantified::QuantifiedKind;
 use crate::quantified::TParamDecl;
-use crate::quantified::TypeVarLike;
-use crate::quantified::cmp_type_var_likes;
 use crate::simplify::unions;
 use crate::type_ord::TypeOrd;
 use crate::type_ord::TypeOrdCtx;
@@ -42,8 +43,10 @@ pub use flag::FlagDomain;
 pub use flag::FlagMember;
 pub use shape_extension::ShapeExtensionRestriction;
 
-/// A legacy type variable, identified by its declaration, which also records its kind. Its name and position are in the declaration's row and its bound or constraints, default
-/// and variance are answers, which a `TypeEnv` reads.
+/// A legacy type variable, declared with `TypeVar(...)`, `IntVar(...)`, `ParamSpec(...)` or
+/// `TypeVarTuple(...)` and identified by its declaration, which also records its kind. Its name and
+/// position are in the declaration's row and its bound or constraints, default and variance are
+/// answers, which a `TypeEnv` reads.
 #[derive(Clone, Copy, Dupe, Debug, PartialEq, Eq, Hash, Ord, PartialOrd)]
 pub struct TypeVar {
     decl: TParamDecl,
@@ -62,9 +65,19 @@ impl VisitMut<Type> for TypeVar {
 
 impl TypeEq for TypeVar {}
 
+/// Type variables order as classes do: by name, then by module, then by the path of their
+/// declarations (see `cmp_defs`). Ids are not compared.
 impl TypeOrd for TypeVar {
     fn type_cmp(&self, other: &Self, ctx: &TypeOrdCtx) -> Ordering {
-        cmp_type_var_likes(self, other, ctx.env())
+        if self.decl == other.decl {
+            return Ordering::Equal;
+        }
+        let x_row = ctx.env().declaration(self.decl.module, self.decl.id);
+        let y_row = ctx.env().declaration(other.decl.module, other.decl.id);
+        cmp_defs(
+            (self.decl.module, &x_row.qname, x_row.path_index),
+            (other.decl.module, &y_row.qname, y_row.path_index),
+        )
     }
 }
 
@@ -238,20 +251,65 @@ impl Display for Variance {
     }
 }
 
-impl TypeVarLike for TypeVar {
-    fn decl(&self) -> &TParamDecl {
-        &self.decl
-    }
-
-    fn kind(&self) -> QuantifiedKind {
-        self.decl.kind
-    }
-}
-
 impl TypeVar {
     /// The type variable that `decl` declares, whose kind it records.
     pub fn new(decl: TParamDecl) -> Self {
         Self { decl }
+    }
+
+    /// The declaration of the variable.
+    pub fn decl(&self) -> &TParamDecl {
+        &self.decl
+    }
+
+    pub fn kind(&self) -> QuantifiedKind {
+        self.decl.kind
+    }
+
+    /// The variable's qualified name and position, which its declaration's row holds.
+    pub fn qname<'a>(&self, env: &'a dyn TypeEnv) -> &'a QName {
+        &env.declaration(self.decl.module, self.decl.id).qname
+    }
+
+    /// The variable's name.
+    pub fn name<'a>(&self, env: &'a dyn TypeEnv) -> &'a Name {
+        self.qname(env).id()
+    }
+
+    /// The default of the variable, which its declaration's answer holds.
+    pub fn default<'a>(&'a self, env: &'a dyn TypeEnv) -> Option<&'a Type> {
+        self.decl.default(env)
+    }
+
+    /// The gradual form of the variable: its default with every type variable in it replaced by
+    /// its own gradual form, stopping at this variable, as `Quantified::as_gradual_type` does.
+    pub fn as_gradual_type(&self, env: &dyn TypeEnv) -> Type {
+        Quantified::gradual_type_of_default(
+            self.kind(),
+            self.default(env),
+            &mut vec![self.decl],
+            env,
+        )
+    }
+
+    /// The bound or constraints of the variable, which its declaration's answer holds.
+    pub fn restriction<'a>(&'a self, env: &'a dyn TypeEnv) -> &'a Restriction {
+        self.decl.restriction(env)
+    }
+
+    /// The kind of restriction that the variable's declaration writes, which needs no lookup.
+    pub fn restriction_kind(&self) -> RestrictionKind {
+        self.decl.restriction_kind
+    }
+
+    /// The domain of the variable's `Flag` bound, if it has a valid one.
+    pub fn flag_domain(&self, env: &dyn TypeEnv) -> Option<FlagDomain> {
+        self.decl.flag_domain(env)
+    }
+
+    /// The variance of the variable, which its declaration's answer holds if it declares one.
+    pub fn variance(&self, env: &dyn TypeEnv) -> PreInferenceVariance {
+        self.decl.variance(env)
     }
 
     pub fn to_type(&self, heap: &TypeHeap) -> Type {

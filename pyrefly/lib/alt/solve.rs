@@ -38,7 +38,6 @@ use pyrefly_types::known_class::KnownClass;
 use pyrefly_types::literal::Lit;
 use pyrefly_types::literal::LitStyle;
 use pyrefly_types::module::ModuleType;
-use pyrefly_types::param_spec::ParamSpec;
 use pyrefly_types::quantified::AnchorIndex;
 use pyrefly_types::quantified::Quantified;
 use pyrefly_types::quantified::QuantifiedAnchor;
@@ -46,7 +45,6 @@ use pyrefly_types::quantified::QuantifiedIdentity;
 use pyrefly_types::quantified::QuantifiedKind;
 use pyrefly_types::quantified::QuantifiedOrigin;
 use pyrefly_types::quantified::TParamDecl;
-use pyrefly_types::quantified::TypeVarLike;
 use pyrefly_types::sentinel::Sentinel;
 use pyrefly_types::shaped_array::IntTuple;
 use pyrefly_types::simplify::widen_loop_tuples;
@@ -64,7 +62,6 @@ use pyrefly_types::type_info::WrittenFacets;
 use pyrefly_types::type_var::PreInferenceVariance;
 use pyrefly_types::type_var::Restriction;
 use pyrefly_types::type_var::TypeVar;
-use pyrefly_types::type_var_tuple::TypeVarTuple;
 use pyrefly_types::typed_dict::ANONYMOUS_TYPED_DICT;
 use pyrefly_types::typed_dict::ExtraItems;
 use pyrefly_types::types::AnyStyle;
@@ -388,7 +385,7 @@ impl LegacyTypeParamCollector {
     }
 
     fn quantify_type(&mut self, ty: &Type, env: &dyn TypeEnv) -> Option<Quantified> {
-        let x = ty.as_type_var_like()?;
+        let x = ty.as_type_var()?;
         Some(match self.seen.entry(ty.clone()) {
             Entry::Occupied(e) => e.get().clone(),
             Entry::Vacant(e) => {
@@ -397,7 +394,7 @@ impl LegacyTypeParamCollector {
                     AnchorIndex::new(self.alias_anchor, self.tparams.len() as u32),
                     QuantifiedOrigin::InferredLegacy(*x.decl()),
                 );
-                let q = Quantified::from_type_var_like(x, identity, env);
+                let q = Quantified::from_type_var(x, identity, env);
                 e.insert(q.clone());
                 self.tparams.push((x.qname(env).range(), q.clone()));
                 q
@@ -757,7 +754,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     }
                 }
             }
-            let Some(x) = ty.as_type_var_like() else {
+            let Some(x) = ty.as_type_var() else {
                 continue;
             };
             let bare_name = match name {
@@ -790,7 +787,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 QuantifiedOrigin::ScopedLegacy(*x.decl()),
             );
             tparams.push(LegacyTypeParam {
-                quantified: Quantified::from_type_var_like(x, identity, self),
+                quantified: Quantified::from_type_var(x, identity, self),
                 names: bare_name.into_iter().collect(),
             });
         }
@@ -987,13 +984,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 let mut decls = union
                     .members
                     .iter()
-                    .map(|member| member.as_type_var_like().map(|x| x.decl()));
+                    .map(|member| member.as_type_var().map(|x| x.decl()));
                 let first = decls.next()??;
                 decls
                     .all(|decl| decl.is_some_and(|decl| self.declare_same_variable(first, decl)))
                     .then_some(first)
             }
-            _ => Some(ty.as_type_var_like()?.decl()),
+            _ => Some(ty.as_type_var()?.decl()),
         }
     }
 
@@ -1031,7 +1028,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let tparams = self.get_idx(legacy);
         ty.transform_types_in_type_variable_positions(&mut |t| {
             if t.is_raw_legacy_type_variable()
-                && let Some(x) = t.as_type_var_like()
+                && let Some(x) = t.as_type_var()
                 && let Some(p) = tparams
                     .all()
                     .iter()
@@ -3097,9 +3094,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             let mut out_of_scope_names = Vec::new();
             default.transform_types_in_type_variable_positions(&mut |ty| {
                 let (name, kind) = match &*ty {
-                    Type::TypeVar(t) => (t.name(self), QuantifiedKind::TypeVar),
-                    Type::TypeVarTuple(t) => (t.name(self), QuantifiedKind::TypeVarTuple),
-                    Type::ParamSpec(p) => (p.name(self), QuantifiedKind::ParamSpec),
+                    Type::TypeVar(t) => (t.name(self), t.kind()),
                     _ => return,
                 };
                 out_of_scope_names.push(name.clone());
@@ -4436,10 +4431,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 let is_exempt = if let Expr::Call(call) = expr.as_ref() {
                     let swallower = self.error_swallower();
                     let result_ty = self.expr_infer(expr, &swallower);
-                    (matches!(
-                        &result_ty,
-                        Type::TypeVar(_) | Type::ParamSpec(_) | Type::TypeVarTuple(_)
-                    ) || matches!(&result_ty, Type::Type(f) if matches!(&**f, Type::ClassType(_))))
+                    (matches!(&result_ty, Type::TypeVar(_))
+                        || matches!(&result_ty, Type::Type(f) if matches!(&**f, Type::ClassType(_))))
                         || {
                             let callable_ty = self.expr_infer(&call.func, &swallower);
                             matches!(
@@ -7225,13 +7218,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         errors: &ErrorCollector,
     ) -> Type {
         self.check_type_var_like_call(name, x, decl.kind, errors);
-        let ty = match decl.kind {
-            QuantifiedKind::TypeVar | QuantifiedKind::IntVar => {
-                TypeVar::new(decl).to_type(self.heap)
-            }
-            QuantifiedKind::ParamSpec => ParamSpec::new(decl).to_type(self.heap),
-            QuantifiedKind::TypeVarTuple => TypeVarTuple::new(decl).to_type(self.heap),
-        };
+        let ty = TypeVar::new(decl).to_type(self.heap);
         if let Some(k) = ann
             && let AnnotationWithTarget {
                 target,
@@ -8484,7 +8471,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let module = self.module().key();
         callable.visit_mut(&mut |ty| {
             ty.transform_types_in_type_variable_positions(&mut |ty| {
-                if let Type::TypeVar(tv) = ty {
+                if let Type::TypeVar(tv) = ty
+                    && matches!(tv.kind(), QuantifiedKind::TypeVar | QuantifiedKind::IntVar)
+                {
                     let q = seen_type_vars
                         .entry(tv.dupe())
                         .or_insert_with(|| {
@@ -8494,7 +8483,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                                 QuantifiedOrigin::InferredLegacy(*tv.decl()),
                             );
                             *next_index += 1;
-                            let q = Quantified::from_type_var_like(tv, identity, self);
+                            let q = Quantified::from_type_var(tv, identity, self);
                             tparams.push(q.clone());
                             q
                         })
@@ -8606,8 +8595,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             | Type::Type(_)
             | Type::LiteralAlias(_)
             | Type::TypeVar(_)
-            | Type::ParamSpec(_)
-            | Type::TypeVarTuple(_)
             | Type::Annotated(_, _) => true,
             Type::TypeAlias(ta) => {
                 self.check_type_form(&self.get_type_alias(ta).as_type(), allow_none)
@@ -9354,7 +9341,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             // here so they don't fall to the `_ => None` "not a type" default.
             // A type variable read is the runtime object; where it is interpreted as a type, it
             // names the type parameter that the definitions around `range` give it, if any.
-            ty @ (Type::TypeVar(_) | Type::ParamSpec(_) | Type::TypeVarTuple(_)) => {
+            ty @ Type::TypeVar(_) => {
                 let ty = match self.legacy_tparam_read(&ty, range) {
                     Some(q) => q.to_type(self.heap),
                     None => ty,
@@ -9417,7 +9404,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 Some(Type::UntypedAlias(ta))
             }
             Type::Unpack(inner, kind)
-                if let Type::TypeVarTuple(_) = &*inner
+                if let Type::TypeVar(t) = &*inner
+                    && t.kind() == QuantifiedKind::TypeVarTuple
                     && let Some(q) = self.legacy_tparam_read(&inner, range) =>
             {
                 Some(self.heap.mk_unpack(q.to_type(self.heap), kind))
@@ -9425,7 +9413,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             t @ Type::Unpack(..)
                 if matches!(
                     &t,
-                    Type::Unpack(inner, ..) if matches!(&**inner, Type::Tuple(_) | Type::TypeVarTuple(_) | Type::Quantified(_) | Type::UntypedAlias(_))
+                    Type::Unpack(inner, ..) if matches!(&**inner, Type::Tuple(_) | Type::Quantified(_) | Type::UntypedAlias(_)) || inner.is_kind_type_var_tuple()
                 ) =>
             {
                 Some(t)
@@ -9484,13 +9472,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let quantified_kind_and_name = match &ty {
             Type::Quantified(quantified) => Some((quantified.kind(), quantified.name().as_str())),
             Type::TypeVar(type_var) => Some((type_var.kind(), type_var.name(self).as_str())),
-            Type::ParamSpec(param_spec) => {
-                Some((QuantifiedKind::ParamSpec, param_spec.name(self).as_str()))
-            }
-            Type::TypeVarTuple(type_var_tuple) => Some((
-                QuantifiedKind::TypeVarTuple,
-                type_var_tuple.name(self).as_str(),
-            )),
             _ => None,
         };
         match (quantified_kind_and_name, context) {

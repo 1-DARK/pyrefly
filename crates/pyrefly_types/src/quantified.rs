@@ -22,7 +22,6 @@ use pyrefly_derive::TypeOrd;
 use pyrefly_derive::Visit;
 use pyrefly_derive::VisitMut;
 use pyrefly_python::module_key::ModuleKey;
-use pyrefly_python::qname::QName;
 use pyrefly_util::display::DisplayWithCtx;
 use pyrefly_util::display::Fmt;
 use pyrefly_util::visit::Visit;
@@ -33,7 +32,6 @@ use crate::class::Class;
 use crate::class::ClassDefId;
 use crate::class::ClassType;
 use crate::declaration::DeclarationId;
-use crate::def_path::cmp_defs;
 use crate::dimension::gradual_size;
 use crate::env::TypeEnv;
 use crate::equality::TypeEq;
@@ -50,6 +48,7 @@ use crate::type_var::FlagDomain;
 use crate::type_var::PreInferenceVariance;
 use crate::type_var::Restriction;
 use crate::type_var::RestrictionKind;
+use crate::type_var::TypeVar;
 use crate::types::TArgs;
 use crate::types::Type;
 
@@ -495,7 +494,7 @@ impl QuantifiedKind {
         }
     }
 
-    fn class_type(self, stdlib: &Stdlib) -> &ClassType {
+    pub fn class_type(self, stdlib: &Stdlib) -> &ClassType {
         match self {
             QuantifiedKind::TypeVar | QuantifiedKind::IntVar => stdlib.type_var(),
             QuantifiedKind::ParamSpec => stdlib.param_spec(),
@@ -515,72 +514,6 @@ impl Display for QuantifiedIdentity {
             self.anchor.copy,
             self.origin,
         )
-    }
-}
-
-/// A legacy type variable, declared with `TypeVar(...)`, `ParamSpec(...)`, or `TypeVarTuple(...)`.
-/// Type variables order as classes do: by name, then by module, then by the path of their
-/// declarations (see `cmp_defs`), and two copies of one declaration by kind. Ids are not
-/// compared.
-pub(crate) fn cmp_type_var_likes(
-    x: &dyn TypeVarLike,
-    y: &dyn TypeVarLike,
-    env: &dyn TypeEnv,
-) -> Ordering {
-    let (x_decl, y_decl) = (x.decl(), y.decl());
-    if (x_decl.module, x_decl.id) == (y_decl.module, y_decl.id) {
-        return x.kind().cmp(&y.kind());
-    }
-    let x_row = env.declaration(x_decl.module, x_decl.id);
-    let y_row = env.declaration(y_decl.module, y_decl.id);
-    cmp_defs(
-        (x_decl.module, &x_row.qname, x_row.path_index),
-        (y_decl.module, &y_row.qname, y_row.path_index),
-    )
-}
-
-pub trait TypeVarLike {
-    /// The declaration of the variable.
-    fn decl(&self) -> &TParamDecl;
-    /// The variable's qualified name and position, which its declaration's row holds.
-    fn qname<'a>(&self, env: &'a dyn TypeEnv) -> &'a QName {
-        &env.declaration(self.decl().module, self.decl().id).qname
-    }
-    /// The variable's name.
-    fn name<'a>(&self, env: &'a dyn TypeEnv) -> &'a Name {
-        self.qname(env).id()
-    }
-
-    fn kind(&self) -> QuantifiedKind;
-    /// The default of the variable, which its declaration's answer holds.
-    fn default<'a>(&'a self, env: &'a dyn TypeEnv) -> Option<&'a Type> {
-        self.decl().default(env)
-    }
-    /// The gradual form of the variable: its default with every type variable in it replaced by
-    /// its own gradual form, stopping at this variable, as `Quantified::as_gradual_type` does.
-    fn as_gradual_type(&self, env: &dyn TypeEnv) -> Type {
-        Quantified::gradual_type_of_default(
-            self.kind(),
-            self.default(env),
-            &mut vec![*self.decl()],
-            env,
-        )
-    }
-    /// The bound or constraints of the variable, which its declaration's answer holds.
-    fn restriction<'a>(&'a self, env: &'a dyn TypeEnv) -> &'a Restriction {
-        self.decl().restriction(env)
-    }
-    /// The kind of restriction that the variable's declaration writes, which needs no lookup.
-    fn restriction_kind(&self) -> RestrictionKind {
-        self.decl().restriction_kind
-    }
-    /// The domain of the variable's `Flag` bound, if it has a valid one.
-    fn flag_domain(&self, env: &dyn TypeEnv) -> Option<FlagDomain> {
-        self.decl().flag_domain(env)
-    }
-    /// The variance of the variable, which its declaration's answer holds if it declares one.
-    fn variance(&self, env: &dyn TypeEnv) -> PreInferenceVariance {
-        self.decl().variance(env)
     }
 }
 
@@ -632,11 +565,7 @@ impl Quantified {
         Self::new(identity, name, QuantifiedKind::TypeVar, variance)
     }
 
-    pub fn from_type_var_like(
-        x: &dyn TypeVarLike,
-        identity: QuantifiedIdentity,
-        env: &dyn TypeEnv,
-    ) -> Self {
+    pub fn from_type_var(x: &TypeVar, identity: QuantifiedIdentity, env: &dyn TypeEnv) -> Self {
         Self::new(identity, x.name(env).clone(), x.kind(), x.variance(env))
     }
 
@@ -856,7 +785,7 @@ impl Quantified {
     /// being replaced. A legacy default can name its own type variable or one whose default names
     /// it back (`T = TypeVar("T", default=list["T"])`), so a type variable whose default is being
     /// replaced gets the gradual form of its kind rather than its default again.
-    fn gradual_type_of_default<E: TypeEnv + ?Sized>(
+    pub(crate) fn gradual_type_of_default<E: TypeEnv + ?Sized>(
         kind: QuantifiedKind,
         default: Option<&Type>,
         expanding: &mut Vec<TParamDecl>,
@@ -886,9 +815,7 @@ impl Quantified {
                 return;
             }
             let (kind, decl) = match ty {
-                Type::TypeVar(t) => (QuantifiedKind::TypeVar, *t.decl()),
-                Type::TypeVarTuple(t) => (QuantifiedKind::TypeVarTuple, *t.decl()),
-                Type::ParamSpec(p) => (QuantifiedKind::ParamSpec, *p.decl()),
+                Type::TypeVar(t) => (t.kind(), *t.decl()),
                 // A declared type parameter shares `expanding` with type variables, since a cycle
                 // can pass through both.
                 Type::Quantified(q) => match &q.identity().origin {

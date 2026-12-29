@@ -355,7 +355,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     targ.transform_mut(&mut |ty| {
                         if let Type::Quantified(q) = ty {
                             *ty = q.as_gradual_type(self);
-                        } else if let Some(x) = ty.as_type_var_like() {
+                        } else if let Some(x) = ty.as_type_var() {
                             *ty = x.as_gradual_type(self);
                         }
                     });

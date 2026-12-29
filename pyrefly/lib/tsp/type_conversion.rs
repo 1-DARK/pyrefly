@@ -75,7 +75,6 @@ use pyrefly_types::literal::Lit;
 use pyrefly_types::module::ModuleType as PyreflyModuleType;
 use pyrefly_types::quantified::Quantified;
 use pyrefly_types::quantified::QuantifiedOrigin;
-use pyrefly_types::quantified::TypeVarLike;
 use pyrefly_types::sentinel::Sentinel;
 #[cfg(test)]
 use pyrefly_types::test_type_env::TestTypeEnv;
@@ -499,14 +498,6 @@ impl TypeConverter<'_> {
             // --- TypeVar, ParamSpec, TypeVarTuple → TSP TypeVarType (DeclaredType) ---
             PyreflyType::TypeVar(tv) => {
                 let qname = tv.qname(self.env);
-                TspType::Var(make_typevar_declared(qname))
-            }
-            PyreflyType::ParamSpec(ps) => {
-                let qname = ps.qname(self.env);
-                TspType::Var(make_typevar_declared(qname))
-            }
-            PyreflyType::TypeVarTuple(tvt) => {
-                let qname = tvt.qname(self.env);
                 TspType::Var(make_typevar_declared(qname))
             }
 
@@ -1302,7 +1293,7 @@ mod tests {
     use pyrefly_types::tuple::Tuple;
     use pyrefly_types::type_alias::TypeAliasIndex;
     use pyrefly_types::type_var::PreInferenceVariance;
-    use pyrefly_types::type_var_tuple::TypeVarTuple;
+    use pyrefly_types::type_var::TypeVar;
     use pyrefly_types::types::AnyStyle;
     use pyrefly_types::types::NeverStyle;
     use pyrefly_types::types::Type as PyreflyType;
@@ -1492,7 +1483,7 @@ mod tests {
             ModulePath::bundled_typeshed(PathBuf::from("mod.pyi")),
             Arc::new(String::new()),
         );
-        let middle = PyreflyType::TypeVarTuple(TypeVarTuple::new(env.define_type_var(
+        let middle = PyreflyType::TypeVar(TypeVar::new(env.define_type_var(
             &QName::new(
                 Identifier::new(Name::new("Ts"), TextRange::default()),
                 NestingContext::toplevel(),

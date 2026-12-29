@@ -47,7 +47,6 @@ use pyrefly_types::literal::LitStyle;
 use pyrefly_types::literal::Literal;
 use pyrefly_types::quantified::Quantified;
 use pyrefly_types::quantified::QuantifiedKind;
-use pyrefly_types::quantified::TypeVarLike;
 use pyrefly_types::sentinel::SentinelName;
 use pyrefly_types::series::SeriesSchema;
 use pyrefly_types::shaped_array::IntTuple;

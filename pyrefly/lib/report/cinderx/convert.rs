@@ -12,7 +12,6 @@ use pyrefly_types::callable::Params;
 use pyrefly_types::class::Class;
 use pyrefly_types::env::TypeEnv;
 use pyrefly_types::literal::Lit;
-use pyrefly_types::quantified::TypeVarLike;
 use pyrefly_types::type_alias::TypeAliasData;
 use pyrefly_types::type_var::Restriction;
 use pyrefly_types::types::Type;
@@ -468,8 +467,6 @@ pub(crate) fn type_to_structured(
         | Type::ArgsValue(_)
         | Type::KwargsValue(_)
         | Type::Unpack(..)
-        | Type::ParamSpec(_)
-        | Type::TypeVarTuple(_)
         | Type::TypeForm(_)
         | Type::Sentinel(_)
         | Type::ElementOfTypeVarTuple(_)

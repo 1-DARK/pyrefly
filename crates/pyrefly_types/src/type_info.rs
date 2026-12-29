@@ -34,7 +34,6 @@ use crate::env::TypeEnv;
 use crate::equality::TypeEq;
 use crate::equality::TypeEqCtx;
 use crate::facet::FacetKind;
-use crate::quantified::TypeVarLike;
 use crate::type_var::RestrictionKind;
 use crate::type_var::TypeVar;
 use crate::types::AnyStyle;

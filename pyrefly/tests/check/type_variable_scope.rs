@@ -319,6 +319,19 @@ x: list[T]  # E: Type variable `T` is not in scope
     "#,
 );
 
+testcase!(
+    test_out_of_scope_param_spec_in_callable,
+    r#"
+from typing import Callable, ParamSpec, reveal_type
+P = ParamSpec("P")
+class A:
+    def __init__(self) -> None:
+        self.f: Callable[P, int]  # E: Type variable `P` is not in scope
+def g(a: A) -> None:
+    reveal_type(a.f)  # E: revealed type: (ParamSpec(Unknown)) -> int
+    "#,
+);
+
 // Because the scoped versions of legacy tparams are a static-only concept
 // but scope is well-defined runtime concept, we wind up with weird edge cases
 // where Pyrefly's scope can do the wrong thing.

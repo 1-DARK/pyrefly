@@ -27,7 +27,6 @@ use crate::known_class::KnownClass;
 use crate::lit_int::LitInt;
 use crate::literal::Lit;
 use crate::quantified::QuantifiedKind;
-use crate::quantified::TypeVarLike;
 use crate::tuple::Tuple;
 use crate::type_level_dsl::TypeShapeDslDomain;
 use crate::types::Type;
@@ -813,10 +812,8 @@ fn is_unresolved_shape_middle(ty: &Type, env: &dyn TypeEnv) -> bool {
     // Tuple-carrier shape variables are scalar TypeVars syntactically, but in an
     // unpacked shape middle they stand for an unresolved shape tuple. A
     // materialization marker similarly stands for all possible gradual ranks.
-    matches!(
-        ty,
-        Type::Var(_) | Type::TypeVarTuple(_) | Type::Materialization
-    ) || matches!(ty, Type::Quantified(q) if q.kind() == QuantifiedKind::TypeVarTuple)
+    matches!(ty, Type::Var(_) | Type::Materialization)
+        || ty.is_kind_type_var_tuple()
         || is_tuple_carrier_shape_middle(ty, env)
 }
 
@@ -1423,7 +1420,6 @@ mod tests {
     use crate::type_var::PreInferenceVariance;
     use crate::type_var::Restriction;
     use crate::type_var::TypeVar;
-    use crate::type_var_tuple::TypeVarTuple;
     use crate::types::AnyStyle;
     use crate::types::TArgs;
     use crate::types::Type;
@@ -1504,8 +1500,8 @@ mod tests {
         })
     }
 
-    fn fake_type_var_tuple(name: &str) -> TypeVarTuple {
-        TypeVarTuple::new(TParamDecl {
+    fn fake_type_var_tuple(name: &str) -> TypeVar {
+        TypeVar::new(TParamDecl {
             kind: QuantifiedKind::TypeVarTuple,
             ..test_decl(fake_module("__test__").key(), name)
         })
@@ -2443,7 +2439,7 @@ mod tests {
             Type::Quantified(fake_tparam("T", QuantifiedKind::TypeVar)),
             Type::Quantified(fake_tparam("P", QuantifiedKind::ParamSpec)),
             Type::Quantified(fake_tparam("Ts", QuantifiedKind::TypeVarTuple)),
-            Type::TypeVarTuple(fake_type_var_tuple("Ts")),
+            Type::TypeVar(fake_type_var_tuple("Ts")),
         ];
         for elt in invalid_elements {
             let middle = Type::Tuple(Tuple::Unbounded(Box::new(elt)));
@@ -2565,7 +2561,7 @@ mod tests {
         let env = &TestTypeEnv::new();
         for middle in [
             Type::Quantified(fake_tparam("Shape", QuantifiedKind::TypeVarTuple)),
-            Type::TypeVarTuple(fake_type_var_tuple("Shape")),
+            Type::TypeVar(fake_type_var_tuple("Shape")),
             Type::Var(Var::ZERO),
         ] {
             let shape = IntTuple::unpacked(vec![dim(1)], middle.clone(), vec![dim(2)], env);
@@ -2791,7 +2787,7 @@ mod tests {
             Type::Quantified(fake_tparam("P", QuantifiedKind::ParamSpec)),
             Type::Quantified(fake_tparam("Ts", QuantifiedKind::TypeVarTuple)),
             Type::TypeVar(fake_type_var("T", QuantifiedKind::TypeVar)),
-            Type::TypeVarTuple(fake_type_var_tuple("Ts")),
+            Type::TypeVar(fake_type_var_tuple("Ts")),
         ] {
             assert_eq!(
                 tuple_carrier_to_shape(&concrete_carrier(vec![elt]), env),

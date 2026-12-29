@@ -45,7 +45,6 @@ use crate::quantified::Quantified;
 use crate::quantified::QuantifiedIdentity;
 use crate::quantified::QuantifiedKind;
 use crate::quantified::QuantifiedOrigin;
-use crate::quantified::TypeVarLike;
 use crate::shaped_array::IntTuple;
 use crate::shaped_array::IntTupleView;
 use crate::shaped_array::is_tuple_carrier_shape_middle;
@@ -156,8 +155,6 @@ impl QNameInfo {
 fn declared<'a>(t: &Type, env: &'a dyn TypeEnv) -> Option<&'a QName> {
     match t {
         Type::TypeVar(t) => Some(t.qname(env)),
-        Type::TypeVarTuple(t) => Some(t.qname(env)),
-        Type::ParamSpec(t) => Some(t.qname(env)),
         _ => None,
     }
 }
@@ -1290,27 +1287,18 @@ impl<'a> TypeDisplayContext<'a> {
                 output.write_str("]")
             }
             Type::TypeVar(t) => {
-                let type_var_qname = self.stdlib.map(|s| s.type_var().qname(self.env));
-                output.write_builtin("TypeVar", type_var_qname)?;
+                let name = match t.kind() {
+                    QuantifiedKind::TypeVar | QuantifiedKind::IntVar => "TypeVar",
+                    QuantifiedKind::ParamSpec => "ParamSpec",
+                    QuantifiedKind::TypeVarTuple => "TypeVarTuple",
+                };
+                let class_qname = self.stdlib.map(|s| t.kind().class_type(s).qname(self.env));
+                output.write_builtin(name, class_qname)?;
                 output.write_str("[")?;
                 output.write_qname(t.qname(self.env))?;
                 output.write_str("]")
             }
             Type::Sentinel(t) => output.write_qname(&t.qname(self.env)),
-            Type::TypeVarTuple(t) => {
-                let type_var_tuple_qname = self.stdlib.map(|s| s.type_var_tuple().qname(self.env));
-                output.write_builtin("TypeVarTuple", type_var_tuple_qname)?;
-                output.write_str("[")?;
-                output.write_qname(t.qname(self.env))?;
-                output.write_str("]")
-            }
-            Type::ParamSpec(t) => {
-                let param_spec_qname = self.stdlib.map(|s| s.param_spec().qname(self.env));
-                output.write_builtin("ParamSpec", param_spec_qname)?;
-                output.write_str("[")?;
-                output.write_qname(t.qname(self.env))?;
-                output.write_str("]")
-            }
             Type::SelfType(cls) => {
                 if self.render_self_type_as_self {
                     self.maybe_fmt_with_module("typing", "Self", output)
@@ -4156,8 +4144,7 @@ def overloaded_func[T](
             &QName::new(name.clone(), NestingContext::toplevel(), mi.dupe()),
             QuantifiedKind::TypeVarTuple,
         );
-        let tv_tuple = crate::type_var_tuple::TypeVarTuple::new(decl);
-        let t = Type::TypeVarTuple(tv_tuple);
+        let t = Type::TypeVar(TypeVar::new(decl));
         let parts = get_parts(&env, &t);
 
         assert_output_contains(&parts, "TypeVarTuple");
@@ -4200,8 +4187,7 @@ def overloaded_func[T](
             &QName::new(name.clone(), NestingContext::toplevel(), mi.dupe()),
             QuantifiedKind::ParamSpec,
         );
-        let param_spec = crate::param_spec::ParamSpec::new(decl);
-        let t = Type::ParamSpec(param_spec);
+        let t = Type::TypeVar(TypeVar::new(decl));
         let parts = get_parts(&env, &t);
 
         assert_output_contains(&parts, "ParamSpec");

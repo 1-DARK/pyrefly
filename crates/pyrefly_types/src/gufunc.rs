@@ -661,7 +661,7 @@ mod tests {
     use crate::quantified::TParamDecl;
     use crate::test_type_env::TestTypeEnv;
     use crate::test_type_env::test_decl;
-    use crate::type_var_tuple::TypeVarTuple;
+    use crate::type_var::TypeVar;
     use crate::types::Type;
 
     fn evaluate_gufunc(
@@ -712,7 +712,7 @@ mod tests {
             ModulePath::filesystem(PathBuf::from("__test__")),
             Arc::new("fake module contents".to_owned()),
         );
-        Type::TypeVarTuple(TypeVarTuple::new(TParamDecl {
+        Type::TypeVar(TypeVar::new(TParamDecl {
             kind: QuantifiedKind::TypeVarTuple,
             ..test_decl(module.key(), name)
         }))

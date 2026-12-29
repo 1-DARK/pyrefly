@@ -3968,46 +3968,14 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                     Err(SubsetError::Other)
                 }
             }
-            (Type::TypeVar(_), _) => {
-                self.is_subset_eq(&self.type_order.stdlib().type_var().clone().to_type(), want)
+            (Type::TypeVar(t), _) => {
+                let stdlib = self.type_order.stdlib();
+                self.is_subset_eq(&t.kind().class_type(stdlib).clone().to_type(), want)
             }
-            (_, Type::TypeVar(_)) => {
-                self.is_subset_eq(got, &self.type_order.stdlib().type_var().clone().to_type())
+            (_, Type::TypeVar(t)) => {
+                let stdlib = self.type_order.stdlib();
+                self.is_subset_eq(got, &t.kind().class_type(stdlib).clone().to_type())
             }
-            (Type::ParamSpec(l), Type::ParamSpec(u)) => {
-                // Two raw, unreplaced type variables being compared to each other should not happen
-                // in error-free code. But if we encounter it, we might as well do the right thing.
-                if l == u {
-                    Ok(())
-                } else {
-                    Err(SubsetError::Other)
-                }
-            }
-            (Type::ParamSpec(_), _) => self.is_subset_eq(
-                &self.type_order.stdlib().param_spec().clone().to_type(),
-                want,
-            ),
-            (_, Type::ParamSpec(_)) => self.is_subset_eq(
-                got,
-                &self.type_order.stdlib().param_spec().clone().to_type(),
-            ),
-            (Type::TypeVarTuple(l), Type::TypeVarTuple(u)) => {
-                // Two raw, unreplaced type variables being compared to each other should not happen
-                // in error-free code. But if we encounter it, we might as well do the right thing.
-                if l == u {
-                    Ok(())
-                } else {
-                    Err(SubsetError::Other)
-                }
-            }
-            (Type::TypeVarTuple(_), _) => self.is_subset_eq(
-                &self.type_order.stdlib().type_var_tuple().clone().to_type(),
-                want,
-            ),
-            (_, Type::TypeVarTuple(_)) => self.is_subset_eq(
-                got,
-                &self.type_order.stdlib().type_var_tuple().clone().to_type(),
-            ),
             (Type::QuantifiedValue(l), Type::QuantifiedValue(u)) => {
                 // Two raw, unreplaced type variables being compared to each other should not happen
                 // in error-free code. But if we encounter it, we might as well do the right thing.

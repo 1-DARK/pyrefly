@@ -16,8 +16,6 @@ use crate::dimension::ShapeError;
 use crate::dimension::ShapeMessage;
 use crate::env::TypeEnv;
 use crate::known_class::KnownClass;
-use crate::quantified::QuantifiedKind;
-use crate::quantified::TypeVarLike;
 use crate::shaped_array::IntTuple;
 use crate::shaped_array::IntTupleView;
 use crate::shaped_array::broadcast_shapes;
@@ -277,20 +275,17 @@ fn lower_slice(ty: &Type, env: &dyn TypeEnv) -> IndexTypeLowering {
 
 fn is_unresolved_tuple_middle(ty: &Type) -> bool {
     match ty {
-        Type::Var(_) | Type::TypeVarTuple(_) => true,
+        Type::Var(_) => true,
         Type::Unpack(inner, _) => is_unresolved_tuple_middle(inner),
-        Type::Quantified(q) => q.kind() == QuantifiedKind::TypeVarTuple,
-        _ => false,
+        _ => ty.is_kind_type_var_tuple(),
     }
 }
 
 fn lower_integer_tuple(ty: &Type, env: &dyn TypeEnv) -> IntegerTypeLowering {
     match ty {
-        Type::Var(_) | Type::TypeVarTuple(_) => IntegerTypeLowering::Gradual,
+        Type::Var(_) => IntegerTypeLowering::Gradual,
+        _ if ty.is_kind_type_var_tuple() => IntegerTypeLowering::Gradual,
         Type::Unpack(inner, _) => lower_integer_tuple(inner, env),
-        Type::Quantified(q) if q.kind() == QuantifiedKind::TypeVarTuple => {
-            IntegerTypeLowering::Gradual
-        }
         Type::Tuple(Tuple::Concrete(members)) => {
             let mut gradual = false;
             for member in members {
