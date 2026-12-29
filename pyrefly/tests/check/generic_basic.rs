@@ -1307,6 +1307,20 @@ def f(a: A[int]):
 );
 
 testcase!(
+    test_type_of_type_var,
+    r#"
+from typing import assert_type, reveal_type
+class A: ...
+def f[T](x: T, y: T | None) -> None:
+    reveal_type(type(x))  # E: revealed type: type[T]
+    assert_type(type(x)(), T)
+    reveal_type(type(y))  # E: revealed type: type[NoneType] | type[T]
+def g[T: A](x: T) -> None:
+    reveal_type(type(x))  # E: revealed type: type[T]
+"#,
+);
+
+testcase!(
     bug = "Ordinary generics widen index literals",
     test_generic_index_inference_widens_literals,
     r#"
