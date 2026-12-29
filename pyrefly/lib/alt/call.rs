@@ -2780,28 +2780,30 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         );
                     }
                     Ok(accepting) => (accepting, OverloadReceiver::Bound(obj)),
-                    // No overload accepts the receiver. Report it once, as for a non-overloaded
-                    // method, and match the arguments as if `self` were bound.
+                    // No overload accepts the receiver. Report that instead of the arguments, and
+                    // match them as if `self` were bound.
                     Err(_) => {
                         let rejecting = Vec1::try_from_vec(rejecting)
                             .expect("an overloaded function has at least one signature");
-                        let signature = &rejecting.first().1.signature;
-                        let self_name = match &signature.params {
-                            Params::List(params) | Params::Partial(params) => {
-                                params.items().first().and_then(|param| param.name())
-                            }
-                            _ => None,
-                        };
-                        let self_ty = signature
-                            .get_first_param()
-                            .expect("a signature that rejects the receiver has a first parameter");
-                        self.check_type(&obj, self_ty, arguments_range, call_errors, &|| {
-                            TypeCheckContext::of_kind(TypeCheckKind::CallArgument(
-                                self_name.cloned(),
-                                Some(meta.kind.clone()),
-                            ))
-                            .with_context(context.map(|ctx| ctx()))
-                        });
+                        let mut details = vec!["Possible overloads:".to_owned()];
+                        details.extend(rejecting.iter().map(|overload| {
+                            let signature =
+                                self.heap.mk_callable_from(overload.1.signature.clone());
+                            format!("  {}", self.display(signature))
+                        }));
+                        call_errors
+                            .error_builder(
+                                arguments_range,
+                                ErrorKind::NoMatchingOverload,
+                                format!(
+                                    "No matching overload found for function `{}` with receiver `{}`",
+                                    meta.kind.format(self, self.module().name()),
+                                    self.display(obj.clone())
+                                ),
+                            )
+                            .with_context(self, context)
+                            .with_details(details)
+                            .emit();
                         let unbound = rejecting.mapped(|TargetWithTParams(tparams, func)| {
                             TargetWithTParams(
                                 tparams,

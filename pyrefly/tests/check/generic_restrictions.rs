@@ -2285,6 +2285,45 @@ def narrow_class(x: A) -> A:
 );
 
 testcase!(
+    test_overloads_reject_bound_of_type_var,
+    r#"
+from typing import assert_type, overload
+
+class A:
+    @overload
+    def method(self: "B", x: int) -> int: ...
+    @overload
+    def method(self: "C", x: int) -> str: ...
+    def method(self, x: int) -> int | str: ...
+
+    @overload
+    @classmethod
+    def make(cls: "type[B]") -> int: ...
+    @overload
+    @classmethod
+    def make(cls: "type[C]") -> str: ...
+    @classmethod
+    def make(cls) -> int | str: ...
+
+class B(A): ...
+
+class C(A): ...
+
+class D(A):
+    def call(self) -> None:
+        self.method(1)  # E: No matching overload found for function `A.method` with receiver `Self@D`
+
+def call[T: C, U: D](x: T, y: U, cls: type[U], d: D) -> None:
+    assert_type(x.method(1), str)
+    y.method(1)  # E: No matching overload found for function `A.method` with receiver `U`
+    # The message lists the overloads with the receiver, and does not mention the argument.
+    y.method("")  # E: (self: C, x: int) -> str
+    cls.make()  # E: No matching overload found for function `A.make` with receiver `type[U]`
+    d.method(1)  # E: No matching overload found for function `A.method` with receiver `D`
+"#,
+);
+
+testcase!(
     test_binop_on_two_typevars_after_narrow_one,
     r#"
 from typing import reveal_type

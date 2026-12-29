@@ -612,30 +612,41 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 closest_overload.argmap,
             )
         } else {
-            if let Ok(specialization_errors) =
-                Vec1::try_from_vec(closest_overload.specialization_errors)
-            {
-                self.add_specialization_errors(
-                    specialization_errors,
-                    Some(&closest_overload.argmap),
+            if trace_receiver == TraceReceiver::Stripped {
+                // The caller has reported that no overload accepts the receiver. What is left are
+                // errors inside of the arguments.
+                let values = args.iter().map(|arg| match arg {
+                    CallArg::Arg(value) | CallArg::Star(value, _) => value,
+                });
+                for value in values.chain(keywords.iter().map(|keyword| &keyword.value)) {
+                    value.infer(self, errors);
+                }
+            } else {
+                if let Ok(specialization_errors) =
+                    Vec1::try_from_vec(closest_overload.specialization_errors)
+                {
+                    self.add_specialization_errors(
+                        specialization_errors,
+                        Some(&closest_overload.argmap),
+                        arguments_range,
+                        &closest_overload.call_errors,
+                        None,
+                    );
+                }
+                self.overload_error(
+                    &overloads,
+                    metadata,
+                    self_obj.as_ref(),
+                    &args,
+                    &keywords,
                     arguments_range,
-                    &closest_overload.call_errors,
-                    None,
+                    call_errors,
+                    context,
+                    &closest_overload.func.1.signature,
+                    closest_overload.call_errors,
+                    &closest_overload.argmap,
                 );
             }
-            self.overload_error(
-                &overloads,
-                metadata,
-                self_obj.as_ref(),
-                &args,
-                &keywords,
-                arguments_range,
-                call_errors,
-                context,
-                &closest_overload.func.1.signature,
-                closest_overload.call_errors,
-                &closest_overload.argmap,
-            );
             (
                 self.heap.mk_any_error(),
                 closest_overload.func.1.signature.clone(),

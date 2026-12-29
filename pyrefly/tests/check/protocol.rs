@@ -2626,7 +2626,7 @@ assert_type(Child.plain(), int)
 assert_type(Child.make(1), int)
 # Only the first overload accepts `Child`; `Child` does not implement `Q`.
 assert_type(Child.pick(1), int)
-Child.needs_q(1)  # E: Argument `type[Child]` is not assignable to parameter `cls` with type `type[Q]`
+Child.needs_q(1)  # E: No matching overload found for function `P.needs_q` with receiver `type[Child]`
     "#,
 );
 

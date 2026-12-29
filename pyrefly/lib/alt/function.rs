@@ -3645,19 +3645,29 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Whether the first parameter of `function` can accept `receiver`. Type parameters on both
     /// sides are replaced with `Any`, so this is false only if no specialization of `function`
-    /// could accept the receiver. As with the receiver of a non-overloaded call, a protocol class
-    /// may bind its classmethods even though it cannot be passed explicitly where `type[P]` is
-    /// expected.
+    /// could accept the receiver. The exception is a receiver that is itself a type variable, such
+    /// as `Self`: all that is known about it is its bound, which has to be accepted. As with the
+    /// receiver of a non-overloaded call, a protocol class may bind its classmethods even though it
+    /// cannot be passed explicitly where `type[P]` is expected.
     pub(crate) fn accepts_receiver(&self, function: &Function, receiver: &Type) -> bool {
         let any = self.heap.mk_any_implicit();
-        let erase_tparams = |ty: &Type| {
-            let mut ty = ty.clone();
+        let erase_tparams = |mut ty: Type| {
             ty.subst_mut_fn(&mut |_| Some(any.clone()));
             ty
         };
+        let receiver_instance = match receiver {
+            Type::Type(instance) => instance,
+            instance => instance,
+        };
+        let mut known = receiver.clone();
+        if let Some((type_var, _)) = receiver_instance.as_quantified() {
+            let bound = type_var.upper_bound(self, self.heap);
+            known.subst_mut_fn(&mut |q| (q == type_var).then(|| bound.clone()));
+        }
+        let known = erase_tparams(known);
         function.signature.get_first_param().is_none_or(|param| {
             matches!(
-                self.is_subset_eq_with_reason(&erase_tparams(receiver), &erase_tparams(param)),
+                self.is_subset_eq_with_reason(&known, &erase_tparams(param.clone())),
                 Ok(()) | Err(SubsetError::TypeOfProtocolNeedsConcreteClass(_))
             )
         })

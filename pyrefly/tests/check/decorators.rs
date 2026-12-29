@@ -4333,7 +4333,7 @@ class A:
 
 assert_type(A().g(1), int)
 assert_type(A().g("hello"), str)
-A.f(1)  # E: Argument `type[A]` is not assignable
+A.f(1)  # E: No matching overload found for function `A.f` with receiver `type[A]`
 "#,
 );
 

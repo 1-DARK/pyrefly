@@ -63,7 +63,7 @@ def test_array_protocol_shapes() -> None:
 
     scalar = np.ones(())
     try:
-        scalar.__iter__()  # E: Argument `ndarray[[], dtype[float64]]` is not assignable to parameter `self`
+        scalar.__iter__()  # E: with receiver `ndarray[[], dtype[float64]]`
     except TypeError:
         pass
     else:

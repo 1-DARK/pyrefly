@@ -603,9 +603,9 @@ def test_structured_dtype_getitem() -> None:
     assert selected.itemsize == record.itemsize
 
     with assert_raises(KeyError):
-        scalar["x"]  # E: not assignable
+        scalar["x"]  # E: with receiver `dtype[int32]`
     with assert_raises(KeyError):
-        scalar[["x"]]  # E: not assignable
+        scalar[["x"]]  # E: with receiver `dtype[int32]`
     with assert_raises(TypeError):
         record[1.5]  # E: No matching overload
     with assert_raises(TypeError):
