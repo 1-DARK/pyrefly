@@ -1559,6 +1559,27 @@ def access(c: C) -> None:
 "#,
 );
 
+// An enum member's type is its literal, so a member whose value is unknown is not unknown itself.
+testcase!(
+    test_enum_member_with_unknown_value_is_not_partially_unknown,
+    TestEnv::new().enable_partially_unknown_type_error(),
+    r#"
+from enum import Enum
+from typing import Literal, assert_type
+
+def untyped(p):
+    return p
+
+class Color(Enum):
+    RED = untyped(1)
+
+def paint(color: Color = Color.RED) -> None: ...
+
+assert_type(Color.RED, Literal[Color.RED])
+paint(Color.RED)
+"#,
+);
+
 // An `async def` returns `Coroutine[Any, Any, T]`, as typeshed writes it. The yield and send types
 // are not unknown, so a coroutine function with a known return type is not partially unknown.
 testcase!(

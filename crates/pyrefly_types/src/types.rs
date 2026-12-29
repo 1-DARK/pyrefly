@@ -1753,6 +1753,12 @@ impl Type {
                 for (signature, _) in ty.toplevel_callable_signatures() {
                     signature.visit(&mut |child| walk(child, style, found));
                 }
+            } else if let Type::Literal(lit) = ty
+                && let Lit::Enum(member) = &lit.value
+            {
+                // An enum member's type is its literal, so an unknown value, such as `...` in a
+                // stub, does not make the member's type unknown.
+                member.class.visit(&mut |child| walk(child, style, found));
             } else {
                 ty.recurse(&mut |child| walk(child, style, found));
             }
