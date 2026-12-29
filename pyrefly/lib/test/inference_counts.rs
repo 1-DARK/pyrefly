@@ -54,6 +54,15 @@ pub(crate) fn record_inference(module: ModuleName, range: TextRange, type_form: 
 /// than once, in source order, as `line:column count source`. It leaves out inferences inside a
 /// type form, such as an annotation, to focus on the inference of values.
 fn check_inference_counts(code: &str, expected: &str) {
+    check_inference_counts_impl(code, false, expected);
+}
+
+/// Like `check_inference_counts`, but the report includes inferences inside type forms.
+fn check_inference_counts_with_type_forms(code: &str, expected: &str) {
+    check_inference_counts_impl(code, true, expected);
+}
+
+fn check_inference_counts_impl(code: &str, include_type_forms: bool, expected: &str) {
     let main = ModuleName::from_str("main");
     INFERENCES.set(Some((main, Inferences::default())));
     // Inline solving keeps all inference on this thread, where `record_inference` records it.
@@ -65,10 +74,11 @@ fn check_inference_counts(code: &str, expected: &str) {
         .counts
         .iter()
         .filter(|(range, _)| {
-            !inferences
-                .type_forms
-                .iter()
-                .any(|type_form| type_form.contains_range(**range))
+            include_type_forms
+                || !inferences
+                    .type_forms
+                    .iter()
+                    .any(|type_form| type_form.contains_range(**range))
         })
         .collect::<Vec<_>>();
     let mut report = format!("total {}\n", counts.iter().map(|(_, n)| **n).sum::<usize>());
@@ -332,6 +342,54 @@ x: Box[Box[Box[int]]] | Box[Box[Box[str]]] = Box(Box(Box(1)))
 "#,
         r#"
 total 8
+"#,
+    );
+}
+
+// A bare name or attribute annotation is inferred once, both to check for a bare qualifier such
+// as `Final` and as the annotated type.
+#[test]
+fn test_annotations() {
+    check_inference_counts_with_type_forms(
+        r#"
+import typing
+from typing import Annotated, ClassVar, Final
+x: int = 1
+y: typing.Any = 1
+z: Final = 1
+a: list[int] = []
+b: Final[int] = 1
+c: Annotated[int, 1] = 1
+d: typing.Optional[int] = None
+class C:
+    e: ClassVar[Final[int]] = 1
+"#,
+        // A subscript infers its slice as a value, to look for a `TypedDict` key, before it
+        // infers it as a type argument.
+        r#"
+total 29
+7:9 2 int
+10:20 2 int
+"#,
+    );
+}
+
+#[test]
+fn test_param_spec_annotations() {
+    check_inference_counts_with_type_forms(
+        r#"
+from typing import Callable, ParamSpec
+P = ParamSpec("P")
+def f(g: Callable[P, int], *args: P.args, **kwargs: P.kwargs) -> int: ...
+"#,
+        // The arguments of `Callable` are inferred twice, and `P.args` and `P.kwargs` infer `P`
+        // once more to look for a `ParamSpec`.
+        r#"
+total 16
+4:19 2 P
+4:22 2 int
+4:35 2 P
+4:53 2 P
 "#,
     );
 }

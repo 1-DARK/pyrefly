@@ -1385,14 +1385,21 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         type_form_context: TypeFormContext<'_>,
         errors: &ErrorCollector,
     ) -> Option<Qualifier> {
-        let ty = match x {
-            Expr::Name(_) | Expr::Attribute(_) => Some(
-                self.expr_infer_without_shape_comment(x, None, errors, Some(type_form_context))
-                    .into_ty(),
-            ),
-            _ => None,
-        };
-        if let Some(Type::Type(ref f)) = ty
+        let ty = self
+            .expr_infer_without_shape_comment(x, None, errors, Some(type_form_context))
+            .into_ty();
+        self.type_qualifier(x.range(), &ty, type_form_context, errors)
+    }
+
+    /// The qualifier that `ty`, the type of the type form at `range`, names, if any.
+    fn type_qualifier(
+        &self,
+        range: TextRange,
+        ty: &Type,
+        type_form_context: TypeFormContext<'_>,
+        errors: &ErrorCollector,
+    ) -> Option<Qualifier> {
+        if let Type::Type(f) = ty
             && let Type::SpecialForm(special) = &**f
         {
             let qualifier = special.to_qualifier();
@@ -1402,7 +1409,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 {
                     self.error(
                         errors,
-                        x.range(),
+                        range,
                         ErrorKind::InvalidAnnotation,
                         format!("`{special}` is only allowed inside a class body"),
                     );
@@ -1416,7 +1423,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 {
                     self.error(
                         errors,
-                        x.range(),
+                        range,
                         ErrorKind::InvalidAnnotation,
                         format!("`{special}` is only allowed inside a class body or class keyword"),
                     );
@@ -1430,7 +1437,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 {
                     self.error(
                         errors,
-                        x.range(),
+                        range,
                         ErrorKind::InvalidAnnotation,
                         format!(
                             "`{special}` is only allowed on a class or local variable annotation"
@@ -1446,7 +1453,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 {
                     self.error(
                         errors,
-                        x.range(),
+                        range,
                         ErrorKind::InvalidAnnotation,
                         "`TypeAlias` is only allowed on variable annotations".to_owned(),
                     );
@@ -1454,8 +1461,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 }
                 _ => qualifier,
             }
-        } else if let Some(ty) = ty
-            && let Type::ClassDef(cls) = &ty
+        } else if let Type::ClassDef(cls) = ty
             && cls.is(KnownClass::DataclassesInitVar)
         {
             Some(Qualifier::InitVar)
@@ -1565,39 +1571,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             return Annotation::new_type(self.heap.mk_any_error());
         }
         match x {
-            _ if let Some(qualifier) = self.expr_qualifier(x, type_form_context, errors) => {
-                if let Some(comment) = comment {
-                    self.error(
-                        errors,
-                        comment.range,
-                        ErrorKind::InvalidAnnotation,
-                        "A shape comment requires a type inside its annotation qualifier"
-                            .to_owned(),
-                    );
-                }
-                match qualifier {
-                    Qualifier::TypeAlias | Qualifier::ClassVar => {}
-                    // A local variable annotated assignment is only allowed to have an un-parameterized
-                    // Final annotation if it's initialized with a value
-                    Qualifier::Final
-                        if !matches!(
-                            type_form_context,
-                            TypeFormContext::VarAnnotation(AnnAssignHasValue::No)
-                        ) => {}
-                    _ => {
-                        self.error(
-                            errors,
-                            x.range(),
-                            ErrorKind::InvalidAnnotation,
-                            format!("Expected a type argument for `{qualifier}`"),
-                        );
-                    }
-                }
-                Annotation {
-                    qualifiers: vec![qualifier],
-                    ty: None,
-                }
-            }
             Expr::Subscript(x)
                 if let Some(ty) = self.parse_shape_annotation(
                     &x.value,
@@ -1618,17 +1591,42 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 }
                 Annotation::new_type(ty)
             }
-            Expr::Subscript(x)
-                if let unpacked_slice = Ast::unpack_slice(&x.slice)
-                    && !unpacked_slice.is_empty()
-                    && let Some(qualifier) =
-                        self.expr_qualifier(&x.value, type_form_context, errors) =>
-            {
+            Expr::Subscript(subscript) => {
+                // The base is inferred once, both to look for a qualifier and, if it names none, as
+                // the base of the subscript.
+                let base =
+                    self.expr_infer_impl(&subscript.value, None, errors, Some(type_form_context));
+                let unpacked_slice = Ast::unpack_slice(&subscript.slice);
+                let qualifier = if unpacked_slice.is_empty() {
+                    None
+                } else {
+                    self.type_qualifier(
+                        subscript.value.range(),
+                        base.ty(),
+                        type_form_context,
+                        errors,
+                    )
+                };
+                let Some(qualifier) = qualifier else {
+                    return Annotation::new_type(if let Some(comment) = comment {
+                        self.comment_shaped_type(x, comment, type_form_context, errors)
+                    } else {
+                        let ty = self
+                            .subscript_access_infer(
+                                subscript,
+                                &base,
+                                errors,
+                                Some(type_form_context),
+                            )
+                            .into_ty();
+                        self.untype_inferred(x, ty, type_form_context, errors, None)
+                    });
+                };
                 if qualifier == Qualifier::Annotated {
                     if unpacked_slice.len() < 2 {
                         self.error(
                             errors,
-                            x.range(),
+                            subscript.range(),
                             ErrorKind::InvalidAnnotation,
                             "`Annotated` needs at least one piece of metadata in addition to the type".to_owned(),
                         );
@@ -1636,7 +1634,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 } else if unpacked_slice.len() != 1 {
                     self.error(
                         errors,
-                        x.range(),
+                        subscript.range(),
                         ErrorKind::InvalidAnnotation,
                         format!(
                             "Expected 1 type argument for `{}`, got {}",
@@ -1685,7 +1683,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 {
                     self.error(
                         errors,
-                        x.range(),
+                        subscript.range(),
                         ErrorKind::InvalidAnnotation,
                         "Cannot combine `Required` and `NotRequired` for a TypedDict field"
                             .to_owned(),
@@ -1694,7 +1692,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 if qualifier != Qualifier::Annotated && ann.qualifiers.contains(&qualifier) {
                     self.error(
                         errors,
-                        x.range(),
+                        subscript.range(),
                         ErrorKind::InvalidAnnotation,
                         format!("Duplicate qualifier `{qualifier}`"),
                     );
@@ -1703,13 +1701,58 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 }
                 ann
             }
-            _ if let Some(comment) = comment => Annotation::new_type(self.comment_shaped_type(
-                x,
-                comment,
-                type_form_context,
-                errors,
-            )),
-            _ => Annotation::new_type(self.expr_untype(x, type_form_context, errors)),
+            // Like `expr_untype`, which does not infer an ellipsis.
+            Expr::EllipsisLiteral(_) if comment.is_none() => {
+                Annotation::new_type(self.expr_untype(x, type_form_context, errors))
+            }
+            _ => {
+                // The annotation is inferred without its shape comment, so that a qualifier under
+                // a comment is found. When there is no comment, this is the same inference as
+                // `expr_untype` makes.
+                let ty = self
+                    .expr_infer_without_shape_comment(x, None, errors, Some(type_form_context))
+                    .into_ty();
+                let Some(qualifier) =
+                    self.type_qualifier(x.range(), &ty, type_form_context, errors)
+                else {
+                    return Annotation::new_type(if let Some(comment) = comment {
+                        self.comment_shaped_type(x, comment, type_form_context, errors)
+                    } else {
+                        self.untype_inferred(x, ty, type_form_context, errors, None)
+                    });
+                };
+                if let Some(comment) = comment {
+                    self.error(
+                        errors,
+                        comment.range,
+                        ErrorKind::InvalidAnnotation,
+                        "A shape comment requires a type inside its annotation qualifier"
+                            .to_owned(),
+                    );
+                }
+                match qualifier {
+                    Qualifier::TypeAlias | Qualifier::ClassVar => {}
+                    // A local variable annotated assignment is only allowed to have an un-parameterized
+                    // Final annotation if it's initialized with a value
+                    Qualifier::Final
+                        if !matches!(
+                            type_form_context,
+                            TypeFormContext::VarAnnotation(AnnAssignHasValue::No)
+                        ) => {}
+                    _ => {
+                        self.error(
+                            errors,
+                            x.range(),
+                            ErrorKind::InvalidAnnotation,
+                            format!("Expected a type argument for `{qualifier}`"),
+                        );
+                    }
+                }
+                Annotation {
+                    qualifiers: vec![qualifier],
+                    ty: None,
+                }
+            }
         }
     }
 
@@ -9885,22 +9928,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             // An ellipsis in a type form does not require the runtime EllipsisType class.
             // Type parameter defaults can be resolved before Stdlib is populated.
             Expr::EllipsisLiteral(_) => Type::Ellipsis,
-            // `P.args` and `P.kwargs` are type forms of the type parameter that `P` names where
-            // it is read, if any. Otherwise they are ordinary attributes, which are not types.
-            Expr::Attribute(x)
-                if (x.attr.id == "args" || x.attr.id == "kwargs")
-                    && let Some(q) = self.legacy_tparam_read(
-                        &self.expr_infer(&x.value, &self.error_swallower()),
-                        x.value.range(),
-                    )
-                    && q.kind() == QuantifiedKind::ParamSpec =>
-            {
-                if x.attr.id == "args" {
-                    self.heap.mk_args(q)
-                } else {
-                    self.heap.mk_kwargs(q)
-                }
-            }
             Expr::List(x)
                 if matches!(
                     type_form_context,
@@ -9920,20 +9947,57 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 Type::ParamSpecValue(ParamList::new(elts))
             }
             _ => {
-                let inferred_ty = self
+                let inferred = self
                     .expr_infer_impl(x, None, errors, Some(type_form_context))
                     .into_ty();
-                self.untype_runtime_type(
-                    inferred_ty,
-                    x.range(),
+                return self.untype_inferred(
+                    x,
+                    inferred,
                     type_form_context,
                     errors,
                     annotated_metadata,
-                )
+                );
             }
         };
         let result = self.validate_type_form(result, x.range(), type_form_context, errors);
+        self.interpret_map_int_tuples_at_annotation_root(result, type_form_context)
+    }
 
+    /// Untype `x`, whose type as a type form is `inferred`.
+    fn untype_inferred(
+        &self,
+        x: &Expr,
+        inferred: Type,
+        type_form_context: TypeFormContext<'_>,
+        errors: &ErrorCollector,
+        annotated_metadata: Option<&mut Vec<Type>>,
+    ) -> Type {
+        let result = match x {
+            // `P.args` and `P.kwargs` are type forms of the type parameter that `P` names where
+            // it is read, if any. Otherwise they are ordinary attributes, which are not types.
+            Expr::Attribute(x)
+                if (x.attr.id == "args" || x.attr.id == "kwargs")
+                    && let Some(q) = self.legacy_tparam_read(
+                        &self.expr_infer(&x.value, &self.error_swallower()),
+                        x.value.range(),
+                    )
+                    && q.kind() == QuantifiedKind::ParamSpec =>
+            {
+                if x.attr.id == "args" {
+                    self.heap.mk_args(q)
+                } else {
+                    self.heap.mk_kwargs(q)
+                }
+            }
+            _ => self.untype_runtime_type(
+                inferred,
+                x.range(),
+                type_form_context,
+                errors,
+                annotated_metadata,
+            ),
+        };
+        let result = self.validate_type_form(result, x.range(), type_form_context, errors);
         self.interpret_map_int_tuples_at_annotation_root(result, type_form_context)
     }
 

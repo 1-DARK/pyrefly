@@ -804,6 +804,28 @@ fn everyday_contextual_module(count: usize) -> String {
     )
 }
 
+/// `count` functions and classes whose annotations are names, attributes, generic subscripts and
+/// qualifiers, which are inferred once each.
+fn annotation_heavy_source(count: usize) -> String {
+    let definitions = joined(count, "", |i| {
+        format!(
+            "def f{i}(a: int, b: list[int], c: dict[str, list[int]], d: typing.Optional[str]) -> tuple[int, str]: ...\n\
+             class C{i}:\n    x: ClassVar[int] = 0\n    y: Final[list[int]] = []\n    z: Annotated[int, \"m\"] = 1\n\
+             v{i}: Final[int] = {i}\n"
+        )
+    });
+    format!("import typing\nfrom typing import Annotated, ClassVar, Final\n{definitions}")
+}
+
+fn annotation_heavy_module(c: &mut Criterion) {
+    measure(
+        c,
+        "annotation_heavy_module_2000",
+        annotation_heavy_source(2000),
+        0,
+    );
+}
+
 fn comment_heavy_module(c: &mut Criterion) {
     measure(c, "comment_lines_20000", comment_lines(20_000), 0);
 }
@@ -1334,4 +1356,5 @@ criterion_group!(
     return_inference,
     numeric_library,
     comment_heavy_module,
+    annotation_heavy_module,
 );

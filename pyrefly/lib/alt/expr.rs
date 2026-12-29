@@ -1085,7 +1085,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Infer the subscript `x` from its already inferred base, including the checks that
     /// `finish_inference` makes. Factored from the `Expr::Subscript` arm, like `attr_access_infer`,
     /// so that a caller that has already inferred the base can reuse it.
-    fn subscript_access_infer(
+    pub(crate) fn subscript_access_infer(
         &self,
         x: &ExprSubscript,
         base: &TypeInfo,
