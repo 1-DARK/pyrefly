@@ -661,10 +661,17 @@ fn nested_json_literal(depth: usize) -> String {
 }
 
 /// `f(f(...f(innermost)))` nested `depth` times under `hint`, where `f` maps `list[T]` to `list[T]`.
-fn nested_generic_calls(depth: usize, hint: &str, innermost: &str) -> String {
+/// The call at level `bad_level` (0 is the innermost) passes an extra argument.
+fn nested_generic_calls(
+    depth: usize,
+    hint: &str,
+    innermost: &str,
+    bad_level: Option<usize>,
+) -> String {
     let mut call = innermost.to_owned();
-    for _ in 0..depth {
-        call = format!("f({call})");
+    for level in 0..depth {
+        let extra = if bad_level == Some(level) { ", 1" } else { "" };
+        call = format!("f({call}{extra})");
     }
     format!("def f[T](x: list[T]) -> list[T]: ...\nx: {hint} = {call}\n")
 }
@@ -1172,17 +1179,27 @@ fn contextual_typing(c: &mut Criterion) {
         ("nested_json_literal_32", nested_json_literal(32), 0),
         (
             "nested_generic_calls_12",
-            nested_generic_calls(12, "list[int]", "[1]"),
+            nested_generic_calls(12, "list[int]", "[1]", None),
             0,
         ),
         (
             "nested_generic_calls_union_hint_12",
-            nested_generic_calls(12, "list[int] | list[str] | None", "[1]"),
+            nested_generic_calls(12, "list[int] | list[str] | None", "[1]", None),
             0,
         ),
         (
             "nested_generic_calls_wrong_leaf_12",
-            nested_generic_calls(12, "list[int]", "['a']"),
+            nested_generic_calls(12, "list[int]", "['a']", None),
+            1,
+        ),
+        (
+            "nested_generic_calls_wrong_middle_12",
+            nested_generic_calls(12, "list[int]", "[1]", Some(6)),
+            1,
+        ),
+        (
+            "nested_generic_calls_wrong_outer_12",
+            nested_generic_calls(12, "int", "[1]", None),
             1,
         ),
         ("nested_identity_calls_12", nested_identity_calls(12, ""), 0),
