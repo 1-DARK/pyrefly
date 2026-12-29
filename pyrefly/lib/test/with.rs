@@ -1808,6 +1808,41 @@ def f() -> None:
 "#,
 );
 
+// A union return type never suppresses when none of its members can be `True`.
+testcase!(
+    test_dead_code_after_with_exit_union_never_suppresses,
+    r#"
+from typing import Any, Literal
+
+class Base:
+    def __enter__(self) -> None: ...
+
+class FalseOrNone(Base):
+    def __exit__(self, *args: object) -> Literal[False] | None: ...
+
+class BoolOrNone(Base):
+    def __exit__(self, *args: object) -> bool | None: ...
+
+class AnyOrNone(Base):
+    def __exit__(self, *args: object) -> Any | None: ...
+
+def false_or_none() -> None:
+    with FalseOrNone():
+        raise ValueError
+    print("dead")  # E: This code is unreachable
+
+def bool_or_none() -> None:
+    with BoolOrNone():
+        raise ValueError
+    print("not reported")
+
+def any_or_none() -> None:
+    with AnyOrNone():
+        raise ValueError
+    print("not reported")
+"#,
+);
+
 // Entering a manager after the first can raise and be suppressed by an earlier one, so
 // binding leaves the flow reachable after a `with` that enters more than one. The
 // `__exit__` types settle whether any of them really suppresses, so the diagnostic is

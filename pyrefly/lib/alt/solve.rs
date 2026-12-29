@@ -6269,6 +6269,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Type::None => true,
             Type::Literal(lit) if let Lit::Bool(b) = lit.value => !b,
             Type::ClassType(cls) => cls == self.stdlib.none_type(),
+            Type::Union(union) => union.members.iter().all(|x| self.exit_never_suppresses(x)),
             _ => false,
         }
     }
