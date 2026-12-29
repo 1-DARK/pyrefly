@@ -7405,8 +7405,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 .map_or_else(|| self.heap.mk_any_error(), |ty| ty.clone())
         };
         let Some(fallback) = &x.fallback else {
-            // Pre-verified existence: fast path.
-            return resolve_export();
+            // Pre-verified at bind time; during incremental recomputation, the target module can
+            // drop a star-imported export before this dependent module is re-bound in the next
+            // epoch. Returning `Any` avoids panicking while the invalidated module awaits rebuild.
+            return self
+                .get_from_module(LookupModule::Import(m), &KeyExport(name.clone()))
+                .cloned()
+                .unwrap_or_else(|| self.heap.mk_any_implicit());
         };
         let is_self_import = m == self.module().name();
         // Cross-module imports check the export first; self-imports
