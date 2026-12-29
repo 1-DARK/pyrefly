@@ -11,199 +11,131 @@ use ruff_python_ast::Expr;
 use ruff_python_ast::ExprAttribute;
 use ruff_python_ast::name::Name;
 
-/// These are names that are exported from the stdlib, but which take on
-/// a more keyword-like quality. E.g. `x: TypeAlias = ...` meaningfully
-/// changes the sense of the binding.
-#[derive(Debug, Clone, Dupe, Copy, PartialEq, Eq)]
-pub(crate) enum SpecialExport {
-    ClassMethod,
-    StaticMethod,
-    AbstractClassMethod,
-    TypeAlias,
-    TypeAliasType,
-    TypeVar,
-    IntVar,
-    Flag,
-    Index,
-    ParamSpec,
-    TypeVarTuple,
-    Annotated,
+macro_rules! special_exports {
+    ($($(#[$attr:meta])* $variant:ident => ($($module:literal)|+, $($name:literal)|+),)*) => {
+        /// These are names that are exported from the stdlib, but which take on
+        /// a more keyword-like quality. E.g. `x: TypeAlias = ...` meaningfully
+        /// changes the sense of the binding.
+        ///
+        /// Each entry lists the modules that export the name, and the names it is exported as.
+        #[derive(Debug, Clone, Dupe, Copy, PartialEq, Eq)]
+        pub(crate) enum SpecialExport {
+            $($(#[$attr])* $variant,)*
+        }
+
+        impl SpecialExport {
+            pub(crate) fn new(name: &Name) -> Option<Self> {
+                match name.as_str() {
+                    $($($name)|+ => Some(Self::$variant),)*
+                    _ => None,
+                }
+            }
+
+            pub(crate) fn defined_in(self, m: ModuleName) -> bool {
+                match self {
+                    $(Self::$variant => matches!(m.as_str(), $($module)|+),)*
+                }
+            }
+        }
+    };
+}
+
+special_exports! {
+    ClassMethod => ("builtins", "classmethod"),
+    StaticMethod => ("builtins", "staticmethod"),
+    AbstractClassMethod => ("abc", "abstractclassmethod"),
+    TypeAlias => ("typing" | "typing_extensions", "TypeAlias"),
+    TypeAliasType => ("typing" | "typing_extensions", "TypeAliasType"),
+    TypeVar => ("typing" | "typing_extensions" | "shape_extensions", "TypeVar"),
+    IntVar => ("shape_extensions", "IntVar"),
+    Flag => ("shape_extensions", "Flag"),
+    Index => ("shape_extensions", "Index"),
+    ParamSpec => ("typing" | "typing_extensions", "ParamSpec"),
+    TypeVarTuple => ("typing" | "typing_extensions", "TypeVarTuple"),
+    Annotated => ("typing" | "typing_extensions", "Annotated"),
     /// `Doc` from annotated-doc, formerly PEP 727.
-    Doc,
-    Literal,
-    Enum,
-    StrEnum,
-    IntEnum,
-    TypedDict,
-    CollectionsNamedTuple,
-    TypingNamedTuple,
-    AssertType,
-    RevealType,
-    NewType,
-    Union,
-    Optional,
-    Cast,
-    Super,
-    Exit,
-    Quit,
-    OsExit,
-    Len,
-    Any,
-    All,
-    Range,
-    Bool,
-    OperatorTruth,
-    BuiltinsType,
-    BuiltinsObject,
-    TypingType,
-    NoTypeCheck,
-    NotImplemented,
-    NotImplementedError,
-    Overload,
-    Override,
-    AbstractMethod,
-    Generic,
-    Protocol,
-    PydanticConfigDict,
-    PydanticFieldValidator,
-    PydanticModelValidator,
-    PydanticToCamel,
-    PydanticToPascal,
-    PydanticToSnake,
-    HasAttr,
-    GetAttr,
-    SetAttr,
-    Callable,
-    BuiltinsDict,
-    TypingDict,
-    BuiltinsList,
-    TypingList,
-    BuiltinsTuple,
-    TypingTuple,
-    BuiltinsInt,
-    BuiltinsStr,
-    BuiltinsBytes,
-    BuiltinsBytearray,
-    BuiltinsSet,
-    BuiltinsFrozenset,
-    BuiltinsFloat,
-    Deprecated,
-    Final,
-    ClassVar,
-    TypingMapping,
-    TypeForm,
-    TypeShapeDslFunction,
-    MapIntTuples,
-    NamedInts,
-    StaticJaxtyping,
-    Shaped,
-    ShapeVars,
-    ProxyMethod,
-    Sentinel,
-    BuiltinsSentinel,
-    AttrsLegacyAttrib,
-    AttrsNextGenField,
-    AttrsNothing,
-    FunctoolsWraps,
-    FunctoolsUpdateWrapper,
+    Doc => ("typing_extensions" | "annotated_doc", "Doc"),
+    Literal => ("typing" | "typing_extensions", "Literal"),
+    Enum => ("enum", "Enum"),
+    StrEnum => ("enum", "StrEnum"),
+    IntEnum => ("enum", "IntEnum"),
+    TypedDict => ("typing" | "typing_extensions", "TypedDict"),
+    CollectionsNamedTuple => ("collections", "namedtuple"),
+    TypingNamedTuple => ("typing" | "typing_extensions", "NamedTuple"),
+    AssertType => ("typing" | "typing_extensions", "assert_type"),
+    RevealType => ("typing" | "typing_extensions", "reveal_type"),
+    NewType => ("typing" | "typing_extensions", "NewType"),
+    Union => ("typing" | "typing_extensions", "Union"),
+    Optional => ("typing" | "typing_extensions", "Optional"),
+    Cast => ("typing" | "typing_extensions", "cast"),
+    Super => ("builtins", "super"),
+    Exit => ("sys" | "builtins", "exit"),
+    Quit => ("builtins", "quit"),
+    OsExit => ("os", "_exit"),
+    Len => ("builtins", "len"),
+    Any => ("builtins", "any"),
+    All => ("builtins", "all"),
+    Range => ("builtins", "range"),
+    Bool => ("builtins", "bool"),
+    OperatorTruth => ("operator" | "_operator", "truth"),
+    BuiltinsType => ("builtins", "type"),
+    BuiltinsObject => ("builtins", "object"),
+    TypingType => ("typing" | "typing_extensions", "Type"),
+    NoTypeCheck => ("typing" | "typing_extensions", "no_type_check"),
+    NotImplemented => ("builtins", "NotImplemented"),
+    NotImplementedError => ("builtins", "NotImplementedError"),
+    Overload => ("typing" | "typing_extensions", "overload"),
+    Override => ("typing" | "typing_extensions", "override"),
+    AbstractMethod => ("abc", "abstractmethod"),
+    Generic => ("typing" | "typing_extensions", "Generic"),
+    Protocol => ("typing" | "typing_extensions", "Protocol"),
+    PydanticConfigDict => ("pydantic" | "pydantic.config", "ConfigDict"),
+    PydanticFieldValidator => ("pydantic" | "pydantic.functional_validators", "field_validator"),
+    PydanticModelValidator => ("pydantic" | "pydantic.functional_validators", "model_validator"),
+    PydanticToCamel => ("pydantic.alias_generators", "to_camel"),
+    PydanticToPascal => ("pydantic.alias_generators", "to_pascal"),
+    PydanticToSnake => ("pydantic.alias_generators", "to_snake"),
+    HasAttr => ("builtins", "hasattr"),
+    GetAttr => ("builtins", "getattr"),
+    SetAttr => ("builtins", "setattr"),
+    Callable => ("typing" | "typing_extensions" | "collections.abc", "Callable"),
+    BuiltinsDict => ("builtins", "dict"),
+    TypingDict => ("typing" | "typing_extensions", "Dict"),
+    BuiltinsList => ("builtins", "list"),
+    TypingList => ("typing" | "typing_extensions", "List"),
+    BuiltinsTuple => ("builtins", "tuple"),
+    TypingTuple => ("typing" | "typing_extensions", "Tuple"),
+    BuiltinsInt => ("builtins", "int"),
+    BuiltinsStr => ("builtins", "str"),
+    BuiltinsBytes => ("builtins", "bytes"),
+    BuiltinsBytearray => ("builtins", "bytearray"),
+    BuiltinsSet => ("builtins", "set"),
+    BuiltinsFrozenset => ("builtins", "frozenset"),
+    BuiltinsFloat => ("builtins", "float"),
+    Deprecated => ("warnings" | "typing_extensions", "deprecated"),
+    Final => ("typing" | "typing_extensions", "Final"),
+    ClassVar => ("typing" | "typing_extensions", "ClassVar"),
+    TypingMapping => ("typing" | "typing_extensions", "Mapping"),
+    TypeForm => ("typing" | "typing_extensions", "TypeForm"),
+    TypeShapeDslFunction => ("shape_extensions", "shape_transform" | "type_shape_dsl_function"),
+    MapIntTuples => ("shape_extensions", "MapIntTuples"),
+    NamedInts => ("shape_extensions", "NamedInts"),
+    StaticJaxtyping => ("shape_extensions", "static_jaxtyping"),
+    Shaped => ("shape_extensions", "Shaped"),
+    ShapeVars => ("shape_extensions", "shape_vars"),
+    ProxyMethod => ("shape_extensions", "ProxyMethod"),
+    Sentinel => ("typing_extensions", "Sentinel"),
+    // `builtins.sentinel` (3.15+) and its `typing_extensions.sentinel`
+    // backport are the same lowercase PEP 661 constructor.
+    BuiltinsSentinel => ("builtins" | "typing_extensions", "sentinel"),
+    AttrsLegacyAttrib => ("attr" | "attrs", "attr" | "attrib" | "ib"),
+    AttrsNextGenField => ("attr" | "attrs", "field"),
+    AttrsNothing => ("attr" | "attrs", "NOTHING"),
+    FunctoolsWraps => ("functools", "wraps"),
+    FunctoolsUpdateWrapper => ("functools", "update_wrapper"),
 }
 
 impl SpecialExport {
-    pub(crate) fn new(name: &Name) -> Option<Self> {
-        match name.as_str() {
-            "TypeAlias" => Some(Self::TypeAlias),
-            "classmethod" => Some(Self::ClassMethod),
-            "staticmethod" => Some(Self::StaticMethod),
-            "abstractclassmethod" => Some(Self::AbstractClassMethod),
-            "TypeVar" => Some(Self::TypeVar),
-            "IntVar" => Some(Self::IntVar),
-            "Flag" => Some(Self::Flag),
-            "Index" => Some(Self::Index),
-            "ParamSpec" => Some(Self::ParamSpec),
-            "TypeVarTuple" => Some(Self::TypeVarTuple),
-            "Annotated" => Some(Self::Annotated),
-            "Doc" => Some(Self::Doc),
-            "Shaped" => Some(Self::Shaped),
-            "shape_vars" => Some(Self::ShapeVars),
-            "Literal" => Some(Self::Literal),
-            "Enum" => Some(Self::Enum),
-            "StrEnum" => Some(Self::StrEnum),
-            "IntEnum" => Some(Self::IntEnum),
-            "TypedDict" => Some(Self::TypedDict),
-            "namedtuple" => Some(Self::CollectionsNamedTuple),
-            "NamedTuple" => Some(Self::TypingNamedTuple),
-            "assert_type" => Some(Self::AssertType),
-            "reveal_type" => Some(Self::RevealType),
-            "NewType" => Some(Self::NewType),
-            "Union" => Some(Self::Union),
-            "Optional" => Some(Self::Optional),
-            "Generic" => Some(Self::Generic),
-            "Protocol" => Some(Self::Protocol),
-            "cast" => Some(Self::Cast),
-            "super" => Some(Self::Super),
-            "exit" => Some(Self::Exit),
-            "quit" => Some(Self::Quit),
-            "_exit" => Some(Self::OsExit),
-            "len" => Some(Self::Len),
-            "any" => Some(Self::Any),
-            "all" => Some(Self::All),
-            "range" => Some(Self::Range),
-            "bool" => Some(Self::Bool),
-            "truth" => Some(Self::OperatorTruth),
-            "type" => Some(Self::BuiltinsType),
-            "Type" => Some(Self::TypingType),
-            "no_type_check" => Some(Self::NoTypeCheck),
-            "NotImplemented" => Some(Self::NotImplemented),
-            "NotImplementedError" => Some(Self::NotImplementedError),
-            "overload" => Some(Self::Overload),
-            "override" => Some(Self::Override),
-            "abstractmethod" => Some(Self::AbstractMethod),
-            "ConfigDict" => Some(Self::PydanticConfigDict),
-            "field_validator" => Some(Self::PydanticFieldValidator),
-            "model_validator" => Some(Self::PydanticModelValidator),
-            "to_camel" => Some(Self::PydanticToCamel),
-            "to_pascal" => Some(Self::PydanticToPascal),
-            "to_snake" => Some(Self::PydanticToSnake),
-            "hasattr" => Some(Self::HasAttr),
-            "getattr" => Some(Self::GetAttr),
-            "setattr" => Some(Self::SetAttr),
-            "object" => Some(Self::BuiltinsObject),
-            "TypeAliasType" => Some(Self::TypeAliasType),
-            "Callable" => Some(Self::Callable),
-            "dict" => Some(Self::BuiltinsDict),
-            "Dict" => Some(Self::TypingDict),
-            "list" => Some(Self::BuiltinsList),
-            "List" => Some(Self::TypingList),
-            "tuple" => Some(Self::BuiltinsTuple),
-            "Tuple" => Some(Self::TypingTuple),
-            "int" => Some(Self::BuiltinsInt),
-            "str" => Some(Self::BuiltinsStr),
-            "bytes" => Some(Self::BuiltinsBytes),
-            "bytearray" => Some(Self::BuiltinsBytearray),
-            "set" => Some(Self::BuiltinsSet),
-            "frozenset" => Some(Self::BuiltinsFrozenset),
-            "float" => Some(Self::BuiltinsFloat),
-            "deprecated" => Some(Self::Deprecated),
-            "Final" => Some(Self::Final),
-            "ClassVar" => Some(Self::ClassVar),
-            "Mapping" => Some(Self::TypingMapping),
-            "TypeForm" => Some(Self::TypeForm),
-            "shape_transform" | "type_shape_dsl_function" => Some(Self::TypeShapeDslFunction),
-            "MapIntTuples" => Some(Self::MapIntTuples),
-            "NamedInts" => Some(Self::NamedInts),
-            "static_jaxtyping" => Some(Self::StaticJaxtyping),
-            "ProxyMethod" => Some(Self::ProxyMethod),
-            "Sentinel" => Some(Self::Sentinel),
-            "sentinel" => Some(Self::BuiltinsSentinel),
-            "attr" | "attrib" | "ib" => Some(Self::AttrsLegacyAttrib),
-            "field" => Some(Self::AttrsNextGenField),
-            "NOTHING" => Some(Self::AttrsNothing),
-            "wraps" => Some(Self::FunctoolsWraps),
-            "update_wrapper" => Some(Self::FunctoolsUpdateWrapper),
-            _ => None,
-        }
-    }
-
     /// The special export that `e` names without resolving imports: a bare name such as `Final`,
     /// or an attribute of a module that defines it, such as `typing.Final`. For code that runs
     /// before bindings exist, such as computing exports.
@@ -217,109 +149,6 @@ impl SpecialExport {
                     .filter(|special| special.defined_in(ModuleName::from_name(&base.id)))
             }
             _ => None,
-        }
-    }
-
-    pub(crate) fn defined_in(self, m: ModuleName) -> bool {
-        match self {
-            Self::IntVar | Self::Flag | Self::Index | Self::MapIntTuples | Self::NamedInts => {
-                matches!(m.as_str(), "shape_extensions")
-            }
-            Self::TypeVar => matches!(
-                m.as_str(),
-                "typing" | "typing_extensions" | "shape_extensions"
-            ),
-            Self::TypeVarTuple => {
-                matches!(m.as_str(), "typing" | "typing_extensions")
-            }
-            Self::TypeAlias
-            | Self::ParamSpec
-            | Self::Annotated
-            | Self::Literal
-            | Self::TypedDict
-            | Self::TypingNamedTuple
-            | Self::NewType
-            | Self::Union
-            | Self::Optional
-            | Self::AssertType
-            | Self::RevealType
-            | Self::TypeAliasType
-            | Self::NoTypeCheck
-            | Self::Overload
-            | Self::Override
-            | Self::Cast
-            | Self::Generic
-            | Self::Protocol
-            | Self::TypingType
-            | Self::TypingDict
-            | Self::TypingList
-            | Self::TypingTuple
-            | Self::Final
-            | Self::ClassVar
-            | Self::TypingMapping
-            | Self::TypeForm => {
-                matches!(m.as_str(), "typing" | "typing_extensions")
-            }
-            Self::Doc => matches!(m.as_str(), "typing_extensions" | "annotated_doc"),
-            Self::CollectionsNamedTuple => matches!(m.as_str(), "collections"),
-            Self::FunctoolsWraps | Self::FunctoolsUpdateWrapper => m == ModuleName::functools(),
-            Self::Enum | Self::StrEnum | Self::IntEnum => matches!(m.as_str(), "enum"),
-            Self::Super
-            | Self::Len
-            | Self::Any
-            | Self::All
-            | Self::Range
-            | Self::Quit
-            | Self::Bool
-            | Self::BuiltinsType
-            | Self::BuiltinsObject
-            | Self::HasAttr
-            | Self::GetAttr
-            | Self::SetAttr
-            | Self::ClassMethod
-            | Self::StaticMethod
-            | Self::BuiltinsDict
-            | Self::BuiltinsList
-            | Self::NotImplemented
-            | Self::NotImplementedError
-            | Self::BuiltinsInt
-            | Self::BuiltinsStr
-            | Self::BuiltinsBytes
-            | Self::BuiltinsBytearray
-            | Self::BuiltinsSet
-            | Self::BuiltinsFrozenset
-            | Self::BuiltinsFloat
-            | Self::BuiltinsTuple => {
-                matches!(m.as_str(), "builtins")
-            }
-            Self::Exit => matches!(m.as_str(), "sys" | "builtins"),
-            Self::OsExit => matches!(m.as_str(), "os"),
-            Self::OperatorTruth => matches!(m.as_str(), "operator" | "_operator"),
-            Self::AbstractMethod | Self::AbstractClassMethod => matches!(m.as_str(), "abc"),
-            Self::PydanticConfigDict => matches!(m.as_str(), "pydantic" | "pydantic.config"),
-            Self::PydanticFieldValidator | Self::PydanticModelValidator => {
-                matches!(m.as_str(), "pydantic" | "pydantic.functional_validators")
-            }
-            Self::PydanticToCamel | Self::PydanticToPascal | Self::PydanticToSnake => {
-                m == ModuleName::pydantic_alias_generators()
-            }
-            Self::Callable => matches!(
-                m.as_str(),
-                "typing" | "typing_extensions" | "collections.abc"
-            ),
-            Self::Deprecated => matches!(m.as_str(), "warnings" | "typing_extensions"),
-            Self::TypeShapeDslFunction => matches!(m.as_str(), "shape_extensions"),
-            Self::StaticJaxtyping => matches!(m.as_str(), "shape_extensions"),
-            Self::Shaped => matches!(m.as_str(), "shape_extensions"),
-            Self::ShapeVars => matches!(m.as_str(), "shape_extensions"),
-            Self::ProxyMethod => matches!(m.as_str(), "shape_extensions"),
-            Self::Sentinel => matches!(m.as_str(), "typing_extensions"),
-            // `builtins.sentinel` (3.15+) and its `typing_extensions.sentinel`
-            // backport are the same lowercase PEP 661 constructor.
-            Self::BuiltinsSentinel => matches!(m.as_str(), "builtins" | "typing_extensions"),
-            Self::AttrsLegacyAttrib | Self::AttrsNextGenField | Self::AttrsNothing => {
-                matches!(m.as_str(), "attr" | "attrs")
-            }
         }
     }
 
