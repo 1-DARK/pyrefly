@@ -2323,6 +2323,69 @@ def call[T: C, U: D](x: T, y: U, cls: type[U], d: D) -> None:
 "#,
 );
 
+// The class of `NotImplemented` has an unknown base, so that every operator method can return it.
+testcase!(
+    test_value_of_class_with_unknown_base_as_type_var,
+    r#"
+from typing import Any, Self
+
+class Unknown(Any): ...
+
+def returned[T](x: T, y: Unknown) -> T:
+    return y
+
+class Box[T]:
+    items: list[T]
+    def add(self, item: Unknown) -> None:
+        self.items.append(item)
+    def __add__(self, other: object) -> Self:
+        return NotImplemented
+    def __mul__(self, other: object) -> T:
+        return NotImplemented
+"#,
+);
+
+// The narrowed value has the attributes of the class, and is still a `T`.
+testcase!(
+    test_narrow_type_var_to_class_with_unknown_base,
+    r#"
+from typing import Any, assert_type
+
+class A:
+    a: int
+class Unknown(Any):
+    u: int
+class SubUnknown(Unknown):
+    s: int
+
+def bounded[T: A](x: T, cls: type[T]) -> T:
+    if isinstance(x, Unknown):
+        assert_type(x.u, int)
+        x.a
+        xs: list[T] = [x]
+        return x
+    assert_type(x, T)
+    if issubclass(cls, Unknown):
+        assert_type(cls.u, int)
+        return cls()
+    return x
+
+def unknown_bound[T: Unknown](x: T) -> T:
+    if isinstance(x, SubUnknown):
+        assert_type(x.u, int)
+        assert_type(x.s, int)
+        return x
+    return x
+
+def constrained[T: (int, str)](x: T) -> T:
+    match x:
+        case Unknown():
+            return x
+        case _:
+            return x
+"#,
+);
+
 testcase!(
     test_binop_on_two_typevars_after_narrow_one,
     r#"

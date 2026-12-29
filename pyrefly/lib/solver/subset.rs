@@ -3073,6 +3073,11 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
             (got @ Type::Quantified(_), Type::IntTuple(want)) => {
                 self.is_subset_type_to_int_tuple(got, want)
             }
+            (Type::ClassType(got), Type::Quantified(q))
+                if q.is_type_var() && self.type_order.extends_any(got.class_object()) =>
+            {
+                Ok(())
+            }
             (_, Type::Quantified(_)) => Err(SubsetError::Other),
             (l, Type::Intersect(u)) => all(u.0.iter(), |u| self.is_subset_eq(l, u)),
             (l, Type::Union(u_union)) => {
