@@ -22,9 +22,9 @@ class B:
 def f(a: A):
     if isinstance(a, B):
         assert_type(a.method(1), int)
-        a.method("bad")  # E: No intersection member accepts this call
-        a.method()  # E: No intersection member accepts this call
-        a.method(1, 2, unexpected=True)  # E: No intersection member accepts this call
+        a.method("bad")  # E: No member of the intersection accepts this call
+        a.method()  # E: No member of the intersection accepts this call
+        a.method(1, 2, unexpected=True)  # E: No member of the intersection accepts this call
 "#,
 );
 
@@ -40,7 +40,7 @@ def f(a: A):
     if isinstance(a, B):
         assert_type(a.method(1), int)
         assert_type(a.method("hello"), str)
-        a.method(1.5)  # E: No intersection member accepts this call
+        a.method(1.5)  # E: No member of the intersection accepts this call
 "#,
 );
 
@@ -164,7 +164,7 @@ def f(a: A):
         assert_type(a.method(1), int)
         assert_type(a.method("hello"), str)
         assert_type(a.method(b"hello"), bytes)
-        a.method(1.5)  # E: No intersection member accepts this call
+        a.method(1.5)  # E: No member of the intersection accepts this call
 "#,
 );
 

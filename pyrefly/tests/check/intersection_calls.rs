@@ -362,7 +362,7 @@ T = TypeVar("T", A, B)
 
 def constrained(cls: type[T]) -> T:
     if issubclass(cls, A):
-        return cls("wrong")  # E: No intersection member accepts this call
+        return cls("wrong")  # E: No member of the intersection `type[A & T]` accepts this call
     return cls(1)
 
 def constrained_positive(cls: type[T]) -> T:
@@ -378,7 +378,7 @@ U = TypeVar("U", bound=Base)
 
 def bounded(cls: type[U]) -> U:
     if issubclass(cls, Child):
-        return cls()  # E: No intersection member accepts this call
+        return cls()  # E: No member of the intersection `type[Child & U]` accepts this call
     return cls()
 
 def bounded_positive(cls: type[U]) -> U:
@@ -676,7 +676,7 @@ class Parent[T]:
     @classmethod
     def make(cls) -> Self:
         if issubclass(cls, Child):
-            return cls()  # E: No intersection member accepts this call
+            return cls()  # E: No member of the intersection `type[Child & Self@Parent]` accepts this call
         return cls()
 class Child(Parent[int]):
     def __init__(self, required: int) -> None: ...
@@ -686,7 +686,7 @@ class LegacyParent(Generic[T]):
     @classmethod
     def make(cls) -> Self:
         if issubclass(cls, LegacyChild):
-            return cls()  # E: No intersection member accepts this call
+            return cls()  # E: No member of the intersection `type[LegacyChild & Self@LegacyParent]` accepts this call
         return cls()
 class LegacyChild(LegacyParent[int]):
     def __init__(self, required: int) -> None: ...
@@ -704,7 +704,7 @@ class A:
     def __init__(self, required: int) -> None: ...
 def unrestricted(cls: type[U]) -> U:
     if issubclass(cls, A):
-        return cls()  # E: No intersection member accepts this call
+        return cls()  # E: No member of the intersection `type[A & U]` accepts this call
     return cls()
 class Base:
     def __init__(self) -> None: ...
@@ -766,7 +766,7 @@ class Child:
 T = TypeVar("T", bound=P)
 def bad(cls: type[T]) -> T:
     if issubclass(cls, Child):
-        return cls()  # E: No intersection member accepts this call
+        return cls()  # E: No member of the intersection `type[Child & T]` accepts this call
     return cls()
 def good(cls: type[T]) -> T:
     if issubclass(cls, Child):
@@ -930,5 +930,143 @@ def nested(a: A):
     if isinstance(a, B):
         result = a.method([a.method([a.method([1]) for _ in (0,)]) for _ in (0,)])
         reveal_type(result)  # E: revealed type: float
+"#,
+);
+
+// The call creates an instance of a common subclass, so it has all of the types, whichever
+// constructor accepts the arguments.
+testcase!(
+    test_constructor_of_intersection_creates_instance_of_all_members,
+    r#"
+from typing import Callable, Self, reveal_type
+
+class A: ...
+class B:
+    def __init__(self, x: int) -> None: ...
+class C:
+    def __init__(self, x: str) -> None: ...
+
+def one_constructor[T: A](cls: type[T]) -> T:
+    if issubclass(cls, B):
+        reveal_type(cls(1))  # E: revealed type: B & T
+        return cls(1)
+    return cls()
+
+def two_constructors[T: C](cls: type[T]) -> T:
+    if issubclass(cls, B):
+        reveal_type(cls(1))  # E: revealed type: B & T
+        reveal_type(cls(""))  # E: revealed type: B & T
+        cls(b"")  # E: No member of the intersection `type[B & T]` accepts this call
+        return cls(1)
+    return cls("")
+
+def classes(cls: type[C]) -> C:
+    if issubclass(cls, B):
+        reveal_type(cls(1))  # E: revealed type: B & C
+        cls(b"")  # E: No member of the intersection `type[B & C]` accepts this call
+        return cls(1)
+    return cls("")
+
+class D(C):
+    @classmethod
+    def make(cls) -> Self:
+        if issubclass(cls, B):
+            reveal_type(cls(1))  # E: revealed type: B & Self@D
+            return cls(1)
+        return cls("")
+
+# Not every member has to be a class.
+def callable_class(cls: type[A], f: Callable[[str], int]) -> None:
+    if issubclass(cls, B) and callable(cls):
+        reveal_type(cls(1))  # E: revealed type: A & B
+"#,
+);
+
+// If a constructor returns something other than an instance of its class, then the call does not
+// create one, although the constructor of `B` accepts the call too.
+testcase!(
+    test_constructor_of_intersection_returns_other_type,
+    r#"
+from typing import Any, reveal_type
+
+class B:
+    def __init__(self, x: int) -> None: ...
+
+class Meta(type):
+    def __call__(cls, x: int) -> int: ...
+class WithMeta(metaclass=Meta): ...
+
+def metaclass_call(cls: type[WithMeta]) -> WithMeta | None:
+    if issubclass(cls, B):
+        reveal_type(cls(1))  # E: revealed type: B & int
+        return cls(1)  # E: Returned type `B & int` is not assignable to declared return type `WithMeta | None`
+    return None
+
+class NewInt:
+    def __new__(cls, x: int) -> int: ...
+
+def dunder_new[T: NewInt](x: type[NewInt], y: type[T]) -> T | None:
+    if issubclass(x, B):
+        reveal_type(x(1))  # E: revealed type: B & int
+    if issubclass(y, B):
+        return y(1)  # E: Returned type `B & int` is not assignable to declared return type `T | None`
+    return None
+
+# Nothing is known about the result here, so it can be an instance of the class.
+class AnyMeta(type):
+    def __call__(cls, x: int) -> Any: ...
+class WithAnyMeta(metaclass=AnyMeta): ...
+
+def unknown(cls: type[WithAnyMeta]) -> WithAnyMeta | None:
+    if issubclass(cls, B):
+        return cls(1)
+    return None
+"#,
+);
+
+testcase!(
+    bug = "The call works: `A.method` accepts an `int` and `B.method` a `str`, so it returns `int | str`",
+    test_intersection_call_with_union_argument,
+    r#"
+class A:
+    def method(self, x: int) -> int: ...
+class B:
+    def method(self, x: str) -> str: ...
+
+def f(a: A, x: int | str) -> None:
+    if isinstance(a, B):
+        a.method(x)  # E: No member of the intersection accepts this call
+"#,
+);
+
+testcase!(
+    bug = "The result should be `int | str`, because it depends on the argument which method accepts it",
+    test_intersection_call_with_any_argument,
+    r#"
+from typing import Any, Never, assert_type
+
+class A:
+    def method(self, x: int) -> int: ...
+class B:
+    def method(self, x: str) -> str: ...
+
+def f(a: A, x: Any) -> None:
+    if isinstance(a, B):
+        assert_type(a.method(x), Never)
+"#,
+);
+
+// The constructor of `A` is the one of `object`, which `B` overrides in every common subclass.
+testcase!(
+    bug = "`cls()` always fails, because the constructor of `B` needs an argument",
+    test_constructor_of_intersection_with_inherited_constructor,
+    r#"
+class A: ...
+class B:
+    def __init__(self, x: int) -> None: ...
+
+def f(cls: type[A]) -> None:
+    if issubclass(cls, B):
+        cls()
 "#,
 );

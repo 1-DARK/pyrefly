@@ -2331,7 +2331,7 @@ impl<'a> CallGraphVisitor<'a> {
                         exclude_object_methods,
                     )
                 }
-                CallTarget::Intersect(targets) => self.resolve_pyrefly_target(
+                CallTarget::Intersect(_, targets) => self.resolve_pyrefly_target(
                     Some(CallTargetLookup::Ok(Box::new(CallTarget::Union(
                         targets.into_iter().map(|member| member.target).collect(),
                     )))),

@@ -168,15 +168,16 @@ pub(crate) enum CallTarget {
     BoundMethodOverload(Type, Vec1<TargetWithTParams<Function>>, FuncMetadata),
     /// A union of call targets.
     Union(Vec<CallTarget>),
-    /// Dispatched intersection members, with constructor return witnesses kept separately.
-    Intersect(Vec1<IntersectionCallTarget>),
+    /// The type of an intersection and its dispatched members.
+    Intersect(Type, Vec1<IntersectionCallTarget>),
     /// Any, as a call target.
     Any(AnyStyle),
     /// Never, as a call target. Like `Any`, it accepts every argument, but the call is `Never`.
     Never(NeverStyle),
 }
 
-/// One callable view and the return identities justified by its constructor.
+/// One callable member of an intersection. If it is a constructor, the object that it creates is also
+/// an instance of each of the `constructor_witnesses`.
 #[derive(Debug, Clone)]
 pub(crate) struct IntersectionCallTarget {
     ty: Type,
@@ -217,7 +218,8 @@ impl ConstructorTArgs {
 
 struct AcceptedIntersectionCall {
     index: usize,
-    ty: Type,
+    /// The result for each row of the overload table.
+    results: Vec1<Type>,
     arg_errors: ErrorCollector,
     call_errors: ErrorCollector,
     return_errors: ErrorCollector,
@@ -755,17 +757,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 let Type::Intersect(intersection) = *f else {
                     unreachable!("guarded by matches! above")
                 };
-                let original = Type::Type(Box::new(Type::Intersect(intersection.clone())));
-                let (members, fallback) = *intersection;
-                let constructors = self.heap.mk_intersect(
-                    members
-                        .into_iter()
-                        .map(|member| self.heap.mk_type_of(member))
-                        .collect(),
-                    self.heap.mk_type_of(fallback),
-                );
-                self.as_call_target_impl(constructors, quantified)
-                    .with_error_type(|_| original)
+                let members = intersection.0.clone();
+                self.intersection_call_target(
+                    self.heap.mk_type_of(Type::Intersect(intersection)),
+                    members.into_map(|member| self.heap.mk_type_of(member)),
+                    quantified,
+                )
             }
             Type::Type(f) if matches!(&*f, Type::SelfType(_)) => {
                 let Type::SelfType(cls) = *f else {
@@ -964,65 +961,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     .with_error_type(|_| original)
             }
             Type::Intersect(intersect) => {
-                let original = Type::Intersect(intersect.clone());
-                let targets = intersect
-                    .0
-                    .into_iter()
-                    .filter_map(|ty| {
-                        match self.as_call_target_impl(ty.clone(), quantified.clone()) {
-                            CallTargetLookup::Ok(target) => Some((ty, *target)),
-                            CallTargetLookup::Error(..) | CallTargetLookup::CircularCall(..) => {
-                                None
-                            }
-                        }
-                    })
-                    .collect::<Vec<_>>();
-                let mut witnesses = vec![Vec::new(); targets.len()];
-                let mut return_only = SmallSet::new();
-                for (witness_index, (ty, _)) in targets.iter().enumerate() {
-                    let Type::Type(witness) = ty else {
-                        continue;
-                    };
-                    if !matches!(&**witness, Type::Quantified(_) | Type::SelfType(_)) {
-                        continue;
-                    }
-                    for (index, (_, target)) in targets.iter().enumerate() {
-                        if let CallTarget::Class(
-                            class,
-                            ConstructorKind::TypeOfClass | ConstructorKind::BareClassName,
-                            None,
-                        ) = target
-                            && self.constructor_witness_matches(witness, class)
-                        {
-                            witnesses[index].push((**witness).clone());
-                            return_only.insert(witness_index);
-                        }
-                    }
-                }
-                let targets = targets
-                    .into_iter()
-                    .zip(witnesses)
-                    .enumerate()
-                    .filter_map(|(index, ((ty, target), constructor_witnesses))| {
-                        (!return_only.contains(&index)).then_some(IntersectionCallTarget {
-                            ty,
-                            target,
-                            constructor_witnesses,
-                        })
-                    })
-                    .collect::<Vec<_>>();
-                match Vec1::try_from_vec(targets) {
-                    Ok(targets)
-                        if targets.len() == 1
-                            && targets.first().constructor_witnesses.is_empty() =>
-                    {
-                        CallTargetLookup::Ok(Box::new(
-                            targets.into_iter().next().expect("length checked").target,
-                        ))
-                    }
-                    Ok(targets) => CallTargetLookup::Ok(Box::new(CallTarget::Intersect(targets))),
-                    Err(_) => CallTargetLookup::Error(original, Vec::new()),
-                }
+                let members = intersect.0.clone();
+                self.intersection_call_target(Type::Intersect(intersect), members, quantified)
             }
             Type::Any(style) => CallTargetLookup::Ok(Box::new(CallTarget::Any(style))),
             Type::Never(style) => CallTargetLookup::Ok(Box::new(CallTarget::Never(style))),
@@ -2870,7 +2810,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     argmap,
                 }
             }
-            CallTarget::Intersect(targets) => self.call_intersection(
+            CallTarget::Intersect(ty, targets) => self.call_intersection(
+                ty,
                 targets,
                 args,
                 keywords,
@@ -2991,6 +2932,70 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
+    /// The target of a call to a value of type `ty`, which is an intersection of `members`.
+    fn intersection_call_target(
+        &self,
+        ty: Type,
+        members: Vec<Type>,
+        quantified: Option<Quantified>,
+    ) -> CallTargetLookup {
+        let targets = members
+            .into_iter()
+            .filter_map(
+                |ty| match self.as_call_target_impl(ty.clone(), quantified.clone()) {
+                    CallTargetLookup::Ok(target) => Some((ty, *target)),
+                    CallTargetLookup::Error(..) | CallTargetLookup::CircularCall(..) => None,
+                },
+            )
+            .collect::<Vec<_>>();
+        // The constructor of one class creates an instance of all of them, but only the constructors
+        // of known classes say which arguments a type variable accepts.
+        let is_implied = |ty: &Type| {
+            let Type::Type(witness) = ty else {
+                return false;
+            };
+            matches!(&**witness, Type::Quantified(_) | Type::SelfType(_))
+                && targets.iter().any(|(_, target)| {
+                    matches!(
+                        target,
+                        CallTarget::Class(
+                            class,
+                            ConstructorKind::TypeOfClass | ConstructorKind::BareClassName,
+                            None,
+                        ) if self.constructor_witness_matches(witness, class)
+                    )
+                })
+        };
+        let members = targets
+            .iter()
+            .enumerate()
+            .filter(|(_, (ty, _))| !is_implied(ty))
+            .map(|(index, (ty, target))| IntersectionCallTarget {
+                ty: ty.clone(),
+                target: target.clone(),
+                constructor_witnesses: targets
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(other, (ty, _))| match ty {
+                        Type::Type(witness) if other != index => Some((**witness).clone()),
+                        _ => None,
+                    })
+                    .collect(),
+            })
+            .collect::<Vec<_>>();
+        match Vec1::try_from_vec(members) {
+            Ok(members)
+                if members.len() == 1 && members.first().constructor_witnesses.is_empty() =>
+            {
+                CallTargetLookup::Ok(Box::new(
+                    members.into_iter().next().expect("length checked").target,
+                ))
+            }
+            Ok(members) => CallTargetLookup::Ok(Box::new(CallTarget::Intersect(ty, members))),
+            Err(_) => CallTargetLookup::Error(ty, Vec::new()),
+        }
+    }
+
     fn constructor_witness_matches(&self, witness: &Type, class: &ClassType) -> bool {
         match witness {
             Type::ClassType(bound) | Type::SelfType(bound) => {
@@ -3029,9 +3034,22 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    /// Probe each callable constituent independently, then retain every applicable return contract.
+    /// Call a value of type `ty`, which is an intersection of `targets`.
+    ///
+    /// Every member is a promise about the same object. So each one is tried by itself, and the result
+    /// is the intersection of the results of all members that accept the arguments. The order of the
+    /// members does not matter, unlike the order of overloads, where the first match decides.
+    ///
+    /// Constructors are special: whichever one accepts the arguments, the call creates an instance of
+    /// all members. The exception is a member whose own constructor accepts the arguments and returns
+    /// something other than an instance of it.
+    ///
+    /// TODO: If `A.method` accepts an `int` and `B.method` a `str`, then `method` of an `A & B` should
+    /// accept an `int | str`. An argument of type `Any` should not make the result `Never`, which is
+    /// the intersection of what the two methods return.
     fn call_intersection(
         &self,
+        ty: Type,
         targets: Vec1<IntersectionCallTarget>,
         args: &[CallArg],
         keywords: &[CallKeyword],
@@ -3048,19 +3066,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let call = CallWithTypes::new();
         let args = call.vec_call_arg(args, &solver, errors);
         let keywords = call.vec_call_keyword(keywords, &solver, errors);
-        let add_constructor_witnesses = |ty: Type, index: usize| {
-            let CallTarget::Class(class, _, _) = &targets[index].target else {
-                return ty;
-            };
-            if targets[index].constructor_witnesses.is_empty()
-                || !self.is_compatible_constructor_return(&ty, class.class_object())
-            {
-                return ty;
-            }
-            let mut guarantees = vec![ty];
-            guarantees.extend(targets[index].constructor_witnesses.iter().cloned());
-            self.intersect_guarantees(&guarantees)
-        };
         let hint_ty = hint.map(|hint| self.unions(hint.types().to_vec()));
         let call_site = CallSpeculation::new(
             self,
@@ -3106,13 +3111,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 );
                 // Materialize each correlated world before its variable state is rolled back.
                 let results = self.solver().per_row(&outcome.overload_table, || {
-                    add_constructor_witnesses(self.solver().expand(outcome.ty.clone(), self), index)
+                    self.solver().expand(outcome.ty.clone(), self)
                 });
-                let ty = Type::combine_overload_results(results.into_vec(), self.heap, self)
-                    .expect("an applicable call has at least one result");
                 AcceptedIntersectionCall {
                     index,
-                    ty,
+                    results,
                     arg_errors,
                     call_errors: attempt_errors,
                     return_errors: attempt_return_errors,
@@ -3130,11 +3133,16 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             .enumerate()
             .min_by_key(|(_, attempt)| attempt.value.arg_errors.len_hard())
         else {
+            // The members are listed below, which is enough if they are not classes.
+            let name = match ty {
+                Type::Type(_) => format!(" `{}`", self.display(ty)),
+                _ => String::new(),
+            };
             let mut builder = call_errors
                 .error_builder(
                     arguments_range,
                     ErrorKind::NoMatchingOverload,
-                    "No intersection member accepts this call".to_owned(),
+                    format!("No member of the intersection{name} accepts this call"),
                 )
                 .with_context(self, context);
             for AcceptedIntersectionCall {
@@ -3153,6 +3161,45 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             }
             builder.emit();
             return CallOutcome::of_ty(self.heap.mk_any_error());
+        };
+        let class_of = |index: usize| match &targets[index].target {
+            CallTarget::Class(class, _, _) => Some(class.class_object()),
+            _ => None,
+        };
+        // A constructor can accept the call and return something other than an instance of its class.
+        // Then the call does not create one, whichever other constructor accepts it too.
+        let not_created = accepted
+            .iter()
+            .map(|attempt| &attempt.value)
+            .filter(|attempt| {
+                class_of(attempt.index).is_some_and(|class| {
+                    !attempt
+                        .results
+                        .iter()
+                        .any(|ty| ty.is_any() || self.is_compatible_constructor_return(ty, class))
+                })
+            })
+            .map(|attempt| targets[attempt.index].ty.clone())
+            .collect::<Vec<_>>();
+        let add_constructor_witnesses = |ty: Type, index: usize| {
+            if !class_of(index)
+                .is_some_and(|class| self.is_compatible_constructor_return(&ty, class))
+            {
+                return ty;
+            }
+            let mut guarantees = vec![ty];
+            guarantees.extend(
+                targets[index]
+                    .constructor_witnesses
+                    .iter()
+                    .filter(|witness| {
+                        !not_created
+                            .iter()
+                            .any(|ty| matches!(ty, Type::Type(instance) if **instance == **witness))
+                    })
+                    .cloned(),
+            );
+            self.intersect_guarantees(&guarantees)
         };
         let first_index = first.value.index;
         let fewest_arg_errors = first.value.arg_errors.len_hard();
@@ -3196,7 +3243,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 errors,
                 context,
             );
-            results.push(attempt.value.ty.clone());
+            let rows = attempt.value.results.iter().cloned();
+            let rows = rows.map(|ty| add_constructor_witnesses(ty, attempt.value.index));
+            results.push(
+                Type::combine_overload_results(rows.collect(), self.heap, self)
+                    .expect("an applicable call has at least one result"),
+            );
         }
         // Return guarantees include every applicable signature. Contextual effects come from
         // the best argument checks, with the representative's caller inference state.
