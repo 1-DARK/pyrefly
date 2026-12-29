@@ -1782,7 +1782,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 .filter(|v| self.solver().var_is_quantified(*v))
                 .collect::<Vec<_>>();
             let snapshot = self.solver().snapshot_exact_vars(&call_vars);
-            let matched_hint = self.is_subset_eq(&self.heap.mk_class_type(cls.clone()), hint);
+            let instance = constructor_kind.instance_type(cls.clone(), self.heap);
+            let matched_hint = self.is_subset_eq(&instance, hint);
             if infer_class_targs {
                 self.solver().generalize_class_targs_for_constructor_hint(
                     cls.targs_mut(),

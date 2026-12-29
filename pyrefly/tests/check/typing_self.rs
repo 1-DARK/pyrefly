@@ -611,6 +611,25 @@ class C:
 );
 
 testcase!(
+    test_type_self_constructor_call_infers_element_type,
+    r#"
+from typing import Self, assert_type
+class C:
+    @classmethod
+    def from_cls(cls) -> list[Self]:
+        xs = []
+        xs.append(cls())
+        assert_type(xs, list[Self])
+        return xs
+    def from_self(self) -> list[Self]:
+        xs = []
+        xs.append(type(self)())
+        assert_type(xs, list[Self])
+        return xs
+"#,
+);
+
+testcase!(
     test_self_in_enum_classmethod,
     r#"
 from typing import Self
