@@ -1337,9 +1337,11 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
     ) -> Result<(), SubsetError> {
         let want = Type::ClassType(protocol.clone());
         let has_no_vars = got.collect_all_vars().is_empty() && want.collect_all_vars().is_empty();
+        let context = self.active_call_context.persistent_cache_context();
 
         // Check cross-call protocol cache for types without Vars.
-        if has_no_vars && let Some(result) = self.solver.check_protocol_cache(&got, &want) {
+        if has_no_vars && let Some(result) = self.solver.check_protocol_cache(&got, &want, context)
+        {
             return result;
         }
 
@@ -1377,7 +1379,8 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
         }
 
         // Only cache in the persistent cross-call cache when:
-        // 1. Neither type contains Vars (so the result is context-independent)
+        // 1. Neither type contains Vars, and the key records the call context, so the result is
+        //    context-independent
         // 2. The check assumes nothing but its own success, so checking it again in another
         //    query would give the same result
         // 3. The check read no provisional SCC-local answer. Outside an SCC, every answer is
@@ -1388,7 +1391,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
             .is_some_and(|index| self.assumption >= Assumption::Comparison(index))
             && !self.type_order.coinductive_assumptions_used();
         if has_no_vars && is_independent && is_final {
-            self.solver.store_protocol_cache(&got, &want, &res);
+            self.solver.store_protocol_cache(&got, &want, context, &res);
         }
         res
     }
@@ -2017,8 +2020,9 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
         got: &ClassType,
         want: &ClassType,
     ) -> Result<(), SubsetError> {
+        let context = self.active_call_context.persistent_cache_context();
         let cacheable = Self::typed_dict_is_cacheable(got) && Self::typed_dict_is_cacheable(want);
-        if cacheable && let Some(result) = self.solver.check_typed_dict_cache(got, want) {
+        if cacheable && let Some(result) = self.solver.check_typed_dict_cache(got, want, context) {
             return result;
         }
         // Separate what this comparison assumes from what came before it, e.g. when a field has a
@@ -2027,7 +2031,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
         let res = self.with_outside_assumptions(|me| me.is_subset_typed_dict_inner(got, want));
         if cacheable && self.assumption == Assumption::None {
             self.solver
-                .store_typed_dict_cache(got, want, &res, self.type_order);
+                .store_typed_dict_cache(got, want, context, &res, self.type_order);
         }
         self.assume(previous);
         res

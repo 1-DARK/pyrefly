@@ -3372,3 +3372,37 @@ def annotate(*args: _Resolvable, **kwargs: _Resolvable) -> None: ...
 annotate(foo=Value())
 "#,
 );
+
+// While `other` is matched against `CanGe[R]`, a protocol check in that argument's context can
+// fail where it succeeds elsewhere. The cross-call cache must not reuse that failure for a later
+// overload.
+testcase!(
+    test_protocol_failure_in_argument_context_is_not_reused,
+    r#"
+from typing import Any, Protocol, overload, assert_type
+
+class P(Protocol):
+    def m(self) -> None: ...
+
+class CanGe[R](Protocol):
+    def __ge__(self, other: "A", /) -> R: ...
+
+class A:
+    def m(self) -> None: ...
+
+    @overload
+    def __le__[R](self, other: CanGe[R], /) -> R: ...
+    @overload
+    def __le__(self, other: P, /) -> bool: ...
+    def __le__(self, other: Any, /) -> Any: ...
+
+    @overload
+    def __ge__[R](self, other: CanGe[R], /) -> R: ...
+    @overload
+    def __ge__(self, other: P, /) -> bool: ...
+    def __ge__(self, other: Any, /) -> Any: ...
+
+def f(x: A) -> None:
+    assert_type(x <= x, bool)
+"#,
+);

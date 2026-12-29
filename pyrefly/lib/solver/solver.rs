@@ -633,12 +633,15 @@ pub(crate) struct Solver {
     variables: CachePadded<Mutex<Variables>>,
     instantiation_errors: CachePadded<RwLock<SmallMap<Var, TypeVarSpecializationError>>>,
     /// Cross-call cache for protocol conformance results.
-    /// Only caches results for types that contain no Vars, to ensure
-    /// soundness across different subset contexts.
-    protocol_cache: CachePadded<Mutex<HashMap<(Type, Type), Result<(), SubsetError>>>>,
+    /// Only caches results for types that contain no Vars, keyed by the call context they were
+    /// computed in, to ensure soundness across different subset contexts.
+    protocol_cache:
+        CachePadded<Mutex<HashMap<(Type, Type, PersistentCacheContext), Result<(), SubsetError>>>>,
     /// Cross-call cache for TypedDict subset results.
-    /// Like protocol_cache, only caches Var-free types.
-    typed_dict_cache: CachePadded<Mutex<HashMap<(ClassType, ClassType), Result<(), SubsetError>>>>,
+    /// Like protocol_cache, only caches Var-free types, keyed by call context.
+    typed_dict_cache: CachePadded<
+        Mutex<HashMap<(ClassType, ClassType, PersistentCacheContext), Result<(), SubsetError>>>,
+    >,
     pub(crate) heap: TypeHeap,
     pub(crate) config: SolverConfig,
 }
@@ -710,10 +713,11 @@ impl Solver {
         &self,
         got: &Type,
         want: &Type,
+        context: PersistentCacheContext,
     ) -> Option<Result<(), SubsetError>> {
         self.protocol_cache
             .lock()
-            .get(&(got.clone(), want.clone()))
+            .get(&(got.clone(), want.clone(), context))
             .cloned()
     }
 
@@ -728,21 +732,23 @@ impl Solver {
         &self,
         got: &Type,
         want: &Type,
+        context: PersistentCacheContext,
         result: &Result<(), SubsetError>,
     ) {
         self.protocol_cache
             .lock()
-            .insert((got.clone(), want.clone()), result.clone());
+            .insert((got.clone(), want.clone(), context), result.clone());
     }
 
     pub(crate) fn check_typed_dict_cache(
         &self,
         got: &ClassType,
         want: &ClassType,
+        context: PersistentCacheContext,
     ) -> Option<Result<(), SubsetError>> {
         self.typed_dict_cache
             .lock()
-            .get(&(got.clone(), want.clone()))
+            .get(&(got.clone(), want.clone(), context))
             .cloned()
     }
 
@@ -750,6 +756,7 @@ impl Solver {
         &self,
         got: &ClassType,
         want: &ClassType,
+        context: PersistentCacheContext,
         result: &Result<(), SubsetError>,
         type_order: TypeOrder<'_, Ans>,
     ) {
@@ -760,7 +767,7 @@ impl Solver {
         }
         self.typed_dict_cache
             .lock()
-            .insert((got.clone(), want.clone()), result.clone());
+            .insert((got.clone(), want.clone(), context), result.clone());
     }
 
     /// Force all non-recursive Vars in `vars`.
@@ -3878,6 +3885,16 @@ impl ArgumentSide {
     }
 }
 
+/// The parts of a call context that a comparison's result can depend on, besides the types
+/// compared. While a call is analyzed, overloads are matched against the argument in hand, so a
+/// result computed for one argument, or outside any call, can be wrong for another.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct PersistentCacheContext {
+    subset_cache_context: SubsetCacheContext,
+    argument_side: ArgumentSide,
+    argument: Option<ArgumentKey>,
+}
+
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub(crate) enum SubsetCacheContext {
     #[default]
@@ -4166,6 +4183,14 @@ impl<'subset> CallContext<'subset> {
 
     pub(crate) fn argument_side(&self) -> ArgumentSide {
         self.argument_side
+    }
+
+    pub(crate) fn persistent_cache_context(&self) -> PersistentCacheContext {
+        PersistentCacheContext {
+            subset_cache_context: self.subset_cache_context(),
+            argument_side: self.argument_side,
+            argument: self.argument,
+        }
     }
 
     pub(crate) fn subset_cache_context(&self) -> SubsetCacheContext {
