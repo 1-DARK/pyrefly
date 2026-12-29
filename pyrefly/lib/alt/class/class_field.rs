@@ -344,9 +344,9 @@ pub(crate) struct Descriptor {
     /// decorators (e.g. `@classproperty`) become a `ClassType`, which can't carry the
     /// function metadata flag, so we record it here from the undecorated function.
     is_override: bool,
-    /// Whether the field is annotated `Final`, which forbids replacing the descriptor on the
+    /// Set when the field is annotated `Final`, which forbids replacing the descriptor on the
     /// class. Assignments through an instance go to `__set__` instead.
-    is_final: bool,
+    is_final: Option<IsFinalVariableInitialized>,
 }
 
 #[derive(Clone, Debug)]
@@ -2724,7 +2724,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 is_method: matches!(field_definition, ClassFieldDefinition::MethodLike { .. }),
                 initialization: initialization.clone(),
                 is_override: descriptor_is_override,
-                is_final: annotation.as_ref().is_some_and(|ann| ann.is_final()),
+                is_final: match &read_only_reason {
+                    Some(ReadOnlyReason::Final(initialized)) => Some(initialized.clone()),
+                    _ => None,
+                },
             }
         });
 
@@ -6672,19 +6675,20 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     // class.
                     Some(AttrSetter::DescriptorSetter(setter, base))
                 }
-                DescriptorBase::ClassDef(_) if x.is_final => {
-                    errors
-                        .error_builder(
-                            range,
-                            ErrorKind::ReadOnly,
-                            format!("Cannot set field `{attr_name}`"),
-                        )
-                        .with_detail(
-                            ReadOnlyReason::Final(IsFinalVariableInitialized::Yes).error_message(),
-                        )
-                        .emit();
-                    None
-                }
+                DescriptorBase::ClassDef(_) if let Some(initialized) = &x.is_final => self
+                    .resolve_class_attr_setter(
+                        ClassAttribute::read_only(
+                            self.heap.mk_class_type(x.cls.clone()),
+                            ReadOnlyReason::Final(initialized.clone()),
+                        ),
+                        instance_class,
+                        class_base,
+                        attr_name,
+                        allow_assign_to_final,
+                        range,
+                        errors,
+                        context,
+                    ),
                 base => {
                     let class = match base {
                         DescriptorBase::Instance { class, .. } => class,
