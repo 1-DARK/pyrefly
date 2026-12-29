@@ -5,6 +5,8 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use std::cmp::Ordering;
+
 use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_graph::index::Idx;
 use pyrefly_python::ast::Ast;
@@ -837,7 +839,21 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 );
             }
         }
-        self.check_pydantic_range_default(field_name, keywords, range, errors);
+        if let Some(default_ty) = keywords
+            .default
+            .as_ref()
+            .and_then(DataclassFieldDefault::as_type)
+            && let Some(constraints) = PydanticRangeConstraints::from_keywords(keywords)
+        {
+            self.check_pydantic_range(
+                default_ty,
+                &constraints,
+                field_name,
+                "Default value",
+                range,
+                errors,
+            );
+        }
     }
 
     fn is_pydantic_range_constraint_type_compatible(&self, val: &Type, field_ty: &Type) -> bool {
@@ -871,62 +887,42 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    fn check_pydantic_range_default(
+    /// Reports each range constraint in `constraints` that `value_ty`, an integer literal,
+    /// violates. `subject` names the value, e.g. "Default value".
+    fn check_pydantic_range(
         &self,
+        value_ty: &Type,
+        constraints: &PydanticRangeConstraints,
         field_name: &Name,
-        keywords: &DataclassFieldKeywords,
+        subject: &str,
         range: TextRange,
         errors: &ErrorCollector,
     ) {
-        let Some(default_ty) = keywords
-            .default
-            .as_ref()
-            .and_then(DataclassFieldDefault::as_type)
-        else {
+        let Some(value_lit) = int_literal_from_type(value_ty) else {
             return;
         };
-        let Some(value_lit) = int_literal_from_type(default_ty) else {
-            return;
-        };
-        let emit_violation = |label: &str, constraint_ty: &Type| {
-            let Some(constraint_lit) = int_literal_from_type(constraint_ty) else {
-                return;
-            };
-            let comparison = value_lit.cmp(constraint_lit);
-            let violates = match label {
-                "gt" => !matches!(comparison, std::cmp::Ordering::Greater),
-                "ge" => matches!(comparison, std::cmp::Ordering::Less),
-                "lt" => !matches!(comparison, std::cmp::Ordering::Less),
-                "le" => matches!(comparison, std::cmp::Ordering::Greater),
-                _ => false,
-            };
-            if violates {
+        let checks: [(&str, &Option<Type>, fn(Ordering) -> bool); 4] = [
+            ("gt", &constraints.gt, Ordering::is_gt),
+            ("ge", &constraints.ge, Ordering::is_ge),
+            ("lt", &constraints.lt, Ordering::is_lt),
+            ("le", &constraints.le, Ordering::is_le),
+        ];
+        for (label, constraint_ty, satisfies) in checks {
+            if let Some(constraint_ty) = constraint_ty
+                && let Some(constraint_lit) = int_literal_from_type(constraint_ty)
+                && !satisfies(value_lit.cmp(constraint_lit))
+            {
                 self.error(
                     errors,
                     range,
                     ErrorKind::BadArgumentType,
                     format!(
-                        "Default value `{}` violates Pydantic `{}` constraint `{}` for field `{}`",
-                        self.display(default_ty.clone()),
-                        label,
+                        "{subject} `{}` violates Pydantic `{label}` constraint `{}` for field `{field_name}`",
+                        self.display(value_ty.clone()),
                         self.display(constraint_ty.clone()),
-                        field_name
                     ),
                 );
             }
-        };
-
-        if let Some(gt) = &keywords.gt {
-            emit_violation("gt", gt);
-        }
-        if let Some(ge) = &keywords.ge {
-            emit_violation("ge", ge);
-        }
-        if let Some(lt) = &keywords.lt {
-            emit_violation("lt", lt);
-        }
-        if let Some(le) = &keywords.le {
-            emit_violation("le", le);
         }
     }
 
@@ -1471,47 +1467,15 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 ),
             );
         }
-        let Some(constraints) = &info.range else {
-            return;
-        };
-        let Some(value_lit) = int_literal_from_type(value_ty) else {
-            return;
-        };
-        let checks = [
-            ("gt", constraints.gt.as_ref()),
-            ("ge", constraints.ge.as_ref()),
-            ("lt", constraints.lt.as_ref()),
-            ("le", constraints.le.as_ref()),
-        ];
-        for (label, constraint_ty) in checks {
-            let Some(constraint_ty) = constraint_ty else {
-                continue;
-            };
-            let Some(constraint_lit) = int_literal_from_type(constraint_ty) else {
-                continue;
-            };
-            let comparison = value_lit.cmp(constraint_lit);
-            let violates = match label {
-                "gt" => !matches!(comparison, std::cmp::Ordering::Greater),
-                "ge" => matches!(comparison, std::cmp::Ordering::Less),
-                "lt" => !matches!(comparison, std::cmp::Ordering::Less),
-                "le" => matches!(comparison, std::cmp::Ordering::Greater),
-                _ => false,
-            };
-            if violates {
-                self.error(
-                    errors,
-                    range,
-                    ErrorKind::BadArgumentType,
-                    format!(
-                        "Argument value `{}` violates Pydantic `{}` constraint `{}` for field `{}`",
-                        self.display(value_ty.clone()),
-                        label,
-                        self.display(constraint_ty.clone()),
-                        info.field_name
-                    ),
-                );
-            }
+        if let Some(constraints) = &info.range {
+            self.check_pydantic_range(
+                value_ty,
+                constraints,
+                &info.field_name,
+                "Argument value",
+                range,
+                errors,
+            );
         }
     }
 }
