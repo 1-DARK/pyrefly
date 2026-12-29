@@ -5998,21 +5998,12 @@ impl Scopes {
     /// Both flags must move together: `is_unreachable_from_static_test` is defined as
     /// terminated-but-not-definitely-unreachable, so restoring only one of them puts the
     /// flow in a state that suppresses diagnostics meant for version-gated code.
-    fn save_termination(&self) -> (bool, bool) {
+    pub(crate) fn save_termination(&self) -> (bool, bool) {
         let flow = &self.current().flow;
         (
             flow.facts.has_terminated,
             flow.facts.is_definitely_unreachable,
         )
-    }
-
-    /// [`Self::save_termination`], then mark the flow as not terminated.
-    pub(crate) fn take_termination(&mut self) -> (bool, bool) {
-        let saved = self.save_termination();
-        let flow = &mut self.current_mut().flow;
-        flow.facts.has_terminated = false;
-        flow.facts.is_definitely_unreachable = false;
-        saved
     }
 
     pub(crate) fn restore_termination(
@@ -9089,19 +9080,25 @@ impl<'a> BindingsBuilder<'a> {
         // We normally only merge the live branches (where control flow is not
         // known to terminate), but if nothing is live we still need to fill in
         // the Phi keys and potentially analyze downstream code, so in that case
-        // we'll use the terminated branches.
+        // we'll use the terminated branches. A loop's head also merges the path
+        // entering it, `base`, so a loop ends the flow only where that path has
+        // terminated, as in code after a `return`.
         let mut flows = branches;
         let all_terminated = flows.iter().all(|path| path.delta.facts.has_terminated);
-        let has_terminated = all_terminated && !merge_style.is_loop();
+        let has_terminated = all_terminated && (!merge_style.is_loop() || base.has_terminated);
         if !all_terminated {
             flows.retain(|path| !path.delta.facts.has_terminated);
         }
         // An enclosing `with` can only resume the merged flow if at least one of the
         // paths that terminated it raised.
         let terminated_by_raise = has_terminated
-            && flows
-                .iter()
-                .any(|path| path.delta.facts.terminated_by_raise);
+            && if merge_style.is_loop() {
+                base.terminated_by_raise
+            } else {
+                flows
+                    .iter()
+                    .any(|path| path.delta.facts.terminated_by_raise)
+            };
         // A plain `Loop` may skip its body entirely, so the pre-loop flow stays a possible
         // path past it. `LoopDefinitelyRuns` means the body runs at least once, so it does
         // not. When no branch is live, the terminated ones decide: a branch that terminated
@@ -9111,8 +9108,8 @@ impl<'a> BindingsBuilder<'a> {
             && flows
                 .iter()
                 .all(|path| path.delta.facts.is_definitely_unreachable);
-        if all_terminated && !has_terminated {
-            // Only the path entering the loop is live.
+        if all_terminated && merge_style.is_loop() {
+            // No path through the loop's body reaches its head live.
             flows.clear();
         }
         let mut guarded_initializations = GuardedFacts::default();

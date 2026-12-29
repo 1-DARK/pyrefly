@@ -3212,3 +3212,94 @@ def in_finally() -> None:
     print(h)  # E: `h` may be uninitialized
 "#,
 );
+
+// A `finally` body in code after an exit does not run either, so what that code binds reaches
+// neither the code after a loop that the body leaves nor a handler around it.
+testcase!(
+    test_finally_after_exit_reaches_nothing,
+    r#"
+from typing import Literal, assert_type
+
+def leaves(xs: list[int]) -> int:
+    x = 1
+    for _ in xs:
+        return x
+        x = "bad"  # E: This code is unreachable
+        try:
+            pass
+        finally:
+            break
+    return x
+
+def raises() -> None:
+    x = 1
+    try:
+        return
+        x = "bad"  # E: This code is unreachable
+        try:
+            pass
+        finally:
+            int("")
+    except Exception:
+        assert_type(x, Literal[1])
+"#,
+);
+
+// What code after an exit binds does not reach the code that runs when a context manager or a
+// handler catches the exception, even past a loop or a `finally` body in it.
+testcase!(
+    test_code_after_exit_does_not_reach_code_that_catches,
+    r#"
+import sys
+from typing import assert_type
+
+class Suppresses:
+    def __enter__(self) -> None: ...
+    def __exit__(self, *args: object) -> bool: ...
+
+def finally_after_raise(x: int) -> None:
+    y = x
+    with Suppresses():
+        raise ValueError
+        try:  # E: This code is unreachable
+            y = "dead"
+        finally:
+            print()
+    assert_type(y, int)
+
+def loop_after_platform_exit(x: int) -> None:
+    y = x
+    with Suppresses():
+        if sys.platform != "win32":
+            raise ValueError
+        for _ in [1]:
+            pass
+        y = "dead"
+        print()
+    assert_type(y, int)
+
+def handler(x: int, flag: bool) -> None:
+    y = x
+    try:
+        if sys.platform != "win32":
+            raise ValueError
+        while flag:
+            pass
+        y = "dead"
+        print()
+    except ValueError:
+        assert_type(y, int)
+
+def finally_body(x: int, flag: bool) -> None:
+    y = x
+    try:
+        if sys.platform != "win32":
+            return
+        while flag:
+            pass
+        y = "dead"
+        return
+    finally:
+        assert_type(y, int)
+"#,
+);

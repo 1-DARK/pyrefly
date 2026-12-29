@@ -2663,6 +2663,9 @@ impl<'a> BindingsBuilder<'a> {
                 self.scopes.mark_flow_termination(TerminationKind::Raise);
             }
             Stmt::Try(x) => {
+                // A statement that starts on a terminated flow, such as one in code that never runs,
+                // ends on one too, whatever its `finally` body does.
+                let entry_termination = self.scopes.save_termination();
                 // Handlers can observe writes made before an exception, not just entry values.
                 self.scopes.clear_relational_facts();
                 // A `finally` body that assigns attributes directly initializes them on the paths
@@ -2901,14 +2904,14 @@ impl<'a> BindingsBuilder<'a> {
                 });
                 self.scopes.enter_finally();
                 // A finally suite executes before control leaves a terminating try/except,
-                // so bind it as reachable and put the termination back afterwards. Leave a
-                // flow that did not terminate alone, so that a `finally` which itself
-                // terminates keeps its own termination.
-                let termination = if self.scopes.is_definitely_unreachable() {
-                    Some(self.scopes.take_termination())
-                } else {
-                    None
-                };
+                // so bind it as reachable as the statement is and put the termination back
+                // afterwards. Leave a flow that did not terminate alone, so that a `finally` which
+                // itself terminates keeps its own termination.
+                let termination = self.scopes.is_definitely_unreachable().then(|| {
+                    let termination = self.scopes.save_termination();
+                    self.scopes.restore_termination(entry_termination);
+                    termination
+                });
                 // The `finally` body also runs when the last statement before it raises, so a
                 // leading `return` must not take that statement's termination key.
                 if has_finally {
