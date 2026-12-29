@@ -88,13 +88,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         validate_restriction: bool,
         errors: &ErrorCollector,
     ) -> Type {
-        let tparams = self.get_class_tparams(cls).dupe();
+        let tparams = self.get_class_tparams(cls);
 
         // We didn't find any type parameters for this class, but it may have ones we don't know about if:
         // - the class inherits from Any, or
         // - the class inherits from Generic[...] or Protocol [...]. We probably dropped the type
         //   arguments because we found an error in them.
-        let has_unknown_tparams = tparams.as_ref().is_none_or(|tparams| tparams.is_empty()) && {
+        let has_unknown_tparams = tparams.is_none() && {
             let metadata = self.get_metadata_for_class(cls);
             metadata.has_base_any() || metadata.has_generic_base_class()
         };
@@ -103,17 +103,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             // Accept any number of arguments (by ignoring them).
             TArgs::default()
         } else {
-            match tparams {
-                Some(tparams) => self.create_targs(
-                    cls.name(self),
-                    tparams.dupe(),
-                    targs,
-                    range,
-                    validate_restriction,
-                    errors,
-                ),
-                None => self.reject_targs_without_tparams(cls.name(self), &targs, range, errors),
-            }
+            self.create_targs(
+                cls.name(self),
+                tparams.unwrap_or(TParams::empty_arc()).dupe(),
+                targs,
+                range,
+                validate_restriction,
+                errors,
+            )
         };
         self.type_of_instance(cls, targs)
     }
@@ -497,32 +494,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// its bases and cascade up the MRO.
     fn type_of_instance(&self, cls: &Class, targs: TArgs) -> Type {
         self.heap.mk_class_type(ClassType::new(cls.dupe(), targs))
-    }
-
-    /// Type arguments applied to something with no type parameters. There is
-    /// nothing to substitute, so the only question is whether the caller passed
-    /// arguments that cannot go anywhere.
-    fn reject_targs_without_tparams(
-        &self,
-        name: &Name,
-        targs: &[Type],
-        range: TextRange,
-        errors: &ErrorCollector,
-    ) -> TArgs {
-        if !targs.is_empty() {
-            self.error(
-                errors,
-                range,
-                ErrorKind::BadSpecialization,
-                format!(
-                    "Expected {} for `{}`, got {}",
-                    count(0, "type argument"),
-                    name,
-                    targs.len()
-                ),
-            );
-        }
-        TArgs::default()
     }
 
     fn create_targs(
