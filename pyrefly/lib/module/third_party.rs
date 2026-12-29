@@ -55,7 +55,7 @@ impl BundledStub for BundledThirdParty {
         let files = bundled_third_party_paths()
             .into_iter()
             .map(|relative_path| BundleFile {
-                import_path: strip_stubs_suffix_from_path(&relative_path),
+                import_path: Some(strip_stubs_suffix_from_path(&relative_path)),
                 storage_path: relative_path,
             });
         Ok(Self {
@@ -166,7 +166,7 @@ mod tests {
     fn test_bundled_third_party_lookup_is_file_order_independent() {
         let stub = get_bundled_third_party().unwrap();
         assert_bundle_order_independent(stub.load_map().map(|(path, _)| BundleFile {
-            import_path: strip_stubs_suffix_from_path(path),
+            import_path: Some(strip_stubs_suffix_from_path(path)),
             storage_path: path.clone(),
         }));
     }

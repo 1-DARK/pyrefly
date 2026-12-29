@@ -6,7 +6,6 @@
  */
 
 use std::env;
-use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -38,6 +37,20 @@ fn get_stubs_input_path() -> PathBuf {
     }
 }
 
+fn get_typeshed_overlay_input_path() -> PathBuf {
+    match env::var_os("TYPESHED_OVERLAY_ROOT") {
+        Some(root) => {
+            // When building with Buck, the overlay filegroup dir is passed in using
+            // TYPESHED_OVERLAY_ROOT
+            Path::new(&root).join("typeshed_overlay")
+        }
+        None => {
+            // When building with Cargo, we could locate the overlays directly using relative dir
+            PathBuf::from("typeshed_overlay")
+        }
+    }
+}
+
 fn get_output_path() -> Result<PathBuf, std::env::VarError> {
     // When building with Buck, output artifact directory is specified using this env var
     match env::var_os("OUT") {
@@ -50,39 +63,35 @@ fn get_output_path() -> Result<PathBuf, std::env::VarError> {
     }
 }
 
-/// Appends every file under `dir` to `tar`, as `archive_dir/<relative path>`, in sorted path
-/// order: paths compare component by component, as `Path` does, so `foo/bar.pyi` comes before
-/// `foo.pyi`. The order is part of the output: it decides which of two equally good names
-/// Pyrefly suggests for a misspelled import, so it must not depend on the order in which the
-/// file system lists directories.
-fn append_files_sorted<W: Write>(
-    tar: &mut tar::Builder<W>,
+/// Collects every file under `dir` as an `(archive path, file system path)` pair, where the
+/// archive path is `archive_dir/<relative path>`.
+fn collect_files(
     dir: &Path,
     archive_dir: &Path,
+    files: &mut Vec<(PathBuf, PathBuf)>,
 ) -> Result<(), std::io::Error> {
-    let mut entries = std::fs::read_dir(dir)?.collect::<Result<Vec<_>, _>>()?;
-    entries.sort_by_key(|entry| entry.file_name());
-    for entry in entries {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
         let path = entry.path();
         let archive_path = archive_dir.join(entry.file_name());
         if std::fs::metadata(&path)?.is_dir() {
-            append_files_sorted(tar, &path, &archive_path)?;
+            collect_files(&path, &archive_path, files)?;
         } else {
-            tar.append_path_with_name(&path, &archive_path)?;
+            files.push((archive_path, path));
         }
     }
     Ok(())
 }
 
-/// Creates a compressed tar archive from the given input path and writes it to the output path.
-/// Also computes and writes a SHA256 digest of the archive, and an index listing the path of
-/// every file in the archive, one per line and in archive order, so that a runtime lookup can
-/// tell which files exist without decompressing the archive.
+/// Creates a compressed tar archive holding the files under each input directory of `inputs`, as
+/// `archive_dir/<relative path>` for each `(input directory, archive_dir)` pair, and writes it to
+/// the output path. Also computes and writes a SHA256 digest of the archive, and an index listing
+/// the path of every file in the archive, one per line and in archive order, so that a runtime
+/// lookup can tell which files exist without decompressing the archive.
 ///
-/// `input_path` of `None` writes a valid but empty archive.
+/// No inputs writes a valid but empty archive.
 fn create_archive(
-    input_path: Option<&Path>,
-    archive_root: &str,
+    inputs: &[(PathBuf, PathBuf)],
     output_path: &Path,
     digest_name: &str,
     index_name: &str,
@@ -95,14 +104,24 @@ fn create_archive(
     let encoder = zstd::stream::write::Encoder::new(&mut archive_bytes, 0)?;
     let mut tar = tar::Builder::new(encoder);
 
-    if let Some(input_path) = input_path {
+    let mut files = Vec::new();
+    for (input_path, archive_dir) in inputs {
         if !input_path.exists() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
                 format!("Input path does not exist: {}", input_path.display()),
             ));
         }
-        append_files_sorted(&mut tar, input_path, Path::new(archive_root))?;
+        collect_files(input_path, archive_dir, &mut files)?;
+    }
+    // Write the files in sorted path order: paths compare component by component, as `Path`
+    // does, so `foo/bar.pyi` comes before `foo.pyi`. The order is part of the output: it decides
+    // which of two equally good names Pyrefly suggests for a misspelled import, so it must depend
+    // neither on the order in which the file system lists directories nor on the order of
+    // `inputs`.
+    files.sort();
+    for (archive_path, path) in files {
+        tar.append_path_with_name(path, archive_path)?;
     }
 
     let encoder = tar.into_inner()?;
@@ -142,6 +161,7 @@ fn main() -> Result<(), std::io::Error> {
     println!("cargo::rerun-if-changed=third_party/typeshed_metadata.json");
     println!("cargo::rerun-if-env-changed=CARGO_FEATURE_THIRD_PARTY_STUBS");
     println!("cargo::rerun-if-changed=third_party/typeshed/stdlib/VERSIONS");
+    println!("cargo::rerun-if-changed=typeshed_overlay");
 
     let output_dir = get_output_path().unwrap();
 
@@ -151,9 +171,16 @@ fn main() -> Result<(), std::io::Error> {
 
     // Create separate archives so each runtime bundle only decodes its own files.
     let typeshed_input = get_typeshed_input_path();
+    let stdlib = PathBuf::from("stdlib");
     create_archive(
-        Some(&typeshed_input.join("stdlib")),
-        "stdlib",
+        &[
+            (typeshed_input.join("stdlib"), stdlib.clone()),
+            // Must match `pyrefly_bundled::TYPESHED_OVERLAY_DIR`.
+            (
+                get_typeshed_overlay_input_path(),
+                stdlib.join("pyrefly-overlay"),
+            ),
+        ],
         &output_dir.join("stdlib.tar.zst"),
         "stdlib.sha256",
         "stdlib.index",
@@ -167,8 +194,9 @@ fn main() -> Result<(), std::io::Error> {
         output_dir.join("stdlib_versions"),
     )?;
     create_archive(
-        third_party.then(|| typeshed_input.join("stubs")).as_deref(),
-        "stubs",
+        third_party
+            .then(|| (typeshed_input.join("stubs"), PathBuf::from("stubs")))
+            .as_slice(),
         &output_dir.join("typeshed_stubs.tar.zst"),
         "typeshed_stubs.sha256",
         "typeshed_stubs.index",
@@ -177,8 +205,9 @@ fn main() -> Result<(), std::io::Error> {
     // Create third-party stubs archive (non-typeshed stubs)
     let stubs_output = output_dir.join("stubs.tar.zst");
     create_archive(
-        third_party.then(get_stubs_input_path).as_deref(),
-        "",
+        third_party
+            .then(|| (get_stubs_input_path(), PathBuf::new()))
+            .as_slice(),
         &stubs_output,
         "stubs.sha256",
         "stubs.index",

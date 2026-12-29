@@ -49,6 +49,11 @@ static BUNDLED_THIRD_PARTY_INDEX: &str = include_str!(concat!(env!("OUT_DIR"), "
 pub const BUNDLED_THIRD_PARTY_DIGEST: &[u8; 32] =
     include_bytes!(concat!(env!("OUT_DIR"), "/stubs.sha256"));
 
+/// The directory of the bundled stdlib that holds Pyrefly's typeshed overlays: partial stubs,
+/// marked `# pyrefly: partial`, that patch the typeshed modules beneath them. Its name is not an
+/// identifier, so no import can reach it. `build.rs` spells the same name.
+pub const TYPESHED_OVERLAY_DIR: &str = "pyrefly-overlay";
+
 #[derive(Clone, Copy)]
 enum PathFilter {
     /// Filter for stdlib files (typeshed/stdlib/...)

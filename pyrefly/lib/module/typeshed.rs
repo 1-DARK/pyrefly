@@ -8,12 +8,14 @@
 use std::collections::HashMap;
 use std::iter::successors;
 use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::LazyLock;
 
 use anyhow::Context as _;
 use anyhow::anyhow;
 use dupe::Dupe;
+use pyrefly_bundled::TYPESHED_OVERLAY_DIR;
 use pyrefly_bundled::bundled_typeshed;
 use pyrefly_bundled::bundled_typeshed_paths;
 use pyrefly_bundled::bundled_typeshed_versions;
@@ -95,20 +97,40 @@ pub struct BundledTypeshedStdlib {
     /// Availability of every module in `bundle`, resolved at load. Every key of `bundle` is a
     /// key here, so a version lookup is one map read and cannot fail.
     versions: SmallMap<ModuleName, VersionRange>,
+    /// The typeshed overlay for each module that has one. See `find_overlay`.
+    overlays: SmallMap<ModuleName, ModulePath>,
+}
+
+/// The bundle entry for the file at `path` in the bundled stdlib. A typeshed overlay is loaded
+/// only by its path, since the finder serves it in place of the module that it patches.
+fn bundle_file(path: PathBuf) -> BundleFile {
+    BundleFile {
+        import_path: (!path.starts_with(TYPESHED_OVERLAY_DIR)).then(|| path.clone()),
+        storage_path: path,
+    }
 }
 
 impl BundledStub for BundledTypeshedStdlib {
     fn new() -> anyhow::Result<Self> {
         let declared = parse_versions(bundled_typeshed_versions())?;
-        let files = bundled_typeshed_paths()
-            .into_iter()
-            .map(|relative_path| BundleFile {
-                import_path: relative_path.clone(),
-                storage_path: relative_path,
-            });
-        let bundle = Bundle::new(files, bundled_typeshed)?;
+        let paths = bundled_typeshed_paths();
+        let overlays = paths
+            .iter()
+            .filter_map(|path| {
+                let import_path = path.strip_prefix(TYPESHED_OVERLAY_DIR).ok()?;
+                Some(
+                    ModuleName::from_relative_path(import_path)
+                        .map(|module| (module, ModulePath::bundled_typeshed(path.clone()))),
+                )
+            })
+            .collect::<anyhow::Result<_>>()?;
+        let bundle = Bundle::new(paths.into_iter().map(bundle_file), bundled_typeshed)?;
         let versions = resolve_versions(bundle.modules(), &declared)?;
-        Ok(Self { bundle, versions })
+        Ok(Self {
+            bundle,
+            versions,
+            overlays,
+        })
     }
 
     fn bundle(&self) -> &Bundle {
@@ -337,6 +359,12 @@ impl BundledTypeshedStdlib {
         self.find(module)
     }
 
+    /// The typeshed overlay for `module`: a partial stub, marked `# pyrefly: partial`, that the
+    /// finder serves in place of the bundled typeshed's `module`, and that patches it.
+    pub(crate) fn find_overlay(&self, module: ModuleName) -> Option<ModulePath> {
+        self.overlays.get(&module).cloned()
+    }
+
     pub(crate) fn modules_for_python_version(
         &self,
         version: PythonVersion,
@@ -373,10 +401,11 @@ mod tests {
     #[test]
     fn test_typeshed_lookup_is_file_order_independent() {
         let typeshed = typeshed().unwrap();
-        assert_bundle_order_independent(typeshed.load_map().map(|(path, _)| BundleFile {
-            import_path: path.clone(),
-            storage_path: path.clone(),
-        }));
+        assert_bundle_order_independent(
+            typeshed
+                .load_map()
+                .map(|(path, _)| bundle_file(path.clone())),
+        );
     }
 
     #[test]

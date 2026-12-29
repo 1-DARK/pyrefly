@@ -36,7 +36,7 @@ impl BundledStub for BundledTypeshedThirdParty {
             path_to_package,
         } = bundled_third_party_stubs_paths();
         let files = paths.into_iter().map(|relative_path| BundleFile {
-            import_path: relative_path.clone(),
+            import_path: Some(relative_path.clone()),
             storage_path: relative_path,
         });
         let bundle = Bundle::new(files, bundled_third_party_stubs)?;
@@ -134,7 +134,7 @@ mod tests {
     fn test_typeshed_third_party_lookup_is_file_order_independent() {
         let typeshed = typeshed_third_party().unwrap();
         assert_bundle_order_independent(typeshed.load_map().map(|(path, _)| BundleFile {
-            import_path: path.clone(),
+            import_path: Some(path.clone()),
             storage_path: path.clone(),
         }));
     }

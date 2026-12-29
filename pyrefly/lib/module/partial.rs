@@ -5,8 +5,8 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-//! Shape-stub files marked `# pyrefly: partial`, which patch the module beneath them instead of
-//! replacing it.
+//! Files marked `# pyrefly: partial`, which patch the module beneath them instead of replacing
+//! it: shape-stub files and Pyrefly's typeshed overlays.
 
 use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_python::ignore::is_partial_directive;
@@ -23,19 +23,21 @@ use ruff_python_ast::visitor::transformer::walk_body;
 use ruff_python_ast::visitor::transformer::walk_stmt;
 
 use crate::error::collector::ErrorCollector;
+use crate::module::typeshed::typeshed;
 
 /// The name with which a partial file imports the module beneath it.
 const UPSTREAM_MODULE: &str = "__upstream__";
 
-/// Whether the module with statements `body` is a partial shape-stub file. Reports the
+/// Whether the module with statements `body` is a partial file. Reports the
 /// `# pyrefly: partial` directives that have no effect: those after the module's preamble (see
-/// `preamble_end`), and those outside a shape-stub package.
+/// `preamble_end`), and those in a file that is neither a shape-stub file nor a typeshed overlay.
 pub(crate) fn check_partial_directives(
     body: &[Stmt],
     module_info: &Module,
     errors: &ErrorCollector,
 ) -> bool {
     let preamble_end = preamble_end(body);
+    let (name, path) = (module_info.name(), module_info.path());
     let mut is_partial = false;
     for range in module_info
         .ignore()
@@ -44,7 +46,9 @@ pub(crate) fn check_partial_directives(
     {
         let message = if preamble_end.is_some_and(|end| range.start() >= end) {
             "`# pyrefly: partial` must come before the first statement"
-        } else if module_info.path().is_shape_stub(module_info.name()) {
+        } else if path.is_shape_stub(name)
+            || typeshed().is_ok_and(|ts| ts.find_overlay(name).as_ref() == Some(path))
+        {
             is_partial = true;
             continue;
         } else {

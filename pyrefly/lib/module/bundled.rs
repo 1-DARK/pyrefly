@@ -43,7 +43,9 @@ pub(crate) fn set_readonly(path: &Path, value: bool) -> anyhow::Result<()> {
 
 #[derive(Debug, Clone)]
 pub(crate) struct BundleFile {
-    pub(crate) import_path: PathBuf,
+    /// The path the file is imported from, or `None` for a file that is only loaded by its
+    /// storage path, such as a typeshed overlay.
+    pub(crate) import_path: Option<PathBuf>,
     pub(crate) storage_path: PathBuf,
 }
 
@@ -93,16 +95,18 @@ impl Bundle {
         let mut candidates: SmallMap<ModuleName, Candidate> = SmallMap::new();
         let mut paths = SmallSet::new();
         for file in files {
-            let module = ModuleName::from_relative_path(&file.import_path)?;
-            let is_package = file
-                .import_path
-                .file_stem()
-                .is_some_and(|stem| stem == "__init__");
             let storage_path = Hashed::new(file.storage_path);
             let load_index = paths
                 .get_index_of_hashed(storage_path.as_ref())
                 .unwrap_or(paths.len());
             paths.insert_hashed(storage_path);
+            let Some(import_path) = file.import_path else {
+                continue;
+            };
+            let module = ModuleName::from_relative_path(&import_path)?;
+            let is_package = import_path
+                .file_stem()
+                .is_some_and(|stem| stem == "__init__");
             if let Some(candidate) = candidates.get_mut(&module) {
                 if is_package && !candidate.is_package {
                     candidate.load_index = load_index;
@@ -364,7 +368,7 @@ mod tests {
             .collect::<SmallMap<_, _>>();
         Bundle::new(
             files.iter().map(|(module_path, path)| BundleFile {
-                import_path: PathBuf::from(module_path),
+                import_path: Some(PathBuf::from(module_path)),
                 storage_path: PathBuf::from(path),
             }),
             move || Ok(contents),
@@ -426,11 +430,11 @@ mod tests {
         let bundle = Bundle::new(
             [
                 BundleFile {
-                    import_path: PathBuf::from("first.pyi"),
+                    import_path: Some(PathBuf::from("first.pyi")),
                     storage_path: PathBuf::from("shared.pyi"),
                 },
                 BundleFile {
-                    import_path: PathBuf::from("second.pyi"),
+                    import_path: Some(PathBuf::from("second.pyi")),
                     storage_path: PathBuf::from("shared.pyi"),
                 },
             ],
@@ -459,7 +463,7 @@ mod tests {
         let reads = Arc::new(AtomicUsize::new(0));
         let bundle = Bundle::new(
             [BundleFile {
-                import_path: PathBuf::from("foo.pyi"),
+                import_path: Some(PathBuf::from("foo.pyi")),
                 storage_path: PathBuf::from("foo.pyi"),
             }],
             {
