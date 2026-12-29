@@ -7,7 +7,6 @@
 
 use pyrefly_derive::TypeEq;
 use pyrefly_derive::VisitMut;
-use ruff_python_ast::name::Name;
 
 use crate::binding::pydantic::PydanticAliasGenerator;
 
@@ -39,35 +38,23 @@ impl PydanticValidationFlags {
     }
 }
 
-/// Configuration for a Pydantic model.
+/// Configuration for a Pydantic model or dataclass.
 /// For pydantic dataclasses, `frozen`, `extra`, and `strict` are `None` because
 /// they come from decorator arguments via dataclass_transform, not from this config.
-#[derive(Clone, Debug, TypeEq, PartialEq, Eq, VisitMut, Default)]
+#[derive(Clone, Debug, TypeEq, PartialEq, Eq, VisitMut)]
 pub(crate) struct PydanticConfig {
     pub(crate) frozen: Option<bool>,
     pub(crate) validation_flags: PydanticValidationFlags,
     pub(crate) validation_alias_generator: Option<PydanticAliasGenerator>,
     pub(crate) extra: Option<bool>,
     pub(crate) strict: Option<bool>,
-    pub(crate) pydantic_model_kind: PydanticModelKind,
+    /// `None` for a Pydantic dataclass.
+    pub(crate) model_kind: Option<PydanticModelKind>,
 }
 
-#[derive(Clone, Debug, TypeEq, PartialEq, Eq, VisitMut, Default)]
+#[derive(Clone, Copy, Debug, TypeEq, PartialEq, Eq, VisitMut)]
 pub(crate) enum PydanticModelKind {
-    #[default]
     BaseModel,
     RootModel,
     BaseSettings,
-    /// A class decorated with `@pydantic.dataclasses.dataclass`.
-    DataClass,
-}
-
-impl PydanticModelKind {
-    /// Whether Pydantic excludes `name` from the class's fields. A model treats every name with a
-    /// leading underscore, including dunder names, as a private attribute or plain class
-    /// attribute, so it is neither a field nor frozen. A Pydantic dataclass follows the standard
-    /// dataclass rules, which have no such exclusion.
-    pub(crate) fn excludes_field_name(&self, name: &Name) -> bool {
-        *self != Self::DataClass && name.starts_with('_')
-    }
 }

@@ -2180,7 +2180,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         // treated as classic to avoid false positives.
                         if direct_annotation.is_none() {
                             let missing_annotation = match &dm.kind {
-                                DataclassKind::Dataclass { .. } => Some(format!(
+                                DataclassKind::Dataclass { .. }
+                                | DataclassKind::PydanticModel { .. }
+                                | DataclassKind::PydanticDataclass { .. } => Some(format!(
                                     "`{name}` is a dataclass field but has no type annotation"
                                 )),
                                 DataclassKind::Attrs { auto_attribs, .. }
@@ -3442,8 +3444,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 ClassFieldInitialization::ClassBody(Some(kws)) => Some(&**kws),
                 _ => None,
             };
-            let reason = if let Some(pydantic) = metadata.pydantic_model_kind() {
-                pydantic_read_only_reason(&pydantic, dm, name, field_kws)
+            let reason = if dm.kind.is_pydantic() {
+                pydantic_read_only_reason(dm, name, field_kws)
             } else if let Some(frozen) = attrs_setattr_frozen(dm, name, field_kws) {
                 frozen.then_some(ReadOnlyReason::AttrsFrozen)
             } else {
@@ -3794,7 +3796,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         range: TextRange,
         errors: &ErrorCollector,
     ) {
-        if metadata.is_pydantic_model()
+        if metadata
+            .dataclass_metadata()
+            .is_some_and(|dm| dm.kind.is_pydantic())
             && let ClassFieldInitialization::ClassBody(Some(kws)) = initialization
         {
             let field_ty = annotation.get_type();
@@ -3843,8 +3847,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         };
         if self
             .get_metadata_for_class(cls)
-            .pydantic_model_kind()
-            .is_some_and(|pydantic| pydantic.excludes_field_name(name))
+            .dataclass_metadata()
+            .is_some_and(|dm| dm.kind.excludes_field_name(name))
         {
             return DataclassMember::NotAField;
         }

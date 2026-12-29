@@ -444,8 +444,6 @@ fn is_schema_class(answers: &Answers, cls_binding: &ClassBinding) -> bool {
                 || metadata.is_enum()
                 || metadata.is_typed_dict()
                 || metadata.named_tuple_metadata().is_some()
-                || metadata.is_pydantic_model()
-                || metadata.is_attrs_class()
         })
 }
 

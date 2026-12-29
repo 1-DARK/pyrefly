@@ -264,17 +264,16 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 {
                     return self.expand_type_for_lax_mode(&self.heap.mk_class_type(base.clone()));
                 }
-                if metadata.is_pydantic_model()
-                    || metadata.dataclass_metadata().is_some_and(|dataclass| {
-                        matches!(
+                if metadata.dataclass_metadata().is_some_and(|dataclass| {
+                    dataclass.kind.is_pydantic()
+                        || matches!(
                             dataclass.kind,
                             DataclassKind::Dataclass {
                                 is_stdlib_dataclass: true,
                                 ..
                             }
                         )
-                    })
-                {
+                }) {
                     let mapping = self.heap.mk_class_type(self.stdlib.mapping(
                         self.heap.mk_class_type(self.stdlib.str().clone()),
                         self.heap.mk_any_explicit(),

@@ -617,7 +617,7 @@ fn is_dataclass_or_pydantic_model(class_def: &StmtClassDef, ctx: &ExtractionCont
     let Some(metadata) = ctx.answers.get_idx(idx) else {
         return false;
     };
-    metadata.dataclass_metadata().is_some() || metadata.is_pydantic_model()
+    metadata.dataclass_metadata().is_some()
 }
 
 /// Returns `true` when the class is an `Enum` (or subclass such as `IntEnum`,

@@ -601,11 +601,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             )
         });
 
-        // get pydantic model info. A root model is by default also a base model, while not every base model is a root model
-        let pydantic_model_kind = pydantic_config
-            .as_ref()
-            .map(|m| m.pydantic_model_kind.clone());
-
         let has_type_lookup_marker = decorators.iter().any(|(decorator, _)| {
             matches!(
                 decorator.ty.callee_kind(self),
@@ -634,8 +629,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             total_ordering_metadata,
             dataclass_transform_metadata,
             is_dataclass_transform_root,
-            pydantic_model_kind,
-            is_attrs_class,
             django_model_metadata,
             django_rest_framework_serializer_kind,
             is_marshmallow_schema,
@@ -657,7 +650,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let is_pydantic_model = inherits_known_class(
             bases_with_metadata,
             KnownClass::PydanticBaseModel,
-            ClassMetadata::is_pydantic_model,
+            |metadata| {
+                metadata
+                    .dataclass_metadata()
+                    .is_some_and(|dm| dm.kind.is_pydantic())
+            },
         );
         let keywords = keywords
             .iter()
@@ -1343,7 +1340,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     fn local_dataclass_field_classification(
         &self,
         cls: &Class,
-        pydantic_config: Option<&PydanticConfig>,
+        kind: &DataclassKind,
     ) -> (SmallSet<Name>, SmallSet<Name>, SmallSet<Name>) {
         let mut instance = SmallSet::new();
         let mut pseudo_overrides = SmallSet::new();
@@ -1355,9 +1352,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             if !class_fields.is_field_annotated(name) {
                 continue;
             }
-            if pydantic_config
-                .is_some_and(|pydantic| pydantic.pydantic_model_kind.excludes_field_name(name))
-            {
+            if kind.excludes_field_name(name) {
                 pydantic_privates.insert(name.clone());
                 continue;
             }
@@ -1392,10 +1387,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         &self,
         cls: &Class,
         bases_with_metadata: &[(Class, &ClassMetadata)],
-        pydantic_config: Option<&PydanticConfig>,
+        kind: &DataclassKind,
     ) -> SmallSet<Name> {
         let (local_instance, local_pseudo_overrides, local_pydantic_privates) =
-            self.local_dataclass_field_classification(cls, pydantic_config);
+            self.local_dataclass_field_classification(cls, kind);
         let mut pseudo_field_names = SmallSet::new();
         for (_, metadata) in bases_with_metadata.iter().rev() {
             if let Some(dm) = metadata.dataclass_metadata() {
@@ -1520,11 +1515,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         is_stdlib_dataclass: true,
                     };
                     let fields = self.get_dataclass_fields(cls, bases_with_metadata, &kind);
-                    let pseudo_field_names = self.get_dataclass_pseudo_field_names(
-                        cls,
-                        bases_with_metadata,
-                        pydantic_config,
-                    );
+                    let pseudo_field_names =
+                        self.get_dataclass_pseudo_field_names(cls, bases_with_metadata, &kind);
                     let kws = DataclassKeywords::new();
                     // Bare `@dataclass` never sets slots.
                     has_fresh_local_slots_decorator = false;
@@ -1553,11 +1545,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         is_stdlib_dataclass: true,
                     };
                     let fields = self.get_dataclass_fields(cls, bases_with_metadata, &kind);
-                    let pseudo_field_names = self.get_dataclass_pseudo_field_names(
-                        cls,
-                        bases_with_metadata,
-                        pydantic_config,
-                    );
+                    let pseudo_field_names =
+                        self.get_dataclass_pseudo_field_names(cls, bases_with_metadata, &kind);
                     let kws = DataclassKeywords::from_type_map(
                         &call.keywords,
                         &DataclassTransformMetadata::new(),
@@ -1604,8 +1593,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             // Inherit before-validator fields from base pydantic models, then add our own.
             let mut inherited_before_validator_fields: SmallSet<Name> = bases_with_metadata
                 .iter()
-                .filter(|(_, metadata)| metadata.is_pydantic_model())
                 .filter_map(|(_, metadata)| metadata.dataclass_metadata())
+                .filter(|dm| dm.kind.is_pydantic())
                 .flat_map(|dm| dm.pydantic_before_validator_fields.iter().cloned())
                 .collect();
             inherited_before_validator_fields
@@ -1619,6 +1608,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     hash: attrs_hash,
                     field_specifiers,
                 }
+            } else if let Some(pydantic) = pydantic_config {
+                match pydantic.model_kind {
+                    Some(model_kind) => DataclassKind::PydanticModel {
+                        model_kind,
+                        field_specifiers,
+                    },
+                    None => DataclassKind::PydanticDataclass { field_specifiers },
+                }
             } else {
                 DataclassKind::Dataclass {
                     field_specifiers,
@@ -1627,7 +1624,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             };
             let fields = self.get_dataclass_fields(cls, bases_with_metadata, &kind);
             let pseudo_field_names =
-                self.get_dataclass_pseudo_field_names(cls, bases_with_metadata, pydantic_config);
+                self.get_dataclass_pseudo_field_names(cls, bases_with_metadata, &kind);
             dataclass_metadata = Some(DataclassMetadata {
                 fields,
                 pseudo_field_names,

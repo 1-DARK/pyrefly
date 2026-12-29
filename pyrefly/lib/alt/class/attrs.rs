@@ -187,7 +187,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             .is_some_and(|t| Self::field_specifiers_reference_attrs(&t.field_specifiers));
         let has_attrs_base = bases_with_metadata
             .iter()
-            .any(|(_, metadata)| metadata.is_attrs_class());
+            .filter_map(|(_, metadata)| metadata.dataclass_metadata())
+            .any(|dm| matches!(dm.kind, DataclassKind::Attrs { .. }));
         has_attrs_field_specifiers || has_attrs_base
     }
 

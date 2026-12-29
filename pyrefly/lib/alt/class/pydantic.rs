@@ -48,6 +48,7 @@ use crate::alt::class::class_field::DataclassMember;
 use crate::alt::solve::TypeFormContext;
 use crate::alt::types::class_metadata::ClassMetadata;
 use crate::alt::types::class_metadata::ClassSynthesizedField;
+use crate::alt::types::class_metadata::DataclassKind;
 use crate::alt::types::class_metadata::DataclassMetadata;
 use crate::alt::types::decorated_function::Decorator;
 use crate::alt::types::pydantic::PydanticConfig;
@@ -126,13 +127,12 @@ enum PydanticParamKey {
 
 /// Why a field of a Pydantic class is read-only, if it is.
 pub(crate) fn pydantic_read_only_reason(
-    kind: &PydanticModelKind,
     dm: &DataclassMetadata,
     name: &Name,
     field_kws: Option<&DataclassFieldKeywords>,
 ) -> Option<ReadOnlyReason> {
     if dm.kws.frozen && dm.fields.contains_key(name) {
-        (!kind.excludes_field_name(name)).then_some(ReadOnlyReason::PydanticFrozen)
+        (!dm.kind.excludes_field_name(name)).then_some(ReadOnlyReason::PydanticFrozen)
     } else if field_kws.is_some_and(|kws| kws.frozen == Some(true)) {
         Some(ReadOnlyReason::PydanticFrozenField)
     } else {
@@ -150,11 +150,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ) -> bool {
         matches!(reason, ReadOnlyReason::PydanticFrozen)
             && instance_class.is_some_and(|instance_class| {
-                let metadata = self.get_metadata_for_class(instance_class.class_object());
-                metadata.is_pydantic_model()
-                    && metadata
-                        .dataclass_metadata()
-                        .is_some_and(|dm| !dm.kws.frozen)
+                self.get_metadata_for_class(instance_class.class_object())
+                    .dataclass_metadata()
+                    .is_some_and(|dm| dm.kind.is_pydantic() && !dm.kws.frozen)
             })
     }
 
@@ -175,7 +173,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         class: &Class,
         metadata: &ClassMetadata,
     ) -> Option<(Type, bool)> {
-        if !matches!(metadata.pydantic_model_kind(), Some(RootModel)) {
+        if metadata
+            .dataclass_metadata()
+            .and_then(|dm| dm.kind.pydantic_model_kind())
+            != Some(RootModel)
+        {
             return None;
         }
 
@@ -232,13 +234,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 let Type::ClassType(cls) = ty else {
                     return false;
                 };
-                matches!(
-                    self.get_metadata_for_class(cls.class_object())
-                        .pydantic_model_kind(),
-                    Some(
-                        PydanticModelKind::BaseModel | RootModel | PydanticModelKind::BaseSettings
-                    )
-                )
+                self.get_metadata_for_class(cls.class_object())
+                    .dataclass_metadata()
+                    .is_some_and(|dm| matches!(dm.kind, DataclassKind::PydanticModel { .. }))
             })
         };
         let root_model_type = if !accepts_any_input
@@ -426,8 +424,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ) -> Option<T> {
         bases_with_metadata
             .iter()
-            .filter(|(_, metadata)| metadata.is_pydantic_model())
-            .find_map(|(_, metadata)| metadata.dataclass_metadata().map(&extractor))
+            .filter_map(|(_, metadata)| metadata.dataclass_metadata())
+            .find(|dm| dm.kind.is_pydantic())
+            .map(extractor)
     }
 
     /// Check if a type is a RootModel or subclass of RootModel, and if so, recursively extract all inner types.
@@ -463,9 +462,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 }
 
                 let metadata = self.get_metadata_for_class(cls.class_object());
-                if matches!(metadata.pydantic_model_kind(), Some(RootModel))
-                    && let Some((root_type, _)) =
-                        self.get_pydantic_root_model_type_via_mro(cls.class_object(), metadata)
+                if let Some((root_type, _)) =
+                    self.get_pydantic_root_model_type_via_mro(cls.class_object(), metadata)
                 {
                     // Recursively expand if the inner type is also a RootModel
                     // Return union of immediate inner type AND recursive expansion
@@ -517,44 +515,33 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 base_class_object.is(KnownClass::PydanticSettingsBaseSettings)
             });
 
-        // A pydantic *dataclass* is not a pydantic *model*, so an inherited `DataClass`
-        // kind must not route a subclass into the model classification below (which would
-        // default it to `BaseModel`). Keep it in the dataclass branch instead.
-        let has_pydantic_dataclass_base = bases_with_metadata.iter().any(|(_, metadata)| {
-            matches!(
-                metadata.pydantic_model_kind(),
-                Some(PydanticModelKind::DataClass)
-            )
-        });
+        let base_kinds = || {
+            bases_with_metadata
+                .iter()
+                .filter_map(|(_, metadata)| metadata.dataclass_metadata())
+                .map(|dm| &dm.kind)
+        };
+        let has_base_model_kind =
+            |kind: PydanticModelKind| base_kinds().any(|k| k.pydantic_model_kind() == Some(kind));
 
         let is_pydantic_model = has_pydantic_base_model_base_class
-            || bases_with_metadata.iter().any(|(_, metadata)| {
-                metadata.is_pydantic_model()
-                    && !matches!(
-                        metadata.pydantic_model_kind(),
-                        Some(PydanticModelKind::DataClass)
-                    )
-            });
+            || base_kinds().any(|kind| matches!(kind, DataclassKind::PydanticModel { .. }));
 
         // If not a pydantic model, check if it's a pydantic dataclass
         if !is_pydantic_model {
             // Handle pydantic dataclass (not a pydantic model).
             // For pydantic dataclasses, frozen/extra/strict come from decorator args via dataclass_transform,
-            // not from this config. We only track the model kind here for lax mode support.
-            // TODO: We should think about whether this is the best design. Specifically:
-            // - Should we populate all the defaults for pydantic dataclasses here and then
-            // add a condition that prevents dataclass code from overriding pydantic dataclasses?
-            // - Should there be two PydanticConfig variants, one for DataClasses and one for the remaining variants?
-            // - Finally, should we add decorator plumbing here so we can detect keywords directly instead of through
-            // the dataclass plumbing, which also has to then have extra checks to avoid overriding pydantic dataclasses with its own defaults?
-            if is_pydantic_dataclass || has_pydantic_dataclass_base {
+            // not from this config.
+            if is_pydantic_dataclass
+                || base_kinds().any(|kind| matches!(kind, DataclassKind::PydanticDataclass { .. }))
+            {
                 return Some(PydanticConfig {
                     frozen: None,
                     validation_flags: PydanticValidationFlags::default(),
                     validation_alias_generator: None,
                     extra: None,
                     strict: None,
-                    pydantic_model_kind: PydanticModelKind::DataClass,
+                    model_kind: None,
                 });
             }
             return None;
@@ -564,23 +551,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             .iter()
             .any(|(base_class_object, _)| base_class_object.is(KnownClass::PydanticRootModel));
 
-        let has_base_settings_kind = bases_with_metadata.iter().any(|(_, metadata)| {
-            matches!(
-                metadata.pydantic_model_kind(),
-                Some(PydanticModelKind::BaseSettings)
-            )
-        });
-
-        let has_root_model_kind = bases_with_metadata.iter().any(|(_, metadata)| {
-            matches!(
-                metadata.pydantic_model_kind(),
-                Some(PydanticModelKind::RootModel)
-            )
-        });
-
-        let pydantic_model_kind = if has_pydantic_root_model_base_class || has_root_model_kind {
+        let model_kind = if has_pydantic_root_model_base_class
+            || has_base_model_kind(PydanticModelKind::RootModel)
+        {
             PydanticModelKind::RootModel
-        } else if has_pydantic_base_settings_base_class || has_base_settings_kind {
+        } else if has_pydantic_base_settings_base_class
+            || has_base_model_kind(PydanticModelKind::BaseSettings)
+        {
             PydanticModelKind::BaseSettings
         } else {
             PydanticModelKind::BaseModel
@@ -721,7 +698,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             validation_alias_generator,
             extra: Some(extra),
             strict: Some(strict),
-            pydantic_model_kind,
+            model_kind: Some(model_kind),
         })
     }
 
@@ -767,12 +744,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             .or_else(|| {
                 bases_with_metadata
                     .iter()
-                    .filter(|(_, metadata)| metadata.is_pydantic_model())
-                    .find_map(|(_, metadata)| {
-                        metadata
-                            .dataclass_metadata()
-                            .and_then(&extract_from_metadata)
-                    })
+                    .filter_map(|(_, metadata)| metadata.dataclass_metadata())
+                    .filter(|dm| dm.kind.is_pydantic())
+                    .find_map(&extract_from_metadata)
             })
     }
 
@@ -1041,7 +1015,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         metadata: &ClassMetadata,
     ) -> Option<DataclassFieldKeywords> {
         let dm = metadata.dataclass_metadata()?;
-        if !metadata.is_pydantic_model() {
+        if !dm.kind.is_pydantic() {
             return None;
         }
         if let BindingAnnotation::AnnotateExpr(_, annotation_expr, _, _) =
@@ -1277,7 +1251,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 let metadata = self.get_metadata_for_class(cls);
                 let Some(dataclass) = metadata
                     .dataclass_metadata()
-                    .filter(|_| metadata.is_pydantic_model())
+                    .filter(|dm| dm.kind.is_pydantic())
                 else {
                     return;
                 };

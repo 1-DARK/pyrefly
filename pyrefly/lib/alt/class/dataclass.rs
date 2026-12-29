@@ -156,7 +156,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 self.get_pydantic_root_model_type_via_mro(cls, metadata)
             {
                 self.get_pydantic_root_model_init(cls, root_model_type, has_strict, Some(dataclass))
-            } else if metadata.is_pydantic_model() {
+            } else if dataclass.kind.is_pydantic() {
                 // Pydantic models with RootModel fields need type expansion
                 let transform_type: &dyn Fn(Type) -> Type = &|ty: Type| {
                     if let Some(root_type) = self.extract_root_model_inner_type(&ty) {
@@ -168,10 +168,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
                 // For BaseSettings, all fields are treated as having defaults
                 // since they can be populated from environment variables
-                let force_optional = matches!(
-                    metadata.pydantic_model_kind(),
-                    Some(PydanticModelKind::BaseSettings)
-                );
+                let force_optional =
+                    dataclass.kind.pydantic_model_kind() == Some(PydanticModelKind::BaseSettings);
 
                 let field_types: Vec<Type> = self
                     .iter_fields(cls, dataclass, false, &kw_only_by_class)
@@ -219,7 +217,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             );
             fields.insert(Name::new_static("__attrs_init__"), init_method);
         }
-        if metadata.is_pydantic_model()
+        if dataclass.kind.is_pydantic()
             && let Some(model_construct) =
                 self.get_pydantic_model_construct(cls, dataclass, &kw_only_by_class)
         {
@@ -315,7 +313,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 None if dataclass.kws.frozen => HashAction::Synthesize,
                 None => HashAction::SetNone,
             },
-            DataclassKind::Dataclass { .. } => {
+            DataclassKind::Dataclass { .. }
+            | DataclassKind::PydanticModel { .. }
+            | DataclassKind::PydanticDataclass { .. } => {
                 if dataclass.kws.unsafe_hash || (dataclass.kws.eq && dataclass.kws.frozen) {
                     HashAction::Synthesize
                 } else if dataclass.kws.eq {
@@ -1335,15 +1335,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // Pydantic models (BaseModel/RootModel/BaseSettings) do not honor `Field(init=False)`:
         // the field still appears in the validator-driven `__init__`.
         // Pydantic dataclasses and stdlib/attrs dataclasses follow the behavior of built-in dataclasses.
-        let metadata = self.get_metadata_for_class(cls);
-        let init_arg_should_be_ignored = matches!(
-            metadata.pydantic_model_kind(),
-            Some(
-                PydanticModelKind::BaseModel
-                    | PydanticModelKind::RootModel
-                    | PydanticModelKind::BaseSettings
-            )
-        );
+        let init_arg_should_be_ignored =
+            matches!(dataclass.kind, DataclassKind::PydanticModel { .. });
         let mut params = vec![self_param];
         let mut has_seen_default = false;
         for (name, field, field_flags) in self.iter_fields(cls, dataclass, true, kw_only_by_class) {
@@ -1403,7 +1396,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 let converter_param = if dataclass
                     .pydantic_field_accepts_any_input(&name, Some(&field_flags))
                     || (strict
-                        && metadata.is_pydantic_model()
+                        && dataclass.kind.is_pydantic()
                         && field_flags.converter_param.is_none()
                         && self.pydantic_type_has_custom_schema(&field.ty()))
                 {
@@ -1415,7 +1408,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     Some(ty)
                 } else if dataclass.is_pydantic_lax_field(&name, &field_flags) {
                     converter_table.get(&field.ty()).cloned()
-                } else if metadata.is_pydantic_model() && field_flags.converter_param.is_none() {
+                } else if dataclass.kind.is_pydantic() && field_flags.converter_param.is_none() {
                     // Pydantic validates against the field annotation, not the descriptor's
                     // setter. Strict checking retains the annotation's generic arguments.
                     Some(field.ty())

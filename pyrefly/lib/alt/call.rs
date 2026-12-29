@@ -2096,8 +2096,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             )
             .argmap
         });
-        if class_metadata.is_pydantic_model()
-            && let Some(dataclass) = class_metadata.dataclass_metadata()
+        if let Some(dataclass) = class_metadata.dataclass_metadata()
+            && dataclass.kind.is_pydantic()
         {
             self.check_pydantic_argument_constraints(
                 cls.class_object(),

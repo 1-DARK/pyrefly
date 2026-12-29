@@ -130,8 +130,6 @@ pub(crate) struct ClassMetadata {
     /// a `dataclass_transform` metaclass. The typing spec considers such a class neither frozen
     /// nor non-frozen.
     is_dataclass_transform_root: bool,
-    pydantic_model_kind: Option<PydanticModelKind>,
-    is_attrs_class: bool,
     django_model_metadata: Option<DjangoModelMetadata>,
     django_rest_framework_serializer_kind: Option<DjangoRestFrameworkSerializerKind>,
     is_marshmallow_schema: bool,
@@ -218,8 +216,6 @@ static RECURSIVE_CLASS_METADATA: ClassMetadata = ClassMetadata {
     total_ordering_metadata: None,
     dataclass_transform_metadata: None,
     is_dataclass_transform_root: false,
-    pydantic_model_kind: None,
-    is_attrs_class: false,
     django_model_metadata: None,
     is_marshmallow_schema: false,
     is_factory_boy_factory: false,
@@ -250,8 +246,6 @@ impl ClassMetadata {
         total_ordering_metadata: Option<TotalOrderingMetadata>,
         dataclass_transform_metadata: Option<DataclassTransformMetadata>,
         is_dataclass_transform_root: bool,
-        pydantic_model_kind: Option<PydanticModelKind>,
-        is_attrs_class: bool,
         django_model_metadata: Option<DjangoModelMetadata>,
         django_rest_framework_serializer_kind: Option<DjangoRestFrameworkSerializerKind>,
         is_marshmallow_schema: bool,
@@ -280,8 +274,6 @@ impl ClassMetadata {
             total_ordering_metadata,
             dataclass_transform_metadata,
             is_dataclass_transform_root,
-            pydantic_model_kind,
-            is_attrs_class,
             django_model_metadata,
             django_rest_framework_serializer_kind,
             is_marshmallow_schema,
@@ -319,11 +311,6 @@ impl ClassMetadata {
         self.typed_dict_metadata.is_some()
     }
 
-    /// Returns true if this class is a pydantic model (BaseModel, RootModel, or BaseSettings).
-    pub(crate) fn is_pydantic_model(&self) -> bool {
-        self.pydantic_model_kind.is_some()
-    }
-
     pub(crate) fn is_django_model(&self) -> bool {
         self.django_model_metadata.is_some()
     }
@@ -357,14 +344,6 @@ impl ClassMetadata {
     /// Whether this class is a metaclass (i.e., a subclass of `type`).
     pub(crate) fn is_metaclass(&self) -> bool {
         self.is_metaclass
-    }
-
-    pub(crate) fn is_attrs_class(&self) -> bool {
-        self.is_attrs_class
-    }
-
-    pub(crate) fn pydantic_model_kind(&self) -> Option<PydanticModelKind> {
-        self.pydantic_model_kind.clone()
     }
 
     pub(crate) fn is_final(&self) -> bool {
@@ -674,8 +653,8 @@ impl Default for InitDefaults {
     }
 }
 
-/// The dataclass flavor. `auto_attribs` is attrs-only; both variants carry the
-/// `field_specifiers` recognized as field declarations (e.g. `attr.ib`).
+/// The dataclass flavor. Every variant carries the `field_specifiers` recognized as field
+/// declarations (e.g. `attr.ib`).
 #[derive(Clone, Debug, TypeEq, PartialEq, Eq)]
 pub(crate) enum DataclassKind {
     Dataclass {
@@ -689,6 +668,13 @@ pub(crate) enum DataclassKind {
         hash: Option<bool>,
         field_specifiers: Vec<CalleeKind>,
     },
+    /// A subclass of Pydantic's `BaseModel`, `RootModel` or `BaseSettings`.
+    PydanticModel {
+        model_kind: PydanticModelKind,
+        field_specifiers: Vec<CalleeKind>,
+    },
+    /// A class decorated with `@pydantic.dataclasses.dataclass`, or a subclass of one.
+    PydanticDataclass { field_specifiers: Vec<CalleeKind> },
 }
 
 impl DataclassKind {
@@ -699,8 +685,35 @@ impl DataclassKind {
             }
             | Self::Attrs {
                 field_specifiers, ..
-            } => field_specifiers,
+            }
+            | Self::PydanticModel {
+                field_specifiers, ..
+            }
+            | Self::PydanticDataclass { field_specifiers } => field_specifiers,
         }
+    }
+
+    /// Whether this is a Pydantic model or dataclass.
+    pub(crate) fn is_pydantic(&self) -> bool {
+        matches!(
+            self,
+            Self::PydanticModel { .. } | Self::PydanticDataclass { .. }
+        )
+    }
+
+    pub(crate) fn pydantic_model_kind(&self) -> Option<PydanticModelKind> {
+        match self {
+            Self::PydanticModel { model_kind, .. } => Some(*model_kind),
+            _ => None,
+        }
+    }
+
+    /// Whether `name` is excluded from the class's fields. A Pydantic model treats every name with
+    /// a leading underscore, including dunder names, as a private attribute or plain class
+    /// attribute, so it is neither a field nor frozen. A Pydantic dataclass follows the standard
+    /// dataclass rules, which have no such exclusion.
+    pub(crate) fn excludes_field_name(&self, name: &Name) -> bool {
+        matches!(self, Self::PydanticModel { .. }) && name.starts_with('_')
     }
 }
 

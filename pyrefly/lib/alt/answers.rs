@@ -2468,7 +2468,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             && matches!(
                 self.get_dataclass_member(cls, name),
                 DataclassMember::Field(_, flags) | DataclassMember::InitVar(_, flags)
-                    if flags.init_by_name && (flags.init || metadata.is_pydantic_model())
+                    if flags.init_by_name && (flags.init || dataclass.kind.is_pydantic())
             )
             && !matches!(
                 self.attrs_init_param_name(cls, name, dataclass),

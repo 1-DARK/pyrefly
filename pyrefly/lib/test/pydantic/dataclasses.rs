@@ -183,3 +183,22 @@ class A:
 A().x = 1  # E: Cannot set field `x`
     "#,
 );
+
+pydantic_testcase!(
+    test_stdlib_dataclass_subclass,
+    r#"
+import dataclasses
+from pydantic import Field
+from pydantic.dataclasses import dataclass
+
+@dataclass
+class A:
+    x: int = Field(gt=1)
+
+# The standard decorator gives `B` the standard `__init__`, which does not validate.
+@dataclasses.dataclass
+class B(A):
+    y: int = 0
+B(x=0)
+    "#,
+);
