@@ -29,6 +29,7 @@ use ruff_python_ast::Expr;
 use ruff_python_ast::ExprDict;
 use ruff_python_ast::ExprList;
 use ruff_python_ast::ExprName;
+use ruff_python_ast::ExprStringLiteral;
 use ruff_python_ast::ExprTuple;
 use ruff_python_ast::Identifier;
 use ruff_python_ast::Keyword;
@@ -129,6 +130,21 @@ fn apply_adjacent_defaults(default_elts: &[Expr], n_members: usize, defaults: &m
     for (i, elt) in default_elts[start..].iter().enumerate() {
         defaults[n_members - n_defaults + i] = Some(elt.clone());
     }
+}
+
+/// The field names in a string such as `'x y'` or `'x, y'`, which functional enums and named
+/// tuples accept in place of a list of names.
+fn split_field_names(x: &ExprStringLiteral) -> Vec<(String, TextRange, Option<Expr>)> {
+    let s = x.value.to_str();
+    let names: Vec<&str> = if s.contains(',') {
+        s.split(',').map(str::trim).collect()
+    } else {
+        s.split_whitespace().collect()
+    };
+    names
+        .into_iter()
+        .map(|name| (name.to_owned(), x.range(), None))
+        .collect()
 }
 
 impl<'a> BindingsBuilder<'a> {
@@ -861,19 +877,7 @@ impl<'a> BindingsBuilder<'a> {
         let fields = match members {
             // namedtuple('Point', 'x y')
             // namedtuple('Point', 'x, y')
-            [Expr::StringLiteral(x)] => {
-                let s = x.value.to_str();
-                if s.contains(',') {
-                    s.split(',')
-                        .map(str::trim)
-                        .map(|s| (s.to_owned(), x.range(), None))
-                        .collect()
-                } else {
-                    s.split_whitespace()
-                        .map(|s| (s.to_owned(), x.range(), None))
-                        .collect()
-                }
-            }
+            [Expr::StringLiteral(x)] => split_field_names(x),
             // namedtuple('Point', []), namedtuple('Point', ())
             [Expr::List(ExprList { elts, .. }) | Expr::Tuple(ExprTuple { elts, .. })]
                 if elts.is_empty() =>
@@ -911,17 +915,9 @@ impl<'a> BindingsBuilder<'a> {
                 }
                 fields
             }
-            // namedtuple('Point', ['x', 'y']) or namedtuple('Point', [X, Y]) with Final variables
-            [Expr::List(ExprList { elts, .. })]
-                if matches!(
-                    elts.as_slice(),
-                    [Expr::StringLiteral(_) | Expr::Name(_), ..]
-                ) =>
-            {
-                self.extract_string_literals(elts, true)
-            }
-            // namedtuple('Point', ('x', 'y')) or namedtuple('Point', (X, Y)) with Final variables
-            [Expr::Tuple(ExprTuple { elts, .. })]
+            // namedtuple('Point', ['x', 'y']), namedtuple('Point', ('x', 'y')), or the same with
+            // Final variables
+            [Expr::List(ExprList { elts, .. }) | Expr::Tuple(ExprTuple { elts, .. })]
                 if matches!(
                     elts.as_slice(),
                     [Expr::StringLiteral(_) | Expr::Name(_), ..]
@@ -948,30 +944,20 @@ impl<'a> BindingsBuilder<'a> {
     /// Parse fields for `typing.NamedTuple`: list/tuple of (name, type) pairs.
     /// `members` is a slice of the positional arguments after the name string.
     /// `error_range` is used for the fallback error.
-    ///
-    /// Returns a tuple of (fields, has_dynamic_fields) where has_dynamic_fields is true
-    /// if the fields couldn't be statically resolved.
     fn parse_typing_namedtuple_fields(
         &mut self,
         members: &mut [Expr],
         error_range: TextRange,
-    ) -> (Vec<(String, TextRange, Option<Expr>)>, bool) {
-        let mut has_dynamic_fields = false;
-        let fields = match members {
+    ) -> Vec<(String, TextRange, Option<Expr>)> {
+        match members {
             // NamedTuple('Point', []), NamedTuple('Point', ())
             [Expr::List(ExprList { elts, .. }) | Expr::Tuple(ExprTuple { elts, .. })]
                 if elts.is_empty() =>
             {
                 Vec::new()
             }
-            // NamedTuple('Point', [('x', int), ('y', int)])
-            [Expr::List(ExprList { elts, .. })]
-                if matches!(elts.as_slice(), [Expr::Tuple(_), ..]) =>
-            {
-                self.decompose_key_value_pairs(elts, true)
-            }
-            // NamedTuple('Point', (('x', int), ('y', int)))
-            [Expr::Tuple(ExprTuple { elts, .. })]
+            // NamedTuple('Point', [('x', int), ('y', int)]), NamedTuple('Point', (('x', int),))
+            [Expr::List(ExprList { elts, .. }) | Expr::Tuple(ExprTuple { elts, .. })]
                 if matches!(elts.as_slice(), [Expr::Tuple(_), ..]) =>
             {
                 self.decompose_key_value_pairs(elts, true)
@@ -985,11 +971,9 @@ impl<'a> BindingsBuilder<'a> {
                 for member in members.iter_mut() {
                     self.bind_unread_argument(member);
                 }
-                has_dynamic_fields = true;
                 Vec::new()
             }
-        };
-        (fields, has_dynamic_fields)
+        }
     }
 
     /// `ensure_unmatched` binds the items this does not read a name out of, for
@@ -1385,19 +1369,7 @@ impl<'a> BindingsBuilder<'a> {
             match members {
                 // Enum('Color', 'RED, GREEN, BLUE')
                 // Enum('Color', 'RED GREEN BLUE')
-                [Expr::StringLiteral(x)] => {
-                    let s = x.value.to_str();
-                    if s.contains(',') {
-                        s.split(',')
-                            .map(str::trim)
-                            .map(|s| (s.to_owned(), x.range(), None))
-                            .collect()
-                    } else {
-                        s.split_whitespace()
-                            .map(|s| (s.to_owned(), x.range(), None))
-                            .collect()
-                    }
-                }
+                [Expr::StringLiteral(x)] => split_field_names(x),
                 // Enum('Color', 'RED', 'GREEN', 'BLUE')
                 [Expr::StringLiteral(_), ..] => self.extract_string_literals(members, false),
                 // Enum('Color', []), Enum('Color', ())
@@ -1405,26 +1377,14 @@ impl<'a> BindingsBuilder<'a> {
                     Expr::List(ExprList { elts, .. }) | Expr::Tuple(ExprTuple { elts, .. }),
                     ..,
                 ] if elts.is_empty() => Vec::new(),
-                // Enum('Color', ['RED', 'GREEN', 'BLUE'])
-                [Expr::List(ExprList { elts, .. })]
+                // Enum('Color', ['RED', 'GREEN', 'BLUE']), Enum('Color', ('RED', 'GREEN', 'BLUE'))
+                [Expr::List(ExprList { elts, .. }) | Expr::Tuple(ExprTuple { elts, .. })]
                     if matches!(elts.as_slice(), [Expr::StringLiteral(_), ..]) =>
                 {
                     self.extract_string_literals(elts, false)
                 }
-                // Enum('Color', ('RED', 'GREEN', 'BLUE'))
-                [Expr::Tuple(ExprTuple { elts, .. })]
-                    if matches!(elts.as_slice(), [Expr::StringLiteral(_), ..]) =>
-                {
-                    self.extract_string_literals(elts, false)
-                }
-                // Enum('Color', [('RED', 1), ('GREEN', 2), ('BLUE', 3)])
-                [Expr::List(ExprList { elts, .. })]
-                    if matches!(elts.as_slice(), [Expr::Tuple(_), ..]) =>
-                {
-                    self.decompose_key_value_pairs(elts, false)
-                }
-                // Enum('Color', (('RED', 1), ('GREEN', 2), ('BLUE', 3)))
-                [Expr::Tuple(ExprTuple { elts, .. })]
+                // Enum('Color', [('RED', 1), ('GREEN', 2)]), Enum('Color', (('RED', 1), ('GREEN', 2)))
+                [Expr::List(ExprList { elts, .. }) | Expr::Tuple(ExprTuple { elts, .. })]
                     if matches!(elts.as_slice(), [Expr::Tuple(_), ..]) =>
                 {
                     self.decompose_key_value_pairs(elts, false)
@@ -1612,8 +1572,7 @@ impl<'a> BindingsBuilder<'a> {
             self.anon_class_object_and_indices(&class_name)
         };
         self.ensure_expr(func, class_object.usage());
-        let (parsed_fields, _has_dynamic) =
-            self.parse_typing_namedtuple_fields(members, class_name.range);
+        let parsed_fields = self.parse_typing_namedtuple_fields(members, class_name.range);
         let n_members = parsed_fields.len();
         let mut defaults: Vec<Option<Expr>> = vec![None; n_members];
         if let Some(mut default_elts) = adjacent_defaults {
