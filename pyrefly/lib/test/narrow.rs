@@ -6706,6 +6706,150 @@ def chained[T: int | str | None](value: T) -> int:
 "#,
 );
 
+// https://github.com/pyrefly-org/pyrefly/issues/6062
+testcase!(
+    test_compare_typevar_with_none,
+    r#"
+from typing import reveal_type
+
+def bounded[T: list[int] | None](x: T) -> T:
+    if x is not None:
+        reveal_type(x)  # E: revealed type: list[int] & T
+        x.append(1)
+        return x
+    reveal_type(x)  # E: revealed type: T & None
+    return x
+
+def constrained[T: (list[int], None)](x: T) -> T:
+    if x is None:
+        reveal_type(x)  # E: revealed type: T & None
+        return x
+    x.append(1)
+    return x
+
+def unbounded[T](x: T) -> T:
+    if x is None:
+        reveal_type(x)  # E: revealed type: T & None
+        x.foo  # E: Object of class `NoneType` has no attribute `foo`
+        return x
+    reveal_type(x)  # E: revealed type: T
+    return x
+
+def never_none[T: int](x: T) -> T:
+    if x is None:
+        reveal_type(x)  # E: revealed type: Never
+    return x
+"#,
+);
+
+testcase!(
+    test_compare_typevar_with_literal,
+    r#"
+from enum import Enum
+from typing import Literal, assert_never, reveal_type
+
+class Color(Enum):
+    RED = 1
+    BLUE = 2
+
+def unbounded[T](x: T) -> T:
+    if x == "a":
+        reveal_type(x)  # E: revealed type: Literal['a'] & T
+        x.foo  # E: Object of class `str` has no attribute `foo`
+    return x
+
+def literals[T: Literal["a", "b", "c"]](x: T) -> T:
+    if x in ("a", "b"):
+        reveal_type(x)  # E: revealed type: (Literal['a'] & T) | (Literal['b'] & T)
+        if x != "a":
+            reveal_type(x)  # E: revealed type: Literal['b'] & T
+        return x
+    reveal_type(x)  # E: revealed type: Literal['c'] & T
+    return x
+
+def exhaustive[T: Color](x: T) -> T:
+    if x is Color.RED:
+        reveal_type(x)  # E: revealed type: Literal[Color.RED] & T
+        return x
+    elif x == Color.BLUE:
+        reveal_type(x)  # E: revealed type: Literal[Color.BLUE] & T
+        return x
+    else:
+        assert_never(x)
+
+def disjoint[T: int](x: T) -> T:
+    if x == "a":
+        reveal_type(x)  # E: revealed type: Never
+    return x
+"#,
+);
+
+testcase!(
+    test_match_typevar_with_scalar,
+    r#"
+from typing import reveal_type
+
+def f[T](x: T) -> T:
+    match x:
+        case None:
+            reveal_type(x)  # E: revealed type: T & None
+        case 1:
+            reveal_type(x)  # E: revealed type: Literal[1] & T
+        case _:
+            reveal_type(x)  # E: revealed type: T
+    return x
+
+def g[T: str | None](x: T) -> T:
+    match x:
+        case None:
+            reveal_type(x)  # E: revealed type: T & None
+        case "a":
+            reveal_type(x)  # E: revealed type: Literal['a'] & T
+        case _:
+            reveal_type(x)  # E: revealed type: str & T
+    return x
+"#,
+);
+
+// This is not specific to comparisons: `isinstance` and `if x` give the same type.
+testcase!(
+    bug = "The check only narrows `x`, so other values of type `T` should be accepted too",
+    test_container_of_compared_typevar,
+    r#"
+from typing import reveal_type
+
+def f[T: int | None](x: T, y: T) -> list[T]:
+    if x is not None:
+        r = [x]
+        reveal_type(r)  # E: revealed type: list[int & T]
+        r.append(y)  # E: Argument `T` is not assignable to parameter `object` with type `int & T`
+        return [x]
+    return [x]
+"#,
+);
+
+testcase!(
+    test_container_of_compared_typevar_with_hint,
+    r#"
+class Box[T]:
+    def __init__(self, item: T) -> None: ...
+
+def want_list(x: list[int]) -> None: ...
+
+def f[T: int | None](x: T, y: list[int] | None) -> list[int]:
+    if x is not None:
+        want_list([x])
+        a: list[int] = [x]
+        b: dict[str, int] = {"a": x}
+        c: set[int] = {x}
+        d: list[list[int]] = [[x]]
+        e: Box[int] = Box(x)
+        g: list[int] = y or [x]
+        return [x]
+    return []
+"#,
+);
+
 // Primitive truthiness narrowing assumes builtin boolean behavior. Overrides on
 // primitive subclasses are outside that model, including through TypeVar bounds.
 testcase!(

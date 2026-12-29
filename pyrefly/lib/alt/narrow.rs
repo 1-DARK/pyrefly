@@ -251,7 +251,18 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             // The only inhabited intersections of literals are things like
             // `Literal[0] & Literal[0]` or `Literal[0] & int` that would have already been
             // intercepted by the is_subset_eq checks above. type(None) cannot be subclassed.
-            self.heap.mk_never()
+            // But a type variable can be solved to a type that has the value, if its bound does.
+            let (scalar, other) = if left.is_scalar() {
+                (left, right)
+            } else {
+                (right, left)
+            };
+            match other.as_quantified() {
+                Some((q, _)) if q.is_type_var() => {
+                    self.narrow_members(other, |member| self.intersect(member, scalar))
+                }
+                _ => self.heap.mk_never(),
+            }
         } else {
             let cannot_subclass = |t: &Type| matches!(t, Type::ClassType(cls) if !self.is_subclassable(cls.class_object()));
             let is_empty = match (left, right) {
@@ -719,6 +730,30 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
+    /// Narrow each union member of `ty` with `narrow_member`.
+    ///
+    /// A type variable is narrowed through its bound: each member of the narrowed bound is
+    /// intersected with the type variable, so that the narrowed type remains assignable to it.
+    fn narrow_members(&self, ty: &Type, narrow_member: impl Fn(&Type) -> Type) -> Type {
+        self.distribute_over_union(ty, |t| match t.as_quantified() {
+            Some((q, current_narrow)) if q.is_type_var() => {
+                let bound = current_narrow
+                    .cloned()
+                    .unwrap_or_else(|| q.upper_bound(self, self.heap));
+                let narrowed = self.distribute_over_union(&bound, &narrow_member);
+                if narrowed == bound {
+                    t.clone()
+                } else {
+                    let q_ty = q.clone().to_type(self.heap);
+                    self.distribute_over_union(&narrowed, |n| {
+                        intersect(vec![q_ty.clone(), n.clone()], n.clone(), self, self.heap)
+                    })
+                }
+            }
+            _ => narrow_member(t),
+        })
+    }
+
     /// Narrow a type by removing values identity-equal to `right` (`is not` semantics).
     fn narrow_is_not(&self, ty: &Type, right: &Type) -> Type {
         // An instance of an enum with one member is that member, which union simplification
@@ -729,7 +764,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         {
             return self.narrow_is_not(ty, &member.to_implicit_type());
         }
-        self.distribute_over_union(ty, |t| match (t, right) {
+        self.narrow_members(ty, |t| match (t, right) {
             (_, right) if Self::is_identity_literal(right) && Self::literal_equal(t, right) => {
                 self.heap.mk_never()
             }
@@ -2075,7 +2110,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     let Some(literal_types) = self.literal_membership_types(&exprs, errors) else {
                         return ty.clone();
                     };
-                    return self.distribute_over_union(ty, |t| {
+                    return self.narrow_members(ty, |t| {
                         let mut result = t.clone();
                         for right in &literal_types {
                             match (t, right) {
@@ -2119,7 +2154,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         .iter()
                         .map(|name| Lit::Str(name.as_str().into()).to_implicit_type())
                         .collect();
-                    return self.distribute_over_union(ty, |t| {
+                    return self.narrow_members(ty, |t| {
                         for key_type in &key_types {
                             if Self::literal_equal(t, key_type) {
                                 return self.heap.mk_never();
@@ -2227,26 +2262,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
                     t.clone()
                 };
-                self.distribute_over_union(ty, |t| match t.as_quantified() {
-                    Some((q, current_narrow)) if q.is_type_var() => {
-                        // Narrow the TypeVar's concrete bound and intersect each resulting
-                        // union member back with the TypeVar so the narrowed type remains
-                        // assignable to `T`.
-                        let bound = current_narrow
-                            .cloned()
-                            .unwrap_or_else(|| q.upper_bound(self, self.heap));
-                        let narrowed = self.distribute_over_union(&bound, &narrow_member);
-                        if narrowed == bound {
-                            t.clone()
-                        } else {
-                            let q_ty = q.clone().to_type(self.heap);
-                            self.distribute_over_union(&narrowed, |n| {
-                                intersect(vec![q_ty.clone(), n.clone()], n.clone(), self, self.heap)
-                            })
-                        }
-                    }
-                    _ => narrow_member(t),
-                })
+                self.narrow_members(ty, narrow_member)
             }
             AtomicNarrowOp::PolarsColumnMutation(kind) => {
                 polars_degrade_for_mutation(ty, kind, |callee| {
@@ -2268,7 +2284,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             AtomicNarrowOp::NotEq(v) => {
                 let right = self.expr_infer(v, errors);
                 if Self::is_literal(&right) {
-                    self.distribute_over_union(ty, |t| match (t, &right) {
+                    self.narrow_members(ty, |t| match (t, &right) {
                         (_, _) if Self::literal_equal(t, &right) => self.heap.mk_never(),
                         (Type::ClassType(cls), Type::Literal(lit))
                             if cls.is(KnownClass::Bool)
