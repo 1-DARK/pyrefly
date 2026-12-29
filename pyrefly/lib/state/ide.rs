@@ -139,7 +139,7 @@ pub(crate) fn find_definition_key_from<'a>(
                 start = earlier;
             }
             (Key::Definition(..) | Key::Import(..) | Key::ImplicitGlobal(..), _)
-            | (_, Binding::IterableValueComprehension(..) | Binding::IterableValueLoop(..)) => {
+            | (_, Binding::IterableValueLoop(..)) => {
                 return Some(key);
             }
             _ => return imports.last().map(|last| bindings.idx_to_key(*last)),
@@ -228,16 +228,6 @@ pub(crate) fn create_intermediate_definition_from(
                         special_export: None,
                     })),
                 };
-            }
-            Binding::IterableValueComprehension(_, _, target_range, _) => {
-                return Some(IntermediateDefinition::Local(Export {
-                    location: *target_range,
-                    symbol_kind: Some(SymbolKind::Variable),
-                    doc_ranges: DocRanges::default(),
-                    deprecation: None,
-                    is_final: false,
-                    special_export: None,
-                }));
             }
             Binding::NameAssign(assign) if let Some(class) = assign.receiver_idx => {
                 return Some(IntermediateDefinition::Rebinding(def_key.range(), class));

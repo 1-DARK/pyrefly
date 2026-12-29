@@ -3403,15 +3403,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // reported where they are solved. These binding kinds also serve as anonymous intermediates
         // (a whole unpacked tuple, a `with` item without `as`, a subscript or attribute
         // target), so only a binding keyed as a name definition at `range` is a variable.
-        // A comprehension target forwards to its iteration binding, which is keyed at the
-        // iterable, so that binding carries the target's range instead. A target in a class
-        // body defines a class attribute, which is reported by the class field check like a
-        // plain class-body assignment.
+        // A target in a class body defines a class attribute, which is reported by the class
+        // field check like a plain class-body assignment.
         let target_range = match binding {
             Binding::IterableValueLoop(None, _, _, _, false)
             | Binding::ContextValue(None, _, _, _, false) => Some(range),
             Binding::UnpackedValue(x) if x.annotation.is_none() && !x.in_class_body => Some(range),
-            Binding::IterableValueComprehension(_, _, target_range, _) => Some(*target_range),
             _ => None,
         };
         if let Some(target_range) = target_range
@@ -3456,9 +3453,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// inferred type even when the diagnostic highlights the target.
     pub(crate) fn target_value_range(&self, binding: &Binding) -> Option<TextRange> {
         match binding {
-            Binding::IterableValueLoop(_, e, _, _, _)
-            | Binding::IterableValueComprehension(e, _, _, _)
-            | Binding::Expr(_, e) => Some(e.range()),
+            Binding::IterableValueLoop(_, e, _, _, _) | Binding::Expr(_, e) => Some(e.range()),
             Binding::ContextValue(_, _, range, _, _) => Some(*range),
             Binding::UnpackedValue(x) => self.target_value_range(self.bindings().get(x.source)),
             // Comprehension unpacking forwards to its iteration value, chained assignment shares
@@ -8838,9 +8833,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 self.binding_to_type_exception_handler(classes, *is_star, *range, errors)
             }
             Binding::AugAssign(ann, x) => self.augassign_infer(*ann, x, errors),
-            Binding::IterableValueComprehension(e, is_async, _, is_unpacking) => {
-                self.binding_to_type_iterable_value(None, e, *is_async, *is_unpacking, errors)
-            }
             Binding::IterableValueLoop(ann, e, is_async, is_unpacking, _) => {
                 self.binding_to_type_iterable_value(*ann, e, *is_async, *is_unpacking, errors)
             }

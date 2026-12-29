@@ -2040,12 +2040,6 @@ impl<'a> BindingsBuilder<'a> {
         self.table.insert(key, value)
     }
 
-    /// Like `insert_binding` but will overwrite any existing binding.
-    /// Should only be used in exceptional cases.
-    pub(crate) fn insert_binding_overwrite(&mut self, key: Key, value: Binding) -> Idx<Key> {
-        self.table.insert_overwrite(key, value)
-    }
-
     /// Insert a binding into the bindings table, given the `idx` of a key that we obtained previously.
     pub(crate) fn insert_binding_idx<K: Keyed>(&mut self, idx: Idx<K>, value: K::Value) -> Idx<K>
     where

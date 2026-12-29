@@ -542,22 +542,17 @@ impl<'a> BindingsBuilder<'a> {
             if i == 0 {
                 self.scopes.push(Scope::comprehension(range));
             }
-            // Incomplete nested comprehensions can have identical iterators
-            // for inner and outer loops. It is safe to overwrite it because it literally the same.
-            let iterable_value_idx = self.insert_binding_overwrite(
-                Key::Anon(comp.iter.range()),
-                Binding::IterableValueComprehension(
+            self.scopes.add_lvalue_to_current_static(&comp.target);
+            let is_unpacking = matches!(&comp.target, Expr::Tuple(_) | Expr::List(_));
+            // A comprehension target cannot be annotated, so the annotation is always `None`.
+            self.bind_target_no_expr(&mut comp.target, &|_ann_is_none| {
+                Binding::IterableValueLoop(
+                    None,
                     Box::new(comp.iter.clone()),
                     IsAsync::new(comp.is_async),
-                    comp.target.range(),
-                    matches!(&comp.target, Expr::Tuple(_) | Expr::List(_)),
-                ),
-            );
-            self.scopes.add_lvalue_to_current_static(&comp.target);
-            // A comprehension target cannot be annotated, so it is safe to ignore the
-            // annotation (which is None) and just use a `Forward` here.
-            self.bind_target_no_expr(&mut comp.target, &|_ann_is_none| {
-                Binding::Forward(iterable_value_idx)
+                    is_unpacking,
+                    false,
+                )
             });
             // The rest of the comprehension is evaluated on the path on which each condition is
             // true.

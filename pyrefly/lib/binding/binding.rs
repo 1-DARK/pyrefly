@@ -3137,11 +3137,7 @@ pub(crate) enum Binding {
     ReturnImplicit(ReturnImplicit),
     /// The return type of a function.
     ReturnType(Box<ReturnType>),
-    /// A value in an iterable expression from a comprehension.
-    /// The `TextRange` is the position of the comprehension target, used for go-to-def.
-    /// The boolean indicates whether the target unpacks the iteration value.
-    IterableValueComprehension(Box<Expr>, IsAsync, TextRange, bool),
-    /// A value in an iterable expression from a for-loop,
+    /// A value in an iterable expression from a for-loop or comprehension,
     /// e.g. `for x in items`. Keeps the optional annotation from the loop target.
     /// The fourth argument indicates whether the target unpacks the iteration value.
     /// The last argument is whether the loop is in a class body, where the target defines a
@@ -3415,9 +3411,6 @@ impl DisplayWith<Bindings> for Binding {
             }
             Self::ReturnImplicit(_) => write!(f, "ReturnImplicit(_)"),
             Self::ReturnType(_) => write!(f, "ReturnType(_)"),
-            Self::IterableValueComprehension(x, sync, _, _) => {
-                write!(f, "IterableValueComprehension({}, {sync:?})", m.display(x))
-            }
             Self::IterableValueLoop(a, x, sync, _, _) => {
                 write!(
                     f,
@@ -3787,7 +3780,6 @@ impl Binding {
             | Binding::ReturnExplicit(..)
             | Binding::ReturnImplicit(..)
             | Binding::ReturnType(..)
-            | Binding::IterableValueComprehension(..)
             | Binding::IterableValueLoop(..)
             | Binding::ContextValue(..)
             | Binding::ContextExit(..)
@@ -3877,9 +3869,7 @@ impl Binding {
             Binding::PatternCapture(_) | Binding::PatternMatchMappingRest(_) => {
                 Some(SymbolKind::Variable)
             }
-            Binding::IterableValueComprehension(..) | Binding::IterableValueLoop(..) => {
-                Some(SymbolKind::Variable)
-            }
+            Binding::IterableValueLoop(..) => Some(SymbolKind::Variable),
             Binding::ContextValue(_, _, _, _, _) | Binding::ExceptionHandler(_, _, _) => {
                 Some(SymbolKind::Variable)
             }

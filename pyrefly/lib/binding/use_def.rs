@@ -281,7 +281,6 @@ impl Bindings {
             | Binding::ReturnExplicit(..)
             | Binding::ReturnImplicit(..)
             | Binding::ReturnType(..)
-            | Binding::IterableValueComprehension(..)
             | Binding::ContextExit(..)
             | Binding::SuperInstance(..)
             | Binding::PatternMatchMapping(..)
