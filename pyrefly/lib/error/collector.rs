@@ -40,9 +40,6 @@ struct ModuleErrors {
     /// Set to `true` when we have no duplicates and are sorted.
     clean: bool,
     items: Vec<Error>,
-    /// The unchecked code that the solves found, which an `unreachable` error in `items` reports.
-    /// It travels with the errors, so it is kept or discarded with them.
-    unchecked: Vec<TextRange>,
 }
 
 /// Finalized diagnostics produced by one computation step.
@@ -69,7 +66,6 @@ impl ModuleDiagnostics {
             let replayed = ModuleErrors {
                 clean: true,
                 items: self.0.iter().filter(|error| keep(error)).cloned().collect(),
-                unchecked: Vec::new(),
             };
             errors.errors.lock().extend(replayed);
         }
@@ -104,18 +100,6 @@ impl ModuleDiagnostics {
 }
 
 impl ModuleErrors {
-    /// The diagnostics, without the unchecked code. Only the solve of a statement records
-    /// unchecked code, into the module's collector, which `take_with_unchecked` drains; the
-    /// collectors whose diagnostics are kept or replayed, such as those of an expression's
-    /// inference, never hold any.
-    fn into_diagnostics(self) -> ModuleDiagnostics {
-        assert!(
-            self.unchecked.is_empty(),
-            "only the module's collector records unchecked code"
-        );
-        ModuleDiagnostics(self.items.into())
-    }
-
     fn push(&mut self, err: Error) {
         self.clean = false;
         self.items.push(err);
@@ -124,7 +108,6 @@ impl ModuleErrors {
     fn extend(&mut self, errs: ModuleErrors) {
         self.clean = false;
         self.items.extend(errs.items);
-        self.unchecked.extend(errs.unchecked);
     }
 
     fn cleanup(&mut self) {
@@ -160,7 +143,7 @@ impl ModuleErrors {
 
     fn is_empty(&self) -> bool {
         // No need to do cleanup if it's empty.
-        self.items.is_empty() && self.unchecked.is_empty()
+        self.items.is_empty()
     }
 
     fn len(&mut self) -> usize {
@@ -437,30 +420,14 @@ impl ErrorCollector {
     pub(crate) fn finish(self) -> ModuleDiagnostics {
         let mut errors = self.errors.into_inner();
         errors.cleanup();
-        errors.into_diagnostics()
+        ModuleDiagnostics(errors.items.into())
     }
 
     /// Remove and finalize the collector's accumulated diagnostics.
     pub(crate) fn take(&self) -> ModuleDiagnostics {
         let mut errors = mem::take(&mut *self.errors.lock());
         errors.cleanup();
-        errors.into_diagnostics()
-    }
-
-    /// Remove and finalize the collector's accumulated diagnostics, with the unchecked code that
-    /// they report (see `record_unchecked`).
-    pub(crate) fn take_with_unchecked(&self) -> (ModuleDiagnostics, Vec<TextRange>) {
-        let mut errors = mem::take(&mut *self.errors.lock());
-        errors.cleanup();
-        (ModuleDiagnostics(errors.items.into()), errors.unchecked)
-    }
-
-    /// Record `range` as unchecked code that a solve found, such as the code after a call that
-    /// never returns, along with the error that reports it. See `BindingsBuilder::record_unchecked`.
-    pub(crate) fn record_unchecked(&self, range: TextRange) {
-        if self.is_active() {
-            self.errors.lock().unchecked.push(range);
-        }
+        ModuleDiagnostics(errors.items.into())
     }
 
     pub(crate) fn extend(&self, mut other: ErrorCollector) {

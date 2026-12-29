@@ -55,41 +55,6 @@ Hover Result: `Literal['win32']`
     );
 }
 
-// Unreachable code reports nothing, so its types are only visible in the IDE: after a `with`
-// statement whose body returns and whose only suppressing manager is the last one, `x` has the
-// value it had at the end of the body.
-#[test]
-fn with_dead_end_keeps_values_at_end_of_body_hover() {
-    let code = r#"
-class Suppress:
-    def __enter__(self) -> None: ...
-    def __exit__(self, *args: object) -> bool: ...
-
-class NoSuppress:
-    def __enter__(self) -> None: ...
-    def __exit__(self, *args: object) -> None: ...
-
-def f() -> None:
-    x = 0
-    with NoSuppress(), Suppress():
-        x = 9
-        return
-    x
-#   ^
-"#;
-    let report = get_batched_lsp_operations_report_allow_error(&[("main", code)], get_test_report);
-    assert_eq!(
-        r#"
-# main.py
-15 |     x
-         ^
-Hover Result: `Literal[9]`
-"#
-        .trim(),
-        report.trim(),
-    );
-}
-
 #[test]
 fn quoted_class_in_type_subscript_hover() {
     // Regression for https://github.com/pyrefly-org/pyrefly/issues/4703:

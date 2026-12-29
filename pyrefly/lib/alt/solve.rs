@@ -4264,11 +4264,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 if let Some(first) = gates.iter().position(closed)
                     && let Some(gate) = gates[first..].iter().find(|gate| !is_marker(gate))
                 {
-                    let range = TextRange::new(gate.start, *end);
-                    errors.record_unchecked(range);
                     errors
                         .error_builder(
-                            range,
+                            TextRange::new(gate.start, *end),
                             ErrorKind::Unreachable,
                             "This code is unreachable".to_owned(),
                         )
@@ -4305,7 +4303,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         && chain_reached == Some(true)
                         && self.suite_dead_by_test(test, runs_when)
                     {
-                        errors.record_unchecked(range);
                         errors
                             .error_builder(
                                 range,

@@ -842,7 +842,7 @@ pub(crate) struct BindingsBuilder<'a> {
 }
 
 /// Sort `ranges` and merge the overlapping ones, so that containment can be checked by binary search.
-pub(crate) fn merge_ranges(mut ranges: Vec<TextRange>) -> Vec<TextRange> {
+fn merge_ranges(mut ranges: Vec<TextRange>) -> Vec<TextRange> {
     ranges.sort_by_key(|r| r.start());
     let mut merged: Vec<TextRange> = Vec::with_capacity(ranges.len());
     for range in ranges {

@@ -26,53 +26,28 @@ def f() -> None:
 "#,
 );
 
+// The code after a call that never returns is labeled, but its errors are reported, because the values
+// that it assigns still reach checked code.
 testcase!(
-    test_no_errors_after_noreturn_call,
+    bug = "Code after a call that never returns gives `x` a value and looks like it ends the function",
+    test_code_after_noreturn_call_is_checked,
     r#"
-from typing import NoReturn
+from typing import Literal, NoReturn, assert_type
 
 def stop() -> NoReturn:
     raise ValueError()
 
-def f() -> None:
+def f(c: bool) -> None:
+    x = "foo"
+    if c:
+        stop()
+        x = 1  # E: This code is unreachable
+        undefined_name  # E: Could not find name `undefined_name`
+    assert_type(x, Literal["foo", 1])
+
+def g() -> int:  # E: missing an explicit `return`
     stop()
-    x: int = "foo"  # E: This code is unreachable
-    undefined_name
-"#,
-);
-
-testcase!(
-    test_no_errors_in_suite_ruled_out_by_type,
-    r#"
-from typing import Literal
-
-def f(flag: Literal[False]) -> None:
-    if flag:
-        x: int = "foo"  # E: This code is unreachable
-        undefined_name
-"#,
-);
-
-testcase!(
-    test_no_errors_after_exhaustive_match,
-    r#"
-def f(x: bool) -> None:
-    match x:
-        case True:
-            return
-        case False:
-            return
-    y: int = "foo"  # E: This code is unreachable
-"#,
-);
-
-testcase!(
-    test_no_errors_after_with_that_cannot_swallow,
-    r#"
-def f() -> None:
-    with open("foo"):
-        raise ValueError()
-    x: int = "foo"  # E: This code is unreachable
+    x = 1  # E: This code is unreachable
 "#,
 );
 

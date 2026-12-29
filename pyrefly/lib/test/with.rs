@@ -1302,9 +1302,12 @@ class NoSuppress:
     def __exit__(self, *args: object) -> None: ...
 
 def no_suppress_first() -> None:
+    x = 0
     with NoSuppress(), Suppress():
+        x = 9
         return
-    print()  # E: This code is unreachable
+    assert_type(x, Literal[9])  # E: This code is unreachable
+    x.nonexistent_method()  # E: Object of class `int` has no attribute `nonexistent_method`
 
 def suppress_first() -> None:
     x = 0

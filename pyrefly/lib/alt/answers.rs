@@ -100,7 +100,6 @@ use crate::binding::binding::LambdaParamId;
 use crate::binding::bindings::BindingEntry;
 use crate::binding::bindings::BindingTable;
 use crate::binding::bindings::Bindings;
-use crate::binding::bindings::merge_ranges;
 use crate::binding::metadata::BindingsMetadata;
 use crate::binding::table::TableKeyed;
 use crate::binding::use_def::DefUseIndex;
@@ -1168,8 +1167,8 @@ pub struct Solutions {
     module_info: Module,
     parse_errors: ModuleDiagnostics,
     binding_errors: ModuleDiagnostics,
-    /// The module's unchecked code, as merged ranges: what the binder found and what the solves
-    /// found. See `BindingsBuilder::record_unchecked`.
+    /// The unchecked code that the binder found, as merged ranges. See
+    /// `BindingsBuilder::record_unchecked`.
     unchecked: Arc<[TextRange]>,
     solve_errors: ModuleDiagnostics,
     data: Arc<SolutionsData>,
@@ -2099,26 +2098,12 @@ impl Answers {
 
         answers_solver.validate_final_thread_state();
 
-        let (solve_errors, solved_unchecked) = self.errors.take_with_unchecked();
-        let unchecked = if solved_unchecked.is_empty() {
-            bindings.unchecked().dupe()
-        } else {
-            merge_ranges(
-                bindings
-                    .unchecked()
-                    .iter()
-                    .copied()
-                    .chain(solved_unchecked)
-                    .collect(),
-            )
-            .into()
-        };
         Solutions {
             module_info: bindings.module().dupe(),
             parse_errors: bindings.parse_errors().dupe(),
             binding_errors: bindings.binding_errors().dupe(),
-            unchecked,
-            solve_errors,
+            unchecked: bindings.unchecked().dupe(),
+            solve_errors: self.errors.take(),
             data: self.solutions.dupe(),
             metadata: bindings.metadata().dupe(),
             module_ranges: bindings.module_ranges().duped(),

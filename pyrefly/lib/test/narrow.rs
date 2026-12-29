@@ -7926,7 +7926,7 @@ def direct(p: T) -> None:
         return
     elif (x := 16):  # E: Integer literal used as condition
         assert (y or (x := 17)) is y  # E: This code is unreachable
-    p.a = p  # E: This code is unreachable
+    p.a = p  # E: Assigning to attribute `a` on an object with type `Never` # E: This code is unreachable
 
 def through_join(p: T, flag: bool) -> None:
     y = p
@@ -7937,7 +7937,7 @@ def through_join(p: T, flag: bool) -> None:
         return
     elif (x := 16):  # E: Integer literal used as condition
         assert (y or (x := 17)) is y  # E: This code is unreachable
-    p.a = p  # E: This code is unreachable
+    p.a = p  # E: Assigning to attribute `a` on an object with type `Never` # E: This code is unreachable
     "#,
 );
 

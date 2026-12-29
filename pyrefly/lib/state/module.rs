@@ -507,8 +507,7 @@ pub(crate) trait ModuleStateReader {
                     .map(|solutions| solutions.binding_errors().dupe())
             })
     }
-    /// The module's unchecked code, as merged ranges: once it is solved, what the binder and the
-    /// solves found, and before that, what the binder found.
+    /// The unchecked code that the binder found, as merged ranges.
     fn unchecked(&self, token: ReadToken<'_>) -> Option<Arc<[TextRange]>> {
         self.get_solutions(token)
             .map(|solutions| solutions.unchecked().dupe())
