@@ -1707,8 +1707,7 @@ impl<'a> Transaction<'a> {
         )
         .first()
         .map(|item| {
-            let definition_handle =
-                handle.for_module(item.module.name(), item.module.path().dupe());
+            let definition_handle = handle.for_key(item.module.key());
             let id = Identifier::new(identifier.id.clone(), item.definition_range);
             ResolutionKind::KeywordParameter(
                 definition_handle,
@@ -2380,9 +2379,7 @@ impl<'a> Transaction<'a> {
         };
         // Recording an entry demanded `module` up to its answers, so its metadata exists except
         // during an uncommitted rebuild, when no stored attribute can be matched anyway.
-        let Some(metadata) =
-            self.get_bindings_metadata(&handle.for_module(module.name(), module.path().dupe()))
-        else {
+        let Some(metadata) = self.get_bindings_metadata(&handle.for_key(module.key())) else {
             return Vec::new();
         };
         let matches_definition = definition_matcher(module, definition_range);
@@ -2554,7 +2551,7 @@ impl<'a> Transaction<'a> {
         if !module.path().is_interface() {
             return None;
         }
-        let stub_handle = handle.for_module(module.name(), module.path().dupe());
+        let stub_handle = handle.for_key(module.key());
         let name = Name::new(module.code_at(*range));
         let Some(ExportLocation::ThisModule(stub)) = self
             .get_exports(&stub_handle)
@@ -3769,7 +3766,7 @@ impl<'a> Transaction<'a> {
         handle: &Handle,
         module: &Module,
     ) -> Arc<ModModule> {
-        let module_handle = handle.for_module(module.name(), module.path().dupe());
+        let module_handle = handle.for_key(module.key());
         self.get_ast(&module_handle)
             .unwrap_or_else(|| Ast::parse(module.contents(), module.source_type()).0.into())
     }
@@ -5764,7 +5761,7 @@ impl<'a> Transaction<'a> {
             // A class member is renamed together with the members that it overrides, or it would
             // stop overriding them, so they must be editable too. Every member of `object` is a
             // dunder name, which is refused above, so `object` is left out.
-            let definition_handle = handle.for_module(module.name(), module.path().dupe());
+            let definition_handle = handle.for_key(module.key());
             let (overridden, _) =
                 self.overridden_declarations(&definition_handle, definition_range, false, false);
             if let Some((class, _)) = overridden
@@ -5922,7 +5919,7 @@ impl<'a> Transaction<'a> {
         // this file's imports cannot find a class member, for example.
         if is_module
             || self
-                .get_exports(&handle.for_module(module.name(), module.path().dupe()))
+                .get_exports(&handle.for_key(module.key()))
                 .contains_key(definition_name)
         {
             for ((imported_module_name, imported_name), ranges) in index
@@ -7154,9 +7151,10 @@ fn find_child_implementations_impl<T: RdepTransaction>(
     else {
         return Vec::new();
     };
-    let Some(metadata) = transaction.transaction().get_bindings_metadata(
-        &handle.for_module(definition.module.name(), definition.module.path().dupe()),
-    ) else {
+    let Some(metadata) = transaction
+        .transaction()
+        .get_bindings_metadata(&handle.for_key(definition.module.key()))
+    else {
         return Vec::new();
     };
     let matches_definition = definition_matcher(&definition.module, definition.range);

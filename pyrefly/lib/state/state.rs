@@ -2648,8 +2648,7 @@ impl<'a> Transaction<'a> {
         let class = class.dupe();
         // A re-exported class, such as `_typeshed.NoneType`, has its `KeyTParams` in the module
         // that defines it.
-        let class_module_data =
-            self.get_module(&handle.for_module(class.module_name(), class.module_path().dupe()));
+        let class_module_data = self.get_module(&handle.for_key(class.module_key()));
         // A class without type parameters has no `KeyTParams`.
         let tparams = self
             .lookup_answer(

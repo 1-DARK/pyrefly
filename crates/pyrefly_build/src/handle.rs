@@ -173,6 +173,13 @@ impl Handle {
         Self::new(module, path, self.sys_info().dupe())
     }
 
+    /// A handle for the module with `key`, with the same `SysInfo`, checked in the Python
+    /// environment of its own config. Unlike `for_module`, it keeps the partial file that the key
+    /// of a module beneath one records.
+    pub fn for_key(&self, key: ModuleKey) -> Self {
+        Self::from_key(key, self.sys_info().dupe())
+    }
+
     /// Create a new handle from a ModuleNameWithKind.
     pub fn from_with_module_name_kind(
         module: ModuleNameWithKind,
