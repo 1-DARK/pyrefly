@@ -9,7 +9,6 @@ use pyrefly_derive::TypeEq;
 use pyrefly_derive::TypeOrd;
 use pyrefly_derive::Visit;
 use pyrefly_derive::VisitMut;
-use pyrefly_util::visit::VisitMut;
 use ruff_python_ast::name::Name;
 use starlark_map::ordered_map::OrderedMap;
 use starlark_map::small_set::SmallSet;
@@ -139,38 +138,6 @@ impl DataclassTransformMetadata {
             kw_only_default: false,
             frozen_default: false,
             field_specifiers: Vec::new(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[derive(Visit, TypeEq, TypeOrd)]
-pub struct ConverterMap(OrderedMap<Type, Type>);
-
-impl ConverterMap {
-    pub fn new() -> Self {
-        Self(OrderedMap::new())
-    }
-
-    pub fn from_map(map: OrderedMap<Type, Type>) -> Self {
-        Self(map)
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    pub fn get(&self, key: &Type) -> Option<&Type> {
-        self.0.get(key)
-    }
-}
-
-impl VisitMut<Type> for ConverterMap {
-    fn recurse_mut(&mut self, f: &mut dyn FnMut(&mut Type)) {
-        // The converter map is built from static type information, so the keys shouldn't contain
-        // anything interesting for visiting.
-        for value in self.0.values_mut() {
-            value.visit_mut(f);
         }
     }
 }

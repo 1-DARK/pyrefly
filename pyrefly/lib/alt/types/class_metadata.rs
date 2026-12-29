@@ -773,7 +773,8 @@ impl DataclassMetadata {
         name: &Name,
         keywords: &DataclassFieldKeywords,
     ) -> bool {
-        !keywords.strict.unwrap_or(self.kws.strict)
+        self.kind.is_pydantic()
+            && !keywords.strict.unwrap_or(self.kws.strict)
             && keywords.converter_param.is_none()
             && !self.pydantic_field_accepts_any_input(name, Some(keywords))
     }

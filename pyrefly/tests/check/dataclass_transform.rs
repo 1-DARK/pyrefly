@@ -1003,3 +1003,27 @@ class Mutable(Root, frozen=False):
     x: int
     "#,
 );
+
+testcase!(
+    bug = "`strict=False` should not affect a non-Pydantic class, so `x` should be `int`",
+    test_strict_false_is_not_pydantic_lax_mode,
+    r#"
+from typing import Any, dataclass_transform, reveal_type
+
+def field(*, strict: bool = True) -> Any: ...
+
+@dataclass_transform(field_specifiers=(field,))
+def model(*, strict: bool = True): ...
+
+@model(strict=False)
+class A:
+    x: int
+
+@model()
+class B:
+    x: int = field(strict=False)
+
+reveal_type(A.__init__)  # E: revealed type: (self: A, x: Any) -> None
+reveal_type(B.__init__)  # E: revealed type: (self: B, x: Any) -> None
+    "#,
+);
