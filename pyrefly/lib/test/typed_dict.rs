@@ -1841,13 +1841,12 @@ from functools import cache
 class Kwargs(TypedDict):
     x: int
 
-# this is OK because the first x is positional-only
-def test(x: int, /, **kwargs: Unpack[Kwargs]): ...
+def positional_only(x: int, /, **kwargs: Unpack[Kwargs]): ...
 
-# this should not be OK
-def test(x: int, **kwargs: Unpack[Kwargs]): ... # E:  TypedDict key 'x' in **kwargs overlaps with parameter 'x' # E: Redefinition of `test`
+def positional_or_keyword(x: int, **kwargs: Unpack[Kwargs]): ...  # E: TypedDict key 'x' in **kwargs overlaps with parameter 'x'
+
 @cache
-def test(x: int, **kwargs: Unpack[Kwargs]): ... # E:  TypedDict key 'x' in **kwargs overlaps with parameter 'x'
+def decorated(x: int, **kwargs: Unpack[Kwargs]): ...  # E: TypedDict key 'x' in **kwargs overlaps with parameter 'x'
     "#,
 );
 
