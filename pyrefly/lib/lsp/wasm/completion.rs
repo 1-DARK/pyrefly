@@ -621,6 +621,13 @@ impl Transaction<'_> {
             .finding()
         {
             let builtin_exports = self.get_exports(&builtin_handle);
+            // The typeshed overlay for `builtins` exports each name that it does not define from
+            // the module beneath it.
+            let upstream = ModuleName::upstream(ModuleName::builtins());
+            let upstream_exports = self
+                .import_handle(&builtin_handle, upstream, None)
+                .finding()
+                .map(|upstream_handle| self.get_exports(&upstream_handle));
             let matcher = SkimMatcherV2::default().smart_case();
             for (name, location) in builtin_exports.iter() {
                 if let Some(identifier) = identifier
@@ -630,6 +637,18 @@ impl Transaction<'_> {
                 {
                     continue;
                 }
+                let location = match location {
+                    ExportLocation::OtherModule(module, None) if *module == upstream => {
+                        let Some(location) = upstream_exports
+                            .as_ref()
+                            .and_then(|exports| exports.get(name))
+                        else {
+                            continue;
+                        };
+                        location
+                    }
+                    location => location,
+                };
                 let kind = match location {
                     ExportLocation::OtherModule(..) => continue,
                     ExportLocation::ThisModule(export) => export
