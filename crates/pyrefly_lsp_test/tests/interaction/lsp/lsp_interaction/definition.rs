@@ -1481,6 +1481,11 @@ fn definition_for_replace_untyped_imports_with_any() {
 
     interaction
         .client
+        .definition("main.py", 1, 25)
+        .expect_definition_response_from_root("site_packages/untyped_pkg/sub.py", 0, 6, 0, 12)
+        .unwrap();
+    interaction
+        .client
         .definition("main.py", 4, 3)
         .expect_response_with(|response| response.is_none())
         .unwrap();

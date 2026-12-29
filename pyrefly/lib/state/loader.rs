@@ -255,19 +255,9 @@ pub(crate) struct LoaderFindCache {
         (FindingOrError<ModulePath>, Arc<Vec<PathBuf>>),
     >,
     // If a python executable module (excludes .pyi) exists and differs from the imported python module, store it here
-    // The `bool` in this key and the next records whether the lookup searched the interpreter's
-    // standard library.
-    executable_cache: LockedMap<(ModuleName, Option<ModulePath>, bool), Option<ModulePath>>,
-    replaced_source_cache: LockedMap<
-        (
-            ModuleName,
-            Option<ModulePath>,
-            ModuleStyle,
-            Option<ModuleStyle>,
-            bool,
-        ),
-        FindingOrError<ModulePath>,
-    >,
+    // The `bool` in this key records whether the lookup searched the interpreter's standard library.
+    executable_cache:
+        LockedMap<(ModuleName, ModulePath, ImportReplacementPolicy, bool), Option<ModulePath>>,
     /// Shared with every other loader of the state. See `StateData::dir_cache`.
     dir_cache: Arc<DirEntryCache>,
 }
@@ -310,7 +300,6 @@ impl LoaderFindCache {
             is_origin_independent,
             cache: Default::default(),
             executable_cache: Default::default(),
-            replaced_source_cache: Default::default(),
             dir_cache,
         }
     }
@@ -345,99 +334,39 @@ impl LoaderFindCache {
         });
     }
 
-    /// Find source for a configured replacement without changing other import lookups.
-    pub(crate) fn find_import_including_replaced(
-        &self,
-        module: ModuleName,
-        origin: Option<&ModulePath>,
-        preferred_style: ModuleStyle,
-        fallback_style: Option<ModuleStyle>,
-        include_interpreter_stdlib: bool,
-        timing: Option<&TransactionTimingCounters>,
-    ) -> FindingOrError<ModulePath> {
-        let regular = match preferred_style {
-            ModuleStyle::Executable => self.find_import_prefer_executable(
-                module,
-                origin,
-                include_interpreter_stdlib,
-                timing,
-            ),
-            ModuleStyle::Interface => self.find_import(module, origin, timing),
-        };
-        if !matches!(regular.dupe().error(), Some(FindError::Ignored))
-            || !self.config.replace_imports_with_any(origin, module)
-        {
-            return regular;
-        }
-
-        let effective_origin = if self.is_origin_independent {
-            None
-        } else {
-            origin.cloned()
-        };
-        let key = (
-            module.dupe(),
-            effective_origin,
-            preferred_style,
-            fallback_style,
-            include_interpreter_stdlib,
-        );
-        let source = self
-            .replaced_source_cache
-            .ensure(&key, || {
-                let find = |style| {
-                    find_import_with_mode(
-                        &self.config,
-                        module,
-                        ImportLookupMode::Style {
-                            style,
-                            replacement_policy: ImportReplacementPolicy::Bypass,
-                            include_interpreter_stdlib,
-                        },
-                        FindImportOptions {
-                            origin,
-                            timing,
-                            ..FindImportOptions::new(&self.dir_cache)
-                        },
-                    )
-                };
-                match find(preferred_style) {
-                    finding @ FindingOrError::Finding(_) => finding,
-                    FindingOrError::Error(error) => {
-                        fallback_style.map_or(FindingOrError::Error(error), find)
-                    }
-                }
-            })
-            .0
-            .dupe();
-        match source {
-            finding @ FindingOrError::Finding(_) => finding,
-            FindingOrError::Error(_) => regular,
-        }
-    }
-
+    /// Like `find_import_from`, but prefers a `.py` file over a `.pyi` file.
     pub(crate) fn find_import_prefer_executable(
         &self,
         module: ModuleName,
-        origin: Option<&ModulePath>,
+        importer: &Handle,
         include_interpreter_stdlib: bool,
         timing: Option<&TransactionTimingCounters>,
     ) -> FindingOrError<ModulePath> {
-        let key = (module.dupe(), origin.cloned(), include_interpreter_stdlib);
+        let replacement_policy = if importer.ignore_import_replacements() {
+            ImportReplacementPolicy::Bypass
+        } else {
+            ImportReplacementPolicy::Respect
+        };
+        let key = (
+            module.dupe(),
+            importer.path().dupe(),
+            replacement_policy,
+            include_interpreter_stdlib,
+        );
         match self.executable_cache.get(&key) {
             Some(Some(module)) => FindingOrError::new_finding(module.dupe()),
-            Some(None) => self.find_import(module, origin, timing),
+            Some(None) => self.find_import_from(module, importer, timing),
             None => {
                 match find_import_with_mode(
                     &self.config,
                     module,
                     ImportLookupMode::Style {
                         style: ModuleStyle::Executable,
-                        replacement_policy: ImportReplacementPolicy::Respect,
+                        replacement_policy,
                         include_interpreter_stdlib,
                     },
                     FindImportOptions {
-                        origin,
+                        origin: Some(importer.path()),
                         timing,
                         ..FindImportOptions::new(&self.dir_cache)
                     },
@@ -449,7 +378,7 @@ impl LoaderFindCache {
                     }
                     FindingOrError::Error(_) => {
                         self.executable_cache.insert(key, None);
-                        self.find_import(module, origin, timing)
+                        self.find_import_from(module, importer, timing)
                     }
                 }
             }
@@ -785,84 +714,6 @@ mod tests {
             keys,
             vec![None],
             "missing shape_extensions should be cached once under the origin-independent key"
-        );
-    }
-
-    #[test]
-    fn test_source_lookup_bypasses_only_configured_replacement() {
-        let tempdir = tempfile::tempdir().unwrap();
-        let root = tempdir.path();
-        TestPath::setup_test_directory(
-            root,
-            vec![TestPath::file("replaced.py"), TestPath::file("regular.py")],
-        );
-        let mut config = ConfigFile::parse_config("replace-imports-with-any = [\"replaced\"]")
-            .expect("test configuration should parse");
-        config.source = ConfigSource::File(root.join("pyrefly.toml"));
-        config.interpreters.skip_interpreter_query = true;
-        config.search_path_from_file = vec![root.to_path_buf()];
-        config.configure();
-
-        let loader = LoaderFindCache::new(ArcId::new(config), Arc::default());
-        let fallback_style = Some(ModuleStyle::Interface);
-        let find_source = |module| {
-            loader.find_import_including_replaced(
-                module,
-                None,
-                ModuleStyle::Executable,
-                fallback_style,
-                false,
-                None,
-            )
-        };
-        let regular = ModuleName::from_str("regular");
-        assert_eq!(
-            find_source(regular),
-            FindingOrError::new_finding(ModulePath::filesystem(root.join("regular.py")))
-        );
-        assert!(
-            loader
-                .replaced_source_cache
-                .get(&(
-                    regular,
-                    None,
-                    ModuleStyle::Executable,
-                    fallback_style,
-                    false
-                ))
-                .is_none(),
-            "ordinary imports should not enter the replaced-source cache"
-        );
-
-        let replaced = ModuleName::from_str("replaced");
-        assert_eq!(
-            loader.find_import_including_replaced(
-                replaced,
-                None,
-                ModuleStyle::Interface,
-                None,
-                false,
-                None,
-            ),
-            FindingOrError::Error(FindError::Ignored),
-            "disabled style fallback should preserve the ignored result"
-        );
-        assert_eq!(
-            find_source(replaced),
-            FindingOrError::new_finding(ModulePath::filesystem(root.join("replaced.py")))
-        );
-        assert!(
-            loader
-                .replaced_source_cache
-                .get(&(
-                    replaced,
-                    None,
-                    ModuleStyle::Executable,
-                    fallback_style,
-                    false
-                ))
-                .is_some(),
-            "configured replacements should cache their source lookup"
         );
     }
 }

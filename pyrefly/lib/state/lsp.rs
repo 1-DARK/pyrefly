@@ -127,6 +127,7 @@ use crate::state::ide::create_intermediate_definition_from;
 use crate::state::ide::find_definition_key_from;
 use crate::state::ide::import_regular_import_edit;
 use crate::state::ide::insert_import_edit;
+use crate::state::loader::FindingOrError;
 use crate::state::lsp_attributes::AttributeContext;
 use crate::state::lsp_attributes::definition_from_ast;
 use crate::state::lsp_attributes::overload_chain_parameter;
@@ -1243,37 +1244,27 @@ impl<'a> Transaction<'a> {
         module: ModuleName,
         preference: FindPreference,
     ) -> Option<Handle> {
-        match (preference.replacement_policy, preference.prefer_pyi) {
-            (ImportReplacementPolicy::Bypass, true) => self
-                .import_handle_including_replaced(
-                    handle,
-                    module,
-                    ModuleStyle::Interface,
-                    (!preference.disable_style_fallback).then_some(ModuleStyle::Executable),
-                    preference.include_interpreter_stdlib,
-                )
-                .finding(),
-            (ImportReplacementPolicy::Bypass, false) => self
-                .import_handle_including_replaced(
-                    handle,
-                    module,
-                    ModuleStyle::Executable,
-                    (!preference.disable_style_fallback).then_some(ModuleStyle::Interface),
-                    preference.include_interpreter_stdlib,
-                )
-                .finding(),
-            (ImportReplacementPolicy::Respect, true) => {
-                self.import_handle(handle, module, None).finding()
-            }
-            (ImportReplacementPolicy::Respect, false) => self
-                .import_handle_prefer_executable(
-                    handle,
+        let find = |importer: &Handle| {
+            if preference.prefer_pyi {
+                self.import_handle(importer, module, None)
+            } else {
+                self.import_handle_prefer_executable(
+                    importer,
                     module,
                     None,
                     preference.include_interpreter_stdlib,
                 )
-                .finding(),
+            }
+        };
+        match find(handle) {
+            FindingOrError::Error(_)
+                if preference.replacement_policy == ImportReplacementPolicy::Bypass =>
+            {
+                find(&handle.dupe().with_ignore_import_replacements(true))
+            }
+            found => found,
         }
+        .finding()
     }
 
     pub(crate) fn submodule_autoimport_edit(

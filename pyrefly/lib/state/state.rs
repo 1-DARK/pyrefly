@@ -50,7 +50,6 @@ use pyrefly_python::module_key::ModuleKey;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModulePath;
 use pyrefly_python::module_path::ModulePathDetails;
-use pyrefly_python::module_path::ModuleStyle;
 use pyrefly_python::sys_info::SysInfo;
 use pyrefly_types::class::Class;
 use pyrefly_types::class::ClassDef;
@@ -1933,27 +1932,6 @@ impl<'a> Transaction<'a> {
         })
     }
 
-    /// Create a handle for source lookup, including modules replaced with `Any`.
-    pub(crate) fn import_handle_including_replaced(
-        &self,
-        handle: &Handle,
-        module: ModuleName,
-        preferred_style: ModuleStyle,
-        fallback_style: Option<ModuleStyle>,
-        include_interpreter_stdlib: bool,
-    ) -> FindingOrError<Handle> {
-        self.import_handle_with(handle, module, None, |loader| {
-            loader.find_import_including_replaced(
-                module,
-                Some(handle.path()),
-                preferred_style,
-                fallback_style,
-                include_interpreter_stdlib,
-                Some(&self.timing),
-            )
-        })
-    }
-
     /// Create a handle for import `module` within the handle `handle`, preferring `.py` over `.pyi`
     pub(crate) fn import_handle_prefer_executable(
         &self,
@@ -1965,7 +1943,7 @@ impl<'a> Transaction<'a> {
         self.import_handle_with(handle, module, path, |loader| {
             loader.find_import_prefer_executable(
                 module,
-                Some(handle.path()),
+                handle,
                 include_interpreter_stdlib,
                 Some(&self.timing),
             )
