@@ -908,9 +908,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             // The `builtins` module defines no type variables.
             Binding::Import(import) if import.module == ModuleName::builtins() => false,
             Binding::Import(..) => true,
-            Binding::TypeVar(..) | Binding::ParamSpec(..) | Binding::TypeVarTuple(..) => {
-                attrs.is_empty()
-            }
+            Binding::LegacyTParam(..) => attrs.is_empty(),
             Binding::Module(..) => !attrs.is_empty(),
             _ => false,
         };
@@ -7215,10 +7213,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         self.shape_extension_parameter_body_type(ty)
     }
 
-    /// Handle `Binding::TypeVarTuple` - process TypeVarTuple definition.
+    /// Handle `Binding::LegacyTParam` - process a legacy type parameter declaration.
     /// The `#[inline(never)]` annotation is intentional to reduce stack frame size.
     #[inline(never)]
-    fn binding_to_type_type_var_tuple(
+    fn binding_to_type_legacy_tparam(
         &self,
         ann: Option<Idx<KeyAnnotation>>,
         name: &Identifier,
@@ -7226,8 +7224,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         decl: TParamDecl,
         errors: &ErrorCollector,
     ) -> Type {
-        self.check_type_var_like_call(name, x, QuantifiedKind::TypeVarTuple, errors);
-        let ty = TypeVarTuple::new(decl).to_type(self.heap);
+        self.check_type_var_like_call(name, x, decl.kind, errors);
+        let ty = match decl.kind {
+            QuantifiedKind::TypeVar | QuantifiedKind::IntVar => {
+                TypeVar::new(decl).to_type(self.heap)
+            }
+            QuantifiedKind::ParamSpec => ParamSpec::new(decl).to_type(self.heap),
+            QuantifiedKind::TypeVarTuple => TypeVarTuple::new(decl).to_type(self.heap),
+        };
         if let Some(k) = ann
             && let AnnotationWithTarget {
                 target,
@@ -7238,7 +7242,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     },
             } = self.get_idx(k)
         {
-            // Validate the annotation but always preserve the special TypeVarTuple type,
+            // Validate the annotation but always preserve the special type parameter type,
             // so that solve_legacy_type_params can recognize it downstream.
             self.check_type(&ty, want, x.range(), errors, &|| {
                 TypeCheckContext::of_kind(TypeCheckKind::from_annotation_target(target))
@@ -8833,53 +8837,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 &x.narrowed_params,
                 errors,
             ),
-            Binding::TypeVar(x) => {
-                let (ann, name, call, kind, decl) = x.as_ref();
-                self.check_type_var_like_call(name, call, *kind, errors);
-                let ty = TypeVar::new(*decl).to_type(self.heap);
-                if let Some(k) = ann
-                    && let AnnotationWithTarget {
-                        target,
-                        annotation:
-                            Annotation {
-                                ty: Some(want),
-                                qualifiers: _,
-                            },
-                    } = self.get_idx(*k)
-                {
-                    // Validate the annotation but always preserve the special TypeVar type,
-                    // so that solve_legacy_type_params can recognize it downstream.
-                    self.check_type(&ty, want, call.range(), errors, &|| {
-                        TypeCheckContext::of_kind(TypeCheckKind::from_annotation_target(target))
-                    });
-                }
-                ty
-            }
-            Binding::ParamSpec(x) => {
+            Binding::LegacyTParam(x) => {
                 let (ann, name, call, decl) = x.as_ref();
-                self.check_type_var_like_call(name, call, QuantifiedKind::ParamSpec, errors);
-                let ty = ParamSpec::new(*decl).to_type(self.heap);
-                if let Some(k) = ann
-                    && let AnnotationWithTarget {
-                        target,
-                        annotation:
-                            Annotation {
-                                ty: Some(want),
-                                qualifiers: _,
-                            },
-                    } = self.get_idx(*k)
-                {
-                    // Validate the annotation but always preserve the special ParamSpec type,
-                    // so that solve_legacy_type_params can recognize it downstream.
-                    self.check_type(&ty, want, call.range(), errors, &|| {
-                        TypeCheckContext::of_kind(TypeCheckKind::from_annotation_target(target))
-                    });
-                }
-                ty
-            }
-            Binding::TypeVarTuple(x) => {
-                let (ann, name, call, decl) = x.as_ref();
-                self.binding_to_type_type_var_tuple(*ann, name, call, *decl, errors)
+                self.binding_to_type_legacy_tparam(*ann, name, call, *decl, errors)
             }
             Binding::ReturnType(x) => self.binding_to_type_return_type(x),
             Binding::ReturnExplicit(x) => self.binding_to_type_return_explicit(x, errors),

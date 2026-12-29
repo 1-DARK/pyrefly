@@ -3121,25 +3121,9 @@ pub(crate) enum Binding {
         TextRange,
         Option<Box<MultiTargetReceiver>>,
     ),
-    /// TypeVar or IntVar
-    TypeVar(
-        Box<(
-            Option<Idx<KeyAnnotation>>,
-            Identifier,
-            Box<ExprCall>,
-            QuantifiedKind,
-            TParamDecl,
-        )>,
-    ),
-    ParamSpec(
-        Box<(
-            Option<Idx<KeyAnnotation>>,
-            Identifier,
-            Box<ExprCall>,
-            TParamDecl,
-        )>,
-    ),
-    TypeVarTuple(
+    /// A legacy `TypeVar`, `IntVar`, `ParamSpec` or `TypeVarTuple` declaration. The declaration's
+    /// kind says which one.
+    LegacyTParam(
         Box<(
             Option<Idx<KeyAnnotation>>,
             Identifier,
@@ -3401,17 +3385,9 @@ impl DisplayWith<Bindings> for Binding {
                 }
                 write!(f, ")")
             }
-            Self::TypeVar(x) => {
-                let (a, name, call, kind, _) = x.as_ref();
-                write!(f, "{kind}({}, {name}, {})", ann(a), m.display(call))
-            }
-            Self::ParamSpec(x) => {
-                let (a, name, call, _) = x.as_ref();
-                write!(f, "ParamSpec({}, {name}, {})", ann(a), m.display(call))
-            }
-            Self::TypeVarTuple(x) => {
-                let (a, name, call, _) = x.as_ref();
-                write!(f, "TypeVarTuple({}, {name}, {})", ann(a), m.display(call))
+            Self::LegacyTParam(x) => {
+                let (a, name, call, decl) = x.as_ref();
+                write!(f, "{}({}, {name}, {})", decl.kind, ann(a), m.display(call))
             }
             Self::Sentinel(x) => {
                 let (a, range, declaration) = x.as_ref();
@@ -3807,9 +3783,7 @@ impl Binding {
             Binding::Expr(..)
             | Binding::StmtExpr(..)
             | Binding::MultiTargetAssign(..)
-            | Binding::TypeVar(..)
-            | Binding::ParamSpec(..)
-            | Binding::TypeVarTuple(..)
+            | Binding::LegacyTParam(..)
             | Binding::ReturnExplicit(..)
             | Binding::ReturnImplicit(..)
             | Binding::ReturnType(..)
@@ -3869,11 +3843,9 @@ impl Binding {
     /// a definition key of X.
     pub(crate) fn symbol_kind(&self) -> Option<SymbolKind> {
         match self {
-            Binding::TypeVar(_)
-            | Binding::ParamSpec(_)
-            | Binding::TypeVarTuple(_)
-            | Binding::TypeParameter(_)
-            | Binding::Quantified(_) => Some(SymbolKind::TypeParameter),
+            Binding::LegacyTParam(_) | Binding::TypeParameter(_) | Binding::Quantified(_) => {
+                Some(SymbolKind::TypeParameter)
+            }
             Binding::Global(_) => Some(SymbolKind::Variable),
             Binding::Function { in_class, .. } => {
                 if *in_class {

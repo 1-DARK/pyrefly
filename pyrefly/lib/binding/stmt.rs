@@ -294,10 +294,12 @@ pub(crate) fn special_import_form(args: &[Expr]) -> SpecialImportForm<'_> {
     }
 }
 
-fn special_type_var_kind(special: SpecialExport) -> Option<QuantifiedKind> {
+fn legacy_tparam_kind(special: SpecialExport) -> Option<QuantifiedKind> {
     match special {
         SpecialExport::TypeVar => Some(QuantifiedKind::TypeVar),
         SpecialExport::IntVar => Some(QuantifiedKind::IntVar),
+        SpecialExport::ParamSpec => Some(QuantifiedKind::ParamSpec),
+        SpecialExport::TypeVarTuple => Some(QuantifiedKind::TypeVarTuple),
         _ => None,
     }
 }
@@ -1110,7 +1112,24 @@ impl<'a> BindingsBuilder<'a> {
         );
     }
 
-    fn assign_type_var(&mut self, name: &ExprName, call: &mut ExprCall, kind: QuantifiedKind) {
+    fn assign_legacy_tparam(&mut self, name: &ExprName, call: &mut ExprCall, kind: QuantifiedKind) {
+        if matches!(kind, QuantifiedKind::TypeVar | QuantifiedKind::IntVar) {
+            self.ensure_type_var_args(call);
+        } else {
+            self.ensure_type_var_tuple_and_param_spec_args(call);
+        }
+        let decl = self.legacy_tparam_decl(name, call, kind);
+        self.bind_static_assignment(name, |ann| {
+            Binding::LegacyTParam(Box::new((
+                ann,
+                Ast::expr_name_identifier(name.clone()),
+                Box::new(call.clone()),
+                decl,
+            )))
+        })
+    }
+
+    fn ensure_type_var_args(&mut self, call: &mut ExprCall) {
         // Type var declarations are static types only; skip them for first-usage type inference.
         let static_type_usage = &mut Usage::Static(StaticUsage::Value, Evaluation::Eager);
         self.ensure_expr(&mut call.func, static_type_usage);
@@ -1151,16 +1170,6 @@ impl<'a> BindingsBuilder<'a> {
                 self.ensure_expr(&mut kw.value, static_type_usage);
             }
         }
-        let decl = self.legacy_tparam_decl(name, call, kind);
-        self.bind_static_assignment(name, |ann| {
-            Binding::TypeVar(Box::new((
-                ann,
-                Ast::expr_name_identifier(name.clone()),
-                Box::new(call.clone()),
-                kind,
-                decl,
-            )))
-        })
     }
 
     /// The declaration of the legacy type variable declared by `name = call`. Its bound or
@@ -1285,32 +1294,6 @@ impl<'a> BindingsBuilder<'a> {
         };
         self.metadata
             .push_declaration(DeclarationId::new(path), row)
-    }
-
-    fn assign_param_spec(&mut self, name: &ExprName, call: &mut ExprCall) {
-        self.ensure_type_var_tuple_and_param_spec_args(call);
-        let decl = self.legacy_tparam_decl(name, call, QuantifiedKind::ParamSpec);
-        self.bind_static_assignment(name, |ann| {
-            Binding::ParamSpec(Box::new((
-                ann,
-                Ast::expr_name_identifier(name.clone()),
-                Box::new(call.clone()),
-                decl,
-            )))
-        })
-    }
-
-    fn assign_type_var_tuple(&mut self, name: &ExprName, call: &mut ExprCall) {
-        self.ensure_type_var_tuple_and_param_spec_args(call);
-        let decl = self.legacy_tparam_decl(name, call, QuantifiedKind::TypeVarTuple);
-        self.bind_static_assignment(name, |ann| {
-            Binding::TypeVarTuple(Box::new((
-                ann,
-                Ast::expr_name_identifier(name.clone()),
-                Box::new(call.clone()),
-                decl,
-            )))
-        })
     }
 
     fn assign_sentinel(&mut self, name: &ExprName, call: &mut ExprCall) {
@@ -1757,8 +1740,8 @@ impl<'a> BindingsBuilder<'a> {
                         let Expr::Call(call) = &mut *x.value else {
                             unreachable!("the value is the call matched above")
                         };
-                        if let Some(kind) = special_type_var_kind(special) {
-                            self.assign_type_var(name, call, kind);
+                        if let Some(kind) = legacy_tparam_kind(special) {
+                            self.assign_legacy_tparam(name, call, kind);
                             return;
                         }
                         if special == SpecialExport::ClassMethod
@@ -1772,16 +1755,8 @@ impl<'a> BindingsBuilder<'a> {
                             self.infer_classmethod_receiver(&name.id);
                         }
                         match special {
-                            SpecialExport::ParamSpec => {
-                                self.assign_param_spec(name, call);
-                                return;
-                            }
                             SpecialExport::TypeAliasType => {
                                 self.assign_type_alias_type(name, call);
-                                return;
-                            }
-                            SpecialExport::TypeVarTuple => {
-                                self.assign_type_var_tuple(name, call);
                                 return;
                             }
                             SpecialExport::Sentinel | SpecialExport::BuiltinsSentinel => {
@@ -1946,19 +1921,9 @@ impl<'a> BindingsBuilder<'a> {
                                     &mut x.annotation,
                                     AnnAssignHasValue::Yes,
                                 );
-                                if let Some(kind) = special_type_var_kind(special) {
-                                    self.assign_type_var(&name, call, kind);
-                                } else {
-                                    match special {
-                                        SpecialExport::ParamSpec => {
-                                            self.assign_param_spec(&name, call);
-                                        }
-                                        SpecialExport::TypeVarTuple => {
-                                            self.assign_type_var_tuple(&name, call);
-                                        }
-                                        _ => unreachable!("filtered by outer match"),
-                                    }
-                                }
+                                let kind =
+                                    legacy_tparam_kind(special).expect("filtered by outer match");
+                                self.assign_legacy_tparam(&name, call, kind);
                                 return;
                             }
                             // Only bare qualifiers (`Final`, `ClassVar`) leave the type to the

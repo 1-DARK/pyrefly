@@ -6042,32 +6042,14 @@ impl<'a> Transaction<'a> {
         if let Some(answers) = self.get_answers(handle) {
             let bindings = answers.bindings();
             let key = Key::Definition(ShortIdentifier::from_text_range(definition_range));
-            if bindings.is_valid_key(&key) {
-                let binding = bindings.get(bindings.key_to_idx(&key));
-                let call = match binding {
-                    Binding::TypeVar(inner) => {
-                        let (_, _, call, _, _) = inner.as_ref();
-                        Some(call)
-                    }
-                    Binding::ParamSpec(inner) => {
-                        let (_, _, call, _) = inner.as_ref();
-                        Some(call)
-                    }
-                    Binding::TypeVarTuple(inner) => {
-                        let (_, _, call, _) = inner.as_ref();
-                        Some(call)
-                    }
-                    _ => None,
-                };
-                if let Some(call) = call {
-                    let name_expr = call.arguments.find_argument_value("name", 0);
-                    if let Some(Expr::StringLiteral(literal)) = name_expr
-                        && let Some(literal) = literal.as_single_part_string()
-                        && literal.value.as_ref() == definition_name.as_str()
-                    {
-                        references.push(literal.content_range());
-                    }
-                }
+            if bindings.is_valid_key(&key)
+                && let Binding::LegacyTParam(inner) = bindings.get(bindings.key_to_idx(&key))
+                && let Some(Expr::StringLiteral(literal)) =
+                    inner.2.arguments.find_argument_value("name", 0)
+                && let Some(literal) = literal.as_single_part_string()
+                && literal.value.as_ref() == definition_name.as_str()
+            {
+                references.push(literal.content_range());
             }
         }
         if options.include_declaration {

@@ -636,11 +636,9 @@ fn parse_variables(
                     // Skip injected implicit globals
                     Binding::Global(_) => continue,
                     // IMPLICIT: special type forms and type aliases have 0 slots
-                    Binding::TypeVar(_)
-                    | Binding::ParamSpec(_)
-                    | Binding::TypeVarTuple(_)
-                    | Binding::TypeAlias(_)
-                    | Binding::TypeAliasRef(_) => SlotCounts::default(),
+                    Binding::LegacyTParam(_) | Binding::TypeAlias(_) | Binding::TypeAliasRef(_) => {
+                        SlotCounts::default()
+                    }
                     // Functions and classes are handled by parse_functions/parse_classes; skip them
                     // here even when excluded (e.g. @type_check_only) or reached through control
                     // flow (e.g. a later `while True: ... break`). Skip optional imports
