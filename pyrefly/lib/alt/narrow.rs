@@ -1354,11 +1354,20 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 }
                 _ => {
                     let t = me.expr_infer(e, errors);
-                    if let Type::Type(f) = &t
-                        && let Type::ClassType(cls) = &**f
+                    if let Type::Type(instance) = &t
+                        && matches!(
+                            &**instance,
+                            Type::ClassType(_)
+                                | Type::SelfType(_)
+                                | Type::Quantified(_)
+                                | Type::Intersect(_)
+                        )
                     {
-                        // If `type[C]` may be a subclass of `C`, negative narrowing is unsafe.
-                        let allows_negative_narrow = !me.is_subclassable(cls.class_object());
+                        // If `type[C]` may be a subclass of `C`, negative narrowing is unsafe. The
+                        // same goes for `type[T]`, because `T` can stand for a base class.
+                        let allows_negative_narrow = instance
+                            .general_class_type(me)
+                            .is_some_and(|cls| !me.is_subclassable(cls.class_object()));
                         res.push((t, allows_negative_narrow));
                     } else {
                         for t in me.as_class_info(t) {
