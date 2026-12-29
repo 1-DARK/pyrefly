@@ -275,6 +275,21 @@ impl<'a> BindingsBuilder<'a> {
             })
             .map(Box::new);
         let mut pydantic_config_dict = PydanticConfigDict::default();
+        let pydantic_decorator_configs = x
+            .decorator_list
+            .iter()
+            .filter_map(|decorator| {
+                let call = decorator.expression.as_call_expr()?;
+                let config = call.arguments.find_keyword("config")?;
+                (!config.value.is_none_literal_expr()).then(|| {
+                    (
+                        decorator.range,
+                        self.extract_pydantic_config_dict(&config.value),
+                    )
+                })
+            })
+            .collect();
+        let mut dunder_pydantic_config = None;
         let doc_ranges = class_doc_ranges(&x);
         let body = mem::take(&mut x.body);
         let helper_initialized_attributes = constructor_helper_attributes(&body);
@@ -574,7 +589,13 @@ impl<'a> BindingsBuilder<'a> {
             if let ClassFieldDefinition::AssignedInBody { value, .. } = &definition
                 && let ExprOrBinding::Expr(e) = value.as_ref()
             {
-                self.extract_pydantic_config_dict(e, &name, &mut pydantic_config_dict);
+                match name.as_str() {
+                    "model_config" => pydantic_config_dict = self.extract_pydantic_config_dict(e),
+                    "__pydantic_config__" => {
+                        dunder_pydantic_config = Some(self.extract_pydantic_config_dict(e));
+                    }
+                    _ => {}
+                }
             }
             let is_django_relation_candidate = django_field_info.relation_fields.contains(&name);
             let (is_initialized_on_class, is_annotated, is_defined_in_class_body) =
@@ -762,6 +783,8 @@ impl<'a> BindingsBuilder<'a> {
         );
         let third_party = ThirdPartyClassInfo {
             pydantic_config_dict,
+            pydantic_decorator_configs,
+            dunder_pydantic_config,
             pydantic_before_validator_fields: pydantic_before_validator_fields.into_boxed_slice(),
             django_field_info,
         };

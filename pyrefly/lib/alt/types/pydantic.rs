@@ -11,6 +11,7 @@ use ruff_python_ast::name::Name;
 use starlark_map::small_set::SmallSet;
 
 use crate::binding::pydantic::PydanticAliasGenerator;
+use crate::binding::pydantic::PydanticConfigDict;
 
 /// Options that control whether fields are populated by their names or aliases.
 /// `None` means the option was not configured and its Pydantic default applies.
@@ -40,18 +41,23 @@ impl PydanticValidationFlags {
     }
 }
 
-/// Configuration for a Pydantic model or dataclass.
-/// For pydantic dataclasses, `frozen`, `extra`, and `strict` are `None` because
-/// they come from decorator arguments via dataclass_transform, not from this config.
-#[derive(Clone, Debug, TypeEq, PartialEq, Eq, VisitMut)]
+/// Configuration for a Pydantic model or dataclass. `None` for `frozen`, `extra` or `strict` keeps
+/// the value from the dataclass keywords.
+#[derive(Clone, Debug)]
 pub(crate) struct PydanticConfig {
     pub(crate) frozen: Option<bool>,
     pub(crate) validation_flags: PydanticValidationFlags,
     pub(crate) validation_alias_generator: Option<PydanticAliasGenerator>,
     pub(crate) extra: Option<bool>,
     pub(crate) strict: Option<bool>,
-    /// `None` for a Pydantic dataclass.
-    pub(crate) model_kind: Option<PydanticModelKind>,
+    pub(crate) kind: PydanticClassKind,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum PydanticClassKind {
+    Model(PydanticModelKind),
+    /// A dataclass, with the config that it reads.
+    Dataclass(PydanticConfigDict),
 }
 
 /// The Pydantic data that the dataclass metadata of a Pydantic model or dataclass carries.

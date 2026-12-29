@@ -4559,7 +4559,13 @@ pub(crate) struct BindingClassMetadata {
 /// Information from a class body that only third-party library support uses.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct ThirdPartyClassInfo {
+    /// The `model_config` of a Pydantic model.
     pub(crate) pydantic_config_dict: PydanticConfigDict,
+    /// The `config` argument of each class decorator that has one, by decorator range. The solver
+    /// picks the one passed to `@pydantic.dataclasses.dataclass`.
+    pub(crate) pydantic_decorator_configs: Box<[(TextRange, PydanticConfigDict)]>,
+    /// The `__pydantic_config__` of a Pydantic dataclass.
+    pub(crate) dunder_pydantic_config: Option<PydanticConfigDict>,
     /// Field names targeted by `@field_validator(..., mode='before'|'plain')` decorators.
     /// These fields accept `Any` in `__init__` because the validator can transform arbitrary input.
     pub(crate) pydantic_before_validator_fields: Box<[Name]>,

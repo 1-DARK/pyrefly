@@ -64,33 +64,42 @@ c._x = 1  # E: frozen
 );
 
 pydantic_testcase!(
-    bug = "The decorator's `config` argument is ignored",
     test_decorator_config,
     r#"
+from typing import Callable, TypeVar
 from pydantic import ConfigDict, Field
 from pydantic.dataclasses import dataclass
+
+T = TypeVar("T")
 
 @dataclass(config=ConfigDict(strict=True))
 class Strict:
     x: int
-# Strict mode rejects this at runtime.
-Strict(x="1")
+Strict(x="1")  # E: Argument `Literal['1']` is not assignable to parameter `x` with type `int`
 
 @dataclass(config=ConfigDict(validate_by_name=True))
 class ByName:
     x: int = Field(validation_alias="y")
-ByName(x=1)  # E: Missing argument `y` # E: Unexpected keyword argument `x`
+ByName(x=1)
 ByName(y=1)
 
 @dataclass(config=ConfigDict(frozen=True))
 class Frozen:
     x: int
-Frozen(x=1).x = 2
+Frozen(x=1).x = 2  # E: Cannot set field `x`
+
+def register(config: object) -> Callable[[T], T]: ...
+
+# Only the config passed to the pydantic decorator configures the class.
+@register(config=object())
+@dataclass(config=ConfigDict(frozen=True))
+class Registered:
+    x: int
+Registered(x=1).x = 2  # E: Cannot set field `x`
     "#,
 );
 
 pydantic_testcase!(
-    bug = "`__pydantic_config__` is ignored",
     test_dunder_pydantic_config,
     r#"
 from pydantic import ConfigDict
@@ -100,7 +109,7 @@ from pydantic.dataclasses import dataclass
 class Strict:
     __pydantic_config__ = ConfigDict(strict=True)
     x: int
-Strict(x="1")
+Strict(x="1")  # E: Argument `Literal['1']` is not assignable to parameter `x` with type `int`
 
 # The decorator's `config` argument takes priority over `__pydantic_config__`.
 @dataclass(config=ConfigDict(strict=False))
@@ -127,7 +136,6 @@ A(x="1")
 );
 
 pydantic_testcase!(
-    bug = "Config inherited from a parent pydantic dataclass is ignored",
     test_inherited_config,
     r#"
 from pydantic import ConfigDict
@@ -140,7 +148,28 @@ class Parent:
 @dataclass
 class Child(Parent):
     y: int = 0
-Child(x="1")
+Child(x="1")  # E: Argument `Literal['1']` is not assignable to parameter `x` with type `int`
+
+# A subclass's own config replaces the inherited one as a whole.
+@dataclass(config=ConfigDict(validate_by_name=True))
+class LaxChild(Parent):
+    y: int = 0
+LaxChild(x="1")
+
+@dataclass(config=ConfigDict(frozen=True))
+class FrozenParent:
+    x: int
+
+# The inherited config makes this subclass frozen too.
+@dataclass
+class FrozenByConfig(FrozenParent):
+    y: int = 0
+FrozenByConfig(x=1).y = 1  # E: Cannot set field `y`
+
+# The decorator's `frozen` argument takes priority over the config.
+@dataclass(frozen=False)
+class NotFrozen(FrozenParent):  # E: Cannot inherit non-frozen dataclass `NotFrozen` from frozen dataclass `FrozenParent`
+    y: int = 0
     "#,
 );
 

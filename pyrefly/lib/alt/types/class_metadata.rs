@@ -42,6 +42,7 @@ use crate::alt::class::class_field::ClassField;
 use crate::alt::types::pydantic::PydanticMetadata;
 use crate::alt::types::pydantic::PydanticModelKind;
 use crate::binding::django::DjangoManagerMeta;
+use crate::binding::pydantic::PydanticConfigDict;
 use crate::error::collector::ErrorCollector;
 
 /// Deprecation derived only from class decorators, independently of bases and fields.
@@ -654,6 +655,8 @@ pub(crate) enum DataclassKind {
     /// A class decorated with `@pydantic.dataclasses.dataclass`, or a subclass of one.
     PydanticDataclass {
         pydantic: PydanticMetadata,
+        /// The config that the class reads, which its subclasses inherit as a whole.
+        config: PydanticConfigDict,
         field_specifiers: Vec<CalleeKind>,
     },
 }

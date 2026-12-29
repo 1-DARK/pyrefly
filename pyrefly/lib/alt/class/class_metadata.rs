@@ -71,6 +71,7 @@ use crate::alt::types::class_metadata::SlotsInfo;
 use crate::alt::types::class_metadata::TotalOrderingMetadata;
 use crate::alt::types::class_metadata::TypedDictMetadata;
 use crate::alt::types::decorated_function::Decorator;
+use crate::alt::types::pydantic::PydanticClassKind;
 use crate::alt::types::pydantic::PydanticConfig;
 use crate::alt::types::pydantic::PydanticMetadata;
 use crate::binding::base_class::BaseClass;
@@ -247,6 +248,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ) -> ClassMetadata {
         let ThirdPartyClassInfo {
             pydantic_config_dict,
+            pydantic_decorator_configs,
+            dunder_pydantic_config,
             pydantic_before_validator_fields,
             django_field_info,
         } = third_party;
@@ -431,6 +434,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let pydantic_config = self.pydantic_config(
             &bases_with_metadata,
             pydantic_config_dict,
+            pydantic_decorator_configs,
+            dunder_pydantic_config.as_ref(),
             &keyword_annotations,
             &decorators,
             errors,
@@ -1245,21 +1250,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     .collect::<OrderedMap<_, _>>(),
             );
             let mut kws = DataclassKeywords::from_type_map(&map, &defaults, strict_default);
-
-            // Inject pydantic model configuration from ConfigDict.
-            // This path is for pydantic models (BaseModel, etc.), not pydantic dataclasses.
-            if let Some(pydantic) = pydantic_config {
-                if let Some(frozen) = pydantic.frozen {
-                    kws.frozen = frozen;
-                }
-                if let Some(extra) = pydantic.extra {
-                    kws.extra = extra;
-                }
-                if let Some(strict) = pydantic.strict {
-                    kws.strict = strict;
-                }
-            }
-
             kws.attrs_setattr_frozen = map
                 .0
                 .get(&DataclassFieldKeywords::ON_SETATTR)
@@ -1325,6 +1315,21 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     field_specifiers: defaults.field_specifiers.clone(),
                     attrs_hash,
                 });
+            }
+        }
+        // Inject the Pydantic configuration.
+        if let Some(pydantic) = pydantic_config
+            && let Some(TransformDataclass { keywords: kws, .. }) =
+                &mut dataclass_from_dataclass_transform
+        {
+            if let Some(frozen) = pydantic.frozen {
+                kws.frozen = frozen;
+            }
+            if let Some(extra) = pydantic.extra {
+                kws.extra = extra;
+            }
+            if let Some(strict) = pydantic.strict {
+                kws.strict = strict;
             }
         }
         dataclass_from_dataclass_transform
@@ -1592,14 +1597,15 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     alias_generator: config.validation_alias_generator.clone(),
                     before_validator_fields,
                 };
-                match config.model_kind {
-                    Some(model_kind) => DataclassKind::PydanticModel {
-                        model_kind,
+                match &config.kind {
+                    PydanticClassKind::Model(model_kind) => DataclassKind::PydanticModel {
+                        model_kind: *model_kind,
                         pydantic,
                         field_specifiers,
                     },
-                    None => DataclassKind::PydanticDataclass {
+                    PydanticClassKind::Dataclass(config) => DataclassKind::PydanticDataclass {
                         pydantic,
+                        config: config.clone(),
                         field_specifiers,
                     },
                 }

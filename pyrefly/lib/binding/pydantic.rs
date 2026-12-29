@@ -16,7 +16,6 @@ use ruff_python_ast::ExprDict;
 use ruff_python_ast::Keyword;
 use ruff_python_ast::Stmt;
 use ruff_python_ast::name::Name;
-use starlark_map::Hashed;
 
 use crate::binding::bindings::BindingsBuilder;
 use crate::export::special::SpecialExport;
@@ -207,10 +206,10 @@ impl<'a> Iterator for PydanticConfigExprIter<'a> {
     }
 }
 
-/// If a class body contains a `model_config` attribute assigned to a `pydantic.ConfigDict`, the
-/// configuration options from the `ConfigDict`. In the answers phase, this will be merged with
-/// configuration options from the class keywords to produce a full Pydantic model configuration.
-#[derive(Debug, Clone, Default, PartialEq)]
+/// The configuration options from a Pydantic config, such as a `pydantic.ConfigDict` assigned to
+/// `model_config`. In the answers phase, a model's options are merged with configuration options
+/// from the class keywords to produce a full Pydantic model configuration.
+#[derive(Debug, Clone, Default, PartialEq, Eq, TypeEq)]
 pub(crate) struct PydanticConfigDict {
     pub(crate) frozen: Option<bool>,
     pub(crate) extra: Option<bool>,
@@ -298,80 +297,75 @@ impl<'a> BindingsBuilder<'a> {
         PydanticAliasGenerator::from_special_export(self.as_special_export(value)?)
     }
 
-    // The goal of this function is to extract pydantic metadata (https://docs.pydantic.dev/latest/concepts/models/) from expressions.
+    /// Extract the configuration options from a Pydantic config expression, such as the value
+    /// assigned to `model_config` (https://docs.pydantic.dev/latest/concepts/models/).
     // TODO: Consider propagating the entire expression instead of the value
     // in case it is aliased.
-    pub(crate) fn extract_pydantic_config_dict(
-        &self,
-        e: &Expr,
-        name: &Hashed<Name>,
-        pydantic_config_dict: &mut PydanticConfigDict,
-    ) {
-        if name.as_str() != "model_config" {
-            return;
-        }
-        if let Some(pydantic_config_expr) = self.get_pydantic_config_expr(e) {
-            pydantic_config_dict.validation_uncertain |= match &pydantic_config_expr {
-                PydanticConfigExpr::ExprCall(call) => {
-                    call.arguments.keywords.iter().any(|kw| kw.arg.is_none())
-                }
-                PydanticConfigExpr::ExprDict(dict) => dict.items.iter().any(|item| {
-                    item.key
-                        .as_ref()
-                        .and_then(Expr::as_string_literal_expr)
-                        .is_none()
-                }),
-            };
-            for (name, value) in pydantic_config_expr.iter() {
-                if VALIDATION_FLAGS.iter().any(|flag| name == *flag)
-                    && !matches!(value, Expr::BooleanLiteral(_) | Expr::NoneLiteral(_))
-                {
-                    pydantic_config_dict.validation_uncertain = true;
-                }
-                if name == FROZEN
-                    && let Expr::BooleanLiteral(bl) = value
-                {
-                    pydantic_config_dict.frozen = Some(bl.value);
-                } else if name == EXTRA
-                    && let Some(extra) = value.as_string_literal_expr()
-                {
-                    let extra_value = extra.value.to_str();
-                    pydantic_config_dict.extra = if matches!(extra_value, "allow" | "ignore") {
-                        Some(true)
-                    } else if extra_value == "forbid" {
-                        Some(false)
-                    } else {
-                        None
-                    }
-                } else if name == STRICT
-                    && let Expr::BooleanLiteral(bl) = value
-                {
-                    pydantic_config_dict.strict = Some(bl.value);
-                } else if name == VALIDATE_BY_NAME
-                    && let Expr::BooleanLiteral(bl) = value
-                {
-                    pydantic_config_dict.validate_by_name = Some(bl.value);
-                } else if name == VALIDATE_BY_ALIAS
-                    && let Expr::BooleanLiteral(bl) = value
-                {
-                    pydantic_config_dict.validate_by_alias = Some(bl.value);
-                } else if name == POPULATE_BY_NAME
-                    && let Expr::BooleanLiteral(bl) = value
-                {
-                    pydantic_config_dict.populate_by_name = Some(bl.value);
-                } else if name == FROM_ATTRIBUTES
-                    && let Expr::BooleanLiteral(bl) = value
-                {
-                    pydantic_config_dict.from_attributes = Some(bl.value);
-                } else if name == ALIAS_GENERATOR {
-                    pydantic_config_dict.alias_generator = self.extract_alias_generator(value);
-                    pydantic_config_dict.validation_uncertain |=
-                        pydantic_config_dict.alias_generator.is_none()
-                            && !matches!(value, Expr::NoneLiteral(_));
-                }
-            }
-        } else {
+    pub(crate) fn extract_pydantic_config_dict(&self, e: &Expr) -> PydanticConfigDict {
+        let mut pydantic_config_dict = PydanticConfigDict::default();
+        let Some(pydantic_config_expr) = self.get_pydantic_config_expr(e) else {
             pydantic_config_dict.validation_uncertain = true;
+            return pydantic_config_dict;
+        };
+        pydantic_config_dict.validation_uncertain = match &pydantic_config_expr {
+            PydanticConfigExpr::ExprCall(call) => {
+                call.arguments.keywords.iter().any(|kw| kw.arg.is_none())
+            }
+            PydanticConfigExpr::ExprDict(dict) => dict.items.iter().any(|item| {
+                item.key
+                    .as_ref()
+                    .and_then(Expr::as_string_literal_expr)
+                    .is_none()
+            }),
+        };
+        for (name, value) in pydantic_config_expr.iter() {
+            if VALIDATION_FLAGS.iter().any(|flag| name == *flag)
+                && !matches!(value, Expr::BooleanLiteral(_) | Expr::NoneLiteral(_))
+            {
+                pydantic_config_dict.validation_uncertain = true;
+            }
+            if name == FROZEN
+                && let Expr::BooleanLiteral(bl) = value
+            {
+                pydantic_config_dict.frozen = Some(bl.value);
+            } else if name == EXTRA
+                && let Some(extra) = value.as_string_literal_expr()
+            {
+                let extra_value = extra.value.to_str();
+                pydantic_config_dict.extra = if matches!(extra_value, "allow" | "ignore") {
+                    Some(true)
+                } else if extra_value == "forbid" {
+                    Some(false)
+                } else {
+                    None
+                }
+            } else if name == STRICT
+                && let Expr::BooleanLiteral(bl) = value
+            {
+                pydantic_config_dict.strict = Some(bl.value);
+            } else if name == VALIDATE_BY_NAME
+                && let Expr::BooleanLiteral(bl) = value
+            {
+                pydantic_config_dict.validate_by_name = Some(bl.value);
+            } else if name == VALIDATE_BY_ALIAS
+                && let Expr::BooleanLiteral(bl) = value
+            {
+                pydantic_config_dict.validate_by_alias = Some(bl.value);
+            } else if name == POPULATE_BY_NAME
+                && let Expr::BooleanLiteral(bl) = value
+            {
+                pydantic_config_dict.populate_by_name = Some(bl.value);
+            } else if name == FROM_ATTRIBUTES
+                && let Expr::BooleanLiteral(bl) = value
+            {
+                pydantic_config_dict.from_attributes = Some(bl.value);
+            } else if name == ALIAS_GENERATOR {
+                pydantic_config_dict.alias_generator = self.extract_alias_generator(value);
+                pydantic_config_dict.validation_uncertain |=
+                    pydantic_config_dict.alias_generator.is_none()
+                        && !matches!(value, Expr::NoneLiteral(_));
+            }
         }
+        pydantic_config_dict
     }
 }

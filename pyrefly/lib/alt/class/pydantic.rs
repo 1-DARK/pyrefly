@@ -51,6 +51,7 @@ use crate::alt::types::class_metadata::ClassSynthesizedField;
 use crate::alt::types::class_metadata::DataclassKind;
 use crate::alt::types::class_metadata::DataclassMetadata;
 use crate::alt::types::decorated_function::Decorator;
+use crate::alt::types::pydantic::PydanticClassKind;
 use crate::alt::types::pydantic::PydanticConfig;
 use crate::alt::types::pydantic::PydanticModelKind;
 use crate::alt::types::pydantic::PydanticModelKind::RootModel;
@@ -487,6 +488,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         &self,
         bases_with_metadata: &[(Class, &ClassMetadata)],
         pydantic_config_dict: &PydanticConfigDict,
+        pydantic_decorator_configs: &[(TextRange, PydanticConfigDict)],
+        dunder_pydantic_config: Option<&PydanticConfigDict>,
         keywords: &[(Name, Annotation)],
         decorators: &[(&Decorator, TextRange)],
         errors: &ErrorCollector,
@@ -499,7 +502,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 if id.module_name() == ModuleName::pydantic_dataclasses()
                     && id.name(self).as_str() == "dataclass")
         };
-        let is_pydantic_dataclass = decorators.iter().any(|(decorator, _)| {
+        let pydantic_dataclass_decorator = decorators.iter().find(|(decorator, _)| {
             decorator
                 .ty
                 .toplevel_func_metadata()
@@ -508,6 +511,18 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     .ty
                     .kw_call()
                     .is_some_and(|call| is_pydantic_dataclass_metadata(&call.func_metadata))
+        });
+        let is_pydantic_dataclass = pydantic_dataclass_decorator.is_some();
+        let decorator_sets_frozen = pydantic_dataclass_decorator.is_some_and(|(decorator, _)| {
+            decorator
+                .ty
+                .kw_call()
+                .is_some_and(|call| call.keywords.0.contains_key(&FROZEN))
+        });
+        let decorator_config = pydantic_dataclass_decorator.and_then(|(_, range)| {
+            pydantic_decorator_configs
+                .iter()
+                .find_map(|(config_range, config)| (config_range == range).then_some(config))
         });
 
         let has_pydantic_base_model_base_class = bases_with_metadata
@@ -531,24 +546,35 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let is_pydantic_model = has_pydantic_base_model_base_class
             || base_kinds().any(|kind| matches!(kind, DataclassKind::PydanticModel { .. }));
 
-        // If not a pydantic model, check if it's a pydantic dataclass
         if !is_pydantic_model {
-            // Handle pydantic dataclass (not a pydantic model).
-            // For pydantic dataclasses, frozen/extra/strict come from decorator args via dataclass_transform,
-            // not from this config.
-            if is_pydantic_dataclass
-                || base_kinds().any(|kind| matches!(kind, DataclassKind::PydanticDataclass { .. }))
-            {
-                return Some(PydanticConfig {
-                    frozen: None,
-                    validation_flags: PydanticValidationFlags::default(),
-                    validation_alias_generator: None,
-                    extra: None,
-                    strict: None,
-                    model_kind: None,
-                });
+            let inherited_dataclass_config = base_kinds().find_map(|kind| match kind {
+                DataclassKind::PydanticDataclass { config, .. } => Some(config),
+                _ => None,
+            });
+            if !is_pydantic_dataclass && inherited_dataclass_config.is_none() {
+                return None;
             }
-            return None;
+            // A Pydantic dataclass reads the decorator's `config` argument, or else
+            // `__pydantic_config__`, which it inherits as a whole rather than key by key.
+            let config_dict = decorator_config
+                .or(dunder_pydantic_config)
+                .or(inherited_dataclass_config)
+                .cloned()
+                .unwrap_or_default();
+            let mut config = self.resolve_pydantic_config(
+                &config_dict,
+                &[],
+                &[],
+                PydanticClassKind::Dataclass(config_dict.clone()),
+                errors,
+                range,
+            );
+            // The decorator's `frozen` argument takes priority, and the dataclass keywords
+            // already hold it.
+            config.frozen = config_dict.frozen.filter(|_| !decorator_sets_frozen);
+            // We keep reporting unknown arguments, although the default `extra` ignores them.
+            config.extra = None;
+            return Some(config);
         }
 
         let has_pydantic_root_model_base_class = bases_with_metadata
@@ -566,7 +592,26 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         } else {
             PydanticModelKind::BaseModel
         };
+        Some(self.resolve_pydantic_config(
+            pydantic_config_dict,
+            keywords,
+            bases_with_metadata,
+            PydanticClassKind::Model(model_kind),
+            errors,
+            range,
+        ))
+    }
 
+    /// Merge a Pydantic config with the class keywords and the config of the bases.
+    fn resolve_pydantic_config(
+        &self,
+        pydantic_config_dict: &PydanticConfigDict,
+        keywords: &[(Name, Annotation)],
+        bases_with_metadata: &[(Class, &ClassMetadata)],
+        kind: PydanticClassKind,
+        errors: &ErrorCollector,
+        range: TextRange,
+    ) -> PydanticConfig {
         let PydanticConfigDict {
             frozen,
             extra,
@@ -701,14 +746,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             STRICT_DEFAULT,
         );
 
-        Some(PydanticConfig {
+        PydanticConfig {
             frozen: Some(frozen),
             validation_flags,
             validation_alias_generator,
             extra: Some(extra),
             strict: Some(strict),
-            model_kind: Some(model_kind),
-        })
+            kind,
+        }
     }
 
     fn invalid_extra_value_error(&self, errors: &ErrorCollector, range: TextRange) {
