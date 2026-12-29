@@ -274,7 +274,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     range,
                     errors,
                     false,
-                    type_form_context,
+                    Some(type_form_context),
                 );
                 return self.untype(specialized, range, errors);
             }

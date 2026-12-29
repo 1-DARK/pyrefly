@@ -192,7 +192,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     range,
                     errors,
                     false,
-                    type_argument_context,
+                    Some(type_argument_context),
                 )
             }
             Type::ClassDef(cls) => self.heap.mk_type_of(

@@ -2384,7 +2384,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             base,
                             &synthesized_slice,
                             range,
-                            TypeFormContext::TypeExpression,
+                            Some(TypeFormContext::TypeExpression),
                             errors,
                         );
                         self.narrowable_for_facet_chain(
@@ -2408,7 +2408,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                                 base,
                                 &synthesized_slice,
                                 range,
-                                TypeFormContext::TypeExpression,
+                                Some(TypeFormContext::TypeExpression),
                                 errors,
                             )
                             .into_ty(),
@@ -2418,7 +2418,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             base,
                             &synthesized_slice,
                             range,
-                            TypeFormContext::TypeExpression,
+                            Some(TypeFormContext::TypeExpression),
                             errors,
                         );
                         self.narrowable_for_facet_chain(

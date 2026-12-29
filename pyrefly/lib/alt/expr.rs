@@ -334,7 +334,7 @@ impl<'a, 'b, 'subset> ExprOptions<'a, 'b, 'subset> {
     }
 }
 
-/// The type that a subscript is applied to.
+/// The type that a subscript is applied to, and how.
 #[derive(Clone, Copy)]
 struct SubscriptTarget<'a> {
     /// The type whose kind selects any builtin subscript handling.
@@ -343,14 +343,17 @@ struct SubscriptTarget<'a> {
     receiver: Option<&'a Type>,
     /// An index already inferred outside speculative member matching.
     index_ty: Option<&'a Type>,
+    /// The type form that the subscript is in, or `None` for a value.
+    type_form_context: Option<TypeFormContext<'a>>,
 }
 
 impl<'a> SubscriptTarget<'a> {
-    fn new(base: &'a Type) -> Self {
+    fn new(base: &'a Type, type_form_context: Option<TypeFormContext<'a>>) -> Self {
         Self {
             base,
             receiver: None,
             index_ty: None,
+            type_form_context,
         }
     }
 
@@ -362,6 +365,7 @@ impl<'a> SubscriptTarget<'a> {
             base,
             receiver: self.receiver,
             index_ty: self.index_ty,
+            type_form_context: self.type_form_context,
         }
     }
 
@@ -1116,13 +1120,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             self.expr_infer(&x.slice, errors);
             TypeInfo::of_ty(self.heap.mk_class_type(self.stdlib.object().clone()))
         } else {
-            self.subscript_infer(
-                base,
-                &x.slice,
-                x.range(),
-                type_form_context.unwrap_or(TypeFormContext::TypeExpression),
-                errors,
-            )
+            self.subscript_infer(base, &x.slice, x.range(), type_form_context, errors)
         };
         // Specializing a generic alias produces the alias again, and `base` has already been
         // checked.
@@ -1946,7 +1944,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     callee.expr.range(),
                     errors,
                     true,
-                    TypeFormContext::TypeExpression,
+                    Some(TypeFormContext::TypeExpression),
                 )
             } else {
                 obj_ty
@@ -3435,12 +3433,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         })
     }
 
+    /// `type_form_context` is `None` for a value.
     pub(crate) fn subscript_infer(
         &self,
         base: &TypeInfo,
         slice: &Expr,
         range: TextRange,
-        type_form_context: TypeFormContext<'_>,
+        type_form_context: Option<TypeFormContext<'_>>,
         errors: &ErrorCollector,
     ) -> TypeInfo {
         if let Some(idx) = int_from_slice(slice) {
@@ -3496,7 +3495,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         facet: FacetKind,
         slice: &Expr,
         range: TextRange,
-        type_form_context: TypeFormContext<'_>,
+        type_form_context: Option<TypeFormContext<'_>>,
         errors: &ErrorCollector,
     ) -> TypeInfo {
         if base.has_value_less_presence(&facet) {
@@ -3863,7 +3862,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             range,
             errors,
             false,
-            TypeFormContext::TypeExpression,
+            Some(TypeFormContext::TypeExpression),
         )
     }
 
@@ -3916,6 +3915,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         None
     }
 
+    /// `type_form_context` is `None` for a value.
     pub(crate) fn subscript_infer_for_type_with_key_present(
         &self,
         base: &Type,
@@ -3923,16 +3923,15 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         range: TextRange,
         errors: &ErrorCollector,
         key_present: bool, // true if the key is definitely known to be present
-        type_form_context: TypeFormContext<'_>,
+        type_form_context: Option<TypeFormContext<'_>>,
     ) -> Type {
         let mut aliases = SmallSet::new();
         self.subscript_infer_for_type_with_key_present_inner(
-            SubscriptTarget::new(base),
+            SubscriptTarget::new(base, type_form_context),
             slice,
             range,
             errors,
             key_present,
-            type_form_context,
             &mut aliases,
         )
     }
@@ -3956,9 +3955,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         range: TextRange,
         errors: &ErrorCollector,
         key_present: bool, // true if the key is definitely known to be present
-        type_form_context: TypeFormContext<'_>,
         aliases: &mut SmallSet<TypeAliasData>,
     ) -> Type {
+        let type_form_context = target
+            .type_form_context
+            .unwrap_or(TypeFormContext::TypeExpression);
         let xs = Ast::unpack_slice(slice);
         let is_builtin_sequence = |base: &Type| match base {
             Type::Tuple(_) => true,
@@ -3974,6 +3975,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 .cloned()
                 .unwrap_or_else(|| self.expr_infer(slice, errors))
         });
+        // A value subscript that does not otherwise use its slice still infers it, so that errors
+        // in the slice are reported.
+        let infer_unused_slice = || {
+            if target.type_form_context.is_none() {
+                LazyCell::force(&slice_ty);
+            }
+        };
         // The slice error depends only on `slice`, not on the union member, so compute it
         // at most once. Otherwise a union of builtin sequences (e.g.
         // `list[int] | tuple[int, ...]`) would emit the same error once per matching member.
@@ -4016,12 +4024,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                                 base: member,
                                 receiver: None,
                                 index_ty: Some(index_ty),
+                                type_form_context: target.type_form_context,
                             },
                             slice,
                             range,
                             &member_errors,
                             key_present,
-                            type_form_context,
                             &mut aliases.clone(),
                         );
                         if member_errors.has_hard() {
@@ -4129,7 +4137,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         range,
                         errors,
                         key_present,
-                        type_form_context,
                         &mut aliases,
                     )
                 });
@@ -4157,6 +4164,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         );
                         self.specialize_forall(*forall, tys, range, errors)
                     } else {
+                        infer_unused_slice();
                         let name = forall.body.name(self);
                         self.error(
                             errors,
@@ -4572,7 +4580,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         range,
                         errors,
                         key_present,
-                        type_form_context,
                         aliases,
                     );
                     // Preserve the stub's Series class when attaching an element dtype.
@@ -4595,7 +4602,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     range,
                     errors,
                     key_present,
-                    type_form_context,
                     aliases,
                 ),
                 Type::Quantified(ref q) if q.is_type_var() && q.restriction(self).is_restricted() => {
@@ -4606,12 +4612,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                                     base: bound,
                                     receiver: Some(&base),
                                     index_ty: target.index_ty,
+                                    type_form_context: target.type_form_context,
                                 },
                                 slice,
                                 range,
                                 errors,
                                 key_present,
-                                type_form_context,
                                 aliases,
                             ),
                         Restriction::Constraints(constraints) => {
@@ -4620,13 +4626,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                                     SubscriptTarget {
                                         base: constraint,
                                         receiver: Some(&base),
-                                    index_ty: target.index_ty,
+                                        index_ty: target.index_ty,
+                                        type_form_context: target.type_form_context,
                                     },
                                     slice,
                                     range,
                                     errors,
                                     key_present,
-                                    type_form_context,
                                     aliases,
                                 )
                             }))
@@ -4637,12 +4643,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                                     base: &extension.upper_bound(self, self.heap),
                                     receiver: Some(&base),
                                     index_ty: target.index_ty,
+                                    type_form_context: target.type_form_context,
                                 },
                                 slice,
                                 range,
                                 errors,
                                 key_present,
-                                type_form_context,
                                 aliases,
                             ),
                         Restriction::Unrestricted => {
@@ -4684,6 +4690,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     // A subscript on that value cannot be made more precise without expanding
                     // the alias again, so stop the cycle with an implicit Any.
                     if !aliases.insert((*ta).clone()) {
+                        infer_unused_slice();
                         self.heap.mk_any_implicit()
                     } else {
                         let result = self.subscript_infer_for_type_with_key_present_inner(
@@ -4692,7 +4699,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             range,
                             errors,
                             key_present,
-                            type_form_context,
                             aliases,
                         );
                         aliases.shift_remove(&*ta);

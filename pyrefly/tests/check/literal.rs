@@ -742,3 +742,28 @@ from typing import reveal_type
 reveal_type("\x00\x1b[31m\t\x7f\x9b☃")  # E: revealed type: Literal['\x00\x1b[31m\t\x7f\x9b☃']
 "#,
 );
+
+// A generic function is not subscriptable, but the slice of such a value subscript is still an
+// ordinary expression whose errors are reported.
+testcase!(
+    test_unsubscriptable_value_checks_slice,
+    r#"
+def ident[T](x: T) -> T: ...
+def f() -> None:
+    ident[1 + ""]  # E: `ident` is not subscriptable  # E: `+` is not supported between `Literal[1]` and `Literal['']`
+"#,
+);
+
+// In a type form, the slice of a generic function is not inferred as a value, so only the base is
+// reported. The `type[T]` line pins the behavior of the catch-all arm, which reports the errors of
+// the slice in every position.
+testcase!(
+    test_unsubscriptable_type_form_slice,
+    r#"
+def ident[T](x: T) -> T: ...
+def f[T](t: type[T]) -> None:
+    x: ident[1 + ""]  # E: `ident` is not subscriptable
+    y: t[1 + ""]  # E: `type[T]` is not subscriptable  # E: `+` is not supported between `Literal[1]` and `Literal['']`
+    z: "ident[1 + '']"  # E: `ident` is not subscriptable
+"#,
+);
