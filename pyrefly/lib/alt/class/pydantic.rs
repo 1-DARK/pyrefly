@@ -133,7 +133,9 @@ pub(crate) fn pydantic_read_only_reason(
 ) -> Option<ReadOnlyReason> {
     if dm.kws.frozen && dm.fields.contains_key(name) {
         (!dm.kind.excludes_field_name(name)).then_some(ReadOnlyReason::PydanticFrozen)
-    } else if field_kws.is_some_and(|kws| kws.frozen == Some(true)) {
+    } else if matches!(dm.kind, DataclassKind::PydanticModel { .. })
+        && field_kws.is_some_and(|kws| kws.frozen == Some(true))
+    {
         Some(ReadOnlyReason::PydanticFrozenField)
     } else {
         None
@@ -141,8 +143,8 @@ pub(crate) fn pydantic_read_only_reason(
 }
 
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
-    /// Whether an assignment through `instance_class` may ignore `reason`. In Pydantic, a
-    /// non-frozen model can assign the fields it inherits from a frozen model.
+    /// Whether an assignment through `instance_class` may ignore `reason`. A non-frozen Pydantic
+    /// model can assign the fields it inherits from a frozen model.
     pub(crate) fn pydantic_unfreezes_inherited_field(
         &self,
         reason: &ReadOnlyReason,
@@ -152,7 +154,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             && instance_class.is_some_and(|instance_class| {
                 self.get_metadata_for_class(instance_class.class_object())
                     .dataclass_metadata()
-                    .is_some_and(|dm| dm.kind.is_pydantic() && !dm.kws.frozen)
+                    .is_some_and(|dm| {
+                        matches!(dm.kind, DataclassKind::PydanticModel { .. }) && !dm.kws.frozen
+                    })
             })
     }
 

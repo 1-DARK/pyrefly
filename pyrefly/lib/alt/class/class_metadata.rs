@@ -570,8 +570,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // `KeyClassDisjointBase`.
         let is_local_disjoint_base = has_valid_disjoint_base_decorator
             || (!is_typed_dict && protocol_metadata.is_none() && has_nonempty_explicit_slots);
+        // Pydantic models allow any frozen-ness in subclasses, but Pydantic dataclasses follow the
+        // standard dataclass rule.
         if let Some(dm) = dataclass_metadata.as_ref()
-            && pydantic_config.is_none()
+            && !matches!(dm.kind, DataclassKind::PydanticModel { .. })
         {
             self.validate_frozen_dataclass_inheritance(cls, dm, &bases_with_metadata, errors);
         }

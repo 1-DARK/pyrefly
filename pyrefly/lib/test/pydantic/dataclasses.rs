@@ -145,7 +145,6 @@ Child(x="1")
 );
 
 pydantic_testcase!(
-    bug = "Frozen inheritance rules are not checked",
     test_frozen_inheritance,
     r#"
 from pydantic.dataclasses import dataclass
@@ -156,31 +155,31 @@ class Frozen:
 
 # Like a standard dataclass, this raises a `TypeError` at runtime.
 @dataclass
-class NotFrozen(Frozen):
+class NotFrozen(Frozen):  # E: Cannot inherit non-frozen dataclass `NotFrozen` from frozen dataclass `Frozen`
     y: int
-NotFrozen(x=1, y=1).x = 2
+NotFrozen(x=1, y=1).x = 2  # E: Cannot set field `x`
 
 @dataclass
 class Base:
     x: int
 
 @dataclass(frozen=True)
-class FrozenChild(Base):
+class FrozenChild(Base):  # E: Cannot inherit frozen dataclass `FrozenChild` from non-frozen dataclass `Base`
     y: int
     "#,
 );
 
 pydantic_testcase!(
-    bug = "`Field(frozen=True)` has no effect on a pydantic dataclass",
     test_field_frozen_is_ignored,
     r#"
 from pydantic import Field
 from pydantic.dataclasses import dataclass
 
+# Unlike on a model, `Field(frozen=True)` has no effect on a pydantic dataclass.
 @dataclass
 class A:
     x: int = Field(default=0, frozen=True)
-A().x = 1  # E: Cannot set field `x`
+A().x = 1
     "#,
 );
 
