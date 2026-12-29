@@ -105,6 +105,24 @@ def f(value: X | Y) -> None:
     );
 }
 
+// The call falls back to inference without the hint, which gives the lambda the type
+// `(v: Unknown) -> Unknown`, but hover shows the type from a rejected attempt under the hint.
+#[test]
+fn hover_lambda_after_rejected_hint_attempt() {
+    let code = r#"
+from typing import Callable
+def ident[T](x: T) -> T: ...
+x: list[Callable[[int], int]] | list[Callable[[str], str]] = ident([lambda v: v.upper()])
+#                                                                   ^
+"#;
+    let report = get_batched_lsp_operations_report_allow_error(&[("main", code)], get_test_report);
+    // BUG: This disagrees with the type of the lambda in the error that the call reports.
+    assert!(
+        report.contains("def <lambda>(v: int) -> Unknown"),
+        "{report}"
+    );
+}
+
 #[test]
 fn hover_symbol_literals() {
     let code = r#"

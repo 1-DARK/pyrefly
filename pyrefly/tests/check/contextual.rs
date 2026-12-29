@@ -509,6 +509,51 @@ f: Callable[[int], int] | Callable[[str], str] = lambda x: x + "1"
     "#,
 );
 
+// The `str` member accepts the list, and no error from the attempt under the `int` member is
+// reported.
+testcase!(
+    test_lambda_in_list_union_hint,
+    r#"
+from typing import Callable
+x: list[Callable[[int], int]] | list[Callable[[str], str]] = [lambda v: v.upper()]
+"#,
+);
+
+testcase!(
+    bug = "Errors from the lambda body under a rejected union member are reported",
+    test_lambda_in_typed_dict_union_hint,
+    r#"
+from typing import Callable, TypedDict
+class A(TypedDict):
+    f: Callable[[int], int]
+class B(TypedDict):
+    f: Callable[[str], str]
+x: A | B = {"f": lambda v: v.upper()}  # E: Object of class `int` has no attribute `upper`
+"#,
+);
+
+// The call should succeed with `T` solved to the `str` member.
+testcase!(
+    bug = "The call falls back to inference without the hint and fails",
+    test_lambda_in_generic_call_union_hint,
+    r#"
+from typing import Callable
+def ident[T](x: T) -> T: ...
+x: list[Callable[[int], int]] | list[Callable[[str], str]] = ident([lambda v: v.upper()])  # E: `list[(v: Unknown) -> Unknown]` is not assignable to `list[(int) -> int] | list[(str) -> str]`
+"#,
+);
+
+// The comprehension target is a binding solved once, under the first member, so the `str` member
+// never sees `z: str`.
+testcase!(
+    bug = "A comprehension in a lambda keeps the types from the first union member",
+    test_lambda_comprehension_union_hint,
+    r#"
+from typing import Callable
+g: Callable[[list[int]], list[int]] | Callable[[list[str]], list[str]] = lambda zs: [z.upper() for z in zs]  # E: Object of class `int` has no attribute `upper`
+"#,
+);
+
 // We want to contextually type lambda params even when there is an arity mismatch.
 testcase!(
     test_context_lambda_arity,
@@ -640,15 +685,34 @@ x: C[list[A]] = C([B()])
 "#,
 );
 
+// `C` is invariant, so `C[int]` is not assignable to the declared type and the hint wins.
 testcase!(
-    bug = "Propagating the hint should still allow for a narrower inferred type",
-    test_context_ctor_return_narrow,
+    test_context_ctor_return_invariant,
     r#"
 from typing import assert_type
 
 class C[T]:
     x: T
     def __init__(self, x: T) -> None: ...
+
+def test(x: C[int | str]):
+    x = C(0)
+    assert_type(x, C[int | str])
+"#,
+);
+
+testcase!(
+    bug = "Propagating the hint should still allow for a narrower inferred type",
+    test_context_ctor_return_covariant,
+    r#"
+from typing import assert_type
+
+class C[T]:
+    def __init__(self, x: T) -> None: ...
+    def get(self) -> T: ...
+
+def widen(c: C[int]) -> C[int | str]:
+    return c
 
 def test(x: C[int | str]):
     x = C(0)
@@ -671,14 +735,32 @@ x: TD[A] = TD(x = [B()])
 "#,
 );
 
+// `TD` is invariant, so `TD[int]` is not assignable to the declared type and the hint wins.
 testcase!(
-    bug = "Propagating the hint should still allow for a narrower inferred type",
-    test_context_typeddict_ctor_return_narrow,
+    test_context_typeddict_ctor_return_invariant,
     r#"
 from typing import assert_type, TypedDict
 
 class TD[T](TypedDict):
     x: T
+
+def test(x: TD[int | str]):
+    x = TD(x = 0)
+    assert_type(x, TD[int | str])
+"#,
+);
+
+testcase!(
+    bug = "Propagating the hint should still allow for a narrower inferred type",
+    test_context_typeddict_ctor_return_covariant,
+    r#"
+from typing import assert_type, ReadOnly, TypedDict
+
+class TD[T](TypedDict):
+    x: ReadOnly[T]
+
+def widen(td: TD[int]) -> TD[int | str]:
+    return td
 
 def test(x: TD[int | str]):
     x = TD(x = 0)
