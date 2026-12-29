@@ -584,14 +584,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             keywords,
             *validate_by_name,
             bases_with_metadata,
-            |dm| dm.init_defaults.pydantic_validation_flags.validate_by_name,
+            |dm| dm.kind.pydantic()?.validation_flags.validate_by_name,
         );
         let mut merged_validate_by_alias = self.resolve_bool_config_value(
             &VALIDATE_BY_ALIAS,
             keywords,
             *validate_by_alias,
             bases_with_metadata,
-            |dm| dm.init_defaults.pydantic_validation_flags.validate_by_alias,
+            |dm| dm.kind.pydantic()?.validation_flags.validate_by_alias,
         );
         // Inherited `populate_by_name` is already reflected in the normalized validation flags.
         let merged_populate_by_name = self
@@ -621,14 +621,19 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 keywords,
                 *from_attributes,
                 bases_with_metadata,
-                |dm| dm.init_defaults.pydantic_validation_flags.from_attributes,
+                |dm| {
+                    dm.kind
+                        .pydantic()
+                        .is_some_and(|pydantic| pydantic.validation_flags.from_attributes)
+                },
                 false,
             ),
             uncertain: *validation_uncertain
                 || bases_with_metadata.iter().any(|(_, metadata)| {
                     metadata
                         .dataclass_metadata()
-                        .is_some_and(|dm| dm.init_defaults.pydantic_validation_flags.uncertain)
+                        .and_then(|dm| dm.kind.pydantic())
+                        .is_some_and(|pydantic| pydantic.validation_flags.uncertain)
                 })
                 || keywords.iter().any(|(name, value)| {
                     VALIDATION_FLAGS.contains(name) && value.get_type().as_bool().is_none()
@@ -636,7 +641,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         };
         let validation_alias_generator = alias_generator.clone().or_else(|| {
             self.find_inherited_keyword_value(bases_with_metadata, |dm| {
-                dm.init_defaults.alias_generator.clone()
+                dm.kind.pydantic()?.alias_generator.clone()
             })
             .flatten()
         });
@@ -1249,13 +1254,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             {
                 let cls = expected.class_object();
                 let metadata = self.get_metadata_for_class(cls);
-                let Some(dataclass) = metadata
-                    .dataclass_metadata()
-                    .filter(|dm| dm.kind.is_pydantic())
-                else {
+                let Some(dataclass) = metadata.dataclass_metadata() else {
                     return;
                 };
-                if dataclass.init_defaults.pydantic_validation_flags.uncertain
+                let Some(pydantic) = dataclass.kind.pydantic() else {
+                    return;
+                };
+                if pydantic.validation_flags.uncertain
                     || !self
                         .get_non_synthesized_class_member_and_defining_class(cls, &dunder::INIT)
                         .is_some_and(|member| {
@@ -1265,10 +1270,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     return;
                 }
                 if validation.validate_by_alias == Some(true)
-                    && !dataclass
-                        .init_defaults
-                        .pydantic_validation_flags
-                        .validate_by_alias()
+                    && !pydantic.validation_flags.validate_by_alias()
                 {
                     // Constructor metadata omits aliases disabled by model configuration.
                     return;
@@ -1289,18 +1291,15 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     self.iter_fields(cls, dataclass, true, &kw_only_by_class)
                 {
                     if flags.pydantic_unchecked_metadata
-                        || dataclass.pydantic_before_validator_fields.contains(&name)
+                        || pydantic.before_validator_fields.contains(&name)
                         || dataclass.pydantic_validator_replaces_all_input()
                     {
                         continue;
                     }
                     if flags.pydantic_unknown_validation_alias
-                        && validation.validate_by_alias.unwrap_or(
-                            dataclass
-                                .init_defaults
-                                .pydantic_validation_flags
-                                .validate_by_alias(),
-                        )
+                        && validation
+                            .validate_by_alias
+                            .unwrap_or(pydantic.validation_flags.validate_by_alias())
                     {
                         continue;
                     }

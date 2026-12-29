@@ -250,10 +250,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 if self.pydantic_type_has_custom_schema(ty)
                     || metadata.dataclass_metadata().is_some_and(|dataclass| {
                         dataclass.pydantic_validator_replaces_all_input()
-                            || dataclass
-                                .init_defaults
-                                .pydantic_validation_flags
-                                .may_validate_from_attributes()
+                            || dataclass.kind.pydantic().is_some_and(|pydantic| {
+                                pydantic.validation_flags.may_validate_from_attributes()
+                            })
                     })
                 {
                     return self.heap.mk_any_explicit();

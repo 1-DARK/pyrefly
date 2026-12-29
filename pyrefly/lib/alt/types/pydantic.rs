@@ -7,6 +7,8 @@
 
 use pyrefly_derive::TypeEq;
 use pyrefly_derive::VisitMut;
+use ruff_python_ast::name::Name;
+use starlark_map::small_set::SmallSet;
 
 use crate::binding::pydantic::PydanticAliasGenerator;
 
@@ -50,6 +52,15 @@ pub(crate) struct PydanticConfig {
     pub(crate) strict: Option<bool>,
     /// `None` for a Pydantic dataclass.
     pub(crate) model_kind: Option<PydanticModelKind>,
+}
+
+/// The Pydantic data that the dataclass metadata of a Pydantic model or dataclass carries.
+#[derive(Clone, Debug, TypeEq, PartialEq, Eq)]
+pub(crate) struct PydanticMetadata {
+    pub(crate) validation_flags: PydanticValidationFlags,
+    pub(crate) alias_generator: Option<PydanticAliasGenerator>,
+    /// Fields targeted by `@field_validator(mode='before'|'plain')`, including inherited.
+    pub(crate) before_validator_fields: SmallSet<Name>,
 }
 
 #[derive(Clone, Copy, Debug, TypeEq, PartialEq, Eq, VisitMut)]

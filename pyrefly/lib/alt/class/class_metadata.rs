@@ -64,7 +64,6 @@ use crate::alt::types::class_metadata::DataclassKind;
 use crate::alt::types::class_metadata::DataclassMetadata;
 use crate::alt::types::class_metadata::EnumMetadata;
 use crate::alt::types::class_metadata::ExplicitSlots;
-use crate::alt::types::class_metadata::InitDefaults;
 use crate::alt::types::class_metadata::Metaclass;
 use crate::alt::types::class_metadata::NamedTupleMetadata;
 use crate::alt::types::class_metadata::ProtocolMetadata;
@@ -73,6 +72,7 @@ use crate::alt::types::class_metadata::TotalOrderingMetadata;
 use crate::alt::types::class_metadata::TypedDictMetadata;
 use crate::alt::types::decorated_function::Decorator;
 use crate::alt::types::pydantic::PydanticConfig;
+use crate::alt::types::pydantic::PydanticMetadata;
 use crate::binding::base_class::BaseClass;
 use crate::binding::base_class::BaseClassExpr;
 use crate::binding::base_class::BaseClassGeneric;
@@ -85,7 +85,6 @@ use crate::binding::binding::KeyClassField;
 use crate::binding::binding::KeyDecorator;
 use crate::binding::binding::ThirdPartyClassInfo;
 use crate::binding::pydantic::EXTRA;
-use crate::binding::pydantic::VALIDATION_ALIAS;
 use crate::error::collector::ErrorCollector;
 use crate::error::style::ErrorStyle;
 
@@ -1487,20 +1486,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         });
         let mut has_fresh_local_slots_decorator = false;
 
-        let init_defaults = pydantic_config
-            .map(|pyd| InitDefaults {
-                init_by_name: pyd.validation_flags.validate_by_name(),
-                init_by_alias: pyd.validation_flags.validate_by_alias(),
-                alias_generator: pyd.validation_alias_generator.clone(),
-                pydantic_validation_flags: pyd.validation_flags.clone(),
-            })
-            .unwrap_or_default();
-        let default_can_be_positional = pydantic_config.is_some() || is_attrs_class;
-
-        let mut alias_keyword = DataclassFieldKeywords::ALIAS;
-        if pydantic_config.is_some() {
-            alias_keyword = VALIDATION_ALIAS;
-        }
         let mut has_dataclass_decorator = false;
         for (decorator, _) in decorators {
             match decorator.ty.callee_kind(self) {
@@ -1524,10 +1509,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         fields,
                         pseudo_field_names,
                         kws,
-                        alias_keyword: alias_keyword.clone(),
-                        init_defaults: init_defaults.clone(),
-                        default_can_be_positional,
-                        pydantic_before_validator_fields: SmallSet::new(),
                         kind,
                         is_inherited: false,
                     });
@@ -1557,10 +1538,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         fields,
                         pseudo_field_names,
                         kws,
-                        alias_keyword: alias_keyword.clone(),
-                        init_defaults: init_defaults.clone(),
-                        default_can_be_positional,
-                        pydantic_before_validator_fields: SmallSet::new(),
                         kind,
                         is_inherited: false,
                     });
@@ -1590,15 +1567,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             attrs_hash,
         }) = dataclass_from_dataclass_transform
         {
-            // Inherit before-validator fields from base pydantic models, then add our own.
-            let mut inherited_before_validator_fields: SmallSet<Name> = bases_with_metadata
-                .iter()
-                .filter_map(|(_, metadata)| metadata.dataclass_metadata())
-                .filter(|dm| dm.kind.is_pydantic())
-                .flat_map(|dm| dm.pydantic_before_validator_fields.iter().cloned())
-                .collect();
-            inherited_before_validator_fields
-                .extend(pydantic_before_validator_fields.iter().cloned());
             // TODO: a transform-derived spec silently drops the explicit
             // `@dataclass(...)` kws from the loop above. Needs a merge policy.
             has_fresh_local_slots_decorator = kws.slots;
@@ -1608,13 +1576,30 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     hash: attrs_hash,
                     field_specifiers,
                 }
-            } else if let Some(pydantic) = pydantic_config {
-                match pydantic.model_kind {
+            } else if let Some(config) = pydantic_config {
+                // Inherit before-validator fields from base pydantic classes, then add our own.
+                let before_validator_fields = bases_with_metadata
+                    .iter()
+                    .filter_map(|(_, metadata)| metadata.dataclass_metadata()?.kind.pydantic())
+                    .flat_map(|pydantic| pydantic.before_validator_fields.iter())
+                    .chain(pydantic_before_validator_fields)
+                    .cloned()
+                    .collect();
+                let pydantic = PydanticMetadata {
+                    validation_flags: config.validation_flags.clone(),
+                    alias_generator: config.validation_alias_generator.clone(),
+                    before_validator_fields,
+                };
+                match config.model_kind {
                     Some(model_kind) => DataclassKind::PydanticModel {
                         model_kind,
+                        pydantic,
                         field_specifiers,
                     },
-                    None => DataclassKind::PydanticDataclass { field_specifiers },
+                    None => DataclassKind::PydanticDataclass {
+                        pydantic,
+                        field_specifiers,
+                    },
                 }
             } else {
                 DataclassKind::Dataclass {
@@ -1629,10 +1614,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 fields,
                 pseudo_field_names,
                 kws,
-                alias_keyword,
-                init_defaults,
-                default_can_be_positional,
-                pydantic_before_validator_fields: inherited_before_validator_fields,
                 kind,
                 is_inherited: false,
             });

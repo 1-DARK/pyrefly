@@ -834,7 +834,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         errors: &ErrorCollector,
     ) -> DataclassFieldKeywords {
         let mut map = TypeMap::new();
-        let alias_keyword = &dataclass_metadata.alias_keyword;
+        let pydantic = dataclass_metadata.kind.pydantic();
+        let alias_keyword = if pydantic.is_some() {
+            &VALIDATION_ALIAS
+        } else {
+            &DataclassFieldKeywords::ALIAS
+        };
+        let init_by_alias = pydantic.is_none_or(|p| p.validation_flags.validate_by_alias());
         for kw in args.keywords.iter() {
             if let Some(name) = &kw.arg {
                 map.0
@@ -857,11 +863,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         } else {
             &DataclassFieldKeywords::ALIAS
         };
-        let pydantic_unknown_validation_alias = alias_keyword == &VALIDATION_ALIAS
+        let pydantic_unknown_validation_alias = pydantic.is_some()
             && ((map.is_set(effective_alias_keyword)
                 && map.get_string(effective_alias_keyword).is_none())
                 || args.keywords.iter().any(|kw| kw.arg.is_none()));
-        let mut alias = if dataclass_metadata.init_defaults.init_by_alias {
+        let mut alias = if init_by_alias {
             map.get_string(alias_keyword)
                 .or_else(|| map.get_string(&DataclassFieldKeywords::ALIAS))
                 .map(Name::new)
@@ -907,28 +913,23 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 func,
                 args,
                 errors,
-                if dataclass_metadata.init_defaults.init_by_alias {
-                    Some(alias_keyword)
-                } else {
-                    None
-                },
+                init_by_alias.then_some(alias_keyword),
                 &mut init,
                 &mut kw_only,
                 &mut alias,
             );
         }
         if alias.is_none() {
-            alias = dataclass_metadata
-                .init_defaults
-                .alias_generator
-                .as_ref()
+            alias = pydantic
+                .and_then(|p| p.alias_generator.as_ref())
                 .map(|generator| Name::new(generator.generate(field_name.as_str())));
         }
         DataclassFieldKeywords {
             init: init.unwrap_or(true),
             default,
             kw_only,
-            init_by_name: dataclass_metadata.init_defaults.init_by_name || alias.is_none(),
+            init_by_name: pydantic.is_some_and(|p| p.validation_flags.validate_by_name())
+                || alias.is_none(),
             init_by_alias: alias,
             pydantic_unknown_validation_alias,
             pydantic_unchecked_metadata: false,
@@ -1161,7 +1162,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 &self.error_swallower(),
             ));
         }
-        if dataclass_metadata.default_can_be_positional
+        // Only attrs and Pydantic field specifiers take a positional default.
+        if !matches!(dataclass_metadata.kind, DataclassKind::Dataclass { .. })
             && let Some(default_expr) = args.args.first()
             && !matches!(default_expr, EllipsisLiteral(_))
         {
@@ -1244,11 +1246,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 (DataclassMember::Field(field, mut keywords), _)
                 | (DataclassMember::InitVar(field, mut keywords), true) => {
                     if keywords.init_by_alias.is_none()
-                        && let Some(generator) = dataclass.init_defaults.alias_generator.as_ref()
+                        && let Some(pydantic) = dataclass.kind.pydantic()
+                        && let Some(generator) = &pydantic.alias_generator
                     {
                         keywords.init_by_alias = Some(Name::new(generator.generate(name.as_str())));
                         keywords.init_by_name =
-                            keywords.init_by_name || dataclass.init_defaults.init_by_name;
+                            keywords.init_by_name || pydantic.validation_flags.validate_by_name();
                     }
                     if keywords.kw_only.is_none() {
                         // kw_only hasn't been explicitly set on the field.
