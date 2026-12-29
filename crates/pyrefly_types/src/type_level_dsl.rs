@@ -6533,6 +6533,14 @@ impl TypeLevelDslCall {
         }
     }
 
+    pub fn same_function(&self, other: &Self) -> bool {
+        self.function == other.function
+    }
+
+    pub fn args(&self) -> &[Type] {
+        &self.args
+    }
+
     pub(crate) fn function_name(&self) -> &str {
         match &self.function {
             TypeLevelDslFunction::IndexShape => "index_shape",

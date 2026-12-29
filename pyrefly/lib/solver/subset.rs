@@ -3710,6 +3710,32 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
             }
             (Type::SelfType(_), Type::SelfType(_)) => Ok(()),
             (Type::SelfType(got), _) => self.is_subset_eq(&Type::ClassType(got.clone()), want),
+            // TypeLevelDslCall <: TypeLevelDslCall - expand args, and compare
+            (Type::TypeLevelDslCall(_), Type::TypeLevelDslCall(_)) => {
+                let (mut got, mut want) = (got.clone(), want.clone());
+                self.solver.expand_with_bounds(&mut got, &self.type_order);
+                self.solver.expand_with_bounds(&mut want, &self.type_order);
+                let (Type::TypeLevelDslCall(got_call), Type::TypeLevelDslCall(want_call)) =
+                    (&got, &want)
+                else {
+                    unreachable!("expanding a DSL call doesn't change it into another kind of type")
+                };
+                if got_call.same_function(want_call)
+                    && !got.may_contain_placeholder_var()
+                    && !want.may_contain_placeholder_var()
+                {
+                    // `TypeLevelDslCall` currently doesn't support variadic functions, ensuring
+                    // calls to the same function have the same number of arguments. Leaving an
+                    // assertion here in case Pyrefly expands support to variadic functions.
+                    debug_assert_eq!(got_call.args().len(), want_call.args().len());
+                    all(
+                        got_call.args().iter().zip(want_call.args()),
+                        |(got, want)| self.is_consistent(got, want),
+                    )
+                } else {
+                    Err(SubsetError::Other)
+                }
+            }
             (Type::IntTuple(got), Type::IntTuple(want)) => self.is_subset_int_tuple(got, want),
             (Type::IntTuple(got), Type::Tuple(want)) => {
                 self.is_subset_int_tuple_to_tuple(got, want)
