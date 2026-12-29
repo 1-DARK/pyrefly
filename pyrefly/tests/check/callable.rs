@@ -2499,6 +2499,17 @@ def h(x):
 );
 
 testcase!(
+    bug = "`callable` passed as a value should narrow to `Callable[..., Any]`",
+    test_builtins_callable_as_value,
+    r#"
+from typing import Callable, assert_type
+
+def f(xs: list[object]):
+    assert_type(filter(callable, xs), filter[Callable[..., object]])
+    "#,
+);
+
+testcase!(
     test_narrow_union,
     r#"
 from typing import Any, Callable, assert_type
