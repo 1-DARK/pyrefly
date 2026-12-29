@@ -1221,6 +1221,30 @@ fn contextual_typing(c: &mut Criterion) {
     }
 }
 
+/// Measure value subscripts nested in each other's slices, and type arguments nested in each other.
+fn nested_subscripts(c: &mut Criterion) {
+    for depth in [8, 12] {
+        let mut expr = String::from("i");
+        let mut ty = String::from("int");
+        for _ in 0..depth {
+            expr = format!("xs[{expr}]");
+            ty = format!("dict[str, {ty}]");
+        }
+        measure(
+            c,
+            &format!("nested_subscripts_{depth}"),
+            format!("def f(xs: list[int], i: int) -> int:\n    return {expr}\n"),
+            0,
+        );
+        measure(
+            c,
+            &format!("nested_type_arguments_{depth}"),
+            format!("def f(x: {ty}) -> None: ...\n"),
+            0,
+        );
+    }
+}
+
 /// Measure nested `getattr` arguments, including calls that retain builtin fallback typing.
 fn nested_getattr(c: &mut Criterion) {
     for (attr, expected) in [("child", "C"), ("missing", "Any")] {
@@ -1348,6 +1372,7 @@ criterion_group!(
     nested_nongeneric_constructor,
     contextual_typing,
     nested_getattr,
+    nested_subscripts,
     user_method_dispatch,
     builtin_method_dispatch,
     method_name_collision,

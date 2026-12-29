@@ -171,6 +171,13 @@ struct CachedArgument {
     lambda_types: Vec<(LambdaParamId, Type)>,
 }
 
+/// Whether `traces` has a type for `x` and for every expression in it.
+fn traces_whole_expr(traces: &TraceSideEffects, x: &Expr) -> bool {
+    let mut whole = traces.types.contains_key(&x.range());
+    x.recurse(&mut |child: &Expr| whole = whole && traces_whole_expr(traces, child));
+    whole
+}
+
 /// Add the parameters of the lambdas in `x` to `params`.
 fn collect_lambda_params(bindings: &Bindings, x: &Expr, params: &mut Vec<LambdaParamId>) {
     if let Expr::Lambda(lambda) = x {
@@ -3462,7 +3469,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 type_form_context,
                 errors,
             )
-        } else {
+        } else if base.has_facets() {
+            // A literal TypedDict key selects a facet of the base, so the facet lookup needs the
+            // key's type before indexing, which infers the slice in the way the base reads it.
             let swallower = self.error_swallower();
             match self.expr_infer(slice, &swallower) {
                 key_ty if let Some(value) = self.literal_typed_dict_key_name(&key_ty) => {
@@ -3485,6 +3494,28 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     type_form_context,
                 )),
             }
+        } else {
+            let (ty, traces) = self.trace_state().defer_traces(|| {
+                self.subscript_infer_for_type_with_key_present(
+                    base.ty(),
+                    slice,
+                    range,
+                    errors,
+                    false,
+                    type_form_context,
+                )
+            });
+            if let Some(traces) = traces {
+                // Indexing records no types for the parts of a slice that it does not infer, such
+                // as the type arguments of a class, which it reads as type forms. The trace has a
+                // type for every expression, so infer such a slice as a value, under the types
+                // that indexing recorded.
+                if !traces_whole_expr(&traces, slice) {
+                    self.expr_infer(slice, &self.error_swallower());
+                }
+                self.trace_state().replay_traces(&traces);
+            }
+            TypeInfo::of_ty(ty)
         }
     }
 

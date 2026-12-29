@@ -147,7 +147,7 @@ a: Solutions
 b: Answers
 c: Exports
 
-(42 builtin demands hidden)
+(41 builtin demands hidden)
 a -> b::Exports(is_special_export)
 a -> b::Load(module_exists)
 a -> b::Exports(export_exists)

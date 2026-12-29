@@ -229,3 +229,83 @@ property getter: none
         marked_trace_report(code),
     );
 }
+
+#[test]
+fn test_slice_read_in_parts_is_traced() {
+    // Slicing a string literal reads only the bounds of the slice, `Literal` reads its arguments
+    // without inferring them, and a type argument that is a call is not called. Each part of a
+    // slice still has a type, as every expression does.
+    let code = r#"
+from typing import Literal
+def f(x: int) -> type[int]: ...
+x = "foo"[0:1]
+y: Literal["bar", "baz"]
+z = list[f(0)]  # pyrefly: ignore
+"#;
+    assert_eq!(
+        r#"
+`int`
+type: type[int]
+
+`type`
+type: type[type]
+
+`type[int]`
+type: type[type[int]]
+
+`int`
+type: type[int]
+
+`...`
+type: EllipsisType
+
+`"foo"`
+type: Literal['foo']
+
+`"foo"[0:1]`
+type: Literal['f']
+
+`0`
+type: Literal[0]
+
+`0:1`
+type: slice[Literal[0], Literal[1], None]
+
+`1`
+type: Literal[1]
+
+`Literal`
+type: type[Literal]
+
+`Literal["bar", "baz"]`
+type: type[Literal['bar', 'baz']]
+
+`"bar"`
+type: Literal['bar']
+
+`"bar", "baz"`
+type: tuple[Literal['bar'], Literal['baz']]
+
+`"baz"`
+type: Literal['baz']
+
+`list`
+type: type[list]
+
+`list[f(0)]`
+type: type[list[Unknown]]
+
+`f`
+type: (x: int) -> type[int]
+
+`f(0)`
+type: Unknown
+
+`0`
+type: Literal[0]
+expected type: int
+"#
+        .trim_start(),
+        full_trace_report(code),
+    );
+}

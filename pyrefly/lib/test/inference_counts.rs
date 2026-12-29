@@ -364,12 +364,8 @@ d: typing.Optional[int] = None
 class C:
     e: ClassVar[Final[int]] = 1
 "#,
-        // A subscript infers its slice as a value, to look for a `TypedDict` key, before it
-        // infers it as a type argument.
         r#"
-total 29
-7:9 2 int
-10:20 2 int
+total 27
 "#,
     );
 }
@@ -390,6 +386,21 @@ total 16
 4:22 2 int
 4:35 2 P
 4:53 2 P
+"#,
+    );
+}
+
+// A value subscript without facets infers its slice once, rather than once more to look for a
+// literal TypedDict key.
+#[test]
+fn test_nested_subscripts() {
+    check_inference_counts(
+        r#"
+def f(xs: list[int], i: int):
+    xs[xs[xs[xs[i]]]]
+"#,
+        r#"
+total 9
 "#,
     );
 }

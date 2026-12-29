@@ -693,6 +693,21 @@ def param_case(data: Payload, key: Literal["my_key"]) -> None:
 "#,
 );
 
+// A narrowed key applies to a subscript whose slice is that key as a literal when inferred
+// without a hint. Under the hint of `__getitem__`, `ident("a")` would be `Literal['a']`.
+testcase!(
+    bug = "The narrowed key `a` should apply to `d[ident(\"a\")]`",
+    test_literal_key_narrow_without_getitem_hint,
+    r#"
+from typing import Literal, assert_type
+def ident[T](x: T) -> T: ...
+def f(d: dict[Literal["a", "b"], int | None]) -> None:
+    if d["a"] is not None:
+        assert_type(d["a"], int)
+        assert_type(d[ident("a")], int | None)
+"#,
+);
+
 testcase!(
     test_non_dict_get_does_not_narrow,
     r#"
