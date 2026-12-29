@@ -41,6 +41,7 @@ use pyrefly_types::function::FuncMetadata;
 use pyrefly_types::function::Function;
 use pyrefly_types::function::FunctionKind;
 use pyrefly_types::known_class::KnownClass;
+use pyrefly_types::known_function::KnownFunction;
 use pyrefly_types::literal::Lit;
 use pyrefly_types::literal::LitStyle;
 use pyrefly_types::literal::Literal;
@@ -4700,7 +4701,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         matches!(
             self.expr_infer(&call.func, &self.error_swallower())
                 .to_func_kind(),
-            Some(FunctionKind::Def(id)) if id.has_toplevel_qname(self, "builtins", "abs")
+            Some(FunctionKind::Def(id)) if id.is(KnownFunction::Abs)
         )
     }
 

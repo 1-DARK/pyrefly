@@ -27,6 +27,7 @@ use pyrefly_types::keywords::DataclassKeywords;
 use pyrefly_types::keywords::DataclassTransformMetadata;
 use pyrefly_types::keywords::TypeMap;
 use pyrefly_types::known_class::KnownClass;
+use pyrefly_types::known_function::KnownFunction;
 use pyrefly_types::literal::Lit;
 use pyrefly_types::type_var::Restriction;
 use pyrefly_types::typed_dict::ExtraItem;
@@ -611,7 +612,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             matches!(
                 decorator.ty.callee_kind(self),
                 Some(CalleeKind::Function(FunctionKind::Def(id)))
-                    if id.has_toplevel_qname(self, "shape_extensions", "type_lookup")
+                    if id.is(KnownFunction::ShapeExtensionsTypeLookup)
             )
         });
 
@@ -1253,7 +1254,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             kws.attrs_setattr_frozen = map
                 .0
                 .get(&DataclassFieldKeywords::ON_SETATTR)
-                .is_some_and(|ty| is_attrs_setters_frozen(ty, self));
+                .is_some_and(is_attrs_setters_frozen);
             dataclass_from_dataclass_transform = Some(TransformDataclass {
                 keywords: kws,
                 field_specifiers: defaults.field_specifiers,
@@ -1299,7 +1300,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     .keywords
                     .0
                     .get(&DataclassFieldKeywords::ON_SETATTR)
-                    .is_some_and(|ty| is_attrs_setters_frozen(ty, self));
+                    .is_some_and(is_attrs_setters_frozen);
                 let attrs_hash =
                     if Self::field_specifiers_reference_attrs(&defaults.field_specifiers) {
                         self.validate_attrs_eq_order_cmp(&call.keywords, *decorator_range, errors);

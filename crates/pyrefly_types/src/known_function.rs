@@ -55,14 +55,21 @@ assert_bytes!(Option<KnownFunction>, 1);
 
 known_functions! {
     // builtins
+    Abs => ("builtins", "abs"),
     Callable => ("builtins", "callable"),
     ClassMethod => ("builtins", "classmethod"),
+    Enumerate => ("builtins", "enumerate"),
+    GetAttr => ("builtins", "getattr"),
     IsInstance => ("builtins", "isinstance"),
     IsSubclass => ("builtins", "issubclass"),
+    Iter => ("builtins", "iter"),
     Len => ("builtins", "len"),
+    Repr => ("builtins", "repr"),
 
     // Standard library
     AbcAbstractMethod => ("abc", "abstractmethod"),
+    ContextlibAsyncContextManager => ("contextlib", "asynccontextmanager"),
+    ContextlibContextManager => ("contextlib", "contextmanager"),
     CopyReplace => ("copy", "replace"),
     DataclassesAsdict => ("dataclasses", "asdict"),
     DataclassesDataclass => ("dataclasses", "dataclass"),
@@ -84,14 +91,24 @@ known_functions! {
     TypingRuntimeCheckable => ("typing" | "typing_extensions", "runtime_checkable"),
 
     // Third-party libraries
+    AttrAttrib => ("attr", "attrib"),
     AttrsAssoc => ("attrs" | "attr", "assoc"),
     AttrsEvolve => ("attrs" | "attr", "evolve"),
     AttrsFields => ("attrs" | "attr", "fields"),
     AttrsFieldsDict => ("attrs" | "attr", "fields_dict"),
+    AttrsSettersFrozen => ("attrs.setters" | "attr.setters", "frozen"),
+    AttrsSettersPipe => ("attrs.setters" | "attr.setters", "pipe"),
     NumbaJit => ("numba.core.decorators", "jit"),
     NumbaNjit => ("numba.core.decorators", "njit"),
+    PydanticNoInitField => ("pydantic._internal._model_construction", "NoInitField"),
+    PydanticDataclass => ("pydantic.dataclasses", "dataclass"),
+    PydanticField => ("pydantic.fields", "Field"),
+    PydanticPrivateAttr => ("pydantic.fields", "PrivateAttr"),
     ShapeExtensionsAssertShape => ("shape_extensions", "assert_shape"),
     ShapeExtensionsDefinesAssertShape => ("shape_extensions", "defines_assert_shape"),
+    ShapeExtensionsGufuncBroadcast => ("shape_extensions", "gufunc_broadcast"),
+    ShapeExtensionsIndexShape => ("shape_extensions", "index_shape"),
+    ShapeExtensionsTypeLookup => ("shape_extensions", "type_lookup"),
     SqlAlchemyMappedColumn => ("sqlalchemy.orm" | "sqlalchemy.orm._orm_constructors", "mapped_column"),
 }
 

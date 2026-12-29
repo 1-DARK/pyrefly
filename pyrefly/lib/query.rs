@@ -38,6 +38,7 @@ use pyrefly_types::function::FuncMetadata;
 use pyrefly_types::function::Function;
 use pyrefly_types::function::FunctionKind;
 use pyrefly_types::function::PropertyRole;
+use pyrefly_types::known_function::KnownFunction;
 use pyrefly_types::literal::Lit;
 use pyrefly_types::quantified::TypeVarLike;
 use pyrefly_types::type_alias::TypeAliasData;
@@ -703,7 +704,7 @@ impl<'a> CalleesWithLocation<'a> {
         } else {
             // Check if this is a builtins function that needs special casing.
             if let FunctionKind::Def(def) = &metadata.kind
-                && def.has_toplevel_qname(env, "builtins", "repr")
+                && def.is(KnownFunction::Repr)
                 && let Some(args) = call_arguments
                 && let Some(callee) = self.repr_from_arguments(args)
             {

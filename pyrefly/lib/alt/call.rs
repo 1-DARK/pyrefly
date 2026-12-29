@@ -30,6 +30,7 @@ use pyrefly_types::keywords::CallWithMetadata;
 use pyrefly_types::keywords::KwCall;
 use pyrefly_types::keywords::TypeMap;
 use pyrefly_types::known_class::KnownClass;
+use pyrefly_types::known_function::KnownFunction;
 use pyrefly_types::literal::Lit;
 use pyrefly_types::module::ModuleType;
 use pyrefly_types::quantified::Quantified;
@@ -4243,7 +4244,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     )
                 }
                 Some(CalleeKind::Function(FunctionKind::Def(func)))
-                    if func.has_toplevel_qname(self, "builtins", "getattr")
+                    if func.is(KnownFunction::GetAttr)
                         && callee.expr.arguments.keywords.is_empty() =>
                 {
                     let (obj, name, default) = match args.as_slice() {
@@ -4614,7 +4615,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             || matches!(
                 ty.callee_kind(self),
                 Some(CalleeKind::Function(FunctionKind::Def(func)))
-                    if func.has_toplevel_qname(self, "builtins", "enumerate")
+                    if func.is(KnownFunction::Enumerate)
             );
         if !is_enumerate {
             return None;

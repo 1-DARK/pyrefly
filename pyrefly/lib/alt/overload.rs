@@ -40,6 +40,7 @@ use pyrefly_types::function::Function;
 use pyrefly_types::function::FunctionKind;
 use pyrefly_types::function::UnresolvedImports;
 use pyrefly_types::known_class::KnownClass;
+use pyrefly_types::known_function::KnownFunction;
 use pyrefly_types::literal::Lit;
 use pyrefly_types::quantified::Quantified;
 use pyrefly_types::tuple::Tuple;
@@ -712,12 +713,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             error_builder = error_builder.with_detail(detail);
         }
         if let FunctionKind::Def(id) = &func.metadata.kind {
-            let replacement = if id.has_toplevel_qname(self, "contextlib", "contextmanager") {
-                Some(ContextManagerKind::Sync)
-            } else if id.has_toplevel_qname(self, "contextlib", "asynccontextmanager") {
-                Some(ContextManagerKind::Async)
-            } else {
-                None
+            let replacement = match id.known() {
+                Some(KnownFunction::ContextlibContextManager) => Some(ContextManagerKind::Sync),
+                Some(KnownFunction::ContextlibAsyncContextManager) => {
+                    Some(ContextManagerKind::Async)
+                }
+                _ => None,
             };
             if let Some(kind) = replacement {
                 error_builder = error_builder

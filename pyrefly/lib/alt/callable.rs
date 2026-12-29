@@ -21,6 +21,7 @@ use pyrefly_types::callable::Required;
 use pyrefly_types::dimension::Int;
 use pyrefly_types::env::TypeEnv;
 use pyrefly_types::function::FunctionKind;
+use pyrefly_types::known_function::KnownFunction;
 use pyrefly_types::literal::Lit;
 use pyrefly_types::literal::LitStyle;
 use pyrefly_types::quantified::Quantified;
@@ -1601,7 +1602,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             // splat types; the callable/sentinel overload is unaffected.
                             if params.items().len() == 1
                                 && matches!(callable_name, Some(FunctionKind::Def(func))
-                                    if func.has_toplevel_qname(self, "builtins", "iter"))
+                                    if func.is(KnownFunction::Iter))
                                 && let Some(arg_ty) = &arg_ty
                             {
                                 for member in arg_ty.as_unions() {

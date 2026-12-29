@@ -19,6 +19,7 @@ use pyrefly_types::env::TypeEnv;
 use pyrefly_types::function::FuncDefId;
 use pyrefly_types::function::FunctionKind;
 use pyrefly_types::known_class::KnownClass;
+use pyrefly_types::known_function::KnownFunction;
 use pyrefly_types::quantified::QuantifiedKind;
 use pyrefly_types::quantified::TypeVarLike;
 use pyrefly_types::shaped_array::is_int_tuples_type;
@@ -975,7 +976,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             return Some(TypeShapeDslIntrinsic::Len);
         }
         if let FunctionKind::TypeShapeDsl(ref id, _) = function_kind
-            && id.has_toplevel_qname(self, "shape_extensions", "gufunc_broadcast")
+            && id.is(KnownFunction::ShapeExtensionsGufuncBroadcast)
         {
             return Some(TypeShapeDslIntrinsic::GufuncBroadcast);
         }
@@ -1043,7 +1044,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Some(CalleeKind::Function(FunctionKind::TypeShapeDsl(_, function))) => self
                 .parse_user_defined_type_level_dsl_call(call, function, type_form_context, errors),
             Some(CalleeKind::Function(FunctionKind::Def(id)))
-                if id.has_toplevel_qname(self, "shape_extensions", "index_shape") =>
+                if id.is(KnownFunction::ShapeExtensionsIndexShape) =>
             {
                 self.parse_index_shape_type_level_dsl_call(call, type_form_context, errors)
             }

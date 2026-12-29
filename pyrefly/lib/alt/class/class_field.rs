@@ -47,6 +47,7 @@ use pyrefly_types::keywords::DataclassFieldDefault;
 use pyrefly_types::keywords::DataclassFieldKeywords;
 use pyrefly_types::keywords::TypeMap;
 use pyrefly_types::known_class::KnownClass;
+use pyrefly_types::known_function::KnownFunction;
 use pyrefly_types::literal::Lit;
 use pyrefly_types::quantified::AnchorIndex;
 use pyrefly_types::quantified::Quantified;
@@ -1854,7 +1855,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // Special case attrs, which doesn't support default_factory
         if let Some(id) = function_id.filter(|id| is_attrs_function(id)) {
             let has_positional_default =
-                id.has_toplevel_qname(self, "attr", "attrib") && !call.arguments.args.is_empty();
+                id.is(KnownFunction::AttrAttrib) && !call.arguments.args.is_empty();
             if !has_factory || !has_default && !has_positional_default {
                 return;
             }

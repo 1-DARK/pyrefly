@@ -431,22 +431,6 @@ impl FuncDefId {
     pub fn name<'a, E: TypeEnv + ?Sized>(&'a self, env: &'a E) -> &'a Name {
         self.def(env).qname.id()
     }
-
-    /// Whether this is the function `name` defined at the top level of the module `module`. The
-    /// module is on the id, and the rest is in the function's row, so only a function of `module`
-    /// reads its row.
-    pub fn has_toplevel_qname<E: TypeEnv + ?Sized>(
-        &self,
-        env: &E,
-        module: &str,
-        name: &str,
-    ) -> bool {
-        if self.module_name().as_str() != module {
-            return false;
-        }
-        let qname = &self.def(env).qname;
-        qname.parent().is_toplevel() && qname.id().as_str() == name
-    }
 }
 
 /// Binding-time data of a function definition, kept in a row of its module's metadata.
@@ -711,7 +695,7 @@ impl FunctionKind {
             Some(KnownFunction::NumbaNjit) => Self::NumbaNjit,
             Some(KnownFunction::ShapeExtensionsDefinesAssertShape) => Self::DefinesAssertShape,
             Some(KnownFunction::SqlAlchemyMappedColumn) => Self::SqlAlchemyMappedColumn(id),
-            None => Self::Def(id),
+            _ => Self::Def(id),
         }
     }
 

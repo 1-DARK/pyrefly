@@ -25,6 +25,7 @@ use pyrefly_types::function::FunctionKind;
 use pyrefly_types::keywords::DataclassFieldDefault;
 use pyrefly_types::keywords::DataclassFieldKeywords;
 use pyrefly_types::known_class::KnownClass;
+use pyrefly_types::known_function::KnownFunction;
 use pyrefly_types::lit_int::LitInt;
 use pyrefly_types::literal::Lit;
 use pyrefly_types::read_only::ReadOnlyReason;
@@ -164,13 +165,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Whether the function is one of Pydantic's field functions: `Field`, `PrivateAttr` or
     /// `NoInitField`.
     pub(crate) fn is_pydantic_field_function(&self, id: &FuncDefId) -> bool {
-        id.has_toplevel_qname(self, "pydantic.fields", "Field")
-            || id.has_toplevel_qname(self, "pydantic.fields", "PrivateAttr")
-            || id.has_toplevel_qname(
-                self,
-                "pydantic._internal._model_construction",
-                "NoInitField",
+        matches!(
+            id.known(),
+            Some(
+                KnownFunction::PydanticField
+                    | KnownFunction::PydanticPrivateAttr
+                    | KnownFunction::PydanticNoInitField
             )
+        )
     }
 
     pub(crate) fn get_pydantic_root_model_type_via_mro(
@@ -497,11 +499,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ) -> Option<PydanticConfig> {
         // Check if this class is decorated with @pydantic.dataclasses.dataclass
         // Handle both @dataclass and @dataclass(...) forms
-        let is_pydantic_dataclass_metadata = |meta: &FuncMetadata| {
-            matches!(&meta.kind, FunctionKind::Def(id)
-                if id.module_name() == ModuleName::pydantic_dataclasses()
-                    && id.name(self).as_str() == "dataclass")
-        };
+        let is_pydantic_dataclass_metadata = |meta: &FuncMetadata| matches!(&meta.kind, FunctionKind::Def(id) if id.is(KnownFunction::PydanticDataclass));
         let pydantic_dataclass_decorator = decorators.iter().find(|(decorator, _)| {
             decorator
                 .ty
