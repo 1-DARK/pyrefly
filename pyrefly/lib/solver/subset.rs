@@ -122,8 +122,8 @@ enum ParamListCheck {
     LiteralCalls,
 }
 
-struct KeywordTail {
-    ty: Type,
+struct KeywordTail<'a> {
+    ty: Cow<'a, Type>,
     // Implicitly open TypedDicts accept extra keys in splats, not as explicit keywords.
     splat_only: bool,
 }
@@ -633,10 +633,10 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
     }
 
     /// Match argument shapes once, with a relation for individual (non-unpacked) input types.
-    fn compare_param_list(
+    fn compare_param_list<'a>(
         &mut self,
-        l_params: &[Param],
-        u_params: &[Param],
+        l_params: &'a [Param],
+        u_params: &'a [Param],
         check: ParamListCheck,
         mut compare: impl FnMut(&mut Self, &Type, &Type) -> Result<(), SubsetError>,
     ) -> Result<(), Box<ParamsSubsetError>> {
@@ -945,7 +945,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                 Param::KwOnly(name, ty, required) | Param::Pos(name, ty, required) => {
                     l_keywords.insert(
                         name.clone(),
-                        (ty.clone(), *required == Required::Required, arg),
+                        (Cow::Borrowed(ty), *required == Required::Required, arg),
                     );
                 }
                 Param::Kwargs(..) => l_kwargs_param = Some(arg),
@@ -959,7 +959,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                 Param::KwOnly(name, ty, required) => {
                     u_keywords.insert(
                         name.clone(),
-                        (ty.clone(), *required == Required::Required, arg),
+                        (Cow::Borrowed(ty), *required == Required::Required, arg),
                     );
                 }
                 Param::Kwargs(..) => u_kwargs_param = Some(arg),
@@ -984,7 +984,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                     .mk_class_type(self.type_order.stdlib().object().clone());
                 (
                     Some(KeywordTail {
-                        ty: object_type,
+                        ty: Cow::Owned(object_type),
                         splat_only: false,
                     }),
                     None,
@@ -996,7 +996,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                     let (keywords, extra) = self.split_kwargs(l_param.as_type(), check);
                     for (name, ty, required) in keywords {
                         l_keywords.entry(name).or_insert((
-                            ty,
+                            Cow::Owned(ty),
                             required == Required::Required,
                             l_param,
                         ));
@@ -1007,7 +1007,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                     let (keywords, extra) = self.split_kwargs(u_param.as_type(), check);
                     for (name, ty, required) in keywords {
                         u_keywords.entry(name).or_insert((
-                            ty,
+                            Cow::Owned(ty),
                             required == Required::Required,
                             u_param,
                         ));
@@ -1020,15 +1020,15 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
         let l_explicit_kwargs = l_kwargs
             .as_ref()
             .filter(|tail| !tail.splat_only)
-            .map(|tail| &tail.ty);
+            .map(|tail| &*tail.ty);
         // A splat-only tail cannot cover arbitrary explicit keys. Declared upper fields can
         // always be passed explicitly, so their matching below must use l_explicit_kwargs.
         let l_covering_kwargs = if u_kwargs.as_ref().is_some_and(|tail| tail.splat_only) {
-            l_kwargs.as_ref().map(|tail| &tail.ty)
+            l_kwargs.as_ref().map(|tail| &*tail.ty)
         } else {
             l_explicit_kwargs
         };
-        let u_kwargs = u_kwargs.as_ref().map(|tail| &tail.ty);
+        let u_kwargs = u_kwargs.as_ref().map(|tail| &*tail.ty);
         match (l_covering_kwargs, u_kwargs) {
             (Some(l_ty), Some(u_ty)) => compare(self, u_ty, l_ty)
                 .map_err(|e| lists.error_at(l_kwargs_param, u_kwargs_param, e))?,
@@ -1147,7 +1147,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                                 ),
                                 keyword: name.clone(),
                                 value_type: u_ty.clone(),
-                                parameter_type: l_ty.clone(),
+                                parameter_type: l_ty.clone().into_owned(),
                                 cause,
                             },
                         ))
@@ -1217,11 +1217,11 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
     /// Splits the type of a `**kwargs` parameter into the keyword parameters expanded from an
     /// `Unpack[TypedDict]` annotation and the type of the remaining keyword arguments it accepts,
     /// which is `None` for a closed TypedDict.
-    fn split_kwargs(
+    fn split_kwargs<'a>(
         &self,
-        kwargs: &Type,
+        kwargs: &'a Type,
         check: ParamListCheck,
-    ) -> (Vec<(Name, Type, Required)>, Option<KeywordTail>) {
+    ) -> (Vec<(Name, Type, Required)>, Option<KeywordTail<'a>>) {
         match kwargs {
             Type::Unpack(inner, UnpackKind::Kwargs)
                 if let Type::ClassType(typed_dict) = &**inner =>
@@ -1234,7 +1234,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                 } else {
                     let ty = extra.extra_item(self.type_order.stdlib()).ty;
                     nonempty(&ty).then_some(KeywordTail {
-                        ty,
+                        ty: Cow::Owned(ty),
                         splat_only: matches!(check, ParamListCheck::LiteralCalls)
                             && matches!(extra, ExtraItems::Default),
                     })
@@ -1247,7 +1247,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
             _ => (
                 Vec::new(),
                 Some(KeywordTail {
-                    ty: kwargs.clone(),
+                    ty: Cow::Borrowed(kwargs),
                     splat_only: false,
                 }),
             ),
