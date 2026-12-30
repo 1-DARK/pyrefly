@@ -2096,3 +2096,73 @@ Foo = Annotated[int, "foo"]
 x: type[int] = Foo  # E: `Annotated[int]` is not assignable to `type[int]`
     "#,
 );
+
+// The metadata of `Annotated` is a value, so the type variables in its type are not type variables
+// of the alias.
+testcase!(
+    test_alias_metadata_value_of_type_variable,
+    r#"
+from typing import Annotated, TypeAlias
+def f[T](x: T) -> None:
+    Foo: TypeAlias = Annotated[int, x]
+    Bar = Annotated[int, x]
+"#,
+);
+
+testcase!(
+    test_alias_metadata_explicit_any,
+    TestEnv::new().enable_explicit_any_error(),
+    r#"
+from typing import Annotated, Any
+Foo = Annotated[int, Any]
+x: Annotated[int, Any] = 1
+y: Annotated[Any, 1] = 1  # E: Explicit `Any` is not allowed
+"#,
+);
+
+testcase!(
+    test_alias_metadata_bare_class,
+    TestEnv::new().enable_implicit_any_error(),
+    r#"
+from typing import Annotated
+Foo = Annotated[int, tuple, list]
+x: Annotated[int, tuple] = 1
+"#,
+);
+
+// An unknown type in the metadata of `Annotated` doesn't make the type unknown.
+testcase!(
+    test_metadata_partially_unknown,
+    TestEnv::new().enable_partially_unknown_type_error(),
+    r#"
+from typing import Annotated
+def foo(): return []
+def bar():
+    y = [Annotated[int, foo()]]
+    return Annotated[int, foo()]
+class C:
+    def __init__(self):
+        self.x = Annotated[int, foo()]
+"#,
+);
+
+/// An exported answer mentions no solver variable, also in the metadata of `Annotated`. `Debug`
+/// shows every part of a type.
+#[test]
+fn test_exported_metadata_has_no_solver_variable() {
+    let code = r#"
+from typing import Annotated
+def f():
+    return y
+x = Annotated[int, []]
+y = Annotated[int, f()]
+"#;
+    let mut env = TestEnv::new();
+    env.add("main", code);
+    let (state, handle) = env.to_state();
+    let solutions = state.transaction().get_solutions(&handle("main")).unwrap();
+    for name in ["x", "y"] {
+        let ty = format!("{:?}", solutions.get(&KeyExport(Name::new_static(name))));
+        assert!(!ty.contains("Var(Var("), "{ty}");
+    }
+}

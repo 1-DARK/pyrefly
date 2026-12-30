@@ -3584,11 +3584,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// This function canonicalizes to `Type::ClassType`.
     pub(crate) fn canonicalize_all_class_types(
         &self,
-        ty: Type,
+        mut ty: Type,
         range: TextRange,
         errors: &ErrorCollector,
     ) -> Type {
-        ty.transform(&mut |ty| match ty {
+        ty.transform_meaning_mut(&mut |ty| match ty {
             Type::SpecialForm(SpecialForm::Tuple) => {
                 Self::add_implicit_any_error(errors, range, "class `tuple`".to_owned(), None);
                 *ty = self.heap.mk_unbounded_tuple(self.heap.mk_any_implicit());
@@ -3646,7 +3646,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 *ty = self.heap.mk_type_of(self.heap.mk_any_implicit());
             }
             _ => {}
-        })
+        });
+        ty
     }
 
     /// The name that a `Sentinel` call gives the sentinel it creates, after checking the call's

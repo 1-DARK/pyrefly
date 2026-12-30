@@ -2109,3 +2109,23 @@ def incompatible(value: int | None) -> E:
 E(False)  # E: Argument `Literal[False]` is not assignable to parameter `value` with type `E | str`
 "#,
 );
+
+// `auto()` in the value of `Bar.Y` means what `Bar` makes of it, but the value of `Foo.X`, which
+// `Bar.Y`'s value mentions, keeps what `Foo` makes of it.
+testcase!(
+    test_enum_auto_in_value_of_other_enum,
+    r#"
+from enum import Enum, auto
+from typing import Literal, assert_type
+class Foo(Enum):
+    X = auto()
+class Bar(Enum):
+    @staticmethod
+    def _generate_next_value_(name: str, start: int, count: int, last_values: list[str]) -> str:
+        return name
+    Y = Foo.X
+assert_type(Bar.Y.value, Literal[Foo.X])
+assert_type(Bar.Y.value.value, int)
+x: Literal[Foo.X] = Bar.Y.value
+"#,
+);

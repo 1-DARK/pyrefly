@@ -1425,7 +1425,10 @@ impl Visit for Type {
             Type::ElementOfTypeVarTuple(x) => x.visit(f),
             Type::TypeGuard(x) => x.visit(f),
             Type::TypeIs(x) => x.visit(f),
-            Type::Annotated(x, _metadata) => x.visit(f),
+            Type::Annotated(x, metadata) => {
+                x.visit(f);
+                metadata.visit(f);
+            }
             Type::Unpack(x, _) => x.visit(f),
             Type::TypeVar(x) => x.visit(f),
             Type::Sentinel(x) => x.visit(f),
@@ -1487,7 +1490,10 @@ impl VisitMut for Type {
             Type::ElementOfTypeVarTuple(x) => x.visit_mut(f),
             Type::TypeGuard(x) => x.visit_mut(f),
             Type::TypeIs(x) => x.visit_mut(f),
-            Type::Annotated(x, _metadata) => x.visit_mut(f),
+            Type::Annotated(x, metadata) => {
+                x.visit_mut(f);
+                metadata.visit_mut(f);
+            }
             Type::Unpack(x, _) => x.visit_mut(f),
             Type::TypeVar(x) => x.visit_mut(f),
             Type::Sentinel(x) => x.visit_mut(f),
@@ -1517,6 +1523,36 @@ impl VisitMut for Type {
 }
 
 impl Type {
+    /// Visits the children that are part of what the type means. Unlike `recurse`, which visits
+    /// every child, this skips the types of the values that a type carries: the value of an enum
+    /// member and the metadata of `Annotated`. They describe values in the program, not this type:
+    /// an unknown enum value doesn't make the member unknown, and promoting a type doesn't widen
+    /// the value of an enum member in it.
+    pub fn recurse_meaning<'a>(&'a self, f: &mut dyn FnMut(&'a Self)) {
+        match self {
+            Type::Literal(lit) => {
+                if let Lit::Enum(member) = &lit.value {
+                    member.class.visit(f);
+                }
+            }
+            Type::Annotated(ty, _) => ty.visit(f),
+            _ => self.recurse(f),
+        }
+    }
+
+    /// The mutable form of [`Type::recurse_meaning`], visiting the same children.
+    pub fn recurse_meaning_mut(&mut self, f: &mut dyn FnMut(&mut Self)) {
+        match self {
+            Type::Literal(lit) => {
+                if let Lit::Enum(member) = &mut lit.value {
+                    member.class.visit_mut(f);
+                }
+            }
+            Type::Annotated(ty, _) => ty.visit_mut(f),
+            _ => self.recurse_mut(f),
+        }
+    }
+
     pub fn never() -> Self {
         Type::Never(NeverStyle::Never)
     }
@@ -1742,14 +1778,10 @@ impl Type {
                 for (signature, _) in ty.toplevel_callable_signatures() {
                     signature.visit(&mut |child| walk(child, style, found));
                 }
-            } else if let Type::Literal(lit) = ty
-                && let Lit::Enum(member) = &lit.value
-            {
-                // An enum member's type is its literal, so an unknown value, such as `...` in a
-                // stub, does not make the member's type unknown.
-                member.class.visit(&mut |child| walk(child, style, found));
             } else {
-                ty.recurse(&mut |child| walk(child, style, found));
+                // An unknown value that the type carries, such as `...` assigned to an enum member
+                // in a stub, does not make the type unknown.
+                ty.recurse_meaning(&mut |child| walk(child, style, found));
             }
         }
         let mut found = false;
@@ -1814,7 +1846,7 @@ impl Type {
             Type::SelfType(_) => {}
             // Enum literals contain `ClassType`s that we shouldn't visit.
             Type::Literal(_) => {}
-            _ => self.recurse(f),
+            _ => self.recurse_meaning(f),
         }
     }
 
@@ -1829,7 +1861,7 @@ impl Type {
         match self {
             Type::ClassType(cls) => recurse_targs(cls.targs_mut()),
             Type::SelfType(_) | Type::Literal(_) => {}
-            _ => self.recurse_mut(f),
+            _ => self.recurse_meaning_mut(f),
         }
     }
 
@@ -2693,11 +2725,7 @@ impl Type {
     /// value of one expression nor narrowing that holds only at one point in the flow holds for
     /// later writes, so this drops both.
     pub fn promote(mut self, stdlib: &Stdlib) -> Type {
-        fn g(ty: &mut Type, f: &mut dyn FnMut(&mut Type)) {
-            ty.recurse_mut(&mut |ty| g(ty, f));
-            f(ty);
-        }
-        g(&mut self, &mut |ty| {
+        self.transform_meaning_mut(&mut |ty| {
             Self::forget_value_precision(ty, stdlib);
             // Drop narrowing that holds only at one point in the flow: every `HasAttr` that a
             // `hasattr` check added.
@@ -2760,14 +2788,15 @@ impl Type {
         })
     }
 
-    pub fn with_literal_style(self, style: LitStyle) -> Self {
-        self.transform(&mut |ty| {
+    pub fn with_literal_style(mut self, style: LitStyle) -> Self {
+        self.transform_meaning_mut(&mut |ty| {
             if let Type::Literal(lit) = ty {
                 lit.style = style;
             } else if let Type::LiteralString(lit_style) = ty {
                 *lit_style = style;
             }
-        })
+        });
+        self
     }
 
     /// Used prior to display to ensure unique variables don't leak out non-deterministically.
@@ -2804,6 +2833,16 @@ impl Type {
     pub fn transform(mut self, f: &mut dyn FnMut(&mut Type)) -> Self {
         self.transform_mut(f);
         self
+    }
+
+    /// Like `transform_mut`, but visits only the parts of the type that are part of what it means
+    /// (see `recurse_meaning`). For a transformation of what a type means, such as promotion.
+    pub fn transform_meaning_mut(&mut self, f: &mut dyn FnMut(&mut Type)) {
+        fn g(ty: &mut Type, f: &mut dyn FnMut(&mut Type)) {
+            ty.recurse_meaning_mut(&mut |ty| g(ty, f));
+            f(ty);
+        }
+        g(self, f);
     }
 
     /// Whether this type only records the truthiness of a boolean operand for narrowing.

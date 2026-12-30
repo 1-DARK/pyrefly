@@ -551,17 +551,18 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             .get_metadata_for_class(lit_enum.class.class_object())
             .enum_metadata()
             .is_some_and(|metadata| metadata.is_django);
-        let ty = if is_django {
+        let mut ty = if is_django {
             transform_django_enum_value(lit_enum.ty, self.heap)
         } else {
             lit_enum.ty
         };
         let auto_ty = self.auto_value_type(lit_enum.class.class_object());
-        ty.transform(&mut |t| {
+        ty.transform_meaning_mut(&mut |t| {
             if matches!(t, Type::ClassType(cls) if cls.is(KnownClass::EnumAuto)) {
                 *t = auto_ty.clone();
             }
-        })
+        });
+        ty
     }
 
     /// Determine the type that `auto()` produces for the given enum class.
