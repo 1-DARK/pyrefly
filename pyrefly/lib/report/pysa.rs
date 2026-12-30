@@ -233,6 +233,14 @@ fn module_info_filename(handle: &Handle, module_id: ModuleId, extension: &str) -
     )))
 }
 
+/// Whether `handle` is a typeshed overlay. Pysa has no notion of a module that patches another, so
+/// the report shows the bundled typeshed module beneath an overlay in place of the overlay: it does
+/// not report the overlay, and it refers to each function of the overlay as the typeshed function
+/// that the function patches (see `PysaResolver::resolve_pysa_solutions`).
+pub(crate) fn is_typeshed_overlay(handle: &Handle) -> bool {
+    typeshed().is_ok_and(|ts| ts.find_overlay(handle.module()).as_ref() == Some(handle.path()))
+}
+
 /// Marker stored in `Transaction` to indicate that Pysa reporting is in progress.
 pub(crate) struct PysaReporter {
     pub(crate) module_ids: ModuleIds,
@@ -283,11 +291,13 @@ impl PysaReporter {
     ///
     /// This can perform cross-module lookups using the `transaction` (wrapped in `PysaResolver`).
     pub(crate) fn report_module(&self, handle: &Handle, transaction: &Transaction) {
-        if let Some(info_filename) = module_info_filename(
-            handle,
-            self.module_ids.get_from_handle(handle),
-            self.file_extension(),
-        ) {
+        if !is_typeshed_overlay(handle)
+            && let Some(info_filename) = module_info_filename(
+                handle,
+                self.module_ids.get_from_handle(handle),
+                self.file_extension(),
+            )
+        {
             let resolver = PysaResolver::new(transaction, &self.module_ids, handle.dupe());
             let context = ModuleContext {
                 answers_context: ModuleAnswersContext::create(
@@ -609,7 +619,11 @@ pub(crate) fn write_project_file(
         &format!("Wrote `{}`", project_filepath.display(),),
     );
 
-    let handles = transaction.handles();
+    let handles = transaction
+        .handles()
+        .into_iter()
+        .filter(|handle| !is_typeshed_overlay(handle))
+        .collect();
     let project_modules = build_module_mapping(
         &handles,
         project_handles,

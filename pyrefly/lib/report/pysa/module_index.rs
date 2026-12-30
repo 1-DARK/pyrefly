@@ -283,6 +283,47 @@ impl PysaModuleIndex {
         }
     }
 
+    /// The index of a typeshed overlay as Pysa sees it, in which each function of the overlay,
+    /// named by its `ShortIdentifier`, is replaced by `patched(short_identifier)`, the function
+    /// that it patches in the module beneath.
+    pub(crate) fn redirect_typeshed_overlay(
+        &self,
+        patched: impl Fn(ShortIdentifier) -> FunctionRef,
+    ) -> PysaModuleIndex {
+        assert!(
+            self.short_identifier_to_setter_ref.is_empty()
+                && self.class_field_to_function_ref.is_empty()
+                && self.property_range_to_getter_ref.is_empty()
+                && self.class_field_graphql_decorator_ids.is_empty(),
+            "typeshed overlays define only top-level functions"
+        );
+        let redirected = self
+            .short_identifier_to_function_ref
+            .iter()
+            .map(|(short_identifier, function_ref)| (function_ref, patched(*short_identifier)))
+            .collect::<HashMap<_, _>>();
+        PysaModuleIndex {
+            func_def_to_function_ref: self
+                .func_def_to_function_ref
+                .iter()
+                .map(|(func_def_index, function_ref)| {
+                    (*func_def_index, redirected[function_ref].clone())
+                })
+                .collect(),
+            short_identifier_to_function_ref: self
+                .short_identifier_to_function_ref
+                .iter()
+                .map(|(short_identifier, function_ref)| {
+                    (*short_identifier, redirected[function_ref].clone())
+                })
+                .collect(),
+            short_identifier_to_setter_ref: HashMap::new(),
+            class_field_to_function_ref: HashMap::new(),
+            property_range_to_getter_ref: HashMap::new(),
+            class_field_graphql_decorator_ids: HashMap::new(),
+        }
+    }
+
     /// Look up a FunctionRef by FuncDefIndex.
     pub(crate) fn get_function_ref_by_func_def_index(
         &self,

@@ -55,8 +55,12 @@ pub(crate) struct GlobalVariableRef {
 pub(crate) struct ModuleGlobalVariables(HashMap<ShortIdentifier, GlobalVariableBase>);
 
 impl ModuleGlobalVariables {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self(HashMap::new())
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 
     pub(crate) fn get(&self, short_identifier: ShortIdentifier) -> Option<&GlobalVariableBase> {

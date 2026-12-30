@@ -14,6 +14,8 @@ use dupe::Dupe;
 use pyrefly_build::handle::Handle;
 use pyrefly_graph::index::Idx;
 use pyrefly_python::module::Module;
+use pyrefly_python::module_name::ModuleName;
+use pyrefly_python::short_identifier::ShortIdentifier;
 use pyrefly_types::class::Class;
 use pyrefly_types::function::FuncDefIndex;
 use pyrefly_types::stdlib::Stdlib;
@@ -25,6 +27,7 @@ use ruff_python_ast::Expr;
 use ruff_python_ast::Identifier;
 use ruff_python_ast::ModModule;
 use ruff_python_ast::name::Name;
+use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
 use vec1::Vec1;
@@ -35,9 +38,13 @@ use crate::alt::types::decorated_function::UndecoratedFunction;
 use crate::binding::binding::KeyDecoratedFunction;
 use crate::binding::bindings::Bindings;
 use crate::binding::use_def::UseDefWalk;
+use crate::export::exports::ExportLocation;
 use crate::report::pysa::PysaSolutions;
 use crate::report::pysa::class::ClassId;
 use crate::report::pysa::function::FuncDefPosition;
+use crate::report::pysa::function::ModuleFunctionDefinitions;
+use crate::report::pysa::global_variable::ModuleGlobalVariables;
+use crate::report::pysa::is_typeshed_overlay;
 use crate::report::pysa::module::ModuleId;
 use crate::report::pysa::module::ModuleIds;
 use crate::state::lsp::FindDefinitionItemWithDocstring;
@@ -105,14 +112,21 @@ impl<'a> PysaResolver<'a> {
             .get(&current_module_id)
             .expect("current_handle must be in handles")
             .dupe();
-        Self {
+        let resolver = Self {
             transaction,
             type_env: transaction.type_env(&current_handle),
             module_ids,
             current_handle,
             current_module_solutions,
             cache: RefCell::new(cache),
+        };
+        for overlay in handles.iter().filter(|handle| is_typeshed_overlay(handle)) {
+            let module_id = module_ids.get_from_handle(overlay);
+            let solutions = resolver.get_cached_solutions(module_id);
+            let solutions = resolver.redirect_typeshed_overlay(overlay, &solutions);
+            resolver.cache.borrow_mut().insert(module_id, solutions);
         }
+        resolver
     }
 
     /// The handle of `module` as the current module imports it, which can be a copy of `module`
@@ -123,15 +137,76 @@ impl<'a> PysaResolver<'a> {
 
     /// Resolve pysa solutions for a given module, demanding it to Solutions
     /// if needed. Caches the result for subsequent lookups by ModuleId.
+    ///
+    /// The solutions of a typeshed overlay are those of the module beneath it, as Pysa sees the
+    /// overlay (see `is_typeshed_overlay`): every function reference that they resolve to refers to
+    /// the module beneath, whose solutions are cached too.
     pub(crate) fn resolve_pysa_solutions(&self, module: &Module) -> Arc<PysaSolutions> {
-        let handle = self.imported_handle(module);
+        self.resolve_handle_pysa_solutions(self.imported_handle(module))
+    }
+
+    fn resolve_handle_pysa_solutions(&self, handle: Handle) -> Arc<PysaSolutions> {
         let module_id = self.module_ids.get_from_handle(&handle);
         if let Some(cached) = self.cache.borrow().get(&module_id) {
             return cached.clone();
         }
         let solutions = self.transaction.resolve_pysa_solutions(&handle);
+        let solutions = if is_typeshed_overlay(&handle) {
+            self.redirect_typeshed_overlay(&handle, &solutions)
+        } else {
+            solutions
+        };
         self.cache.borrow_mut().insert(module_id, solutions.dupe());
         solutions
+    }
+
+    /// The solutions of the typeshed overlay `overlay`, whose own solutions are `solutions`, as Pysa
+    /// sees them: each function of the overlay is the function of the same name that it patches in
+    /// the module beneath.
+    fn redirect_typeshed_overlay(
+        &self,
+        overlay: &Handle,
+        solutions: &PysaSolutions,
+    ) -> Arc<PysaSolutions> {
+        assert!(
+            solutions.global_variables.is_empty(),
+            "typeshed overlays define only top-level functions"
+        );
+        let beneath = self
+            .transaction
+            .import_handle(overlay, ModuleName::upstream(overlay.module()), None)
+            .finding()
+            .expect("a typeshed overlay patches a module of the bundled typeshed");
+        let beneath_solutions = self.resolve_handle_pysa_solutions(beneath.dupe());
+        let beneath_exports = self.transaction.get_exports(&beneath);
+        let overlay_info = self
+            .transaction
+            .get_module_info(overlay)
+            .expect("module info should be available for handle");
+        let module_index = solutions
+            .module_index
+            .redirect_typeshed_overlay(|short_identifier| {
+                let name = Name::new(overlay_info.code_at(short_identifier.range()));
+                let Some(ExportLocation::ThisModule(export)) = beneath_exports.get(&name) else {
+                    panic!("the typeshed overlay function `{name}` patches no typeshed function");
+                };
+                beneath_solutions
+                    .module_index
+                    .get_function_ref_by_short_identifier(
+                        ShortIdentifier::from_text_range(export.location),
+                        /* skip_property_getter */ false,
+                    )
+                    .unwrap_or_else(|| {
+                        panic!("the typeshed overlay function `{name}` patches a non-function")
+                    })
+            });
+        Arc::new(PysaSolutions {
+            module_id: beneath_solutions.module_id,
+            module_index,
+            function_base_definitions: ModuleFunctionDefinitions::new(),
+            global_variables: ModuleGlobalVariables::new(),
+            is_test_module: false,
+        })
     }
 
     /// The id of `class`, which may be defined in another module. The class's module is looked up
