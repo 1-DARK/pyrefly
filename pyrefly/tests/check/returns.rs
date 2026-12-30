@@ -624,6 +624,144 @@ assert_type(f(), Never)
 "#,
 );
 
+// A function that never returns, and whose every `raise` raises `NotImplementedError`, lacks an
+// implementation, so its return type is unknown, and so is that of a function that returns a call to
+// it. One that also raises something else is inferred to never return. A declared type is trusted.
+testcase!(
+    test_infer_not_implemented,
+    r#"
+from typing import Any, Generator, Literal, NoReturn, Never, assert_type
+
+def bare(x):
+    raise NotImplementedError
+
+def documented(x):
+    """Implementations are registered elsewhere."""
+    raise NotImplementedError("bare")
+
+def with_message(x):
+    message = f"no implementation for {x}"
+    raise NotImplementedError(message)
+
+def in_every_branch(x):
+    if x:
+        raise NotImplementedError("true")
+    else:
+        raise NotImplementedError("false")
+
+def after_harmless_if(x):
+    if x:
+        x = 1
+    raise NotImplementedError
+
+def before_return(x):
+    raise NotImplementedError
+    return None  # E: This code is unreachable
+
+async def coroutine(x):
+    raise NotImplementedError
+
+def generator(x):
+    yield 1
+    raise NotImplementedError
+
+def wrapper(x):
+    return bare(x)
+
+class C:
+    @property
+    def prop(self):
+        raise NotImplementedError
+
+    def method(self):
+        raise NotImplementedError
+
+    def calls_method(self):
+        return self.method()
+
+def test(c: C) -> None:
+    assert_type(bare(1), Any)
+    assert_type(documented(1), Any)
+    assert_type(with_message(1), Any)
+    assert_type(in_every_branch(1), Any)
+    assert_type(after_harmless_if(1), Any)
+    assert_type(before_return(1), Any)
+    assert_type(wrapper(1), Any)
+    assert_type(generator(1), Generator[Literal[1], object, Any])
+    assert_type(c.prop, Any)
+    assert_type(c.method(), Any)
+    assert_type(c.calls_method(), Any)
+
+async def test_coroutine() -> None:
+    assert_type(await coroutine(1), Any)
+
+def some_paths_return(x):
+    if x:
+        return 1
+    raise NotImplementedError
+
+def other_exception(x):
+    raise ValueError
+
+def with_check(x):
+    if x is None:
+        raise ValueError
+    raise NotImplementedError
+
+def in_dead_code(x):
+    raise ValueError
+    raise NotImplementedError  # E: This code is unreachable
+
+def raise_again(x):
+    try:
+        x()
+    except KeyError:
+        raise
+    raise NotImplementedError
+
+def only_loops(x):
+    while True:
+        x()
+
+def declared_noreturn(x) -> NoReturn:
+    raise NotImplementedError
+
+def declared_never(x) -> Never:
+    raise NotImplementedError
+
+assert_type(some_paths_return(1), Literal[1])
+
+def test_other_exception() -> None:
+    assert_type(other_exception(1), Never)
+def test_with_check() -> None:
+    assert_type(with_check(1), Never)
+def test_in_dead_code() -> None:
+    assert_type(in_dead_code(1), Never)
+def test_raise_again() -> None:
+    assert_type(raise_again(1), Never)
+def test_only_loops() -> None:
+    assert_type(only_loops(print), Never)
+def test_declared_noreturn() -> None:
+    assert_type(declared_noreturn(1), NoReturn)
+def test_declared_never() -> None:
+    assert_type(declared_never(1), Never)
+"#,
+);
+
+// A call that may reach a missing implementation does not end the function that makes it.
+testcase!(
+    test_missing_return_after_not_implemented,
+    r#"
+def unimplemented(x: int):
+    raise NotImplementedError
+
+def f(x: int) -> int:  # E: Function declared to return `int`, but one or more paths are missing an explicit `return`
+    if x:
+        return 1
+    unimplemented(x)
+"#,
+);
+
 testcase!(
     test_infer_never2,
     r#"

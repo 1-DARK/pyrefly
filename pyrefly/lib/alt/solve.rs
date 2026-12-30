@@ -33,7 +33,6 @@ use pyrefly_types::display::TypeDisplayContext;
 use pyrefly_types::env::TypeEnv;
 use pyrefly_types::facet::FacetChain;
 use pyrefly_types::facet::FacetKind;
-use pyrefly_types::function::BodyKind;
 use pyrefly_types::known_class::KnownClass;
 use pyrefly_types::literal::Lit;
 use pyrefly_types::literal::LitStyle;
@@ -5892,6 +5891,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 yields,
                 yield_froms,
                 is_generator,
+                only_raises_not_implemented,
             } => {
                 let returns = returns.iter().map(|k| self.get_idx(*k).ty().clone());
                 let implicit_return = self.get_idx(*implicit_return);
@@ -5907,6 +5907,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             .chain(iter::once(implicit_return.ty().clone()))
                             .collect(),
                     )
+                };
+                // A function that can only raise `NotImplementedError` lacks an implementation, which
+                // says nothing about whether a call to it returns.
+                let return_ty = if return_ty.is_never() && *only_raises_not_implemented {
+                    self.heap.mk_any_implicit()
+                } else {
+                    return_ty
                 };
                 // Cap inferred return unions aggressively. A small shared width
                 // budget keeps both top-level and nested inferred unions from
@@ -6342,22 +6349,15 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // that hover and signature help read.
         let callee = self.without_tracing(|| self.expr_infer(&call.func, &self.error_swallower()));
         // A `Never` return only speaks for the call if the implementation we resolved to is the
-        // one that runs. Two kinds of callee where it is not:
-        //
-        // - A method whose return type was inferred. Any subclass may override it with one that
-        //   returns, so the receiver's runtime class decides, and the `Never` describes only the
-        //   implementation we happened to resolve. An inferred `Never` also travels: a method
-        //   returning `self._new(...)` inherits it from an unimplemented `_new` several classes
-        //   away, while every concrete subclass overrides `_new` and returns normally. A
-        //   *declared* `NoReturn` is a promise instead, and overriding it is reported as an
-        //   inconsistent override, so it stays trusted.
-        // - `raise NotImplementedError`, the abstract placeholder, which describes unimplemented
-        //   code rather than code that genuinely diverges.
-        let callee_is_a_method = matches!(callee, Type::BoundMethod(_));
-        if callee.toplevel_func_metadata().is_some_and(|meta| {
-            meta.flags.body_kind == BodyKind::RaiseNotImplementedError
-                || (callee_is_a_method && meta.flags.is_return_inferred)
-        }) {
+        // one that runs. It may not be for a method whose return type was inferred: any subclass
+        // may override it with one that returns, so the receiver's runtime class decides. A
+        // *declared* `NoReturn` is a promise instead, and overriding it is reported as an
+        // inconsistent override, so it stays trusted.
+        if matches!(callee, Type::BoundMethod(_))
+            && callee
+                .toplevel_func_metadata()
+                .is_some_and(|meta| meta.flags.is_return_inferred)
+        {
             return false;
         }
         callee

@@ -1673,6 +1673,9 @@ pub(crate) struct YieldsAndReturns {
     /// `if False:`. The `yields`/`yield_froms` vectors may be empty when this
     /// is true, because dead-code branches are not traversed during binding.
     pub(crate) is_generator: bool,
+    /// Whether every `raise` statement so far raises `NotImplementedError`, or `None` if there is
+    /// none yet.
+    pub(crate) only_raises_not_implemented: Option<bool>,
 }
 
 #[derive(Clone, Debug)]
@@ -6120,6 +6123,13 @@ impl Scopes {
             }
         }
         None
+    }
+
+    pub(crate) fn record_raise(&mut self, is_not_implemented: bool) {
+        if let Some(function) = self.current_yields_and_returns_mut() {
+            let only = &mut function.only_raises_not_implemented;
+            *only = Some(only.unwrap_or(true) && is_not_implemented);
+        }
     }
 
     /// The attributes of the current method's receiver that a `finally` body assigns directly,

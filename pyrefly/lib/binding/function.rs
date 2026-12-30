@@ -1189,6 +1189,9 @@ impl<'a> BindingsBuilder<'a> {
                         yields: yield_keys,
                         yield_froms: yield_from_keys,
                         is_generator,
+                        only_raises_not_implemented: yields_and_returns
+                            .only_raises_not_implemented
+                            .unwrap_or(false),
                     }
                 }
                 None => {
@@ -1289,6 +1292,14 @@ impl<'a> BindingsBuilder<'a> {
         result
     }
 
+    /// Whether `raise exc` raises `NotImplementedError`.
+    pub(crate) fn raises_not_implemented(&self, exc: &Expr) -> bool {
+        self.as_special_export(match exc {
+            Expr::Call(ExprCall { func, .. }) => func,
+            other => other,
+        }) == Some(SpecialExport::NotImplementedError)
+    }
+
     /// Returns the body kind, whether the body statements were bound, whether the return
     /// type is inferred, and the `self` assignments.
     fn function_body(
@@ -1314,12 +1325,7 @@ impl<'a> BindingsBuilder<'a> {
         };
         let body_kind = match body_no_docstring {
             // raise NotImplementedError(...)
-            [Stmt::Raise(StmtRaise { exc: Some(exc), .. })]
-                if self.as_special_export(match &**exc {
-                    Expr::Call(ExprCall { func, .. }) => func,
-                    other => other,
-                }) == Some(SpecialExport::NotImplementedError) =>
-            {
+            [Stmt::Raise(StmtRaise { exc: Some(exc), .. })] if self.raises_not_implemented(exc) => {
                 BodyKind::RaiseNotImplementedError
             }
             // return NotImplemented

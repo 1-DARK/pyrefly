@@ -443,18 +443,15 @@ reveal_type(n.neg(5))  # E: revealed type: object
 "#,
 );
 
-// `singledispatchmethod` is not modeled (only the `singledispatch` function form), so an
-// unannotated raising fallback collapses to `Never` and `.register` is spuriously rejected.
 functools_testcase!(
-    bug = "unannotated raising singledispatchmethod fallback poisons the element type to Never, so .register is spuriously rejected",
-    test_singledispatchmethod_unannotated_raising_fallback_poisons,
+    test_singledispatchmethod_unannotated_raising_fallback,
     r#"
 from functools import singledispatchmethod
 class Negator:
     @singledispatchmethod
     def neg(self, arg):
         raise NotImplementedError
-    @neg.register  # E: No matching overload found for function `functools.singledispatchmethod.register`
+    @neg.register
     def _(self, arg: int) -> int: return -arg
 "#,
 );

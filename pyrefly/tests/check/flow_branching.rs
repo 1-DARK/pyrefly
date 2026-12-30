@@ -8559,20 +8559,53 @@ def argument_is_never(x: Never) -> None:
 "#,
 );
 
-// `raise NotImplementedError` is the abstract-method placeholder, and pyrefly deliberately lets
-// a subclass override it with one that returns. Its inferred `Never` is therefore a statement
-// about the base alone, not a promise about the receiver's actual class.
+// A function whose every `raise` raises `NotImplementedError` lacks an implementation, so nothing is
+// known about what a call to it, or to a function that calls it, returns.
 testcase!(
-    test_abstract_placeholder_is_not_a_diverging_call,
+    test_not_implemented_does_not_end_the_flow,
+    r#"
+from typing import Literal, NoReturn, assert_type
+
+def unimplemented(x):
+    raise NotImplementedError
+
+def caller(x):
+    unimplemented(x)
+
+def merge(c: bool) -> None:
+    x = None
+    if c:
+        x = 1
+        caller(1)
+    assert_type(x, Literal[1] | None)
+
+def statement() -> None:
+    caller(1)
+    print(1)
+
+# A declared `NoReturn` is a promise, whatever the body raises.
+def declared() -> NoReturn:
+    raise NotImplementedError
+
+def after_declared() -> None:
+    declared()
+    print(1)  # E: This code is unreachable
+"#,
+);
+
+// A subclass may override a method with one that returns, so the inferred `Never` of the base is
+// a statement about the base alone, not a promise about the receiver's actual class.
+testcase!(
+    test_inferred_never_method_is_not_a_diverging_call,
     r#"
 from typing import NoReturn
 
 class Abstract:
     def m(self):
-        raise NotImplementedError()
+        raise ValueError
 
 class Concrete(Abstract):
-    def m(self) -> None: ...
+    def m(self) -> None: ...  # E: `Concrete.m` overrides parent class `Abstract` in an inconsistent manner
 
 def through_base(a: Abstract) -> None:
     a.m()
@@ -8590,8 +8623,8 @@ def annotated(d: Diverges) -> None:
 "#,
 );
 
-// An inferred `Never` travels: `row_del` has an ordinary body, but returns the result of an
-// unimplemented base method several classes away. Every concrete subclass overrides that method
+// An inferred `Never` travels: `row_del` has an ordinary body, but returns the result of a base
+// method that raises, several classes away. Every concrete subclass overrides that method
 // and returns normally, so the call does not diverge. Modelled on sympy's `MatrixBase`, which
 // this reported as dead code for the whole rest of the function.
 testcase!(
@@ -8599,7 +8632,7 @@ testcase!(
     r#"
 class Base:
     def _new(self, n: int):
-        raise NotImplementedError("Subclasses must implement this.")
+        raise TypeError("Subclasses must override this.")
 
     def _eval_row_del(self, row: int):
         return self._new(row)
@@ -8608,7 +8641,7 @@ class Base:
         return self._eval_row_del(row)
 
 class Concrete(Base):
-    def _new(self, n: int) -> "Concrete":
+    def _new(self, n: int) -> "Concrete":  # E: `Concrete._new` overrides parent class `Base` in an inconsistent manner
         return self
 
 def use(m: Base) -> None:
@@ -8625,13 +8658,13 @@ testcase!(
     r#"
 class Base:
     def _new(self, n: int):
-        raise NotImplementedError("Subclasses must implement this.")
+        raise TypeError("Subclasses must override this.")
 
     def row_del(self, row: int):
         return self._new(row)
 
 class Concrete(Base):
-    def _new(self, n: int) -> "Concrete":
+    def _new(self, n: int) -> "Concrete":  # E: `Concrete._new` overrides parent class `Base` in an inconsistent manner
         return self
 
 def use(m: Base, flag: bool) -> None:

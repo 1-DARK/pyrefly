@@ -274,9 +274,7 @@ pub struct FuncFlags {
     /// Set when the function's return type has no user-supplied annotation and
     /// was inferred from the body (corresponds to
     /// `ReturnTypeKind::ShouldInferType`). Used to distinguish a return type
-    /// the user wrote (e.g. an explicit `-> Never`) from one Pyrefly inferred,
-    /// which lets override-consistency logic relax inferred placeholder returns
-    /// without overriding what the user explicitly declared.
+    /// the user wrote (e.g. an explicit `-> Never`) from one Pyrefly inferred.
     pub is_return_inferred: bool,
     /// Whether the function body directly calls `super(...).<this function>(...)`.
     pub calls_super_method: bool,

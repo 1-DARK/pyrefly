@@ -2635,6 +2635,11 @@ impl<'a> BindingsBuilder<'a> {
                 self.stmt_match(x, parent);
             }
             Stmt::Raise(x) => {
+                let is_not_implemented = x
+                    .exc
+                    .as_ref()
+                    .is_some_and(|exc| self.raises_not_implemented(exc));
+                self.scopes.record_raise(is_not_implemented);
                 if let Some(mut exc) = x.exc {
                     let mut current = self.declare_current_idx(Key::UsageLink(x.range));
                     self.ensure_expr(&mut exc, current.usage());

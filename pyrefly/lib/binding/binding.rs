@@ -2633,6 +2633,8 @@ pub(crate) enum ReturnTypeKind {
         /// Whether the function is a generator. Python decides this from the syntax, so a
         /// `yield` in a suite that the binder skips makes it one even with no `yields` bound.
         is_generator: bool,
+        /// Whether the body has a `raise` statement, and every one raises `NotImplementedError`.
+        only_raises_not_implemented: bool,
     },
 }
 
