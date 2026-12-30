@@ -2572,6 +2572,57 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn test_unreadable_directory() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tempdir = tempfile::tempdir().unwrap();
+        let root = tempdir.path();
+        TestPath::setup_test_directory(
+            root,
+            vec![
+                TestPath::file("ok.py"),
+                TestPath::dir("denied", vec![TestPath::file("hidden.py")]),
+            ],
+        );
+        let denied = root.join("denied");
+        std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // The root user can read the directory in spite of its mode.
+        if std::fs::read_dir(&denied).is_ok() {
+            return;
+        }
+
+        let files = |excludes: Vec<String>| {
+            let filtered = FilteredGlobs::new(
+                Globs::new_with_root(root, vec!["**".to_owned()]).unwrap(),
+                Globs::new_with_root(root, excludes).unwrap(),
+                None,
+                HiddenDirFilter::Disabled,
+            );
+            (
+                filtered.files_iter().map(|files| files.collect::<Vec<_>>()),
+                filtered
+                    .files_iter_with_limit(10)
+                    .map(|files| files.collect::<Vec<_>>()),
+            )
+        };
+
+        let (all, limited) = files(vec!["denied".to_owned()]);
+        assert_eq!(all.unwrap(), vec![root.join("ok.py")]);
+        assert_eq!(limited.unwrap(), vec![root.join("ok.py")]);
+
+        // TODO: One directory that cannot be read stops the whole walk, even if its contents are
+        // excluded.
+        for excludes in [vec![], vec!["denied/**".to_owned()]] {
+            let (all, limited) = files(excludes);
+            assert!(all.is_err());
+            assert!(limited.is_err());
+        }
+
+        std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
     /// An excluded dangling symlink is not part of the Python file set and
     /// should not fail traversal even if its name looks like Python.
     #[cfg(unix)]
