@@ -4003,6 +4003,8 @@ x: int = [C(), f(), c, g()]
     assert_eq!(
         errors,
         [
+            "Redefinition of `C`",
+            "Redefinition of `f`",
             "`list[main.C@5:7-8 | main.C@7:7-8 | main.f.C@3:11-12 | main.f.C@11:11-12]` is not assignable to `int`"
         ]
     );

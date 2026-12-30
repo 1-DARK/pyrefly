@@ -299,7 +299,7 @@ class C:
     def __init__(self):
         x: int = "x"  # E:
         pass
-    def __init__(self, y, *args, **kwargs):
+    def __init__(self, y, *args, **kwargs):  # E: Redefinition of `__init__`
         x: int = "x"  # E:
         pass
 "#,

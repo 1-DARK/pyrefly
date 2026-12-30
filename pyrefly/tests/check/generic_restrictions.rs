@@ -422,7 +422,7 @@ class Foo[T: B]:
 
 class Bar(Foo[B]):  # OK
     pass
-class Bar(Foo[A]):  # E: `A` is not assignable to upper bound `B` of type variable `T`
+class Baz(Foo[A]):  # E: `A` is not assignable to upper bound `B` of type variable `T`
     pass
  "#,
 );
@@ -460,7 +460,7 @@ class Foo[T: (B, C)]:
 
 class Bar(Foo[B]):  # OK
     pass
-class Bar(Foo[A]):  # E: Expected one of constraints `B`, `C` of type variable `T`, got `A`
+class Baz(Foo[A]):  # E: Expected one of constraints `B`, `C` of type variable `T`, got `A`
     pass
  "#,
 );

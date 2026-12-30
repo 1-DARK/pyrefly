@@ -1237,7 +1237,7 @@ def f(x):
     x = "None"
     assert_type(x, Literal['None'])
 
-def f(x):
+def g(x):
     x = 3
     x = "None"
     "#,

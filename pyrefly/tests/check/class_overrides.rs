@@ -1738,7 +1738,7 @@ class A:
     x = f()
 class B(A):
     x = 1
-def f(b: B):
+def g(b: B):
     assert_type(b.x, int)
     "#,
 );

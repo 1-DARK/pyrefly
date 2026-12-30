@@ -5203,6 +5203,21 @@ impl Scopes {
         Some(self.current().flow_value(Hashed::new(name))?.style.clone())
     }
 
+    /// A definition from before the innermost fork or loop can still be used on paths that
+    /// skip the current branch. Compare source positions because loop heads can change flow
+    /// indices without introducing a new definition.
+    pub(crate) fn definition_is_in_current_branch(&self, position: TextSize) -> bool {
+        let scope = self.current();
+        scope
+            .forks
+            .last()
+            .is_none_or(|fork| fork.range.start() <= position)
+            && scope
+                .loops
+                .last()
+                .is_none_or(|loop_| loop_.range.start() <= position)
+    }
+
     /// Get the flow idx for `name` in the current scope.
     ///
     /// Returns `None` if there is no current flow (which may mean the

@@ -5597,7 +5597,7 @@ finally:
 try:
     pass
 finally:
-    def f():
+    def g():
         try:
             pass
         finally:

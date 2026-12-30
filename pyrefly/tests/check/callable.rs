@@ -531,8 +531,8 @@ def f7(x: int, y: int, **kwargs: Arbitrary) -> None: ...
 test(f7) # OK
 
 # Lower bound has extra args with defaults
-def f7(x: int, y: int, z: int = 0) -> None: ...
-test(f7) # OK
+def f8(x: int, y: int, z: int = 0) -> None: ...
+test(f8) # OK
 "#,
 );
 

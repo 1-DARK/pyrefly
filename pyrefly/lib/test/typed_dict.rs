@@ -1841,13 +1841,12 @@ from functools import cache
 class Kwargs(TypedDict):
     x: int
 
-# this is OK because the first x is positional-only
-def test(x: int, /, **kwargs: Unpack[Kwargs]): ...
+def positional_only(x: int, /, **kwargs: Unpack[Kwargs]): ...
 
-# this should not be OK
-def test(x: int, **kwargs: Unpack[Kwargs]): ... # E:  TypedDict key 'x' in **kwargs overlaps with parameter 'x'
+def positional_or_keyword(x: int, **kwargs: Unpack[Kwargs]): ...  # E: TypedDict key 'x' in **kwargs overlaps with parameter 'x'
+
 @cache
-def test(x: int, **kwargs: Unpack[Kwargs]): ... # E:  TypedDict key 'x' in **kwargs overlaps with parameter 'x'
+def decorated(x: int, **kwargs: Unpack[Kwargs]): ...  # E: TypedDict key 'x' in **kwargs overlaps with parameter 'x'
     "#,
 );
 
@@ -1866,7 +1865,7 @@ def f(a: A, k: str):
 
 class B(TypedDict, extra_items=bool):
     a: NotRequired[str]
-def f(b: B, k: str):
+def g(b: B, k: str):
     # This is not allowed because `B` is not assignable to a `dict` type: the `extra_items` type
     # `bool` is not consistent with type `str` of field `a`.
     b[k] = False  # E: Cannot set item
@@ -1900,7 +1899,7 @@ def f(a: A, k: str):
 
 class B(TypedDict, extra_items=int):
     x: NotRequired[str]
-def f(b: B, k: str):
+def g(b: B, k: str):
     del b['x']
     del b['y']
     # This is not allowed because `B` is not assignable to a `dict` type: `extra_items` type `int`
@@ -1909,7 +1908,7 @@ def f(b: B, k: str):
 
 class C(TypedDict, extra_items=int):
     x: NotRequired[int]
-def f(c: C, k: str):
+def h(c: C, k: str):
     del c['x']
     del c['y']
     del c[k]

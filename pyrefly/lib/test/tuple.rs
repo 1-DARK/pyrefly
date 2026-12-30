@@ -790,7 +790,7 @@ from typing import Unpack, Any
 def f(*args: Unpack[tuple[Any, ...]]):
     pass
 
-def f():
+def f():  # E: Redefinition of `f`
      pass
 "#,
 );

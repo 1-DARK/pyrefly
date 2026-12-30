@@ -2605,6 +2605,10 @@ x.meaning = 0
 
 Pyrefly reports this error when a name that already has an annotation in the current scope is annotated again with a different type. Re-annotating the same variable can lead to confusing types; prefer introducing a new name instead.
 
+<Since version="1.6.0">
+Pyrefly also reports a class or function definition that replaces an earlier class or function of the same name in the same scope.
+</Since>
+
 ```python
 def f(x: int) -> None:
     x: str = str(x)  # redefinition

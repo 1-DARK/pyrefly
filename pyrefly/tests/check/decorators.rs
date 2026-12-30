@@ -1842,7 +1842,7 @@ def dec(arg: Callable[..., Any]) -> Callable[..., int]: ...
 def f0(arg: Callable[..., int]) -> Callable[..., int]: ...
 @dec  # E: Argument `int` is not assignable to parameter `arg` with type `(...) -> Any` in function `dec`
 @f0
-def f0(arg: Callable[..., int]) -> Callable[..., int]: ...
+def f1(arg: Callable[..., int]) -> Callable[..., int]: ...
     "#,
 );
 
@@ -2209,7 +2209,7 @@ class Redefined:
         return self
     g = f
 
-    def f(cls):
+    def f(cls):  # E: Redefinition of `f`
         return cls
     f = classmethod(f)
 
@@ -2471,7 +2471,7 @@ class A:
         return self.helper()
     g = f
     f = classmethod(f)
-    def helper(self) -> str:
+    def helper(self) -> str:  # E: Redefinition of `helper`
         return "instance"
 
 assert_type(A().g(), str)
@@ -2528,7 +2528,7 @@ class A:
     def f(self):
         return self.helper()
     g = f
-    def helper(self) -> str:
+    def helper(self) -> str:  # E: Redefinition of `helper`
         return "instance"
     f = classmethod(f)
 
