@@ -334,11 +334,9 @@ impl TypeShapeContext<'_> {
     fn declared_type_param_arity_for_class(&self, class: &Class) -> Option<usize> {
         // The arity is only known once the class's `KeyTParams` binding has been solved. A class
         // without type parameters has no such binding.
-        let handle = Handle::new(
-            class.module_name(),
-            class.module_path().dupe(),
-            self.source_handle.sys_info().dupe(),
-        );
+        let handle = self
+            .transaction
+            .imported_handle(self.source_handle, class.module_key());
         let answers = self.transaction.get_answers(&handle)?;
         let bindings = answers.bindings();
         let idx = bindings.key_to_idx_hashed_opt(Hashed::new(&KeyTParams(class.index())))?;

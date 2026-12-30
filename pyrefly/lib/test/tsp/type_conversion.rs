@@ -122,3 +122,25 @@ fn test_converted_reexports_keep_declarations_and_source_sysinfo() {
         );
     }
 }
+
+/// `builtins` has a typeshed overlay, so its classes are in the module beneath the overlay.
+#[test]
+fn test_converted_builtin_method_keeps_its_declaration() {
+    let source = "chosen = int.bit_length\n";
+    let (state, handle) = TestEnv::one("main", source).to_state();
+    let transaction = state.transaction();
+    let handle = handle("main");
+    let ty = transaction
+        .get_computed_type_at_range(&handle, TextRange::up_to(TextSize::of("chosen")))
+        .unwrap();
+    let TspType::Function(function) = convert_type_in_transaction(&transaction, &handle, &ty)
+    else {
+        panic!("`chosen` should convert to a function type");
+    };
+    let Declaration::Regular(declaration) = function.declaration else {
+        panic!("`int.bit_length` should have a declaration");
+    };
+    assert_eq!(declaration.name.as_deref(), Some("bit_length"));
+    let range = declaration.node.range;
+    assert_eq!(range.end.character - range.start.character, 10, "{range:?}");
+}

@@ -781,11 +781,7 @@ fn inherited_annotation_slots(
         .iter()
         .find_map(|ancestor| {
             let cls = ancestor.class_object();
-            let h = Handle::new(
-                cls.module_name(),
-                cls.module_path().dupe(),
-                handle.sys_info().dupe(),
-            );
+            let h = transaction.imported_handle(handle, cls.module_key());
             let key = KeyClassField(cls.index(), field_name.clone());
             let Some(base_answers) = transaction.get_answers(&h) else {
                 // The solutions hook records annotations before answers are evicted.
@@ -3667,6 +3663,29 @@ class Child(Middle):
         let symbols = &reports[0].symbol_reports;
         let slots = |name: &str| symbols.iter().find(|s| s.name() == name).unwrap().slots();
         assert_eq!(slots("child.Child.x").n_any, 1);
+    }
+
+    /// The annotation of a field that is inherited from a builtin class. `builtins` has a typeshed
+    /// overlay, and its answers are evicted before the class is reported.
+    #[test]
+    fn test_report_attrs_inherited_from_builtin_class() {
+        let dir = TempDir::new().unwrap();
+        std::fs::write(dir.path().join("pyrefly.toml"), STUB_TEST_CONFIG).unwrap();
+        std::fs::write(
+            dir.path().join("foo.py"),
+            r#"
+class Foo(Exception):
+    def __init__(self, x: int) -> None:
+        self.args = ()
+        self.x = x
+"#,
+        )
+        .unwrap();
+        let (reports, _) = collect_reports_with_stubs(dir.path());
+        let symbols = &reports[0].symbol_reports;
+        let slots = |name: &str| *symbols.iter().find(|s| s.name() == name).unwrap().slots();
+        assert_eq!(slots("foo.Foo.args"), SlotCounts::typed());
+        assert_eq!(slots("foo.Foo.x"), SlotCounts::untyped());
     }
 
     /// Dataclass and NamedTuple fields are IMPLICIT; methods on those classes count normally.

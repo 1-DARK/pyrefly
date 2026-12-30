@@ -148,17 +148,8 @@ pub(crate) fn convert_type_in_transaction(
     ty: &PyreflyType,
 ) -> TspType {
     // A `Def` function's name range, looked up in its module's binding table.
-    // The handle reuses `source_handle`'s `SysInfo` (as `get_class_fields`
-    // does for cross-module lookups) so the function's module is found under
-    // the same `SysInfo` the transaction computed it with; re-deriving a
-    // config-default `SysInfo` would miss the module in a multi-`SysInfo`
-    // transaction and silently collapse the range to zero.
     let resolve_func_range = |func_id: &FuncDefId| {
-        let handle = Handle::new(
-            func_id.module_name(),
-            func_id.module_key().path().dupe(),
-            source_handle.sys_info().dupe(),
-        );
+        let handle = transaction.imported_handle(source_handle, func_id.module_key());
         transaction
             .get_answers(&handle)?
             .bindings()

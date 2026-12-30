@@ -7,6 +7,7 @@
 
 //! Tests for the query interface.
 
+use dupe::Dupe;
 use pretty_assertions::assert_eq;
 use pyrefly_config::config::ConfigFile;
 use pyrefly_config::config::ConfigSource;
@@ -379,6 +380,27 @@ def takes(x: Annotated[int, pkg.utils.ValueRange, pkg.utils.Unit]) -> None: ...
         "Unexpected Unit trace: {table:#?}"
     );
     assert_eq!(type_of("pkg.utils", 0), type_of("pkg.utils", 1));
+}
+
+/// `builtins` has a typeshed overlay, so its classes are in the module beneath the overlay.
+#[test]
+fn test_type_table_counts_type_params_of_builtin_class() {
+    let dir = TempDir::new().unwrap();
+    let file = dir.path().join("main.py");
+    fs_anyhow::write(&file, "x = dict\n").unwrap();
+    let query = create_query();
+    let module = ModuleName::from_str("main");
+    let path = ModulePath::filesystem(file);
+    assert!(query.add_files(vec![(module, path.dupe())]).is_empty());
+    let (response, _) = query
+        .get_type_table_in_file_with_timing(module, path)
+        .unwrap();
+    let table = indexed_shape_values(&response.type_table);
+    let dict = table
+        .iter()
+        .find(|shape| is_named_shape(shape, "builtins.dict"))
+        .unwrap();
+    assert_eq!(dict["unspecified_type_arg_count"], 2, "{table:#?}");
 }
 
 /// Enum-member literals must carry the enum class's fully module-qualified name
