@@ -10,7 +10,6 @@ use std::fs;
 use std::path::PathBuf;
 
 use dupe::Dupe;
-use fxhash::FxHashMap;
 use pretty_assertions::assert_eq;
 use pyrefly_config::config::ConfigFile;
 use pyrefly_python::module_name::ModuleName;
@@ -18,6 +17,7 @@ use pyrefly_python::module_path::ModulePath;
 use pyrefly_util::thread_pool::TEST_THREAD_COUNT;
 use ruff_python_ast::name::Name;
 use serde::Serialize;
+use starlark_map::small_map::SmallMap;
 use tempfile::TempDir;
 
 use crate::binding::binding::KeyClass;
@@ -331,7 +331,7 @@ fn test_building_call_graph_for_module(
 
 fn create_higher_order_parameters(
     inputs: Vec<(u32, Vec<PysaCallTarget<FunctionRefForTest>>, Unresolved)>,
-) -> FxHashMap<u32, HigherOrderParameter<FunctionRefForTest>> {
+) -> SmallMap<u32, HigherOrderParameter<FunctionRefForTest>> {
     inputs
         .into_iter()
         .map(|(index, call_targets, unresolved)| {
@@ -378,7 +378,7 @@ fn regular_call_callees(
         call_targets,
         init_targets: vec![],
         new_targets: vec![],
-        higher_order_parameters: FxHashMap::default(),
+        higher_order_parameters: SmallMap::new(),
         unresolved: Unresolved::False,
     })
 }
@@ -391,7 +391,7 @@ fn constructor_call_callees(
         call_targets: vec![],
         init_targets,
         new_targets,
-        higher_order_parameters: FxHashMap::default(),
+        higher_order_parameters: SmallMap::new(),
         unresolved: Unresolved::False,
     })
 }
@@ -412,7 +412,7 @@ fn class_identifier_without_constructors(
                 create_call_target("builtins.object.__new__", TargetType::Function)
                     .with_is_static_method(true),
             ],
-            higher_order_parameters: FxHashMap::default(),
+            higher_order_parameters: SmallMap::new(),
             unresolved: Unresolved::False,
         },
         global_targets: vec![],
@@ -489,7 +489,7 @@ fn attribute_access_callable_callees(
             call_targets,
             init_targets: vec![],
             new_targets: vec![],
-            higher_order_parameters: FxHashMap::default(),
+            higher_order_parameters: SmallMap::new(),
             unresolved: Unresolved::False,
         },
         property_setters: vec![],
@@ -527,7 +527,7 @@ fn regular_identifier_callees(
             call_targets,
             init_targets: vec![],
             new_targets: vec![],
-            higher_order_parameters: FxHashMap::default(),
+            higher_order_parameters: SmallMap::new(),
             unresolved: Unresolved::False,
         },
         global_targets: vec![],
@@ -1115,7 +1115,7 @@ def foo(c: C):
                             ],
                             init_targets: vec![],
                             new_targets: vec![],
-                            higher_order_parameters: FxHashMap::default(),
+                            higher_order_parameters: SmallMap::new(),
                             unresolved: Unresolved::False,
                         },
                         global_targets: vec![],
@@ -2554,7 +2554,7 @@ def foo(c: C) -> int:
                         call_targets: vec![],
                         init_targets: vec![],
                         new_targets: vec![],
-                        higher_order_parameters: FxHashMap::default(),
+                        higher_order_parameters: SmallMap::new(),
                         unresolved: Unresolved::True(UnresolvedReason::UnexpectedPyreflyTarget),
                     }),
                 ),
@@ -2796,7 +2796,7 @@ def f():
                         call_targets: vec![create_call_target("test.bar", TargetType::Function)],
                         init_targets,
                         new_targets,
-                        higher_order_parameters: FxHashMap::default(),
+                        higher_order_parameters: SmallMap::new(),
                         unresolved: Unresolved::False,
                     }),
                 ),
@@ -3257,7 +3257,7 @@ def foo(obj: Token):
                             call_targets: vec![],
                             init_targets: vec![],
                             new_targets: vec![],
-                            higher_order_parameters: FxHashMap::default(),
+                            higher_order_parameters: SmallMap::new(),
                             unresolved: Unresolved::True(UnresolvedReason::EmptyPyreflyCallTarget),
                         },
                         property_setters: vec![],
@@ -7489,7 +7489,7 @@ def foo() -> str:
                             call_targets: dunder_call_target.clone(),
                             init_targets: vec![],
                             new_targets: vec![],
-                            higher_order_parameters: FxHashMap::default(),
+                            higher_order_parameters: SmallMap::new(),
                             unresolved: Unresolved::False,
                         },
                         global_targets: vec![get_global_ref("test", "p", context)],
@@ -7541,7 +7541,7 @@ def foo(x: PropertyCallable, y: PropertyCallableReturn):
                             call_targets: dunder_call_target.clone(),
                             init_targets: vec![],
                             new_targets: vec![],
-                            higher_order_parameters: FxHashMap::default(),
+                            higher_order_parameters: SmallMap::new(),
                             unresolved: Unresolved::False,
                         },
                         property_getters: vec![
@@ -7958,7 +7958,7 @@ def foo(data: str):
                             call_targets: vec![xml_target.clone()],
                             init_targets: vec![],
                             new_targets: vec![],
-                            higher_order_parameters: FxHashMap::default(),
+                            higher_order_parameters: SmallMap::new(),
                             unresolved: Unresolved::False,
                         },
                         property_setters: vec![],
@@ -8005,7 +8005,7 @@ class A:
                             call_targets: weakref_call_target.clone(),
                             init_targets: vec![],
                             new_targets: vec![],
-                            higher_order_parameters: FxHashMap::default(),
+                            higher_order_parameters: SmallMap::new(),
                             unresolved: Unresolved::False,
                         },
                         property_setters: vec![],
@@ -8317,7 +8317,7 @@ def foo(cls: Type[A | B]):
                                 create_call_target("builtins.object.__new__", TargetType::Function)
                                     .with_is_static_method(true),
                             ],
-                            higher_order_parameters: FxHashMap::default(),
+                            higher_order_parameters: SmallMap::new(),
                             unresolved: Unresolved::False,
                         },
                         global_targets: vec![],

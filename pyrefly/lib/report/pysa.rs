@@ -28,7 +28,6 @@ mod type_of_expression;
 pub(crate) mod types;
 
 use core::panic;
-use std::collections::HashMap;
 use std::collections::HashSet;
 use std::fs::File;
 use std::io::BufWriter;
@@ -49,6 +48,7 @@ use pyrefly_util::interned_path::InternedPath;
 use ruff_python_ast::name::Name;
 use ruff_text_size::Ranged;
 use serde::Serialize;
+use starlark_map::small_map::SmallMap;
 
 use crate::error::error::ReportedError;
 use crate::module::bundled::BundledStub;
@@ -123,7 +123,7 @@ struct PysaProjectModule {
 #[derive(Debug, Clone, Serialize)]
 struct PysaProjectFile {
     pub(crate) format_version: u32,
-    pub(crate) modules: HashMap<ModuleId, PysaProjectModule>,
+    pub(crate) modules: SmallMap<ModuleId, PysaProjectModule>,
     pub(crate) builtin_module_ids: Vec<ModuleId>,
     pub(crate) object_class_refs: Vec<ClassRef>,
     pub(crate) dict_class_refs: Vec<ClassRef>,
@@ -139,8 +139,8 @@ struct PysaModuleDefinitions {
     pub(crate) module_name: ModuleName,
     pub(crate) source_path: ModulePathDetails,
     pub(crate) function_definitions: ModuleFunctionDefinitions<FunctionDefinition>,
-    pub(crate) class_definitions: HashMap<ClassId, ClassDefinition>,
-    pub(crate) global_variables: HashMap<Name, GlobalVariable>,
+    pub(crate) class_definitions: SmallMap<ClassId, ClassDefinition>,
+    pub(crate) global_variables: SmallMap<Name, GlobalVariable>,
 }
 
 /// Type identifier within a function's deduplicated type table.
@@ -153,7 +153,7 @@ struct FunctionTypeOfExpressions {
     /// Deduplicated type table. `LocalTypeId(n)` refers to `type_table[n]`.
     pub(crate) type_table: Vec<PysaType>,
     /// Map from expression location to its LocalTypeId in the type table.
-    pub(crate) locations: HashMap<PysaLocation, LocalTypeId>,
+    pub(crate) locations: SmallMap<PysaLocation, LocalTypeId>,
 }
 
 /// Format of the file `type_of_expressions/id-my.module.json` containing type of expressions
@@ -163,7 +163,7 @@ struct PysaModuleTypeOfExpressions {
     pub(crate) module_id: ModuleId,
     pub(crate) module_name: ModuleName,
     pub(crate) source_path: ModulePathDetails,
-    pub(crate) functions: HashMap<FunctionId, FunctionTypeOfExpressions>,
+    pub(crate) functions: SmallMap<FunctionId, FunctionTypeOfExpressions>,
 }
 
 /// Format of the file `call_graphs/id-my.module.json` containing module call graphs
@@ -173,7 +173,7 @@ struct PysaModuleCallGraphs {
     pub(crate) module_id: ModuleId,
     pub(crate) module_name: ModuleName,
     pub(crate) source_path: ModulePathDetails,
-    pub(crate) call_graphs: HashMap<FunctionId, CallGraph<ExpressionIdentifier, FunctionRef>>,
+    pub(crate) call_graphs: SmallMap<FunctionId, CallGraph<ExpressionIdentifier, FunctionRef>>,
 }
 
 /// Per-module intermediate information required by Pysa for its report step.
@@ -433,13 +433,13 @@ fn build_module_mapping(
     module_ids: &ModuleIds,
     transaction: &Transaction,
     file_extension: &str,
-) -> HashMap<ModuleId, PysaProjectModule> {
+) -> SmallMap<ModuleId, PysaProjectModule> {
     let step = StepLogger::start("Building module list", "Built module list");
 
     // Set of handles from the "project-includes", i.e only handles that are typed checked.
     let project_handles: HashSet<&Handle> = project_handles.iter().collect();
 
-    let mut project_modules = HashMap::new();
+    let mut project_modules = SmallMap::new();
     for handle in handles {
         let module_id = module_ids.get_from_handle(handle);
         let failed_to_load = transaction.get_load(handle).is_some_and(|load| {
@@ -495,6 +495,8 @@ fn build_module_mapping(
             "Found multiple handles with the same module id"
         );
     }
+    // The transaction gives the handles in a different order on every run.
+    project_modules.sort_keys();
 
     step.finish();
     project_modules

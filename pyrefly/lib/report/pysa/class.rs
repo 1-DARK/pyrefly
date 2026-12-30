@@ -27,6 +27,7 @@ use ruff_text_size::TextSize;
 use serde::Serialize;
 use serde::ser::SerializeStruct;
 use starlark_map::Hashed;
+use starlark_map::small_map::SmallMap;
 
 use crate::alt::class::class_field::ClassField;
 use crate::alt::types::class_metadata::ClassMro;
@@ -217,10 +218,10 @@ pub(crate) struct ClassDefinition {
     pub(crate) is_named_tuple: bool,
     #[serde(skip_serializing_if = "<&bool>::not")]
     pub(crate) is_typed_dict: bool,
-    #[serde(skip_serializing_if = "HashMap::is_empty")]
-    pub(crate) fields: HashMap<Name, PysaClassField>,
-    #[serde(skip_serializing_if = "HashMap::is_empty")]
-    pub(crate) decorator_callees: HashMap<PysaLocation, Vec<Target<FunctionRef>>>,
+    #[serde(skip_serializing_if = "SmallMap::is_empty")]
+    pub(crate) fields: SmallMap<Name, PysaClassField>,
+    #[serde(skip_serializing_if = "SmallMap::is_empty")]
+    pub(crate) decorator_callees: SmallMap<PysaLocation, Vec<Target<FunctionRef>>>,
 }
 
 impl PysaClassFieldDeclaration {
@@ -264,7 +265,7 @@ impl ClassDefinition {
     }
 
     #[cfg(test)]
-    pub(crate) fn with_fields(mut self, fields: HashMap<Name, PysaClassField>) -> Self {
+    pub(crate) fn with_fields(mut self, fields: SmallMap<Name, PysaClassField>) -> Self {
         self.fields = fields;
         self
     }
@@ -272,7 +273,7 @@ impl ClassDefinition {
     #[cfg(test)]
     pub(crate) fn with_decorator_callees(
         mut self,
-        decorator_callees: HashMap<PysaLocation, Vec<Target<FunctionRef>>>,
+        decorator_callees: SmallMap<PysaLocation, Vec<Target<FunctionRef>>>,
     ) -> Self {
         self.decorator_callees = decorator_callees;
         self
@@ -448,7 +449,7 @@ fn export_class_fields(
     class: &Class,
     context: &ModuleContext,
     ann_assign_map: &AnnAssignMap,
-) -> HashMap<Name, PysaClassField> {
+) -> SmallMap<Name, PysaClassField> {
     assert_eq!(
         class.module_name(),
         context.answers_context.module_info.name()
@@ -567,7 +568,7 @@ fn find_definition_ast<'a>(
 fn get_decorator_callees(
     class: &Class,
     context: &ModuleContext,
-) -> HashMap<PysaLocation, Vec<Target<FunctionRef>>> {
+) -> SmallMap<PysaLocation, Vec<Target<FunctionRef>>> {
     assert_eq!(
         class.module_name(),
         context.answers_context.module_info.name()
@@ -579,13 +580,13 @@ fn get_decorator_callees(
     if let Some(class_def) = find_definition_ast(class, context) {
         resolve_decorator_callees(&class_def.decorator_list, context)
     } else {
-        HashMap::new()
+        SmallMap::new()
     }
 }
 
-pub(crate) fn export_all_classes(context: &ModuleContext) -> HashMap<ClassId, ClassDefinition> {
+pub(crate) fn export_all_classes(context: &ModuleContext) -> SmallMap<ClassId, ClassDefinition> {
     let env = context.resolver.type_env();
-    let mut class_definitions = HashMap::new();
+    let mut class_definitions = SmallMap::new();
     let ann_assign_map = AnnAssignMap::build(&context.answers_context.ast);
 
     for class_idx in context.answers_context.bindings().keys::<KeyClass>() {

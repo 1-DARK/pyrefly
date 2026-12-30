@@ -5,8 +5,6 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-use std::collections::HashMap;
-
 use pyrefly_python::ast::Ast;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::short_identifier::ShortIdentifier;
@@ -18,6 +16,7 @@ use ruff_python_ast::name::Name;
 use ruff_text_size::Ranged;
 use serde::Serialize;
 use starlark_map::Hashed;
+use starlark_map::small_map::SmallMap;
 
 use crate::binding::binding::Key;
 use crate::report::pysa::context::ModuleAnswersContext;
@@ -52,11 +51,11 @@ pub(crate) struct GlobalVariableRef {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct ModuleGlobalVariables(HashMap<ShortIdentifier, GlobalVariableBase>);
+pub(crate) struct ModuleGlobalVariables(SmallMap<ShortIdentifier, GlobalVariableBase>);
 
 impl ModuleGlobalVariables {
     pub(crate) fn new() -> Self {
-        Self(HashMap::new())
+        Self(SmallMap::new())
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -211,19 +210,21 @@ pub(crate) fn collect_global_variables_for_module(
 pub(crate) fn export_global_variables(
     module_global_variables: &ModuleGlobalVariables,
     context: &ModuleContext,
-) -> HashMap<Name, GlobalVariable> {
-    let mut global_variables = HashMap::new();
+) -> SmallMap<Name, GlobalVariable> {
+    let mut global_variables: SmallMap<Name, GlobalVariable> = SmallMap::new();
     for (short_identifier, global) in &module_global_variables.0 {
         let new_global = GlobalVariable::from_base(*short_identifier, global, context);
-        global_variables
-            .entry(global.name.clone())
-            .and_modify(|existing_global: &mut GlobalVariable| {
-                // Preserve the entry with the lowest location.
+        match global_variables.get_mut(&global.name) {
+            // Preserve the entry with the lowest location.
+            Some(existing_global) => {
                 if new_global.location < existing_global.location {
-                    *existing_global = new_global.clone();
+                    *existing_global = new_global;
                 }
-            })
-            .or_insert(new_global);
+            }
+            None => {
+                global_variables.insert(global.name.clone(), new_global);
+            }
+        }
     }
     global_variables
 }

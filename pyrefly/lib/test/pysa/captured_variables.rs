@@ -11,6 +11,7 @@ use dupe::Dupe;
 use pretty_assertions::assert_eq;
 use ruff_python_ast::name::Name;
 use serde::Serialize;
+use starlark_map::small_map::SmallMap;
 
 use crate::report::pysa::call_graph::FunctionTrait;
 use crate::report::pysa::captured_variable::CaptureKind;
@@ -59,7 +60,7 @@ impl FunctionRefForTest {
 fn captured_variables_from_actual(
     captures: ModuleCapturedVariables<FunctionRef>,
     module_name: &str,
-) -> HashMap<Name, HashMap<Name, FunctionRefForTest>> {
+) -> SmallMap<Name, HashMap<Name, FunctionRefForTest>> {
     captures
         .into_iter()
         .map(|(function, captures)| {
@@ -86,7 +87,7 @@ fn captured_variables_from_actual(
 
 fn captured_variables_from_expected(
     captures: HashMap<Name, Vec<(Name, &str)>>,
-) -> HashMap<Name, HashMap<Name, FunctionRefForTest>> {
+) -> SmallMap<Name, HashMap<Name, FunctionRefForTest>> {
     captures
         .into_iter()
         .map(|(function, captures)| {

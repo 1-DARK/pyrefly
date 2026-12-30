@@ -11,6 +11,7 @@ use ruff_python_ast::Expr;
 use ruff_python_ast::ExprAttribute;
 use ruff_python_ast::ExprCall;
 use ruff_text_size::Ranged;
+use starlark_map::small_map::SmallMap;
 
 use crate::report::pysa::FunctionTypeOfExpressions;
 use crate::report::pysa::LocalTypeId;
@@ -30,7 +31,7 @@ use crate::report::pysa::types::PysaType;
 struct FunctionTypeOfExpressionsBuilder {
     type_table: Vec<PysaType>,
     type_to_id: HashMap<PysaType, LocalTypeId>,
-    locations: HashMap<PysaLocation, LocalTypeId>,
+    locations: SmallMap<PysaLocation, LocalTypeId>,
 }
 
 impl FunctionTypeOfExpressionsBuilder {
@@ -38,7 +39,7 @@ impl FunctionTypeOfExpressionsBuilder {
         Self {
             type_table: Vec::new(),
             type_to_id: HashMap::new(),
-            locations: HashMap::new(),
+            locations: SmallMap::new(),
         }
     }
 
@@ -73,7 +74,7 @@ impl FunctionTypeOfExpressionsBuilder {
 struct TypeOfExpressionVisitor<'a> {
     module_context: &'a ModuleContext<'a>,
     current_function: Option<FunctionId>,
-    result: HashMap<FunctionId, FunctionTypeOfExpressionsBuilder>,
+    result: SmallMap<FunctionId, FunctionTypeOfExpressionsBuilder>,
 }
 
 impl<'a> TypeOfExpressionVisitor<'a> {
@@ -160,11 +161,11 @@ impl AstScopedVisitor for TypeOfExpressionVisitor<'_> {
 
 pub(crate) fn export_type_of_expressions(
     context: &ModuleContext,
-) -> HashMap<FunctionId, FunctionTypeOfExpressions> {
+) -> SmallMap<FunctionId, FunctionTypeOfExpressions> {
     let mut visitor = TypeOfExpressionVisitor {
         module_context: context,
         current_function: None,
-        result: HashMap::new(),
+        result: SmallMap::new(),
     };
 
     visit_module_ast(&mut visitor, context);
@@ -232,9 +233,12 @@ def f(value: Mixed) -> None:
         };
         let report = export_type_of_expressions(&context);
         let check = get_function_ref("source", "f", &context);
-        let f = &report[&check.function_id];
+        let f = report.get(&check.function_id).unwrap();
         let arg = |line| {
-            let id = f.locations[&create_location(line, 10, line, 18)];
+            let id = *f
+                .locations
+                .get(&create_location(line, 10, line, 18))
+                .unwrap();
             &f.type_table[id.0 as usize]
         };
         let builtins = &context.answers_context.stdlib;

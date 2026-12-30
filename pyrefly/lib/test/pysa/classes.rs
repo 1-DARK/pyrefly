@@ -5,7 +5,6 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-use std::collections::HashMap;
 use std::fs;
 
 use dupe::Dupe;
@@ -16,6 +15,7 @@ use pyrefly_python::module_path::ModulePath;
 use pyrefly_types::class::ClassType;
 use pyrefly_types::types::Type;
 use pyrefly_util::thread_pool::TEST_THREAD_COUNT;
+use starlark_map::small_map::SmallMap;
 use tempfile::TempDir;
 
 use crate::binding::binding::KeyClass;
@@ -44,6 +44,7 @@ use crate::test::pysa::utils::get_class;
 use crate::test::pysa::utils::get_class_ref;
 use crate::test::pysa::utils::get_function_ref;
 use crate::test::pysa::utils::get_handle_for_module_name;
+use crate::test::pysa::utils::small_map;
 
 fn typed_dict_keys_field(context: &ModuleContext) -> PysaClassField {
     PysaClassField {
@@ -82,8 +83,8 @@ fn create_simple_class(
         is_dataclass: false,
         is_named_tuple: false,
         is_typed_dict: false,
-        fields: HashMap::new(),
-        decorator_callees: HashMap::new(),
+        fields: SmallMap::new(),
+        decorator_callees: SmallMap::new(),
     }
 }
 
@@ -280,7 +281,7 @@ class Foo:
                 ScopeParent::TopLevel,
                 create_location(2, 7, 2, 10),
             )
-            .with_fields(HashMap::from([(
+            .with_fields(small_map([(
                 "Bar".into(),
                 PysaClassField {
                     type_: PysaType::from_type(
@@ -367,7 +368,7 @@ Point = namedtuple('Point', ['x', 'y'])
             is_dataclass: false,
             is_named_tuple: true,
             is_typed_dict: false,
-            fields: HashMap::from([
+            fields: small_map([
                 (
                     "x".into(),
                     PysaClassField {
@@ -414,7 +415,7 @@ Point = namedtuple('Point', ['x', 'y'])
                     },
                 ),
             ]),
-            decorator_callees: HashMap::new(),
+            decorator_callees: SmallMap::new(),
         }
     },
 );
@@ -453,7 +454,7 @@ class Point(TypedDict):
             is_dataclass: false,
             is_named_tuple: false,
             is_typed_dict: true,
-            fields: HashMap::from([
+            fields: small_map([
                 (
                     "x".into(),
                     PysaClassField {
@@ -481,7 +482,7 @@ class Point(TypedDict):
                 ("__required_keys__".into(), typed_dict_keys_field(context)),
                 ("__optional_keys__".into(), typed_dict_keys_field(context)),
             ]),
-            decorator_callees: HashMap::new(),
+            decorator_callees: SmallMap::new(),
         }
     },
 );
@@ -520,7 +521,7 @@ class Point(TypedDict, total=False):
             is_dataclass: false,
             is_named_tuple: false,
             is_typed_dict: true,
-            fields: HashMap::from([
+            fields: small_map([
                 (
                     "x".into(),
                     PysaClassField {
@@ -548,7 +549,7 @@ class Point(TypedDict, total=False):
                 ("__required_keys__".into(), typed_dict_keys_field(context)),
                 ("__optional_keys__".into(), typed_dict_keys_field(context)),
             ]),
-            decorator_callees: HashMap::new(),
+            decorator_callees: SmallMap::new(),
         }
     },
 );
@@ -589,7 +590,7 @@ class Foo(typing.NamedTuple):
             is_dataclass: false,
             is_named_tuple: true,
             is_typed_dict: false,
-            fields: HashMap::from([
+            fields: small_map([
                 (
                     "x".into(),
                     PysaClassField {
@@ -638,7 +639,7 @@ class Foo(typing.NamedTuple):
                     },
                 ),
             ]),
-            decorator_callees: HashMap::new(),
+            decorator_callees: SmallMap::new(),
         }
     },
 );
@@ -659,7 +660,7 @@ class Foo:
             ScopeParent::TopLevel,
             create_location(3, 7, 3, 10),
         )
-        .with_fields(HashMap::from([
+        .with_fields(small_map([
             (
                 "x".into(),
                 PysaClassField {
@@ -713,7 +714,7 @@ class Foo:
             ScopeParent::TopLevel,
             create_location(3, 7, 3, 10),
         )
-        .with_fields(HashMap::from([
+        .with_fields(small_map([
             (
                 "x".into(),
                 PysaClassField {
@@ -770,7 +771,7 @@ class Foo:
             create_location(4, 7, 4, 10),
         )
         .with_is_dataclass(true)
-        .with_fields(HashMap::from([
+        .with_fields(small_map([
             (
                 "x".into(),
                 PysaClassField {
@@ -834,7 +835,7 @@ class Foo:
                 },
             ),
         ]))
-        .with_decorator_callees(HashMap::from([(
+        .with_decorator_callees(small_map([(
             create_location(3, 2, 3, 11),
             vec![Target::Function(get_function_ref(
                 "dataclasses",
@@ -862,7 +863,7 @@ class Foo:
             ScopeParent::TopLevel,
             create_location(6, 7, 6, 10),
         )
-        .with_decorator_callees(HashMap::from([(
+        .with_decorator_callees(small_map([(
             create_location(5, 2, 5, 11),
             vec![Target::Function(get_function_ref(
                 "test",
@@ -890,7 +891,7 @@ class Foo:
             ScopeParent::TopLevel,
             create_location(6, 7, 6, 10),
         )
-        .with_decorator_callees(HashMap::from([(
+        .with_decorator_callees(small_map([(
             create_location(5, 2, 5, 11),
             vec![Target::Function(get_function_ref(
                 "test",
@@ -922,7 +923,7 @@ class Foo:
             ScopeParent::TopLevel,
             create_location(10, 7, 10, 10),
         )
-        .with_decorator_callees(HashMap::from([
+        .with_decorator_callees(small_map([
             (
                 create_location(8, 2, 8, 4),
                 vec![Target::Function(get_function_ref("test", "d1", context))],
@@ -950,7 +951,7 @@ class Foo:
             ScopeParent::TopLevel,
             create_location(3, 7, 3, 10),
         )
-        .with_fields(HashMap::from([(
+        .with_fields(small_map([(
             "__x".into(),
             PysaClassField {
                 type_: PysaType::from_class_type(context.answers_context.stdlib.int(), context),
@@ -979,7 +980,7 @@ class Foo:
             ScopeParent::TopLevel,
             create_location(2, 7, 2, 10),
         )
-        .with_fields(HashMap::from([
+        .with_fields(small_map([
             (
                 "__x".into(),
                 PysaClassField {

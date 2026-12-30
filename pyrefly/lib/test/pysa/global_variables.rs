@@ -5,11 +5,10 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-use std::collections::HashMap;
-
 use dupe::Dupe;
 use pretty_assertions::assert_eq;
 use ruff_python_ast::name::Name;
+use starlark_map::small_map::SmallMap;
 
 use crate::report::pysa::context::ModuleAnswersContext;
 use crate::report::pysa::context::ModuleContext;
@@ -23,6 +22,7 @@ use crate::test::pysa::utils::create_location;
 use crate::test::pysa::utils::create_state;
 use crate::test::pysa::utils::get_class;
 use crate::test::pysa::utils::get_handle_for_module_name;
+use crate::test::pysa::utils::small_map;
 
 fn create_global_variable(type_: Option<PysaType>, location: PysaLocation) -> GlobalVariable {
     GlobalVariable { type_, location }
@@ -31,7 +31,7 @@ fn create_global_variable(type_: Option<PysaType>, location: PysaLocation) -> Gl
 fn test_exported_global_variables(
     module_name: &str,
     python_code: &str,
-    create_expected_globals: &dyn Fn(&ModuleContext) -> HashMap<Name, GlobalVariable>,
+    create_expected_globals: &dyn Fn(&ModuleContext) -> SmallMap<Name, GlobalVariable>,
 ) {
     let state = create_state(module_name, python_code);
     let transaction = state.transaction();
@@ -83,7 +83,7 @@ exported_global_variables_testcase!(
 x: int = 42
 "#,
     &|context: &ModuleContext| {
-        HashMap::from([(
+        small_map([(
             "x".into(),
             create_global_variable(
                 Some(PysaType::from_class_type(
@@ -102,7 +102,7 @@ exported_global_variables_testcase!(
 y = "hello"
 "#,
     &|context: &ModuleContext| {
-        HashMap::from([(
+        small_map([(
             "y".into(),
             create_global_variable(
                 Some(PysaType::from_class_type(
@@ -121,7 +121,7 @@ exported_global_variables_testcase!(
 z = None
 "#,
     &|_: &ModuleContext| {
-        HashMap::from([(
+        small_map([(
             "z".into(),
             create_global_variable(Some(PysaType::none()), create_location(2, 1, 2, 2)),
         )])
@@ -136,7 +136,7 @@ b: str = "test"
 c = 3.14
 "#,
     &|context: &ModuleContext| {
-        HashMap::from([
+        small_map([
             (
                 "a".into(),
                 create_global_variable(
@@ -177,7 +177,7 @@ exported_global_variables_testcase!(
 x, y = 1, "hello"
 "#,
     &|context: &ModuleContext| {
-        HashMap::from([
+        small_map([
             (
                 "x".into(),
                 create_global_variable(
@@ -212,7 +212,7 @@ def my_function():
     return local_var
 "#,
     &|context: &ModuleContext| {
-        HashMap::from([(
+        small_map([(
             "global_var".into(),
             create_global_variable(
                 Some(PysaType::from_class_type(
@@ -234,7 +234,7 @@ class MyClass:
     class_attr = "not a global"
 "#,
     &|context: &ModuleContext| {
-        HashMap::from([(
+        small_map([(
             "global_var".into(),
             create_global_variable(
                 Some(PysaType::from_class_type(
@@ -254,7 +254,7 @@ counter = 0
 counter += 1
 "#,
     &|context: &ModuleContext| {
-        HashMap::from([(
+        small_map([(
             "counter".into(),
             create_global_variable(
                 Some(PysaType::from_class_type(
@@ -273,7 +273,7 @@ exported_global_variables_testcase!(
 import typing
 T = typing.TypeVar("T")
 "#,
-    &|_: &ModuleContext| { HashMap::new() },
+    &|_: &ModuleContext| { SmallMap::new() },
 );
 
 exported_global_variables_testcase!(
@@ -288,7 +288,7 @@ a = A()
 foo = a.foo
 "#,
     &|context: &ModuleContext| {
-        HashMap::from([(
+        small_map([(
             "a".into(),
             create_global_variable(
                 Some(PysaType::from_class(

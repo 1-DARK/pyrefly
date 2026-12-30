@@ -29,6 +29,7 @@ use ruff_python_ast::StmtFunctionDef;
 use ruff_python_ast::name::Name;
 use ruff_text_size::Ranged;
 use serde::Serialize;
+use starlark_map::small_map::SmallMap;
 
 use crate::alt::class::class_field::ClassField;
 use crate::alt::types::decorated_function::UndecoratedFunction;
@@ -240,8 +241,8 @@ pub(crate) struct FunctionDefinition {
     pub(crate) undecorated_signatures: Vec<FunctionSignature>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) captured_variables: Vec<CapturedVariableRef<FunctionRef>>,
-    #[serde(skip_serializing_if = "HashMap::is_empty")]
-    pub(crate) decorator_callees: HashMap<PysaLocation, Vec<Target<FunctionRef>>>,
+    #[serde(skip_serializing_if = "SmallMap::is_empty")]
+    pub(crate) decorator_callees: SmallMap<PysaLocation, Vec<Target<FunctionRef>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     /// If the method directly overrides a method in a parent class, we record that class.
     /// This is used for building overriding graphs.
@@ -294,7 +295,7 @@ impl FunctionDefinition {
     #[cfg(test)]
     pub(crate) fn with_decorator_callees(
         mut self,
-        decorator_callees: HashMap<PysaLocation, Vec<Target<FunctionRef>>>,
+        decorator_callees: SmallMap<PysaLocation, Vec<Target<FunctionRef>>>,
     ) -> Self {
         self.decorator_callees = decorator_callees;
         self
@@ -318,19 +319,19 @@ impl FunctionDefinition {
 
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct ModuleFunctionDefinitions<GenericFunctionDefinition>(
-    HashMap<FunctionId, GenericFunctionDefinition>,
+    SmallMap<FunctionId, GenericFunctionDefinition>,
 );
 
 impl<GenericFunctionDefinition> ModuleFunctionDefinitions<GenericFunctionDefinition> {
     pub(crate) fn new() -> Self {
-        ModuleFunctionDefinitions(HashMap::new())
+        ModuleFunctionDefinitions(SmallMap::new())
     }
 
     pub(crate) fn get(&self, function_id: &FunctionId) -> Option<&GenericFunctionDefinition> {
         self.0.get(function_id)
     }
 
-    pub(crate) fn as_map(&self) -> &HashMap<FunctionId, GenericFunctionDefinition> {
+    pub(crate) fn as_map(&self) -> &SmallMap<FunctionId, GenericFunctionDefinition> {
         &self.0
     }
 
@@ -820,11 +821,11 @@ impl<'a> FunctionNode<'a> {
     fn get_decorator_callees(
         &self,
         context: &ModuleContext,
-    ) -> HashMap<PysaLocation, Vec<Target<FunctionRef>>> {
+    ) -> SmallMap<PysaLocation, Vec<Target<FunctionRef>>> {
         if let Some(function_def) = self.get_define_stmt(&context.answers_context) {
             resolve_decorator_callees(&function_def.decorator_list, context)
         } else {
-            HashMap::new()
+            SmallMap::new()
         }
     }
 }

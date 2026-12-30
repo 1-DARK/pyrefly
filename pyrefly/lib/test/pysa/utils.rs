@@ -5,6 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use std::hash::Hash;
 use std::num::NonZeroU32;
 
 use dupe::Dupe;
@@ -14,6 +15,7 @@ use pyrefly_util::lined_buffer::DisplayPos;
 use pyrefly_util::lined_buffer::DisplayRange;
 use pyrefly_util::lined_buffer::LineNumber;
 use ruff_python_ast::name::Name;
+use starlark_map::small_map::SmallMap;
 
 use crate::binding::binding::KeyClass;
 use crate::report::pysa::class::ClassRef;
@@ -185,4 +187,11 @@ pub(crate) fn create_location(
             column: NonZeroU32::new(end_column).expect("Column must be greater than 0"),
         },
     })
+}
+
+/// A `SmallMap` of `entries`, in their order.
+pub(crate) fn small_map<K: Hash + Eq, V>(
+    entries: impl IntoIterator<Item = (K, V)>,
+) -> SmallMap<K, V> {
+    entries.into_iter().collect()
 }

@@ -5,21 +5,20 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-use std::collections::HashMap;
-use std::hash::BuildHasher;
 use std::hash::Hash;
 
-/// Collects all key-value pairs from the iterator into a HashMap,
+use starlark_map::small_map::SmallMap;
+
+/// Collects all key-value pairs from the iterator into a SmallMap, in the order of the iterator,
 /// but fails if there are duplicate keys.
-/// This is similar to `.collect::<HashMap<K, V>>()`.
-fn collect_no_duplicate_keys<K, V, S>(
+/// This is similar to `.collect::<SmallMap<K, V>>()`.
+fn collect_no_duplicate_keys<K, V>(
     mut iter: impl Iterator<Item = (K, V)>,
-) -> Result<HashMap<K, V, S>, ()>
+) -> Result<SmallMap<K, V>, ()>
 where
     K: Eq + Hash,
-    S: BuildHasher + Default,
 {
-    let result = HashMap::with_capacity_and_hasher(iter.size_hint().0, S::default());
+    let result = SmallMap::with_capacity(iter.size_hint().0);
     iter.try_fold(result, |mut result, (k, v)| {
         if result.insert(k, v).is_some() {
             Err(())
@@ -33,12 +32,10 @@ pub(crate) trait CollectNoDuplicateKeys {
     type Key;
     type Value;
 
-    /// Collects all key-value pairs from the iterator into a HashMap,
-    /// but fails if there are duplicate keys.
-    /// This is similar to `.collect::<HashMap<K, V>>()`.
-    fn collect_no_duplicate_keys<S: BuildHasher + Default>(
-        self,
-    ) -> Result<HashMap<Self::Key, Self::Value, S>, ()>
+    /// Collects all key-value pairs from the iterator into a SmallMap, in the order of the
+    /// iterator, but fails if there are duplicate keys.
+    /// This is similar to `.collect::<SmallMap<K, V>>()`.
+    fn collect_no_duplicate_keys(self) -> Result<SmallMap<Self::Key, Self::Value>, ()>
     where
         Self::Key: Eq + Hash;
 }
@@ -50,9 +47,7 @@ where
 {
     type Key = K;
     type Value = V;
-    fn collect_no_duplicate_keys<S: BuildHasher + Default>(
-        self,
-    ) -> Result<HashMap<Self::Key, Self::Value, S>, ()> {
+    fn collect_no_duplicate_keys(self) -> Result<SmallMap<Self::Key, Self::Value>, ()> {
         collect_no_duplicate_keys(self)
     }
 }

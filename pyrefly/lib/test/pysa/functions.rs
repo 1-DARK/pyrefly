@@ -15,6 +15,7 @@ use pyrefly_types::callable::ParamList;
 use pyrefly_types::callable::Required;
 use pyrefly_types::class::ClassType;
 use ruff_python_ast::name::Name;
+use starlark_map::small_map::SmallMap;
 
 use crate::report::pysa::call_graph::Target;
 use crate::report::pysa::class::ClassId;
@@ -44,6 +45,7 @@ use crate::test::pysa::utils::get_function_ref;
 use crate::test::pysa::utils::get_handle_for_module_name;
 use crate::test::pysa::utils::get_method_ref;
 use crate::test::pysa::utils::get_property_setter_ref;
+use crate::test::pysa::utils::small_map;
 
 fn create_function_definition(
     name: &str,
@@ -66,7 +68,7 @@ fn create_function_definition(
         },
         undecorated_signatures,
         captured_variables: Vec::new(),
-        decorator_callees: HashMap::new(),
+        decorator_callees: SmallMap::new(),
         overridden_base_method: None,
     }
 }
@@ -484,7 +486,7 @@ class MyClass:
             )
             .with_is_property_setter(true)
             .with_defining_class(get_class_ref("test", "MyClass", context))
-            .with_decorator_callees(HashMap::from([(
+            .with_decorator_callees(small_map([(
                 create_location(6, 6, 6, 16),
                 vec![Target::Overrides(get_method_ref(
                     "builtins", "property", "setter", context,
@@ -581,7 +583,7 @@ def foo(x: int) -> int:
                     PysaType::from_class_type(context.answers_context.stdlib.int(), context),
                 )],
             )
-            .with_decorator_callees(HashMap::from([(
+            .with_decorator_callees(small_map([(
                 create_location(7, 2, 7, 11),
                 vec![Target::Function(get_function_ref(
                     "test",
@@ -664,7 +666,7 @@ def foo(x: int) -> int:
                     PysaType::from_class_type(context.answers_context.stdlib.int(), context),
                 )],
             )
-            .with_decorator_callees(HashMap::from([(
+            .with_decorator_callees(small_map([(
                 create_location(7, 2, 7, 11),
                 vec![Target::Function(get_function_ref(
                     "test",
@@ -751,7 +753,7 @@ def foo(x: int) -> int:
                     PysaType::from_class_type(context.answers_context.stdlib.int(), context),
                 )],
             )
-            .with_decorator_callees(HashMap::from([
+            .with_decorator_callees(small_map([
                 (
                     create_location(10, 2, 10, 4),
                     vec![Target::Function(get_function_ref("test", "d1", context))],
@@ -1778,7 +1780,7 @@ class B(A):
             .with_is_property_getter(true)
             .with_is_stub(true)
             .with_defining_class(get_class_ref("test", "A", context))
-            .with_decorator_callees(HashMap::from([(
+            .with_decorator_callees(small_map([(
                 create_location(6, 6, 6, 20),
                 vec![Target::Function(abstractmethod_ref.clone())],
             )]))
@@ -1811,7 +1813,7 @@ class B(A):
             .with_is_property_setter(true)
             .with_is_stub(true)
             .with_defining_class(get_class_ref("test", "A", context))
-            .with_decorator_callees(HashMap::from([
+            .with_decorator_callees(small_map([
                 (
                     create_location(10, 6, 10, 24),
                     vec![Target::Overrides(get_method_ref(
@@ -1873,7 +1875,7 @@ class B(A):
             )
             .with_is_property_setter(true)
             .with_defining_class(get_class_ref("test", "B", context))
-            .with_decorator_callees(HashMap::from([(
+            .with_decorator_callees(small_map([(
                 create_location(20, 6, 20, 24),
                 vec![Target::Overrides(get_method_ref(
                     "builtins", "property", "setter", context,
