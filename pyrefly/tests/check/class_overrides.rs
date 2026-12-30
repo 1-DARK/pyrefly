@@ -3734,3 +3734,141 @@ class Child(Parent):
     x = A()
     "#,
 );
+
+testcase!(
+    test_override_nested_config_and_meta_classes,
+    r#"
+cond: bool = True
+
+class BaseConfig:
+    coerce = False
+
+class Model:
+    Config: type[BaseConfig] = BaseConfig
+
+class A(Model):
+    class Config:
+        strict = "filter"
+
+class B(A):
+    class Config:
+        coerce = True
+
+class ConditionalFromModel(Model):
+    if cond:
+        class Config:
+            strict = "filter"
+    else:
+        class Config:
+            coerce = True
+
+class ConditionalFromA(A):
+    if cond:
+        class Config:
+            strict = "filter"
+    else:
+        class Config:
+            coerce = True
+
+class SingleBranchConditional(A):
+    if cond:
+        class Config:
+            coerce = True
+
+class ParentMeta:
+    class Meta:
+        abstract = True
+
+class ChildMeta(ParentMeta):
+    class Meta:
+        verbose_name = "Child"
+
+class OtherMeta:
+    x = 1
+
+class AliasMeta(ParentMeta):
+    Meta = OtherMeta
+
+class OptionalMetaParent:
+    Meta: type | None = None
+
+class OptionalMetaChild(OptionalMetaParent):
+    class Meta:
+        abstract = True
+
+class OptionalConfigParent:
+    Config: type[BaseConfig] | None = None
+
+class OptionalConfigChild(OptionalConfigParent):
+    class Config:
+        coerce = True
+
+class Mixin1:
+    class Config:
+        a = 1
+    class Meta:
+        a = 1
+
+class Mixin2:
+    class Config:
+        b = 2
+    class Meta:
+        b = 2
+
+class Combined(Mixin1, Mixin2):
+    pass
+
+class CombinedWithBase(Model, Mixin1):
+    pass
+"#,
+);
+
+testcase!(
+    test_override_nested_class_exemption_scoped,
+    r#"
+class Parent:
+    class Inner: ...
+    class Config: ...
+    class Meta: ...
+
+class Child(Parent):
+    class Inner: ...  # E: overrides parent class `Parent` in an inconsistent manner
+    Config: int = 1  # E: overrides parent class `Parent` in an inconsistent manner
+    Meta: int = 1  # E: overrides parent class `Parent` in an inconsistent manner
+
+class AttrParent:
+    Config: int = 1
+    Meta: int = 1
+
+class AttrChild(AttrParent):
+    Config: str = "a"  # E: overrides parent class `AttrParent` in an inconsistent manner
+    Meta: str = "a"  # E: overrides parent class `AttrParent` in an inconsistent manner
+
+class IntConfigChild(AttrParent):
+    class Config: ...  # E: overrides parent class `AttrParent` in an inconsistent manner
+
+class OptionalIntMetaParent:
+    Meta: int | None = None
+
+class OptionalIntMetaChild(OptionalIntMetaParent):
+    class Meta: ...  # E: overrides parent class `OptionalIntMetaParent` in an inconsistent manner
+
+class WidenedOptionalMetaChild(Parent):
+    Meta: type | None = None  # E: overrides parent class `Parent` in an inconsistent manner
+
+class MixinInt:
+    Config: int = 1
+
+class MixinStr:
+    Config: str = "a"
+
+class MixinClass:
+    class Config: ...
+
+class BadCombined(MixinInt, MixinStr):  # E: Field `Config` has inconsistent types inherited from multiple base classes
+    pass
+
+class BadMixedCombined(MixinInt, MixinClass):  # E: Field `Config` has inconsistent types inherited from multiple base classes
+    pass
+"#,
+);
