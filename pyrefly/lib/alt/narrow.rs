@@ -196,7 +196,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 // If is_subset_eq checks succeed in both directions, we typically want to
                 // return `right`, which corresponds to more recently encountered type info.
                 // The exception is that, for callables, it's common to intersect a callable
-                // with `(...) -> object` via `builtins.callable`, so we return the original
+                // with `(...) -> Any` via `builtins.callable`, so we return the original
                 // callable type.
                 left.clone()
             } else if right.is_any() {
@@ -813,10 +813,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 return op;
             }
         }
-        let is_builtin_callable = matches!(
-            func_ty.callee_kind(self),
-            Some(CalleeKind::Function(kind)) if kind.is(KnownFunction::Callable)
-        );
         let CallTargetLookup::Ok(call_target) = self.as_call_target(func_ty) else {
             return None;
         };
@@ -837,13 +833,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             )
             .ty;
         match ret {
-            // `callable` is annotated as `TypeIs[Callable[..., object]]` which is
-            // too conservative and prone to false positives, see
-            // https://github.com/pyrefly-org/pyrefly/issues/911
-            Type::TypeIs(_) if is_builtin_callable => Some(AtomicNarrowOp::TypeIs(
-                self.heap.mk_callable_ellipsis(self.heap.mk_any_implicit()),
-                args.clone(),
-            )),
             Type::TypeIs(t) => Some(AtomicNarrowOp::TypeIs(*t, args.clone())),
             Type::TypeGuard(t) => Some(AtomicNarrowOp::TypeGuard(*t, args.clone())),
             _ => None,

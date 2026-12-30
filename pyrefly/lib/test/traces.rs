@@ -165,7 +165,7 @@ expected type: str
 type: dict[str, object]
 
 `d["a"]`
-type: (...) -> Unknown
+type: (...) -> Any
 
 `"a"`
 type: Literal['a']
