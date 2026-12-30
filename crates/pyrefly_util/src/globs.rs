@@ -674,9 +674,16 @@ impl Globs {
                 Self::should_skip_walk_error(filter, err, path)
             }
             ignore::Error::Loop { child, .. } => Self::should_skip_path_error(filter, child),
-            // Ignore broken symlinks for files unrelated to Python.
-            ignore::Error::Io(_) => path.is_some_and(|path| {
+            // Ignore unreadable directories, and broken symlinks for files unrelated to Python.
+            ignore::Error::Io(err) => path.is_some_and(|path| {
                 if Self::should_skip_path_error(filter, path) {
+                    return true;
+                }
+                if err.kind() == std::io::ErrorKind::PermissionDenied && path.is_dir() {
+                    warn!(
+                        "Skipping unreadable directory when walking project files: `{}`",
+                        path.display(),
+                    );
                     return true;
                 }
                 if Glob::is_python_extension(path.extension()) {
@@ -2574,7 +2581,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn test_unreadable_directory() {
+    fn test_unreadable_directory_is_skipped() {
         use std::os::unix::fs::PermissionsExt;
 
         let tempdir = tempfile::tempdir().unwrap();
@@ -2608,16 +2615,14 @@ mod tests {
             )
         };
 
-        let (all, limited) = files(vec!["denied".to_owned()]);
-        assert_eq!(all.unwrap(), vec![root.join("ok.py")]);
-        assert_eq!(limited.unwrap(), vec![root.join("ok.py")]);
-
-        // TODO: One directory that cannot be read stops the whole walk, even if its contents are
-        // excluded.
-        for excludes in [vec![], vec!["denied/**".to_owned()]] {
+        for excludes in [
+            vec![],
+            vec!["denied".to_owned()],
+            vec!["denied/**".to_owned()],
+        ] {
             let (all, limited) = files(excludes);
-            assert!(all.is_err());
-            assert!(limited.is_err());
+            assert_eq!(all.unwrap(), vec![root.join("ok.py")]);
+            assert_eq!(limited.unwrap(), vec![root.join("ok.py")]);
         }
 
         std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0o755)).unwrap();
