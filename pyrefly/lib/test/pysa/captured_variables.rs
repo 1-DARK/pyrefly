@@ -188,6 +188,141 @@ def outer(funcs: list):
     HashMap::new(),
 );
 
+// A function defined after a loop reads the value that the loop's join gives.
+exported_captured_variables_testcase!(
+    test_export_capture_through_loop,
+    r#"
+def foo(xs):
+    x = 0
+    for _ in xs:
+        x = 1
+    def inner():
+        print(x)
+"#,
+    HashMap::from([(
+        "inner".into(),
+        vec![(create_captured_variable("x"), "test.foo")]
+    ),]),
+);
+
+// A function defined in a loop reads the value of a name where it is defined, after a write to an
+// attribute of the name.
+exported_captured_variables_testcase!(
+    test_export_capture_through_attribute_write,
+    r#"
+def foo(x):
+    x.y = 1
+    for _ in range(3):
+        def inner():
+            print(x)
+"#,
+    HashMap::from([(
+        "inner".into(),
+        vec![(create_captured_variable("x"), "test.foo")]
+    ),]),
+);
+
+// A class body reads the value of a name where it is defined, after writes to an attribute and an
+// item of the name.
+exported_captured_variables_testcase!(
+    test_export_class_body_capture_through_attribute_and_item_writes,
+    r#"
+def foo(x, y):
+    x.z = 1
+    y[0] = 1
+    class Bar:
+        a = x
+        b = y
+"#,
+    HashMap::from([(
+        "$class_toplevel".into(),
+        vec![
+            (create_captured_variable("x"), "test.foo"),
+            (create_captured_variable("y"), "test.foo"),
+        ]
+    ),]),
+);
+
+// A definition under `nonlocal` defines the variable of the function that owns it, so a read that
+// reaches both it and a definition in the owner captures the variable from the owner.
+exported_captured_variables_testcase!(
+    test_export_capture_assigned_under_nonlocal,
+    r#"
+def foo(x=None):
+    def bar():
+        nonlocal x
+        if x is None:
+            x = 1
+        def baz():
+            return x
+        return baz
+    return bar
+"#,
+    HashMap::from([
+        (
+            "bar".into(),
+            vec![(create_captured_variable("x"), "test.foo")]
+        ),
+        (
+            "baz".into(),
+            vec![(create_captured_variable("x"), "test.foo")]
+        ),
+    ]),
+);
+
+// The same, with the walk reaching the definition under `nonlocal` after the owner's.
+exported_captured_variables_testcase!(
+    test_export_capture_assigned_under_nonlocal_on_later_branch,
+    r#"
+def foo(x=None):
+    def bar():
+        nonlocal x
+        if x is not None:
+            pass
+        else:
+            x = 1
+        def baz():
+            return x
+        return baz
+    return bar
+"#,
+    HashMap::from([
+        (
+            "bar".into(),
+            vec![(create_captured_variable("x"), "test.foo")]
+        ),
+        (
+            "baz".into(),
+            vec![(create_captured_variable("x"), "test.foo")]
+        ),
+    ]),
+);
+
+// A read sees its definition through any number of narrows.
+exported_captured_variables_testcase!(
+    test_export_capture_through_many_narrows,
+    r#"
+def foo(x: int | None):
+    if x is not None:
+        if x is not None:
+            if x is not None:
+                if x is not None:
+                    if x is not None:
+                        if x is not None:
+                            if x is not None:
+                                if x is not None:
+                                    if x is not None:
+                                        if x is not None:
+                                            if x is not None:
+                                                def inner():
+                                                    print(x)
+"#,
+    HashMap::from([(
+        "inner".into(),
+        vec![(create_captured_variable("x"), "test.foo")]
+    ),]),
+);
+
 exported_captured_variables_testcase!(
     test_export_capture_parameter,
     r#"
@@ -421,6 +556,32 @@ def reader():
             vec![(create_captured_variable("g"), "test.__top_level__")]
         ),
     ]),
+);
+
+// The owner `foo` binds `x` with a `for` loop, and each class body writes `x` under `nonlocal`.
+// Every definition of `x` belongs to `foo`, so `inner`, whose read reaches both writes, captures
+// `x` from `foo`.
+exported_captured_variables_testcase!(
+    test_export_capture_nonlocal_in_class_bodies_with_owner_bound_by_loop,
+    r#"
+def foo(xs, c):
+    for x in xs:
+        pass
+    if c:
+        class A:
+            nonlocal x
+            x = 1
+    else:
+        class B:
+            nonlocal x
+            x = 2
+    def inner():
+        print(x)
+"#,
+    HashMap::from([(
+        "inner".into(),
+        vec![(create_captured_variable("x"), "test.foo")]
+    )]),
 );
 
 // The captured variables of a function are written in the order of their first reads, not in the

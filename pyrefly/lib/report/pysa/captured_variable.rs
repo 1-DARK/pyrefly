@@ -6,23 +6,26 @@
  */
 
 use std::collections::HashMap;
+use std::ops::ControlFlow;
 
 use pyrefly_graph::index::Idx;
 use pyrefly_python::ast::Ast;
 use pyrefly_python::short_identifier::ShortIdentifier;
+use ruff_python_ast::AnyNodeRef;
 use ruff_python_ast::Expr;
 use ruff_python_ast::ExprName;
 use ruff_python_ast::Stmt;
 use ruff_python_ast::StmtFunctionDef;
 use ruff_python_ast::name::Name;
+use ruff_text_size::Ranged;
+use ruff_text_size::TextRange;
 use serde::Serialize;
 use starlark_map::Hashed;
 use starlark_map::small_map::SmallMap;
 use starlark_map::small_set::SmallSet;
 
-use crate::binding::binding::Binding;
 use crate::binding::binding::Key;
-use crate::binding::binding::ReadKind;
+use crate::binding::use_def::UseDefWalk;
 use crate::report::pysa::ast_visitor::AstScopedVisitor;
 use crate::report::pysa::ast_visitor::ExportClassDecorators;
 use crate::report::pysa::ast_visitor::ExportDefaultArguments;
@@ -99,6 +102,13 @@ struct DefinitionToFunctionMapVisitor<'a> {
     /// The names that each function declares `global`, whose definitions in it define the
     /// module's globals.
     global_names: HashMap<FunctionRef, SmallSet<Name>>,
+    /// The names that each function declares `nonlocal`, which capture the variable of a function
+    /// that the function is nested in.
+    nonlocal_names: HashMap<FunctionRef, SmallSet<Name>>,
+    /// The definitions of names that their function declares `nonlocal`, each with the function.
+    /// They define the variable of the function that owns it, which
+    /// `build_definition_to_function_map` finds from the binder.
+    nonlocal_definitions: Vec<(Idx<Key>, FunctionRef)>,
     module_context: &'a ModuleContext<'a>,
 }
 
@@ -119,6 +129,14 @@ impl<'a> DefinitionToFunctionMapVisitor<'a> {
             .key_to_idx_hashed_opt(Hashed::new(&key))
             && let Some(current_function) = self.current_function(scopes)
         {
+            if self
+                .nonlocal_names
+                .get(&current_function)
+                .is_some_and(|names| names.contains(name))
+            {
+                self.nonlocal_definitions.push((idx, current_function));
+                return;
+            }
             let defining_function = if self
                 .global_names
                 .get(&current_function)
@@ -163,10 +181,19 @@ impl<'a> AstScopedVisitor for DefinitionToFunctionMapVisitor<'a> {
             }
             Stmt::AnnAssign(x) => self.bind_assign_target(&x.target, scopes),
             Stmt::AugAssign(x) => self.bind_assign_target(&x.target, scopes),
-            // A `global` declaration precedes every definition of its names in the function.
+            // A `global` or `nonlocal` declaration precedes every definition of its names in the
+            // function.
             Stmt::Global(x) => {
                 if let Some(current_function) = self.current_function(scopes) {
                     self.global_names
+                        .entry(current_function)
+                        .or_default()
+                        .extend(x.names.iter().map(|name| name.id.clone()));
+                }
+            }
+            Stmt::Nonlocal(x) => {
+                if let Some(current_function) = self.current_function(scopes) {
+                    self.nonlocal_names
                         .entry(current_function)
                         .or_default()
                         .extend(x.names.iter().map(|name| name.id.clone()));
@@ -210,10 +237,62 @@ fn build_definition_to_function_map(context: &ModuleContext) -> HashMap<Idx<Key>
     let mut visitor = DefinitionToFunctionMapVisitor {
         definition_to_function_map: &mut definition_to_function_map,
         global_names: HashMap::new(),
+        nonlocal_names: HashMap::new(),
+        nonlocal_definitions: Vec::new(),
         module_context: context,
     };
     visit_module_ast(&mut visitor, context);
+
+    // A definition under `nonlocal` defines the variable of the function that owns it, so that
+    // every definition of a variable maps to one function. The binder records the variable's first
+    // definition, of any kind, which is in the owner.
+    let bindings = context.answers_context.bindings();
+    for (definition, function) in visitor.nonlocal_definitions {
+        let owner = bindings
+            .scoped_name_of(bindings.idx_to_key(definition).range())
+            .and_then(|scoped_name| owning_function(context, scoped_name.first))
+            // A `nonlocal` declaration that captures no variable is an error, which leaves the
+            // definitions under it to the function that declares it.
+            .unwrap_or(function);
+        assert!(
+            definition_to_function_map
+                .insert(definition, owner)
+                .is_none(),
+            "Found multiple definitions for {definition:?}",
+        );
+    }
     definition_to_function_map
+}
+
+/// The function whose parameters or body hold the definition at `range`.
+fn owning_function(context: &ModuleContext, range: TextRange) -> Option<FunctionRef> {
+    Ast::locate_node(&context.answers_context.ast, range.start())
+        .into_iter()
+        .find_map(|node| match node {
+            AnyNodeRef::StmtFunctionDef(function_def)
+                if function_def
+                    .parameters
+                    .iter()
+                    .any(|parameter| parameter.name().range() == range)
+                    || function_def
+                        .body
+                        .iter()
+                        .any(|stmt| stmt.range().contains_range(range)) =>
+            {
+                Some(function_def)
+            }
+            _ => None,
+        })
+        .and_then(|function_def| {
+            context
+                .resolver
+                .current_module_solutions()
+                .module_index
+                .get_function_ref_by_short_identifier(
+                    ShortIdentifier::new(&function_def.name),
+                    false,
+                )
+        })
 }
 
 struct CapturedVariableVisitor<'a> {
@@ -222,101 +301,52 @@ struct CapturedVariableVisitor<'a> {
     definition_to_function_map: &'a HashMap<Idx<Key>, FunctionRef>,
     module_context: &'a ModuleContext<'a>,
     current_exported_function: Option<FunctionRef>,
+    /// One use-def walk for the module, whose records of long chains every read shares.
+    walk: UseDefWalk<'a>,
 }
 
 impl<'a> CapturedVariableVisitor<'a> {
-    fn check_capture(&mut self, definition: Option<FunctionRef>, name: &Name) {
-        if let Some(definition) = definition
-            && let Some(current_function) = &self.current_exported_function
-            && definition != *current_function
+    /// Records that the current function captures `name` from each function that defines one of
+    /// the definitions that reach `idx` (see `UseDefWalk::walk`). The walk passes a `nonlocal` or
+    /// `global` name to the definitions that it captures.
+    fn check_captures(&mut self, idx: Idx<Key>, name: &Name) {
+        let definition_to_function_map = self.definition_to_function_map;
+        let mut definitions: Vec<&FunctionRef> = Vec::new();
+        let _ = self.walk.walk(idx, |end| {
+            if let Some(definition) = definition_to_function_map.get(&end)
+                && !definitions.contains(&definition)
+            {
+                definitions.push(definition);
+            }
+            ControlFlow::Continue(())
+        });
+        debug_assert!(
+            definitions
+                .iter()
+                .filter(|definition| Some(**definition) != self.current_exported_function.as_ref())
+                .count()
+                <= 1,
+            "The definitions of a captured variable `{name}` map to one function"
+        );
+        for definition in definitions {
+            self.check_capture(definition, name);
+        }
+    }
+
+    fn check_capture(&mut self, definition: &FunctionRef, name: &Name) {
+        if let Some(current_function) = &self.current_exported_function
+            && definition != current_function
             && !matches!(definition.function_id, FunctionId::ClassTopLevel { .. })
         {
             let capture = if definition.function_id == FunctionId::ModuleTopLevel {
                 CaptureKind::Global
             } else {
-                CaptureKind::Local(definition)
+                CaptureKind::Local(definition.clone())
             };
             self.captured_variables
                 .entry(current_function.clone())
                 .or_default()
                 .insert(name.clone(), capture);
-        }
-    }
-
-    /// The function defining what the read of a name at `read` reads.
-    fn get_definition_from_read(&self, read: ShortIdentifier) -> Option<FunctionRef> {
-        let entry = self.module_context.answers_context.bindings().read(read)?;
-        match entry.kind {
-            ReadKind::Plain => self.get_definition_from_idx(
-                entry.target,
-                /* seen */ SmallSet::new(),
-                /* depth */ 0,
-            ),
-            ReadKind::Promoted | ReadKind::FirstUse | ReadKind::Computed => {
-                self.get_definition_from_forward(entry.target)
-            }
-        }
-    }
-
-    /// The function defining what the key `key` forwards to.
-    fn get_definition_from_usage(&self, key: Key) -> Option<FunctionRef> {
-        let idx = self
-            .module_context
-            .answers_context
-            .bindings()
-            .key_to_idx_hashed_opt(Hashed::new(&key))?;
-        self.get_definition_from_forward(idx)
-    }
-
-    fn get_definition_from_forward(&self, idx: Idx<Key>) -> Option<FunctionRef> {
-        let binding = self.module_context.answers_context.bindings().get(idx);
-        let definition_idx = binding.forward_target()?;
-        self.get_definition_from_idx(
-            definition_idx,
-            /* seen */ SmallSet::new(),
-            /* depth */ 0,
-        )
-    }
-
-    fn get_definition_from_idx(
-        &self,
-        idx: Idx<Key>,
-        mut seen: SmallSet<Idx<Key>>,
-        mut depth: u32,
-    ) -> Option<FunctionRef> {
-        if let Some(function_ref) = self.definition_to_function_map.get(&idx) {
-            return Some(function_ref.clone());
-        }
-
-        // Avoid cycles in bindings.
-        if seen.contains(&idx) {
-            return None;
-        }
-        seen.insert(idx);
-
-        // Avoid a bottleneck with very deep AST nodes.
-        if depth >= 10 {
-            return None;
-        }
-        depth += 1;
-
-        let binding = self.module_context.answers_context.bindings().get(idx);
-        match binding {
-            Binding::Narrow(idx, _, _) => self.get_definition_from_idx(*idx, seen, depth),
-            binding if let Some(idx) = binding.forward_target() => {
-                self.get_definition_from_idx(idx, seen, depth)
-            }
-            Binding::Phi(_, branches, _) => {
-                for branch in branches {
-                    if let Some(function_ref) =
-                        self.get_definition_from_idx(branch.value_key, seen.clone(), depth)
-                    {
-                        return Some(function_ref);
-                    }
-                }
-                None
-            }
-            _ => None,
         }
     }
 }
@@ -341,14 +371,14 @@ impl<'a> AstScopedVisitor for CapturedVariableVisitor<'a> {
             return;
         }
 
-        match expr {
-            Expr::Name(x) => {
-                self.check_capture(
-                    self.get_definition_from_read(ShortIdentifier::expr_name(x)),
-                    x.id(),
-                );
-            }
-            _ => (),
+        if let Expr::Name(x) = expr
+            && let Some(target) = self
+                .module_context
+                .answers_context
+                .bindings()
+                .read_target(ShortIdentifier::expr_name(x))
+        {
+            self.check_captures(target, x.id());
         }
     }
 
@@ -357,28 +387,22 @@ impl<'a> AstScopedVisitor for CapturedVariableVisitor<'a> {
             return;
         }
 
-        match stmt {
-            Stmt::Nonlocal(nonlocal) => {
-                for identifier in &nonlocal.names {
-                    self.check_capture(
-                        self.get_definition_from_usage(Key::MutableCapture(ShortIdentifier::new(
-                            identifier,
-                        ))),
-                        identifier.id(),
-                    );
-                }
+        let names = match stmt {
+            Stmt::Nonlocal(nonlocal) => &nonlocal.names,
+            Stmt::Global(global) => &global.names,
+            _ => return,
+        };
+        for identifier in names {
+            if let Some(idx) = self
+                .module_context
+                .answers_context
+                .bindings()
+                .key_to_idx_hashed_opt(Hashed::new(&Key::MutableCapture(ShortIdentifier::new(
+                    identifier,
+                ))))
+            {
+                self.check_captures(idx, identifier.id());
             }
-            Stmt::Global(global) => {
-                for identifier in &global.names {
-                    self.check_capture(
-                        self.get_definition_from_usage(Key::MutableCapture(ShortIdentifier::new(
-                            identifier,
-                        ))),
-                        identifier.id(),
-                    );
-                }
-            }
-            _ => (),
         }
     }
 
@@ -397,6 +421,7 @@ pub(crate) fn collect_captured_variables_for_module(
         definition_to_function_map: &definition_to_function_map,
         module_context: context,
         current_exported_function: None,
+        walk: context.answers_context.bindings().use_def(),
     };
     visit_module_ast(&mut visitor, context);
     ModuleCapturedVariables(captured_variables)
