@@ -207,6 +207,31 @@ assert_type(f(1), str)
 );
 
 testcase!(
+    test_overlapping_overload_keeps_source_numbers,
+    TestEnv::new().enable_overlapping_overload_error(),
+    r#"
+from typing import Any, overload
+from missing import Foo  # E: Cannot find module `missing`
+
+@overload
+def bar(x: Foo) -> str: ...
+@overload
+def bar(x: int) -> int: ...
+@overload
+def bar(x: bool) -> str: ...  # E: Overload 3 is shadowed by overload 2
+def bar(x: Any) -> Any: ...
+
+@overload
+def baz(x: bool) -> str: ...  # E: Overload 1 overlaps overload 3 with an incompatible return type
+@overload
+def baz(x: Foo) -> str: ...
+@overload
+def baz(x: int) -> int: ...
+def baz(x: Any) -> Any: ...
+"#,
+);
+
+testcase!(
     test_overlapping_overload_variadic_priority,
     TestEnv::new()
         .with_error(ErrorKind::OverlappingOverload, Severity::Error)

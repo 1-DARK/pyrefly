@@ -11,7 +11,6 @@
 
 use pyrefly_python::dunder;
 use pyrefly_types::callable::Param;
-use pyrefly_types::callable::Params;
 use pyrefly_types::callable::Required;
 use pyrefly_types::known_class::KnownClass;
 use pyrefly_types::type_var::Restriction;
@@ -28,49 +27,25 @@ use crate::solver::subset::all;
 use crate::solver::subset::any;
 use crate::solver::type_order::TypeOrder;
 
-/// The class of a proven common overload call.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum OverloadInputOverlap {
-    Regular,
-    EmptyVariadic,
+/// Comparisons between signatures of one overload set.
+pub(crate) struct OverloadChecks<'a, Ans: LookupAnswer> {
+    solver: &'a Solver,
+    order: TypeOrder<'a, Ans>,
 }
 
-impl Solver {
-    /// Check coverage without treating open TypedDict payload subtyping as literal-keyword coverage.
-    pub(crate) fn overload_inputs_covered<Ans: LookupAnswer>(
-        &self,
-        first: &Params,
-        second: &Params,
-        type_order: TypeOrder<Ans>,
-    ) -> bool {
-        let (Params::List(first), Params::List(second)) = (first, second) else {
-            return false;
-        };
-        self.subset(type_order)
-            .covers_overload_param_lists(first.items(), second.items())
+impl<'a, Ans: LookupAnswer> OverloadChecks<'a, Ans> {
+    pub(crate) fn new(solver: &'a Solver, order: TypeOrder<'a, Ans>) -> Self {
+        Self { solver, order }
     }
 
-    /// Conservatively check for common finite calls using ordinary type comparison.
-    pub(crate) fn overload_inputs_overlap<Ans: LookupAnswer>(
-        &self,
-        first: &Params,
-        second: &Params,
-        type_order: TypeOrder<Ans>,
-    ) -> Option<OverloadInputOverlap> {
-        let (Params::List(first), Params::List(second)) = (first, second) else {
-            return None;
-        };
-        self.subset(type_order)
-            .overlaps_param_lists(first.items(), second.items())
+    pub(crate) fn covers(&mut self, earlier: &[Param], later: &[Param]) -> bool {
+        let mut subset = self.solver.subset(self.order);
+        subset.covers_overload_param_lists(earlier, later)
     }
-}
 
-impl<Ans: LookupAnswer> Subset<'_, '_, Ans> {
-    /// Prove overlap using finite calls that omit defaults and variadic arguments. Each witness
-    /// is lowered from one signature alone; `compare_param_list` owns all matching between them.
-    /// Calls needing optional arguments or additional required keywords from both signatures can
-    /// be missed. Unpacked variadics are left unchecked.
-    pub(crate) fn overlaps_param_lists(
+    /// Try each way to pass one signature's required arguments to the other. Calls needing
+    /// optional arguments or additional required keywords from both signatures can be missed.
+    pub(crate) fn overlap(
         &mut self,
         first: &[Param],
         second: &[Param],
@@ -82,7 +57,8 @@ impl<Ans: LookupAnswer> Subset<'_, '_, Ans> {
         {
             return None;
         }
-        let types = first
+        let mut subset = self.solver.subset(self.order);
+        let reachable = first
             .iter()
             .chain(second)
             .map(Param::as_type)
@@ -123,7 +99,7 @@ impl<Ans: LookupAnswer> Subset<'_, '_, Ans> {
                     .collect::<Vec<_>>();
                 // Required-only witnesses without unpacked parameters make shape matching type-independent.
                 // Reject impossible bindings before probing potentially expensive input types.
-                if self
+                if subset
                     .compare_param_list(
                         accepts,
                         &witness,
@@ -134,22 +110,39 @@ impl<Ans: LookupAnswer> Subset<'_, '_, Ans> {
                 {
                     continue;
                 }
-                if self.probe_reachable(&types, |me| {
+                if subset.probe_reachable(&reachable, |me| {
                     me.compare_param_list(
                         accepts,
                         &witness,
                         ParamListCheck::LiteralCalls,
-                        Self::is_overlapping_type,
+                        Subset::is_overlapping_type,
                     )
                     .map_err(|e| e.error)
                 }) {
-                    return Some(self.classify_variadic_overlap(first, second));
+                    return Some(subset.classify_variadic_overlap(first, second));
                 }
             }
         }
         None
     }
 
+    /// Earlier returns must be assignable to later ones, not the other way around.
+    pub(crate) fn return_subset(&mut self, got: &Type, want: &Type) -> bool {
+        self.solver
+            .subset(self.order)
+            .is_subset_eq(got, want)
+            .is_ok()
+    }
+}
+
+/// The class of a proven common overload call.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum OverloadInputOverlap {
+    Regular,
+    EmptyVariadic,
+}
+
+impl<Ans: LookupAnswer> Subset<'_, '_, Ans> {
     /// With matching fixed contracts, comparable tail types establish nonempty-tail overlap.
     /// Otherwise the existing empty-tail witness is lower-confidence evidence, not proof that
     /// every nonempty call is impossible.

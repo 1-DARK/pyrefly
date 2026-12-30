@@ -109,9 +109,23 @@ use crate::error::collector::ErrorCollector;
 use crate::error::context::TypeCheckContext;
 use crate::error::context::TypeCheckKind;
 use crate::error::style::ErrorStyle;
+use crate::solver::overlap::OverloadChecks;
 use crate::solver::overlap::OverloadInputOverlap;
 use crate::solver::solver::QuantifiedHandle;
 use crate::solver::solver::SubsetError;
+
+/// A concrete signature eligible for overlap checks. Its number is the one in
+/// the source, including any signatures we couldn't check.
+struct OverloadSignature<'a> {
+    number: usize,
+    range: TextRange,
+    function: &'a Function,
+    tparams: Option<&'a TParams>,
+    params: &'a [Param],
+    can_shadow: bool,
+    check_return: bool,
+    is_descriptor: bool,
+}
 
 /// Extract a display string for numeric default values whose types don't preserve
 /// the source spelling. This preserves both values that lose precision in the
@@ -2957,125 +2971,166 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         signatures: &Vec1<(TextRange, OverloadType)>,
         errors: &ErrorCollector,
     ) {
-        if errors.is_active() && self.base_errors().is_active() && self.overload_check_required() {
-            for (later_index, (range, later)) in signatures.iter().enumerate().skip(1) {
-                let earlier = || signatures.iter().take(later_index).enumerate();
-                if let Some((earlier_index, _)) =
-                    earlier().find(|(_, (_, earlier))| self.overload_shadows(earlier, later))
-                {
-                    self.error(
-                        errors,
-                        *range,
-                        ErrorKind::OverlappingOverload,
-                        format!(
-                            "Overload {} is shadowed by overload {}",
-                            later_index + 1,
-                            earlier_index + 1,
-                        ),
-                    );
-                } else {
-                    let mut empty_overlap = None;
-                    let overlap = earlier()
-                        .find_map(|(earlier_index, (earlier_range, earlier))| {
-                            match self.overloads_unsafely_overlap(earlier, later) {
-                                Some(OverloadInputOverlap::Regular) => Some((
-                                    earlier_index,
-                                    earlier_range,
-                                    ErrorKind::OverlappingOverload,
-                                )),
-                                Some(OverloadInputOverlap::EmptyVariadic) => {
-                                    empty_overlap.get_or_insert((
-                                        earlier_index,
-                                        earlier_range,
-                                        ErrorKind::OverlappingOverloadEmptyVariadic,
-                                    ));
-                                    None
-                                }
-                                None => None,
-                            }
-                        })
-                        .or(empty_overlap);
-                    // A lower-confidence empty-tail pair must not hide a regular unsafe pair.
-                    if let Some((earlier_index, earlier_range, kind)) = overlap {
-                        self.error(
-                            errors,
-                            *earlier_range,
-                            kind,
-                            format!(
-                                "Overload {} overlaps overload {} with an incompatible return type",
-                                earlier_index + 1,
-                                later_index + 1,
-                            ),
-                        );
+        if !errors.is_active() || !self.base_errors().is_active() || !self.overload_check_required()
+        {
+            return;
+        }
+        let prepared: Vec<_> = signatures
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (range, sig))| self.prepare_overload(i + 1, *range, sig))
+            .collect();
+        if prepared.len() < 2 {
+            return;
+        }
+        let mut checks = OverloadChecks::new(self.solver(), self.type_order());
+        for (i, later) in prepared.iter().enumerate().skip(1) {
+            let earlier = prepared[..i].iter();
+            // Shadowing takes priority over incompatible returns, even when a different
+            // pair would have reported the return conflict first.
+            if let Some(first) = earlier
+                .clone()
+                .filter(|s| s.can_shadow)
+                .find(|s| self.overload_shadows(s, later, &mut checks))
+            {
+                self.error(
+                    errors,
+                    later.range,
+                    ErrorKind::OverlappingOverload,
+                    format!(
+                        "Overload {} is shadowed by overload {}",
+                        later.number, first.number
+                    ),
+                );
+                continue;
+            }
+            if !later.check_return {
+                continue;
+            }
+            // An empty variadic tail is weaker evidence than any regular overlap.
+            let mut conflict = None;
+            for first in earlier.filter(|s| s.check_return && !s.is_descriptor) {
+                match self.overloads_unsafely_overlap(first, later, &mut checks) {
+                    Some(OverloadInputOverlap::Regular) => {
+                        conflict = Some((first, ErrorKind::OverlappingOverload));
+                        break;
                     }
+                    Some(OverloadInputOverlap::EmptyVariadic) => {
+                        conflict
+                            .get_or_insert((first, ErrorKind::OverlappingOverloadEmptyVariadic));
+                    }
+                    None => {}
                 }
+            }
+            if let Some((first, kind)) = conflict {
+                self.error(
+                    errors,
+                    first.range,
+                    kind,
+                    format!(
+                        "Overload {} overlaps overload {} with an incompatible return type",
+                        first.number, later.number
+                    ),
+                );
             }
         }
     }
 
-    /// Coverage ignores returns and must hold for every materialization of the later inputs.
-    fn overload_shadows(&self, earlier: &OverloadType, later: &OverloadType) -> bool {
-        let (OverloadType::Function(earlier_func)
-        | OverloadType::Forall(Forall {
-            body: earlier_func, ..
-        })) = earlier;
-        let (OverloadType::Function(later_func)
-        | OverloadType::Forall(Forall {
-            body: later_func, ..
-        })) = later;
-        // Only concrete parameter lists without recovered inputs can establish coverage.
-        let (Params::List(earlier_params), Params::List(_)) =
-            (&earlier_func.signature.params, &later_func.signature.params)
-        else {
-            return false;
+    /// Only resolved, concrete parameter lists can cover or witness a call. Compute
+    /// the facts common to all pairs involving this signature once.
+    fn prepare_overload<'a>(
+        &self,
+        number: usize,
+        range: TextRange,
+        sig: &'a OverloadType,
+    ) -> Option<OverloadSignature<'a>> {
+        let (function, tparams) = match sig {
+            OverloadType::Function(f) => (f, None),
+            OverloadType::Forall(f) => (&f.body, Some(f.tparams.as_ref())),
         };
-        if earlier_func.metadata.flags.unresolved_imports == Some(UnresolvedImports::Inputs)
-            || later_func.metadata.flags.unresolved_imports == Some(UnresolvedImports::Inputs)
-        {
-            return false;
+        let Params::List(params) = &function.signature.params else {
+            return None;
+        };
+        let metadata = &function.metadata;
+        if metadata.flags.unresolved_imports == Some(UnresolvedImports::Inputs) {
+            return None;
         }
+        let params = params.items();
+        // A dependent return can't be compared independently of the common input.
+        let mut check_return = true;
+        function
+            .signature
+            .ret
+            .for_each_quantified(&mut |_| check_return = false);
+        // An instance descriptor distinguishes class access from instance access even
+        // when the instance type accepts None.
+        let is_descriptor = !metadata.flags.is_staticmethod
+            && !metadata.flags.is_classmethod
+            && metadata.kind.function_name(self).as_ref() == &dunder::GET
+            && metadata.kind.class(self).is_some();
         // Instantiation must not erase a protocol bound's universal member obligations.
-        if let OverloadType::Forall(generic) = earlier {
-            let mut input_quantifieds = SmallSet::new();
-            for param in earlier_params.items() {
-                param.as_type().collect_quantifieds(&mut input_quantifieds);
+        let can_shadow = tparams.is_none_or(|tparams| {
+            let mut inputs = SmallSet::new();
+            for param in params {
+                param.as_type().collect_quantifieds(&mut inputs);
             }
-            if generic.tparams.as_vec().iter().any(|q| {
-                input_quantifieds.contains(q)
-                    && q.upper_bound(self, self.heap).any(|ty| {
-                        matches!(ty, Type::UntypedAlias(_))
-                            || matches!(ty, Type::ClassType(cls)
-                                if self.type_order().is_protocol(cls.class_object()))
-                    })
-            }) {
-                return false;
-            }
-        }
-        // Later generics stay rigid: substituting their bounds does not preserve invariant or
-        // contravariant input contracts. Only genuine gradual types are materialized.
-        let mut later = later_func.clone();
-        // Returns do not belong to input coverage and must not introduce inference variables
-        // or unnecessary materialization work into the probe.
-        later.signature.ret = self.heap.mk_any_implicit();
-        let later = self
-            .heap
-            .mk_callable_from(later.signature)
-            .materialize(self);
-        let (vars, mut earlier) = match earlier {
-            OverloadType::Function(f) => (QuantifiedHandle::empty(), f.clone()),
-            OverloadType::Forall(f) => self.instantiate_fresh_function(&f.tparams, f.body.clone()),
+            !tparams.iter().filter(|q| inputs.contains(*q)).any(|q| {
+                q.upper_bound(self, self.heap).any(|ty| match ty {
+                    Type::UntypedAlias(_) => true,
+                    Type::ClassType(cls) => self.type_order().is_protocol(cls.class_object()),
+                    _ => false,
+                })
+            })
+        });
+        Some(OverloadSignature {
+            number,
+            range,
+            function,
+            tparams,
+            params,
+            can_shadow,
+            check_return,
+            is_descriptor,
+        })
+    }
+
+    fn overload_shadows(
+        &self,
+        earlier: &OverloadSignature,
+        later: &OverloadSignature,
+        checks: &mut OverloadChecks<Ans>,
+    ) -> bool {
+        // Only the earlier signature is instantiated. Materialize the later inputs
+        // without using either return type as evidence for coverage.
+        let mut signature = later.function.signature.clone();
+        signature.ret = self.heap.mk_any_implicit();
+        let materialized = self.heap.mk_callable_from(signature).materialize(self);
+        let Type::Callable(later) = &materialized else {
+            unreachable!("coverage signatures are constructed as callables")
         };
-        earlier.signature.ret = self.heap.mk_any_implicit();
-        let earlier = self.heap.mk_callable_from(earlier.signature);
-        // Receiver parameters remain part of the input contract. Fresh generic variables and any
-        // existing variables reached through the signatures must not constrain subsequent calls.
-        let snapshot = self.solver().snapshot_reachable_vars(&[&earlier, &later]);
-        let covered = match (&earlier, &later) {
-            (Type::Callable(earlier), Type::Callable(later)) => self
-                .solver()
-                .overload_inputs_covered(&earlier.params, &later.params, self.type_order()),
-            _ => unreachable!("coverage signatures are constructed as callables"),
+        let Params::List(inputs) = &later.params else {
+            unreachable!("materialization preserves the parameter list")
         };
+        let inputs = inputs.items();
+        let instantiated;
+        let (vars, params) = if let Some(tparams) = earlier.tparams {
+            let (vars, function) =
+                self.instantiate_fresh_function(tparams, earlier.function.clone());
+            instantiated = function.signature.params;
+            let Params::List(params) = &instantiated else {
+                unreachable!("instantiation preserves the parameter list")
+            };
+            (vars, params.items())
+        } else {
+            (QuantifiedHandle::empty(), earlier.params)
+        };
+        let types = params
+            .iter()
+            .chain(inputs)
+            .map(Param::as_type)
+            .collect::<Vec<_>>();
+        let snapshot = self.solver().snapshot_reachable_vars(&types);
+        let covered = checks.covers(params, inputs);
         let specialized = self.finish_quantified(vars, false).is_ok();
         self.solver().restore_vars(snapshot);
         covered && specialized
@@ -3084,27 +3139,18 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Predicate contracts must guard the same argument, not merely the same parameter index.
     fn overload_guarded_inputs<'a>(
         &self,
-        earlier: &'a Function,
-        later: &'a Function,
+        earlier: &OverloadSignature<'a>,
+        later: &OverloadSignature<'a>,
     ) -> Option<(&'a Type, &'a Type)> {
-        let [Some((earlier_index, earlier)), Some((later_index, later))] =
-            [earlier, later].map(|function| {
-                let Params::List(params) = &function.signature.params else {
-                    return None;
-                };
-                let receiver = usize::from(
-                    function.metadata.kind.class(self).is_some()
-                        && !function.metadata.flags.is_staticmethod,
-                );
-                params.items().get(receiver).map(|param| (receiver, param))
-            })
-        else {
-            return None;
+        let guarded_index = |s: &OverloadSignature| {
+            let metadata = &s.function.metadata;
+            usize::from(metadata.kind.class(self).is_some() && !metadata.flags.is_staticmethod)
         };
-        if earlier_index != later_index {
+        let index = guarded_index(earlier);
+        if index != guarded_index(later) {
             return None;
         }
-        match (earlier, later) {
+        match (earlier.params.get(index)?, later.params.get(index)?) {
             (
                 Param::PosOnly(_, earlier, Required::Required),
                 Param::PosOnly(_, later, Required::Required),
@@ -3215,66 +3261,31 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     /// Unsafe overlap is directional return incompatibility, not a return intersection check.
     fn overloads_unsafely_overlap(
         &self,
-        earlier: &OverloadType,
-        later: &OverloadType,
+        earlier: &OverloadSignature,
+        later: &OverloadSignature,
+        checks: &mut OverloadChecks<Ans>,
     ) -> Option<OverloadInputOverlap> {
-        let (OverloadType::Function(earlier_func)
-        | OverloadType::Forall(Forall {
-            body: earlier_func, ..
-        })) = earlier;
-        let (OverloadType::Function(later_func)
-        | OverloadType::Forall(Forall {
-            body: later_func, ..
-        })) = later;
-        // Instance descriptors distinguish class access from instance access at runtime, even
-        // when the declared instance type accepts None. Partial-overlap checking exempts __get__.
-        if earlier_func.metadata.kind.function_name(self).as_ref() == &dunder::GET
-            && earlier_func.metadata.kind.class(self).is_some()
-            && !earlier_func.metadata.flags.is_staticmethod
-            && !earlier_func.metadata.flags.is_classmethod
-        {
-            return None;
-        }
-        if earlier_func.metadata.flags.unresolved_imports == Some(UnresolvedImports::Inputs)
-            || later_func.metadata.flags.unresolved_imports == Some(UnresolvedImports::Inputs)
-        {
-            return None;
-        }
-        // Dependent generic returns require reasoning over the shared input region and remain
-        // unchecked rather than losing their correlation through upper-bound substitution.
-        let mut quantifieds = SmallSet::new();
-        earlier_func
-            .signature
-            .ret
-            .collect_quantifieds(&mut quantifieds);
-        later_func
-            .signature
-            .ret
-            .collect_quantifieds(&mut quantifieds);
-        if !quantifieds.is_empty() {
-            return None;
-        }
-        let earlier_ty = self.heap.mk_callable_from(earlier_func.signature.clone());
-        let later_ty = self.heap.mk_callable_from(later_func.signature.clone());
-        let snapshot = self
-            .solver()
-            .snapshot_reachable_vars(&[&earlier_ty, &later_ty]);
-        let incompatible_return = match (&earlier_func.signature.ret, &later_func.signature.ret) {
-            (Type::TypeIs(earlier), Type::TypeIs(later)) => self
-                .overload_guarded_inputs(earlier_func, later_func)
+        let (first, second) = (&earlier.function.signature, &later.function.signature);
+        let mut signature_types = Vec::new();
+        first.visit(&mut |ty| signature_types.push(ty));
+        second.visit(&mut |ty| signature_types.push(ty));
+        let snapshot = self.solver().snapshot_reachable_vars(&signature_types);
+        let incompatible_return = match (&first.ret, &second.ret) {
+            (Type::TypeIs(first_target), Type::TypeIs(second_target)) => self
+                .overload_guarded_inputs(earlier, later)
                 .is_some_and(|(earlier_input, later_input)| {
                     self.overload_typeis_returns_conflict(
                         earlier_input,
                         later_input,
-                        earlier,
-                        later,
+                        first_target,
+                        second_target,
                     )
                 }),
             (Type::ClassType(cls), Type::TypeGuard(target)) if cls.is(KnownClass::Bool) => {
                 // A TypeGuard has no false refinement. Its true target must already follow
                 // from the same guarded input, without numeric-promotion assignability.
                 !self
-                    .overload_guarded_inputs(earlier_func, later_func)
+                    .overload_guarded_inputs(earlier, later)
                     .is_some_and(|(input, _)| {
                         input == target.as_ref()
                             || input.as_unions().iter().all(|input| {
@@ -3282,17 +3293,13 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             })
                     })
             }
-            _ => !self.is_subset_eq(&earlier_func.signature.ret, &later_func.signature.ret),
+            (earlier_ret, later_ret) => !checks.return_subset(earlier_ret, later_ret),
         };
-        let overlaps = incompatible_return
-            .then(|| {
-                self.solver().overload_inputs_overlap(
-                    &earlier_func.signature.params,
-                    &later_func.signature.params,
-                    self.type_order(),
-                )
-            })
-            .flatten();
+        let overlaps = if incompatible_return {
+            checks.overlap(earlier.params, later.params)
+        } else {
+            None
+        };
         self.solver().restore_vars(snapshot);
         overlaps
     }
