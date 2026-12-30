@@ -12,6 +12,8 @@ use std::hash::Hash;
 use std::hash::Hasher;
 
 use dupe::Dupe;
+use pyrefly_util::visit::Visit;
+use pyrefly_util::visit::VisitMut;
 use static_interner::Intern;
 use static_interner::Interner;
 
@@ -138,6 +140,16 @@ impl Ord for ModuleKey {
         }
         self.0.key_eq().cmp(&other.0.key_eq())
     }
+}
+
+impl<To: 'static> Visit<To> for ModuleKey {
+    const RECURSE_CONTAINS: bool = false;
+    fn recurse<'a>(&'a self, _: &mut dyn FnMut(&'a To)) {}
+}
+
+impl<To: 'static> VisitMut<To> for ModuleKey {
+    const RECURSE_CONTAINS: bool = false;
+    fn recurse_mut(&mut self, _: &mut dyn FnMut(&mut To)) {}
 }
 
 impl PartialOrd for ExactModuleKey {

@@ -754,7 +754,7 @@ fn alias_to_indexed_shape(
                 .unwrap_or_default();
             insert_indexed_named(
                 table,
-                format!("{}.{}", alias.module_name, alias.name),
+                format!("{}.{}", alias.module.name(), alias.name),
                 args,
                 None,
                 Vec::new(),

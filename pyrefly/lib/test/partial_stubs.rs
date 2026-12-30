@@ -385,6 +385,28 @@ fn test_module_beneath_refers_to_overlay_by_shared_name() {
     );
 }
 
+#[test]
+fn test_alias_from_module_beneath_does_not_load_it_again() {
+    let site = site_packages(&[
+        ("foo/__init__.py", "type X = int | list[X]\n"),
+        ("foo-shape-stubs/__init__.pyi", "# pyrefly: partial\n"),
+    ]);
+    let env = env_with_main(site.path(), "from foo import X\nx: X = [1, [2]]\n");
+    let plain = Handle::new(
+        ModuleName::from_str("foo"),
+        ModulePath::filesystem(site.path().join("foo/__init__.py")),
+        env.sys_info(),
+    );
+    let (state, handle) = env.to_state();
+    let transaction = state.transaction();
+    transaction
+        .get_errors([&handle("main")])
+        .check_against_expectations()
+        .unwrap();
+    // Resolving the alias reuses the module beneath rather than loading its file again.
+    assert!(!transaction.handles().contains(&plain));
+}
+
 /// An upstream module whose own code refers to `C`, and a partial file that replaces `C`.
 fn rewiring_site() -> TempDir {
     site_packages(&[

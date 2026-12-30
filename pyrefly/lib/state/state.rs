@@ -3733,8 +3733,7 @@ impl TypeEnv for TransactionTypeEnv<'_> {
         if alias.args.is_some() {
             return None;
         }
-        let raw =
-            self.lookup_in_declaring_module(alias.module_key(), &KeyTypeAlias(alias.index))?;
+        let raw = self.lookup_in_declaring_module(alias.module, &KeyTypeAlias(alias.index))?;
         match raw.as_type_ref() {
             Type::Type(body) => Some(body),
             _ => None,

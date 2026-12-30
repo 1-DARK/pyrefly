@@ -2357,7 +2357,7 @@ impl<Ans: LookupAnswer> TypeEnv for AnswersSolver<'_, '_, Ans> {
             return None;
         }
         let raw = self.get_from_module(
-            LookupModule::Exact(alias.module_key()),
+            LookupModule::Exact(alias.module),
             &KeyTypeAlias(alias.index),
         )?;
         match raw.as_type_ref() {
@@ -4197,7 +4197,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     {
         match data {
             TypeAliasData::Ref(r) => {
-                self.get_from_module(LookupModule::Exact(r.module_key()), &KeyTypeAlias(r.index))
+                self.get_from_module(LookupModule::Exact(r.module), &KeyTypeAlias(r.index))
             }
             TypeAliasData::Value(ta) => Some(ta),
         }

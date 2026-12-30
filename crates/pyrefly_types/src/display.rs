@@ -1805,7 +1805,7 @@ impl<'a> TypeDisplayContext<'a> {
         output: &mut impl TypeOutput,
     ) -> fmt::Result {
         if self.always_display_module_name {
-            output.write_reference(r.module_name, r.name.as_ref())?;
+            output.write_reference(r.module.name(), r.name.as_ref())?;
         } else {
             output.write_str(r.name.as_ref())?;
         }
@@ -1960,6 +1960,7 @@ pub(crate) mod tests {
 
     use dupe::Dupe;
     use pyrefly_python::module::Module;
+    use pyrefly_python::module_key::ModuleKey;
     use pyrefly_python::module_name::ModuleName;
     use pyrefly_python::module_path::ModulePath;
     use pyrefly_python::nesting_context::NestingContext;
@@ -3264,8 +3265,10 @@ pub(crate) mod tests {
             name: Name::new_static("X"),
             compact_tuple: false,
             args: Some(TArgs::new(tparams1, vec![Type::any_implicit()])),
-            module_name: ModuleName::from_str("test"),
-            module_path: ModulePath::memory(PathBuf::from("test.py")),
+            module: ModuleKey::new(
+                ModuleName::from_str("test"),
+                &ModulePath::memory(PathBuf::from("test.py")),
+            ),
             index: TypeAliasIndex::new(DefPath::top_level().child("X", 0)),
         })));
 
@@ -3277,8 +3280,10 @@ pub(crate) mod tests {
             name: Name::new_static("Y"),
             compact_tuple: false,
             args: Some(TArgs::new(tparams2, vec![Type::any_implicit(), Type::None])),
-            module_name: ModuleName::from_str("test"),
-            module_path: ModulePath::memory(PathBuf::from("test.py")),
+            module: ModuleKey::new(
+                ModuleName::from_str("test"),
+                &ModulePath::memory(PathBuf::from("test.py")),
+            ),
             index: TypeAliasIndex::new(DefPath::top_level().child("Y", 0)),
         })));
 

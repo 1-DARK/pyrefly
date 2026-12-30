@@ -16,8 +16,6 @@ use pyrefly_derive::Visit;
 use pyrefly_derive::VisitMut;
 use pyrefly_python::module::Module;
 use pyrefly_python::module_key::ModuleKey;
-use pyrefly_python::module_name::ModuleName;
-use pyrefly_python::module_path::ModulePath;
 use pyrefly_python::nesting_context::NestingContext;
 use pyrefly_python::qname::QName;
 use pyrefly_util::display::DisplayWith;
@@ -254,8 +252,8 @@ pub struct TypeAliasRef {
     pub args: Option<TArgs>,
     /// A reference retained from a validated acyclic fixed-tuple graph.
     pub compact_tuple: bool,
-    pub module_name: ModuleName,
-    pub module_path: ModulePath,
+    /// The module that defines the alias.
+    pub module: ModuleKey,
     pub index: TypeAliasIndex,
 }
 
@@ -265,17 +263,10 @@ impl TypeOrd for TypeAliasRef {
     fn type_cmp(&self, other: &Self, ctx: &TypeOrdCtx) -> Ordering {
         cmp_type_aliases(
             ctx.env(),
-            (self.module_key(), self.index),
-            (other.module_key(), other.index),
+            (self.module, self.index),
+            (other.module, other.index),
         )
         .then_with(|| self.args.type_cmp(&other.args, ctx))
         .then_with(|| self.compact_tuple.cmp(&other.compact_tuple))
-    }
-}
-
-impl TypeAliasRef {
-    /// The key of the module that defines the alias.
-    pub fn module_key(&self) -> ModuleKey {
-        ModuleKey::new(self.module_name, &self.module_path)
     }
 }

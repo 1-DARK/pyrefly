@@ -722,17 +722,17 @@ impl TypeConverter<'_> {
     }
 
     /// Build a TSP `ClassType` for a type-alias reference, resolving its
-    /// declaration against the alias's *own* defining module (`r.module_name`)
+    /// declaration against the alias's *own* defining module (`r.module.name()`)
     /// rather than assuming `typing`. The export resolver pins the exact
     /// definition range; when it is unavailable we fall back to a zero range in
-    /// the alias's real module file (`r.module_path`) — still the correct file,
+    /// the alias's real module file (`r.module.path()`) — still the correct file,
     /// just an imprecise position — never a bare builtin or the wrong module.
     fn alias_ref_class(&self, r: &TypeAliasRef) -> TspType {
         let (uri, range) = self
             .resolve_export
-            .and_then(|resolve| resolve(r.module_name, &r.name))
+            .and_then(|resolve| resolve(r.module.name(), &r.name))
             .map_or_else(
-                || (path_to_uri(&r.module_path), zero_range()),
+                || (path_to_uri(r.module.path()), zero_range()),
                 |(module_path, lsp_range)| (path_to_uri(&module_path), lsp_range_to_tsp(lsp_range)),
             );
         TspType::Class(TspClassType {
@@ -1265,6 +1265,7 @@ fn builtin(name: &str) -> TspType {
 #[cfg(test)]
 mod tests {
     use pyrefly_python::module::Module;
+    use pyrefly_python::module_key::ModuleKey;
     use pyrefly_python::module_name::ModuleName;
     use pyrefly_python::nesting_context::NestingContext;
     use pyrefly_python::qname::QName;
@@ -2080,8 +2081,10 @@ mod tests {
             name: Name::new_static("MyAlias"),
             compact_tuple: false,
             args: None,
-            module_name: ModuleName::from_str("mymod"),
-            module_path: ModulePath::filesystem(PathBuf::from("/repo/mymod.py")),
+            module: ModuleKey::new(
+                ModuleName::from_str("mymod"),
+                &ModulePath::filesystem(PathBuf::from("/repo/mymod.py")),
+            ),
             index: TypeAliasIndex::new(DefPath::top_level().child("MyAlias", 0)),
         };
 

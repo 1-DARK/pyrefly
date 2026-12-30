@@ -2678,14 +2678,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             let TypeAliasData::Ref(child) = data.as_ref() else {
                 break ty;
             };
-            if members.len() < 2 || child.args.is_some() || child.module_key().exact() != module {
+            if members.len() < 2 || child.args.is_some() || child.module.exact() != module {
                 break ty;
             }
             remaining = remaining.checked_sub(members.len())?;
             if !members.iter().all(|member| {
                 matches!(member, Type::UntypedAlias(data)
                 if matches!(data.as_ref(), TypeAliasData::Ref(r) if r.args.is_none()
-                    && r.module_key().exact() == module && r.index == child.index))
+                    && r.module.exact() == module && r.index == child.index))
             }) {
                 break ty;
             }
@@ -2745,7 +2745,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             }
             Type::UntypedAlias(f)
                 if let TypeAliasData::Ref(r) = &**f
-                    && r.module_key().exact() == self.module().key().exact() =>
+                    && r.module.exact() == self.module().key().exact() =>
             {
                 if !visiting.insert(r.index) {
                     recursive_refs.insert(r.name.clone());
@@ -8965,8 +8965,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     name: x.name.clone(),
                     compact_tuple: false,
                     args: None,
-                    module_name: self.module().name(),
-                    module_path: self.module().path().clone(),
+                    module: self.module().key(),
                     index,
                 };
                 let range = KeyTypeAlias::range_with(x.key_type_alias, self.bindings());

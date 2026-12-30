@@ -9,6 +9,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use compact_str::CompactString;
+use pyrefly_python::module_key::ModuleKey;
 use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModulePath;
 use pyrefly_python::module_path::ModuleStyle;
@@ -93,6 +94,7 @@ impl TypeEq for str {}
 impl<T> TypeEq for PhantomData<T> {}
 
 impl TypeEq for Name {}
+impl TypeEq for ModuleKey {}
 impl TypeEq for ModuleName {}
 impl TypeEq for ModulePath {}
 impl TypeEq for ModuleStyle {}

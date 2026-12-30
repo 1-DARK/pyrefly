@@ -32,7 +32,7 @@ const MAX_ANALYSIS_STEPS: usize = 2 * MAX_COMPACT_OUTPUT_STEPS;
 type TupleAliasKey = (ExactModuleKey, TypeAliasIndex);
 
 fn compact_alias_key(alias: &TypeAliasRef) -> TupleAliasKey {
-    (alias.module_key().exact(), alias.index)
+    (alias.module.exact(), alias.index)
 }
 
 pub(crate) fn is_fixed_tuple_leaf(ty: &Type) -> bool {
@@ -126,7 +126,7 @@ impl CompactTupleIndex {
                         output.push(*index);
                     } else {
                         if alias.args.is_some()
-                            || key.0 != root.module_key().exact()
+                            || key.0 != root.module.exact()
                             || !active.insert(key)
                         {
                             return None;
@@ -306,7 +306,7 @@ impl<Ans: LookupAnswer> AnswersSolver<'_, '_, Ans> {
                 Step::Type(Type::UntypedAlias(data))
                     if let TypeAliasData::Ref(r) = data.as_ref()
                         && r.args.is_none()
-                        && r.module_key().exact() == module =>
+                        && r.module.exact() == module =>
                 {
                     // Body frame and the edge's Alias lookup frame.
                     bodies.last_mut()?.local += 2;
@@ -374,8 +374,7 @@ impl<Ans: LookupAnswer> AnswersSolver<'_, '_, Ans> {
             name: (*raw.name).clone(),
             args: None,
             compact_tuple: true,
-            module_name: self.module().name(),
-            module_path: self.module().path().clone(),
+            module: self.module().key(),
             index: root,
         };
         if let Some((_, exact)) = CompactTupleIndex::default().emit_with_cost(self, &alias, |_| 0) {
@@ -393,6 +392,7 @@ impl<Ans: LookupAnswer> AnswersSolver<'_, '_, Ans> {
 mod export_tests {
     use std::path::PathBuf;
 
+    use pyrefly_python::module_key::ModuleKey;
     use pyrefly_python::module_name::ModuleName;
     use pyrefly_python::module_path::ModulePath;
     use pyrefly_types::def_path::DefPath;
@@ -405,8 +405,10 @@ mod export_tests {
             name: Name::new_static(name),
             args: None,
             compact_tuple: true,
-            module_name: ModuleName::from_str("aliases"),
-            module_path: ModulePath::memory(PathBuf::from("aliases.py")),
+            module: ModuleKey::new(
+                ModuleName::from_str("aliases"),
+                &ModulePath::memory(PathBuf::from("aliases.py")),
+            ),
             index: TypeAliasIndex::new(DefPath::top_level().child(name, 0)),
         }
     }
