@@ -1366,3 +1366,83 @@ set2: set[int] = {five} - {six}
 set3: set[int] = {five} ^ {six}
     "#,
 );
+
+// A nested generic call whose result is matched against `T | None` gives `T` only the part of
+// the result that `None` does not take, wherever the nested call appears.
+testcase!(
+    test_generic_call_in_optional_argument,
+    r#"
+from typing import Callable, Iterator, assert_type
+
+def unwrap[T](x: T | None) -> T: ...
+def unwrap_reversed[T](x: None | T) -> T: ...
+def unwrap_list[T](x: list[T | None]) -> T: ...
+def unwrap_dict[T](x: dict[str, T | None]) -> T: ...
+def unwrap_tuple[T](x: tuple[T | None, int]) -> T: ...
+def unwrap_result[T](f: Callable[[], T | None]) -> T: ...
+def either[T](x: T | None, default: T) -> T: ...
+def ident[T](x: T) -> T: ...
+def take(x: str) -> None: ...
+
+def f(it: Iterator[str], foo: str | None, bar: str, baz: str) -> None:
+    assert_type(unwrap(next(it, None)), str)
+    assert_type(unwrap(ident(foo)), str)
+    assert_type(unwrap_reversed(ident(foo)), str)
+    assert_type(unwrap_list([next(it, None)]), str)
+    assert_type(unwrap_dict({"foo": next(it, None)}), str)
+    assert_type(unwrap_tuple((next(it, None), 1)), str)
+    assert_type(unwrap_result(lambda: next(it, None)), str)
+    take(unwrap(next(it, None)))
+    take(either(either(foo, bar), baz))
+    x: str = unwrap(ident(foo))
+    "#,
+);
+
+// A union hint whose members leave nothing to infer does not add `None` to the result.
+testcase!(
+    test_generic_call_with_any_or_none_hint,
+    r#"
+from typing import Any
+from missing import Foo  # E: Cannot find module `missing`
+
+class C:
+    foo: Foo | None
+    bar: Any | None
+
+    def f(self, xs: list[Any]) -> None:
+        self.foo = next(x for x in xs)
+        self.foo.baz
+        self.bar = next(x for x in xs)
+        self.bar.baz
+    "#,
+);
+
+testcase!(
+    test_generic_call_with_union_of_lists_hint,
+    r#"
+from typing import assert_type
+
+def ident[T](x: T) -> T: ...
+def first[T](x: list[T] | tuple[T, ...]) -> T: ...
+
+x: list[int] | list[str] = ident([1])
+y: list[int] | list[str] = ident(["foo"])
+z: list[int] | list[str] = ident([1.0])  # E: `list[float]` is not assignable to `list[int] | list[str]`
+assert_type(first(ident([1])), int)
+assert_type(first(ident((1,))), int)
+    "#,
+);
+
+// The nested call is tried with the member `AsyncIterable[T]`; that attempt must not fix `T` to
+// `int` before the second argument is checked.
+testcase!(
+    test_generic_call_in_union_argument,
+    r#"
+from typing import AsyncIterable, AsyncIterator, Iterable, assert_type
+
+def chain[T](*xs: Iterable[T] | AsyncIterable[T]) -> T: ...
+def aiter_of[T](x: Iterable[T]) -> AsyncIterator[T]: ...
+
+assert_type(chain(aiter_of([1]), ["foo"]), int | str)
+    "#,
+);

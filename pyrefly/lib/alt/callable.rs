@@ -2587,24 +2587,21 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // expensive, so we use the marker to avoid unnecessary construction.
         hints.push(None);
         let mut ret_with_error = None;
-        for mut cur_hint in hints {
-            if cur_hint.is_none() {
-                let combined_hint = Type::union(hint.types().to_vec());
-                cur_hint = Some(owner.push(combined_hint));
-            }
+        for cur_hint in hints {
+            let cur_hint =
+                cur_hint.unwrap_or_else(|| owner.push(Type::union(hint.types().to_vec())));
             let cur_errors = self.error_collector();
             let cur_arg_errors = self.error_collector();
-            let ret = inner(input.clone(), cur_hint, &cur_errors, &cur_arg_errors);
-            if !cur_errors.has_hard()
-                && cur_hint.is_none_or(|hint| {
-                    let snapshot = self
-                        .solver()
-                        .snapshot_exact_vars(&hint.collect_maybe_placeholder_vars());
-                    let res = self.is_subset_eq(result_type(&ret), hint);
-                    self.solver().restore_vars(snapshot);
-                    res
-                })
-            {
+            // An attempt only chooses how to infer the call, so it leaves no bounds on the hint's
+            // own variables, whether or not it is chosen. The caller constrains them when it checks
+            // the chosen result against the whole hint.
+            let hint_vars = self
+                .solver()
+                .snapshot_exact_vars(&cur_hint.collect_maybe_placeholder_vars());
+            let ret = inner(input.clone(), Some(cur_hint), &cur_errors, &cur_arg_errors);
+            let matched = !cur_errors.has_hard() && self.is_subset_eq(result_type(&ret), cur_hint);
+            self.solver().restore_vars(hint_vars);
+            if matched {
                 errors.extend(cur_errors);
                 arg_errors.extend(cur_arg_errors);
                 return ret;
