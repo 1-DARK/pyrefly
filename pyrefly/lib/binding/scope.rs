@@ -5496,25 +5496,31 @@ impl Scopes {
         lookup: &dyn LookupExport,
     ) -> Option<SpecialExport> {
         // Check to see whether there's an imported module `base_name` such that `base_name.name`
-        // is a special export.
-        let info = self.get_flow_info(base_name)?;
-        match &info.value()?.style {
-            FlowStyle::MergeableImport(m) => {
-                // For dotted imports like `import collections.abc`, the base module `collections`
-                // is also implicitly imported, so we should check that too.
-                lookup.is_special_export(*m, name).or_else(|| {
-                    if m.as_str() == base_name.as_str() {
-                        return None;
-                    }
-                    lookup.is_special_export(ModuleName::from_name(base_name), name)
-                })
-            }
-            FlowStyle::ImportAs(m) => lookup.is_special_export(*m, name),
-            FlowStyle::Import(m, upstream_name) => {
-                lookup.is_special_export(m.append(upstream_name), name)
-            }
-            _ => None,
-        }
+        // is a special export. A narrow-only entry does not bind `base_name`, so the search
+        // continues to the scope that does, such as the module scope when a class body narrows
+        // `base_name` with a test like `if t.TYPE_CHECKING:`.
+        let base = Hashed::new(base_name);
+        self.visit_scopes(|view| {
+            let info = view.scope.flow_info(base)?;
+            Some(match &info.value()?.style {
+                FlowStyle::MergeableImport(m) => {
+                    // For dotted imports like `import collections.abc`, the base module
+                    // `collections` is also implicitly imported, so we should check that too.
+                    lookup.is_special_export(*m, name).or_else(|| {
+                        if m.as_str() == base_name.as_str() {
+                            return None;
+                        }
+                        lookup.is_special_export(ModuleName::from_name(base_name), name)
+                    })
+                }
+                FlowStyle::ImportAs(m) => lookup.is_special_export(*m, name),
+                FlowStyle::Import(m, upstream_name) => {
+                    lookup.is_special_export(m.append(upstream_name), name)
+                }
+                _ => None,
+            })
+        })
+        .flatten()
     }
 
     /// If this isn't itself an import or a special export, the same flow entry

@@ -3895,3 +3895,20 @@ except Exception:
     class TryFallback: ...
 "#,
 );
+
+// Narrowing `t` inside the class body must not hide that `t.overload` is `typing.overload`.
+testcase!(
+    test_redefine_overload_through_narrowed_module,
+    r#"
+import typing as t
+class C:
+    if t.TYPE_CHECKING:
+        pass
+    @t.overload
+    def f(self, x: int) -> int: ...
+    @t.overload
+    def f(self, x: str) -> str: ...
+    def f(self, x: int | str) -> int | str:
+        return x
+"#,
+);
