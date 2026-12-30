@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::path::Path;
 use std::path::PathBuf;
 use std::slice;
 
@@ -23,6 +24,8 @@ use tempfile::TempDir;
 use crate::commands::config_finder::default_config_finder;
 use crate::error::error::Error;
 use crate::lsp::non_wasm::module_helpers::handle_from_module_path;
+use crate::module::bundled::BundledStub;
+use crate::module::typeshed::typeshed;
 use crate::report::pysa::PysaFormat;
 use crate::report::pysa::PysaReporter;
 use crate::report::pysa::pysa_report_capnp::expression_callees;
@@ -264,4 +267,88 @@ def bar():
             .collect::<Vec<_>>(),
         parameters
     );
+}
+
+/// A project can have its own modules named like modules of the stdlib. The stdlib's classes still
+/// come from typeshed, and so do their refs in the project file.
+#[test]
+fn test_report_of_a_project_with_its_own_builtins_and_typing() {
+    let temp_dir = TempDir::new().unwrap();
+    let root = temp_dir.path();
+    fs::write(
+        root.join(ConfigFile::PYREFLY_FILE_NAME),
+        "search-path = [\".\"]\nskip-interpreter-query = true\n",
+    )
+    .unwrap();
+    fs::write(root.join("builtins.py"), "x = 1\n").unwrap();
+    fs::write(root.join("typing.py"), "y = 1\n").unwrap();
+    fs::write(root.join("main.py"), "import typing\n").unwrap();
+    let files = ["main.py", "builtins.py", "typing.py"].map(|file| root.join(file));
+    let report = write_report(&files, PysaFormat::Json);
+
+    let project: serde_json::Value =
+        serde_json::from_slice(&report[Path::new("pyrefly.pysa.json")]).unwrap();
+    for (refs, module, stub) in [
+        ("object_class_refs", "builtins", "builtins.pyi"),
+        ("dict_class_refs", "builtins", "builtins.pyi"),
+        ("typing_mapping_class_refs", "typing", "typing.pyi"),
+    ] {
+        let refs = project[refs].as_array().unwrap();
+        assert_eq!(refs.len(), 1);
+        assert_eq!(refs[0]["module_name"], module);
+        let module_id = refs[0]["module_id"].to_string();
+        assert_eq!(
+            project["modules"][module_id]["source_path"],
+            serde_json::json!({ "BundledTypeshed": stub }),
+        );
+    }
+    assert_eq!(
+        project["builtin_module_ids"],
+        serde_json::json!([project["object_class_refs"][0]["module_id"]]),
+    );
+    assert_eq!(
+        project["typing_module_ids"],
+        serde_json::json!([project["typing_mapping_class_refs"][0]["module_id"]]),
+    );
+}
+
+/// With a custom typeshed, the stdlib's classes come from it.
+#[test]
+fn test_report_with_a_custom_typeshed() {
+    let temp_dir = TempDir::new().unwrap();
+    let root = temp_dir.path();
+    let stdlib_path = root.join("custom_typeshed").join("stdlib");
+    fs::create_dir_all(&stdlib_path).unwrap();
+    typeshed().unwrap().write(&stdlib_path).unwrap();
+    fs::write(
+        stdlib_path.join("VERSIONS"),
+        pyrefly_bundled::bundled_typeshed_versions(),
+    )
+    .unwrap();
+    fs::write(
+        root.join(ConfigFile::PYREFLY_FILE_NAME),
+        "typeshed-path = \"custom_typeshed\"\nskip-interpreter-query = true\n",
+    )
+    .unwrap();
+    fs::write(root.join("main.py"), "x = 1\n").unwrap();
+    let report = write_report(&[root.join("main.py")], PysaFormat::Json);
+
+    let project: serde_json::Value =
+        serde_json::from_slice(&report[Path::new("pyrefly.pysa.json")]).unwrap();
+    for (refs, stub) in [
+        ("object_class_refs", "builtins.pyi"),
+        ("dict_class_refs", "builtins.pyi"),
+        ("typing_mapping_class_refs", "typing.pyi"),
+    ] {
+        let refs = project[refs].as_array().unwrap();
+        assert_eq!(refs.len(), 1);
+        let module_id = refs[0]["module_id"].to_string();
+        let source_path = project["modules"][module_id]["source_path"]["FileSystem"]
+            .as_str()
+            .unwrap();
+        assert!(
+            Path::new(source_path).ends_with(Path::new("custom_typeshed/stdlib").join(stub)),
+            "{source_path}"
+        );
+    }
 }

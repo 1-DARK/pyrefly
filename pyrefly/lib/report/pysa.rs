@@ -42,7 +42,9 @@ use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModulePathDetails;
 use pyrefly_python::sys_info::PythonPlatform;
 use pyrefly_python::sys_info::PythonVersion;
+use pyrefly_types::class::Class;
 use pyrefly_types::env::TypeEnv;
+use pyrefly_types::stdlib::Stdlib;
 use pyrefly_util::fs_anyhow;
 use pyrefly_util::interned_path::InternedPath;
 use ruff_python_ast::name::Name;
@@ -634,61 +636,36 @@ pub(crate) fn write_project_file(
         file_extension,
     );
 
-    let builtin_modules = handles
+    // Every Python environment has its own standard library, whose classes come from typeshed.
+    let stdlib_class_refs = |class: fn(&Stdlib) -> &Class| {
+        transaction
+            .stdlibs()
+            .map(|(sys_info, stdlib)| {
+                let class = class(stdlib);
+                let handle = Handle::from_key(class.module_key(), sys_info.dupe());
+                let metadata = transaction
+                    .get_bindings_metadata(&handle)
+                    .expect("the module of a stdlib class is loaded");
+                ClassRef::new(
+                    pysa_reporter.module_ids.get_from_handle(&handle),
+                    ClassId::from_class(class, &metadata),
+                    class,
+                    &transaction.type_env(&handle),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let object_class_refs = stdlib_class_refs(|stdlib| stdlib.object().class_object());
+    let dict_class_refs = stdlib_class_refs(Stdlib::dict_object);
+    let typing_mapping_class_refs = stdlib_class_refs(Stdlib::mapping_object);
+    let builtin_module_ids = object_class_refs
         .iter()
-        .filter(|handle| handle.module().as_str() == "builtins")
-        .collect::<Vec<_>>();
-    let typing_modules = handles
+        .map(|class| class.module_id)
+        .collect();
+    let typing_module_ids = typing_mapping_class_refs
         .iter()
-        .filter(|handle| handle.module().as_str() == "typing")
-        .collect::<Vec<_>>();
-    let builtin_module_ids = builtin_modules
-        .iter()
-        .map(|handle| pysa_reporter.module_ids.get_from_handle(handle))
-        .collect::<Vec<_>>();
-    let object_class_refs = builtin_modules
-        .iter()
-        .map(|handle| {
-            let env = transaction.type_env(handle);
-            let class = env.stdlib().object().class_object();
-            ClassRef::new(
-                pysa_reporter.module_ids.get_from_handle(handle),
-                ClassId::from_class(class, &transaction.get_bindings_metadata(handle).unwrap()),
-                class,
-                &env,
-            )
-        })
-        .collect::<Vec<_>>();
-    let dict_class_refs = builtin_modules
-        .iter()
-        .map(|handle| {
-            let env = transaction.type_env(handle);
-            let class = env.stdlib().dict_object();
-            ClassRef::new(
-                pysa_reporter.module_ids.get_from_handle(handle),
-                ClassId::from_class(class, &transaction.get_bindings_metadata(handle).unwrap()),
-                class,
-                &env,
-            )
-        })
-        .collect::<Vec<_>>();
-    let typing_module_ids = typing_modules
-        .iter()
-        .map(|handle| pysa_reporter.module_ids.get_from_handle(handle))
-        .collect::<Vec<_>>();
-    let typing_mapping_class_refs = typing_modules
-        .iter()
-        .map(|handle| {
-            let env = transaction.type_env(handle);
-            let class = env.stdlib().mapping_object();
-            ClassRef::new(
-                pysa_reporter.module_ids.get_from_handle(handle),
-                ClassId::from_class(class, &transaction.get_bindings_metadata(handle).unwrap()),
-                class,
-                &env,
-            )
-        })
-        .collect::<Vec<_>>();
+        .map(|class| class.module_id)
+        .collect();
 
     let project_file = PysaProjectFile {
         format_version: 1,

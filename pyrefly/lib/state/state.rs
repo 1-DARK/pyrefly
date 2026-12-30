@@ -2831,6 +2831,11 @@ impl<'a> Transaction<'a> {
             .is_some()
     }
 
+    /// The standard library of each Python environment of the transaction.
+    pub(crate) fn stdlibs(&self) -> impl Iterator<Item = (&SysInfo, &Arc<Stdlib>)> {
+        self.data.stdlib.iter()
+    }
+
     pub(crate) fn get_stdlib(&self, handle: &Handle) -> Arc<Stdlib> {
         if self.data.stdlib.len() == 1 {
             // Since we know our one must exist, we can shortcut
