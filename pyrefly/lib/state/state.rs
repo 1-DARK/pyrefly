@@ -3996,6 +3996,7 @@ impl<'a> TransactionHandle<'a> {
     /// The module with `key`, after recording the dependency that `dep` builds on it. `handle` builds
     /// the module's handle and runs only when this handle has not looked the module up yet. `dep`
     /// runs only when dependencies are tracked.
+    #[inline]
     fn resolve_module(
         &self,
         key: ModuleKey,
