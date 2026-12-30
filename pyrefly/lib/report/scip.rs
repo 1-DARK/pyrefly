@@ -1189,10 +1189,13 @@ mod tests {
     }
 
     fn assert_snapshot(case: &str) {
+        assert_snapshot_of(case, &index(case));
+    }
+
+    fn assert_snapshot_of(case: &str, index: &Index) {
         let snapshots = snapshots_dir();
         let input_dir = snapshots.join("input").join(case);
         let output_dir = snapshots.join("output").join(case);
-        let index = index(case);
         let update = std::env::var("SCIP_UPDATE_SNAPSHOTS").is_ok();
         for doc in &index.documents {
             let input = fs_anyhow::read_to_string(&input_dir.join(&doc.relative_path)).unwrap();
@@ -1320,6 +1323,15 @@ mod tests {
                 "scip-python python python-stdlib 3.13 builtins/print().",
             ]
         );
+    }
+
+    // bug = "The index has no symbols or types for a module that the config replaces with `Any`."
+    #[test]
+    fn replaced_import() {
+        let index = index_with("replaced_import", |env| {
+            env.with_replace_imports_with_any(&["shapes"])
+        });
+        assert_snapshot_of("replaced_import", &index);
     }
 
     macro_rules! snapshot_tests {

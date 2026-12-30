@@ -1,0 +1,48 @@
+# < definition scip-python python snapshot-util 0.1 main/__init__:
+#documentation ```python
+#            > (module) main
+#            > ```
+
+# Copyright (c) Meta Platforms, Inc. and affiliates.
+#
+# This source code is licensed under the MIT license found in the
+# LICENSE file in the root directory of this source tree.
+
+# format-options: showDocs
+
+import shapes
+#      ^^^^^^ reference local 0
+from shapes import Square
+#    ^^^^^^ reference local 0
+#                  ^^^^^^ reference local 1
+
+square = Square(2)
+#^^^^^ definition  snapshot-util 0.1 main/square.
+#documentation ```python
+#            > (variable) square: Unknown
+#            > ```
+#        ^^^^^^ reference local 1
+square.area()
+#^^^^^ reference  snapshot-util 0.1 main/square.
+shapes.unit().side
+#^^^^^ reference local 0
+
+
+class Tile(Square):
+#     ^^^^ definition  snapshot-util 0.1 main/Tile#
+#     documentation ```python
+#                 > (class) Tile: type[Tile]
+#                 > ```
+#          ^^^^^^ reference local 1
+    def area(self):
+#       ^^^^ definition  snapshot-util 0.1 main/Tile#area().
+#       documentation ```python
+#                   > (method) area: def area(self: Self@Tile)...
+#                   > ```
+#            ^^^^ definition  snapshot-util 0.1 main/Tile#area().(self)
+#            documentation ```python
+#                        > (parameter) self: Self@Tile
+#                        > ```
+        return self.side
+#              ^^^^ reference  snapshot-util 0.1 main/Tile#area().(self)
+
