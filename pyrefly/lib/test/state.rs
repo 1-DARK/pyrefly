@@ -9,11 +9,14 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::hint::spin_loop;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::Barrier;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
+use std::thread;
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -39,6 +42,7 @@ use pyrefly_python::sys_info::PythonPlatform;
 use pyrefly_python::sys_info::PythonVersion;
 use pyrefly_python::sys_info::SysInfo;
 use pyrefly_types::class::Class;
+use pyrefly_types::type_info::TypeInfo;
 use pyrefly_types::types::Type;
 use pyrefly_util::arc_id::ArcId;
 use pyrefly_util::display::DisplayWithCtx;
@@ -52,19 +56,30 @@ use pyrefly_util::thread_pool::ThreadCount;
 use pyrefly_util::thread_pool::ThreadPool;
 use pyrefly_util::watch_pattern::WatchPattern;
 use ruff_python_ast::name::Name;
+use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
 use ruff_text_size::TextSize;
 use starlark_map::small_map::SmallMap;
 use starlark_map::small_set::SmallSet;
 use tempfile::TempDir;
 
+use crate::alt::answers::AnswerBox;
+use crate::alt::answers::SideEffects;
+use crate::alt::answers_solver::AnswersSolver;
 use crate::binding::binding::Binding;
 use crate::binding::binding::Key;
+use crate::binding::binding::KeyClassField;
+use crate::binding::binding::KeyDecorator;
+use crate::binding::binding::KeyExpect;
 use crate::binding::binding::KeyExport;
 use crate::binding::binding::KeyTParams;
+use crate::binding::binding::KeyUndecoratedFunction;
+use crate::binding::binding::KeyYield;
 use crate::commands::config_finder::default_config_finder;
+use crate::error::collector::ErrorCollector;
 use crate::error::error::Error;
 use crate::error::error::print_errors;
+use crate::error::style::ErrorStyle;
 use crate::lsp::non_wasm::module_helpers::handle_from_module_path;
 use crate::lsp::wasm::hover::get_hover;
 use crate::module::bundled::BundledStub;
@@ -80,6 +95,7 @@ use crate::state::require::Require;
 use crate::state::require::RequireLevels;
 use crate::state::state::State;
 use crate::state::state::Transaction;
+use crate::state::state::TransactionHandle;
 use crate::test::util::TestEnv;
 use crate::tsp::type_conversion::resolve_export_location;
 
@@ -1263,6 +1279,449 @@ fn test_ad_hoc_solve_does_not_persist_diagnostics() {
             .expect("module should support an ad hoc solve");
         assert_eq!(answers.errors().len(), 0);
     }
+}
+
+/// The type of a lambda parameter can be read once the statement with the lambda is solved, whichever
+/// binding infers the lambda.
+#[test]
+fn test_lambda_parameters_have_published_types() {
+    let code = r#"
+from typing import Any, Callable
+class Foo: ...
+def app(f: Callable[[Foo], object]) -> Any: ...
+
+@app(lambda decorator: 0)
+def f(default=app(lambda default: 0), *, keyword=app(lambda keyword: 0)) -> Any:
+    assert app(lambda assertion: 0), app(lambda message: 0)
+    if app(lambda condition: 0) and app(lambda second_condition: 0):
+        raise app(lambda exception: 0) from app(lambda cause: 0)
+    while app(lambda loop: 0):
+        yield app(lambda yielded: 0)
+    for _ in app(lambda iterable: 0):
+        yield from app(lambda yielded_from: 0)
+    with app(lambda manager: 0) as _:
+        del app(lambda deleted: 0)[app(lambda deleted_item: 0)]
+    match app(lambda subject: 0):
+        case 1 if app(lambda guard: 0):
+            app(lambda statement: 0)
+    app(lambda base: 0).x = app(lambda attribute: 0)
+    app(lambda container: 0)[app(lambda item: 0)] = app(lambda element: 0)
+    x = [app(lambda comprehension: 0) for _ in [1] if app(lambda filter: 0)]
+    x += app(lambda augmented: 0)
+    y: Any = app(lambda annotated: 0)
+    x = app(app(lambda nested: 0))
+    try:
+        ...
+    except app(lambda handler: 0):
+        ...
+    print(f"{app(lambda formatted: 0)}")
+    return app(lambda returned: 0)
+
+@app(lambda class_decorator: 0)
+class Bar(app(lambda class_base: 0)):
+    field = app(lambda field: 0)
+    annotated_field: Any = app(lambda annotated_field: 0)
+"#;
+    let (state, handles) = TestEnv::one("foo", code).to_state();
+    let transaction = state.transaction();
+    let unknown = transaction
+        .ad_hoc_solve(&handles("foo"), "lambda_parameters", |answers| {
+            let bindings = answers.bindings();
+            bindings
+                .keys::<Key>()
+                .filter(|idx| matches!(bindings.get(*idx), Binding::LambdaParameter(..)))
+                .filter(|idx| {
+                    answers
+                        .display(answers.get_idx(*idx).ty().clone())
+                        .to_string()
+                        != "Foo"
+                })
+                .map(|idx| {
+                    bindings
+                        .module()
+                        .code_at(bindings.idx_to_key(idx).range())
+                        .to_owned()
+                })
+                .collect::<Vec<String>>()
+        })
+        .expect("`foo` is checked");
+    assert_eq!(unknown, Vec::<String>::new());
+}
+
+/// A state with the module `lib`, with `code`, and the module `main`, which imports `app` from it.
+/// Checking `main` solves only what `lib` exports, and the transaction keeps the answers of `lib`.
+fn state_with_dependency(code: &str) -> (TempDir, State, Handle) {
+    let root = TempDir::new().unwrap();
+    fs::write(
+        root.path().join(ConfigFile::PYREFLY_FILE_NAME),
+        "skip-interpreter-query = true\n",
+    )
+    .unwrap();
+    fs::write(root.path().join("lib.py"), code).unwrap();
+    let source_path = root.path().join("main.py");
+    fs::write(&source_path, "from lib import app\n").unwrap();
+    let state = State::new(default_config_finder(None), TEST_THREAD_COUNT);
+    let handle = Handle::new(
+        ModuleName::from_str("main"),
+        ModulePath::filesystem(source_path),
+        SysInfo::default(),
+    );
+    (root, state, handle)
+}
+
+/// A lambda whose statement has a binding of its own for its expression, such as `assert`,
+/// `yield`, a decorator or a default, is inferred by that binding. A solve that reads a parameter
+/// of the lambda after another solve computed that binding finds the type that it published.
+#[test]
+fn test_lambda_parameters_are_published_by_the_binding_that_infers_them() {
+    let (_root, state, handle) = state_with_dependency(
+        r#"
+from typing import Any, Callable
+class Foo: ...
+def app(f: Callable[[Foo], object]) -> Any: ...
+def outer():
+    assert app(lambda assertion: 0), app(lambda message: 0)
+    yield app(lambda yielded: 0)
+    @app(lambda decorator: 0)
+    def inner(default=app(lambda default: 0)) -> None: ...
+"#,
+    );
+    let mut transaction = state.new_committable_transaction(Require::Exports, None);
+    let transaction = transaction.as_mut();
+    transaction.run(&[handle.dupe()], Require::Errors, None);
+    let lib = transaction
+        .import_handle(&handle, ModuleName::from_str("lib"), None)
+        .finding()
+        .unwrap();
+    transaction
+        .ad_hoc_solve(&lib, "lambda_owners", |answers| {
+            let bindings = answers.bindings();
+            for idx in bindings.keys::<KeyExpect>() {
+                answers.get_idx(idx);
+            }
+            for idx in bindings.keys::<KeyYield>() {
+                answers.get_idx(idx);
+            }
+            for idx in bindings.keys::<KeyDecorator>() {
+                answers.get_idx(idx);
+            }
+            for idx in bindings.keys::<KeyUndecoratedFunction>() {
+                answers.get_idx(idx);
+            }
+        })
+        .expect("the answers of `lib` are kept");
+    let types = transaction
+        .ad_hoc_solve(&lib, "lambda_parameters", |answers| {
+            let bindings = answers.bindings();
+            bindings
+                .keys::<Key>()
+                .filter(|idx| matches!(bindings.get(*idx), Binding::LambdaParameter(..)))
+                .map(|idx| {
+                    format!(
+                        "{}: {}",
+                        bindings.module().code_at(bindings.idx_to_key(idx).range()),
+                        answers.display(answers.get_idx(idx).ty().clone())
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+        .expect("the answers of `lib` are kept");
+    assert_eq!(
+        types,
+        [
+            "assertion: Foo",
+            "message: Foo",
+            "yielded: Foo",
+            "decorator: Foo",
+            "default: Foo"
+        ]
+    );
+}
+
+/// Two solves can compute the same answer at once. Only the write that wins publishes the types of
+/// the parameters of the lambdas that its calculation inferred, so they go with the answer that
+/// every solve reads.
+#[test]
+fn test_lambda_parameter_types_are_published_by_the_winning_write() {
+    let (_root, state, handle) = state_with_dependency(
+        r#"
+from typing import Callable
+def app(f: Callable[[int], object]) -> None: ...
+def foo() -> None:
+    app(lambda x: 0)
+"#,
+    );
+    let mut transaction = state.new_committable_transaction(Require::Exports, None);
+    let transaction = transaction.as_mut();
+    transaction.run(&[handle.dupe()], Require::Errors, None);
+    let lib = transaction
+        .import_handle(&handle, ModuleName::from_str("lib"), None)
+        .finding()
+        .unwrap();
+    let answers = transaction
+        .get_answers(&lib)
+        .expect("the answers of `lib` are kept");
+    let bindings = answers.bindings();
+    let (id, owner) = bindings
+        .keys::<Key>()
+        .find_map(|idx| match bindings.get(idx) {
+            Binding::LambdaParameter(id, owner) => Some((*id, *owner)),
+            _ => None,
+        })
+        .expect("the lambda has a parameter");
+    assert!(
+        answers.get_idx(owner).is_none(),
+        "nothing in `foo` is solved yet"
+    );
+    let write = |ty: Type| {
+        answers.record(
+            owner,
+            AnswerBox::new(TypeInfo::of_ty(Type::None)),
+            ErrorCollector::new(bindings.module().dupe(), ErrorStyle::Delayed),
+            SideEffects {
+                traces: None,
+                lambda_param_types: vec![(id, ty)],
+            },
+        );
+    };
+    write(Type::Ellipsis);
+    write(Type::None);
+    assert_eq!(
+        answers.published_lambda_param_type(id),
+        Some(Type::Ellipsis)
+    );
+}
+
+/// The types of the bindings of `lib` that come from a lambda parameter (the parameters, and
+/// reads and narrows of them), as read by a solve that computes the class fields first and by
+/// another solve.
+fn lambda_parameter_types_by_solve(code: &str) -> (Vec<String>, Vec<String>) {
+    let (_root, state, handle) = state_with_dependency(code);
+    let mut transaction = state.new_committable_transaction(Require::Exports, None);
+    let transaction = transaction.as_mut();
+    transaction.run(&[handle.dupe()], Require::Errors, None);
+    let lib = transaction
+        .import_handle(&handle, ModuleName::from_str("lib"), None)
+        .finding()
+        .unwrap();
+    let read = |answers: &AnswersSolver<TransactionHandle>| {
+        let bindings = answers.bindings();
+        bindings
+            .keys::<Key>()
+            .filter(|idx| bindings.lambda_parameter_origin(*idx).is_some())
+            .map(|idx| {
+                answers
+                    .display(answers.get_idx(idx).ty().clone())
+                    .to_string()
+            })
+            .collect::<Vec<_>>()
+    };
+    let with_class_field = transaction
+        .ad_hoc_solve(&lib, "class_field", |answers| {
+            for idx in answers.bindings().keys::<KeyClassField>() {
+                answers.get_idx(idx);
+            }
+            read(&answers)
+        })
+        .expect("the answers of `lib` are kept");
+    let other = transaction
+        .ad_hoc_solve(&lib, "other", |answers| read(&answers))
+        .expect("the answers of `lib` are kept");
+    (with_class_field, other)
+}
+
+/// A lambda in a class body is inferred by its statement and again by the class field, with
+/// different context: here the class field infers `x` as `Unknown`. Outside the lambda's own
+/// inference, a read of a parameter, or of a narrow of it, takes the type that the statement
+/// published, so every solve reads the same types.
+#[test]
+fn test_lambda_parameter_type_is_the_same_in_every_solve() {
+    let (with_class_field, other) = lambda_parameter_types_by_solve(
+        r#"
+from dataclasses import dataclass, field
+from typing import Callable
+app = 1
+@dataclass
+class Foo:
+    f: Callable[[str | int], str] = field(
+        default_factory=lambda: lambda x: x if isinstance(x, str) else str(x)
+    )
+"#,
+    );
+    assert_eq!(with_class_field, other);
+    assert_eq!(other, ["int | str", "str", "int", "int | str"]);
+}
+
+/// Here the class field infers the lambda first with the inherited method as its hint, which
+/// makes `x` an `int`, and the statement infers it without one. Outside the lambda's inferences,
+/// every solve reads the types that the statement published.
+#[test]
+fn test_lambda_parameter_type_is_the_statement_type_in_every_solve() {
+    let (with_class_field, other) = lambda_parameter_types_by_solve(
+        r#"
+app = 1
+class Base:
+    def f(self, x: int) -> int: ...
+class Foo(Base):
+    f = lambda self, x: x
+"#,
+    );
+    assert_eq!(with_class_field, other);
+    assert_eq!(other, ["Unknown", "Unknown"]);
+}
+
+/// Two solves that compute the same answer at once can install different types for the
+/// parameters of its lambdas. A solve that finds the answer, while it is being published or after
+/// its own write lost, finds the types that the winning write committed with it.
+#[test]
+fn test_lambda_parameter_types_are_visible_with_the_answer_that_wins() {
+    const OWNERS: usize = 1000;
+    const READERS: usize = 4;
+    let functions = (0..OWNERS)
+        .map(|i| format!("def foo{i}() -> None:\n    app(lambda x: 0)\n"))
+        .collect::<String>();
+    let (_root, state, handle) = state_with_dependency(&format!(
+        "from typing import Callable\ndef app(f: Callable[[int], object]) -> None: ...\n{functions}"
+    ));
+    let mut transaction = state.new_committable_transaction(Require::Exports, None);
+    let transaction = transaction.as_mut();
+    transaction.run(&[handle.dupe()], Require::Errors, None);
+    let lib = transaction
+        .import_handle(&handle, ModuleName::from_str("lib"), None)
+        .finding()
+        .unwrap();
+    let answers = transaction
+        .get_answers(&lib)
+        .expect("the answers of `lib` are kept");
+    let bindings = answers.bindings();
+    let lambdas = bindings
+        .keys::<Key>()
+        .filter_map(|idx| match bindings.get(idx) {
+            Binding::LambdaParameter(id, owner) => Some((*id, *owner)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(lambdas.len(), OWNERS);
+    let answers = &*answers;
+    for (id, owner) in lambdas {
+        assert!(
+            answers.get_idx(owner).is_none(),
+            "nothing in the functions is solved yet"
+        );
+        // Each write publishes an answer and a parameter type that are the same type.
+        let write = |ty: Type| {
+            answers
+                .record(
+                    owner,
+                    AnswerBox::new(TypeInfo::of_ty(ty.clone())),
+                    ErrorCollector::new(bindings.module().dupe(), ErrorStyle::Delayed),
+                    SideEffects {
+                        traces: None,
+                        lambda_param_types: vec![(id, ty)],
+                    },
+                )
+                .ty()
+                .clone()
+        };
+        let (write, barrier) = (&write, &Barrier::new(2 + READERS));
+        thread::scope(|scope| {
+            for ty in [Type::None, Type::Ellipsis] {
+                scope.spawn(move || {
+                    barrier.wait();
+                    let answer = write(ty);
+                    assert_eq!(answers.published_lambda_param_type(id), Some(answer));
+                });
+            }
+            for _ in 0..READERS {
+                scope.spawn(move || {
+                    barrier.wait();
+                    let answer = loop {
+                        if let Some(answer) = answers.get_idx(owner) {
+                            break answer.ty().clone();
+                        }
+                        spin_loop();
+                    };
+                    assert_eq!(answers.published_lambda_param_type(id), Some(answer));
+                });
+            }
+        });
+    }
+}
+
+/// A lambda in an `assert`, a `yield` or a default of a recursive function is inferred in a cycle
+/// with the function, whose answers are committed together. A solve that reads a parameter of
+/// such a lambda while another solve commits the cycle finds the type that the cycle committed.
+#[test]
+fn test_lambda_parameter_types_are_committed_with_a_cycle() {
+    const FUNCTIONS: usize = 200;
+    let functions = (0..FUNCTIONS)
+        .map(|i| {
+            format!(
+                "def foo{i}(default=app(lambda default: foo{i}())):
+    assert app(lambda assertion: foo{i}())
+    yield app(lambda yielded: foo{i}())
+"
+            )
+        })
+        .collect::<String>();
+    let (_root, state, handle) = state_with_dependency(&format!(
+        "from typing import Any, Callable\nclass Foo: ...\ndef app(f: Callable[[Foo], object]) -> Any: ...\n{functions}"
+    ));
+    let mut transaction = state.new_committable_transaction(Require::Exports, None);
+    let transaction = transaction.as_mut();
+    transaction.run(&[handle.dupe()], Require::Errors, None);
+    let lib = transaction
+        .import_handle(&handle, ModuleName::from_str("lib"), None)
+        .finding()
+        .unwrap();
+    let transaction = &*transaction;
+    let read_parameters = |answers: &AnswersSolver<TransactionHandle>| {
+        let bindings = answers.bindings();
+        bindings
+            .keys::<Key>()
+            .filter(|idx| matches!(bindings.get(*idx), Binding::LambdaParameter(..)))
+            .map(|idx| {
+                answers
+                    .display(answers.get_idx(idx).ty().clone())
+                    .to_string()
+            })
+            .collect::<Vec<_>>()
+    };
+    let barrier = Barrier::new(2);
+    let read = thread::scope(|scope| {
+        scope.spawn(|| {
+            transaction.ad_hoc_solve(&lib, "cycles", |answers| {
+                barrier.wait();
+                let bindings = answers.bindings();
+                for idx in bindings.keys::<KeyExpect>() {
+                    answers.get_idx(idx);
+                }
+                for idx in bindings.keys::<KeyYield>() {
+                    answers.get_idx(idx);
+                }
+                for idx in bindings.keys::<KeyUndecoratedFunction>() {
+                    answers.get_idx(idx);
+                }
+            });
+        });
+        scope
+            .spawn(|| {
+                transaction.ad_hoc_solve(&lib, "parameters", |answers| {
+                    barrier.wait();
+                    read_parameters(&answers)
+                })
+            })
+            .join()
+            .unwrap()
+    })
+    .expect("the answers of `lib` are kept");
+    assert_eq!(read, vec!["Foo"; 3 * FUNCTIONS]);
+    let read_after = transaction
+        .ad_hoc_solve(&lib, "parameters_after", |answers| {
+            read_parameters(&answers)
+        })
+        .expect("the answers of `lib` are kept");
+    assert_eq!(read_after, read);
 }
 
 /// Whether an assignment is an implicit type alias is only known when it is solved, and nothing

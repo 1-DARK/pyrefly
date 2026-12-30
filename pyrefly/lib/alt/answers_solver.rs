@@ -98,6 +98,7 @@ use crate::alt::answers::AnyAnswer;
 use crate::alt::answers::LookupAnswer;
 use crate::alt::answers::LookupModule;
 use crate::alt::answers::OverloadedCallee;
+use crate::alt::answers::SideEffects;
 use crate::alt::answers::Solutions;
 use crate::alt::answers::SolutionsEntry;
 use crate::alt::answers::SolutionsTable;
@@ -959,14 +960,14 @@ impl CalcStack {
         current: &CalcId,
         answer: AnyAnswer,
         errors: Option<ErrorCollector>,
-        traces: Option<TraceSideEffects>,
+        side_effects: SideEffects,
     ) -> &'answer AnyAnswer {
         let canonical = {
             let mut scc_stack = self.scc_stack.borrow_mut();
             let top_scc = scc_stack
                 .last_mut()
                 .expect("SCC participant must have an active SCC");
-            let canonical = top_scc.on_calculation_finished(current, answer, errors, traces);
+            let canonical = top_scc.on_calculation_finished(current, answer, errors, side_effects);
             let canonical = answer_scope.retain_answer(canonical);
             // Debug-only check: verify the node isn't in any other SCC.
             debug_assert!(
@@ -1295,7 +1296,7 @@ impl CalcStack {
         target: &CalcId,
         answer: AnyAnswer,
         errors: Option<ErrorCollector>,
-        traces: Option<TraceSideEffects>,
+        side_effects: SideEffects,
     ) -> &'answer AnyAnswer {
         let (needs_completion_check, answer) = {
             let mut scc_stack = self.scc_stack.borrow_mut();
@@ -1316,7 +1317,7 @@ impl CalcStack {
                 target.dupe(),
                 SccNodeState::Done {
                     errors,
-                    traces: Box::new(traces),
+                    side_effects: Box::new(side_effects),
                 },
             );
             (needs_completion_check, answer_scope.retain_answer(answer))
@@ -1531,8 +1532,8 @@ enum SccNodeState {
     Done {
         /// Errors collected during solving. None during Phase 0 (cold start).
         errors: Option<ErrorCollector>,
-        /// Trace side effects collected during solving. None during Phase 0.
-        traces: Box<Option<TraceSideEffects>>,
+        /// The other effects of the calculation, published with its answer. Empty during Phase 0.
+        side_effects: Box<SideEffects>,
     },
 }
 
@@ -1799,7 +1800,7 @@ impl Scc {
         current: &CalcId,
         answer: AnyAnswer,
         errors: Option<ErrorCollector>,
-        traces: Option<TraceSideEffects>,
+        side_effects: SideEffects,
     ) -> GenerationAnswer<'a> {
         let state = self
             .node_state
@@ -1815,7 +1816,7 @@ impl Scc {
             let answer = self.iterative.answers.insert_current(current, answer);
             *state = SccNodeState::Done {
                 errors,
-                traces: Box::new(traces),
+                side_effects: Box::new(side_effects),
             };
             answer
         }
@@ -1951,14 +1952,8 @@ impl Scc {
     /// Pair every final answer with its node's deferred side effects.
     fn into_final_answers(
         self,
-    ) -> impl ExactSizeIterator<
-        Item = (
-            CalcId,
-            AnyAnswer,
-            Option<ErrorCollector>,
-            Option<TraceSideEffects>,
-        ),
-    > {
+    ) -> impl ExactSizeIterator<Item = (CalcId, AnyAnswer, Option<ErrorCollector>, SideEffects)>
+    {
         let Scc {
             node_state,
             iterative,
@@ -1987,7 +1982,10 @@ impl Scc {
                     .take()
                     .expect("answer generation index must identify one answer");
                 match node_state {
-                    SccNodeState::Done { errors, traces } => (calc_id, answer, errors, *traces),
+                    SccNodeState::Done {
+                        errors,
+                        side_effects,
+                    } => (calc_id, answer, errors, *side_effects),
                     SccNodeState::Fresh
                     | SccNodeState::InProgress
                     | SccNodeState::HasPlaceholder(_) => {
@@ -2488,7 +2486,7 @@ pub(crate) struct ReservedSlot<'a, 'ctx, 'answer, Ans: LookupAnswer> {
     /// otherwise another thread waiting for publication could deadlock.
     cross_module_answers: Option<Arc<Answers>>,
     errors: Option<ErrorCollector>,
-    traces: Option<TraceSideEffects>,
+    side_effects: SideEffects,
 }
 
 impl<Ans: LookupAnswer> ReservedSlot<'_, '_, '_, Ans> {
@@ -2496,10 +2494,8 @@ impl<Ans: LookupAnswer> ReservedSlot<'_, '_, '_, Ans> {
         &self.calc_id
     }
 
-    pub(crate) fn take_side_effects(
-        &mut self,
-    ) -> (Option<ErrorCollector>, Option<TraceSideEffects>) {
-        (self.errors.take(), self.traces.take())
+    pub(crate) fn take_side_effects(&mut self) -> (Option<ErrorCollector>, SideEffects) {
+        (self.errors.take(), mem::take(&mut self.side_effects))
     }
 
     fn publish(&mut self) {
@@ -2766,17 +2762,19 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     ) -> Option<TypeInfo> {
         let parameter = self.bindings().lambda_parameter_origin(idx)?;
         let parameter_key = (self.module().key().exact(), parameter);
-        let has_context = self
-            .thread_state
-            .lambda_binding_frames
-            .borrow()
-            .iter()
-            .any(|frame| frame.parameters.contains(&parameter_key));
-        if !has_context {
-            // An ad-hoc/whole-module read can force the owner before its final hints are known.
-            let _context = self.enter_lambda_binding_context([parameter]);
-            return self.lambda_binding_answer(idx, binding);
-        }
+        let needs_frame = {
+            let frames = self.thread_state.lambda_binding_frames.borrow();
+            !frames
+                .iter()
+                .any(|frame| frame.parameters.contains(&parameter_key))
+                && frames
+                    .last()
+                    .is_none_or(|frame| !frame.parameters.is_empty())
+        };
+        // A read outside the lambda's inferences, such as an ad-hoc or whole-module read, is
+        // outside them for the reads it makes too, so its frame holds no parameter. Those reads
+        // share the frame, and the answers stored in it.
+        let _context = needs_frame.then(|| self.enter_lambda_binding_context([]));
         let key = (self.module().key().exact(), idx);
         let generation = {
             let frames = self.thread_state.lambda_binding_frames.borrow();
@@ -2842,30 +2840,66 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    /// Publish the contextual types of the parameters of the lambdas that `owner` owns, as this
-    /// solve installed them while computing `owner`. Called before `owner`'s answer is recorded,
-    /// so a solve that finds the answer also finds these types.
-    pub(crate) fn publish_owned_lambda_param_types(&self, owner: Idx<Key>) {
-        for id in self.bindings().owned_lambda_params(owner) {
-            if let Some(ty) = self.get_lambda_param_type(*id) {
-                self.current()
-                    .publish_lambda_param_type(*id, self.solver().expand(ty, self));
-            }
+    /// The side effects of the calculation of `idx`: `traces`, and the contextual types of the
+    /// parameters of the lambdas that the calculation infers, as this solve installed them.
+    fn side_effects<K: Solve<Ans>>(
+        &self,
+        idx: Idx<K>,
+        traces: Option<TraceSideEffects>,
+    ) -> SideEffects {
+        let params = self.bindings().inferred_lambda_params(&K::to_anyidx(idx));
+        if params.is_empty() {
+            return SideEffects {
+                traces,
+                lambda_param_types: Vec::new(),
+            };
+        }
+        let lambda_param_types = params
+            .iter()
+            .filter_map(|id| {
+                Some((
+                    *id,
+                    self.solver().expand(self.get_lambda_param_type(*id)?, self),
+                ))
+            })
+            .collect();
+        SideEffects {
+            traces,
+            lambda_param_types,
         }
     }
 
     pub(crate) fn resolve_lambda_param_type(&self, id: LambdaParamId, owner: Idx<Key>) -> Type {
-        // Contextual lambda types are installed while their enclosing expression is
-        // solved, so resolving the parameter independently must force that owner. If another
-        // solve computed the owner, this solve's thread-local state has no type for the
-        // parameter, so use the one that solve published.
-        let _ = self.get_idx(owner);
-        self.get_lambda_param_type(id)
-            .or_else(|| self.current().published_lambda_param_type(id))
-            .unwrap_or_else(|| {
-                // Some lambda parameters have no contextual type in the current solve.
-                self.heap.mk_any_implicit()
-            })
+        // Contextual lambda types are installed while their enclosing expression is solved, so
+        // resolving the parameter independently must force the calculation that infers the
+        // lambda, which commits them with its answer. Several calculations can
+        // infer a lambda, with different context. Inside one of its inferences, the parameter has
+        // the type that the inference installed. Outside them, it has the type published with
+        // the answer of the calculation that infers the lambda, whichever solve computed that
+        // answer and whatever other inferences of the lambda ran on this thread.
+        dispatch_anyidx!(
+            &self.bindings().lambda_param_inferrer(id, owner),
+            self,
+            drive_typed
+        );
+        let key = (self.module().key().exact(), id);
+        let installed = || self.get_lambda_param_type(id);
+        let published = || self.current().published_lambda_param_type(id);
+        let in_inference = self
+            .thread_state
+            .lambda_binding_frames
+            .borrow()
+            .iter()
+            .any(|frame| frame.parameters.contains(&key));
+        let ty = if in_inference {
+            installed().or_else(published)
+        } else {
+            published().or_else(installed)
+        };
+        ty.unwrap_or_else(|| {
+            // Some lambda parameters have no contextual type in the current solve.
+            self.heap.mk_any_implicit()
+        })
     }
 
     pub(crate) fn stack(&self) -> &CalcStack {
@@ -3274,7 +3308,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 current,
                 answer_erased,
                 None,
-                None,
+                SideEffects::default(),
             );
             // Use the canonical answer from thread-local state, mirroring how
             // Calculation::record_value returns the first-written answer.
@@ -3285,7 +3319,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             // Not an SCC member even after computation: publish directly to
             // the result slot. No recursive placeholder can exist because
             // placeholders are stored only in SCC-local SccNodeState::HasPlaceholder.
-            K::before_record(self, idx);
+            let side_effects = self.side_effects(idx, trace_side_effects);
             match solve_result {
                 SolveResult::Answer(raw_answer) => {
                     self.sanitize_answer_vars::<K>(&raw_answer, range, &local_errors);
@@ -3295,7 +3329,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         idx,
                         AnswerBox::new(raw_answer),
                         self.retain_unchecked_errors(range, local_errors),
-                        trace_side_effects,
+                        side_effects,
                     )
                 }
                 // The target was sanitized and forced when it was recorded, so
@@ -3304,7 +3338,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     idx,
                     target,
                     self.retain_unchecked_errors(range, local_errors),
-                    trace_side_effects,
+                    side_effects,
                 ),
             }
         }
@@ -3417,13 +3451,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
                 // Store as Done in iteration state. Errors are None because
                 // this is cold-start iteration 1 (errors are swallowed).
-                // Traces are None because this is cold-start (traces are swallowed).
+                // There are no side effects because this is cold-start (traces are swallowed), and
+                // a loop phi infers no lambda.
                 let answer_erased = self.stack().set_iteration_node_done(
                     self.answer_scope,
                     current,
                     answer_erased,
                     None,
-                    None,
+                    SideEffects::default(),
                 );
                 // This path only executes when K = Key (guarded by the
                 // AnyIdx::Key match), so the downcast always succeeds.
@@ -3462,14 +3497,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let raw_answer = K::solve(&self.for_binding(), binding, range, &local_errors)
             .into_answer(|target| self.get_idx(target).clone());
 
-        // Take accumulated traces. Discard during cold iteration (like errors).
+        // Take accumulated traces. They are discarded during cold iteration (like errors).
         let trace_side_effects = if tracing_enabled {
-            let traces = self.thread_state.take_trace_sink();
-            if self.stack().is_cold_iteration() {
-                None
-            } else {
-                traces
-            }
+            self.thread_state.take_trace_sink()
         } else {
             None
         };
@@ -3500,20 +3530,20 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
         // Store in IterationSccNodeState::Done. Do NOT publish to the result slot;
         // that happens only when the iteration driver commits final answers.
-        if !self.stack().is_cold_iteration() {
-            K::before_record(self, idx);
-        }
-        let errors = if self.stack().is_cold_iteration() {
-            None
+        let (errors, side_effects) = if self.stack().is_cold_iteration() {
+            (None, SideEffects::default())
         } else {
-            Some(self.retain_unchecked_errors(range, local_errors))
+            (
+                Some(self.retain_unchecked_errors(range, local_errors)),
+                self.side_effects(idx, trace_side_effects),
+            )
         };
         let answer_erased = self.stack().set_iteration_node_done(
             self.answer_scope,
             current,
             answer_erased,
             errors,
-            trace_side_effects,
+            side_effects,
         );
         answer_erased
             .downcast_ref::<K::Answer>()
@@ -3531,7 +3561,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         calc_id: CalcId,
         answer: AnyAnswer,
         errors: Option<ErrorCollector>,
-        traces: Option<TraceSideEffects>,
+        side_effects: SideEffects,
     ) -> Option<ReservedSlot<'_, 'ctx, 'answer, Ans>> {
         let CalcId(_, ref any_idx) = calc_id;
         let cross_module_answers = if self.is_same_module(&calc_id) {
@@ -3547,7 +3577,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             calc_id,
             cross_module_answers,
             errors,
-            traces,
+            side_effects,
         })
     }
 
@@ -3568,9 +3598,17 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let calc_id = reserved.calc_id().dupe();
         let CalcId(_, ref any_idx) = calc_id;
         if self.is_same_module(&calc_id) {
-            let (errors, traces) = reserved.take_side_effects();
+            let (errors, side_effects) = reserved.take_side_effects();
             // SAFETY: `reserved` proves that this SCC owns the pending slot.
-            unsafe { dispatch_anyidx!(any_idx, self, publish_reserved_same_module, errors, traces) }
+            unsafe {
+                dispatch_anyidx!(
+                    any_idx,
+                    self,
+                    publish_reserved_same_module,
+                    errors,
+                    side_effects
+                )
+            }
         } else {
             self.answers.publish_reserved_in_module(reserved)
         }
@@ -3584,7 +3622,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         &self,
         idx: Idx<K>,
         errors: Option<ErrorCollector>,
-        traces: Option<TraceSideEffects>,
+        side_effects: SideEffects,
     ) where
         AnswerTable: TableKeyed<K, Value = AnswerEntry<K>>,
         BindingTable: TableKeyed<K, Value = BindingEntry<K>>,
@@ -3592,7 +3630,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
     {
         // SAFETY: The caller derives `idx` from its exclusive `&mut ReservedSlot`,
         // which proves ownership of the reservation.
-        unsafe { self.current().publish_reserved(idx, errors, traces) }
+        unsafe { self.current().publish_reserved(idx, errors, side_effects) }
     }
 
     /// Roll back a reservation if it is still pending.
@@ -3666,8 +3704,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         // CalcId order to avoid deadlock, but skip slots already won by another
         // worker. If disjoint SCCs are found, this fallback can mix results from
         // different workers; that behavior is not proven correct.
-        for (calc_id, answer, errors, traces) in members {
-            if let Some(reserved) = self.reserve_single(calc_id, answer, errors, traces) {
+        for (calc_id, answer, errors, side_effects) in members {
+            if let Some(reserved) = self.reserve_single(calc_id, answer, errors, side_effects) {
                 guard.reserved.push(reserved);
             }
         }
@@ -3704,13 +3742,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             );
             return;
         }
-        dispatch_anyidx!(&calc_id.1, self, drive_member_typed);
+        dispatch_anyidx!(&calc_id.1, self, drive_typed);
     }
 
-    /// Type-specialized helper for `drive_member`. Calls `get_idx` for the
-    /// concrete key type, discarding the result (the answer is stored in
-    /// iteration state by `calculate_and_record_answer_iterative`).
-    fn drive_member_typed<K: Solve<Ans>>(&self, idx: Idx<K>)
+    /// Call `get_idx` for the concrete key type of an `AnyIdx`, discarding the answer.
+    fn drive_typed<K: Solve<Ans>>(&self, idx: Idx<K>)
     where
         AnswerTable: TableKeyed<K, Value = AnswerEntry<K>>,
         BindingTable: TableKeyed<K, Value = BindingEntry<K>>,
@@ -4885,7 +4921,7 @@ mod scc_tests {
     fn done_for_test() -> SccNodeState {
         SccNodeState::Done {
             errors: None,
-            traces: Box::new(None),
+            side_effects: Box::new(SideEffects::default()),
         }
     }
 
@@ -5016,7 +5052,13 @@ mod scc_tests {
 
         let answer = AnyAnswer::new::<Key>(AnswerBox::new(test_answer(42)));
         let answer_scope = AnswerScope::new();
-        calc_stack.set_iteration_node_done(&answer_scope, &member, answer, None, None);
+        calc_stack.set_iteration_node_done(
+            &answer_scope,
+            &member,
+            answer,
+            None,
+            SideEffects::default(),
+        );
         let mut completed = calc_stack
             .pop_and_take_completed_scc()
             .expect("caller completion should release the SCC");
@@ -5103,7 +5145,13 @@ mod scc_tests {
         assert!(recursive_frame.finish().is_none());
 
         let answer = AnyAnswer::new::<Key>(AnswerBox::new(test_answer(42)));
-        calc_stack.set_iteration_node_done(&answer_scope, &member, answer, None, None);
+        calc_stack.set_iteration_node_done(
+            &answer_scope,
+            &member,
+            answer,
+            None,
+            SideEffects::default(),
+        );
         assert!(member_frame.finish().is_none());
 
         // Model the same shared-answer hit when the driver visits remaining work.
@@ -5118,7 +5166,13 @@ mod scc_tests {
         let caller_is_participant = calc_stack.is_scc_participant(&caller);
         if caller_is_participant {
             let answer = AnyAnswer::new::<Key>(AnswerBox::new(test_answer(43)));
-            calc_stack.on_calculation_finished(&answer_scope, &caller, answer, None, None);
+            calc_stack.on_calculation_finished(
+                &answer_scope,
+                &caller,
+                answer,
+                None,
+                SideEffects::default(),
+            );
         }
         let completed = calc_stack.pop_and_take_completed_scc();
         assert!(
@@ -5250,7 +5304,7 @@ mod scc_tests {
                 &id,
                 AnyAnswer::new::<Key>(AnswerBox::new(test_answer(1))),
                 None,
-                None,
+                SideEffects::default(),
             )
             .get()
             .downcast_ref::<TypeInfo>()
@@ -5261,7 +5315,7 @@ mod scc_tests {
                 &id,
                 AnyAnswer::new::<Key>(AnswerBox::new(test_answer(2))),
                 None,
-                None,
+                SideEffects::default(),
             )
             .get()
             .downcast_ref::<TypeInfo>()
@@ -5691,7 +5745,7 @@ mod scc_tests {
 
         let answer_scope = AnswerScope::new();
         let answer = AnyAnswer::new::<Key>(AnswerBox::new(test_answer(42)));
-        calc_stack.on_calculation_finished(&answer_scope, &a, answer, None, None);
+        calc_stack.on_calculation_finished(&answer_scope, &a, answer, None, SideEffects::default());
     }
 
     #[test]
@@ -5705,7 +5759,7 @@ mod scc_tests {
 
         let answer_scope = AnswerScope::new();
         let answer = AnyAnswer::new::<Key>(AnswerBox::new(test_answer(42)));
-        calc_stack.on_calculation_finished(&answer_scope, &a, answer, None, None);
+        calc_stack.on_calculation_finished(&answer_scope, &a, answer, None, SideEffects::default());
 
         assert_eq!(calc_stack.borrow_scc_stack().len(), 1);
         assert!(calc_stack.pending_completed_scc.borrow().is_none());

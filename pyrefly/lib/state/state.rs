@@ -4698,8 +4698,8 @@ impl<'a> LookupAnswer for TransactionHandle<'a> {
                 drop(reserved.take_side_effects());
             }
             TargetAnswers::Available { answers, .. } => {
-                let (errors, traces) = reserved.take_side_effects();
-                answers.publish_reserved_preliminary(reserved, errors, traces);
+                let (errors, side_effects) = reserved.take_side_effects();
+                answers.publish_reserved_preliminary(reserved, errors, side_effects);
             }
         }
     }

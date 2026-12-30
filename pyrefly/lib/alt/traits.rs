@@ -179,9 +179,6 @@ pub(crate) trait Solve<Ans: LookupAnswer>: Keyed {
         None
     }
 
-    /// Called after the current solve has computed the answer for `idx`, before recording it.
-    fn before_record(_answers: &AnswersSolver<Ans>, _idx: Idx<Self>) {}
-
     /// Visit the types in `answer` whose type variables need sanitizing: all of them, unless the
     /// answer shares some with answers that were sanitized already.
     fn visit_unsanitized<'a>(answer: &'a Self::Answer, f: &mut dyn FnMut(&'a Type)) {
@@ -277,10 +274,6 @@ impl<Ans: LookupAnswer> Solve<Ans> for Key {
             }
             _ => None,
         }
-    }
-
-    fn before_record(answers: &AnswersSolver<Ans>, idx: Idx<Self>) {
-        answers.publish_owned_lambda_param_types(idx);
     }
 
     fn visit_unsanitized<'a>(answer: &'a TypeInfo, f: &mut dyn FnMut(&'a Type)) {

@@ -43,6 +43,7 @@ use starlark_map::Hashed;
 use thin_vec::ThinVec;
 use vec1::Vec1;
 
+use crate::binding::binding::AnyIdx;
 use crate::binding::binding::Binding;
 use crate::binding::binding::BindingDecorator;
 use crate::binding::binding::BindingExpect;
@@ -763,7 +764,7 @@ impl<'a> BindingsBuilder<'a> {
         {
             self.insert_binding_idx(idx, BindingYield::Invalid(oops_top_level));
         }
-        self.insert_binding_current(yield_link, Binding::UsageLink(LinkedKey::Yield(idx)));
+        self.insert_usage_link(yield_link, LinkedKey::Yield(idx));
     }
 
     fn record_yield_from(&mut self, mut x: ExprYieldFrom) {
@@ -776,10 +777,7 @@ impl<'a> BindingsBuilder<'a> {
         {
             self.insert_binding_idx(idx, BindingYieldFrom::Invalid(oops_top_level));
         }
-        self.insert_binding_current(
-            yield_from_link,
-            Binding::UsageLink(LinkedKey::YieldFrom(idx)),
-        );
+        self.insert_usage_link(yield_from_link, LinkedKey::YieldFrom(idx));
     }
 
     /// Bind the metadata items of an `Annotated[...]` type form. Names in them still resolve, but
@@ -1512,6 +1510,9 @@ impl<'a> BindingsBuilder<'a> {
                     deprecation,
                 },
             );
+            if let Some(owner) = usage.current_idx() {
+                self.infer_lambda_params_in(AnyIdx::KeyDecorator(k), owner);
+            }
             decorator_keys.push(k);
         }
         decorator_keys

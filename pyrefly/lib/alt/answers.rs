@@ -13,6 +13,7 @@ use std::fmt::Display;
 use std::hint::spin_loop;
 use std::iter;
 use std::marker::PhantomData;
+use std::mem;
 use std::ops::ControlFlow;
 use std::ops::Deref;
 use std::ops::DerefMut;
@@ -505,6 +506,16 @@ pub(crate) struct TraceSideEffects {
     pub(crate) first_use_inferences: SmallSet<TextRange>,
 }
 
+/// The effects of a calculation besides its answer and its errors. Like the errors, they are
+/// committed only by the write of the answer that wins (see `Answers::commit_if`).
+#[derive(Debug, Default)]
+pub(crate) struct SideEffects {
+    /// The types of expressions, if the module is solved with traces.
+    pub(crate) traces: Option<TraceSideEffects>,
+    /// The contextual types of the parameters of the lambdas that the calculation infers.
+    pub(crate) lambda_param_types: Vec<(LambdaParamId, Type)>,
+}
+
 impl VisitMut<Type> for TraceSideEffects {
     fn recurse_mut(&mut self, f: &mut dyn FnMut(&mut Type)) {
         for map in [
@@ -571,8 +582,9 @@ pub(crate) struct Answers {
     errors: CachePadded<ErrorCollector>,
     index: Option<Arc<Mutex<Index>>>,
     trace: Option<Mutex<Traces>>,
-    /// The contextual types of lambda parameters, published by the solve that computed each
-    /// lambda's owner, for reading by other solves. See `AnswersSolver::resolve_lambda_param_type`.
+    /// The contextual types of lambda parameters, published with the answer of the calculation
+    /// that infers each lambda, for reading by other solves. See
+    /// `AnswersSolver::resolve_lambda_param_type`.
     /// On cache lines of its own, like the solver's locks.
     lambda_param_types: CachePadded<Mutex<SmallMap<LambdaParamId, Type>>>,
     /// Validated costs refer only to published raw rows in this exact module and answer epoch.
@@ -864,36 +876,28 @@ impl<T: Send> AnswerSlot<T> {
         }
     }
 
-    /// Publish `candidate` with `try_record`, appending `errors` to
-    /// `destination` if and only if this write wins.
+    /// Publish `candidate` with `commit`, which runs the compare-and-swap and commits the
+    /// effects of the calculation with it if and only if it succeeds. Returns whether this write
+    /// won.
     ///
-    /// `destination`'s lock covers only the compare-and-swap, so a thread that
-    /// observes the published answer and then reads `destination` also sees
-    /// `errors`. Waiting for another writer's pending reservation happens after
-    /// the lock is released, because that writer takes the same lock to publish.
-    fn record_with_errors<C>(
-        &self,
+    /// Waiting for another writer's pending reservation happens after `commit` returns, because
+    /// that writer takes the same locks to publish.
+    fn record_with<'a, C>(
+        &'a self,
         mut candidate: C,
-        mut errors: ErrorCollector,
-        destination: &ErrorCollector,
-        try_record: impl Fn(&Self, C) -> Result<&T, (C, *mut AlignedAnswer<T>)>,
-    ) -> (&T, bool) {
+        mut commit: impl FnMut(C) -> Result<&'a T, (C, *mut AlignedAnswer<T>)>,
+    ) -> (&'a T, bool) {
         loop {
-            match destination.extend_if(errors, || try_record(self, candidate)) {
+            match commit(candidate) {
                 Ok(answer) => return (answer, true),
-                Err(((returned, actual), returned_errors)) => {
-                    match self.handle_failed_cas(actual) {
-                        // SAFETY: The failed acquire CAS, or the subsequent wait,
-                        // observed a published pointer retained by this table.
-                        ControlFlow::Break(actual) => {
-                            return (unsafe { self.get_raw(actual) }, false);
-                        }
-                        ControlFlow::Continue(()) => {
-                            candidate = returned;
-                            errors = returned_errors;
-                        }
+                Err((returned, actual)) => match self.handle_failed_cas(actual) {
+                    // SAFETY: The failed acquire CAS, or the subsequent wait,
+                    // observed a published pointer retained by this table.
+                    ControlFlow::Break(actual) => {
+                        return (unsafe { self.get_raw(actual) }, false);
                     }
-                }
+                    ControlFlow::Continue(()) => candidate = returned,
+                },
             }
         }
     }
@@ -1766,10 +1770,6 @@ impl Answers {
         self.tuple_alias_costs.lock().insert(index, cost);
     }
 
-    pub(crate) fn publish_lambda_param_type(&self, id: LambdaParamId, ty: Type) {
-        self.lambda_param_types.lock().insert(id, ty);
-    }
-
     pub(crate) fn published_lambda_param_type(&self, id: LambdaParamId) -> Option<Type> {
         self.lambda_param_types.lock().get(&id).cloned()
     }
@@ -1800,55 +1800,91 @@ impl Answers {
         }
     }
 
-    /// Publish `answer` for `idx`, committing `errors` and `traces` to this
+    /// Run `publish`, committing `errors` and `side_effects` to this table if and only if it
+    /// succeeds, which makes this write the one that wins. Otherwise they are left in place.
+    ///
+    /// `publish` runs under the lock of the errors and then the lock of the types of lambda
+    /// parameters, each taken only if this write has something to add to it. A solve that
+    /// observes the published answer and then takes one of these locks therefore finds what this
+    /// write added, and a write that loses adds nothing. `publish` must not block, because other
+    /// writers take the same locks to publish. Traces are merged after the locks are released,
+    /// because they are read only once every binding of the module is solved.
+    fn commit_if<R, F>(
+        &self,
+        errors: &mut Option<ErrorCollector>,
+        side_effects: &mut SideEffects,
+        publish: impl FnOnce() -> Result<R, F>,
+    ) -> Result<R, F> {
+        let lambda_param_types = &mut side_effects.lambda_param_types;
+        let publish_with_types = || {
+            if lambda_param_types.is_empty() {
+                return publish();
+            }
+            let mut published = self.lambda_param_types.lock();
+            let result = publish()?;
+            published.extend(mem::take(lambda_param_types));
+            Ok(result)
+        };
+        let result =
+            match errors.take() {
+                Some(taken) => self.errors.extend_if(taken, publish_with_types).map_err(
+                    |(failure, returned)| {
+                        *errors = Some(returned);
+                        failure
+                    },
+                ),
+                None => publish_with_types(),
+            };
+        if result.is_ok() {
+            self.merge_trace_side_effects(side_effects.traces.take());
+        }
+        result
+    }
+
+    /// Publish `answer` for `idx`, committing `errors` and `side_effects` to this
     /// table if and only if this write wins.
     pub(crate) fn record<K: Keyed>(
         &self,
         idx: Idx<K>,
         answer: AnswerBox<K::Answer>,
         errors: ErrorCollector,
-        traces: Option<TraceSideEffects>,
+        side_effects: SideEffects,
     ) -> &K::Answer
     where
         AnswerTable: TableKeyed<K, Value = AnswerEntry<K>>,
         SolutionsTable: TableKeyed<K, Value = SolutionsEntry<K>>,
     {
-        let (answer, did_write) = self.answer_slot(idx).record_with_errors(
-            answer,
-            errors,
-            &self.errors,
-            AnswerSlot::try_record,
-        );
-        if did_write && let Some(traces) = traces {
-            self.merge_trace_side_effects(traces);
-        }
-        answer
+        let slot = self.answer_slot(idx);
+        let (mut errors, mut side_effects) = (Some(errors), side_effects);
+        slot.record_with(answer, |answer| {
+            self.commit_if(&mut errors, &mut side_effects, || slot.try_record(answer))
+        })
+        .0
     }
 
-    /// Publish `target`'s answer for `idx`, committing `errors` and `traces` to
+    /// Publish `target`'s answer for `idx`, committing `errors` and `side_effects` to
     /// this table if and only if this write wins.
     pub(crate) fn record_alias<K: Keyed>(
         &self,
         idx: Idx<K>,
         target: Idx<K>,
         errors: ErrorCollector,
-        traces: Option<TraceSideEffects>,
+        side_effects: SideEffects,
     ) -> &K::Answer
     where
         AnswerTable: TableKeyed<K, Value = AnswerEntry<K>>,
         SolutionsTable: TableKeyed<K, Value = SolutionsEntry<K>>,
     {
         let target = self.answer_slot(target);
-        let (answer, did_write) =
-            self.answer_slot(idx)
-                .record_with_errors((), errors, &self.errors, |slot, ()| {
-                    // SAFETY: Both slots belong to this Answers table and are dropped together.
-                    unsafe { slot.try_record_alias(target) }
-                });
-        if did_write && let Some(traces) = traces {
-            self.merge_trace_side_effects(traces);
-        }
-        answer
+        let slot = self.answer_slot(idx);
+        let (mut errors, mut side_effects) = (Some(errors), side_effects);
+        slot.record_with((), |()| {
+            self.commit_if(&mut errors, &mut side_effects, || {
+                // SAFETY: Both slots belong to this Answers table and are dropped together.
+                unsafe { slot.try_record_alias(target) }
+            })
+        })
+        .0
     }
 
     pub(crate) fn reserve<K: Keyed>(&self, idx: Idx<K>, answer: AnswerBox<K::Answer>) -> bool
@@ -1859,33 +1895,27 @@ impl Answers {
         self.answer_slot(idx).reserve(answer)
     }
 
+    /// Publish the reserved answer for `idx`, committing `errors` and `side_effects` to this table
+    /// if and only if this call publishes it.
+    ///
     /// # Safety
     ///
     /// The caller must own the reservation for `idx`'s slot.
     pub(crate) unsafe fn publish_reserved<K: Keyed>(
         &self,
         idx: Idx<K>,
-        errors: Option<ErrorCollector>,
-        traces: Option<TraceSideEffects>,
+        mut errors: Option<ErrorCollector>,
+        mut side_effects: SideEffects,
     ) where
         AnswerTable: TableKeyed<K, Value = AnswerEntry<K>>,
         SolutionsTable: TableKeyed<K, Value = SolutionsEntry<K>>,
     {
         let slot = self.answer_slot(idx);
-        let did_write = if let Some(errors) = errors {
-            self.errors
-                .extend_if(errors, || {
-                    // SAFETY: Forwarded from the caller.
-                    unsafe { slot.publish_reserved() }.then_some(()).ok_or(())
-                })
-                .is_ok()
-        } else {
+        // A call after the reservation is published publishes nothing, so it commits nothing.
+        let _ = self.commit_if(&mut errors, &mut side_effects, || {
             // SAFETY: Forwarded from the caller.
-            unsafe { slot.publish_reserved() }
-        };
-        if did_write && let Some(traces) = traces {
-            self.merge_trace_side_effects(traces);
-        }
+            unsafe { slot.publish_reserved() }.then_some(()).ok_or(())
+        });
     }
 
     pub(crate) fn errors(&self) -> &ErrorCollector {
@@ -2201,11 +2231,11 @@ impl Answers {
         &self,
         reserved: &mut ReservedSlot<'_, '_, '_, Ans>,
         errors: Option<ErrorCollector>,
-        traces: Option<TraceSideEffects>,
+        side_effects: SideEffects,
     ) {
         let CalcId(_, any_idx) = reserved.calc_id().dupe();
         // SAFETY: `reserved` proves that this SCC owns the pending slot.
-        unsafe { dispatch_anyidx!(&any_idx, self, publish_reserved_typed, errors, traces) }
+        unsafe { dispatch_anyidx!(&any_idx, self, publish_reserved_typed, errors, side_effects) }
     }
 
     /// Roll back a slot reserved by an SCC batch if it is still pending.
@@ -2237,14 +2267,14 @@ impl Answers {
         &self,
         idx: Idx<K>,
         errors: Option<ErrorCollector>,
-        traces: Option<TraceSideEffects>,
+        side_effects: SideEffects,
     ) where
         AnswerTable: TableKeyed<K, Value = AnswerEntry<K>>,
         SolutionsTable: TableKeyed<K, Value = SolutionsEntry<K>>,
     {
         // SAFETY: The caller derives `idx` from its exclusive `&mut ReservedSlot`,
         // which proves ownership of the reservation.
-        unsafe { self.publish_reserved(idx, errors, traces) }
+        unsafe { self.publish_reserved(idx, errors, side_effects) }
     }
 
     /// # Safety
@@ -2272,9 +2302,11 @@ impl Answers {
 
     /// Merge accumulated trace side effects into the persisted trace store.
     /// No-op if tracing is not enabled.
-    fn merge_trace_side_effects(&self, side_effects: TraceSideEffects) {
-        if let Some(trace_store) = &self.trace {
-            trace_store.lock().merge(side_effects);
+    fn merge_trace_side_effects(&self, traces: Option<TraceSideEffects>) {
+        if let Some(trace_store) = &self.trace
+            && let Some(traces) = traces
+        {
+            trace_store.lock().merge(traces);
         }
     }
 
@@ -2627,11 +2659,35 @@ mod tests {
         errors
     }
 
+    /// Publish `value` with `try_record`, appending `errors` to `destination` if and only if this
+    /// write wins, the way `Answers::commit_if` commits errors.
+    fn record_with_errors<'a, T: Send>(
+        slot: &'a AnswerSlot<T>,
+        value: T,
+        errors: ErrorCollector,
+        destination: &ErrorCollector,
+        try_record: impl Fn(
+            &'a AnswerSlot<T>,
+            AnswerBox<T>,
+        ) -> Result<&'a T, (AnswerBox<T>, *mut AlignedAnswer<T>)>,
+    ) -> (&'a T, bool) {
+        let mut errors = Some(errors);
+        slot.record_with(AnswerBox::new(value), |value| {
+            destination
+                .extend_if(errors.take().unwrap(), || try_record(slot, value))
+                .map_err(|(failure, returned)| {
+                    errors = Some(returned);
+                    failure
+                })
+        })
+    }
+
     /// Record `value` without errors, through the same path as production writes.
     fn record<T: Send>(slot: &AnswerSlot<T>, value: T) -> (&T, bool) {
         let module = test_module();
-        slot.record_with_errors(
-            AnswerBox::new(value),
+        record_with_errors(
+            slot,
+            value,
             ErrorCollector::new(module.dupe(), ErrorStyle::Delayed),
             &ErrorCollector::new(module, ErrorStyle::Delayed),
             AnswerSlot::try_record,
@@ -2676,8 +2732,9 @@ mod tests {
                 thread::spawn(move || {
                     let errors = errors_at(&module, &[value as u32]);
                     barrier.wait();
-                    let (answer, did_write) = slot.record_with_errors(
-                        AnswerBox::new(value),
+                    let (answer, did_write) = record_with_errors(
+                        &slot,
+                        value,
                         errors,
                         &destination,
                         AnswerSlot::try_record,
@@ -2822,8 +2879,9 @@ mod tests {
         let (module, destination, slot) = (module.dupe(), destination.dupe(), slot.dupe());
         let (failed, on_failed) = mpsc::channel();
         let writer = thread::spawn(move || {
-            let (answer, did_write) = slot.record_with_errors(
-                AnswerBox::new(2),
+            let (answer, did_write) = record_with_errors(
+                &slot,
+                2,
                 errors_at(&module, &[1, 2]),
                 &destination,
                 |slot, value| {

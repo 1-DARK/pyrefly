@@ -882,7 +882,7 @@ impl<'a> BindingsBuilder<'a> {
 
     pub(crate) fn insert_bool_condition(&mut self, link: CurrentIdx, test: Expr) {
         let idx = self.insert_binding(KeyExpect::Bool(test.range()), BindingExpect::Bool(test));
-        self.insert_binding_current(link, Binding::UsageLink(LinkedKey::Expect(idx)));
+        self.insert_usage_link(link, LinkedKey::Expect(idx));
     }
 
     fn assert(&mut self, assert_range: TextRange, mut test: Expr, msg: Option<AssertMessage>) {
@@ -894,7 +894,7 @@ impl<'a> BindingsBuilder<'a> {
             self.scopes.record_try_exit(true);
         }
         let idx = self.insert_binding(KeyExpect::Bool(test.range()), BindingExpect::Assert(test));
-        self.insert_binding_current(test_link, Binding::UsageLink(LinkedKey::Expect(idx)));
+        self.insert_usage_link(test_link, LinkedKey::Expect(idx));
         // A message that is an argument of the call is evaluated after the test whatever it
         // found, before the call checks it, so what the message assigns holds on both paths.
         let (bound, msg_on_failure) = match msg {
@@ -944,7 +944,7 @@ impl<'a> BindingsBuilder<'a> {
             KeyExpect::TypeCheckExpr(msg_expr.range()),
             BindingExpect::TypeCheckExpr(msg_expr),
         );
-        self.insert_binding_current(msg, Binding::UsageLink(LinkedKey::Expect(idx)));
+        self.insert_usage_link(msg, LinkedKey::Expect(idx));
     }
 
     /// Handle a special import function call by synthesizing equivalent import bindings.
@@ -2473,10 +2473,7 @@ impl<'a> BindingsBuilder<'a> {
                         skipped_tests: skipped_tests.into_boxed_slice(),
                     },
                 );
-                self.insert_binding_current(
-                    tests_link,
-                    Binding::UsageLink(LinkedKey::Expect(reachability_idx)),
-                );
+                self.insert_usage_link(tests_link, LinkedKey::Expect(reachability_idx));
                 // Create Exhaustive binding for type-based exhaustiveness checking.
                 // This is done BEFORE finish_*_fork() so the binding exists in the right scope.
                 // Only do this when there's no else clause (not syntactically exhaustive). The
@@ -2651,10 +2648,7 @@ impl<'a> BindingsBuilder<'a> {
                         KeyExpect::CheckRaisedException(x.range),
                         BindingExpect::CheckRaisedException(raised),
                     );
-                    self.insert_binding_current(
-                        current,
-                        Binding::UsageLink(LinkedKey::Expect(idx)),
-                    );
+                    self.insert_usage_link(current, LinkedKey::Expect(idx));
                 } else {
                     // If there's no exception raised, don't bother checking the cause.
                 }

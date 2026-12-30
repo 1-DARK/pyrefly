@@ -57,6 +57,7 @@ use starlark_map::small_set::SmallSet;
 use thin_vec::ThinVec;
 
 use crate::binding::binding::AnnotationTarget;
+use crate::binding::binding::AnyIdx;
 use crate::binding::binding::Binding;
 use crate::binding::binding::BindingAnnotation;
 use crate::binding::binding::BindingDecoratedFunction;
@@ -1542,6 +1543,10 @@ impl<'a> BindingsBuilder<'a> {
                 self.ensure_expr_opt(default.as_deref_mut(), def_idx.usage());
             }
         }
+        self.infer_lambda_params_in(
+            AnyIdx::KeyUndecoratedFunction(undecorated_idx),
+            def_idx.idx(),
+        );
         let evaluation = self.annotation_evaluation();
         let header_in_annotation_scope =
             x.type_params.is_some() || !matches!(evaluation, Evaluation::Eager);

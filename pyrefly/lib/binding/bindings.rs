@@ -84,6 +84,7 @@ use starlark_map::small_set::SmallSet;
 use thin_vec::ThinVec;
 
 use crate::binding::binding::AnnotationTarget;
+use crate::binding::binding::AnyIdx;
 use crate::binding::binding::Binding;
 use crate::binding::binding::BindingAnnotation;
 use crate::binding::binding::BindingClass;
@@ -126,6 +127,7 @@ use crate::binding::binding::LambdaParamId;
 use crate::binding::binding::LastPath;
 use crate::binding::binding::LastStmt;
 use crate::binding::binding::LegacyTypeParamsSignature;
+use crate::binding::binding::LinkedKey;
 use crate::binding::binding::NarrowUseLocation;
 use crate::binding::binding::ReadEntry;
 use crate::binding::binding::ReadInitialization;
@@ -627,8 +629,13 @@ pub(crate) struct Bindings {
     /// keyed by the lambda's TextRange. Populated at binding time so the
     /// solver can look up yield info without re-walking the AST.
     lambda_yield_keys: Vec<(TextRange, Box<[Idx<KeyYield>]>, Box<[Idx<KeyYieldFrom>]>)>,
-    /// For each binding that owns lambdas, the parameters of those lambdas.
-    owned_lambda_params: SmallMap<Idx<Key>, Vec<LambdaParamId>>,
+    /// The parameters of the lambdas that each calculation infers, if it infers any. A statement's
+    /// `Key` is the owner of the lambdas in it, but the expressions of some statements, such as
+    /// `assert`, `yield` and decorators, have a binding of their own that infers them.
+    inferred_lambda_params: SmallMap<AnyIdx, Vec<LambdaParamId>>,
+    /// The calculation that infers the lambda of each parameter whose lambda is not inferred by
+    /// its owner. See `Bindings::lambda_param_inferrer`.
+    lambda_param_inferrers: SmallMap<LambdaParamId, AnyIdx>,
     /// Context-dependent parameter reads reached through forwards and narrowing joins.
     lambda_parameter_derived: OnceLock<FxHashMap<Idx<Key>, LambdaParamId>>,
     /// Every scope of the module, with the bodies of every class and of every function that may
@@ -792,8 +799,10 @@ pub(crate) struct BindingsBuilder<'a> {
     first_use_joins: SmallMap<Idx<Key>, Idx<Key>>,
     /// Yield and yield-from indices for lambdas that contain yields.
     lambda_yield_keys: Vec<(TextRange, Box<[Idx<KeyYield>]>, Box<[Idx<KeyYieldFrom>]>)>,
-    /// Lambda parameters, grouped by their lambdas' owners.
-    owned_lambda_params: SmallMap<Idx<Key>, Vec<LambdaParamId>>,
+    /// See `Bindings::inferred_lambda_params`.
+    inferred_lambda_params: SmallMap<AnyIdx, Vec<LambdaParamId>>,
+    /// See `Bindings::lambda_param_inferrers`.
+    lambda_param_inferrers: SmallMap<LambdaParamId, AnyIdx>,
     next_lambda_param_id: u32,
     /// See `Bindings::setattr_name_literals`; batch checking does not retain these references.
     pub(crate) setattr_name_literals: Option<Vec<(Identifier, TextRange)>>,
@@ -1055,17 +1064,29 @@ impl Bindings {
             .map_or((&[], &[]), |(_, yields, yield_froms)| (yields, yield_froms))
     }
 
-    /// The parameters of the lambdas that `owner` owns.
-    pub(crate) fn owned_lambda_params(&self, owner: Idx<Key>) -> &[LambdaParamId] {
-        self.owned_lambda_params
-            .get(&owner)
+    /// The parameters of the lambdas that the calculation of `idx` infers.
+    pub(crate) fn inferred_lambda_params(&self, idx: &AnyIdx) -> &[LambdaParamId] {
+        if self.inferred_lambda_params.is_empty() {
+            return &[];
+        }
+        self.inferred_lambda_params
+            .get(idx)
             .map_or(&[], |params| params.as_slice())
+    }
+
+    /// The calculation that infers the lambda with the parameter `id`, whose owner is `owner`: the
+    /// owner, unless the lambda's expression has a binding of its own. It commits the types of
+    /// the lambda's parameters with its answer.
+    pub(crate) fn lambda_param_inferrer(&self, id: LambdaParamId, owner: Idx<Key>) -> AnyIdx {
+        self.lambda_param_inferrers
+            .get(&id)
+            .map_or(AnyIdx::Key(owner), |idx| idx.dupe())
     }
 
     /// The ordinary lambda parameter reached by a binding's forward/narrowing source chain.
     pub(crate) fn lambda_parameter_origin(&self, idx: Idx<Key>) -> Option<LambdaParamId> {
         // Every ordinary LambdaParameter is registered with its enclosing expression's owner.
-        if self.owned_lambda_params.is_empty() {
+        if self.inferred_lambda_params.is_empty() {
             return None;
         }
         self.lambda_parameter_derived
@@ -1546,7 +1567,8 @@ impl Bindings {
             class_slots: Vec::new(),
             first_use_joins: SmallMap::new(),
             lambda_yield_keys: Vec::new(),
-            owned_lambda_params: SmallMap::new(),
+            inferred_lambda_params: SmallMap::new(),
+            lambda_param_inferrers: SmallMap::new(),
             next_lambda_param_id: 0,
             setattr_name_literals: enable_trace.then(Vec::new),
             linked_definitions: enable_trace.then(SmallMap::new),
@@ -1757,7 +1779,8 @@ impl Bindings {
             scoped_names: OnceLock::new(),
             imported_modules: builder.imported_modules.unwrap_or_default(),
             lambda_yield_keys: builder.lambda_yield_keys,
-            owned_lambda_params: builder.owned_lambda_params,
+            inferred_lambda_params: builder.inferred_lambda_params,
+            lambda_param_inferrers: builder.lambda_param_inferrers,
             lambda_parameter_derived: OnceLock::new(),
             scope_table,
             signature_scopes: {
@@ -2294,6 +2317,19 @@ impl<'a> BindingsBuilder<'a> {
         value: Binding,
     ) -> Idx<Key> {
         self.insert_binding_idx(current.into_idx(), value)
+    }
+
+    /// Link a statement to the binding of its expression, which infers the lambdas of the
+    /// statement.
+    pub(crate) fn insert_usage_link(&mut self, current: CurrentIdx, linked: LinkedKey) -> Idx<Key> {
+        let idx = current.into_idx();
+        let calculation = match linked {
+            LinkedKey::Yield(linked) => AnyIdx::KeyYield(linked),
+            LinkedKey::YieldFrom(linked) => AnyIdx::KeyYieldFrom(linked),
+            LinkedKey::Expect(linked) => AnyIdx::KeyExpect(linked),
+        };
+        self.infer_lambda_params_in(calculation, idx);
+        self.insert_binding_idx(idx, Binding::UsageLink(linked))
     }
 
     /// Record the names that a suite defines, or star-imports, when the configuration rules the
@@ -4538,7 +4574,25 @@ impl<'a> BindingsBuilder<'a> {
 
     /// A contextual lambda must be solved and published by its original owner.
     pub(super) fn owns_lambda_parameters(&self, owner: Idx<Key>) -> bool {
-        self.owned_lambda_params.contains_key(&owner)
+        self.inferred_lambda_params
+            .contains_key(&AnyIdx::Key(owner))
+    }
+
+    /// Record that the calculation of `idx`, and not that of `owner`, infers the lambdas of `owner`
+    /// that were bound since the last call.
+    pub(super) fn infer_lambda_params_in(&mut self, idx: AnyIdx, owner: Idx<Key>) {
+        if let Some(params) = self
+            .inferred_lambda_params
+            .shift_remove(&AnyIdx::Key(owner))
+        {
+            for param in &params {
+                self.lambda_param_inferrers.insert(*param, idx.dupe());
+            }
+            self.inferred_lambda_params
+                .entry(idx)
+                .or_default()
+                .extend(params);
+        }
     }
 
     pub(crate) fn bind_lambda_param(&mut self, name: &Identifier, kind: LambdaKind, usage: &Usage) {
@@ -4550,7 +4604,10 @@ impl<'a> BindingsBuilder<'a> {
             // type-checked.
             LambdaKind::Ordinary => match usage.current_idx() {
                 Some(owner) => {
-                    self.owned_lambda_params.entry(owner).or_default().push(id);
+                    self.inferred_lambda_params
+                        .entry(AnyIdx::Key(owner))
+                        .or_default()
+                        .push(id);
                     Binding::LambdaParameter(id, owner)
                 }
                 None => Binding::StaticLambdaParameter(id),
