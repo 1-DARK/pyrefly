@@ -705,7 +705,7 @@ impl<'a> BindingsBuilder<'a> {
         class_docstring_range: Option<TextRange>,
     ) -> Vec<Idx<KeyAnnotation>> {
         let mut types = Vec::new();
-        if !self.infer_param_types_from_docstring {
+        if !self.solver.config.infer_param_types_from_docstring {
             return types;
         }
         let docstring_ranges = Docstring::range_from_stmts(&x.body)
@@ -1367,8 +1367,8 @@ impl<'a> BindingsBuilder<'a> {
             MethodSelfKind::Instance
         };
 
-        let is_unannotated =
-            !self.check_unannotated_defs && !is_annotated(&return_ann_with_range, parameters);
+        let is_unannotated = !self.solver.config.check_unannotated_defs
+            && !is_annotated(&return_ann_with_range, parameters);
         let skips_body =
             decorators.has_no_type_check || (is_unannotated && !self.analyze_unannotated_for_ide);
         let override_func =
@@ -1422,7 +1422,7 @@ impl<'a> BindingsBuilder<'a> {
                 self.record_unused_variables(unused_variables);
             }
             let should_infer = !is_unannotated
-                && match self.infer_return_types {
+                && match self.solver.config.infer_return_types {
                     InferReturnTypes::Checked => true,
                     InferReturnTypes::Annotated => is_annotated(&return_ann_with_range, parameters),
                     InferReturnTypes::Never => false,

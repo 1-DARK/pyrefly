@@ -2770,7 +2770,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     })
                     .map(|(_, var)| (*var, self.solver().fresh_unwrap(self.uniques)))
                     .collect();
-                let contains_dsl_call = self.solver().config.tensor_shapes
+                let contains_dsl_call = self.solver().tensor_shapes
                     && callable_
                         .ret
                         .any(|ty| matches!(ty, Type::TypeLevelDslCall(_)));

@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use anyhow::anyhow;
 use dupe::Dupe;
-use pyrefly_config::base::InferReturnTypes;
+use pyrefly_config::config::StepSettings;
 use pyrefly_graph::index::Idx;
 use pyrefly_python::ignore::PhysicalLines;
 use pyrefly_python::module::Module;
@@ -61,7 +61,6 @@ use crate::export::exports::LookupExport;
 use crate::export::special::SpecialExport;
 use crate::module::parse::module_parse;
 use crate::solver::solver::Solver;
-use crate::solver::solver::SolverConfig;
 use crate::state::ide::key_to_intermediate_definition;
 use crate::state::loader::FindError;
 use crate::state::loader::FindingOrError;
@@ -872,15 +871,16 @@ impl UseDefBench {
             errors.finish(),
             None,
             &exports,
-            &Solver::new(SolverConfig::default()),
+            &Solver::new(
+                StepSettings {
+                    check_unannotated_defs: true,
+                    ..Default::default()
+                },
+                false,
+            ),
             &NoModules,
             sys_info,
             ErrorStyle::Never,
-            false,
-            true,
-            false,
-            InferReturnTypes::default(),
-            false,
             false,
             false,
         ))

@@ -334,10 +334,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         errors: &ErrorCollector,
     ) -> Option<Type> {
         let xs = Ast::unpack_slice(slice);
-        if xs.is_empty()
-            || !self.solver().config.tensor_shapes
-            || !self.is_jaxtyping_wrapper_expr(value)
-        {
+        if xs.is_empty() || !self.solver().tensor_shapes || !self.is_jaxtyping_wrapper_expr(value) {
             return None;
         }
         // Without a declaration there is nothing to resolve the shape string's

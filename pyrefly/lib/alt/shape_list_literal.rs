@@ -72,7 +72,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         hint: Option<HintRef>,
         errors: &ErrorCollector,
     ) -> Option<Type> {
-        if !self.solver().config.tensor_shapes {
+        if !self.solver().tensor_shapes {
             return None;
         }
         // Marker projections must precede ordinary list arms, which otherwise win overload

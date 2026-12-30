@@ -18,7 +18,7 @@ use std::sync::Arc;
 use crossbeam_utils::CachePadded;
 use itertools::Either;
 use itertools::Itertools;
-use pyrefly_config::base::ClassDecoratorBehavior;
+use pyrefly_config::config::StepSettings;
 use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_python::module_key::ModuleKey;
 use pyrefly_types::callable::Callable;
@@ -571,17 +571,6 @@ struct VarState {
     error: Option<TypeVarSpecializationError>,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct SolverConfig {
-    pub(crate) class_decorator_behavior: ClassDecoratorBehavior,
-    pub(crate) infer_with_first_use: bool,
-    pub(crate) tensor_shapes: bool,
-    pub(crate) strict_partial_subtyping: bool,
-    pub(crate) legacy_overload_expansion: bool,
-    pub(crate) legacy_generator_send_type: bool,
-    pub(crate) reveal_type_qualified_names: bool,
-}
-
 /// Solve the restrictions and defaults of `qs` now. Solving one may need this solver's
 /// variables lock, which is not reentrant, so the functions that create quantified variables
 /// (`fresh_quantified_vars_with`, `freshen_class_targs` and `finish_class_targs`) call this before
@@ -637,7 +626,8 @@ pub(crate) struct Solver {
     persistent_subset_cache:
         CachePadded<Mutex<SmallMap<PersistentCacheKey<Type>, Result<(), SubsetError>>>>,
     pub(crate) heap: TypeHeap,
-    pub(crate) config: SolverConfig,
+    pub(crate) config: StepSettings,
+    pub(crate) tensor_shapes: bool,
 }
 
 impl<'e> DisplayWith<dyn TypeEnv + 'e> for Solver {
@@ -683,13 +673,14 @@ enum NewBound {
 
 impl Solver {
     /// Create a new solver.
-    pub(crate) fn new(config: SolverConfig) -> Self {
+    pub(crate) fn new(config: StepSettings, tensor_shapes: bool) -> Self {
         Self {
             variables: Default::default(),
             instantiation_errors: Default::default(),
             persistent_subset_cache: Default::default(),
             heap: TypeHeap::new(),
             config,
+            tensor_shapes,
         }
     }
 
@@ -1789,7 +1780,7 @@ impl Solver {
         let updated_bound = existing_bound.and_then(|first| {
             let can_absorb = |t: &Type| {
                 !t.is_any()
-                    && !(self.config.tensor_shapes && is_gradual_shape_bound(t))
+                    && !(self.tensor_shapes && is_gradual_shape_bound(t))
                     && t.collect_all_vars().is_empty()
             };
             if !can_absorb(&first) || !can_absorb(&bound) {
@@ -2068,7 +2059,7 @@ impl Solver {
         }
         // Gradual shapes and sizes constrain a variable when they are the only evidence, but they
         // must not erase a precise shape or size inferred from another argument.
-        if self.config.tensor_shapes
+        if self.tensor_shapes
             && bounds
                 .iter()
                 .any(|t| !t.is_any() && !is_gradual_shape_bound(t))
@@ -3155,7 +3146,7 @@ impl Solver {
     ) -> Result<(), SubsetError> {
         let Some(boundary) = context
             .boundary
-            .filter(|_| self.config.tensor_shapes && !context.immediate_int_checks)
+            .filter(|_| self.tensor_shapes && !context.immediate_int_checks)
         else {
             return self.is_subset_eq(got, want, type_order, Some(context));
         };
@@ -5381,10 +5372,7 @@ mod tests {
     use super::*;
 
     fn solver_with_answer(answer: Type) -> (Solver, Var) {
-        let solver = Solver::new(SolverConfig {
-            tensor_shapes: true,
-            ..Default::default()
-        });
+        let solver = Solver::new(StepSettings::default(), true);
         let uniques = UniqueFactory::new();
         let var = Var::new(&uniques);
         solver
@@ -5428,10 +5416,7 @@ mod tests {
     #[test]
     fn sanitize_type_vars_follows_answer_chains_without_rewriting() {
         let env = &TestTypeEnv::new();
-        let solver = Solver::new(SolverConfig {
-            tensor_shapes: true,
-            ..Default::default()
-        });
+        let solver = Solver::new(StepSettings::default(), true);
         let uniques = UniqueFactory::new();
         let range = TextRange::new(TextSize::new(1), TextSize::new(3));
         let partial = solver.fresh_partial_contained(&uniques, range);
@@ -5461,15 +5446,13 @@ mod tests {
 
     #[test]
     fn finishing_takes_the_restriction_record_off_the_answer() {
-        let solver = Solver::new(SolverConfig {
-            class_decorator_behavior: ClassDecoratorBehavior::default(),
-            infer_with_first_use: true,
-            tensor_shapes: false,
-            strict_partial_subtyping: false,
-            legacy_overload_expansion: false,
-            legacy_generator_send_type: false,
-            reveal_type_qualified_names: false,
-        });
+        let solver = Solver::new(
+            StepSettings {
+                infer_with_first_use: true,
+                ..Default::default()
+            },
+            false,
+        );
         let uniques = UniqueFactory::new();
         let var = Var::new(&uniques);
         let env = TestTypeEnv::new();
@@ -5537,7 +5520,7 @@ mod tests {
 
     #[test]
     fn restore_vars_preserves_vars_outside_the_snapshot() {
-        let solver = Solver::new(SolverConfig::default());
+        let solver = Solver::new(StepSettings::default(), false);
         let uniques = UniqueFactory::new();
         let inner = Var::new(&uniques);
         let root = Var::new(&uniques);
@@ -5590,7 +5573,7 @@ mod tests {
 
     #[test]
     fn speculative_inference_snapshot_restores_variables_referenced_only_by_bounds() {
-        let solver = Solver::new(SolverConfig::default());
+        let solver = Solver::new(StepSettings::default(), false);
         let uniques = UniqueFactory::new();
         let inner = Var::new(&uniques);
         let inner_alias = Var::new(&uniques);
@@ -5650,7 +5633,7 @@ mod tests {
 
     #[test]
     fn speculative_inference_snapshot_restores_restricted_answers() {
-        let solver = Solver::new(SolverConfig::default());
+        let solver = Solver::new(StepSettings::default(), false);
         let uniques = UniqueFactory::new();
         let var = Var::new(&uniques);
         let param = quantified(QuantifiedKind::TypeVar, 0);
@@ -5996,10 +5979,7 @@ mod tests {
         let env = &TestTypeEnv::new();
         for (index, (v1_quantified, k1, r1, v2_quantified, k2, r2)) in cases.into_iter().enumerate()
         {
-            let solver = Solver::new(SolverConfig {
-                tensor_shapes: true,
-                ..Default::default()
-            });
+            let solver = Solver::new(StepSettings::default(), true);
             let uniques = UniqueFactory::new();
             let v1 = Var::new(&uniques);
             let v2 = Var::new(&uniques);

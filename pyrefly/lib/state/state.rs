@@ -39,6 +39,7 @@ use pyrefly_build::handle::Handle;
 use pyrefly_build::handle::ImporterEnvironment;
 use pyrefly_build::module_resolver::DirEntryCache;
 use pyrefly_config::config::ConfigFile;
+use pyrefly_config::config::StepSettings;
 use pyrefly_config::environment::environment::PythonEnvironment;
 use pyrefly_config::finder::ConfigError;
 use pyrefly_config::finder::ConfigFinder;
@@ -185,7 +186,6 @@ use crate::state::steps::ParsedModule;
 use crate::state::steps::PysaContext;
 use crate::state::steps::ReadToken;
 use crate::state::steps::Step;
-use crate::state::steps::StepSettings;
 use crate::state::subscriber::Subscriber;
 
 /// Tracks fine-grained dependency on a single exported name.
@@ -1049,7 +1049,8 @@ impl ModuleDataMut {
     /// steps were computed with.
     fn rebuild_if_settings_changed(&self, config: &ConfigFile) {
         if self.settings.read().is_some_and(|settings| {
-            settings != StepSettings::new(config, self.handle.path(), self.state.require())
+            settings
+                != config.step_settings(self.handle.path(), self.state.require().compute_errors())
         }) {
             self.state.set_dirty_deps();
         }
@@ -2276,7 +2277,8 @@ impl<'a> Transaction<'a> {
             let tensor_shapes =
                 self.tensor_shapes_available(&config, &module_data.handle, Some(&self.timing));
             *module_data.tensor_shapes.write() = Some(tensor_shapes);
-            let settings = StepSettings::new(&config, module_data.handle.path(), require);
+            let settings =
+                config.step_settings(module_data.handle.path(), require.compute_errors());
             *module_data.settings.write() = Some(settings);
 
             let pysa_context = self

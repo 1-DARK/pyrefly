@@ -3105,7 +3105,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             ) {
             self.expr_infer(default_expr, errors)
         } else if binding.pep695_anchor.is_some()
-            && self.solver().config.tensor_shapes
+            && self.solver().tensor_shapes
             && matches!(&restriction, Restriction::Bound(bound) if is_size_bound(bound))
             && let Expr::NumberLiteral(ruff_python_ast::ExprNumberLiteral { value, .. }) =
                 default_expr

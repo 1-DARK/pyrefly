@@ -19,7 +19,6 @@ use std::sync::OnceLock;
 
 use dupe::Dupe;
 use fxhash::FxHashMap;
-use pyrefly_config::base::InferReturnTypes;
 use pyrefly_config::error_kind::ErrorKind;
 use pyrefly_graph::index::Idx;
 use pyrefly_graph::index::Index;
@@ -730,7 +729,7 @@ pub(crate) struct BindingsBuilder<'a> {
     /// once the class's row is complete, after the module is bound.
     function_classes: Vec<(FuncDefIndex, ClassDefId)>,
     errors: ErrorCollector,
-    solver: &'a Solver,
+    pub(crate) solver: &'a Solver,
     pub(crate) has_docstring: bool,
     pub(crate) scopes: Scopes,
     /// Active only in candidate class bodies, including their parameter-default scopes.
@@ -740,15 +739,11 @@ pub(crate) struct BindingsBuilder<'a> {
     pub(crate) evaluated_types: bool,
     table: BindingTable,
     reads: ReadTable,
-    pub(crate) check_unannotated_defs: bool,
     /// When true, unannotated function bodies are still analyzed (creating
     /// bindings for the solver) even when `check_unannotated_defs` is false,
     /// so that IDE features like hover and goto-def work inside them.
     /// In CLI batch-check mode this is false to avoid wasted work.
     pub(crate) analyze_unannotated_for_ide: bool,
-    pub(crate) infer_return_types: InferReturnTypes,
-    pub(crate) treat_all_caps_as_final: bool,
-    pub(crate) infer_param_types_from_docstring: bool,
     unused_imports: Vec<UnusedImport>,
     unused_variables: Vec<UnusedVariable>,
     django_relation_classes: Vec<DjangoRelationClass>,
@@ -1482,12 +1477,7 @@ impl Bindings {
         sys_info: SysInfo,
         error_style: ErrorStyle,
         enable_trace: bool,
-        check_unannotated_defs: bool,
         enable_index: bool,
-        infer_return_types: InferReturnTypes,
-        treat_all_caps_as_final: bool,
-        infer_param_types_from_docstring: bool,
-        use_shape_comments_and_stubs: bool,
     ) -> Self {
         let dunder_all_entries = exports
             .dunder_all_names()
@@ -1497,7 +1487,7 @@ impl Bindings {
             .collect();
         let pytest_info = PytestBindingInfo::from_module(&x);
         let errors = ErrorCollector::new(module_info.dupe(), error_style);
-        let shape_comments = if use_shape_comments_and_stubs {
+        let shape_comments = if solver.config.use_shape_comments_and_stubs {
             ShapeComments::new(&x, &module_info, &errors)
         } else {
             ShapeComments::default()
@@ -1536,11 +1526,7 @@ impl Bindings {
                 ..Default::default()
             },
             reads: ReadTable::default(),
-            check_unannotated_defs,
             analyze_unannotated_for_ide: enable_index,
-            infer_return_types,
-            treat_all_caps_as_final,
-            infer_param_types_from_docstring,
             unused_imports: Vec::new(),
             unused_variables: Vec::new(),
             django_relation_classes: Vec::new(),
@@ -1999,11 +1985,6 @@ fn is_divergence_marker(x: &Stmt, sys_info: SysInfo) -> bool {
 }
 
 impl<'a> BindingsBuilder<'a> {
-    /// Whether to infer empty container types and unsolved type variables based on first use.
-    pub(crate) fn infer_with_first_use(&self) -> bool {
-        self.solver.config.infer_with_first_use
-    }
-
     /// Given a `key: K = impl Keyed`, get an `Idx<K>` for it. The intended use case
     /// is when creating a complex binding where the process of creating the binding
     /// requires being able to identify what we are binding.
@@ -4254,7 +4235,7 @@ impl<'a> BindingsBuilder<'a> {
     }
 
     fn check_for_all_caps_final_reassignment(&self, name: &Name, idx: Idx<Key>) {
-        if !self.treat_all_caps_as_final
+        if !self.solver.config.treat_all_caps_as_final
             || !is_constant_name(name)
             || self.scopes.is_final_in_current_scope(name)
         {

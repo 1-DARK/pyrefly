@@ -220,6 +220,26 @@ struct ResolvedConfig {
     errors: Arc<ErrorDisplayConfig>,
 }
 
+/// The settings of a module that its steps are computed with. A change of any of them changes what
+/// the steps compute, even where the module and everything it imports stay the same.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct StepSettings {
+    pub check_unannotated_defs: bool,
+    pub infer_return_types: InferReturnTypes,
+    pub class_decorator_behavior: ClassDecoratorBehavior,
+    pub infer_with_first_use: bool,
+    pub use_shape_comments_and_stubs: bool,
+    pub strict_partial_subtyping: bool,
+    pub legacy_overload_expansion: bool,
+    pub legacy_generator_send_type: bool,
+    pub treat_all_caps_as_final: bool,
+    pub infer_param_types_from_docstring: bool,
+    pub reveal_type_qualified_names: bool,
+    pub recursion_limit_config: Option<RecursionLimitConfig>,
+    /// Whether to look for overlapping overloads. Only a module whose errors are computed needs it.
+    pub overload_check_required: bool,
+}
+
 /// Per-file settings, resolved on first use by [`ConfigFile::resolve`]. Clones share the
 /// cache, like `target_configs`, until one of them is configured again.
 #[derive(Debug, Default, Clone)]
@@ -1707,6 +1727,26 @@ impl ConfigFile {
     /// Returns None if not set (disabled).
     pub fn recursion_limit_config(&self) -> Option<RecursionLimitConfig> {
         ConfigBase::get_recursion_limit_config(&self.root)
+    }
+
+    /// The settings that the steps of the module at `path` are computed with. `compute_errors` says
+    /// whether they compute its errors.
+    pub fn step_settings(&self, path: &ModulePath, compute_errors: bool) -> StepSettings {
+        StepSettings {
+            check_unannotated_defs: self.check_unannotated_defs(path),
+            infer_return_types: self.infer_return_types(path),
+            class_decorator_behavior: self.class_decorator_behavior(path),
+            infer_with_first_use: self.infer_with_first_use(path),
+            use_shape_comments_and_stubs: self.use_shape_comments_and_stubs(),
+            strict_partial_subtyping: self.strict_partial_subtyping(path),
+            legacy_overload_expansion: self.legacy_overload_expansion(path),
+            legacy_generator_send_type: self.legacy_generator_send_type(path),
+            treat_all_caps_as_final: self.treat_all_caps_as_final(path),
+            infer_param_types_from_docstring: self.infer_param_types_from_docstring(path),
+            reveal_type_qualified_names: self.reveal_type_qualified_names,
+            recursion_limit_config: self.recursion_limit_config(),
+            overload_check_required: compute_errors && self.errors(path).overload_check_required(),
+        }
     }
 
     pub fn get_error_config(&self, path: &ModulePath) -> ErrorConfig {

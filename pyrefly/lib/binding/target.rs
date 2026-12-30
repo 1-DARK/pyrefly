@@ -750,8 +750,9 @@ impl<'a> BindingsBuilder<'a> {
         // Track whether this name assignment participates in partial type inference.
         // Receiver-constrained class assignments do not participate, since the
         // receiver pins the visible type without needing first-use feedback.
-        let uses_first_use =
-            !is_definitely_type_alias && receiver_idx.is_none() && self.infer_with_first_use();
+        let uses_first_use = !is_definitely_type_alias
+            && receiver_idx.is_none()
+            && self.solver.config.infer_with_first_use;
         let scope_idx = current.idx();
         let type_alias_index = is_definitely_type_alias.then(|| self.type_alias_index(name));
         // The names the value assigns after reading them (see `NarrowOps::without_stale_tests`).

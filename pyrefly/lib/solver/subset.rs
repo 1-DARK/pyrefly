@@ -4103,9 +4103,7 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                 let got_arg = Self::intvar_targ_for_compare(got_arg, &self.type_order)?;
                 let want_arg = Self::intvar_targ_for_compare(want_arg, &self.type_order)?;
                 self.check_targ_variance(variance, &got_arg, &want_arg)?;
-            } else if self.solver.config.tensor_shapes
-                && has_int_tuple_bound(param, &self.type_order)
-            {
+            } else if self.solver.tensor_shapes && has_int_tuple_bound(param, &self.type_order) {
                 let as_shape = |arg: &Type| {
                     if arg.is_any() {
                         Some(IntTuple::shapeless())

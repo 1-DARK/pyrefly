@@ -5404,7 +5404,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         errors: &ErrorCollector,
         mut fallback: impl FnMut(&Expr, TypeFormContext<'_>) -> Type,
     ) -> Vec<Type> {
-        if !self.solver().config.tensor_shapes {
+        if !self.solver().tensor_shapes {
             return args
                 .map(|arg| fallback(arg, type_argument_context))
                 .collect();
@@ -5675,7 +5675,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let Expr::List(list) = default else {
             return None;
         };
-        if !self.solver().config.tensor_shapes
+        if !self.solver().tensor_shapes
             || !is_int_tuple_bound(bound, &self.stdlib.int().clone().to_type())
         {
             return None;

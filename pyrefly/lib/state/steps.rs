@@ -16,13 +16,9 @@ use dupe::OptionDupedExt;
 use enum_iterator::Sequence;
 use parse_display::Display;
 use pyrefly_build::handle::Handle;
-use pyrefly_config::base::ClassDecoratorBehavior;
-use pyrefly_config::base::InferReturnTypes;
-use pyrefly_config::base::RecursionLimitConfig;
-use pyrefly_config::config::ConfigFile;
+use pyrefly_config::config::StepSettings;
 use pyrefly_python::ignore::PhysicalLines;
 use pyrefly_python::module_key::ModuleKey;
-use pyrefly_python::module_path::ModulePath;
 use pyrefly_python::sys_info::SysInfo;
 use pyrefly_step_slot::Reclaim;
 use pyrefly_step_slot::StepSlot;
@@ -44,7 +40,6 @@ use crate::module::parse::module_parse;
 use crate::module::partial::check_partial_directives;
 use crate::module::partial::resolve_upstream_imports;
 use crate::solver::solver::Solver;
-use crate::solver::solver::SolverConfig;
 use crate::state::epoch::AtomicEpoch;
 use crate::state::epoch::Epoch;
 use crate::state::errors::ModuleRanges;
@@ -59,48 +54,6 @@ pub(crate) struct PysaContext<'a> {
     pub(crate) handle: &'a Handle,
     pub(crate) module_ids: &'a crate::report::pysa::module::ModuleIds,
     pub(crate) stdlib: Arc<Stdlib>,
-}
-
-/// The settings of a module that its steps are computed with. A change of any of them changes what
-/// the steps compute, even where the module and everything it imports stay the same.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct StepSettings {
-    check_unannotated_defs: bool,
-    infer_return_types: InferReturnTypes,
-    class_decorator_behavior: ClassDecoratorBehavior,
-    infer_with_first_use: bool,
-    use_shape_comments_and_stubs: bool,
-    strict_partial_subtyping: bool,
-    legacy_overload_expansion: bool,
-    legacy_generator_send_type: bool,
-    treat_all_caps_as_final: bool,
-    infer_param_types_from_docstring: bool,
-    reveal_type_qualified_names: bool,
-    recursion_limit_config: Option<RecursionLimitConfig>,
-    /// Whether to look for overlapping overloads. Only a module whose errors are computed needs it.
-    overload_check_required: bool,
-}
-
-impl StepSettings {
-    /// The settings that `config` gives the module at `path` when it is computed at `require`.
-    pub(crate) fn new(config: &ConfigFile, path: &ModulePath, require: Require) -> Self {
-        Self {
-            check_unannotated_defs: config.check_unannotated_defs(path),
-            infer_return_types: config.infer_return_types(path),
-            class_decorator_behavior: config.class_decorator_behavior(path),
-            infer_with_first_use: config.infer_with_first_use(path),
-            use_shape_comments_and_stubs: config.use_shape_comments_and_stubs(),
-            strict_partial_subtyping: config.strict_partial_subtyping(path),
-            legacy_overload_expansion: config.legacy_overload_expansion(path),
-            legacy_generator_send_type: config.legacy_generator_send_type(path),
-            treat_all_caps_as_final: config.treat_all_caps_as_final(path),
-            infer_param_types_from_docstring: config.infer_param_types_from_docstring(path),
-            reveal_type_qualified_names: config.reveal_type_qualified_names,
-            recursion_limit_config: config.recursion_limit_config(),
-            overload_check_required: require.compute_errors()
-                && config.errors(path).overload_check_required(),
-        }
-    }
 }
 
 pub(crate) struct Context<'a, Lookup> {
@@ -741,15 +694,7 @@ impl Step {
         parsed_ast: Arc<ParsedModule>,
         exports: Arc<Exports>,
     ) -> Arc<Answers> {
-        let solver = Solver::new(SolverConfig {
-            class_decorator_behavior: ctx.settings.class_decorator_behavior,
-            infer_with_first_use: ctx.settings.infer_with_first_use,
-            tensor_shapes: ctx.tensor_shapes,
-            strict_partial_subtyping: ctx.settings.strict_partial_subtyping,
-            legacy_overload_expansion: ctx.settings.legacy_overload_expansion,
-            legacy_generator_send_type: ctx.settings.legacy_generator_send_type,
-            reveal_type_qualified_names: ctx.settings.reveal_type_qualified_names,
-        });
+        let solver = Solver::new(ctx.settings, ctx.tensor_shapes);
         let enable_index = ctx.require.keep_index();
         let enable_trace =
             ctx.require.keep_answers_trace() || ctx.pysa_context.is_some() || ctx.cinderx_enabled;
@@ -764,12 +709,7 @@ impl Step {
             *ctx.sys_info,
             load.error_style,
             enable_trace,
-            ctx.settings.check_unannotated_defs,
             enable_index,
-            ctx.settings.infer_return_types,
-            ctx.settings.treat_all_caps_as_final,
-            ctx.settings.infer_param_types_from_docstring,
-            ctx.settings.use_shape_comments_and_stubs,
         );
         Arc::new(Answers::new(
             bindings,
@@ -777,7 +717,6 @@ impl Step {
             enable_index,
             enable_trace,
             load.error_style,
-            ctx.settings.overload_check_required,
         ))
     }
 
@@ -811,7 +750,6 @@ impl Step {
                 || ctx.require.keep_answers()
                 || ctx.pysa_context.is_some()
                 || ctx.cinderx_enabled,
-            ctx.settings.recursion_limit_config,
             pysa_context.as_ref(),
             ctx.cinderx_enabled,
         );

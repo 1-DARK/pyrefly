@@ -158,7 +158,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         range: TextRange,
         errors: &ErrorCollector,
     ) {
-        if !self.solver().config.tensor_shapes
+        if !self.solver().tensor_shapes
             || !result
                 .tparams()
                 .iter()
