@@ -1017,7 +1017,47 @@ fn typed_dict_unions(c: &mut Criterion) {
     );
 }
 
+/// Every sequence supplies all the required names. Comparing the element types
+/// through `__getitem__` requires a second structural check on the inner sequence.
+fn recursive_protocol_overloads(n: usize, overlap: bool) -> String {
+    let mut src = String::from(
+        r#"from __future__ import annotations
+from typing import Any, Iterator, Protocol, Sequence, overload
+
+class Nested[T](Protocol):
+    def __len__(self, /) -> int: ...
+    def __contains__(self, value: object, /) -> bool: ...
+    def __getitem__(self, index: int, /) -> T | Nested[T]: ...
+    def __iter__(self, /) -> Iterator[T | Nested[T]]: ...
+    def __reversed__(self, /) -> Iterator[T | Nested[T]]: ...
+    def count(self, value: Any, /) -> int: ...
+    def index(self, value: Any, /) -> int: ...
+"#,
+    );
+    for i in 0..n {
+        let _ = writeln!(src, "class Foo{i}: ...\nclass Bar{i}: ...");
+    }
+    for i in 0..n {
+        let _ = writeln!(src, "@overload\ndef baz(x: Nested[Foo{i}], /) -> int: ...");
+    }
+    for i in 0..n {
+        let element = if overlap { "Foo" } else { "Bar" };
+        let _ = writeln!(
+            src,
+            "@overload\ndef baz(x: Sequence[Sequence[{element}{i}]] | Bar{i}, /) -> str: ..."
+        );
+    }
+    src.push_str("def baz(x: Any, /) -> Any: ...\n");
+    src
+}
+
 fn overloads(c: &mut Criterion) {
+    for (name, overlap, errors) in [
+        ("overload_recursive_protocol_disjoint", false, 0),
+        ("overload_recursive_protocol_overlap", true, 18),
+    ] {
+        measure(c, name, recursive_protocol_overloads(18, overlap), errors);
+    }
     measure(
         c,
         "overload_resolution_10x20",
