@@ -116,6 +116,31 @@ def f(x: str) -> None:
 );
 
 testcase!(
+    test_one_of_several_callees_ok,
+    r#"
+def test_loop(x: bytes) -> None:
+    for cls in (bytes, bytearray):
+        cls(x)  # OK - `cls` can also be `bytearray`
+def test_conditional(x: str, flag: bool) -> None:
+    convert = str if flag else repr
+    convert(x)  # OK - `convert` can also be `repr`
+def test_default(x: str, convert=str) -> None:
+    convert(x)  # OK - the caller can pass another function
+"#,
+);
+
+testcase!(
+    test_other_name_for_class,
+    r#"
+Text = str
+def test(x: str) -> None:
+    convert = str
+    convert(x)  # E: Unnecessary `str()` call; argument is already of type `str`
+    Text(x)  # E: Unnecessary `str()` call; argument is already of type `str`
+"#,
+);
+
+testcase!(
     test_literal_bool_ok,
     r#"
 from typing import Literal

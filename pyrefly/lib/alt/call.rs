@@ -2371,13 +2371,32 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
+    /// Report a call such as `str(x)` if `x` is already a `str`. The callee has to be exactly that
+    /// class. If it can also be another one, such as a subclass, the call can be a real conversion.
     fn check_unnecessary_type_conversion(
         &self,
-        cls: &ClassType,
+        callee: &Type,
         args: &[CallArg],
         range: TextRange,
         errors: &ErrorCollector,
     ) {
+        let alias_value;
+        let cls = match callee {
+            Type::ClassDef(cls) => cls,
+            // An alias of a class is the class itself, not a `type[...]` value that may hold a
+            // subclass.
+            Type::TypeAlias(alias) => {
+                alias_value = self.get_type_alias(alias).as_value(self.stdlib);
+                match &alias_value {
+                    Type::Type(instance) if let Type::ClassType(cls) = &**instance => {
+                        cls.class_object()
+                    }
+                    Type::ClassDef(cls) => cls,
+                    _ => return,
+                }
+            }
+            _ => return,
+        };
         if !matches!(
             cls.known(),
             Some(KnownClass::Str | KnownClass::Int | KnownClass::Bool | KnownClass::Bytes)
@@ -2385,7 +2404,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             return;
         }
         if let Some(arg_ty) = self.positional_arg_type(args, 0, errors) {
-            let target_ty = self.heap.mk_class_type(cls.clone());
+            let target_ty = self.promote_silently(cls);
             if !arg_ty.is_any() && arg_ty == target_ty {
                 self.error(
                     errors,
@@ -2635,10 +2654,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         }
                     }
                 };
-                // A `type[str]` value can hold a subclass of `str`, whose call is a real conversion.
-                if is_direct_class {
-                    self.check_unnecessary_type_conversion(&cls, args, arguments_range, errors);
-                }
                 let is_deprecated = cls.is(KnownClass::WarningsDeprecated)
                     || cls.is(KnownClass::TypingExtensionsDeprecated);
                 // Share message inference with constructor checking so collecting metadata
@@ -4082,6 +4097,12 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 )
         } else {
             self.check_unittest_mock_patch_target(&callee.ty, &callee.expr.arguments, errors);
+            self.check_unnecessary_type_conversion(
+                &callee.ty,
+                &args,
+                callee.expr.arguments.range,
+                errors,
+            );
 
             let result = self.distribute_over_union_or_never(&callee.ty, |ty| {
                 // NotImplemented is a singleton constant, not a callable class.
