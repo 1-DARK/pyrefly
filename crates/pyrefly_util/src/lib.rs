@@ -46,6 +46,7 @@ pub mod lock;
 pub mod locked_map;
 pub mod memory;
 pub mod no_hash;
+pub mod normalize_path;
 pub mod owner;
 pub mod panic;
 pub mod prelude;

@@ -5,6 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+use std::borrow::Cow;
 use std::ffi::OsStr;
 use std::fmt;
 use std::fmt::Debug;
@@ -38,6 +39,7 @@ use tracing::warn;
 use crate::absolutize::Absolutize as _;
 use crate::includes::Includes;
 use crate::lock::Mutex;
+use crate::normalize_path::NormalizePath as _;
 use crate::prelude::SliceExt;
 use crate::prelude::VecExt;
 
@@ -158,6 +160,9 @@ impl Glob {
         } else if pattern.ends_with("**/") {
             pattern.push('*');
         }
+        if let Cow::Owned(normalized) = Path::new(&pattern).normalize() {
+            pattern = normalized.to_string_lossy().into_owned();
+        }
         Pattern::new(&pattern)
             .with_context(|| format!("While constructing glob pattern from {pattern}"))
     }
@@ -228,6 +233,7 @@ impl Glob {
     fn pattern_relative_to_root(root: &Path, pattern: &Pattern) -> Pattern {
         let from_root = Path::new(pattern.as_str())
             .absolutize_from(Path::new(&Pattern::escape(root.to_string_lossy().as_ref())));
+        let from_root = from_root.normalize();
         // the unwrap is okay because the previous `pattern` worked already
         // and the escaped `root` shouldn't realistically fail
         Pattern::new(&from_root.to_string_lossy())
@@ -308,11 +314,12 @@ impl Glob {
     /// `<pattern>/**` variant lets a glob naming a directory match the files
     /// beneath it.
     pub fn matches(&self, file: &Path) -> bool {
-        self.pattern.matches_path(file)
+        let file = file.normalize();
+        self.pattern.matches_path(&file)
             || self
                 .dir_pattern
                 .as_ref()
-                .is_some_and(|dir_pattern| dir_pattern.matches_path(file))
+                .is_some_and(|dir_pattern| dir_pattern.matches_path(&file))
     }
 }
 
@@ -2721,5 +2728,27 @@ mod tests {
         .unwrap()
         .collect::<Vec<_>>();
         assert_eq!(files, vec![root.join("real.py")]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn test_windows_drive_letter_case_in_glob_matching() {
+        let from_upper = Glob::new("**".to_owned())
+            .unwrap()
+            .from_root(Path::new(r"Z:\workspace\alpha"));
+        assert!(from_upper.matches(Path::new(r"z:\workspace\alpha\main.py")));
+        assert!(from_upper.matches(Path::new(r"Z:\workspace\alpha\main.py")));
+
+        let from_lower = Glob::new("**".to_owned())
+            .unwrap()
+            .from_root(Path::new(r"z:\workspace\alpha"));
+        assert_eq!(from_lower.as_str(), r"Z:\workspace\alpha\**\*");
+        assert!(from_lower.matches(Path::new(r"z:\workspace\alpha\main.py")));
+        assert!(from_lower.matches(Path::new(r"Z:\workspace\alpha\main.py")));
+
+        let standalone = Glob::new(r"z:\workspace\alpha\*.py".to_owned()).unwrap();
+        assert_eq!(standalone.as_str(), r"Z:\workspace\alpha\*.py");
+        assert!(standalone.matches(Path::new(r"z:\workspace\alpha\main.py")));
+        assert!(standalone.matches(Path::new(r"Z:\workspace\alpha\main.py")));
     }
 }

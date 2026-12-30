@@ -3065,3 +3065,73 @@ fn test_config_diagnostics_ignores_valid_and_site_packages_pyproject() {
         .unwrap();
     interaction.client.send_exit();
 }
+
+#[cfg(windows)]
+fn lowercase_drive_uri(path: &Path) -> Uri {
+    let uri = Uri::from_file_path(path).unwrap().to_string();
+    let bytes = uri.as_bytes();
+    assert!(
+        bytes.starts_with(b"file:///") && bytes.get(9) == Some(&b':'),
+        "expected Windows file URI, got {uri}"
+    );
+    let drive = (bytes[8] as char).to_ascii_lowercase();
+    let rest = &uri[10..];
+    Uri::parse(&format!("file:///{drive}%3A{rest}")).unwrap()
+}
+
+#[cfg(windows)]
+#[test]
+fn test_windows_lowercase_drive_uri_with_uppercase_extra_search_path_diagnostics() {
+    let root = TempDir::new().unwrap();
+    let alpha = root.path().join("alpha");
+    fs::create_dir_all(&alpha).unwrap();
+
+    fs::write(alpha.join("pyproject.toml"), "").unwrap();
+    fs::write(alpha.join("helper.py"), "").unwrap();
+    let alpha_main = alpha.join("main.py");
+    let alpha_main_text = "x = undefined_name\n";
+    fs::write(&alpha_main, alpha_main_text).unwrap();
+
+    let caller = root.path().join("caller.py");
+    let caller_text = "import helper\n_ = helper\n";
+    fs::write(&caller, caller_text).unwrap();
+
+    let alpha_main_uri = lowercase_drive_uri(&alpha_main);
+    let caller_uri = lowercase_drive_uri(&caller);
+
+    // Use an uppercase drive letter in `extraSearchPaths` (as OS paths report on Windows),
+    // while document URIs use a lowercase drive (`file:///c%3A/...`, as VS Code and JetBrains send).
+    let alpha_str = alpha.to_string_lossy().into_owned();
+    let mut chars = alpha_str.chars();
+    let first = chars.next().unwrap().to_ascii_uppercase();
+    let alpha_upper = format!("{first}{}", chars.as_str());
+
+    let mut interaction = LspInteraction::new();
+    interaction.set_root(root.path().to_path_buf());
+    interaction
+        .initialize(InitializeSettings {
+            configuration: Some(Some(json!([
+                {"pyrefly": {"extraSearchPaths": [alpha_upper]}}
+            ]))),
+            ..Default::default()
+        })
+        .unwrap();
+
+    interaction
+        .client
+        .did_open_uri(&caller_uri, "python", caller_text);
+    interaction
+        .client
+        .expect_publish_diagnostics_eventual_error_count(caller.clone(), 0)
+        .unwrap();
+
+    interaction
+        .client
+        .did_open_uri(&alpha_main_uri, "python", alpha_main_text);
+    interaction
+        .client
+        .expect_publish_diagnostics_must_have_error_count(alpha_main.clone(), 1)
+        .unwrap();
+
+    interaction.shutdown().unwrap();
+}
