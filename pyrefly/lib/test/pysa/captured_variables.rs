@@ -16,6 +16,7 @@ use crate::report::pysa::call_graph::FunctionTrait;
 use crate::report::pysa::captured_variable::CaptureKind;
 use crate::report::pysa::captured_variable::ModuleCapturedVariables;
 use crate::report::pysa::captured_variable::collect_captured_variables_for_module;
+use crate::report::pysa::captured_variable::export_captured_variables_for_module;
 use crate::report::pysa::collect::CollectNoDuplicateKeys;
 use crate::report::pysa::context::ModuleAnswersContext;
 use crate::report::pysa::context::ModuleContext;
@@ -101,11 +102,8 @@ fn captured_variables_from_expected(
         .unwrap()
 }
 
-fn test_exported_captured_variables(
-    module_name: &str,
-    python_code: &str,
-    expected_captures: HashMap<Name, Vec<(Name, &str)>>,
-) {
+/// Call `f` with the context of the module `module_name`, whose code is `python_code`.
+fn with_module_context(module_name: &str, python_code: &str, f: impl FnOnce(&ModuleContext)) {
     let state = create_state(module_name, python_code);
     let transaction = state.transaction();
     let handles = transaction.handles();
@@ -126,14 +124,23 @@ fn test_exported_captured_variables(
         ),
         resolver: &resolver,
     };
+    f(&context)
+}
 
-    let expected_captures = captured_variables_from_expected(expected_captures);
-    let actual_captures = captured_variables_from_actual(
-        collect_captured_variables_for_module(&context),
-        module_name,
-    );
+fn test_exported_captured_variables(
+    module_name: &str,
+    python_code: &str,
+    expected_captures: HashMap<Name, Vec<(Name, &str)>>,
+) {
+    with_module_context(module_name, python_code, |context| {
+        let expected_captures = captured_variables_from_expected(expected_captures);
+        let actual_captures = captured_variables_from_actual(
+            collect_captured_variables_for_module(context),
+            module_name,
+        );
 
-    assert_eq!(expected_captures, actual_captures);
+        assert_eq!(expected_captures, actual_captures);
+    });
 }
 
 #[macro_export]
@@ -414,3 +421,42 @@ def reader():
         ),
     ]),
 );
+
+// The captured variables of a function are written in the order of their first reads, not in the
+// order of a hash map, which changes from run to run. With eight variables, a hash map is very
+// unlikely to give that order by chance.
+#[test]
+fn test_export_captured_variables_in_source_order() {
+    with_module_context(
+        "test",
+        r#"
+def foo():
+    a = 0
+    b = 0
+    c = 0
+    d = 0
+    e = 0
+    f = 0
+    g = 0
+    h = 0
+    def bar():
+        return (h, g, f, e, d, c, b, a)
+"#,
+        |context| {
+            let exported = export_captured_variables_for_module(
+                &collect_captured_variables_for_module(context),
+            );
+            let (_, captures) = exported
+                .iter()
+                .find(|(function, _)| function.function_name == "bar")
+                .unwrap();
+            assert_eq!(
+                captures
+                    .iter()
+                    .map(|capture| capture.name.as_str())
+                    .collect::<Vec<_>>(),
+                vec!["h", "g", "f", "e", "d", "c", "b", "a"],
+            );
+        },
+    );
+}

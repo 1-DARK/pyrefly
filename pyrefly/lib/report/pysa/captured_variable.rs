@@ -17,6 +17,7 @@ use ruff_python_ast::StmtFunctionDef;
 use ruff_python_ast::name::Name;
 use serde::Serialize;
 use starlark_map::Hashed;
+use starlark_map::small_map::SmallMap;
 use starlark_map::small_set::SmallSet;
 
 use crate::binding::binding::Binding;
@@ -62,23 +63,25 @@ pub(crate) enum CaptureKind<Function: FunctionTrait> {
     Global,
 }
 
+/// The variables that each function captures, in the order in which the functions and their
+/// captures first appear in the module.
 #[derive(Debug, Clone)]
 pub(crate) struct ModuleCapturedVariables<Function: FunctionTrait>(
-    HashMap<Function, HashMap<Name, CaptureKind<Function>>>,
+    SmallMap<Function, SmallMap<Name, CaptureKind<Function>>>,
 );
 
 impl<Function: FunctionTrait> ModuleCapturedVariables<Function> {
     #[cfg(test)]
     pub(crate) fn into_iter(
         self,
-    ) -> impl Iterator<Item = (Function, HashMap<Name, CaptureKind<Function>>)> {
+    ) -> impl Iterator<Item = (Function, SmallMap<Name, CaptureKind<Function>>)> {
         self.0.into_iter()
     }
 
     pub(crate) fn get<'a>(
         &'a self,
         function_ref: &Function,
-    ) -> Option<&'a HashMap<Name, CaptureKind<Function>>> {
+    ) -> Option<&'a SmallMap<Name, CaptureKind<Function>>> {
         self.0.get(function_ref)
     }
 }
@@ -215,7 +218,7 @@ fn build_definition_to_function_map(context: &ModuleContext) -> HashMap<Idx<Key>
 
 struct CapturedVariableVisitor<'a> {
     // Map from a captured variable to the function that defines it, if any.
-    captured_variables: &'a mut HashMap<FunctionRef, HashMap<Name, CaptureKind<FunctionRef>>>,
+    captured_variables: &'a mut SmallMap<FunctionRef, SmallMap<Name, CaptureKind<FunctionRef>>>,
     definition_to_function_map: &'a HashMap<Idx<Key>, FunctionRef>,
     module_context: &'a ModuleContext<'a>,
     current_exported_function: Option<FunctionRef>,
@@ -388,7 +391,7 @@ pub(crate) fn collect_captured_variables_for_module(
     context: &ModuleContext,
 ) -> ModuleCapturedVariables<FunctionRef> {
     let definition_to_function_map = build_definition_to_function_map(context);
-    let mut captured_variables = HashMap::new();
+    let mut captured_variables = SmallMap::new();
     let mut visitor = CapturedVariableVisitor {
         captured_variables: &mut captured_variables,
         definition_to_function_map: &definition_to_function_map,
