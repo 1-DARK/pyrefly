@@ -194,6 +194,9 @@ fn unions_internal(
     try_collapse(xs, heap).unwrap_or_else(|xs| {
         let ctx = &TypeOrdCtx::new(env);
         let mut res = flatten_and_dedup(xs, ctx, heap);
+        if res.len() <= 1 {
+            return res.pop().unwrap_or_else(|| heap.mk_never());
+        }
         if let Some(stdlib) = stdlib {
             collapse_literals(
                 &mut res,

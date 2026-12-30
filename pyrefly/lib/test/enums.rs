@@ -535,6 +535,26 @@ def f(value: E, test: bool, declared: Literal[E.B, E.C]):
 );
 
 testcase!(
+    test_single_member_enum_union_preserves_literal,
+    r#"
+from enum import Enum
+from typing import reveal_type
+
+class E(Enum):
+    A = 1
+
+def f(cond: bool) -> None:
+    reveal_type(E.A if cond else E.A)  # E: revealed type: Literal[E.A]
+
+    a = E.A
+    for _ in range(1):
+        a
+        break
+    reveal_type(a)  # E: revealed type: Literal[E.A]
+    "#,
+);
+
+testcase!(
     test_enum_subset_of_union,
     r#"
 from typing import assert_type, Literal
