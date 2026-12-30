@@ -144,7 +144,7 @@ type: tuple[type[str], type[object]]
 type: type[object]
 
 `callable`
-type: (obj: object, /) -> TypeIs[(...) -> object]
+type: (obj: object, /) -> TypeIs[(...) -> Any]
 
 `callable(d["a"])`
 type: bool

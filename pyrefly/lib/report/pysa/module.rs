@@ -12,6 +12,7 @@ use std::sync::atomic::Ordering;
 use dashmap::DashMap;
 use dupe::Dupe;
 use pyrefly_build::handle::Handle;
+use pyrefly_python::module_key::ModuleKey;
 use pyrefly_python::sys_info::SysInfo;
 use serde::Serialize;
 
@@ -59,7 +60,13 @@ impl ModuleIds {
             .flat_map(|sys_info| {
                 typeshed.modules().filter_map(move |module_name| {
                     let path = typeshed.find(module_name)?;
-                    Some(Handle::new(module_name, path, *sys_info))
+                    // Pysa sees the module beneath a typeshed overlay in place of the overlay (see
+                    // `is_typeshed_overlay`), so the module beneath takes the typeshed module's ID.
+                    let key = match typeshed.find_overlay(module_name) {
+                        Some(overlay) => ModuleKey::upstream(module_name, &path, &overlay),
+                        None => ModuleKey::new(module_name, &path),
+                    };
+                    Some(Handle::from_key(key, *sys_info))
                 })
             })
             .collect();

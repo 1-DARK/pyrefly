@@ -728,8 +728,8 @@ pub(crate) fn find_import_with_mode(
     let style_filter = lookup_mode.style_filter();
     let mut namespaces_found = vec![];
     let origin = options.origin;
-    // The module beneath a partial shape-stub file is what its name resolves to without shape
-    // stubs.
+    // The module beneath a partial file is what its name resolves to without shape stubs and
+    // typeshed overlays.
     let (module, is_upstream) = match module.strip_upstream() {
         Some(module) => (module, true),
         None => (module, false),
@@ -811,7 +811,10 @@ pub(crate) fn find_import_with_mode(
                 } else {
                     ts.find_for_python_version(module, config.python_version())
                 })
-                .map(FindingOrError::new_finding)
+                .map(|path| {
+                    let overlay = (!is_upstream).then(|| ts.find_overlay(module)).flatten();
+                    FindingOrError::new_finding(overlay.unwrap_or(path))
+                })
             },
         )
     {
@@ -4144,6 +4147,31 @@ mod tests {
             find_in_custom_typeshed(&typeshed, "graphlib", PythonVersion::new(3, 11, 0)),
             FindingOrError::Finding(_)
         ));
+    }
+
+    #[test]
+    fn test_bundled_typeshed_overlay() {
+        let mut config = get_config(ConfigSource::Synthetic(None));
+        config.configure();
+        let find = |module| {
+            find_import_with_mode(
+                &config,
+                module,
+                ImportLookupMode::TypeChecking,
+                FindImportOptions::new(&DirEntryCache::new()),
+            )
+            .finding()
+        };
+        let typeshed = typeshed().unwrap();
+        let builtins = ModuleName::builtins();
+        let overlay = typeshed.find_overlay(builtins);
+        assert!(overlay.is_some(), "`builtins` should have an overlay");
+        assert_eq!(find(builtins), overlay);
+        assert_eq!(
+            find(ModuleName::upstream(builtins)),
+            typeshed.find(builtins),
+            "the module beneath the overlay should be the bundled typeshed's `builtins`"
+        );
     }
 
     /// Overlays patch only the bundled typeshed, which a custom typeshed replaces.
