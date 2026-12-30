@@ -66,13 +66,15 @@ use pyrefly_util::timer::set_timing_enabled;
 const BENCH_FILE: &str = "bench.py";
 
 /// Single-threaded state with stdlib pre-initialized.
-static SHARED_STATE: LazyLock<State> = LazyLock::new(|| {
+static SHARED_STATE: LazyLock<State> = LazyLock::new(|| new_state(ConfigFile::default()));
+
+fn new_state(config: ConfigFile) -> State {
     // Disable the type checker's profiling timers: each `Instant::now()` is a
     // `clock_gettime` syscall under instrumentation and the benchmark doesn't need them.
     set_timing_enabled(false);
     let sys_info = SysInfo::new(PythonVersion::default(), PythonPlatform::default());
     let config = {
-        let mut c = ConfigFile::default();
+        let mut c = config;
         c.python_environment.python_version = Some(PythonVersion::default());
         c.python_environment.python_platform = Some(PythonPlatform::default());
         // Skip interpreter discovery: `configure()` otherwise spawns `python3` to
@@ -104,7 +106,7 @@ static SHARED_STATE: LazyLock<State> = LazyLock::new(|| {
     t.as_mut().run(&[h], Require::Errors, None);
     state.commit_transaction(t, None);
     state
-});
+}
 
 fn check_module(code: Arc<FileContents>, module: &str, path: &str) -> usize {
     check_module_at(code, module, path, Require::Errors)
@@ -127,13 +129,23 @@ fn check_module_error_counts(
     path: &str,
     require: Require,
 ) -> (usize, usize) {
+    check_module_in_state(&SHARED_STATE, code, module, path, require)
+}
+
+fn check_module_in_state(
+    state: &State,
+    code: Arc<FileContents>,
+    module: &str,
+    path: &str,
+    require: Require,
+) -> (usize, usize) {
     let sys_info = SysInfo::new(PythonVersion::default(), PythonPlatform::default());
     let h = Handle::new(
         ModuleName::from_str(module),
         ModulePath::memory(PathBuf::from(path)),
         sys_info,
     );
-    let mut t = SHARED_STATE.transaction();
+    let mut t = state.transaction();
     t.set_memory(vec![(PathBuf::from(path), Some(code))]);
     t.run(&[h.dupe()], require, None);
     let errors = t.get_errors([&h]);

@@ -28,6 +28,7 @@ use pyrefly::library::library::library::library::FileContents;
 use pyrefly::library::library::library::library::Require;
 use pyrefly::library::library::library::library::UseDefBench;
 use pyrefly_build::handle::Handle;
+use pyrefly_config::config::ConfigFile;
 use pyrefly_graph::index::Index;
 use pyrefly_graph::index_map::IndexMap;
 use pyrefly_python::module_name::ModuleName;
@@ -44,9 +45,11 @@ use crate::BENCH_FILE;
 use crate::SHARED_STATE;
 use crate::check_module;
 use crate::check_module_at;
+use crate::check_module_in_state;
 use crate::checked;
 use crate::flow;
 use crate::joined;
+use crate::new_state;
 
 // ---------------------------------------------------------------------------
 // Unknown-name suggestion search
@@ -815,9 +818,23 @@ fn binding(c: &mut Criterion) {
     });
 }
 
+/// Check a small module in a project with many sub-configs. The path of a module is matched against
+/// each of them to find its settings.
+fn many_sub_configs(c: &mut Criterion) {
+    c.bench_function("many_sub_configs", |b| {
+        let sub_configs = joined(256, "\n", |i| {
+            format!("[[sub-config]]\nmatches = \"foo_{i}/**\"\nstrict-partial-subtyping = true")
+        });
+        let state = new_state(ConfigFile::parse_config(&sub_configs).unwrap());
+        let code = Arc::new(FileContents::from_source("x: int = 1\n".to_owned()));
+        b.iter(|| check_module_in_state(&state, code.dupe(), "bench", BENCH_FILE, Require::Errors))
+    });
+}
+
 criterion_group!(
     benches,
     binding,
+    many_sub_configs,
     use_def_walk,
     definition_lookup,
     def_use_index,

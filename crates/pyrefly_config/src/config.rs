@@ -1628,69 +1628,6 @@ impl ConfigFile {
             .expect("the value must be set in `ConfigFile::configure()`")
     }
 
-    pub fn check_unannotated_defs(&self, path: &ModulePath) -> bool {
-        self.resolved(path)
-            .settings
-            .check_unannotated_defs
-            .expect(RESOLVED_SETTING)
-    }
-
-    pub fn infer_return_types(&self, path: &ModulePath) -> InferReturnTypes {
-        self.resolved(path)
-            .settings
-            .infer_return_types
-            .expect(RESOLVED_SETTING)
-    }
-
-    pub fn class_decorator_behavior(&self, path: &ModulePath) -> ClassDecoratorBehavior {
-        self.resolved(path)
-            .settings
-            .class_decorator_behavior
-            .expect(RESOLVED_SETTING)
-    }
-
-    pub fn infer_with_first_use(&self, path: &ModulePath) -> bool {
-        self.resolved(path)
-            .settings
-            .infer_with_first_use
-            .expect(RESOLVED_SETTING)
-    }
-
-    pub fn strict_partial_subtyping(&self, path: &ModulePath) -> bool {
-        self.resolved(path)
-            .settings
-            .strict_partial_subtyping
-            .expect(RESOLVED_SETTING)
-    }
-
-    pub fn legacy_generator_send_type(&self, path: &ModulePath) -> bool {
-        self.resolved(path)
-            .settings
-            .legacy_generator_send_type
-            .expect(RESOLVED_SETTING)
-    }
-
-    pub fn legacy_overload_expansion(&self, path: &ModulePath) -> bool {
-        self.resolved(path)
-            .settings
-            .legacy_overload_expansion
-            .expect(RESOLVED_SETTING)
-    }
-
-    pub fn treat_all_caps_as_final(&self, path: &ModulePath) -> bool {
-        self.resolved(path)
-            .settings
-            .treat_all_caps_as_final
-            .expect(RESOLVED_SETTING)
-    }
-
-    pub fn infer_param_types_from_docstring(&self, path: &ModulePath) -> bool {
-        self.resolved(path)
-            .settings
-            .infer_param_types_from_docstring
-            .expect(RESOLVED_SETTING)
-    }
-
     pub fn disable_type_errors_in_ide(&self, path: &ModulePath) -> bool {
         self.resolved(path)
             .settings
@@ -1732,20 +1669,27 @@ impl ConfigFile {
     /// The settings that the steps of the module at `path` are computed with. `compute_errors` says
     /// whether they compute its errors.
     pub fn step_settings(&self, path: &ModulePath, compute_errors: bool) -> StepSettings {
+        // Matching `path` against the sub-configs is costly, so look the settings up once.
+        let resolved = self.resolved(path);
+        let settings = &resolved.settings;
         StepSettings {
-            check_unannotated_defs: self.check_unannotated_defs(path),
-            infer_return_types: self.infer_return_types(path),
-            class_decorator_behavior: self.class_decorator_behavior(path),
-            infer_with_first_use: self.infer_with_first_use(path),
+            check_unannotated_defs: settings.check_unannotated_defs.expect(RESOLVED_SETTING),
+            infer_return_types: settings.infer_return_types.expect(RESOLVED_SETTING),
+            class_decorator_behavior: settings.class_decorator_behavior.expect(RESOLVED_SETTING),
+            infer_with_first_use: settings.infer_with_first_use.expect(RESOLVED_SETTING),
             use_shape_comments_and_stubs: self.use_shape_comments_and_stubs(),
-            strict_partial_subtyping: self.strict_partial_subtyping(path),
-            legacy_overload_expansion: self.legacy_overload_expansion(path),
-            legacy_generator_send_type: self.legacy_generator_send_type(path),
-            treat_all_caps_as_final: self.treat_all_caps_as_final(path),
-            infer_param_types_from_docstring: self.infer_param_types_from_docstring(path),
+            strict_partial_subtyping: settings.strict_partial_subtyping.expect(RESOLVED_SETTING),
+            legacy_overload_expansion: settings.legacy_overload_expansion.expect(RESOLVED_SETTING),
+            legacy_generator_send_type: settings
+                .legacy_generator_send_type
+                .expect(RESOLVED_SETTING),
+            treat_all_caps_as_final: settings.treat_all_caps_as_final.expect(RESOLVED_SETTING),
+            infer_param_types_from_docstring: settings
+                .infer_param_types_from_docstring
+                .expect(RESOLVED_SETTING),
             reveal_type_qualified_names: self.reveal_type_qualified_names,
             recursion_limit_config: self.recursion_limit_config(),
-            overload_check_required: compute_errors && self.errors(path).overload_check_required(),
+            overload_check_required: compute_errors && resolved.errors.overload_check_required(),
         }
     }
 
@@ -4541,9 +4485,12 @@ output-format = "omit-errors"
         // The sub-config matches the file, but it doesn't apply because the file has a
         // target config. Settings the target config leaves unset come from the root.
         let path = test_path("src/test.py");
-        assert!(!config.check_unannotated_defs(&path));
-        assert_eq!(config.infer_return_types(&path), InferReturnTypes::Never);
-        assert!(config.infer_with_first_use(&path));
+        assert!(!config.step_settings(&path, true).check_unannotated_defs);
+        assert_eq!(
+            config.step_settings(&path, true).infer_return_types,
+            InferReturnTypes::Never
+        );
+        assert!(config.step_settings(&path, true).infer_with_first_use);
 
         assert!(
             config.replace_imports_with_any(Some(&path), ModuleName::from_str("target.module"))
@@ -4626,13 +4573,13 @@ output-format = "omit-errors"
         })));
 
         let path = test_path("src/test.py");
-        assert!(config.check_unannotated_defs(&path));
+        assert!(config.step_settings(&path, true).check_unannotated_defs);
         let errors = config.errors(&path);
         assert_eq!(errors.severity(ErrorKind::BadAssignment), Severity::Warn);
         // The target omits strict-partial-subtyping and bad-return. They fall back to the
         // root and built-in defaults, not the default config or matching sub-config.
-        assert!(config.strict_partial_subtyping(&path));
-        assert!(config.infer_with_first_use(&path));
+        assert!(config.step_settings(&path, true).strict_partial_subtyping);
+        assert!(config.step_settings(&path, true).infer_with_first_use);
         assert_eq!(errors.severity(ErrorKind::BadReturn), Severity::Error);
     }
 
@@ -4641,11 +4588,11 @@ output-format = "omit-errors"
         let mut config = ConfigFile::default();
         config.configure();
         let path = test_path("foo.py");
-        assert!(config.check_unannotated_defs(&path));
+        assert!(config.step_settings(&path, true).check_unannotated_defs);
 
         config.root.check_unannotated_defs = Some(false);
         config.configure();
-        assert!(!config.check_unannotated_defs(&path));
+        assert!(!config.step_settings(&path, true).check_unannotated_defs);
     }
 
     /// A reload can change a build system config's contents without changing its name.
@@ -4669,7 +4616,7 @@ output-format = "omit-errors"
         };
         config.configure();
         let path = test_path("foo.py");
-        assert!(!config.check_unannotated_defs(&path));
+        assert!(!config.step_settings(&path, true).check_unannotated_defs);
 
         let config = ArcId::new(config);
         ConfigFile::query_source_db(
@@ -4677,7 +4624,7 @@ output-format = "omit-errors"
             false,
             None,
         );
-        assert!(config.check_unannotated_defs(&path));
+        assert!(config.step_settings(&path, true).check_unannotated_defs);
     }
 
     /// A target config that parses replaces the default config even if it sets nothing,
@@ -4686,10 +4633,10 @@ output-format = "omit-errors"
     fn test_target_config_must_parse_to_replace_default_config() {
         let path = test_path("src/test.py");
         let empty = default_config_test_config(Some(serde_json::json!({})));
-        assert!(empty.infer_with_first_use(&path));
+        assert!(empty.step_settings(&path, true).infer_with_first_use);
         let invalid =
             default_config_test_config(Some(serde_json::json!({"infer-with-first-use": "yes"})));
-        assert!(!invalid.infer_with_first_use(&path));
+        assert!(!invalid.step_settings(&path, true).infer_with_first_use);
     }
 
     #[test]
@@ -4699,7 +4646,7 @@ output-format = "omit-errors"
         // Only the default config sets either of these; the sub-config and root
         // config set `infer-with-first-use` to `true`.
         let path = test_path("src/test.py");
-        assert!(!config.infer_with_first_use(&path));
+        assert!(!config.step_settings(&path, true).infer_with_first_use);
         assert_eq!(
             config.errors(&path).severity(ErrorKind::BadReturn),
             Severity::Warn
@@ -4715,14 +4662,14 @@ output-format = "omit-errors"
         let bundled = ModulePath::bundled_typeshed(PathBuf::from("stdlib/builtins.pyi"));
         // The default config sets `infer-with-first-use` to `false` and `bad-return`
         // to `warn`; a bundled stub sees the sub-config and root config instead.
-        assert!(config.infer_with_first_use(&bundled));
+        assert!(config.step_settings(&bundled, true).infer_with_first_use);
         assert_eq!(
             config.errors(&bundled).severity(ErrorKind::BadReturn),
             Severity::Error
         );
         // The same config still applies the default to an ordinary project file.
         let project = test_path("src/test.py");
-        assert!(!config.infer_with_first_use(&project));
+        assert!(!config.step_settings(&project, true).infer_with_first_use);
         assert_eq!(
             config.errors(&project).severity(ErrorKind::BadReturn),
             Severity::Warn
@@ -4735,7 +4682,9 @@ output-format = "omit-errors"
         config.interpreters.skip_interpreter_query = true;
         assert!(config.configure().is_empty());
         assert_eq!(
-            config.class_decorator_behavior(&test_path("src/main.py")),
+            config
+                .step_settings(&test_path("src/main.py"), true)
+                .class_decorator_behavior,
             ClassDecoratorBehavior::TypedOnly,
         );
 
@@ -4753,18 +4702,24 @@ output-format = "omit-errors"
             config.interpreters.skip_interpreter_query = true;
             assert!(config.configure().is_empty());
             assert_eq!(
-                config.class_decorator_behavior(&test_path("src/main.py")),
+                config
+                    .step_settings(&test_path("src/main.py"), true)
+                    .class_decorator_behavior,
                 expected,
             );
             assert_eq!(
-                config.class_decorator_behavior(&test_path("legacy/main.py")),
+                config
+                    .step_settings(&test_path("legacy/main.py"), true)
+                    .class_decorator_behavior,
                 ClassDecoratorBehavior::Ignore,
             );
             let target_config = default_config_test_config(Some(serde_json::json!({
                 "class-decorator-behavior": value
             })));
             assert_eq!(
-                target_config.class_decorator_behavior(&test_path("src/main.py")),
+                target_config
+                    .step_settings(&test_path("src/main.py"), true)
+                    .class_decorator_behavior,
                 expected,
             );
         }
@@ -4791,7 +4746,9 @@ output-format = "omit-errors"
                 config.root.class_decorator_behavior = override_behavior;
                 assert!(config.configure().is_empty());
                 assert_eq!(
-                    config.class_decorator_behavior(&test_path("src/main.py")),
+                    config
+                        .step_settings(&test_path("src/main.py"), true)
+                        .class_decorator_behavior,
                     override_behavior.unwrap_or(expected),
                 );
             }
@@ -4987,10 +4944,13 @@ output-format = "omit-errors"
         config.configure();
 
         let path = test_path("foo.py");
-        assert!(!config.check_unannotated_defs(&path));
-        assert_eq!(config.infer_return_types(&path), InferReturnTypes::Never);
+        assert!(!config.step_settings(&path, true).check_unannotated_defs);
+        assert_eq!(
+            config.step_settings(&path, true).infer_return_types,
+            InferReturnTypes::Never
+        );
         // The preset leaves `infer_with_first_use` unset, so the built-in default applies.
-        assert!(config.infer_with_first_use(&path));
+        assert!(config.step_settings(&path, true).infer_with_first_use);
         assert!(config.replace_untyped_imports_with_any(None, ModuleName::from_str("untyped")));
         let errors = config.errors(&path);
         assert_eq!(
@@ -5091,7 +5051,7 @@ output-format = "omit-errors"
 
         // User setting overrides preset
         let path = test_path("foo.py");
-        assert!(config.check_unannotated_defs(&path));
+        assert!(config.step_settings(&path, true).check_unannotated_defs);
         assert!(!config.replace_untyped_imports_with_any(None, ModuleName::from_str("untyped")));
         let errors = config.errors(&path);
         // Explicit user error override wins
@@ -5141,12 +5101,20 @@ output-format = "omit-errors"
 
         let mut config = ConfigFile::default();
         config.configure();
-        assert!(!config.infer_param_types_from_docstring(&path));
+        assert!(
+            !config
+                .step_settings(&path, true)
+                .infer_param_types_from_docstring
+        );
 
         let mut config =
             ConfigFile::parse_config("infer-param-types-from-docstring = true").unwrap();
         config.configure();
-        assert!(config.infer_param_types_from_docstring(&path));
+        assert!(
+            config
+                .step_settings(&path, true)
+                .infer_param_types_from_docstring
+        );
     }
 
     /// `resolved` without the name of the preset it applied, for comparing against a
@@ -5248,7 +5216,7 @@ output-format = "omit-errors"
             errors.severity(ErrorKind::UnannotatedReturn),
             Severity::Ignore
         );
-        assert!(config.strict_partial_subtyping(&path));
+        assert!(config.step_settings(&path, true).strict_partial_subtyping);
     }
 
     #[test]
@@ -5330,7 +5298,7 @@ output-format = "omit-errors"
         let errors = config.errors(&path);
         assert_eq!(errors.severity(ErrorKind::UnusedIgnore), Severity::Error);
         assert_eq!(errors.severity(ErrorKind::UnusedParameter), Severity::Hint);
-        assert!(config.strict_partial_subtyping(&path));
+        assert!(config.step_settings(&path, true).strict_partial_subtyping);
     }
 
     #[test]
@@ -5415,9 +5383,12 @@ output-format = "omit-errors"
         }
 
         // Scalar/top-level settings
-        assert!(!config.check_unannotated_defs(&path));
-        assert_eq!(config.infer_return_types(&path), InferReturnTypes::Never);
-        assert!(!config.infer_with_first_use(&path));
+        assert!(!config.step_settings(&path, true).check_unannotated_defs);
+        assert_eq!(
+            config.step_settings(&path, true).infer_return_types,
+            InferReturnTypes::Never
+        );
+        assert!(!config.step_settings(&path, true).infer_with_first_use);
         assert_eq!(config.enabled_ignores(&path), Tool::all());
     }
 
@@ -5590,7 +5561,7 @@ output-format = "omit-errors"
                 config.errors(&path).severity(ErrorKind::BadReturn),
                 Severity::Error
             );
-            assert!(config.check_unannotated_defs(&path));
+            assert!(config.step_settings(&path, true).check_unannotated_defs);
         }
         assert_eq!(
             config
@@ -5634,8 +5605,11 @@ output-format = "omit-errors"
                 .severity(ErrorKind::BadOverrideMutableAttribute),
             Severity::Error
         );
-        assert!(config.check_unannotated_defs(&legacy));
-        assert_eq!(config.infer_return_types(&legacy), InferReturnTypes::Never);
+        assert!(config.step_settings(&legacy, true).check_unannotated_defs);
+        assert_eq!(
+            config.step_settings(&legacy, true).infer_return_types,
+            InferReturnTypes::Never
+        );
     }
 
     #[test]
@@ -5708,9 +5682,9 @@ output-format = "omit-errors"
         let errors = config.errors(&path);
         assert_eq!(errors.severity(ErrorKind::BadReturn), Severity::Warn);
         assert_eq!(errors.severity(ErrorKind::BadAssignment), Severity::Ignore);
-        assert!(!config.check_unannotated_defs(&path));
+        assert!(!config.step_settings(&path, true).check_unannotated_defs);
         // `legacy`, from the third sub-config, would leave this `true`.
-        assert!(!config.infer_with_first_use(&path));
+        assert!(!config.step_settings(&path, true).infer_with_first_use);
     }
 
     /// The errors come from the first matching sub-config that sets them, even if an
@@ -5732,7 +5706,7 @@ output-format = "omit-errors"
         let errors = config.errors(&path);
         assert_eq!(errors.severity(ErrorKind::BadReturn), Severity::Warn);
         assert_eq!(errors.severity(ErrorKind::BadAssignment), Severity::Ignore);
-        assert!(!config.check_unannotated_defs(&path));
+        assert!(!config.step_settings(&path, true).check_unannotated_defs);
     }
 
     /// Build a config with a root preset and a sub-config preset, plus build-system
@@ -5789,10 +5763,13 @@ output-format = "omit-errors"
         assert_eq!(errors.severity(ErrorKind::ImplicitAny), Severity::Ignore);
 
         let config = build_system_preset_config(None, Some(serde_json::json!({"preset": "basic"})));
-        assert!(!config.infer_with_first_use(&path));
+        assert!(!config.step_settings(&path, true).infer_with_first_use);
 
         let config = build_system_preset_config(None, None);
-        assert_eq!(config.infer_return_types(&path), InferReturnTypes::Never);
+        assert_eq!(
+            config.step_settings(&path, true).infer_return_types,
+            InferReturnTypes::Never
+        );
         assert_eq!(
             config
                 .errors(&test_path("other/foo.py"))
@@ -5806,8 +5783,11 @@ output-format = "omit-errors"
             Some(serde_json::json!({})),
             Some(serde_json::json!({"preset": "basic"})),
         );
-        assert!(config.infer_with_first_use(&path));
-        assert_eq!(config.infer_return_types(&path), InferReturnTypes::Checked);
+        assert!(config.step_settings(&path, true).infer_with_first_use);
+        assert_eq!(
+            config.step_settings(&path, true).infer_return_types,
+            InferReturnTypes::Checked
+        );
     }
 
     #[test]
@@ -5849,8 +5829,11 @@ output-format = "omit-errors"
         // deprecated field resolves to `check_unannotated_defs = true` and
         // overrides it.
         let path = test_path("foo.py");
-        assert!(config.check_unannotated_defs(&path));
-        assert_eq!(config.infer_return_types(&path), InferReturnTypes::Checked);
+        assert!(config.step_settings(&path, true).check_unannotated_defs);
+        assert_eq!(
+            config.step_settings(&path, true).infer_return_types,
+            InferReturnTypes::Checked
+        );
     }
 
     #[test]
