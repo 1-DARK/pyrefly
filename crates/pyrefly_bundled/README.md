@@ -53,6 +53,14 @@ download & process the exact same typeshed revision as before. URL for the
 current typeshed revision can be found in the metadata file
 `third_party/typeshed/typeshed_metadata.json`.
 
+## Typeshed Overlays
+
+`typeshed_overlay/` holds Pyrefly's own patches to the bundled stdlib stubs.
+Each file is a partial stub, marked `# pyrefly: partial`, for the stdlib module
+of the same name. The build bundles the overlays into the stdlib archive under
+`stdlib/pyrefly-overlay/`. Overlays patch only the bundled typeshed, not a
+custom `typeshed-path`.
+
 ## License
 
 This code is licensed under the MIT license. See the LICENSE file in the root

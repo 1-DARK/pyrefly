@@ -4146,6 +4146,20 @@ mod tests {
         ));
     }
 
+    /// Overlays patch only the bundled typeshed, which a custom typeshed replaces.
+    #[test]
+    fn test_custom_typeshed_has_no_overlay() {
+        let typeshed = tempfile::tempdir().unwrap();
+        let stdlib = typeshed.path().join("stdlib");
+        std::fs::create_dir_all(&stdlib).unwrap();
+        std::fs::write(stdlib.join("builtins.pyi"), "").unwrap();
+        let found = find_in_custom_typeshed(&typeshed, "builtins", PythonVersion::new(3, 13, 0));
+        assert_eq!(
+            found.finding(),
+            Some(ModulePath::filesystem(stdlib.join("builtins.pyi")))
+        );
+    }
+
     /// Both halves of the freshness story: the parse is cached, so an edit stays invisible until
     /// the watcher-driven clear runs, and after the clear the new file takes effect.
     #[test]

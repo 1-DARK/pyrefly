@@ -3243,6 +3243,17 @@ print(__build_class__)
 );
 
 testcase!(
+    test_star_import_builtins,
+    r#"
+from builtins import *
+from typing import assert_type
+assert_type(int("1"), int)
+assert_type(callable(1), bool)
+print(__build_class__)
+"#,
+);
+
+testcase!(
     test_parameter_default_bad,
     r#"
 def f(x: int = "test"): # E: Default `Literal['test']` is not assignable to parameter `x` with type `int`
