@@ -3205,35 +3205,7 @@ impl Solver {
         subset.is_equivalent(got, want)
     }
 
-    /// Check coverage without treating open TypedDict payload subtyping as literal-keyword coverage.
-    pub(crate) fn overload_inputs_covered<Ans: LookupAnswer>(
-        &self,
-        first: &Params,
-        second: &Params,
-        type_order: TypeOrder<Ans>,
-    ) -> bool {
-        let (Params::List(first), Params::List(second)) = (first, second) else {
-            return false;
-        };
-        self.subset(type_order)
-            .covers_overload_param_lists(first.items(), second.items())
-    }
-
-    /// Conservatively check for common finite calls using ordinary type comparison.
-    pub(crate) fn overload_inputs_overlap<Ans: LookupAnswer>(
-        &self,
-        first: &Params,
-        second: &Params,
-        type_order: TypeOrder<Ans>,
-    ) -> Option<OverloadInputOverlap> {
-        let (Params::List(first), Params::List(second)) = (first, second) else {
-            return None;
-        };
-        self.subset(type_order)
-            .overlaps_param_lists(first.items(), second.items())
-    }
-
-    fn subset<'solver, 'subset, Ans: LookupAnswer>(
+    pub(super) fn subset<'solver, 'subset, Ans: LookupAnswer>(
         &'solver self,
         type_order: TypeOrder<'solver, Ans>,
     ) -> Subset<'solver, 'subset, Ans> {
@@ -3489,13 +3461,6 @@ impl OpenTypedDictSubsetError {
         };
         format!("{msg}. Hint: add `closed=True` to the definition of `{got}` to close it.")
     }
-}
-
-/// The class of a proven common overload call.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum OverloadInputOverlap {
-    Regular,
-    EmptyVariadic,
 }
 
 /// The part of a callable signature that made a callable subset check fail.

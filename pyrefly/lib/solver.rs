@@ -5,6 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+pub(crate) mod overlap;
 pub(crate) mod shape;
 pub(crate) mod solver;
 mod subset;

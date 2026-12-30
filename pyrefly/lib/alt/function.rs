@@ -109,7 +109,7 @@ use crate::error::collector::ErrorCollector;
 use crate::error::context::TypeCheckContext;
 use crate::error::context::TypeCheckKind;
 use crate::error::style::ErrorStyle;
-use crate::solver::solver::OverloadInputOverlap;
+use crate::solver::overlap::OverloadInputOverlap;
 use crate::solver::solver::QuantifiedHandle;
 use crate::solver::solver::SubsetError;
 
