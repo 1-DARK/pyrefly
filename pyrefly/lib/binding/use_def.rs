@@ -12,6 +12,12 @@
 //! value it sees, a phi lists the keys of its branches, and a narrow points at the value it
 //! refines. What reaches a read is what a walk back over those keys from the read's entry finds,
 //! so nothing is stored for it.
+//!
+//! Use-def and def-use chains follow the flow: from a read to the definitions that reach it, and
+//! from a definition to the reads that it reaches. Scoped names follow the scope instead: the
+//! definitions that belong to one name in one scope, wherever the flow goes, and they know nothing
+//! about reads. Rename needs both: the scoped name of a definition gives the definitions to change
+//! together, and def-use gives the reads of each of them.
 
 use std::mem;
 use std::ops::ControlFlow;
@@ -33,6 +39,7 @@ use pyrefly_types::type_info::JoinStyle;
 use ruff_python_ast::Expr;
 use ruff_python_ast::name::Name;
 use ruff_text_size::Ranged;
+use ruff_text_size::TextRange;
 use starlark_map::Hashed;
 use starlark_map::small_map::SmallMap;
 use starlark_map::small_set::SmallSet;
@@ -498,6 +505,108 @@ impl DefUseIndex {
     pub(crate) fn uses(&self, definition: Idx<Key>) -> &[ShortIdentifier] {
         let i = definition.idx();
         &self.reads[self.starts[i] as usize..self.starts[i + 1] as usize]
+    }
+}
+
+/// See `Bindings::scoped_name_of`.
+#[derive(Clone, Copy)]
+pub(crate) struct ScopedName<'a> {
+    pub(crate) first: TextRange,
+    pub(crate) definitions: &'a [Idx<Key>],
+    pub(crate) captures: &'a [TextRange],
+}
+
+/// The scoped names of a module (see `Bindings::scoped_name_of`), built the first time one is
+/// asked for.
+#[derive(Debug)]
+pub(crate) struct ScopedNames {
+    /// The scoped name of each definition and capture, by its range.
+    of: SmallMap<TextRange, u32>,
+    /// For each scoped name, the range of its first definition, where its definitions start and
+    /// end in `definitions`, and where its captures start and end in `captures`.
+    scoped_names: Vec<(TextRange, (u32, u32), (u32, u32))>,
+    definitions: Vec<Idx<Key>>,
+    captures: Vec<TextRange>,
+}
+
+impl ScopedNames {
+    pub(crate) fn new(bindings: &Bindings) -> Self {
+        let definition_at = |range: TextRange| {
+            bindings.key_to_idx_hashed_opt(Hashed::new(&Key::Definition(
+                ShortIdentifier::from_text_range(range),
+            )))
+        };
+        // The definitions and captures of each scoped name, by the range of its first definition. A
+        // name that its scope defines more than once has an `Anywhere` binding that merges the
+        // definitions.
+        let mut scoped_names: SmallMap<TextRange, (SmallSet<Idx<Key>>, Vec<TextRange>)> =
+            SmallMap::new();
+        for idx in bindings.keys::<Key>() {
+            let Key::Anywhere(name_and_range) = bindings.idx_to_key(idx) else {
+                continue;
+            };
+            let Binding::Phi(_, branches, _) = bindings.get(idx) else {
+                unreachable!("An Anywhere binding must merge assignments");
+            };
+            let (definitions, _) = scoped_names.entry(name_and_range.1).or_default();
+            // A parameter is bound before the scope's other definitions, so the merge leaves it
+            // out, but it is the first definition.
+            definitions.extend(definition_at(name_and_range.1));
+            definitions.extend(branches.iter().map(|branch| branch.value_key));
+        }
+        // Each captured definition has no capture of its own, so it is the first definition of a
+        // scoped name, which has no `Anywhere` binding if its scope defines the name once.
+        for (occurrence, captured) in bindings.captured_definitions() {
+            let (_, captures) = scoped_names.entry(*captured).or_insert_with(|| {
+                let name = Name::new(bindings.module().code_at(*occurrence));
+                let import = Key::Import(Box::new((name, *captured)));
+                let definition = definition_at(*captured)
+                    .or_else(|| bindings.key_to_idx_hashed_opt(Hashed::new(&import)));
+                (definition.into_iter().collect(), Vec::new())
+            });
+            captures.push(*occurrence);
+        }
+        let mut of = SmallMap::new();
+        let mut ranges = Vec::with_capacity(scoped_names.len());
+        let mut all_definitions = Vec::new();
+        let mut all_captures = Vec::new();
+        for (first, (definitions, captures)) in scoped_names {
+            let scoped_name = ranges.len() as u32;
+            let definitions_start = all_definitions.len() as u32;
+            let captures_start = all_captures.len() as u32;
+            of.insert(first, scoped_name);
+            for idx in definitions {
+                of.insert(bindings.idx_to_key(idx).range(), scoped_name);
+                all_definitions.push(idx);
+            }
+            for range in captures {
+                of.insert(range, scoped_name);
+                all_captures.push(range);
+            }
+            ranges.push((
+                first,
+                (definitions_start, all_definitions.len() as u32),
+                (captures_start, all_captures.len() as u32),
+            ));
+        }
+        Self {
+            of,
+            scoped_names: ranges,
+            definitions: all_definitions,
+            captures: all_captures,
+        }
+    }
+
+    /// See `Bindings::scoped_name_of`.
+    pub(crate) fn get(&self, range: TextRange) -> Option<ScopedName<'_>> {
+        let scoped_name = *self.of.get(&range)?;
+        let (first, (start, end), (captures_start, captures_end)) =
+            self.scoped_names[scoped_name as usize];
+        Some(ScopedName {
+            first,
+            definitions: &self.definitions[start as usize..end as usize],
+            captures: &self.captures[captures_start as usize..captures_end as usize],
+        })
     }
 }
 

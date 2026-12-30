@@ -170,6 +170,8 @@ use crate::binding::shape_type::ShapeDeclarations;
 use crate::binding::shape_type::TypeParameterBound;
 use crate::binding::stmt::LoopMentions;
 use crate::binding::table::TableKeyed;
+use crate::binding::use_def::ScopedName;
+use crate::binding::use_def::ScopedNames;
 use crate::binding::use_def::submodule_imports;
 use crate::error::collector::ErrorCollector;
 use crate::error::collector::ModuleDiagnostics;
@@ -611,8 +613,7 @@ pub(crate) struct Bindings {
     setattr_name_literals: Vec<(Identifier, TextRange)>,
     /// See `Bindings::linked_definitions`.
     linked_definitions: SmallMap<TextRange, TextRange>,
-    /// Each occurrence of a `global` or `nonlocal` name, and each assignment to it, with the range
-    /// of the definition that it captures. Retained only for IDE operations.
+    /// See `Bindings::captured_definitions`.
     captured_definitions: SmallMap<TextRange, TextRange>,
     /// See `Bindings::scoped_name_of`.
     scoped_names: OnceLock<Box<ScopedNames>>,
@@ -1021,17 +1022,15 @@ impl Bindings {
     /// definition, at the range of its key. `None` for a name that its scope defines once and that
     /// nothing captures.
     pub(crate) fn scoped_name_of(&self, range: TextRange) -> Option<ScopedName<'_>> {
-        let scoped_names = self
-            .scoped_names
-            .get_or_init(|| Box::new(ScopedNames::new(self)));
-        let scoped_name = *scoped_names.of.get(&range)?;
-        let (first, (start, end), (captures_start, captures_end)) =
-            scoped_names.scoped_names[scoped_name as usize];
-        Some(ScopedName {
-            first,
-            definitions: &scoped_names.definitions[start as usize..end as usize],
-            captures: &scoped_names.captures[captures_start as usize..captures_end as usize],
-        })
+        self.scoped_names
+            .get_or_init(|| Box::new(ScopedNames::new(self)))
+            .get(range)
+    }
+
+    /// Each occurrence of a `global` or `nonlocal` name, and each assignment to it, with the range
+    /// of the definition that it captures. Retained only for IDE operations.
+    pub(crate) fn captured_definitions(&self) -> &SmallMap<TextRange, TextRange> {
+        &self.captured_definitions
     }
 
     /// The module that each `import` and `from` statement names, with the range of its dotted name
@@ -4831,96 +4830,6 @@ impl BindingsBuilder<'_> {
             ShortIdentifier::new(&def.name),
             class_key,
         );
-    }
-}
-
-/// See `Bindings::scoped_name_of`.
-#[derive(Clone, Copy)]
-pub(crate) struct ScopedName<'a> {
-    pub(crate) first: TextRange,
-    pub(crate) definitions: &'a [Idx<Key>],
-    pub(crate) captures: &'a [TextRange],
-}
-
-/// The scoped names of a module (see `Bindings::scoped_name_of`), built the first time one is
-/// asked for.
-#[derive(Debug)]
-struct ScopedNames {
-    /// The scoped name of each definition and capture, by its range.
-    of: SmallMap<TextRange, u32>,
-    /// For each scoped name, the range of its first definition, where its definitions start and
-    /// end in `definitions`, and where its captures start and end in `captures`.
-    scoped_names: Vec<(TextRange, (u32, u32), (u32, u32))>,
-    definitions: Vec<Idx<Key>>,
-    captures: Vec<TextRange>,
-}
-
-impl ScopedNames {
-    fn new(bindings: &Bindings) -> Self {
-        let definition_at = |range: TextRange| {
-            bindings.key_to_idx_hashed_opt(Hashed::new(&Key::Definition(
-                ShortIdentifier::from_text_range(range),
-            )))
-        };
-        // The definitions and captures of each scoped name, by the range of its first definition. A
-        // name that its scope defines more than once has an `Anywhere` binding that merges the
-        // definitions.
-        let mut scoped_names: SmallMap<TextRange, (SmallSet<Idx<Key>>, Vec<TextRange>)> =
-            SmallMap::new();
-        for idx in bindings.keys::<Key>() {
-            let Key::Anywhere(name_and_range) = bindings.idx_to_key(idx) else {
-                continue;
-            };
-            let Binding::Phi(_, branches, _) = bindings.get(idx) else {
-                unreachable!("An Anywhere binding must merge assignments");
-            };
-            let (definitions, _) = scoped_names.entry(name_and_range.1).or_default();
-            // A parameter is bound before the scope's other definitions, so the merge leaves it
-            // out, but it is the first definition.
-            definitions.extend(definition_at(name_and_range.1));
-            definitions.extend(branches.iter().map(|branch| branch.value_key));
-        }
-        // Each captured definition has no capture of its own, so it is the first definition of a
-        // scoped name, which has no `Anywhere` binding if its scope defines the name once.
-        for (occurrence, captured) in &bindings.captured_definitions {
-            let (_, captures) = scoped_names.entry(*captured).or_insert_with(|| {
-                let name = Name::new(bindings.module().code_at(*occurrence));
-                let import = Key::Import(Box::new((name, *captured)));
-                let definition = definition_at(*captured)
-                    .or_else(|| bindings.key_to_idx_hashed_opt(Hashed::new(&import)));
-                (definition.into_iter().collect(), Vec::new())
-            });
-            captures.push(*occurrence);
-        }
-        let mut of = SmallMap::new();
-        let mut ranges = Vec::with_capacity(scoped_names.len());
-        let mut all_definitions = Vec::new();
-        let mut all_captures = Vec::new();
-        for (first, (definitions, captures)) in scoped_names {
-            let scoped_name = ranges.len() as u32;
-            let definitions_start = all_definitions.len() as u32;
-            let captures_start = all_captures.len() as u32;
-            of.insert(first, scoped_name);
-            for idx in definitions {
-                of.insert(bindings.idx_to_key(idx).range(), scoped_name);
-                all_definitions.push(idx);
-            }
-            for range in captures {
-                of.insert(range, scoped_name);
-                all_captures.push(range);
-            }
-            ranges.push((
-                first,
-                (definitions_start, all_definitions.len() as u32),
-                (captures_start, all_captures.len() as u32),
-            ));
-        }
-        Self {
-            of,
-            scoped_names: ranges,
-            definitions: all_definitions,
-            captures: all_captures,
-        }
     }
 }
 
