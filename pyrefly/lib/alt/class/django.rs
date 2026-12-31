@@ -751,64 +751,70 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             None
         };
 
-        let (relation_model, is_many, is_nullable) = if let Some(Type::ClassType(attr_cls)) =
-            &relation_ty
-            && let Some(manager) = self.django_known_base(attr_cls, KnownClass::DjangoBaseManager)
-        {
-            (manager.targs().as_slice().first().cloned(), true, false)
-        } else if let Some(attr_ty) = relation_ty {
-            let members = attr_ty.into_unions();
-            let nullable = members.iter().any(Type::is_none);
-            let models: Vec<_> = members.into_iter().filter(|m| !m.is_none()).collect();
-            if !models.is_empty()
-                && models.iter().all(|m| {
-                    matches!(
-                        m,
-                        Type::ClassType(cls)
-                            if self
-                                .get_metadata_for_class(cls.class_object())
-                                .is_django_model()
-                    )
-                })
-            {
-                (Some(self.unions(models)), false, nullable)
-            } else {
-                (None, true, false)
-            }
-        } else {
-            (None, true, false)
+        let queryset = self.solver().force(queryset, self);
+        // Each `QuerySet` member of `queryset` loads its row type, and any other member, such as
+        // `None`, loads `model`.
+        let prefetched = |model: Option<&Type>| {
+            let mut rows = Vec::new();
+            self.map_over_union(&queryset, |member| {
+                let row_ty = if let Type::ClassType(qs_cls) = member
+                    && let Some(base) = self.django_queryset_base(qs_cls)
+                    && let [_, qs_row] = base.targs().as_slice()
+                {
+                    let qs_row = self.solver().force(qs_row.clone(), self);
+                    (!qs_row.is_any()).then_some(qs_row)
+                } else {
+                    None
+                };
+                if let Some(ty) = row_ty.or_else(|| model.cloned()) {
+                    rows.push(ty);
+                }
+            });
+            (!rows.is_empty()).then(|| self.unions(rows))
         };
 
-        let queryset = self.solver().force(queryset, self);
-        let mut rows = Vec::new();
-        self.map_over_union(&queryset, |member| {
-            let row_ty = if let Type::ClassType(qs_cls) = member
-                && let Some(base) = self.django_queryset_base(qs_cls)
-                && let [_, qs_row] = base.targs().as_slice()
+        // A single-valued relation is a model, or `None` when a row has no related object.
+        let single_valued = relation_ty.as_ref().and_then(|attr_ty| {
+            let (nones, models): (Vec<_>, Vec<_>) =
+                attr_ty.as_unions().iter().partition(|m| m.is_none());
+            let all_models = models.iter().all(|m| {
+                matches!(
+                    m,
+                    Type::ClassType(cls)
+                        if self.get_metadata_for_class(cls.class_object()).is_django_model()
+                )
+            });
+            (!models.is_empty() && all_models).then(|| {
+                (
+                    self.unions(models.into_iter().cloned().collect()),
+                    !nones.is_empty(),
+                )
+            })
+        });
+        let field_ty = if let Some((model, nullable)) = single_valued {
+            prefetched(Some(&model)).map(|row| {
+                if nullable {
+                    self.union(row, self.heap.mk_none())
+                } else {
+                    row
+                }
+            })
+        } else {
+            // A many-valued relation or an unresolved lookup produces a list.
+            let model = if let Some(Type::ClassType(attr_cls)) = &relation_ty
+                && let Some(manager) =
+                    self.django_known_base(attr_cls, KnownClass::DjangoBaseManager)
             {
-                let qs_row = self.solver().force(qs_row.clone(), self);
-                (!qs_row.is_any()).then_some(qs_row)
+                manager.targs().as_slice().first().cloned()
             } else {
                 None
             };
-            if let Some(ty) = row_ty.or_else(|| relation_model.clone()) {
-                rows.push(ty);
-            }
-        });
-
-        let field_ty = if rows.is_empty() {
-            self.heap.mk_any_implicit()
-        } else {
-            let row_ty = self.unions(rows);
-            if is_many {
-                self.heap.mk_class_type(self.stdlib.list(row_ty))
-            } else if is_nullable {
-                self.union(row_ty, self.heap.mk_none())
-            } else {
-                row_ty
-            }
+            prefetched(model.as_ref()).map(|row| self.heap.mk_class_type(self.stdlib.list(row)))
         };
-        Some((attr_name, field_ty))
+        Some((
+            attr_name,
+            field_ty.unwrap_or_else(|| self.heap.mk_any_implicit()),
+        ))
     }
 
     /// Preserve constructor arguments whose meaning depends on the receiving query.
