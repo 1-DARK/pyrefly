@@ -33,6 +33,7 @@ use pyrefly_types::class::ClassType;
 use pyrefly_types::dimension::Int;
 use pyrefly_types::env::TypeEnv;
 use pyrefly_types::function::BodyKind;
+use pyrefly_types::function::Deprecation;
 use pyrefly_types::function::FuncDefId;
 use pyrefly_types::function::FuncDefIndex;
 use pyrefly_types::function::FuncFlags;
@@ -89,7 +90,6 @@ use crate::alt::call::CallStyle;
 use crate::alt::call::CallTarget;
 use crate::alt::callable::CallArg;
 use crate::alt::singledispatch::DispatcherDef;
-use crate::alt::types::decorated_function::Decorator;
 use crate::alt::types::decorated_function::SpecialDecorator;
 use crate::alt::types::decorated_function::UndecoratedFunction;
 use crate::alt::unwrap::HintRef;
@@ -599,7 +599,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Box::from_iter(decorators.iter().enumerate().filter_map(|(position, k)| {
                 let decorator = self.get_idx(*k);
                 let range = self.bindings().idx_to_key(*k).range();
-                let keep = match self.get_special_decorator(decorator) {
+                let keep = match self
+                    .get_special_decorator(&decorator.ty, decorator.deprecation.as_ref())
+                {
                     // Filter `@disjoint_base` out before generic decorator application,
                     // otherwise it would produce a misleading bad-specialization error.
                     Some(SpecialDecorator::DisjointBase) => {
@@ -1277,7 +1279,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let mut child_has_receiver = true;
         let mut accessor = None;
         for idx in &func.decorators {
-            match self.get_special_decorator(self.get_idx(*idx)) {
+            let decorator = self.get_idx(*idx);
+            match self.get_special_decorator(&decorator.ty, decorator.deprecation.as_ref()) {
                 Some(SpecialDecorator::StaticMethod(_)) => child_has_receiver = false,
                 Some(SpecialDecorator::Property(..) | SpecialDecorator::CachedProperty(..)) => {
                     accessor = Some(PropertyRole::Getter);
@@ -1361,16 +1364,16 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     pub(crate) fn get_special_decorator<'a>(
         &'a self,
-        decorator: &'a Decorator,
+        ty: &'a Type,
+        deprecation: Option<&'a Deprecation>,
     ) -> Option<SpecialDecorator<'a>> {
-        if decorator
-            .ty
+        if ty
             .property_metadata()
             .is_some_and(|meta| matches!(meta.role, PropertyRole::DeleterDecorator))
         {
-            return Some(SpecialDecorator::PropertyDeleter(&decorator.ty));
+            return Some(SpecialDecorator::PropertyDeleter(ty));
         }
-        match decorator.ty.callee_kind(self) {
+        match ty.callee_kind(self) {
             Some(CalleeKind::Function(kind)) if kind.is(KnownFunction::TypingOverload) => {
                 Some(SpecialDecorator::Overload)
             }
@@ -1384,7 +1387,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 Some(SpecialDecorator::Property(name, None))
             }
             Some(CalleeKind::Class(ClassKind::Class))
-                if let Some(cls) = self.property_subclass(&decorator.ty) =>
+                if let Some(cls) = self.property_subclass(ty) =>
             {
                 Some(SpecialDecorator::Property(
                     cls.name(self).clone(),
@@ -1392,7 +1395,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 ))
             }
             Some(CalleeKind::Class(ClassKind::CachedProperty(name))) => {
-                let descriptor_class = match &decorator.ty {
+                let descriptor_class = match ty {
                     Type::ClassDef(cls) => {
                         Some(self.promote_nontypeddict_silently_to_classtype(cls))
                     }
@@ -1408,17 +1411,16 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             Some(CalleeKind::Function(kind)) if kind.is(KnownFunction::TypingFinal) => {
                 Some(SpecialDecorator::Final)
             }
-            _ if let Some(deprecation) = &decorator.deprecation => {
+            _ if let Some(deprecation) = deprecation => {
                 Some(SpecialDecorator::Deprecated(deprecation))
             }
-            _ if decorator
-                .ty
+            _ if ty
                 .property_metadata()
                 .is_some_and(|meta| matches!(meta.role, PropertyRole::SetterDecorator)) =>
             {
-                Some(SpecialDecorator::PropertySetter(&decorator.ty))
+                Some(SpecialDecorator::PropertySetter(ty))
             }
-            _ if let Some(call) = decorator.ty.kw_call()
+            _ if let Some(call) = ty.kw_call()
                 && call.calls(KnownFunction::TypingDataclassTransform) =>
             {
                 Some(SpecialDecorator::DataclassTransformCall(&call.keywords))

@@ -57,7 +57,6 @@ use crate::alt::expr::TypeOrExpr;
 use crate::alt::shape_extension::is_int_tuple_bound;
 use crate::alt::solve::TypeFormContext;
 use crate::alt::types::class_metadata::ProtocolMetadata;
-use crate::alt::types::decorated_function::Decorator;
 use crate::alt::types::decorated_function::SpecialDecorator;
 use crate::alt::unwrap::HintRef;
 use crate::error::collector::ErrorCollector;
@@ -1366,11 +1365,8 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         if kws.is_empty()
             && let [CallArg::Arg(arg)] = args
         {
-            let decorator = Decorator {
-                ty: callee.clone(),
-                deprecation: callee.configured_deprecation(),
-            };
-            let special_decorator = self.get_special_decorator(&decorator)?;
+            let deprecation = callee.configured_deprecation();
+            let special_decorator = self.get_special_decorator(callee, deprecation.as_ref())?;
             // Class-body property inference has its own path; factories retain their nominal result.
             if matches!(&special_decorator, SpecialDecorator::Property(_, Some(_))) {
                 return None;

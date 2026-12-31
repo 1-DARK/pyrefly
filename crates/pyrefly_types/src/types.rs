@@ -2167,7 +2167,13 @@ impl Type {
             Type::Function(func) => Some(CalleeKind::Function(func.metadata.kind.clone())),
             Type::ClassDef(c) => Some(CalleeKind::Class(c.kind(env))),
             Type::SpecializedClassDef(c) => Some(CalleeKind::Class(c.kind(env))),
-            Type::Forall(forall) => forall.body.clone().as_type().callee_kind(env),
+            Type::Forall(forall) => match &forall.body {
+                Forallable::Callable(_) => Some(CalleeKind::Callable),
+                Forallable::Function(func) => {
+                    Some(CalleeKind::Function(func.metadata.kind.clone()))
+                }
+                Forallable::TypeAlias(_) => None,
+            },
             Type::Overload(overload) => Some(CalleeKind::Function(overload.metadata.kind.clone())),
             Type::CallWithMetadata(call) => call.return_ty.callee_kind(env),
             _ => None,

@@ -482,6 +482,32 @@ fn constructor_calls(count: usize) -> String {
     format!("class K: ...\n{calls}")
 }
 
+/// `calls` nests of three calls whose callee has `params` optional parameters besides the one that
+/// is passed, so copying the callee costs more than checking the argument. `declaration` makes the
+/// callee `foo` from its parameter list. With `error_level`, the call at that nesting level, where 0
+/// is the innermost, also gets an unexpected keyword argument, which is one error for each nest.
+fn wide_signature_calls(
+    declaration: impl Fn(&str) -> String,
+    params: usize,
+    calls: usize,
+    error_level: Option<usize>,
+) -> String {
+    let params = joined(params, ", ", |i| {
+        format!("p{i}: dict[str, list[int]] | None = None")
+    });
+    let declaration = declaration(&format!("x: object, {params}"));
+    let nest = (0..3).fold("1".to_owned(), |argument, level| {
+        let bad = if error_level == Some(level) {
+            ", bad=1"
+        } else {
+            ""
+        };
+        format!("foo({argument}{bad})")
+    });
+    let calls = joined(calls, "\n", |_| nest.clone());
+    format!("{declaration}\n{calls}")
+}
+
 /// `count` comment-only lines followed by one statement, so that splitting the source into lines and
 /// reading its suppression comments dominate the check. Well-typed, so no errors.
 fn comment_lines(count: usize) -> String {
@@ -1377,6 +1403,47 @@ fn constructor_dispatch(c: &mut Criterion) {
     );
 }
 
+fn wide_signature_dispatch(c: &mut Criterion) {
+    let function = |params: &str| format!("def foo({params}) -> int: ...");
+    let generic = |params: &str| format!("def foo[T]({params}, last: T = ...) -> int: ...");
+    let class = |params: &str| format!("class foo:\n    def __init__(self, {params}) -> None: ...");
+    let mut group = c.benchmark_group("wide_signature_calls");
+    for (level, error_level) in [
+        ("valid", None),
+        ("inner_error", Some(0)),
+        ("middle_error", Some(1)),
+        ("outer_error", Some(2)),
+    ] {
+        for (callee, source) in [
+            (
+                "function",
+                wide_signature_calls(function, 16, 64, error_level),
+            ),
+            (
+                "generic",
+                wide_signature_calls(generic, 16, 64, error_level),
+            ),
+            ("class", wide_signature_calls(class, 16, 64, error_level)),
+        ] {
+            let code = Arc::new(FileContents::from_source(source));
+            let expected_errors = if error_level.is_some() { 64 } else { 0 };
+            group.bench_function(
+                format!("{callee}_{level}"),
+                checked(
+                    || {
+                        assert_eq!(
+                            check_module(code.dupe(), "bench", BENCH_FILE),
+                            expected_errors
+                        )
+                    },
+                    || check_module(code.dupe(), "bench", BENCH_FILE),
+                ),
+            );
+        }
+    }
+    group.finish();
+}
+
 fn return_inference(c: &mut Criterion) {
     measure(
         c,
@@ -1434,6 +1501,7 @@ criterion_group!(
     builtin_method_dispatch,
     method_name_collision,
     constructor_dispatch,
+    wide_signature_dispatch,
     pandas_method_dispatch,
     return_inference,
     numeric_library,
