@@ -212,12 +212,6 @@ enum SqlNullRule {
     Default,
 }
 
-#[derive(Clone, Copy)]
-enum DjangoClassRule {
-    Prefetch,
-    Expression(ExpressionTypeRule, SqlNullRule),
-}
-
 /// A call whose result type the Django hooks specialize.
 #[derive(Clone, Copy)]
 pub(crate) enum DjangoCall {
@@ -232,56 +226,38 @@ pub(crate) enum DjangoCall {
 }
 
 impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
-    /// Identify a Django `Prefetch` or expression class in MRO order.
-    fn django_class_rule(&self, cls: &Class) -> Option<DjangoClassRule> {
-        // This hook also runs for ordinary constructors, including builtins.
-        if cls.module_name() == ModuleName::builtins() {
-            return None;
-        }
-        // One mapping defines Prefetch, expression value types, and SQL NULL behavior.
+    /// Identify expressions and select their value and SQL NULL rules in MRO order.
+    fn django_expression_rule(&self, cls: &Class) -> Option<(ExpressionTypeRule, SqlNullRule)> {
+        // One mapping defines both value types and SQL NULL behavior.
         let rule = |cls: &Class| {
             Some(match cls.known()? {
-                KnownClass::DjangoPrefetch => DjangoClassRule::Prefetch,
-                KnownClass::DjangoF => {
-                    DjangoClassRule::Expression(ExpressionTypeRule::Reference, SqlNullRule::Never)
-                }
-                KnownClass::DjangoValue => {
-                    DjangoClassRule::Expression(ExpressionTypeRule::Value, SqlNullRule::AnySource)
-                }
-                KnownClass::DjangoWhen => {
-                    DjangoClassRule::Expression(ExpressionTypeRule::When, SqlNullRule::AnySource)
-                }
-                KnownClass::DjangoCase => {
-                    DjangoClassRule::Expression(ExpressionTypeRule::Case, SqlNullRule::AnySource)
-                }
-                KnownClass::DjangoSum => {
-                    DjangoClassRule::Expression(ExpressionTypeRule::Sum, SqlNullRule::Default)
-                }
+                KnownClass::DjangoF => (ExpressionTypeRule::Reference, SqlNullRule::Never),
+                KnownClass::DjangoValue => (ExpressionTypeRule::Value, SqlNullRule::AnySource),
+                KnownClass::DjangoWhen => (ExpressionTypeRule::When, SqlNullRule::AnySource),
+                KnownClass::DjangoCase => (ExpressionTypeRule::Case, SqlNullRule::AnySource),
+                KnownClass::DjangoSum => (ExpressionTypeRule::Sum, SqlNullRule::Default),
                 KnownClass::DjangoMin | KnownClass::DjangoMax => {
-                    DjangoClassRule::Expression(ExpressionTypeRule::Sources, SqlNullRule::Default)
+                    (ExpressionTypeRule::Sources, SqlNullRule::Default)
                 }
                 KnownClass::DjangoAvg | KnownClass::DjangoStdDev | KnownClass::DjangoVariance => {
-                    DjangoClassRule::Expression(ExpressionTypeRule::Numeric, SqlNullRule::Default)
+                    (ExpressionTypeRule::Numeric, SqlNullRule::Default)
                 }
                 KnownClass::DjangoCount
                 | KnownClass::DjangoConcat
                 | KnownClass::DjangoBaseExpression => {
-                    DjangoClassRule::Expression(ExpressionTypeRule::OutputField, SqlNullRule::Never)
+                    (ExpressionTypeRule::OutputField, SqlNullRule::Never)
                 }
-                KnownClass::DjangoAggregate => DjangoClassRule::Expression(
-                    ExpressionTypeRule::OutputField,
-                    SqlNullRule::Default,
-                ),
-                KnownClass::DjangoCoalesce => DjangoClassRule::Expression(
-                    ExpressionTypeRule::Sources,
-                    SqlNullRule::AllSources,
-                ),
+                KnownClass::DjangoAggregate => {
+                    (ExpressionTypeRule::OutputField, SqlNullRule::Default)
+                }
+                KnownClass::DjangoCoalesce => {
+                    (ExpressionTypeRule::Sources, SqlNullRule::AllSources)
+                }
                 KnownClass::DjangoFunc
                 | KnownClass::DjangoCast
-                | KnownClass::DjangoExpressionWrapper => DjangoClassRule::Expression(
-                    ExpressionTypeRule::OutputField,
-                    SqlNullRule::AnySource,
-                ),
+                | KnownClass::DjangoExpressionWrapper => {
+                    (ExpressionTypeRule::OutputField, SqlNullRule::AnySource)
+                }
                 _ => return None,
             })
         };
@@ -290,13 +266,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 .ancestors(self.stdlib)
                 .find_map(|base| rule(base.class_object()))
         })
-    }
-
-    fn django_expression_rule(&self, cls: &Class) -> Option<(ExpressionTypeRule, SqlNullRule)> {
-        match self.django_class_rule(cls)? {
-            DjangoClassRule::Expression(rule, nullability) => Some((rule, nullability)),
-            DjangoClassRule::Prefetch => None,
-        }
     }
 
     fn django_function_call(&self, metadata: &FuncMetadata) -> Option<DjangoCall> {
@@ -338,10 +307,18 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         let (_, Type::ClassType(cls)) = self.unwrap_class_object_silently(callee)? else {
             return None;
         };
-        match self.django_class_rule(cls.class_object())? {
-            DjangoClassRule::Prefetch => Some(DjangoCall::Prefetch),
-            DjangoClassRule::Expression(rule, _) => Some(DjangoCall::Expression(rule)),
+        // This hook also runs for ordinary constructors, including builtins.
+        if cls.class_object().module_name() == ModuleName::builtins() {
+            return None;
         }
+        if self
+            .django_known_base(&cls, KnownClass::DjangoPrefetch)
+            .is_some()
+        {
+            return Some(DjangoCall::Prefetch);
+        }
+        let (rule, _) = self.django_expression_rule(cls.class_object())?;
+        Some(DjangoCall::Expression(rule))
     }
 
     /// Resolve a literal AUTH_USER_MODEL without importing Django at runtime.
