@@ -635,24 +635,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             return result;
         };
         let swallower = self.error_swallower();
-        let argument = |name: &str, position: usize| {
-            keywords
-                .iter()
-                .find(|kw| kw.arg.is_some_and(|arg| arg.id == name))
-                .map(|kw| kw.value)
-                .or_else(|| {
-                    args.iter()
-                        .map_while(|arg| match arg {
-                            CallArg::Arg(value) => Some(*value),
-                            CallArg::Star(..) => None,
-                        })
-                        .nth(position)
-                })
-                .map(|value| value.infer(self, &swallower))
-        };
-        let lookup = argument("lookup", 0).unwrap_or_else(|| self.heap.mk_any_implicit());
-        let queryset = argument("queryset", 1).unwrap_or_else(|| self.heap.mk_none());
-        let to_attr = argument("to_attr", 2).unwrap_or_else(|| self.heap.mk_none());
+        let argument = |position, name| self.arg_type(args, keywords, position, name, &swallower);
+        let lookup = argument(0, "lookup").unwrap_or_else(|| self.heap.mk_any_implicit());
+        let queryset = argument(1, "queryset").unwrap_or_else(|| self.heap.mk_none());
+        let to_attr = argument(2, "to_attr").unwrap_or_else(|| self.heap.mk_none());
         self.heap.mk_class_type(
             prefetch
                 .clone()
