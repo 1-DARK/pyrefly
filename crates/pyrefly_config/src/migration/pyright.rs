@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use anyhow::Context as _;
+use pyrefly_python::ignore::Tool;
 use pyrefly_python::sys_info::PythonVersion;
 use pyrefly_util::globs::Glob;
 use pyrefly_util::globs::Globs;
@@ -77,6 +78,8 @@ pub(crate) struct PyrightConfig {
     pub(crate) python_version: Option<PythonVersion>,
     #[serde(rename = "typeCheckingMode")]
     pub(crate) type_checking_mode: Option<TypeCheckingMode>,
+    #[serde(rename = "enableTypeIgnoreComments")]
+    pub(crate) enable_type_ignore_comments: Option<bool>,
     #[serde(flatten)]
     pub(crate) errors: RuleOverrides,
     #[serde(default, rename = "executionEnvironments")]
@@ -179,6 +182,26 @@ impl PyrightConfig {
             // Ignore errors for now, we can use this in the future if we want to print out error messages or use for logging purpose
             let _ = option.migrate_from_pyright(&self, &mut cfg);
         }
+
+        // BasedPyright disables `# type: ignore` in its default (recommended) and all modes.
+        let enable_type_ignore_comments = self.enable_type_ignore_comments.unwrap_or(
+            !self.is_basedpyright
+                || matches!(
+                    self.type_checking_mode,
+                    Some(
+                        TypeCheckingMode::Off
+                            | TypeCheckingMode::Basic
+                            | TypeCheckingMode::Standard
+                            | TypeCheckingMode::Strict
+                    )
+                ),
+        );
+        let mut enabled_ignores = Tool::default_enabled();
+        if !enable_type_ignore_comments {
+            enabled_ignores.shift_remove(&Tool::Type);
+        }
+        enabled_ignores.insert(Tool::Pyright);
+        cfg.root.enabled_ignores = Some(enabled_ignores);
 
         // Pyright does not infer empty container types and unsolved type variables based on their first use.
         cfg.root.infer_with_first_use = Some(false);
@@ -845,6 +868,7 @@ mod tests {
 
     use pyrefly_python::module_path::ModulePath;
     use pyrefly_python::sys_info::PythonPlatform;
+    use starlark_map::smallset;
 
     use super::*;
     use crate::base::Preset;
@@ -1006,6 +1030,7 @@ mod tests {
                     ]))),
                     infer_with_first_use: Some(false),
                     legacy_generator_send_type: Some(true),
+                    enabled_ignores: Some(smallset! {Tool::Type, Tool::Pyrefly, Tool::Pyright}),
                     ..Default::default()
                 },
                 ..Default::default()
@@ -1060,6 +1085,7 @@ mod tests {
                     ]))),
                     infer_with_first_use: Some(false),
                     legacy_generator_send_type: Some(true),
+                    enabled_ignores: Some(smallset! {Tool::Type, Tool::Pyrefly, Tool::Pyright}),
                     ..Default::default()
                 },
                 ..Default::default()

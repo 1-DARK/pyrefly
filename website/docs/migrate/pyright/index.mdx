@@ -179,12 +179,11 @@ A baseline records the current errors in a file rather than in your source, and
 blocks only newly introduced errors while still showing the suppressed
 diagnostics in the IDE.
 
-Whichever you choose, Pyrefly respects `# type: ignore` by default. To also
-honor Pyright's ignores during the transition:
-
-```toml
-enabled-ignores = ["type", "pyright", "pyrefly"]
-```
+<Since version="1.6.0">
+Migrated configs honor `# pyright: ignore` and `# type: ignore`. If the source
+config sets `enableTypeIgnoreComments = false`, migration leaves `"type"` out
+of `enabled-ignores`.
+</Since>
 
 Keep that temporary and remove obsolete Pyright ignores once the migration
 stabilizes. See the [error suppression docs](../../error-suppressions.mdx).

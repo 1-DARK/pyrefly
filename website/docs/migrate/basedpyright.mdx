@@ -133,18 +133,11 @@ what these do.
 Run both checkers on the same commit and classify the differences, as described
 in the [Pyright guide](pyright/index.mdx#3-handle-the-new-errors-and-drop-pyright).
 
-BasedPyright uses Pyright's `# pyright: ignore` comments. To honor them during
-the transition, add the following to your Pyrefly config:
-
-```toml
-enabled-ignores = ["pyright", "pyrefly"]
-```
-
-Pyrefly honors `# type: ignore` by default, but BasedPyright ignores these
-comments by default in its `recommended` and `all` modes. Only add `"type"` to
-the list if your project used `basic`, `standard`, or `strict` mode, or set
-`enableTypeIgnoreComments = true`. Otherwise, stale `# type: ignore` comments
-could hide errors.
+<Since version="1.6.0">
+Migrated configs honor `# pyright: ignore`. Migration also preserves whether
+BasedPyright honors `# type: ignore`: it is disabled in `recommended` and
+`all` modes by default, and `enableTypeIgnoreComments` overrides the default.
+</Since>
 
 ### Remove BasedPyright
 

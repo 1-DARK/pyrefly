@@ -550,9 +550,11 @@ impl Args {
 
 #[cfg(test)]
 mod tests {
+    use pyrefly_python::ignore::Tool;
     use pyrefly_python::module_path::ModulePath;
     use pyrefly_util::globs::Globs;
     use serde::Deserialize;
+    use starlark_map::smallset;
 
     use super::*;
     use crate::error_kind::ErrorKind;
@@ -609,6 +611,78 @@ mod tests {
         let output_lines = output.lines().collect::<Vec<_>>();
         assert_eq!(output_lines[0], r#"project-includes = ["src/**/*.py"]"#);
         from_file(&pyrefly_config_path)
+    }
+
+    #[test]
+    fn test_migrated_enabled_ignores() -> anyhow::Result<()> {
+        let mypy = smallset! {Tool::Type, Tool::Pyrefly, Tool::Mypy};
+        let pyright_with_type = smallset! {Tool::Type, Tool::Pyrefly, Tool::Pyright};
+        let pyright_without_type = smallset! {Tool::Pyrefly, Tool::Pyright};
+        for (filename, contents, expected) in [
+            ("mypy.ini", "[mypy]\n", &mypy),
+            ("pyproject.toml", "[tool.mypy]\n", &mypy),
+            ("pyrightconfig.json", "{}", &pyright_with_type),
+            (
+                "pyrightconfig.json",
+                r#"{"enableTypeIgnoreComments": false}"#,
+                &pyright_without_type,
+            ),
+            (
+                "pyproject.toml",
+                "[tool.basedpyright]\n",
+                &pyright_without_type,
+            ),
+            (
+                "pyproject.toml",
+                "[tool.basedpyright]\nenableTypeIgnoreComments = true\n",
+                &pyright_with_type,
+            ),
+            (
+                "pyproject.toml",
+                "[tool.basedpyright]\ntypeCheckingMode = 'strict'\n",
+                &pyright_with_type,
+            ),
+            (
+                "pyproject.toml",
+                "[tool.basedpyright]\ntypeCheckingMode = 'strict'\nenableTypeIgnoreComments = false\n",
+                &pyright_without_type,
+            ),
+            (
+                "pyrightconfig.json",
+                r#"{"typeCheckingMode": "all"}"#,
+                &pyright_without_type,
+            ),
+            (
+                "pyrightconfig.json",
+                r#"{"typeCheckingMode": "recommended", "enableTypeIgnoreComments": true}"#,
+                &pyright_with_type,
+            ),
+        ] {
+            let tmp = tempfile::tempdir()?;
+            let original_config_path = tmp.path().join(filename);
+            fs_anyhow::write(&original_config_path, contents)?;
+            let path = ModulePath::filesystem(tmp.path().join("example.py"));
+
+            let (mut config, _) = find_and_migrate_in_memory(tmp.path())?
+                .expect("should find the source configuration");
+            config.configure();
+            assert_eq!(
+                &config.enabled_ignores(&path),
+                expected,
+                "in-memory migration of {contents}"
+            );
+
+            let result =
+                config_migration(&original_config_path, MigrationSource::Auto, false, false)?;
+            let (config, errors) = ConfigFile::from_file(&result.config_path);
+            assert!(errors.is_empty(), "failed to load migrated {filename}");
+            assert_eq!(
+                &config.enabled_ignores(&path),
+                expected,
+                "written migration of {contents}"
+            );
+        }
+        Ok(())
     }
 
     #[test]
@@ -1054,7 +1128,11 @@ files = ["mypy.py"]
         // Mypy migration keeps legacy behavior and reports protocol advice as an error.
         assert_eq!(
             output.trim(),
-            "preset = \"legacy\"\nlegacy-generator-send-type = true\n\n[errors]\nvariance-mismatch = \"error\""
+            concat!(
+                "preset = \"legacy\"\n",
+                "enabled-ignores = [\n    \"type\",\n    \"pyrefly\",\n    \"mypy\",\n]\n",
+                "legacy-generator-send-type = true\n\n[errors]\nvariance-mismatch = \"error\"",
+            )
         );
         Ok(())
     }
@@ -1072,7 +1150,12 @@ files = ["mypy.py"]
         let output = fs_anyhow::read_to_string(&pyrefly_config_path)?;
         assert_eq!(
             output.trim(),
-            "preset = \"legacy\"\nreplace-untyped-imports-with-any = [\"!*\"]\nlegacy-generator-send-type = true\n\n[errors]\nvariance-mismatch = \"error\""
+            concat!(
+                "preset = \"legacy\"\n",
+                "enabled-ignores = [\n    \"type\",\n    \"pyrefly\",\n    \"mypy\",\n]\n",
+                "replace-untyped-imports-with-any = [\"!*\"]\n",
+                "legacy-generator-send-type = true\n\n[errors]\nvariance-mismatch = \"error\"",
+            )
         );
         Ok(())
     }
@@ -1134,7 +1217,15 @@ files = ["mypy.py"]
         assert_eq!(
             toml::from_str::<toml::Value>(&output)?,
             toml::from_str::<toml::Value>(
-                "legacy-generator-send-type = true\ninfer-with-first-use = false\n\n[errors]\nvariance-mismatch = \"warn\"\noverlapping-overload = \"error\"\n"
+                r#"
+enabled-ignores = ["type", "pyrefly", "pyright"]
+legacy-generator-send-type = true
+infer-with-first-use = false
+
+[errors]
+variance-mismatch = "warn"
+overlapping-overload = "error"
+"#
             )?
         );
         Ok(())

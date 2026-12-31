@@ -18,6 +18,7 @@ pub(crate) fn default_pyright_config() -> PyrightConfig {
         python_platform: None,
         python_version: None,
         type_checking_mode: None,
+        enable_type_ignore_comments: None,
         errors: RuleOverrides::default(),
         execution_environments: vec![],
         baseline_file: None,

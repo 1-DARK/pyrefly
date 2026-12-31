@@ -10,6 +10,7 @@ use std::path::Path;
 use anyhow::Context as _;
 use configparser::ini::Ini;
 use configparser::ini::IniDefault;
+use pyrefly_python::ignore::Tool;
 
 use crate::config::ConfigFile;
 use crate::migration::config_option_migrater::ConfigOptionMigrater;
@@ -47,6 +48,9 @@ pub(crate) fn parse_mypy_config(ini_path: &Path) -> anyhow::Result<ConfigFile> {
 /// Builds a Pyrefly config from a mypy config in INI form.
 pub(crate) fn migrate_mypy_ini(config: &Ini) -> ConfigFile {
     let mut cfg = ConfigFile::default();
+    let mut enabled_ignores = Tool::default_enabled();
+    enabled_ignores.insert(Tool::Mypy);
+    cfg.root.enabled_ignores = Some(enabled_ignores);
     cfg.root.legacy_generator_send_type = Some(true);
 
     let config_options: Vec<Box<dyn ConfigOptionMigrater>> = vec![

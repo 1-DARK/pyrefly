@@ -147,12 +147,10 @@ suppresses matching errors in CLI and CI runs so new errors can be blocked,
 while still showing the suppressed diagnostics in the IDE. That lets the
 migration land before the backlog is cleared.
 
-Whichever you choose, Pyrefly respects `# type: ignore` by default; to also
-honor mypy-specific ignores during the transition:
-
-```toml
-enabled-ignores = ["type", "mypy", "pyrefly"]
-```
+<Since version="1.6.0">
+Migrated configs set `enabled-ignores = ["type", "pyrefly", "mypy"]` to honor
+mypy suppressions during the transition.
+</Since>
 
 Keep that temporary and remove stale tool-specific comments once mypy leaves CI.
 See the [error suppression docs](../../error-suppressions.mdx).
