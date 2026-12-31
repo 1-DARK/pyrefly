@@ -103,6 +103,20 @@ def bad(x: object) -> None:
 );
 
 testcase!(
+    test_typeform_self,
+    r#"
+from typing import Self, TypeVar
+from typing_extensions import TypeForm
+T = TypeVar("T")
+def f(x: TypeForm[T]) -> T: ...
+class C:
+    def m(self) -> Self:
+        return f(Self)
+f(Self)  # E: Argument `type[Self]` is not assignable to parameter `x` with type `TypeForm[@_]`
+    "#,
+);
+
+testcase!(
     test_typeform_string_forward_ref,
     r#"
 from typing_extensions import TypeForm

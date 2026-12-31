@@ -10050,7 +10050,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
 
     /// Evaluate an argument for a `TypeForm` parameter whose value is not its type form (PEP 747):
     /// a string literal that names a type, which is a forward reference resolved through the
-    /// module's exports, or a type variable, whose value is the runtime `TypeVar` object.
+    /// module's exports, or a type variable or `Self`, whose value is a runtime object.
     /// Returns `Some(TypeForm[T])` for such an argument, `None` otherwise.
     pub(crate) fn try_as_typeform(
         &self,
@@ -10080,17 +10080,24 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 };
                 (*self.get_from_module(module, &KeyExport(name))?).clone()
             }
-            // A type variable is read through a name or an attribute, which are cheap to infer
-            // again if this returns `None`.
+            // A type variable or `Self` is read through a name or an attribute, which are cheap
+            // to infer again if this returns `None`.
             Expr::Name(_) | Expr::Attribute(_) => {
                 let value = self.expr_infer(x, &silent);
-                let kind = match &value {
-                    Type::TypeVar(type_var) => type_var.kind(),
-                    Type::QuantifiedValue(quantified) => quantified.kind(),
-                    _ => return None,
+                let is_type_form = match &value {
+                    // A bare `ParamSpec` or `TypeVarTuple` is not a type form.
+                    Type::TypeVar(type_var) => type_var.kind() == QuantifiedKind::TypeVar,
+                    Type::QuantifiedValue(quantified) => {
+                        quantified.kind() == QuantifiedKind::TypeVar
+                    }
+                    // `Self` is a type form only within a class.
+                    Type::Type(inner) => {
+                        matches!(**inner, Type::SpecialForm(SpecialForm::SelfType))
+                            && self.bindings().enclosing_class(x.range()).is_some()
+                    }
+                    _ => false,
                 };
-                // A bare `ParamSpec` or `TypeVarTuple` is not a type form.
-                if kind != QuantifiedKind::TypeVar {
+                if !is_type_form {
                     return None;
                 }
                 value

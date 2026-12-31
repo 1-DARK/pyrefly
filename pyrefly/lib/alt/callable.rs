@@ -857,8 +857,8 @@ impl CallArgPreEval<'_> {
                 let x = *x;
                 let cache = *cache;
                 self.advance_after_match(vararg);
-                // PEP 747: when the parameter type is TypeForm, evaluate string literal and
-                // type variable arguments as type forms.
+                // PEP 747: when the parameter type is TypeForm, evaluate string literal, type
+                // variable and `Self` arguments as type forms.
                 if matches!(hint, Type::TypeForm(_))
                     && let Some(ty) =
                         solver.try_as_typeform(x, hint, range, call_errors, tcc, call_context)
