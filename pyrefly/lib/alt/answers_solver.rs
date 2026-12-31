@@ -4600,7 +4600,33 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         }
     }
 
-    pub(crate) fn map_over_union(&self, ty: &Type, f: impl FnMut(&Type)) {
+    /// Like `distribute_over_union_or_never`, but `f` owns its type. A type that isn't distributed
+    /// is handed over to `f` without a copy.
+    pub(crate) fn distribute_owned_over_union_or_never(
+        &self,
+        ty: Type,
+        mut f: impl FnMut(Type) -> Type,
+    ) -> Type {
+        if Self::may_distribute(&ty) {
+            self.distribute_over_union_or_never(&ty, |ty| f(ty.clone()))
+        } else {
+            self.unions(vec![f(ty)])
+        }
+    }
+
+    /// Whether `map_over_union` may call its function with anything but `ty` itself.
+    fn may_distribute(ty: &Type) -> bool {
+        match ty {
+            Type::Never(_) | Type::Union(_) | Type::Var(_) => true,
+            Type::Type(inner) => inner.is_union(),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn map_over_union(&self, ty: &Type, mut f: impl FnMut(&Type)) {
+        if !Self::may_distribute(ty) {
+            return f(ty);
+        }
         struct Data<'ctx, 'answer, 'solver, Ans: LookupAnswer, F: FnMut(&Type)> {
             /// The `self` of `AnswersSolver`
             me: &'solver AnswersSolver<'ctx, 'answer, Ans>,

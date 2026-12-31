@@ -1941,13 +1941,16 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     .chain(args.iter().cloned())
                     .collect::<Vec<_>>();
                 let dunder_new_errors = self.error_collector();
+                let returns_type_var = new_method
+                    .toplevel_callable_signatures()
+                    .any(|(signature, _)| matches!(signature.ret, Type::Quantified(_)));
                 let CallOutcome {
                     ty: ret,
                     overload_table,
                     argmap,
                 } = self.call_infer_with_callee_range(
                     self.dunder_new_call_target(
-                        new_method.clone(),
+                        new_method,
                         &cls,
                         arguments_range,
                         &errors,
@@ -1996,9 +1999,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 // `__new__` stands for that annotation, not for a missing one.
                 let keeps_constructed_class = match &ret {
                     Type::Any(style) if style.is_error() => true,
-                    Type::Any(AnyStyle::Implicit) => !new_method
-                        .toplevel_callable_signatures()
-                        .any(|(signature, _)| matches!(signature.ret, Type::Quantified(_))),
+                    Type::Any(AnyStyle::Implicit) => !returns_type_var,
                     _ => false,
                 };
                 if *constructor_kind == ConstructorKind::TypeOfSelf {
@@ -2048,7 +2049,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 ..
             } = self.call_infer_with_callee_range(
                 self.as_call_target_or_error(
-                    init_method.clone(),
+                    init_method,
                     CallStyle::Method(&dunder::INIT),
                     arguments_range,
                     &errors,
@@ -4104,9 +4105,9 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 errors,
             );
 
-            let result = self.distribute_over_union_or_never(&callee.ty, |ty| {
+            let result = self.distribute_owned_over_union_or_never(callee.ty, |ty| {
                 // NotImplemented is a singleton constant, not a callable class.
-                if matches!(ty, Type::ClassType(cls) if cls.is(KnownClass::NotImplementedType) || cls.is(KnownClass::TypesNotImplementedType))
+                if matches!(&ty, Type::ClassType(cls) if cls.is(KnownClass::NotImplementedType) || cls.is(KnownClass::TypesNotImplementedType))
                 {
                     return self.error(
                         errors,
@@ -4116,7 +4117,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     );
                 }
                 self.check_pydantic_model_validate_constraints(
-                    ty,
+                    &ty,
                     &callee.expr.arguments.args,
                     &callee.expr.arguments.keywords,
                     errors,
@@ -4134,7 +4135,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     meta.flags.is_assert_shape || meta.kind.is(KnownFunction::ShapeExtensionsAssertShape)
                 }) => self
                     .call_assert_shape(
-                        ty,
+                        &ty,
                         &callee.expr.arguments.args,
                         &callee.expr.arguments.keywords,
                         callee.expr.arguments.range,
@@ -4179,7 +4180,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 {
                     self.call_dataclasses_replace(
                         replace_kind,
-                        ty,
+                        &ty,
                         &args,
                         &kws,
                         callee.expr.func.range(),
@@ -4190,7 +4191,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 }
                 Some(CalleeKind::Function(kind)) if kind.is(KnownFunction::DataclassesAsdict) => {
                     self.call_dataclasses_asdict(
-                        ty,
+                        &ty,
                         &args,
                         &kws,
                         callee.expr.func.range(),
@@ -4207,7 +4208,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 {
                     self.call_attrs_fields(
                         &kind.function_name(self),
-                        ty,
+                        &ty,
                         &args,
                         &kws,
                         callee.expr.func.range(),
@@ -4231,7 +4232,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 Some(CalleeKind::Function(kind))
                     if kind.is(KnownFunction::SqlAlchemyMappedColumn) => self
                     .call_sqlalchemy_mapped_column(
-                        ty.clone(),
+                        ty,
                         &args,
                         &kws,
                         callee.expr.func.range(),
@@ -4277,7 +4278,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 {
                     self.call_len(
                         &args,
-                        ty.clone(),
+                        ty,
                         &kws,
                         callee.expr.func.range(),
                         callee.expr.arguments.range(),
@@ -4293,7 +4294,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         [CallArg::Arg(obj), CallArg::Arg(name)] => (*obj, *name, None),
                         [CallArg::Arg(obj), CallArg::Arg(name), CallArg::Arg(default)] => (*obj, *name, Some(*default)),
                         _ => return self.freeform_call_infer(
-                            ty.clone(), &args, &kws, callee.expr.func.range(),
+                            ty, &args, &kws, callee.expr.func.range(),
                             callee.expr.arguments.range(), hint, errors,
                         ).ty,
                     };
@@ -4301,7 +4302,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         obj,
                         name,
                         default,
-                        ty.clone(),
+                        ty,
                         callee.expr.func.range(),
                         callee.expr.arguments.range(),
                         hint,
@@ -4315,7 +4316,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     && callee.expr.arguments.keywords.is_empty() =>
                 {
                     self.apply_singledispatch_register(
-                        ty,
+                        &ty,
                         &callee.expr.arguments.args[0],
                         &args,
                         &kws,
@@ -4325,10 +4326,10 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         errors,
                     )
                 }
-                _ if let Some(fallback_first) = Self::singledispatch_register_first(ty) => self
+                _ if let Some(fallback_first) = Self::singledispatch_register_first(&ty) => self
                     .call_singledispatch_register(
                         fallback_first,
-                        ty,
+                        &ty,
                         &callee.expr.arguments,
                         &args,
                         &kws,
@@ -4337,7 +4338,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         hint,
                         errors,
                     ),
-                _ if matches!(ty, Type::ClassDef(cls) if cls == self.stdlib.builtins_type().class_object())
+                _ if matches!(&ty, Type::ClassDef(cls) if cls == self.stdlib.builtins_type().class_object())
                     && callee.expr.arguments.args.len() == 1 && callee.expr.arguments.keywords.is_empty() =>
                 {
                     // We may be able to provide a more precise type when the constructor for `builtins.type`
@@ -4345,20 +4346,20 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     let arg_ty = self.expr_infer(&callee.expr.arguments.args[0], errors);
                     self.type_of(arg_ty)
                 }
-                _ if matches!(ty, Type::ClassDef(cls) if cls == self.stdlib.builtins_type().class_object())
+                _ if matches!(&ty, Type::ClassDef(cls) if cls == self.stdlib.builtins_type().class_object())
                     && callee.expr.arguments.args.len() == 3 =>
                 {
                     self.check_dynamic_type_bases(&callee.expr.arguments.args[1], errors);
-                    self.freeform_call_infer(ty.clone(), &args, &kws, callee.expr.func.range(), callee.expr.arguments.range(), hint, errors)
+                    self.freeform_call_infer(ty, &args, &kws, callee.expr.func.range(), callee.expr.arguments.range(), hint, errors)
                         .ty
                 }
-                _ if let Some(ret) = self.call_builtin_enumerate(ty, callee.expr, errors) => ret,
+                _ if let Some(ret) = self.call_builtin_enumerate(&ty, callee.expr, errors) => ret,
                 // Partial application retains the remaining signature; partialmethod stays nominal
                 // until descriptor access (see `alt::functools`).
-                _ if matches!(ty, Type::ClassDef(cls) if cls.is(KnownClass::FunctoolsPartial) || cls.is(KnownClass::FunctoolsPartialMethod)) =>
+                _ if matches!(&ty, Type::ClassDef(cls) if cls.is(KnownClass::FunctoolsPartial) || cls.is(KnownClass::FunctoolsPartialMethod)) =>
                 {
                     self.call_functools_partial(
-                        ty,
+                        &ty,
                         &args,
                         &kws,
                         callee.expr.func.range(),
@@ -4375,11 +4376,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 //     def f(): ...
                 //     f = staticmethod(f)
                 // Check if this call applies a decorator with known typing effects to a function.
-                _ if let Some(ret) = self.maybe_apply_function_decorator(ty, &args, &kws, callee.expr.range(), errors) => ret,
+                _ if let Some(ret) = self.maybe_apply_function_decorator(&ty, &args, &kws, callee.expr.range(), errors) => ret,
                 // A `@singledispatch` dispatcher call is checked against the fallback signature with
                 // its dispatch parameter widened, so a call to any registered impl is accepted.
-                _ if Self::is_singledispatch_dispatcher(ty) => self.freeform_call_infer(
-                    self.widen_singledispatch_dispatch_param(ty.clone()),
+                _ if Self::is_singledispatch_dispatcher(&ty) => self.freeform_call_infer(
+                    self.widen_singledispatch_dispatch_param(ty),
                     &args,
                     &kws,
                     callee.expr.func.range(),
@@ -4393,8 +4394,15 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     while let Expr::Named(named) = callee_func {
                         callee_func = &named.value;
                     }
+                    // Match check_for_deprecated_call's function reference check: each
+                    // branch reports it at its own range. Property and `__call__`
+                    // deprecations still need call-site checks, and call inference
+                    // separately reports deprecated overloads.
+                    let reference_already_checked = matches!(callee_func, Expr::If(..) | Expr::BoolOp(..))
+                        && ty.function_deprecation().is_some()
+                        && ty.property_metadata().is_none();
                     let mut target = self.resolve_call_target_or_error(
-                        ty.clone(),
+                        ty,
                         CallStyle::FreeForm,
                         callee_func.range(),
                         errors,
@@ -4403,13 +4411,6 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     if let CallTarget::Function(TargetWithTParams(_, func)) = &mut target {
                         self.specialize_struct_signature(func, &mut args, &call, errors);
                     }
-                    // Match check_for_deprecated_call's function reference check: each
-                    // branch reports it at its own range. Property and `__call__`
-                    // deprecations still need call-site checks, and call inference
-                    // separately reports deprecated overloads.
-                    let reference_already_checked = matches!(callee_func, Expr::If(..) | Expr::BoolOp(..))
-                        && ty.function_deprecation().is_some()
-                        && ty.property_metadata().is_none();
                     if !reference_already_checked {
                         self.report_call_deprecation(&target, callee_func.range(), errors, None);
                     }

@@ -261,7 +261,7 @@ impl TypeInfo {
         )
     }
 
-    pub fn at_facet(&self, facet: &FacetKind, fallback: impl Fn() -> Type) -> Self {
+    pub fn at_facet(&self, facet: &FacetKind, fallback: impl FnOnce() -> Type) -> Self {
         match self.get_at_facet(facet) {
             None => TypeInfo::of_ty(fallback()),
             Some(NarrowedFacet::Leaf(ty)) => Self::of_ty(ty.clone()),

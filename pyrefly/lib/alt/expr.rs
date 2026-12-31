@@ -1955,9 +1955,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                 )
             } else {
                 obj_ty
-                    .at_facet(&facet, || {
-                        self.expr_call_infer(callee.clone(), hint, errors)
-                    })
+                    .at_facet(&facet, || self.expr_call_infer(callee, hint, errors))
                     .into_ty()
             }
         } else {
@@ -3123,7 +3121,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         };
         Some(
             obj_ty
-                .at_facet(&FacetKind::Key(key.to_string()), || result.clone())
+                .at_facet(&FacetKind::Key(key.to_string()), || result)
                 .into_ty(),
         )
     }
