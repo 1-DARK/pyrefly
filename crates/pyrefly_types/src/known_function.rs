@@ -56,6 +56,7 @@ assert_bytes!(Option<KnownFunction>, 1);
 known_functions! {
     // builtins
     Abs => ("builtins", "abs"),
+    Callable => ("builtins", "callable"),
     ClassMethod => ("builtins", "classmethod"),
     Enumerate => ("builtins", "enumerate"),
     GetAttr => ("builtins", "getattr"),
