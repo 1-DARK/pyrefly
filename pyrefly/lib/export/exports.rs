@@ -129,6 +129,14 @@ pub(crate) struct Export {
     pub(crate) special_export: Option<SpecialExport>,
 }
 
+impl Export {
+    /// Whether this is a module itself, which is defined at the start of its file, rather than a
+    /// name that the module defines.
+    pub(crate) fn is_module(&self) -> bool {
+        self.symbol_kind == Some(SymbolKind::Module) && self.location == TextRange::default()
+    }
+}
+
 /// Where is this export defined?
 #[derive(Debug, Clone)]
 pub(crate) enum ExportLocation {

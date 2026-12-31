@@ -6871,8 +6871,13 @@ impl<'a> Transaction<'a> {
                             } else {
                                 handle.dupe()
                             };
-                            let mut results =
-                                vec![(import_from.dupe(), name.clone(), export.clone())];
+                            // Importing a module from itself fails, but an alias of a module is
+                            // importable from the module that binds it.
+                            let mut results = if export.is_module() && import_from != *handle {
+                                Vec::new()
+                            } else {
+                                vec![(import_from.dupe(), name.clone(), export.clone())]
+                            };
                             if import_from != *handle
                                 && (Self::should_include_reexport(handle, &canonical_handle, &name)
                                     || ((exports_data.is_explicit_reexport(&name)
@@ -6919,13 +6924,17 @@ impl<'a> Transaction<'a> {
                 } else {
                     handle.dupe()
                 };
-                results.push(ExportMatch {
-                    score,
-                    definition: canonical_handle.dupe(),
-                    import_from: import_from.dupe(),
-                    name: name.clone(),
-                    export: export.clone(),
-                });
+                // Importing a module from itself fails, so module search suggests importing it
+                // instead. An alias of a module is importable from the module that binds it.
+                if !export.is_module() || import_from == *handle {
+                    results.push(ExportMatch {
+                        score,
+                        definition: canonical_handle.dupe(),
+                        import_from: import_from.dupe(),
+                        name: name.clone(),
+                        export: export.clone(),
+                    });
+                }
                 if import_from != *handle
                     && (Self::should_include_reexport(handle, &canonical_handle, name)
                         || ((exports_data.is_explicit_reexport(name)

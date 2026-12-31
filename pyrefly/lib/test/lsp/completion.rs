@@ -7083,3 +7083,46 @@ Completion Results:
         .trim()
     );
 }
+
+/// A module that another module re-exports is suggested by its own import, not as a name in itself.
+/// An alias of the module is suggested from the module that binds it.
+#[test]
+fn autoimport_reexported_module() {
+    let code = r#"
+zzuniq
+#     ^
+"#;
+    let report = get_batched_lsp_operations_report_allow_error(
+        &[
+            ("main", code),
+            ("zzunique", ""),
+            ("b", "import zzunique\n"),
+            ("a", "from b import zzunique\n"),
+            ("c", "from b import zzunique as zzunique_alias\n"),
+        ],
+        get_default_test_report(),
+    );
+    assert_eq!(
+        r#"
+# main.py
+2 | zzuniq
+          ^
+Completion Results:
+- (Module) zzunique: import zzunique
+
+- (Module) zzunique_alias: from c import zzunique_alias
+
+
+
+# zzunique.py
+
+# b.py
+
+# a.py
+
+# c.py
+"#
+        .trim(),
+        report.trim(),
+    );
+}
