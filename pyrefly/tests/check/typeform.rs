@@ -68,6 +68,19 @@ f(str)
 );
 
 testcase!(
+    test_typeform_any_solves_type_var,
+    r#"
+from typing import Any, TypeVar, assert_type
+import typing
+from typing_extensions import TypeForm
+T = TypeVar("T")
+def f(x: TypeForm[T]) -> T: ...
+assert_type(f(Any), Any)
+assert_type(f(typing.Any), Any)
+    "#,
+);
+
+testcase!(
     test_typeform_string_forward_ref,
     r#"
 from typing_extensions import TypeForm

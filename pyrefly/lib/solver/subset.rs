@@ -3296,8 +3296,10 @@ impl<'solver, 'subset, Ans: LookupAnswer> Subset<'solver, 'subset, Ans> {
                 Err(SubsetError::Other)
             }
             (Type::Type(l), Type::TypeForm(u)) => self.is_subset_eq(l, u),
-            // The class representation of Any is compatible with any TypeForm.
-            (Type::ClassDef(got), Type::TypeForm(_)) if got.is(KnownClass::TypingAny) => Ok(()),
+            // The class representation of Any is the type form `Any`.
+            (Type::ClassDef(got), Type::TypeForm(want)) if got.is(KnownClass::TypingAny) => {
+                self.is_subset_eq(&Type::any_explicit(), want)
+            }
             // ClassDef <: TypeForm[T] — bare class names are valid type forms.
             (Type::ClassDef(got), Type::TypeForm(want)) => {
                 self.is_subset_eq(&self.type_order.promote_silently(got), want)
