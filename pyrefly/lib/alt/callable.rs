@@ -866,13 +866,13 @@ impl CallArgPreEval<'_> {
                     solver.error_any_type(AnyTypeSite::Argument, &ty, range, arg_errors);
                     return Some(ty);
                 }
-                let (checked, inferred) = solver.expr_with_argument_cache_and_inferred(
+                let (checked, rejected) = solver.expr_with_argument_cache_and_inferred(
                     x,
                     ExprOptions::check(hint, arg_errors, call_errors, tcc, Some(call_context)),
                     cache,
                 );
                 solver.error_any_type(AnyTypeSite::Argument, checked.ty(), range, arg_errors);
-                Some(inferred)
+                Some(rejected.unwrap_or_else(|| checked.into_ty()))
             }
             Self::Star {
                 prefix,
@@ -2242,10 +2242,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                         })
                         .with_context(context.map(|ctx| ctx()))
                     };
-                    let (arg_ty, inferred_input) = if let Some(pattern) = hint
+                    let pattern = hint
                         .as_ref()
-                        .and_then(|(_, hint)| map_int_tuples_parameter_pattern(hint))
-                    {
+                        .and_then(|(_, hint)| map_int_tuples_parameter_pattern(hint));
+                    let records_input = pattern.is_none();
+                    let (arg_ty, rejected) = if let Some(pattern) = pattern {
                         let argument = match kw.value.as_type_or_expr() {
                             TypeOrExpr::Expr(expr) => MapIntTuplesPatternArgument::Expr(expr),
                             TypeOrExpr::Type(ty, _) => {
@@ -2266,7 +2267,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     } else {
                         match kw.value.as_type_or_expr() {
                             TypeOrExpr::Expr(x) => {
-                                let (checked, inferred) = self
+                                let (checked, rejected) = self
                                     .expr_with_argument_cache_and_inferred(
                                         x,
                                         match hint {
@@ -2281,7 +2282,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                                         },
                                         kw.value.argument_cache(),
                                     );
-                                (checked.into_ty(), Some(inferred))
+                                (checked.into_ty(), rejected)
                             }
                             TypeOrExpr::Type(x, range) => {
                                 if let Some((_, hint)) = &hint
@@ -2295,7 +2296,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                                             .with_call_context(call_context),
                                     );
                                 }
-                                ((*x).clone(), Some((*x).clone()))
+                                ((*x).clone(), None)
                             }
                         }
                     };
@@ -2312,6 +2313,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                             NameOrigin::Param => Some(id.id.clone()),
                             NameOrigin::UnpackedKwargs(kwargs_name) => kwargs_name.cloned(),
                         };
+                        let inferred_input = records_input.then(|| rejected.unwrap_or(arg_ty));
                         argmap.insert(argument, (*expected).clone(), name, inferred_input);
                     }
                 }

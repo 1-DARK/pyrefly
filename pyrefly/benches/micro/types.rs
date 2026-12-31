@@ -508,6 +508,18 @@ fn wide_signature_calls(
     format!("{declaration}\n{calls}")
 }
 
+/// `calls` calls that pass a function with `params` parameters by position and by keyword, so that
+/// copying the type of an argument costs more than checking it against `object`. With `errors`, the
+/// parameters are integers, and both arguments of each call are errors.
+fn wide_argument_calls(params: usize, calls: usize, errors: bool) -> String {
+    let params = joined(params, ", ", |i| format!("p{i}: dict[str, list[int]]"));
+    let declared = if errors { "int" } else { "object" };
+    let calls = joined(calls, "\n", |_| "bar(foo, y=foo)".to_owned());
+    format!(
+        "def foo({params}) -> int: ...\ndef bar(x: {declared}, y: {declared}) -> int: ...\n{calls}"
+    )
+}
+
 /// `count` comment-only lines followed by one statement, so that splitting the source into lines and
 /// reading its suppression comments dominate the check. Well-typed, so no errors.
 fn comment_lines(count: usize) -> String {
@@ -1444,6 +1456,20 @@ fn wide_signature_dispatch(c: &mut Criterion) {
     group.finish();
 }
 
+fn wide_argument_dispatch(c: &mut Criterion) {
+    for (name, errors, expected_errors) in [
+        ("wide_argument_calls_valid", false, 0),
+        ("wide_argument_calls_error", true, 512),
+    ] {
+        measure(
+            c,
+            name,
+            wide_argument_calls(16, 256, errors),
+            expected_errors,
+        );
+    }
+}
+
 fn return_inference(c: &mut Criterion) {
     measure(
         c,
@@ -1502,6 +1528,7 @@ criterion_group!(
     method_name_collision,
     constructor_dispatch,
     wide_signature_dispatch,
+    wide_argument_dispatch,
     pandas_method_dispatch,
     return_inference,
     numeric_library,

@@ -848,15 +848,16 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             .0
     }
 
-    /// Like `expr_with_argument_cache`, and also returns the type the argument was inferred as
-    /// before it was checked. When the check fails, the first result has the expected type so that
-    /// the failure isn't reported again downstream, while the second keeps the inferred type.
+    /// Like `expr_with_argument_cache`, but keeps the inferred type of an argument that fails its
+    /// check. The first result then has the expected type, so that the failure isn't reported again
+    /// downstream, and the second is the inferred type. Otherwise the first result has the inferred
+    /// type and the second is `None`.
     pub(crate) fn expr_with_argument_cache_and_inferred(
         &self,
         x: &Expr,
         options: ExprOptions<'_, '_, '_>,
         cache: Option<&ArgumentCache>,
-    ) -> (TypeInfo, Type) {
+    ) -> (TypeInfo, Option<Type>) {
         match options.expectation {
             ExprExpectation::Check {
                 want,
@@ -893,14 +894,14 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     }
                     None => TypeCheckOptions::new(errors, context),
                 };
-                let inferred = got.ty().clone();
                 if self
                     .check_type_with_options(got.ty(), want, x.range(), check_options)
                     .is_none()
                 {
-                    (got, inferred)
+                    (got, None)
                 } else {
-                    (got.with_ty(want.clone()), inferred)
+                    let inferred = got.ty().clone();
+                    (got.with_ty(want.clone()), Some(inferred))
                 }
             }
             ExprExpectation::Check { .. } => {
@@ -911,8 +912,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     options.type_form_context,
                     cache,
                 );
-                let inferred = got.ty().clone();
-                (got, inferred)
+                (got, None)
             }
             ExprExpectation::Infer(hint) => {
                 let got = self.expr_infer_argument(
@@ -922,8 +922,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     options.type_form_context,
                     cache,
                 );
-                let inferred = got.ty().clone();
-                (got, inferred)
+                (got, None)
             }
         }
     }
