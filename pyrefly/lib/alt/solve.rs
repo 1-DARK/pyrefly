@@ -10048,10 +10048,11 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         })
     }
 
-    /// Try to evaluate a string literal as a forward-reference type form
-    /// by resolving the name through the module's exports (PEP 747).
-    /// Returns `Some(TypeForm[T])` for valid type names, `None` otherwise.
-    pub(crate) fn try_string_literal_as_typeform(
+    /// Evaluate an argument for a `TypeForm` parameter whose value is not its type form (PEP 747):
+    /// a string literal that names a type, which is a forward reference resolved through the
+    /// module's exports, or a type variable, whose value is the runtime `TypeVar` object.
+    /// Returns `Some(TypeForm[T])` for such an argument, `None` otherwise.
+    pub(crate) fn try_as_typeform(
         &self,
         x: &Expr,
         hint: &Type,
@@ -10060,23 +10061,43 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
         tcc: &dyn Fn() -> TypeCheckContext,
         call_context: &CallContext<'_>,
     ) -> Option<Type> {
-        let lit = x.as_string_literal_expr()?;
-        let value: &str = &lit.as_single_part_string()?.value;
-        // Only handle simple identifiers for now.
-        if value.is_empty() || !value.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-            return None;
-        }
-        let name = Name::new(value);
-        let module = if self.exports.export_exists(self.module().name(), &name) {
-            LookupModule::Exact(self.module().key())
-        } else if self.exports.export_exists(ModuleName::builtins(), &name) {
-            LookupModule::Import(ModuleName::builtins())
-        } else {
-            return None;
-        };
-        let export_ty = self.get_from_module(module, &KeyExport(name))?;
         let silent = ErrorCollector::new(errors.module().dupe(), ErrorStyle::Never);
-        let ty = self.untype_opt((*export_ty).clone(), x.range(), &silent)?;
+        let value = match x {
+            Expr::StringLiteral(lit) => {
+                let value: &str = &lit.as_single_part_string()?.value;
+                // Only handle simple identifiers for now.
+                if value.is_empty() || !value.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                {
+                    return None;
+                }
+                let name = Name::new(value);
+                let module = if self.exports.export_exists(self.module().name(), &name) {
+                    LookupModule::Exact(self.module().key())
+                } else if self.exports.export_exists(ModuleName::builtins(), &name) {
+                    LookupModule::Import(ModuleName::builtins())
+                } else {
+                    return None;
+                };
+                (*self.get_from_module(module, &KeyExport(name))?).clone()
+            }
+            // A type variable is read through a name or an attribute, which are cheap to infer
+            // again if this returns `None`.
+            Expr::Name(_) | Expr::Attribute(_) => {
+                let value = self.expr_infer(x, &silent);
+                let kind = match &value {
+                    Type::TypeVar(type_var) => type_var.kind(),
+                    Type::QuantifiedValue(quantified) => quantified.kind(),
+                    _ => return None,
+                };
+                // A bare `ParamSpec` or `TypeVarTuple` is not a type form.
+                if kind != QuantifiedKind::TypeVar {
+                    return None;
+                }
+                value
+            }
+            _ => return None,
+        };
+        let ty = self.untype_opt(value, x.range(), &silent)?;
         let typeform_ty = self.heap.mk_typeform(ty);
         self.check_type_with_options(
             &typeform_ty,

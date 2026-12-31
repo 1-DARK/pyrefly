@@ -81,6 +81,28 @@ assert_type(f(typing.Any), Any)
 );
 
 testcase!(
+    test_typeform_type_var,
+    r#"
+from typing import Generic, ParamSpec, TypeVar, TypeVarTuple
+from typing_extensions import TypeForm
+T = TypeVar("T")
+P = ParamSpec("P")
+Ts = TypeVarTuple("Ts")
+def f(x: TypeForm[T]) -> T: ...
+def g(x: object) -> T:
+    return f(T)
+def h[S](x: object) -> S:
+    return f(S)
+class C(Generic[T]):
+    def m(self) -> T:
+        return f(T)
+def bad(x: object) -> None:
+    f(P)  # E: not assignable to parameter `x` with type `TypeForm[@_]`
+    f(Ts)  # E: not assignable to parameter `x` with type `TypeForm[@_]`
+    "#,
+);
+
+testcase!(
     test_typeform_string_forward_ref,
     r#"
 from typing_extensions import TypeForm
