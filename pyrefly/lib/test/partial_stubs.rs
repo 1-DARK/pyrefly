@@ -17,7 +17,6 @@ use pyrefly_python::module_name::ModuleName;
 use pyrefly_python::module_path::ModulePath;
 use tempfile::TempDir;
 
-use crate::module::typeshed::typeshed;
 use crate::state::require::Require;
 use crate::state::state::State;
 use crate::state::state::Transaction;
@@ -65,11 +64,6 @@ fn check_site_file(site: &Path, module: &str, path: &str) {
         ModulePath::filesystem(site.join(path)),
         env.sys_info(),
     );
-    check_file(env, handle);
-}
-
-/// Check the module of `handle` in `env`, as its `# E:` comments expect.
-fn check_file(env: TestEnv, handle: Handle) {
     let (state, _) = env.to_state();
     let mut transaction = state.new_committable_transaction(Require::Errors, None);
     transaction
@@ -719,13 +713,4 @@ class A:
 assert_type(A().x, int)
 "#,
     );
-}
-
-#[test]
-fn test_typeshed_overlay_has_no_errors() {
-    let env = TestEnv::new();
-    let builtins = ModuleName::builtins();
-    let overlay = typeshed().unwrap().find_overlay(builtins).unwrap();
-    let handle = Handle::new(builtins, overlay, env.sys_info());
-    check_file(env, handle);
 }

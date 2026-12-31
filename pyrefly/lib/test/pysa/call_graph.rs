@@ -7,7 +7,6 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
 
 use dupe::Dupe;
 use pretty_assertions::assert_eq;
@@ -22,7 +21,6 @@ use tempfile::TempDir;
 
 use crate::binding::binding::KeyClass;
 use crate::commands::config_finder::default_config_finder;
-use crate::error::error::Error;
 use crate::lsp::non_wasm::module_helpers::handle_from_module_path;
 use crate::report::pysa::PysaFormat;
 use crate::report::pysa::PysaReporter;
@@ -59,7 +57,6 @@ use crate::report::pysa::function::FunctionRef;
 use crate::report::pysa::global_variable::GlobalVariableRef;
 use crate::report::pysa::module::ModuleIds;
 use crate::report::pysa::types::ScalarTypeProperties;
-use crate::report::pysa::write_project_file;
 use crate::state::require::Require;
 use crate::state::state::State;
 use crate::test::pysa::utils::create_state;
@@ -8436,90 +8433,4 @@ fn test_report_reads_the_copy_of_a_module_checked_in_the_importer_environment() 
         .find_map(|idx| answers.get_idx(idx).unwrap().0)
         .unwrap();
     assert_eq!(ClassRef::from_class(&foo_class, &context).module_id, foo_id);
-}
-
-/// Pysa has no notion of a module that patches another, so the report shows the bundled typeshed's
-/// `builtins` in place of its overlay: it lists one `builtins` module, with the typeshed module's
-/// ID, and a call to a function of the overlay, whether by name or through an alias, calls the
-/// typeshed function that it patches.
-#[test]
-fn test_report_shows_the_typeshed_module_beneath_an_overlay() {
-    let temp_dir = TempDir::new().unwrap();
-    let root = temp_dir.path();
-    fs::write(
-        root.join("main.py"),
-        "def f(x: object) -> bool:\n    return callable(x)\ndef g(x: object) -> bool:\n    c = callable\n    return c(x)\n",
-    )
-    .unwrap();
-    let state = State::new(default_config_finder(None), TEST_THREAD_COUNT);
-    let main = handle_from_module_path(&state, ModulePath::filesystem(root.join("main.py")));
-    let report_directory = root.join("report");
-    let mut transaction = state.new_transaction(Require::Everything, None);
-    transaction.set_pysa_reporter(Some(
-        PysaReporter::new(&report_directory, &[main.dupe()], PysaFormat::Json).unwrap(),
-    ));
-    transaction.run(&[main.dupe()], Require::Everything, None);
-    let reporter = transaction.take_pysa_reporter().unwrap();
-    write_project_file(
-        &reporter,
-        &transaction,
-        &[main.dupe()],
-        &Vec::<Error>::new(),
-    )
-    .unwrap();
-
-    let read_json = |path: PathBuf| -> serde_json::Value {
-        serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
-    };
-    let project = read_json(report_directory.join("pyrefly.pysa.json"));
-    let builtins_ids = project["modules"]
-        .as_object()
-        .unwrap()
-        .values()
-        .filter(|module| module["module_name"] == "builtins")
-        .map(|module| module["module_id"].clone())
-        .collect::<Vec<_>>();
-    let [builtins_id] = builtins_ids.as_slice() else {
-        panic!("expected one `builtins` module, found {builtins_ids:?}");
-    };
-
-    fn callable_module_ids(value: &serde_json::Value, ids: &mut Vec<serde_json::Value>) {
-        match value {
-            serde_json::Value::Object(object) => {
-                if object
-                    .get("function_name")
-                    .is_some_and(|name| name == "callable")
-                {
-                    ids.push(object["module_id"].clone());
-                }
-                object
-                    .values()
-                    .for_each(|value| callable_module_ids(value, ids));
-            }
-            serde_json::Value::Array(array) => {
-                array
-                    .iter()
-                    .for_each(|value| callable_module_ids(value, ids));
-            }
-            _ => {}
-        }
-    }
-    let main_id = reporter.module_ids.get_from_handle(&main).to_int();
-    assert!(
-        builtins_id.as_u64().unwrap() < u64::from(main_id),
-        "`builtins` should have the ID pre-assigned to the typeshed module, which precedes project IDs"
-    );
-    let mut ids = Vec::new();
-    callable_module_ids(
-        &read_json(
-            report_directory
-                .join("call_graphs")
-                .join(format!("{main_id}-main.json")),
-        ),
-        &mut ids,
-    );
-    assert!(
-        !ids.is_empty() && ids.iter().all(|id| id == builtins_id),
-        "expected every reference to `callable` to refer to module {builtins_id}, found {ids:?}"
-    );
 }

@@ -382,7 +382,6 @@ def takes(x: Annotated[int, pkg.utils.ValueRange, pkg.utils.Unit]) -> None: ...
     assert_eq!(type_of("pkg.utils", 0), type_of("pkg.utils", 1));
 }
 
-/// `builtins` has a typeshed overlay, so its classes are in the module beneath the overlay.
 #[test]
 fn test_type_table_counts_type_params_of_builtin_class() {
     let dir = TempDir::new().unwrap();

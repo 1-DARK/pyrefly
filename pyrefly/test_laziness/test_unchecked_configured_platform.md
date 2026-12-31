@@ -31,7 +31,7 @@ def helper() -> int: return 1
 a: Solutions
 b: Load
 
-(90 builtin demands hidden)
+(87 builtin demands hidden)
 a -> sys::Load(module_exists)
 a -> b::Load(module_exists)
 a -> sys::Exports(export_exists)

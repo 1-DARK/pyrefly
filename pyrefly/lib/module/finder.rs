@@ -4149,31 +4149,6 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn test_bundled_typeshed_overlay() {
-        let mut config = get_config(ConfigSource::Synthetic(None));
-        config.configure();
-        let find = |module| {
-            find_import_with_mode(
-                &config,
-                module,
-                ImportLookupMode::TypeChecking,
-                FindImportOptions::new(&DirEntryCache::new()),
-            )
-            .finding()
-        };
-        let typeshed = typeshed().unwrap();
-        let builtins = ModuleName::builtins();
-        let overlay = typeshed.find_overlay(builtins);
-        assert!(overlay.is_some(), "`builtins` should have an overlay");
-        assert_eq!(find(builtins), overlay);
-        assert_eq!(
-            find(ModuleName::upstream(builtins)),
-            typeshed.find(builtins),
-            "the module beneath the overlay should be the bundled typeshed's `builtins`"
-        );
-    }
-
     /// Overlays patch only the bundled typeshed, which a custom typeshed replaces.
     #[test]
     fn test_custom_typeshed_has_no_overlay() {

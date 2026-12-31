@@ -2499,16 +2499,6 @@ def h(x):
 );
 
 testcase!(
-    test_builtins_callable_as_value,
-    r#"
-from typing import Any, Callable, assert_type
-
-def f(xs: list[object]):
-    assert_type(filter(callable, xs), filter[Callable[..., Any]])
-    "#,
-);
-
-testcase!(
     test_narrow_union,
     r#"
 from typing import Any, Callable, assert_type

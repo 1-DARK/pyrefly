@@ -161,7 +161,6 @@ fn main() -> Result<(), std::io::Error> {
     println!("cargo::rerun-if-changed=third_party/typeshed_metadata.json");
     println!("cargo::rerun-if-env-changed=CARGO_FEATURE_THIRD_PARTY_STUBS");
     println!("cargo::rerun-if-changed=third_party/typeshed/stdlib/VERSIONS");
-    println!("cargo::rerun-if-changed=typeshed_overlay");
 
     let output_dir = get_output_path().unwrap();
 
@@ -172,15 +171,17 @@ fn main() -> Result<(), std::io::Error> {
     // Create separate archives so each runtime bundle only decodes its own files.
     let typeshed_input = get_typeshed_input_path();
     let stdlib = PathBuf::from("stdlib");
+    let mut stdlib_inputs = vec![(typeshed_input.join("stdlib"), stdlib.clone())];
+    let overlay_input = get_typeshed_overlay_input_path();
+    // The directory exists only while it holds overlays. Cargo always reruns a build script that
+    // watches a missing path, so it can't watch for the directory being created.
+    if overlay_input.exists() {
+        println!("cargo::rerun-if-changed=typeshed_overlay");
+        // Must match `pyrefly_bundled::TYPESHED_OVERLAY_DIR`.
+        stdlib_inputs.push((overlay_input, stdlib.join("pyrefly-overlay")));
+    }
     create_archive(
-        &[
-            (typeshed_input.join("stdlib"), stdlib.clone()),
-            // Must match `pyrefly_bundled::TYPESHED_OVERLAY_DIR`.
-            (
-                get_typeshed_overlay_input_path(),
-                stdlib.join("pyrefly-overlay"),
-            ),
-        ],
+        &stdlib_inputs,
         &output_dir.join("stdlib.tar.zst"),
         "stdlib.sha256",
         "stdlib.index",

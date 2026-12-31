@@ -3665,8 +3665,8 @@ class Child(Middle):
         assert_eq!(slots("child.Child.x").n_any, 1);
     }
 
-    /// The annotation of a field that is inherited from a builtin class. `builtins` has a typeshed
-    /// overlay, and its answers are evicted before the class is reported.
+    /// The annotation of a field that is inherited from a builtin class, whose answers are evicted
+    /// before the class is reported.
     #[test]
     fn test_report_attrs_inherited_from_builtin_class() {
         let dir = TempDir::new().unwrap();

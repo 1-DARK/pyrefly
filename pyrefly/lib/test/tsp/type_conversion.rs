@@ -123,7 +123,6 @@ fn test_converted_reexports_keep_declarations_and_source_sysinfo() {
     }
 }
 
-/// `builtins` has a typeshed overlay, so its classes are in the module beneath the overlay.
 #[test]
 fn test_converted_builtin_method_keeps_its_declaration() {
     let source = "chosen = int.bit_length\n";

@@ -209,10 +209,9 @@ fn run_test(test: &LazinessTest) -> String {
     let mut seen_roots: HashSet<String> = HashSet::new();
 
     /// Builtins and typing are pervasive dependencies that would otherwise
-    /// drown out interesting demands; we count them in aggregate. Builtins
-    /// includes the typeshed module beneath the `builtins` overlay.
+    /// drown out interesting demands; we count them in aggregate.
     fn is_builtin_target(target: &str) -> bool {
-        matches!(target, "builtins" | "<upstream>.builtins" | "typing")
+        target == "builtins" || target == "typing"
     }
 
     /// Filter children of a demand edge: remove stdlib Exports demands
